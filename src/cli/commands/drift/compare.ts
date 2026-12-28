@@ -58,7 +58,7 @@ import {
   partitionMaskedEchoChanges,
   partitionDerivedSecretChanges,
   partitionUncertifiedBaselineChanges,
-  partitionUnlistedMaskChanges,
+  partitionPlacedMaskChanges,
   redactDriftChanges,
 } from './redaction.js';
 import {
@@ -356,13 +356,13 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     baseline,
     resource
   );
-  const unlisted = useObserved
-    ? partitionUnlistedMaskChanges(partitioned.kept, resource, baseline)
+  const placed = useObserved
+    ? partitionPlacedMaskChanges(partitioned.kept, resource, baseline)
     : { kept: partitioned.kept, paths: [] };
   const uncertifiedPaths = [
     ...hiddenPartitioned.hiddenPaths,
     ...partitioned.uncertifiedPaths,
-    ...unlisted.paths,
+    ...placed.paths,
   ];
   // Aliases go into `maskSecretPaths` only: they are readable back, so must not license the
   // `secretPaths` leaf drop.
@@ -388,7 +388,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const { changes: shown, withheld } = withholdUnexplained(
     resource,
     { baseline: comparisonBaseline, aws },
-    [...unlisted.kept, ...editedAround],
+    [...placed.kept, ...editedAround],
     readContext,
     unreadableWriterStacks
   );

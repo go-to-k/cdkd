@@ -42,6 +42,7 @@ import {
   replaceUnheldBaselineSecrets,
   withUnheldSecretsReplaced,
 } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
+import { recordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { withLeftOutKeys } from '../../../src/deployment/unsent-baseline.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
 
@@ -612,6 +613,8 @@ describe('an earlier baseline, by the shape an older cdkd or AWS left it in', ()
     'objects in place, the old value': [declared, env(['A', 'old'], ['B', 'pub']), '***'],
     'a text item with another value': [pair, [`a ${PW}`, 'old'], '***'],
     'an item more': [pair, [...pair, 'made'], '***'],
+    'an object item more': [declared, env(['A', PW], ['B', 'pub'], ['C', 'old']), '***'],
+    'an item less': [declared, env(['A', PW, { Cpu: 0 }]), '***'],
     'an item less, the old value': [pair, ['a old'], '***'],
     'a list in an item': [[{ run: pair }], [{ run: ['a old', 'ls'] }], '***'],
     'a list in a member': [{ L: pair, D: 'x' }, { L: ['a old', 'ls'], D: 'y' }, { L: '***', D: 'y' }],
@@ -658,6 +661,21 @@ it('keeps what AWS adds beside the secret of a resource a deploy replaced', asyn
   });
 });
 
+it('takes no text for known in the place of the secret that the earlier baseline has elsewhere', () => {
+  const item = (Name: string, Value: string): Bag => ({ Name, Value });
+  const properties = { K: [item('A', PW), item('B', 'pub')] };
+  const K = [item('A', PW), item('B', 'accepted')];
+  const evidence = { earlier: { properties, observedProperties: { K } } };
+  const read = { K: [item('A', 'accepted'), item('B', PW)] };
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({ K });
+});
+
+it('takes other white space in a read for an edit', () => {
+  const properties = { T: `a ${PW}` };
+  const read = { T: `a   ${PW}` };
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), {})).toEqual(properties);
+});
+
 it('masks a list whose items it cannot tell apart, instead of claiming an order', () => {
   const read = { L: [`b ${FIRST.pw}`, `a ${FIRST.pw}`] };
   const properties = { L: [`a ${PW}`, `b ${PW}`] };
@@ -681,6 +699,10 @@ it('takes a plain ssm reference for a secret on a read, and keeps the value stat
   recordResolvedPair(secrets, '{{resolve:ssm:/p}}', 'now-secret');
   expect(replaced('x-old', 'x-old', secrets)).toBe(properties.V);
   expect(replaced('x-old', '***', secrets)).toBe('***');
+  // Also where another resource of the run resolved it.
+  recordedSecretExpressions.add('{{resolve:ssm:/p}}');
+  expect(replaced('x-old', 'x-old')).toBe(properties.V);
+  recordedSecretExpressions.delete('{{resolve:ssm:/p}}');
 });
 
 it('keeps what a service shows in place of the secret', () => {
