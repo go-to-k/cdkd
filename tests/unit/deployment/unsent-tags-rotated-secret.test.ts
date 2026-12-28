@@ -172,4 +172,35 @@ describe('which list the last pass pairs by key', () => {
       { Key: 'more', Value: '***' },
     ]);
   });
+
+  describe('in a property this run did not send, whose earlier baseline holds an old text', () => {
+    const more = (Value: string) => ({ Key: 'more', Value });
+    const unsent = (name: string, from: unknown, was: unknown, held: unknown): unknown =>
+      withUnheldSecretsReplaced({ [name]: held }, { [name]: from }, new Map(), {
+        earlier: { properties: { [name]: from }, observedProperties: { [name]: was } },
+      })[name];
+    const inReplica = (Tags: unknown) => [{ Region: 'us-east-1', Tags }];
+
+    it.each([
+      ['the tags of the resource', 'Tags', (tags: unknown) => tags],
+      ['the tags of a replica', 'Replicas', inReplica],
+    ] as const)('%s: that text alone becomes a mask', (_name, name, hold) => {
+      const was = hold([...declared, more(FIRST)]);
+      for (const text of ['clean', FIRST]) {
+        expect(unsent(name, hold(declared), was, hold([...declared, more(text)]))).toEqual(
+          hold([...declared, more('***')])
+        );
+      }
+    });
+
+    it('a mask of the read stays, wherever the tag stood before', () => {
+      const team = { Key: 'team', Value: FIRST };
+      const held = [declared[1], { Key: 'team', Value: '***' }];
+      const from = [...declared, { Key: 'color', Value: 'red' }];
+      expect(unsent('Tags', from, [team, declared[1], from[2]], [...held, more('new')])).toEqual([
+        ...held,
+        more('***'),
+      ]);
+    });
+  });
 });
