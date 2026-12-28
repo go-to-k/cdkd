@@ -26,6 +26,10 @@ interface Setup {
 }
 
 async function run(setup: Setup): Promise<string[]> {
+  return (await runFull(setup)).deleted;
+}
+
+async function runFull(setup: Setup): Promise<{ deleted: string[]; pending: string[] }> {
   const deleted: string[] = [];
   const provider = {
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
@@ -54,7 +58,7 @@ async function run(setup: Setup): Promise<string[]> {
     isInterrupted: () => setup.interrupted === true,
     unreplayed: setup.unreplayed ?? [],
   });
-  return deleted;
+  return { deleted, pending: queue.pending.map((p) => p.logicalId) };
 }
 
 describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
@@ -77,7 +81,9 @@ describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
     ],
     ['a queued copy under the same id', { others: [{ logicalId: 'S', sent: rec('r-fwd') }] }],
   ])('leaves it to the end under %s', async (_, setup) => {
-    expect(await run(setup)).not.toContain('R:r-fwd');
+    const { deleted, pending } = await runFull(setup);
+    expect(deleted).not.toContain('R:r-fwd');
+    expect(pending).toContain('R');
   });
 
   it('sends a queued copy reading the id first, then the id', async () => {
