@@ -14,7 +14,7 @@ import {
 } from '../cli/commands/drift/write-only-gaps.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
 import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
-import { completeLiveRead } from './complete-live-read.js';
+import { refuseIncompleteRead } from './complete-live-read.js';
 import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
 import { ProvisioningError } from '../utils/error-handler.js';
@@ -90,10 +90,10 @@ export async function readLive(
     return 'unreadable';
   }
   try {
-    await completeLiveRead(provider, resourceType, live, {
+    await refuseIncompleteRead(provider, resourceType, live, {
+      baseline: args.ccBaseline,
+      baselineFromCloudControl: true,
       properties: recordedProperties,
-      observedProperties: args.ccBaseline,
-      provisionedBy: 'cc-api',
     });
   } catch (error) {
     if (error instanceof IncompleteReadError) return 'unreadable';

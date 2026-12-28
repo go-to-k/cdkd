@@ -847,11 +847,14 @@ export async function updateInPlace(
       result.physicalId,
       resourceType,
       resolvedProps,
-      updateCaptureContext(
-        currentResource,
-        { physicalId: result.physicalId, provisionedBy: resultProvisionedBy },
-        updateCaptureSiblings
-      ),
+      {
+        ...updateCaptureSiblings,
+        afterOwnWrite: true,
+        ...updateCaptureContext(currentResource, {
+          physicalId: result.physicalId,
+          provisionedBy: resultProvisionedBy,
+        }),
+      },
       updateSecrets,
       undefined,
       ownWriteSentOf(result, currentResource)

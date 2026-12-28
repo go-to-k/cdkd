@@ -159,8 +159,7 @@ describe('CloudControlProvider.readCurrentState', () => {
   const afterUpdate = (from: 'cc-api' | 'sdk', to: 'cc-api' | 'sdk'): ReadCurrentStateContext =>
     updateCaptureContext(
       { physicalId: 'rg-1', resourceType: RG, provisionedBy: from, properties: DECLARED, observedProperties: FULL } as ResourceState,
-      { physicalId: 'rg-1', provisionedBy: to },
-      { siblings: {} }
+      { physicalId: 'rg-1', provisionedBy: to }
     );
 
   it.each<[string, ReadCurrentStateContext, boolean]>([
