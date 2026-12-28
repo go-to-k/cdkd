@@ -143,6 +143,8 @@ export interface DestroyUnsettledMarker {
   checkedAt?: number;
   /** Only a deploy's deletes of resources removed from its template are suspect. */
   by?: 'deploy';
+  /** Per suspect, when a delete of it was last sent; absent or partial = unknown for those ids. */
+  markedAt?: Record<string, number>;
 }
 
 /** Metadata only: never store a secret value or a hash of one. */

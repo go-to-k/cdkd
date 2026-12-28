@@ -51,6 +51,7 @@ export {
   recordUnderIdIsNotOwn,
   replacementNeverSwapped,
   recreatesDeletedOld,
+  recreatedOwnRemoval,
   recreateAwaitsCompletedReversal,
   failedOpsAfterCompleted,
   heldFromSweep,

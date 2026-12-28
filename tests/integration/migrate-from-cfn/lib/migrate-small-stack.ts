@@ -2,8 +2,12 @@ import * as cdk from 'aws-cdk-lib';
 import * as appconfig from 'aws-cdk-lib/aws-appconfig';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as apigwv2Integ from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ecr from 'aws-cdk-lib/aws-ecr';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
@@ -12,14 +16,19 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 // covers: AWS::AppConfig::Environment
+// covers: AWS::ApplicationAutoScaling::ScalableTarget
+// covers: AWS::ApplicationAutoScaling::ScalingPolicy
+// covers: AWS::Events::EventBus
+// covers: AWS::Events::Rule
 // covers: AWS::IAM::Policy
+// covers: AWS::Kinesis::StreamConsumer
 // covers: AWS::Lambda::Permission
 // covers: AWS::S3::BucketPolicy
 // covers: AWS::SNS::TopicPolicy
 // covers: AWS::SQS::QueuePolicy
 /**
- * Keep under 51,200 bytes (inline TemplateBody) and use SDK-provider types, so destroy does not go
- * through Cloud Control.
+ * Keep under 51,200 bytes (inline TemplateBody). Only the auto scaling resources go through Cloud
+ * Control.
  */
 export class MigrateSmallStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -135,5 +144,32 @@ export class MigrateSmallStack extends cdk.Stack {
         resources: [policyBucket.arnForObjects('*')],
       })
     );
+
+    // Three types whose CloudFormation physical id is not the id a plain lookup takes.
+    const bus = new events.EventBus(this, 'OrderBus');
+    new events.Rule(this, 'OrderRule', {
+      eventBus: bus,
+      eventPattern: { source: ['cdkd.migrate'] },
+      targets: [new targets.SqsQueue(exampleQueue)],
+    });
+    const table = new dynamodb.Table(this, 'ScaledTable', {
+      partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PROVISIONED,
+      readCapacity: 1,
+      writeCapacity: 1,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    table
+      .autoScaleReadCapacity({ minCapacity: 1, maxCapacity: 2 })
+      .scaleOnUtilization({ targetUtilizationPercent: 70 });
+    const stream = new kinesis.Stream(this, 'OrderStream', {
+      streamMode: kinesis.StreamMode.PROVISIONED,
+      shardCount: 1,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    new kinesis.CfnStreamConsumer(this, 'OrderConsumer', {
+      consumerName: 'orders',
+      streamArn: stream.streamArn,
+    });
   }
 }

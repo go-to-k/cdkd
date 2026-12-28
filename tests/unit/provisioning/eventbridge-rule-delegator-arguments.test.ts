@@ -55,7 +55,7 @@ describe('EventBridgeRuleProvider delegators hand every argument to the moved bo
         )
     );
     expect(Object.getOwnPropertyNames(EventBridgeRuleProvider.prototype).length).toBe(
-      own.length + 19
+      own.length + 18
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

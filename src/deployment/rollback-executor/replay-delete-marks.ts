@@ -14,6 +14,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { RevertWriteMarks } from './revert-write-marks.js';
+import type { FailedOperation, FailedOpReplayResult } from './types.js';
 
 export interface ReplayDeleteMarks {
   /** Resolves once a saved marker names `logicalId`; a throw means send no delete. */
@@ -22,6 +23,12 @@ export interface ReplayDeleteMarks {
   settle(logicalId: string): void;
   /** Resolves once the state as it stands is saved; a throw means it was not. */
   saveNow?(): Promise<void>;
+  /** The marker this run started from names `logicalId` with a delete last sent no later than `at`. */
+  heldMarkedBy?(logicalId: string, at: number): boolean;
+  /** The record of `logicalId` names a resource the replay re-created; true while the marker names it. */
+  noteRecreated?(logicalId: string): boolean;
+  /** Drops the noted ids from the marker; true when it changed, so a save must carry it. */
+  dropRecreated?(): boolean;
 }
 
 /** `host` is the object every save of the driver spreads `destroyUnsettled` from. */
@@ -32,11 +39,46 @@ export function replayDeleteMarks(
 ): ReplayDeleteMarks {
   const marking = new ReplacementDeleteMarking();
   marking.bind(host, save, stackName, 'rollback');
+  const recreated = new Set<string>();
   return {
     beforeDelete: (logicalId) => marking.beforeOldDelete(logicalId),
     settle: (logicalId) => marking.settle(logicalId),
     saveNow: () => save(() => undefined),
+    heldMarkedBy: (logicalId, at) => marking.heldMarkedBy(logicalId, at),
+    noteRecreated: (logicalId) => {
+      if (!marking.holds(logicalId)) return false;
+      recreated.add(logicalId);
+      return true;
+    },
+    dropRecreated: () => {
+      const changed = marking.dropHeld(recreated);
+      recreated.clear();
+      return changed;
+    },
   };
+}
+
+/**
+ * A re-create's saved record names the live resource again; the marker keeps naming it until its
+ * segment is clean. `kept`: a failed op a re-run can recognise as restored stays journaled until then.
+ */
+export function noteRecreatedRecord(
+  marks: ReplayDeleteMarks | undefined,
+  logicalId: string,
+  kept?: { op: FailedOperation; result: Pick<FailedOpReplayResult, 'settleAwaits'> }
+): void {
+  if (marks?.noteRecreated?.(logicalId) !== true || kept === undefined) return;
+  const awaits = (kept.result.settleAwaits ??= []);
+  if (!awaits.includes(kept.op)) awaits.push(kept.op);
+}
+
+/** Before a clean segment is popped: false when the save dropping its re-created ids did not land. */
+export async function settleRecreated(
+  marks: ReplayDeleteMarks | undefined,
+  save: () => Promise<boolean>
+): Promise<boolean> {
+  if (marks?.dropRecreated?.() !== true) return true;
+  return await save();
 }
 
 /** Every replay delete of a resource a record names is sent through here. */

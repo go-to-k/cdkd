@@ -23,6 +23,7 @@ import {
   carriesSecretMask,
   containsRecordedSecret,
   createUnionSecretMasker,
+  maskFreestandingShortSecrets,
   hasMaskableValues,
   isSameGenerationBag,
   literalSplitDelimitersOf,
@@ -378,6 +379,15 @@ export function stackSecretNameMasker(
   own: ReadonlyArray<RecordedSecretValues | undefined> = []
 ): SecretMasker {
   return (text) => createUnionSecretMasker(stackSecretBags(run, own))(text);
+}
+
+/** For log lines a failed function or container wrote. */
+export function stackLogTextMasker(
+  run: SecretsRunState,
+  own: ReadonlyArray<RecordedSecretValues | undefined> = []
+): SecretMasker {
+  const named = stackSecretNameMasker(run, own);
+  return (text) => maskFreestandingShortSecrets(named(text), stackSecretBags(run, own));
 }
 
 /** Refuses a persisted value a masker would pass because the secret inside it is short. */

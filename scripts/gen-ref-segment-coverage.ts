@@ -324,7 +324,6 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::SupportApp::SlackChannelConfiguration', noRef(NO_RETURN_VALUES)],
   ['AWS::WorkspacesInstances::VolumeAssociation', noRef(NO_RETURN_VALUES)],
 
-  ['AWS::AutoScalingPlans::ScalingPlan', notASegment(docs('the scaling plan ARN'))],
   ['AWS::CodePipeline::CustomActionType', notASegment(docs('a generated name such as `custo-MyCus-A1BCDEFGHIJ2`'))],
   ['AWS::Cognito::UserPoolRiskConfigurationAttachment', notASegment(docs('`UserPoolRiskConfigurationAttachment-<UserPoolId>-<ClientId>`'))],
   ['AWS::Cognito::UserPoolUICustomizationAttachment', notASegment(docs('`UserPoolUICustomizationAttachment-<UserPoolId>-<ClientId>`'))],

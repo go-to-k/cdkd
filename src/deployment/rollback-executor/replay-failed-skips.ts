@@ -5,9 +5,12 @@ import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { ResourceState } from '../../types/state.js';
 import { recordRollbackSkip, refusalResourceType, safe, shownLogicalId } from './messages.js';
 import { recordHidesItsId } from './orphan-identity.js';
-import { recreatesDeletedOld } from './plan.js';
+import { recreatedOwnRemoval, recreatesDeletedOld } from './plan.js';
+import { readSuspect } from '../deploy-engine/deploy-flow/destroy-unsettled.js';
+import { currentReplaySegmentStart } from '../stack-access-keys.js';
 import type { ReplayFailedOperationsOptions } from './replay-failed-checks.js';
 import { noteRecreatedOldMove } from './replay-failed-replaced-deleted.js';
+import { noteRecreatedRecord } from './replay-delete-marks.js';
 import type { FailedOperation, FailedOpReplayResult, RollbackExecutorContext } from './types.js';
 
 export interface FailedSkipScope {
@@ -18,21 +21,46 @@ export interface FailedSkipScope {
   stateResources: Record<string, ResourceState>;
 }
 
-export function skipFailedNoop(
+export async function skipFailedNoop(
   s: FailedSkipScope,
   op: FailedOperation,
   options: Pick<ReplayFailedOperationsOptions, 'revisionMoves'>
-): void {
+): Promise<void> {
   const { logger } = s.ctx;
   logger.info(
     safeMsg`  Rollback: failed ${safe(op.changeType)} of ${safe(op.logicalId)} (${safe(op.resourceType)}) left nothing to revert, skipping`
   );
+  const record = Object.hasOwn(s.stateResources, op.logicalId)
+    ? s.stateResources[op.logicalId]
+    : undefined;
+  const restored = recreatedOwnRemoval(op, record, options.revisionMoves);
   // Moves live only in memory, so a re-run rebuilds them for an already re-created old copy.
-  if (recreatesDeletedOld(op)) {
+  if (recreatesDeletedOld(op) || restored) {
     logger.debug(
       safeMsg`  Rollback: ${safe(op.logicalId)}'s deleted old copy was already re-created`
     );
     noteRecreatedOldMove({ ...s, op, options });
+    // A later run may be deleting the restored copy: only a delete sent before the segment, of a copy
+    // AWS reads, settles.
+    const segmentAt = currentReplaySegmentStart();
+    if (
+      record !== undefined &&
+      segmentAt !== undefined &&
+      s.ctx.deleteMarks?.heldMarkedBy?.(op.logicalId, segmentAt) === true
+    ) {
+      const verdict = await readSuspect(
+        {
+          providerRegistry: s.ctx.providerRegistry,
+          childState: () => Promise.resolve(undefined),
+          logger: s.ctx.logger,
+        },
+        s.stackName,
+        op.logicalId,
+        record
+      );
+      if (verdict === 'present')
+        noteRecreatedRecord(s.ctx.deleteMarks, op.logicalId, { op, result: s.result });
+    }
   }
 }
 

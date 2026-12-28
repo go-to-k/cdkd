@@ -19,6 +19,11 @@ export interface SiblingMover {
   readonly viaOwnerPath?: string;
   readonly movingProperties: ReadonlySet<string>;
   readonly applies?: (properties: Readonly<Record<string, unknown>>) => boolean;
+  /**
+   * The deploy starts a reader only after the mover. Set only where CloudFormation serves the moved
+   * value to a reader that declares no dependency; elsewhere it serves the earlier one or fails.
+   */
+  readonly ordersReaders?: true;
 }
 
 const IPV6_VPC_CIDR_KEYS = [
@@ -79,7 +84,7 @@ const rows = (
   byAttr: Record<string, readonly SiblingMover[]>
 ): Readonly<Record<string, readonly SiblingMover[]>> => Object.freeze(byAttr);
 
-/** Preview only: there is no DAG edge from mover to reader. */
+/** Preview only, except a row with `ordersReaders`: the DAG has no edge from mover to reader. */
 export const SIBLING_MOVED_ATTRS: Readonly<
   Record<string, Readonly<Record<string, readonly SiblingMover[]>>>
 > = Object.freeze({
@@ -105,6 +110,7 @@ export const SIBLING_MOVED_ATTRS: Readonly<
     Ipv6CidrBlocks: [
       {
         ...VPC_CIDR_BLOCK,
+        ordersReaders: true,
         applies: (props) =>
           IPV6_VPC_CIDR_KEYS.some((key) => props[key] !== undefined && props[key] !== false),
       },
@@ -181,7 +187,7 @@ export function siblingMoversOf(
   return rowFor(SIBLING_MOVED_ATTRS, type, attribute);
 }
 
-function moversOfRead(type: string, attribute: string): readonly SiblingMover[] | undefined {
+export function moversOfRead(type: string, attribute: string): readonly SiblingMover[] | undefined {
   if (attribute !== COMPUTED_READ) return siblingMoversOf(type, attribute);
   return Object.hasOwn(SIBLING_MOVED_ATTRS, type)
     ? Object.values(SIBLING_MOVED_ATTRS[type]!).flat()
@@ -192,7 +198,7 @@ export function ownerOnlyMoveReason(type: string, attribute: string): string | u
   return rowFor(ALWAYS_LIVE_ATTRS_MOVED_ONLY_BY_OWNER, type, attribute);
 }
 
-function valuesAt(root: unknown, path: string): unknown[] {
+export function valuesAt(root: unknown, path: string): unknown[] {
   let current: unknown[] = [root];
   for (const segment of path.split('.')) {
     const next: unknown[] = [];
