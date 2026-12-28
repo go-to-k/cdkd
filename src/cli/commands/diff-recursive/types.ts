@@ -217,6 +217,8 @@ export interface EarlierInputs {
 export interface PassedInputs {
   classes: ReadonlyMap<string, PassedParameterClass>;
   texts: ReadonlyMap<string, unknown>;
+  /** The parents' Number respellings in the texts they pass, as the deploy hands them down. */
+  numberRespellings?: ReadonlyMap<string, string>;
 }
 
 export interface NodeTrust {

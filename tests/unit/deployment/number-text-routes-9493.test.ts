@@ -21,7 +21,9 @@ import {
   differsOnlyInNumberText,
   numberRespellingsOf,
   numberSpellingReplacementRefusal,
+  numberSpellingsOf,
   readsInputs,
+  type NumberSpellings,
 } from '../../../src/deployment/number-spelling-refusal.js';
 import { raiseResolvedCreateOnlyReplacements } from '../../../src/deployment/deploy-engine/update/create-only-moves.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
@@ -105,63 +107,102 @@ describe('custom resource Delete re-resolution of a NoEcho coordinate', () => {
 });
 
 describe('a replacement only a Number spelling causes', () => {
-  it.each([
-    ['v1.5', 'v1.50'],
-    ['x7y', 'x007y'],
-    ['id-42', 'id-0000000000000042'],
-    [Buffer.from('echo 1.5').toString('base64'), Buffer.from('echo 1.50').toString('base64')],
-  ])('%j -> %j differs only in number text', (recorded, desired) => {
-    expect(differsOnlyInNumberText(recorded, desired)).toBe(true);
-  });
+  const n007 = numberRespellingsOf(new Map([['N', '007']]));
+  const spellings = (given: string): NumberSpellings =>
+    numberSpellingsOf(new Map([['N', given]]), undefined, ['N', 'P']);
 
   it.each([
-    ['v1.5', 'v1.5'],
-    ['v1.10', 'v1.2'],
-    ['queue-7', 'queue-8'],
+    ['queue-7', 'queue-007'],
     ['q27', 'q2007'],
-  ])('%j -> %j does not, without the given text', (recorded, desired) => {
-    expect(differsOnlyInNumberText(recorded, desired)).toBe(false);
+    ['app-2007', 'app-200007'],
+    [Buffer.from('echo 7').toString('base64'), Buffer.from('echo 007').toString('base64')],
+  ])('%j -> %j differs only in the spelling of 007', (recorded, desired) => {
+    expect(differsOnlyInNumberText(recorded, desired, n007)).toBe(true);
   });
 
-  it('a number beside other digits is read through the given text', () => {
-    const respellings = numberRespellingsOf(new Map([['N', '007']]));
-    expect(differsOnlyInNumberText('q27', 'q2007', respellings)).toBe(true);
-    expect(differsOnlyInNumberText('app-2007', 'app-200007', respellings)).toBe(true);
+  it('a text that also reads as base64 is compared as sent too', () => {
+    const n01 = numberRespellingsOf(new Map([['N', '01']]));
+    expect(differsOnlyInNumberText('app1api', 'app01api', n01)).toBe(true);
   });
 
-  it('reads inputs only from a parameter or another stack, never a literal', () => {
-    expect(readsInputs({ 'Fn::Sub': 'q-${N}' })).toBe(true);
-    expect(readsInputs({ Ref: 'N' })).toBe(true);
-    expect(readsInputs({ 'Fn::ImportValue': 'x' })).toBe(true);
-    expect(readsInputs({ 'Fn::GetAtt': ['Child', 'Outputs.O'] })).toBe(true);
-    expect(readsInputs({ Ref: 'AWS::Region' })).toBe(false);
-    expect(readsInputs('queue-007')).toBe(false);
+  it('writes only some occurrences: a fixed 2024 beside a given 024', () => {
+    const n024 = numberRespellingsOf(new Map([['N', '024']]));
+    expect(differsOnlyInNumberText('jobs-2024-v224', 'jobs-2024-v2024', n024)).toBe(true);
   });
 
-  it('names the resource, and leaves a literal edit to the deploy', () => {
-    const change = (newValue: string): ResourceChange =>
-      ({
-        logicalId: 'Q',
-        resourceType: 'AWS::SQS::Queue',
-        changeType: 'UPDATE',
-        propertyChanges: [{ path: 'QueueName', oldValue: 'queue-7', newValue, requiresReplacement: true }],
-      }) as ResourceChange;
-    const reading = { Q: { Properties: { QueueName: { 'Fn::Sub': 'queue-${N}' } } } };
-    const refusal = numberSpellingReplacementRefusal('S', new Map([['Q', change('queue-007')]]), reading);
+  it.each([
+    ['queue-7', 'queue-7'],
+    ['queue-7', 'queue-8'],
+    ['10.0.1.0/24', '10.0.10.0/24'],
+    ['logs-01', 'logs-1'],
+    ['repo:1.10', 'repo:1.1'],
+  ])('%j -> %j is a real change', (recorded, desired) => {
+    expect(differsOnlyInNumberText(recorded, desired, n007)).toBe(false);
+  });
+
+  it('no respelled Number: never', () => {
+    expect(differsOnlyInNumberText('queue-7', 'queue-007', new Map())).toBe(false);
+  });
+
+  it('reads only a respelled parameter or another stack, never a literal or a pseudo parameter', () => {
+    const names = new Set(['N']);
+    expect(readsInputs({ 'Fn::Sub': 'q-${N}' }, names)).toBe(true);
+    expect(readsInputs({ 'Fn::Join': ['', [{ Ref: 'N' }]] }, names)).toBe(true);
+    expect(readsInputs({ 'Fn::ImportValue': 'x' }, names)).toBe(true);
+    expect(readsInputs({ 'Fn::GetAtt': ['Child', 'Outputs.O'] }, names)).toBe(true);
+    expect(readsInputs({ 'Fn::Sub': '${AWS::StackName}-jobs-007' }, names)).toBe(false);
+    expect(readsInputs({ 'Fn::Sub': 'shard-${P}' }, names)).toBe(false);
+    expect(readsInputs({ Ref: 'AWS::Region' }, names)).toBe(false);
+    expect(readsInputs('queue-007', names)).toBe(false);
+  });
+
+  it('a nested stack reads any of its parameters while its parent hands respellings down', () => {
+    const handed = numberSpellingsOf(new Map(), n007, ['T']);
+    expect(handed.readers.has('T')).toBe(true);
+    expect(numberSpellingsOf(new Map(), undefined, ['T']).readers.size).toBe(0);
+  });
+
+  const change = (oldValue: string, newValue: string): ResourceChange =>
+    ({
+      logicalId: 'Q',
+      resourceType: 'AWS::SQS::Queue',
+      changeType: 'UPDATE',
+      propertyChanges: [{ path: 'QueueName', oldValue, newValue, requiresReplacement: true }],
+    }) as ResourceChange;
+  const reading = (node: unknown) => ({ Q: { Properties: { QueueName: node } } });
+
+  it('names the resource', () => {
+    const refusal = numberSpellingReplacementRefusal(
+      'S',
+      new Map([['Q', change('queue-7', 'queue-007')]]),
+      reading({ 'Fn::Sub': 'queue-${N}' }),
+      spellings('007')
+    );
     expect(refusal?.message).toMatch(/cdkd refuses to replace Q: QueueName differs/);
+  });
+
+  it.each([
+    ['a literal edit', 'queue-7', 'queue-007', 'queue-007'],
+    ['a String parameter edit', 'shard-01', 'shard-1', { 'Fn::Sub': 'shard-${P}' }],
+    ['a pseudo parameter Sub', 'S-jobs-7', 'S-jobs-007', { 'Fn::Sub': '${AWS::StackName}-jobs-007' }],
+    ['a real change of N', 'queue-7', 'queue-8', { 'Fn::Sub': 'queue-${N}' }],
+  ])('leaves %s to the deploy', (_what, oldValue, newValue, node) => {
     expect(
-      numberSpellingReplacementRefusal('S', new Map([['Q', change('queue-007')]]), {
-        Q: { Properties: { QueueName: 'queue-007' } },
-      })
-    ).toBeUndefined();
-    expect(
-      numberSpellingReplacementRefusal('S', new Map([['Q', change('queue-8')]]), reading)
+      numberSpellingReplacementRefusal(
+        'S',
+        new Map([['Q', change(oldValue, newValue)]]),
+        reading(node),
+        spellings('007')
+      )
     ).toBeUndefined();
   });
 });
-
 describe('a create-only value that moves only once resolved, by a Number spelling', () => {
-  const decide = async (current: string, desired: string): Promise<unknown> => {
+  const decide = async (
+    current: string,
+    desired: string,
+    template: unknown = { 'Fn::Sub': 'queue-${N}-${Up.Arn}' }
+  ): Promise<unknown> => {
     const change: ResourceChange = {
       logicalId: 'Q',
       changeType: 'UPDATE',
@@ -174,7 +215,10 @@ describe('a create-only value that moves only once resolved, by a Number spellin
       engine: {
         diffCalculator: new DiffCalculator(),
         logger: { warn, info: vi.fn(), debug: vi.fn() },
-        replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+        replacementRun: {
+          replacedFromInPlaceRow: new Set<string>(),
+          numberSpellings: numberSpellingsOf(new Map([['N', '007']]), undefined, ['N']),
+        },
         providerRegistry: { hasProvider: () => false },
       } as never,
       logicalId: 'Q',
@@ -183,7 +227,7 @@ describe('a create-only value that moves only once resolved, by a Number spellin
       current: { QueueName: current },
       desired: { QueueName: desired },
       change,
-      templateProperties: { QueueName: { 'Fn::Sub': 'queue-${N}-${Up.Arn}' } },
+      templateProperties: { QueueName: template },
       judged: () => false,
       approve: async () => true,
       declinedError: () => new Error('declined'),
@@ -199,5 +243,11 @@ describe('a create-only value that moves only once resolved, by a Number spellin
 
   it('a real move still replaces', async () => {
     expect(await decide('queue-7-arn', 'queue-8-arn')).toBe(true);
+  });
+
+  it('a value not read from the respelled Number still replaces', async () => {
+    expect(
+      await decide('queue-7-arn', 'queue-007-arn', { 'Fn::Sub': 'queue-007-${Up.Arn}' })
+    ).toBe(true);
   });
 });

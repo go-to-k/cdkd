@@ -249,8 +249,12 @@ export async function raiseResolvedCreateOnlyReplacements(
   if (raised.length === 0) return;
   const respelled = raised.filter(
     ({ key }) =>
-      readsInputs(inputs.templateProperties[key]) &&
-      differsOnlyInNumberText(current[key], desired[key])
+      readsInputs(inputs.templateProperties[key], engine.replacementRun.numberSpellings.readers) &&
+      differsOnlyInNumberText(
+        current[key],
+        desired[key],
+        engine.replacementRun.numberSpellings.respellings
+      )
   );
   if (respelled.length > 0) {
     throw numberSpellingRefusal(

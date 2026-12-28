@@ -126,10 +126,7 @@ const rows = SPELLINGS.flatMap(([given, type, written]) =>
     .filter((source) => SOURCES[source]!.list === (type === 'List<Number>'))
     .flatMap((source) =>
       Object.keys(KINDS).flatMap((kind) =>
-        LEVELS
-          // A child does not know its parent's Number texts: a number beside other digits is a limit.
-          .filter((level) => !(source === 'Sub beside digits' && level !== 'the stack'))
-          .map((level) => ({ given, type, written, source, kind, level }))
+        LEVELS.map((level) => ({ given, type, written, source, kind, level }))
       )
     )
 );
@@ -187,5 +184,15 @@ describe('cdkd diff over a replacement only a Number spelling causes (#9493)', (
     asAnEarlierCdkd(w, { 'y-007': 'y-7' });
     const { json } = await w.diff(template);
     expect(json).toMatch(/cdkd refuses to replace F: UserData differs/);
+  });
+
+  it('warns of it in a nested stack, which runs only when its row changes', async () => {
+    const w = new World();
+    const template = templateOf(w, 'a child given the joined text', 'create-only', 'Sub', 'Number', '007');
+    expect(await w.deploy(template)).toBeUndefined();
+    asAnEarlierCdkd(w, { 'y-007': 'y-7' });
+    const { json, text } = await w.diff(template);
+    expect(json).not.toMatch(/cdkd refuses to replace/);
+    expect(text).toMatch(/cdkd refuses to replace F: UserData differs/);
   });
 });

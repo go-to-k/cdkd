@@ -4,22 +4,9 @@
  */
 import type { ResourceChange } from '../types/state.js';
 import { CdkdError } from '../utils/error-handler.js';
+import type { RecordedSecretValues } from './secret-redaction.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { plainTextOf } from './padded-comparison.js';
-
-const NUMBER = /[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/g;
-
-/** Each number as its own text writes it; past 15 significant digits two share one double. */
-function asNumbers(leaf: string): string {
-  return plainTextOf(leaf).replace(NUMBER, (token) =>
-    token
-      .replace(/[eE].*$/, '')
-      .replace(/[^0-9]/g, '')
-      .replace(/^0+/, '').length > 15
-      ? token
-      : String(Number(token))
-  );
-}
 
 function textOf(value: unknown, map: (leaf: string) => string): string {
   return (
@@ -28,50 +15,93 @@ function textOf(value: unknown, map: (leaf: string) => string): string {
   );
 }
 
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether `recorded` is `desired` with some of its given texts written as their numbers. */
+function asEarlierText(
+  recorded: string,
+  desired: string,
+  pairs: ReadonlyArray<readonly [string, string]>
+): boolean {
+  let pattern = escaped(desired);
+  for (const [given, number] of pairs) {
+    pattern = pattern.split(escaped(given)).join(`(?:${escaped(given)}|${escaped(number)})`);
+  }
+  return new RegExp(`^${pattern}$`).test(recorded);
+}
+
 /**
- * Whether two values differ, and only by how numbers are spelled. `respellings` maps a given text
- * to its number's, for a number written beside other digits (`q2${N}`).
+ * Whether two values differ, and only by a Number parameter's spelling: `respellings` maps each
+ * given text to its number's (`numberRespellingsOf`), and writing some of the desired value's
+ * given texts as numbers gives the record, as sent or as its base64 text carries it.
  */
 export function differsOnlyInNumberText(
   recorded: unknown,
   desired: unknown,
-  respellings?: ReadonlyMap<string, string>
+  respellings: ReadonlyMap<string, string>
 ): boolean {
-  if (textOf(recorded, (leaf) => leaf) === textOf(desired, (leaf) => leaf)) return false;
-  if (textOf(recorded, asNumbers) === textOf(desired, asNumbers)) return true;
-  if (respellings === undefined || respellings.size === 0) return false;
+  if (respellings.size === 0) return false;
+  // Longest first: a given text holding a shorter one is matched whole.
   const pairs = [...respellings].sort(([x], [y]) => y.length - x.length);
-  const asEarlier = (leaf: string): string =>
-    pairs.reduce((out, [given, number]) => out.split(given).join(number), plainTextOf(leaf));
-  return textOf(recorded, plainTextOf) === textOf(desired, asEarlier);
+  return [(leaf: string) => leaf, plainTextOf].some((read) => {
+    const [then, now] = [textOf(recorded, read), textOf(desired, read)];
+    return then !== now && asEarlierText(then, now, pairs);
+  });
 }
 
-/** Whether a template value reads a parameter or another stack: a literal is the user's own edit. */
-export function readsInputs(node: unknown): boolean {
-  if (Array.isArray(node)) return node.some(readsInputs);
+/**
+ * Whether a template value reads one of `names` (a Number parameter given another spelling, or in
+ * a nested stack any parameter its parent passes) or another stack: never a literal edit.
+ */
+export function readsInputs(node: unknown, names: ReadonlySet<string>): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsInputs(item, names));
   if (node === null || typeof node !== 'object') return false;
   return Object.entries(node as Record<string, unknown>).some(
     ([key, value]) =>
-      (key === 'Ref' && typeof value === 'string' && !value.startsWith('AWS::')) ||
-      key === 'Fn::Sub' ||
+      (key === 'Ref' && typeof value === 'string' && names.has(value)) ||
+      (key === 'Fn::Sub' &&
+        [...(JSON.stringify(value) ?? '').matchAll(/\$\{([^}!]+)\}/g)].some(([, name]) =>
+          names.has(name!)
+        )) ||
       key === 'Fn::ImportValue' ||
       key === 'Fn::GetStackOutput' ||
       (key === 'Fn::GetAtt' && JSON.stringify(value).includes('Outputs.')) ||
-      readsInputs(value)
+      readsInputs(value, names)
   );
+}
+
+/** What a stack's refusal reads: the respellings, and the parameters that may carry them. */
+export interface NumberSpellings {
+  readonly respellings: ReadonlyMap<string, string>;
+  readonly readers: ReadonlySet<string>;
+}
+
+export const NO_NUMBER_SPELLINGS: NumberSpellings = { respellings: new Map(), readers: new Set() };
+
+/** A stack's spellings: its own respelled Numbers, and in a nested stack its parents'. */
+export function numberSpellingsOf(
+  givenTexts: ReadonlyMap<string, string | readonly string[]>,
+  inherited: ReadonlyMap<string, string> | undefined,
+  parameterNames: readonly string[]
+): NumberSpellings {
+  const handed = inherited !== undefined && inherited.size > 0;
+  return {
+    respellings: new Map([...(inherited ?? []), ...numberRespellingsOf(givenTexts)]),
+    readers: new Set([...givenTexts.keys(), ...(handed ? parameterNames : [])]),
+  };
 }
 
 /** The replacing rows of `change` that only a Number's spelling causes. */
 export function numberSpellingPaths(
   change: ResourceChange,
   properties: Readonly<Record<string, unknown>> | undefined,
-  respellings?: ReadonlyMap<string, string>
+  { respellings, readers }: NumberSpellings
 ): string[] {
   return (change.propertyChanges ?? [])
     .filter(
       (row) =>
         row.requiresReplacement === true &&
-        readsInputs(properties?.[row.path.split('.')[0]!]) &&
+        readsInputs(properties?.[row.path.split('.')[0]!], readers) &&
         differsOnlyInNumberText(row.oldValue, row.newValue, respellings)
     )
     .map((row) => row.path);
@@ -109,15 +139,31 @@ export function numberSpellingReplacementRefusal(
   stackName: string,
   changes: ReadonlyMap<string, ResourceChange>,
   resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
-  respellings?: ReadonlyMap<string, string>
+  spellings: NumberSpellings
 ): CdkdError | undefined {
+  if (spellings.respellings.size === 0) return undefined;
   for (const [logicalId, change] of changes) {
     if (change.changeType !== 'UPDATE') continue;
     const properties = Object.hasOwn(resources, logicalId)
       ? resources[logicalId]?.Properties
       : undefined;
-    const paths = numberSpellingPaths(change, properties, respellings);
+    const paths = numberSpellingPaths(change, properties, spellings);
     if (paths.length > 0) return numberSpellingRefusal(stackName, logicalId, paths);
   }
   return undefined;
 }
+
+const handedDown = new WeakMap<object, ReadonlyMap<string, string>>();
+
+/** Hands a nested stack, beside `bag`, the respellings of the texts its parent passes it. */
+export function passNumberRespellings(
+  bag: RecordedSecretValues | object,
+  respellings: ReadonlyMap<string, string> | undefined
+): void {
+  if (respellings === undefined || respellings.size === 0) handedDown.delete(bag);
+  else handedDown.set(bag, respellings);
+}
+
+export const numberRespellingsHandedTo = (
+  bag: object | undefined
+): ReadonlyMap<string, string> | undefined => (bag === undefined ? undefined : handedDown.get(bag));

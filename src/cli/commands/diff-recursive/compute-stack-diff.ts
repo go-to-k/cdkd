@@ -59,8 +59,8 @@ import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earli
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
 import {
-  numberRespellingsOf,
   numberSpellingReplacementRefusal,
+  numberSpellingsOf,
 } from '../../../deployment/number-spelling-refusal.js';
 import {
   asLoadedOf,
@@ -702,11 +702,16 @@ async function stackDiffOf(
   markUnfinishedChildRuns(changes, options.unfinishedChildren);
   ssmKeyRuns.mark(changes);
   blocking = [...blocking, ...planned.blocking];
+  const spellings = numberSpellingsOf(
+    givenTexts ?? new Map(),
+    options.inheritedInputs?.numberRespellings,
+    Object.keys(effectiveTemplate.Parameters ?? {})
+  );
   const respelled = numberSpellingReplacementRefusal(
     stackName,
     changes,
     effectiveTemplate.Resources ?? {},
-    numberRespellingsOf(givenTexts ?? new Map())
+    spellings
   )?.message;
   // A nested stack runs only when its row changes: its deploy may not reach the refusal.
   if (respelled !== undefined && options.previewMaskedInputs === true)
@@ -909,6 +914,7 @@ async function stackDiffOf(
     passedInputs: async (rowParameters) => ({
       classes: await classifyPassedParameters(rowParameters, inputSources),
       texts: await passedParameterTextsFor(rowParameters, inputSources),
+      numberRespellings: spellings.respellings,
     }),
     ...ssmWritesOf({
       plannedMoves,
