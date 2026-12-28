@@ -1,6 +1,7 @@
 import {
   destroySuspectsOf,
   destroyUnsettledMarker,
+  markedAtOf,
   unsettledByDeploy,
 } from '../../../state/destroy-unsettled.js';
 import { nestedChildStackName } from '../../nested-child-journal.js';
@@ -177,13 +178,18 @@ export async function reconcileDestroyUnsettled(
   const present = suspects.filter(([id]) => verdicts.get(id) !== 'gone').map(([id]) => id);
   const now = (deps.now ?? Date.now)();
   const since = markerSince(state) ?? now;
-  if (present.length > 0 && now - since < DESTROY_SETTLE_WINDOW_MS) {
-    state.destroyUnsettled = destroyUnsettledMarker(since, present, now, byDeploy);
-    const how = present.every((id) => verdicts.get(id) === 'present')
+  // Each suspect's window runs from its own latest delete: a later one restarts it.
+  const stamps = markedAtOf(state.destroyUnsettled);
+  const startOf = (id: string): number =>
+    Object.hasOwn(stamps, id) ? Math.max(since, stamps[id]!) : since;
+  const waiting = present.filter((id) => now - startOf(id) < DESTROY_SETTLE_WINDOW_MS);
+  if (waiting.length > 0) {
+    state.destroyUnsettled = destroyUnsettledMarker(since, waiting, now, byDeploy, stamps);
+    const how = waiting.every((id) => verdicts.get(id) === 'present')
       ? 'still exist in AWS'
       : 'were not confirmed gone from AWS';
     deps.logger.warn(
-      safeMsg`${present.length} resource(s) ${by} of ${stackName} may still be ` +
+      safeMsg`${waiting.length} resource(s) ${by} of ${stackName} may still be ` +
         safeMsg`deleting ${how}: their records are kept, and the next deploy checks them again.`
     );
   } else {

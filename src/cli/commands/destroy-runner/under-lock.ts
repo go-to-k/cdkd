@@ -98,7 +98,11 @@ import { ACCESS_KEY } from '../../../state/kept-access-keys.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { registerForceQuitFlush } from '../../../deployment/force-quit-journal.js';
-import { destroySuspectsOf, destroyUnsettledMarker } from '../../../state/destroy-unsettled.js';
+import {
+  destroySuspectsOf,
+  destroyUnsettledMarker,
+  markedAtOf,
+} from '../../../state/destroy-unsettled.js';
 import type { DestroyUnsettledMarker } from '../../../types/state.js';
 import { destroyMarkerNow, holdsDeletableRecord, newDeleteProgress } from './unsettled-marker.js';
 
@@ -181,6 +185,7 @@ export async function destroyStackUnderLock({
 
   const remainingResources: Record<string, ResourceState> = { ...state.resources };
   const priorSuspects = destroySuspectsOf(state);
+  const priorStamps = markedAtOf(state.destroyUnsettled);
   const deleteProgress = newDeleteProgress();
   let unsettledMarker: DestroyUnsettledMarker | undefined = state.destroyUnsettled;
   let forceQuitFlush: ReturnType<typeof registerForceQuitFlush> | undefined;
@@ -323,7 +328,8 @@ export async function destroyStackUnderLock({
           Date.now(),
           priorSuspects,
           remainingResources,
-          deleteProgress
+          deleteProgress,
+          priorStamps
         );
         if (nothingDeleted() && !outputsCleared) {
           forceQuitSave = ctx.stateBackend.saveState(stackName, regionForState, markedRecord());
@@ -692,7 +698,8 @@ export async function destroyStackUnderLock({
         Date.now(),
         priorSuspects,
         remainingResources,
-        deleteProgress
+        deleteProgress,
+        priorStamps
       );
       try {
         await ctx.stateBackend.saveState(stackName, regionForState, buildDestroySnapshot());

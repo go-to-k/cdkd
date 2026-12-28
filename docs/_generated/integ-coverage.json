@@ -5456,6 +5456,7 @@
         "superseded-sg-destroy-order",
         "tags-propagation",
         "verified-access-endpoint-policy",
+        "vpc-ipv6-block-reader",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -5980,6 +5981,9 @@
         "verified-access-endpoint-policy": [
           "l1",
           "literal"
+        ],
+        "vpc-ipv6-block-reader": [
+          "l1"
         ],
         "vpc-lambda": [
           "l2"
@@ -6759,6 +6763,7 @@
         "superseded-sg-destroy-order",
         "tags-propagation",
         "verified-access-endpoint-policy",
+        "vpc-ipv6-block-reader",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -7376,6 +7381,9 @@
         "verified-access-endpoint-policy": [
           "l1",
           "literal"
+        ],
+        "vpc-ipv6-block-reader": [
+          "l1"
         ],
         "vpc-lambda": [
           "l2"
@@ -15774,6 +15782,7 @@
         "type-change-replacement",
         "update-deleted-outside",
         "update-policy-mutations",
+        "vpc-ipv6-block-reader",
         "vpc-lookup",
         "wait-condition-handle",
         "wide-independent"
@@ -16394,6 +16403,9 @@
         "update-policy-mutations": [
           "l2",
           "literal"
+        ],
+        "vpc-ipv6-block-reader": [
+          "l1"
         ],
         "vpc-lookup": [
           "l2"

@@ -117,6 +117,7 @@ export function classifyFailedOp(
     // deleted id over it).
     return isRecreatedOldCopy(op, current, moves) ? 'skip-failed-noop' : 'skip-failed-mismatch';
   }
+  if (recreatedOwnRemoval(op, current, moves)) return 'skip-failed-noop';
   // A failed replacement applied nothing to the old record: never force-revert it.
   if (op.replacementOrphaned !== undefined || replacementNeverSwapped(op, siblings)) {
     return current.physicalId === op.physicalId &&
@@ -141,6 +142,23 @@ function isRecreatedOldCopy(
   return (
     moves !== undefined &&
     deepEqual(record.properties, withMovedDependencyValues(prev, prev.properties, moves))
+  );
+}
+
+/** A provider's own delete-first update whose removed resource a rollback re-created under a new id. */
+export function recreatedOwnRemoval(
+  op: FailedOperation,
+  record: ResourceState | undefined,
+  moves: RevisionMoves | undefined
+): boolean {
+  return (
+    op.changeType === 'UPDATE' &&
+    op.replacementAttempt === 'old-delete-sent' &&
+    op.oldDeletedBeforeCreate !== true &&
+    op.previousState !== undefined &&
+    record !== undefined &&
+    record.physicalId !== op.physicalId &&
+    isRecreatedOldCopy(op, record, moves)
   );
 }
 
