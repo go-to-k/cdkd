@@ -187,6 +187,7 @@ export async function updateDBCluster(
     // Before the log exports: AWS applies nothing else while it upgrades.
     if (majorUpgrade && process.env['CDKD_NO_WAIT'] !== 'true') {
       const upgraded = engineUpgradeApplied(logicalId, engineVersion);
+      upgraded(described);
       await this.waitForApplied(
         logicalId,
         'EngineVersion',

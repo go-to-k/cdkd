@@ -26,7 +26,7 @@ vi.mock('@aws-sdk/client-neptune', async (importOriginal) => ({
 import type { UpdateContext } from '../../../src/types/resource.js';
 import { NeptuneProvider } from '../../../src/provisioning/providers/neptune-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
-import { engineUpgradeApplied } from '../../../src/provisioning/providers/db-transition.js';
+import { engineUpgradeApplied, isMajorEngineChange } from '../../../src/provisioning/providers/db-transition.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 
 type Bag = Record<string, unknown>;
@@ -116,6 +116,15 @@ describe('a major upgrade leaves unchanged security groups out (#9635)', () => {
       expect(input['VpcSecurityGroupIds']).toEqual(['sg-a', 'sg-b']);
     });
 
+    it(`${type}: a replay to a record with no version leaves the old group out`, async () => {
+      const input = await modify(
+        { DBClusterParameterGroupName: 'old-family' },
+        { EngineVersion: major, DBClusterParameterGroupName: 'new-family' },
+        { replayingState: true }
+      );
+      expect(input['DBClusterParameterGroupName']).toBeUndefined();
+    });
+
     // The cluster stays on the new version, where AWS refuses the old family's group.
     it.each([
       ['major', major, undefined],
@@ -164,6 +173,13 @@ describe('a major upgrade leaves unchanged security groups out (#9635)', () => {
     for (let read = 0; read < 5; read++) expect(applied(old)).toBe(false);
     expect(() => applied(old)).toThrow(/did not complete the upgrade of L to EngineVersion 5\.0\.0/);
     expect(applied({ Status: 'available', EngineVersion: '5.0.0' })).toBe(true);
+  });
+
+  it('reads a version the template holds as a number', () => {
+    expect(isMajorEngineChange(15.4, 16.4, 'aurora-postgresql')).toBe(true);
+    expect(isMajorEngineChange(16.4, '16.9', 'aurora-postgresql')).toBe(false);
+    const read = { Status: 'available', EngineVersion: '16.4' };
+    expect(engineUpgradeApplied('L', 16.4)(read)).toBe(true);
   });
 
   it('an upgrade that ends in a failed status fails, and a major-only version matches', () => {

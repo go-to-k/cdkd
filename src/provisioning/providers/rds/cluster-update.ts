@@ -530,10 +530,8 @@ export async function updateDBCluster(
       // Stop inside the deadline: an upgrade AWS accepted and still runs is no failure.
       const until =
         Date.now() +
-        Math.min(
-          sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000),
-          enclosingDeadlineRemainingMs() - 30_000
-        );
+        Math.min(sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000), enclosingDeadlineRemainingMs()) -
+        30_000;
       let late = false;
       await this.waitForClusterState(
         logicalId,
@@ -543,7 +541,7 @@ export async function updateDBCluster(
       );
       if (late) {
         this.logger.warn(
-          safeMsg`DBCluster ${logicalId}: the upgrade to EngineVersion ${String(properties['EngineVersion'])} had not finished when cdkd stopped waiting; AWS accepted it and goes on with it`
+          safeMsg`DBCluster ${logicalId}: the engine upgrade had not finished when cdkd stopped waiting; AWS accepted it and goes on with it`
         );
       }
     }

@@ -276,7 +276,9 @@ export async function updateDBCluster(
         });
       }
       if (majorUpgrade) {
-        applied.set('EngineVersion', engineUpgradeApplied(logicalId, engineVersion));
+        const upgraded = engineUpgradeApplied(logicalId, engineVersion);
+        upgraded(described);
+        applied.set('EngineVersion', upgraded);
       }
       if (networkChange) {
         applied.set('NetworkType', (cluster) => cluster?.NetworkType === networkType);

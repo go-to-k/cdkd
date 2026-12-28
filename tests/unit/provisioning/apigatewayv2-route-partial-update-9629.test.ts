@@ -77,6 +77,17 @@ describe('UpdateRoute never carries AuthorizerId without AuthorizationType (#962
     expect(input).toMatchObject({ AuthorizerId: 'auth-b', AuthorizationType: 'JWT' });
   });
 
+  it.each([
+    ['live', {}],
+    ['recorded', { AuthorizationType: 'NONE' }],
+  ])('leaves a %s NONE out, so AWS refuses rather than keeps the route public', async (_l, extra) => {
+    const { AuthorizationType: _type, AuthorizerId: _id, ...rest } = BASE;
+    mockSend.mockResolvedValue({ AuthorizationType: 'NONE' });
+    const input = await sent({ ...rest, AuthorizerId: 'auth-b' }, { ...rest, ...extra });
+    expect(input['AuthorizerId']).toBe('auth-b');
+    expect(input).not.toHaveProperty('AuthorizationType');
+  });
+
   it('sends the recorded type when the template drops it in the same update', async () => {
     const { AuthorizationType: _dropped, ...rest } = BASE;
     const input = await sent({ ...rest, AuthorizerId: 'auth-b' }, BASE);

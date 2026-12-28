@@ -92,7 +92,7 @@ export function isMajorEngineChange(
   desired: unknown,
   engine?: unknown
 ): boolean {
-  if (typeof previous !== 'string' || typeof desired !== 'string') return false;
+  if (previous == null || desired == null) return false;
   // PostgreSQL numbers its major versions with one part since 10.
   const onePart = (version: string): boolean =>
     typeof engine === 'string' && engine.includes('postgres') && parseInt(version, 10) >= 10;
@@ -101,7 +101,8 @@ export function isMajorEngineChange(
       .split('.')
       .slice(0, onePart(version) ? 1 : 2)
       .join('.');
-  return major(previous) !== major(desired);
+  // A raw template can hold a number.
+  return major(String(previous as string)) !== major(String(desired as string));
 }
 
 /**
@@ -115,11 +116,14 @@ export function replayStaysOnNewMajor(
 ): boolean {
   return (
     context?.replayingState === true &&
-    isMajorEngineChange(
-      previousProperties['EngineVersion'],
-      properties['EngineVersion'],
-      properties['Engine']
-    )
+    previousProperties['EngineVersion'] != null &&
+    // With no old version on record, the failed deploy may have been a major upgrade.
+    (properties['EngineVersion'] == null ||
+      isMajorEngineChange(
+        previousProperties['EngineVersion'],
+        properties['EngineVersion'],
+        properties['Engine']
+      ))
   );
 }
 
@@ -138,7 +142,7 @@ export function engineUpgradeApplied(
 ) => boolean {
   // AWS picks the minor version when the template names only the major one.
   const reached = (live: string | undefined): boolean =>
-    live === version || live?.startsWith(`${String(version)}.`) === true;
+    live === String(version) || live?.startsWith(`${String(version)}.`) === true;
   let started = false;
   let back = 0;
   return (cluster) => {
