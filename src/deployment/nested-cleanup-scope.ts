@@ -149,6 +149,8 @@ export class NestedCleanupQueue {
       let draining = 0;
       let holdsSlot = counted;
       const drainBelow = async (inScope: (name: string) => boolean): Promise<void> => {
+        // Keep the slot: waiting for one here would hold back the pass's state save.
+        if (!waiting.some((entry) => inScope(entry.stackName))) return;
         draining++;
         if (holdsSlot) {
           holdsSlot = false;

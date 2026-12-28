@@ -114,6 +114,8 @@ describe('nested stack rows in the delete order, over generated templates', () =
           ).toBe(true);
         }
       }
+      const usesRow = (id: string): boolean =>
+        depsOf.get(id)!.some((dep) => rows.has(dep) || usesRow(dep));
       for (const node of nodes) {
         for (const row of rows.keys()) {
           const id = nestedNodeId(row);
@@ -123,6 +125,7 @@ describe('nested stack rows in the delete order, over generated templates', () =
             reaches(order, node.id).has(id) !== reaches(order, id).has(node.id),
             `seed ${seed}`
           ).toBe(true);
+          if (!usesRow(node.logicalId)) expect(reaches(order, node.id).has(id)).toBe(true);
         }
       }
     }
@@ -144,6 +147,27 @@ describe('nested stack rows in the delete order, over generated templates', () =
       { rows: ['Row'], dependenciesOf: (id) => template[id] ?? [] }
     );
     expect(reaches(order, nestedNodeId('Row'))).toEqual(new Set(['Q', 'Rule']));
+  });
+
+  it("follows a chain of the last template before an earlier deploy's direct dependency", () => {
+    const template: Record<string, string[]> = {
+      Rule: ['Row'],
+      Row: ['A'],
+      A: ['Idle'],
+      Idle: ['B'],
+      B: ['C'],
+    };
+    const order = cleanupDeleteOrder(
+      [
+        own('Rule', 'removal', ['Row']),
+        own('A', 'deferred', ['Idle']),
+        own('B', 'deferred', ['C']),
+        own('C', 'carried', ['Rule']),
+      ],
+      undefined,
+      { rows: ['Row'], dependenciesOf: (id) => template[id] ?? [] }
+    );
+    expect([...reaches(order, nestedNodeId('Row'))]).toEqual(['Rule']);
   });
 
   it("follows the last template before an earlier deploy's copy", () => {
@@ -331,6 +355,28 @@ describe('the queue', () => {
     await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, limit);
     expect(ran).toHaveLength(10);
     expect(most).toBe(limit);
+  });
+
+  it('saves right after its deletes when nothing is queued below', async () => {
+    const queue = new NestedCleanupQueue();
+    const events: string[] = [];
+    for (const name of ['R~A', 'R~B', 'R~C']) {
+      queue.enqueue({
+        stackName: name,
+        run: async ({ below }) => {
+          events.push(`${name} deleted`);
+          await below!.runRest();
+          events.push(`${name} saved`);
+          return { updatePartial: 0 };
+        },
+        abandon: () => undefined,
+        fail: () => ({ updatePartial: 0 }),
+      });
+    }
+    await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 1);
+    expect(events).toEqual(
+      ['R~A', 'R~B', 'R~C'].flatMap((name) => [`${name} deleted`, `${name} saved`])
+    );
   });
 
   it('names the rows below a stack once, through a level that queued nothing', () => {

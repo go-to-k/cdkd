@@ -68,17 +68,22 @@ export function cleanupDeleteOrder(
     index(byLogicalId, node.logicalId, node);
     index(byType, node.resourceType, node);
   }
+  const placed = nestedRows !== undefined && nestedRows.rows.length > 0 ? nestedRows : undefined;
+  const ofCarried: ImplicitDeleteEdge[] = [];
   for (const user of nodes) {
     for (const dep of user.dependencies) {
       if (dep === user.logicalId) continue;
       for (const used of byLogicalId.get(dep) ?? []) {
-        if (!bothRemovals(used.id, user.id)) strong.get(used.id)!.add(user.id);
+        if (bothRemovals(used.id, user.id)) continue;
+        if (placed !== undefined && (used.kind === 'carried' || user.kind === 'carried')) {
+          ofCarried.push({ before: user.id, after: used.id });
+        } else strong.get(used.id)!.add(user.id);
       }
     }
   }
-  if (nestedRows !== undefined && nestedRows.rows.length > 0) {
+  if (placed !== undefined) {
     // Before the edges inferred below, which yield to a recorded dependency.
-    existing.push(...placeNestedRows(strong, nodes, nestedRows));
+    existing.push(...placeNestedRows(strong, nodes, placed, ofCarried));
   }
   const records = Object.fromEntries(
     nodes.map((node) => [
@@ -149,7 +154,8 @@ function reachedFrom(waitsFor: Edges, starts: Iterable<string>): Set<string> {
 function placeNestedRows(
   waitsFor: Edges,
   nodes: readonly CleanupOrderNode[],
-  { rows, dependenciesOf }: NestedCleanupRows
+  { rows, dependenciesOf }: NestedCleanupRows,
+  directOfCarried: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
   const added: ImplicitDeleteEdge[] = [];
   const isRow = new Set(rows);
@@ -177,9 +183,13 @@ function placeNestedRows(
     }
   }
   // An earlier deploy's copy may follow an older template: its edges yield to the others.
-  const ofCarried = ({ before, after }: ImplicitDeleteEdge): boolean =>
+  const isOfCarried = ({ before, after }: ImplicitDeleteEdge): boolean =>
     byId.get(before)?.kind === 'carried' || byId.get(after)?.kind === 'carried';
-  for (const edge of [...wanted.filter((e) => !ofCarried(e)), ...wanted.filter(ofCarried)]) {
+  for (const edge of [
+    ...wanted.filter((e) => !isOfCarried(e)),
+    ...directOfCarried,
+    ...wanted.filter(isOfCarried),
+  ]) {
     if (reachedFrom(waitsFor, [edge.before]).has(edge.after)) continue;
     waitsFor.get(edge.after)!.add(edge.before);
     added.push(edge);
