@@ -8958,6 +8958,92 @@ describe('cdkd import', () => {
         }
       });
 
+      it('finds an EMR fleet whose cluster is named with Fn::GetAtt, in the root and in a child (#9557)', async () => {
+        const { EMRClient } = await import('@aws-sdk/client-emr');
+        const { EMRInstanceFleetConfigProvider } = await import(
+          '../../../src/provisioning/providers/emr-instance-fleet-config-provider.js'
+        );
+        const send = vi.spyOn(EMRClient.prototype, 'send').mockImplementation((async (command: {
+          input: { ClusterId: string };
+        }) => ({
+          InstanceFleets: [
+            { Id: `if-of-${command.input.ClusterId}`, InstanceFleetType: 'TASK' },
+          ],
+        })) as never);
+        const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
+        try {
+          const resources = {
+            Fleet: {
+              Type: 'AWS::EMR::InstanceFleetConfig',
+              Properties: {
+                ClusterId: { 'Fn::GetAtt': ['Cluster', 'Id'] },
+                InstanceFleetType: 'TASK',
+              },
+            },
+            Cluster: {
+              Type: 'AWS::EMR::Cluster',
+              Properties: { Name: 'c', Instances: {}, JobFlowRole: 'r', ServiceRole: 's' },
+            },
+          };
+          const childTemplatePath = join(dir, 'Child.nested.template.json');
+          writeFileSync(childTemplatePath, JSON.stringify({ Resources: resources }));
+          const tmpl = template({
+            ...resources,
+            Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } },
+          });
+          mockSynthesize.mockResolvedValue({
+            stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childTemplatePath } }],
+          });
+          mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+          const fleets = new EMRInstanceFleetConfigProvider();
+          const clusters = {
+            import: vi.fn(async ({ knownPhysicalId: id }: { knownPhysicalId: string }) => ({
+              physicalId: id,
+              attributes: { Id: id },
+            })),
+          };
+          mockGetProvider.mockImplementation((t: string) =>
+            t === 'AWS::EMR::Cluster' ? clusters : fleets
+          );
+          const node = (id: string, cluster: string) => ({
+            stackName: id,
+            physicalId: id,
+            resources: new Map([
+              ['Fleet', `if-of-${cluster}`],
+              ['Cluster', cluster],
+            ]),
+            nested: new Map(),
+          });
+          const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+          const root = node('P', 'j-ROOT');
+          root.resources.set('Child', childArn);
+          mockGetCfnResourceTree.mockResolvedValue({
+            ...root,
+            nested: new Map([['Child', node(childArn, 'j-CHILD')]]),
+          });
+
+          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+          const fleetIn = (stack: string) =>
+            (
+              mockSaveState.mock.calls.findLast((c) => c[0] === stack)![2] as {
+                resources: Record<string, { physicalId: string; properties: object }>;
+              }
+            ).resources['Fleet'];
+          expect(fleetIn('P')).toMatchObject({
+            physicalId: 'if-of-j-ROOT',
+            properties: { ClusterId: 'j-ROOT' },
+          });
+          expect(fleetIn('P~Child')).toMatchObject({
+            physicalId: 'if-of-j-CHILD',
+            properties: { ClusterId: 'j-CHILD' },
+          });
+        } finally {
+          send.mockRestore();
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
       it("writes the child's state under cdkd/<parent>~<child>/<region>/state.json with parentStack populated", async () => {
         const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
         try {

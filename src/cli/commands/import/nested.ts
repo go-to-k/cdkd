@@ -370,6 +370,11 @@ export async function importNestedStackChildrenRecursive(args: {
           override: childOverrides.get(logicalId),
           overrides: childOverrides,
           overrideFromCloudFormation: true,
+          siblings: (id) => {
+            const resourceType = childStateTemplate.Resources[id]?.Type;
+            const physicalId = childOverrides.get(id);
+            return resourceType && physicalId ? { resourceType, physicalId } : undefined;
+          },
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
           overrideReadsSecret: childDeployedOnlyEntry.get(logicalId)?.idFromSecret === true,
           conditions: childRouteConditions,

@@ -38,7 +38,7 @@ nothing. When you do pass `--resource` for one, use this form:
 | `AWS::SecretsManager::SecretTargetAttachment` (on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only) | The secret's ARN or name; the secret must already hold the declared target's connection keys. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SecretsManager::ResourcePolicy`, `AWS::SecretsManager::RotationSchedule` (on [AWS Emulator](aws-emulator.md#a-secret-does-not-rotate-or-has-no-resource-policy) only) | The secret's ARN or name; the secret must already hold a resource policy, or have rotation turned on, respectively. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SSM::Parameter` | The parameter name only. |
-| `AWS::CodeCommit::Repository` | The repository name, or its id (a UUID, which is CloudFormation's id for it). |
+| `AWS::CodeCommit::Repository` | The repository name. |
 | `AWS::EC2::EIP` | An `eipalloc-...` allocation id, a public IP, or `<publicIp>\|<allocationId>`. |
 | `AWS::EC2::InternetGateway` | The `igw-...` id. |
 | `AWS::EC2::RouteTable` | The `rtb-...` id. |
@@ -254,7 +254,19 @@ These types take the plain physical id: `AWS::SNS::Subscription`,
   kind attached to that VPC.
 - **`AWS::EMR::InstanceFleetConfig`** and **`AWS::EMR::InstanceGroupConfig`**:
   cdkd looks the id up in the cluster the template names (`ClusterId`,
-  `JobFlowId`), so import the cluster in the same run.
+  `JobFlowId`), which needs `elasticmapreduce:ListInstanceFleets` or
+  `elasticmapreduce:ListInstanceGroups`. A cluster in the same stack must be
+  imported in the same run; both `Ref` and `Fn::GetAtt` of its `Id` work. A
+  cluster id that comes from another stack (`Fn::ImportValue`) or from a
+  parameter is not known during the import, so the import of that resource
+  fails: write the id in the template for the import, and restore the
+  reference after it. The live fleet type or group role (`TASK`, `CORE`,
+  `MASTER`) must be the one the template declares.
+- **`AWS::CodeCommit::Repository`**: CloudFormation's id is the repository id
+  (a UUID). When cdkd takes that id from the CloudFormation stack, it finds the
+  repository by the template's `RepositoryName` and compares the id. When the name is not a
+  literal, or belongs to another repository, it searches the list of
+  repositories, which needs `codecommit:ListRepositories`.
 - **`AWS::BedrockAgentCore::Evaluator`**: cdkd turns a bare id into the ARN
   with `GetEvaluator`.
 - **`AWS::Lambda::MicrovmImage`**: a bare name is rejected.

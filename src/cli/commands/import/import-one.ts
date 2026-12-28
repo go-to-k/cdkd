@@ -20,7 +20,7 @@ import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.
 import { importRouteFor } from '../../../provisioning/provider-registry/import-route.js';
 import { getPrimaryIdentifierFields } from '../../../provisioning/cc-import-identifier.js';
 import { refuseIdOfAnotherAddress } from './address-in-id.js';
-import { substituteOverrideRefs } from './overrides.js';
+import { substituteOverrideRefs, substituteParentIdGetAtts } from './overrides.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
 import type { ImportOutcome, ImportRow, ImportTask } from './types.js';
 
@@ -80,7 +80,10 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       resource.Properties ?? {},
       region
     );
-    const properties = substituteOverrideRefs(pseudoResolved, overrides) as Record<string, unknown>;
+    const properties = substituteParentIdGetAtts(
+      substituteOverrideRefs(pseudoResolved, overrides),
+      (id) => task.siblings?.(id)
+    ) as Record<string, unknown>;
     const deployedResolved =
       cloudFormationDeployedProperties === undefined
         ? undefined

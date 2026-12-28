@@ -16,8 +16,7 @@ import {
   configurationsOf,
   ebsConfigurationOf,
 } from '../emr-cluster/readback.js';
-
-const CLUSTER_ID = /^j-[A-Z0-9]+$/;
+import { CLUSTER_ID, importClusterPart } from '../emr-cluster/import-part.js';
 
 export const getGroupReadbackKeys = (): readonly string[] => [
   'AutoScalingPolicy',
@@ -87,16 +86,13 @@ export async function importImpl(
   this: EMRInstanceGroupConfigProvider,
   input: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
-  const id = input.knownPhysicalId;
-  if (!id) return null;
-  const live = await this.readCurrentState(
-    id,
-    input.logicalId,
-    input.resourceType,
-    input.properties
-  );
-  if (live === undefined || live === RESOURCE_NOT_FOUND) return null;
-  return { physicalId: id, attributes: { Id: id, InstanceGroupId: id } };
+  return importClusterPart(input, {
+    noun: 'group',
+    clusterProperty: 'JobFlowId',
+    roleProperty: 'InstanceRole',
+    idAttribute: 'InstanceGroupId',
+    read: (id) => this.readCurrentState(id, input.logicalId, input.resourceType, input.properties),
+  });
 }
 
 /**

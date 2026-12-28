@@ -173,7 +173,10 @@ export class MigrateSmallStack extends cdk.Stack {
       consumerName: 'orders',
       streamArn: stream.streamArn,
     });
-    new codecommit.Repository(this, 'NamedRepo', { repositoryName: 'cdkd-migrate-named' });
+    // Still a literal in the template, so the import reads it by name.
+    new codecommit.Repository(this, 'NamedRepo', {
+      repositoryName: `cdkd-migrate-named-${cdk.Names.uniqueId(this).slice(-12)}`,
+    });
     // Its name is not known until the queue is imported, so only the repository id finds it.
     new codecommit.Repository(this, 'DerivedRepo', {
       repositoryName: cdk.Fn.join('-', ['repo', exampleQueue.queueName]),

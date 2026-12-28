@@ -78,7 +78,8 @@ export async function readCurrentState(
   };
 }
 
-const REPOSITORY_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** GetRepository refuses any other text, such as an unresolved dynamic reference. */
+const REPOSITORY_NAME = /^(?!.*\.git$)[\w.-]{1,100}$/;
 
 export async function importImpl(
   this: CodeCommitRepositoryProvider,
@@ -96,9 +97,7 @@ export async function importImpl(
   if (metadata?.repositoryName) {
     return { physicalId: name, attributes: this.toAttributes(metadata) };
   }
-  return known !== undefined && REPOSITORY_ID.test(known)
-    ? importByRepositoryId.call(this, known, templateName)
-    : null;
+  return null;
 }
 
 async function repositoryNamed(
@@ -126,7 +125,10 @@ async function importByRepositoryId(
       ? { physicalId: metadata.repositoryName, attributes: this.toAttributes(metadata) }
       : null;
   };
-  const named = templateName === undefined ? null : await adopt(templateName);
+  const named =
+    templateName !== undefined && REPOSITORY_NAME.test(templateName)
+      ? await adopt(templateName)
+      : null;
   if (named) return named;
   let nextToken: string | undefined;
   do {

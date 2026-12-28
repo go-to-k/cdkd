@@ -10,6 +10,7 @@ import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import { isPasteableIdent, safeMsg } from '../../../utils/display-safe.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
+import type { SiblingLookup } from './address-in-id.js';
 import type { CfnOverrideMergeStats, ImportRow } from './types.js';
 
 export function stackShown(stackName: string): string {
@@ -90,6 +91,32 @@ export function substituteOverrideRefs(value: unknown, overrides: Map<string, st
   for (const [k, v] of Object.entries(obj)) {
     defineOwnKey(result, k, substituteOverrideRefs(v, overrides));
   }
+  return result;
+}
+
+/**
+ * Attributes whose value is the physical id, for a parent that a child's import() looks up. Only
+ * `Ref` is substituted for the types left out.
+ */
+const PHYSICAL_ID_ATTRIBUTE: Readonly<Record<string, string>> = { 'AWS::EMR::Cluster': 'Id' };
+
+export function substituteParentIdGetAtts(value: unknown, siblings: SiblingLookup): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => substituteParentIdGetAtts(v, siblings));
+  const entries = Object.entries(value);
+  if (entries.length === 1 && entries[0]![0] === 'Fn::GetAtt') {
+    const getAtt: unknown = entries[0]![1];
+    const [target, attribute] =
+      typeof getAtt === 'string' ? getAtt.split('.') : Array.isArray(getAtt) ? getAtt : [];
+    const parent = typeof target === 'string' ? siblings(target) : undefined;
+    return parent !== undefined &&
+      Object.hasOwn(PHYSICAL_ID_ATTRIBUTE, parent.resourceType) &&
+      PHYSICAL_ID_ATTRIBUTE[parent.resourceType] === attribute
+      ? parent.physicalId
+      : value;
+  }
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of entries) defineOwnKey(result, k, substituteParentIdGetAtts(v, siblings));
   return result;
 }
 

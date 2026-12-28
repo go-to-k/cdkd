@@ -1163,6 +1163,22 @@ describe('CodeCommitRepositoryProvider', () => {
         expect(await byCfnId({})).toBeNull();
       });
 
+      it.each(['{{resolve:ssm:/app/repo:1}}', 'app.git', 'a'.repeat(101)])(
+        'lists for a template name that is no repository name: %s',
+        async (name) => {
+          mockSend
+            .mockResolvedValueOnce({
+              repositories: [{ repositoryName: 'my-repo', repositoryId: REPO_ID }],
+            })
+            .mockResolvedValueOnce({ repositoryMetadata: metadata() });
+          expect((await byCfnId({ RepositoryName: name }))?.physicalId).toBe('my-repo');
+          expect(sent()).toEqual([
+            ['ListRepositories', {}],
+            ['GetRepository', { repositoryName: 'my-repo' }],
+          ]);
+        }
+      );
+
       it('throws a failed read', async () => {
         mockSend.mockRejectedValueOnce(new Error('throttled'));
         await expect(byCfnId({ RepositoryName: 'my-repo' })).rejects.toThrow('throttled');
@@ -1171,21 +1187,10 @@ describe('CodeCommitRepositoryProvider', () => {
       });
     });
 
-    it('a typed UUID is a name first, then a repository id', async () => {
-      const uuid = '0a1b2c3d-1111-4222-8333-444455556666';
-      mockSend.mockResolvedValueOnce({ repositoryMetadata: metadata({ repositoryName: uuid }) });
-      expect((await provider.import(makeInput({ knownPhysicalId: uuid })))?.physicalId).toBe(uuid);
-      expect(mockSend).toHaveBeenCalledTimes(1);
-
-      mockSend
-        .mockRejectedValueOnce(notFound())
-        .mockResolvedValueOnce({
-          repositories: [{ repositoryName: 'my-repo', repositoryId: uuid }],
-        })
-        .mockResolvedValueOnce({ repositoryMetadata: metadata({ repositoryId: uuid }) });
-      expect((await provider.import(makeInput({ knownPhysicalId: uuid })))?.physicalId).toBe(
-        'my-repo'
-      );
+    it('reads a typed id as a name only', async () => {
+      mockSend.mockRejectedValueOnce(notFound());
+      expect(await provider.import(makeInput({ knownPhysicalId: REPO_ID }))).toBeNull();
+      expect(mockSend.mock.calls.map(([cmd]) => cmd.input)).toEqual([{ repositoryName: REPO_ID }]);
     });
   });
 

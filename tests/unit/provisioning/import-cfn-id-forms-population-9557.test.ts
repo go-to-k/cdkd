@@ -27,6 +27,8 @@ interface Verdict {
   properties?: Input;
   /** The id cdkd records; left out when it is CloudFormation's. */
   records?: string;
+  /** A second form, where which one CloudFormation gives is not known. */
+  orElse?: { cfnId: string; records: RegExp };
   /** AWS, by command name. It answers only the right address; left out when import asks nothing. */
   aws?: Record<string, (input: Input) => unknown>;
 }
@@ -37,7 +39,10 @@ const MIGRATED = 'measured, the migrate-from-cfn integration test';
 const ACCOUNT = '123456789012';
 const arn = (service: string, rest: string): string => `arn:aws:${service}:us-east-1:${ACCOUNT}:${rest}`;
 const has = (list: unknown, value: string): boolean => Array.isArray(list) && list.includes(value);
-const when = (ok: boolean, answer: object): object => (ok ? answer : {});
+const when = (ok: boolean, answer: object): object => {
+  if (!ok) throw new Error('asked for another resource');
+  return answer;
+};
 
 const REPOSITORY_ID = '0a1b2c3d-1111-4222-8333-444455556666';
 const LISTENER = arn('elasticloadbalancing', 'listener/app/lb/1/2');
@@ -195,9 +200,10 @@ const VERDICTS: Readonly<Record<string, Verdict>> = {
     cfnId: 'Cdkd862-Prop-O4qVCrQREIAT',
     properties: { VpnGatewayId: 'vgw-0a1', RouteTableIds: ['rtb-0a1'] },
     aws: {
-      DescribeRouteTables: () => ({
-        RouteTables: [{ RouteTableId: 'rtb-0a1', PropagatingVgws: [{ GatewayId: 'vgw-0a1' }] }],
-      }),
+      DescribeRouteTables: (i) =>
+        when(has(i.RouteTableIds, 'rtb-0a1'), {
+          RouteTables: [{ RouteTableId: 'rtb-0a1', PropagatingVgws: [{ GatewayId: 'vgw-0a1' }] }],
+        }),
     },
   },
   'AWS::ECS::Service': { evidence: DOCS, cfnId: arn('ecs', 'service/c/s') },
@@ -211,24 +217,24 @@ const VERDICTS: Readonly<Record<string, Verdict>> = {
     },
   },
   'AWS::EMR::InstanceFleetConfig': {
-    evidence: DOCS,
+    evidence: 'measured, issue #9557: the id only, not an import',
     cfnId: 'if-1A2B3C4D5E6F',
-    properties: { ClusterId: 'j-2AXXXXXXGAPLF' },
+    properties: { ClusterId: 'j-2AXXXXXXGAPLF', InstanceFleetType: 'TASK' },
     aws: {
       ListInstanceFleets: (i) =>
         when(i.ClusterId === 'j-2AXXXXXXGAPLF', {
-          InstanceFleets: [{ Id: 'if-1A2B3C4D5E6F', Status: { State: 'RUNNING' } }],
+          InstanceFleets: [{ Id: 'if-1A2B3C4D5E6F', InstanceFleetType: 'TASK' }],
         }),
     },
   },
   'AWS::EMR::InstanceGroupConfig': {
-    evidence: DOCS,
+    evidence: 'measured, issue #9557: a whole migration',
     cfnId: 'ig-1A2B3C4D5E6F',
-    properties: { JobFlowId: 'j-2AXXXXXXGAPLF' },
+    properties: { JobFlowId: 'j-2AXXXXXXGAPLF', InstanceRole: 'TASK' },
     aws: {
       ListInstanceGroups: (i) =>
         when(i.ClusterId === 'j-2AXXXXXXGAPLF', {
-          InstanceGroups: [{ Id: 'ig-1A2B3C4D5E6F', Status: { State: 'RUNNING' } }],
+          InstanceGroups: [{ Id: 'ig-1A2B3C4D5E6F', InstanceGroupType: 'TASK' }],
         }),
     },
   },
@@ -268,8 +274,9 @@ const VERDICTS: Readonly<Record<string, Verdict>> = {
   },
   'AWS::IAM::UserToGroupAddition': { evidence: MEASURED, cfnId: 'Cdkd8-Addi-3BB4TEEF1AVR' },
   'AWS::LakeFormation::DataLakeSettings': {
-    evidence: 'UNMEASURED: assumed to be the CatalogId and UniqueId attributes joined',
+    evidence: 'UNMEASURED: the CatalogId and UniqueId attributes joined, or the CatalogId alone',
     cfnId: `${ACCOUNT}|${REPOSITORY_ID}`,
+    orElse: { cfnId: ACCOUNT, records: new RegExp(`^${ACCOUNT}\\|[0-9a-f-]{36}$`) },
     aws: { GetDataLakeSettings: (i) => when(i.CatalogId === ACCOUNT, { DataLakeSettings: {} }) },
   },
   'AWS::Lambda::Permission': { evidence: MIGRATED, cfnId: 'S-RouteHandlerPermission-Ab12Cd34' },
@@ -359,7 +366,10 @@ const REF_IS_NOT_THE_CFN_ID: ReadonlySet<string> = new Set([
   'AWS::SQS::QueuePolicy',
 ]);
 
-const cases = Object.entries(VERDICTS);
+const cases = Object.entries(VERDICTS).flatMap(([type, { orElse, ...verdict }]) => [
+  { type, ...verdict },
+  ...(orElse ? [{ type, ...verdict, ...orElse }] : []),
+]);
 
 describe("import from CloudFormation's physical id", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -387,8 +397,8 @@ describe("import from CloudFormation's physical id", () => {
     expect(without).toEqual(['AWS::CloudFormation::Stack']);
   });
 
-  it.each(cases)('%s', async (resourceType, verdict) => {
-    const { cfnId, properties = {}, records = cfnId, aws = {} } = verdict;
+  it.each(cases)('$type from $cfnId', async (verdict) => {
+    const { type: resourceType, cfnId, properties = {}, records = cfnId, aws = {} } = verdict;
     const asked: string[] = [];
     vi.spyOn(smithyClient, 'send').mockImplementation(async (command) => {
       const name = command.constructor.name.replace(/Command$/, '');
@@ -406,9 +416,10 @@ describe("import from CloudFormation's physical id", () => {
       knownPhysicalIdFromCloudFormation: true,
       cloudFormationDeployedProperties: properties,
     });
-    expect(result?.physicalId).toBe(records);
+    if (typeof records === 'string') expect(result?.physicalId).toBe(records);
+    else expect(result?.physicalId).toMatch(records);
     if (verdict.aws === undefined) expect(asked).toEqual([]);
-    if (REF_IS_NOT_THE_CFN_ID.has(resourceType)) return;
+    if (typeof records !== 'string' || REF_IS_NOT_THE_CFN_ID.has(resourceType)) return;
     const bags = [properties, result?.attributes ?? {}];
     expect(
       cfnRefValueFromPhysicalId(resourceType, records, (keys) =>
