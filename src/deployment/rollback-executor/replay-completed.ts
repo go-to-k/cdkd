@@ -803,9 +803,12 @@ export async function replayRollbackUnbound(
         waiting.push({
           logicalId: op.logicalId,
           copy: undefined,
-          decide: async () => {
+          decide: async (interrupted) => {
             awaitingCreates.delete(op.logicalId);
-            await replayCreated(op);
+            if (!interrupted) return replayCreated(op);
+            // Left in state with its op unrun: the journal keeps it for a re-run.
+            keptCreates.add(op.logicalId);
+            result.interrupted = true;
           },
         });
         continue;

@@ -255,7 +255,6 @@ const REACH = [
   'refusing',
   'nestedDeletes',
   'delete:new',
-  'delete:old',
   'delete:moved-off',
   'delete:created',
   'delete:made',
@@ -388,8 +387,6 @@ const FLOORS: Record<Reach, number> = {
   refusing: 0.13,
   nestedDeletes: 0.27,
   'delete:new': 0.1,
-  // No generated journal records a replacement whose delete sends the copy it replaced.
-  'delete:old': 0,
   'delete:moved-off': 0.1,
   'delete:created': 0.46,
   'delete:made': 0.01,

@@ -59,15 +59,20 @@ interface World {
   /** Ctrl-C lands after the last step, as the moved-id cleanup is about to run. */
   interruptAtCleanup?: boolean;
   interruptFired?: boolean;
+  /** Deletes and warnings in the order they happened. */
+  timeline?: string[];
+  failUpdate?: string[];
+  options?: Record<string, unknown>;
 }
 
-async function replay(world: World): Promise<void> {
+async function replay(world: World): Promise<{ interrupted: boolean }> {
   const provider = {
     create: vi.fn(async (logicalId: string) => ({
       physicalId: logicalId === 'X' ? 'x-fresh-3' : `${logicalId}-created`,
       attributes: {},
     })),
     update: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
+      if (world.failUpdate?.includes(logicalId) === true) throw new Error('ValidationException');
       if (resourceType !== CR) return { physicalId, wasReplaced: false, attributes: {} };
       return {
         physicalId: `${logicalId}-moved`,
@@ -79,6 +84,7 @@ async function replay(world: World): Promise<void> {
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
       if (world.failCleanup === true && logicalId !== 'X') throw new Error('AccessDenied');
       world.deleted.push(`${logicalId}:${physicalId}`);
+      world.timeline?.push(`deleted ${logicalId}:${physicalId}`);
     }),
     getAttribute: vi.fn(),
   };
@@ -87,14 +93,18 @@ async function replay(world: World): Promise<void> {
     logger: {
       debug: vi.fn(),
       info: vi.fn(),
-      warn: (m: unknown) => world.warns.push(String(m)),
+      warn: (m: unknown) => {
+        world.warns.push(String(m));
+        world.timeline?.push(`warn ${String(m)}`);
+      },
       error: vi.fn(),
     },
     providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
     supersededResources: [],
   } as unknown as RollbackExecutorContext;
   const { rows } = world;
-  await replayRollback(world.ops, world.state, 'S', ctx, {
+  return replayRollback(world.ops, world.state, 'S', ctx, {
+    ...world.options,
     revisionMoves: new Map(),
     isInterrupted: () => {
       if (world.interruptAtCleanup !== true) return false;
@@ -285,4 +295,61 @@ describe('a new copy held only by queued moved-id copies (#9641)', () => {
       expect(listed(rerun)).toEqual([readerRow, 'X:x-new-2'].sort());
     }
   );
+
+  it('created resource: interrupted as the cleanup starts, it stays in state and the run reports the interrupt', async () => {
+    const world: World = { ...createdWorld(), interruptAtCleanup: true };
+    const result = await replay(world);
+    expect(world.interruptFired).toBe(true);
+    expect(result.interrupted).toBe(true);
+    expect(world.deleted).toEqual([]);
+    expect(world.state.X?.physicalId).toBe('x-c');
+    expect(listed(world)).toEqual(['R:r-fwd']);
+  });
+
+  const order = (world: World, keepNeedle: RegExp, deleted: string): [number, number] => [
+    world.timeline!.findIndex((e) => e.startsWith('warn ') && keepNeedle.test(e)),
+    world.timeline!.indexOf(`deleted ${deleted}`),
+  ];
+
+  it('a reader whose revert failed decides the hold at its step, before the cleanup', async () => {
+    const world: World = { ...splitWorld(), failUpdate: ['Dest'], timeline: [] };
+    await replay(world);
+    expect(world.deleted).not.toContain('X:x-new-2');
+    expect(listed(world)).toContain('X:x-new-2');
+    const [kept, cleaned] = order(world, /x-new-2\) was not deleted/, 'Reader:reader-old');
+    expect(cleaned).toBeGreaterThanOrEqual(0);
+    expect(kept).toBeGreaterThanOrEqual(0);
+    expect(kept).toBeLessThan(cleaned);
+  });
+
+  it('a queued reader that also holds the copy another way decides the hold at its step', async () => {
+    const world: World = {
+      ...oneStepWorld(),
+      timeline: [],
+      options: { orphanedReaders: new Map([['R', new Set(['X'])]]) },
+    };
+    await replay(world);
+    expect(world.deleted).not.toContain('X:x-new-2');
+    expect(listed(world)).toContain('X:x-new-2');
+    const [kept, cleaned] = order(world, /x-new-2\) was not deleted: R, left/, 'R:r-fwd');
+    expect(cleaned).toBeGreaterThanOrEqual(0);
+    expect(kept).toBeGreaterThanOrEqual(0);
+    expect(kept).toBeLessThan(cleaned);
+  });
+
+  it('a new copy waiting on the cleanup holds the new copy it reads only until its own decision', async () => {
+    const world = oneStepWorld();
+    world.state.X = { ...world.state.X!, dependencies: ['Y'], properties: { Tag: 'new', Peer: 'y-new-2' } };
+    world.ops[0] = { ...world.ops[0]!, properties: world.state.X.properties } as CompletedOperation;
+    world.state.Y = topic('y-new-2', 'new');
+    world.ops.push({
+      ...xOp(),
+      logicalId: 'Y',
+      physicalId: 'y-new-2',
+      previousState: topic('y-old-1', 'old'),
+    } as unknown as CompletedOperation);
+    await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd', 'X:x-new-2', 'Y:y-new-2']);
+    expect(listed(world)).toEqual([]);
+  });
 });
