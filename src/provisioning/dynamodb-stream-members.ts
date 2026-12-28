@@ -1,7 +1,7 @@
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { configStringRefusal, requireConfigObject } from './config-shape.js';
 import { policyDocumentMatchesDeclared } from './settle-after-own-write.js';
-import { noteTagSend } from './tag-sends.js';
+import { noteTagSend, planningTagsOf, tagHolderAt } from './tag-sends.js';
 
 export const STREAM_SPECIFICATION_KEY = 'StreamSpecification';
 export const STREAM_POLICY_KEY = 'ResourcePolicy';
@@ -143,11 +143,15 @@ export function planStreamMemberOps(
       .filter(([key, value]) => previous.get(key) !== value)
       .map(([Key, Value]) => ({ Key, Value }));
     if (tagsToSet.length > 0) tagOps.push({ kind: 'tag', tags: tagsToSet });
-    // A new stream starts without the tags of the one before it, as if every tag were replaced.
-    if (!options.freshStream) {
-      const set = new Map(tagsToSet.map(({ Key, Value }) => [Key, Value]));
-      noteTagSend({ declared: desired, set, removed: new Set(keysToRemove) });
-    }
+    const set = new Map(tagsToSet.map(({ Key, Value }) => [Key, Value]));
+    planningTagsOf([tagHolderAt(STREAM_SPECIFICATION_KEY)], () =>
+      noteTagSend({
+        declared: desired,
+        set,
+        removed: new Set(keysToRemove),
+        isFresh: options.freshStream,
+      })
+    );
   }
 
   const policyPut =

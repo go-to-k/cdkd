@@ -22,7 +22,7 @@ import {
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
 import { baselineHoldingExpected, tagMap } from '../expected-baseline.js';
-import { tagsNotSentIn, type TagSend } from '../../provisioning/tag-sends.js';
+import { OWN_TAGS, tagsNotSentIn, type TagSend } from '../../provisioning/tag-sends.js';
 import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
@@ -119,13 +119,18 @@ interface TagsNotSent {
 
 function notSentOf(
   { noted, sends }: TagsNotSent,
+  holder: string,
   declared: unknown
 ): ReadonlySet<string> | undefined {
   if (noted !== undefined || sends === undefined) return noted;
   const tags = tagMap(declared);
   return (
     tags &&
-    tagsNotSentIn(sends, new Map([...tags].map(([name, value]) => [name, String(value ?? '')])))
+    tagsNotSentIn(
+      sends,
+      holder,
+      new Map([...tags].map(([name, value]) => [name, String(value ?? '')]))
+    )
   );
 }
 
@@ -163,9 +168,9 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const shows = (key: string): boolean => {
       if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
       const only = isTagListKey(key)
-        ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, current[key]))
-        : sentNestedTagsOnly(record.resourceType, key, previous, current, (tags) =>
-            notSentOf({ sends: tagsNotSent?.sends }, tags)
+        ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, OWN_TAGS, current[key]))
+        : sentNestedTagsOnly(record.resourceType, key, previous, current, (holder, tags) =>
+            notSentOf({ sends: tagsNotSent?.sends }, holder, tags)
           );
       return !sentValueUnheld(
         cmp,

@@ -159,7 +159,7 @@ export function sentNestedTagsOnly(
   key: string,
   previous: Record<string, unknown>,
   current: Record<string, unknown>,
-  notSentOf: (declared: unknown) => ReadonlySet<string> | undefined
+  notSentOf: (holder: string, declared: unknown) => ReadonlySet<string> | undefined
 ): (bag: Record<string, unknown>) => Record<string, unknown> {
   const [was, now] = [previous, current].map((bag) => nestedTagHolders(resourceType, key, bag));
   if (now!.size === 0) return (bag) => bag;
@@ -167,6 +167,6 @@ export function sentNestedTagsOnly(
     mapNestedTagHolders(resourceType, key, bag, (holder, address) => {
       const [before, after] = [was!.get(address), now!.get(address)];
       if (before === undefined || after === undefined) return holder;
-      return sentTagsOnly('Tags', before, after, notSentOf(after['Tags']))(holder);
+      return sentTagsOnly('Tags', before, after, notSentOf(address, after['Tags']))(holder);
     });
 }

@@ -2,6 +2,7 @@
  * Tags of a part of a resource that its provider updates as a difference, like the resource's own.
  * A nested tag list sent whole with its property needs no entry: the write replaces it.
  */
+import { tagHolderAt } from '../provisioning/tag-sends.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { setOwn } from './expected-baseline.js';
 
@@ -23,6 +24,13 @@ export const NESTED_TAG_HOLDERS: ReadonlyMap<string, readonly string[]> = new Ma
     ],
   ],
 ]);
+
+/** Read only while the template declares tags there: a read without `Tags` does not say there are none. */
+const READ_WHERE_DECLARED: ReadonlySet<string> = new Set(['AWS::DynamoDB::Table']);
+
+/** Whether a read `holder` of nested tags shows them. */
+export const showsNestedTags = (resourceType: string, holder: Readonly<Bag> | undefined): boolean =>
+  holder !== undefined && (hasOwnKey(holder, 'Tags') || !READ_WHERE_DECLARED.has(resourceType));
 
 interface Step {
   key: string;
@@ -60,11 +68,11 @@ function mapAt(
   const { by } = step;
   let next: unknown = value;
   if (by === undefined) {
-    if (isBag(value)) next = mapAt(value, rest, `${address}/${step.key}`, change);
+    if (isBag(value)) next = mapAt(value, rest, address + tagHolderAt(step.key), change);
   } else if (Array.isArray(value)) {
     const entries = value.map((entry: unknown) =>
       isBag(entry) && typeof entry[by] === 'string'
-        ? mapAt(entry, rest, `${address}/${step.key}/${JSON.stringify(entry[by])}`, change)
+        ? mapAt(entry, rest, address + tagHolderAt([step.key, entry[by]]), change)
         : entry
     );
     if (entries.some((entry, index) => entry !== value[index])) next = entries;

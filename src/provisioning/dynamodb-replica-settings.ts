@@ -6,6 +6,7 @@ import {
   readContributorInsightsSpec,
 } from './dynamodb-contributor-insights.js';
 import { planTagDiff, readTagList, type CfnTagEntry } from './tag-list.js';
+import { tagHolderAt } from './tag-sends.js';
 import {
   coerceCfnBoolean,
   coerceCfnInteger,
@@ -18,6 +19,10 @@ export const PITR_KEY = 'PointInTimeRecoverySpecification';
 export const KINESIS_KEY = 'KinesisStreamSpecification';
 export const TABLE_POLICY_KEY = 'ResourcePolicy';
 export const REPLICA_STREAM_KEY = 'ReplicaStreamSpecification';
+
+export const replicaTagHolder = (region: string): string => tagHolderAt(['Replicas', region]);
+export const replicaStreamTagHolder = (region: string): string =>
+  tagHolderAt(['Replicas', region], REPLICA_STREAM_KEY);
 
 const DEFAULT_RECOVERY_PERIOD_DAYS = 35;
 

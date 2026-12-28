@@ -17,6 +17,7 @@ import {
 } from './table-helpers.js';
 import { refuseIndexCeilingsUnderProvisioned, refuseUnsendableUpdate } from './update-preflight.js';
 import { applyBillingModeUpdate, applyThroughputUpdates } from './update-billing.js';
+import { notePartsPlanned } from '../../tag-sends.js';
 import {
   applyIndexUpdates,
   applySseAndDeletionProtectionUpdates,
@@ -32,6 +33,7 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  notePartsPlanned();
   const region = await this.dynamoDBClient.config.region().catch(() => undefined);
   clearTagWrites('AWS::DynamoDB::Table', (arn) =>
     region === undefined

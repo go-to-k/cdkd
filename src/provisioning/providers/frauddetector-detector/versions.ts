@@ -24,6 +24,8 @@ import {
   type FraudApi,
 } from './api.js';
 import type { Owned } from './ownership.js';
+import { noteFreshTags } from '../../tag-list.js';
+import { planningTagsOf, tagHolderAt } from '../../tag-sends.js';
 import { DEFAULT_MODE, sameItems, sdkTags, type DetectorModel, type RuleModel } from './model.js';
 
 /** Rule and detector versions this operation created, for a failure to take back. */
@@ -92,6 +94,7 @@ export async function settleRules(
   const inUse = new Set((current?.rules ?? []).map(ruleRef));
   const settled: Rule[] = [];
   for (const rule of model.rules) {
+    const holder = tagHolderAt(['Rules', rule.id]);
     const versions = live
       .filter((r) => r.ruleId === rule.id)
       .sort((a, b) => byNumber(b.ruleVersion, a.ruleVersion));
@@ -99,7 +102,9 @@ export async function settleRules(
     const reuse = versions.find((r) => inUse.has(ruleRef(r as Rule)) && matches(rule, r));
     if (reuse !== undefined) {
       const recorded = previous.find((r) => r.id === rule.id)?.tags;
-      await applyTags(api, reuse.arn, recorded, rule.tags, resendTags);
+      await planningTagsOf([holder], () =>
+        applyTags(api, reuse.arn, recorded, rule.tags, resendTags)
+      );
       settled.push({ detectorId, ruleId: rule.id, ruleVersion: reuse.ruleVersion });
       continue;
     }
@@ -124,6 +129,7 @@ export async function settleRules(
     if (made?.ruleVersion === undefined) {
       throw new Error('Fraud Detector returned no version for a rule it created');
     }
+    planningTagsOf([holder], () => noteFreshTags(rule.tags));
     created.rules.push(made);
     settled.push({ detectorId, ruleId: rule.id, ruleVersion: made.ruleVersion });
   }

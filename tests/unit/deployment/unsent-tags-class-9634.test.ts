@@ -31,8 +31,10 @@ import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
 import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
-import { planTagDiff } from '../../../src/provisioning/tag-list.js';
-import { collectingTagSends, type TagSend } from '../../../src/provisioning/tag-sends.js';
+import { DBPROXY_TAG_OPTIONS, noteFreshTags, planTagDiff } from '../../../src/provisioning/tag-list.js';
+import {
+  collectingTagSends, notePartsPlanned, OWN_TAGS, planningTagsOf, tagHolderAt, type TagSend,
+} from '../../../src/provisioning/tag-sends.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
 type Bag = Record<string, unknown>;
@@ -85,6 +87,14 @@ function nested(path: string): Pick<Row, 'key' | 'spell' | 'holder'> {
 const NESTED_ROWS: Row[] = [...NESTED_TAG_HOLDERS].flatMap(([type, paths]) =>
   paths.map((path) => ({ type, ...nested(path), ...routeOf(type) }))
 );
+/** The part a nested row's tags are of: the first entry of each list. */
+const addressOf = ({ holder }: Row): string =>
+  holder === undefined
+    ? OWN_TAGS
+    : tagHolderAt(...holder.split('.').map((part) => {
+        const [name = '', by] = part.replace(']', '').split('[');
+        return by === undefined ? name : ([name, 'us-east-1'] as const);
+      }));
 /** Applied when the resource is created only: no update changes one of these tags. */
 const NOT_A_TAG_KEY = ['AWS::Cognito::UserPoolReplica'];
 
@@ -226,7 +236,15 @@ async function check(
   const sends: TagSend[] = [];
   // Only an SDK provider that sends the difference says so (`tag-sends-class-9634.test.ts`).
   const isNoted = row.provisionedBy === 'sdk' && wrote === 'the changed tags';
-  if (isNoted) collectingTagSends(sends, () => planTagDiff(list(from), list(to)));
+  const isPart = row.provisionedBy === 'sdk' && row.holder !== undefined;
+  collectingTagSends(sends, () => {
+    if (isPart) notePartsPlanned();
+    planningTagsOf([addressOf(row)], () => {
+      if (isNoted) planTagDiff(list(from), list(to));
+      // A part takes every tag only when AWS makes it anew.
+      else if (isPart) noteFreshTags(list(to));
+    });
+  });
   const now = await write(kind, row, from, to, isUnread ? 'unread' : baseline, live, sends);
   const { keys, refused } = await driftOf(row, now, live);
   // Of the tags the write left alone, does AWS hold one neither the template nor the baseline has?
@@ -386,6 +404,108 @@ describe('nested tags', () => {
   });
 });
 
+describe('each part is judged by its own plan', () => {
+  const type = 'AWS::DynamoDB::GlobalTable';
+  const replicas = (here: Tags, there: Tags): Bag[] => [
+    { Region: 'us-east-1', Tags: list(here) }, { Region: 'eu-west-1', Tags: list(there) },
+  ];
+  const row: Row = { type, key: 'Replicas', spell: (tags) => tags, ...routeOf(type) };
+  const [red, blue] = [{ color: 'red', team: 'core' }, { color: 'blue', team: 'core' }];
+  const bagsOf = (value: unknown): Tags[] => (value as Bag[]).map((entry) => tagsAsMap(entry['Tags']));
+
+  async function run(
+    kind: 'deploy' | 'rollback', [from, to]: [Bag[], Bag[]], accepted: Bag[], live: Bag[], planned: [string, Tags, Tags]
+  ): Promise<{ baseline: Tags[]; keys: string[]; refused: string[] }> {
+    const spelled = (value: Bag[]): ResourceState => ({ ...recordOf(row, {}), properties: { Replicas: value } });
+    const [prior, target] = [{ ...spelled(from), observedProperties: { Replicas: accepted } }, spelled(to)];
+    const [region, was, now] = planned;
+    const sends: TagSend[] = [];
+    collectingTagSends(sends, () => {
+      notePartsPlanned();
+      planningTagsOf([tagHolderAt(['Replicas', region])], () => planTagDiff(list(was), list(now)));
+    });
+    const read = { Replicas: live };
+    if (kind === 'deploy') {
+      const deps = { logger, providerRegistry: { getProviderFor: () => row } as never };
+      await installExpectedBaseline(deps, 'R', target, structuredClone(read), { R: target }, prior, undefined, [], undefined, sends);
+      await markUnappliedSentKeys(logger, row, 'R', target, prior, read, undefined, { sends });
+    } else {
+      const { baseline } = await baselineAfterRevert({
+        logicalId: 'R', record: { ...target, observedProperties: prior.observedProperties! }, earlier: prior.observedProperties,
+        proof: undefined, tagSends: sends, reverted: [prior.properties!], converged: new Set(), read, provider: row.provider, logger,
+      });
+      target.observedProperties = baseline;
+    }
+    const drift = await computeDriftChanges({
+      resource: target, logicalId: 'R', provider: row.provider, comparisonBaseline: target.observedProperties!, aws: read,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    return {
+      baseline: bagsOf(target.observedProperties!['Replicas']),
+      keys: [...new Set(drift.map(({ path }) => path.split(/[.[]/)[0]!))],
+      refused: sentUnshownDriftKeys(target, { changes: drift, awsProperties: read } as never),
+    };
+  }
+
+  it.each(['deploy', 'rollback'] as const)('a %s that leaves a replica alone removed nothing from it', async (kind) => {
+    const extra = { ...red, extra: 'x' };
+    const { baseline, keys, refused } = await run(
+      kind, [replicas(red, red), replicas(blue, red)], replicas(red, extra), replicas(blue, red), ['us-east-1', red, blue]
+    );
+    expect({ baseline, keys, refused }).toEqual({ baseline: [blue, extra], keys: ['Replicas'], refused: [] });
+  });
+
+  it.each(['deploy', 'rollback'] as const)('a tag a %s sends to one replica is not one it sent to the other', async (kind) => {
+    const [next, hand] = [{ color: 'red', team: 'next' }, { color: 'red', team: 'hand' }];
+    const { baseline, keys, refused } = await run(
+      kind, [replicas(red, red), replicas(red, next)], replicas(red, red), replicas(hand, next), ['eu-west-1', red, next]
+    );
+    expect({ baseline, keys, refused }).toEqual({ baseline: [red, next], keys: ['Replicas'], refused: [] });
+  });
+});
+
+describe('stream tags, read only while the template declares them', () => {
+  const type = 'AWS::DynamoDB::Table';
+  const row: Row = { type, key: 'StreamSpecification', spell: (tags) => tags, ...routeOf(type) };
+  const block = (tags: Tags | undefined, view = 'KEYS_ONLY'): Bag => ({
+    StreamViewType: view, ...(tags && { Tags: list(tags) }),
+  });
+  const [own, withOrg] = [{ team: 'core' }, { team: 'core', org: 'o' }];
+  const stream = tagHolderAt('StreamSpecification');
+  const plan = (from: Tags, to: Tags) => () => planTagDiff(list(from), list(to));
+
+  it.each<[string, Bag, Bag, Bag, Bag, Bag, () => unknown]>([
+    // name, from, to, earlier baseline, live, expected, plan
+    ['the first ones, beside an outside tag nobody could see', block(undefined), block(own), block(undefined), block(withOrg), block(withOrg), plan({}, own)],
+    ['the first ones, where one sent reads back changed', block(undefined), block(own), block(undefined), block({ team: 'core' }), block(own), plan({}, own)],
+    ['the last ones, beside an accepted outside tag', block(own), block(undefined), block(withOrg), block(undefined), block(undefined), plan(own, {})],
+    ['a stream made anew, without the accepted outside tag', block(own), block(own, 'NEW_IMAGE'), block(withOrg), block(own, 'NEW_IMAGE'), block(own, 'NEW_IMAGE'), () => noteFreshTags(list(own))],
+    ['the same stream, whose accepted tag was removed by hand', block({ team: 'old' }), block(own), block({ team: 'old', org: 'o' }), block(own), block(withOrg), plan({ team: 'old' }, own)],
+  ])('%s', async (_name, from, to, earlier, live, expected, planned) => {
+    const sends: TagSend[] = [];
+    collectingTagSends(sends, () => {
+      notePartsPlanned();
+      // The table's own tags have the same names.
+      planTagDiff(list(own), list(own));
+      planningTagsOf([stream], planned);
+    });
+    const record = (value: Bag): ResourceState => ({ ...recordOf(row, {}), properties: { StreamSpecification: value } });
+    const prior = { ...record(from), observedProperties: { StreamSpecification: earlier } };
+    const target = record(to);
+    const read = { StreamSpecification: live };
+    await installExpectedBaseline(
+      { logger, providerRegistry: { getProviderFor: () => row } as never }, 'R', target, structuredClone(read), { R: target }, prior, undefined, [], undefined, sends
+    );
+    expect(target.observedProperties).toEqual({ StreamSpecification: expected });
+    const { baseline } = await baselineAfterRevert({
+      logicalId: 'R', record: { ...record(to), observedProperties: prior.observedProperties }, earlier: prior.observedProperties,
+      // The record a rollback restores has a baseline of its own.
+      proof: { StreamSpecification: expected }, tagSends: sends, reverted: [prior.properties!], converged: new Set(), read, provider: row.provider, logger,
+    });
+    expect(baseline).toEqual({ StreamSpecification: expected });
+  });
+});
+
 describe('what the earlier baseline can say', () => {
   const row = KINDS.find((kind) => kind.key === 'Tags' && kind.spell === list && kind.provisionedBy === 'sdk')!;
   const [from, to] = [{ color: 'red', team: 'core' }, { color: 'blue', team: 'core' }];
@@ -438,6 +558,21 @@ describe('what the earlier baseline can say', () => {
       deps, 'R', target, { Tags: list({ color: 'blue', team: 'hand' }) }, { R: target }, prior
     );
     expect(tagsAsMap(target.observedProperties!['Tags'])).toEqual({ color: 'blue', team: '1' });
+  });
+
+  it('a tag without a value, which AWS answers as an empty one, was applied', async () => {
+    const prior = recordOf(row, from, from);
+    const target = recordOf(row, to);
+    target.properties = { Tags: [{ Key: 'color' }, { Key: 'team', Value: 'core' }] };
+    target.observedProperties = { Tags: list({ color: '', team: 'core' }) };
+    const read = { Tags: list({ color: '', team: 'hand' }) };
+    const sends: TagSend[] = [];
+    collectingTagSends(sends, () =>
+      planTagDiff(prior.properties!['Tags'], target.properties!['Tags'], DBPROXY_TAG_OPTIONS)
+    );
+    await markUnappliedSentKeys(logger, row, 'R', target, prior, read, undefined, { sends });
+    expect((await driftOf(row, target, { color: '', team: 'hand' })).refused).toEqual([]);
+    expect(target.unsettledProperties).toBeUndefined();
   });
 
   it('a number AWS answers as text was applied, so a revert of another tag is not refused', async () => {

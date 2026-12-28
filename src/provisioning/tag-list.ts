@@ -151,6 +151,14 @@ export function planTagDiff(
   return plan;
 }
 
+/** For a create that carries all of `desired`: what the last holder of these tags had is gone. */
+export function noteFreshTags(desired: unknown): void {
+  const tags = readTagList(desired, 'desired');
+  if (tags.kind !== 'tags') return;
+  const declared = toTagMap(tags.tags);
+  noteTagSend({ declared, set: declared, removed: new Set(), isFresh: true });
+}
+
 export function compareTagLists(
   recorded: unknown,
   desired: unknown,

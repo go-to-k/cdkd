@@ -90,6 +90,8 @@ import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
 import { updatePhaseIndexes } from './update-indexes.js';
 import { disableRemovedStream } from './stream-removal.js';
+import { notePartsPlanned, planningTagsOf } from '../../tag-sends.js';
+import { replicaTagHolder } from '../../dynamodb-replica-settings.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
@@ -204,6 +206,7 @@ export async function updateInScope(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  notePartsPlanned();
   if (context?.desiredFromAwsReadback === true) {
     properties = keepUnreadReplicaMembers(properties, previousProperties);
   }
@@ -804,14 +807,17 @@ export async function applyTagDiffOnClient(
   maskSecrets: SecretMasker = (text) => text,
   region?: string
 ): Promise<void> {
-  const plan = planTagDiff(oldTagsRaw, newTagsRaw);
+  // Unsettled Replicas: re-send every template tag, but remove only recorded tags the template
+  // dropped, never live-only ones.
+  const { plan, toSet } = planningTagsOf([replicaTagHolder(region ?? '')], () => {
+    const plan = planTagDiff(oldTagsRaw, newTagsRaw);
+    const all = isUnsettled('Replicas') ? planTagDiff(undefined, newTagsRaw).set : undefined;
+    return { plan, toSet: all ?? plan.set };
+  });
   const tagWarning = tagPlanWarning(plan, resourceType, id);
   if (tagWarning !== undefined) {
     this.logger.warn(maskSecrets(tagWarning));
   }
-  // Unsettled Replicas: re-send every template tag, but remove only recorded tags the template
-  // dropped, never live-only ones.
-  const toSet = isUnsettled('Replicas') ? planTagDiff(undefined, newTagsRaw).set : plan.set;
   const tagsToAdd = [...toSet].map(([k, v]) => ({ Key: k, Value: v }));
   const tagsToRemove = plan.remove;
   if (tagsToRemove.length > 0 || tagsToAdd.length > 0) markUnsettled('Replicas');

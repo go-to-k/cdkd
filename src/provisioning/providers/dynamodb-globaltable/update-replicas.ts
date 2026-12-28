@@ -36,6 +36,9 @@ import type { UpdatePhaseTableResult } from './update-table.js';
 import { indexNamesOf, withoutReplicasIn } from './scalable-target-regions.js';
 import { applyRegionalTarget, removeReplicaTargets } from './scaling-leftovers.js';
 import { recordedPreviousOf } from '../../cloud-control/unapplied-update.js';
+import { noteFreshTags } from '../../tag-list.js';
+import { planningTagsOf } from '../../tag-sends.js';
+import { replicaTagHolder } from '../../dynamodb-replica-settings.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export type UpdatePhaseReplicasResult = Awaited<ReturnType<typeof updatePhaseReplicas>>;
@@ -182,6 +185,7 @@ export async function updatePhaseReplicas(
     );
 
     const newReplicaTags: unknown = replica['Tags'];
+    planningTagsOf([replicaTagHolder(region)], () => noteFreshTags(newReplicaTags));
     throwIfDeadlineExpired();
     await this.applyCrossRegionReplicaTagsDiff(
       tableArn,

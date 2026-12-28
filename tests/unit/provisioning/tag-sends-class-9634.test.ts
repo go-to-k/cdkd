@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { S3Client } from '@aws-sdk/client-s3';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { isTagListKey } from '../../../src/cli/commands/drift/revert-merge.js';
-import { collectingTagSends, tagsNotSentIn, type TagSend } from '../../../src/provisioning/tag-sends.js';
+import {
+  collectingTagSends, OWN_TAGS, tagHolderAt, tagsNotSentIn, tagsRemovedIn, type TagSend,
+} from '../../../src/provisioning/tag-sends.js';
 import { NESTED_TAG_HOLDERS } from '../../../src/deployment/nested-tags.js';
 import { isWriteCommand } from '../../../src/utils/accepted-writes.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -68,6 +70,7 @@ const NEEDS: Record<string, { id?: string; properties?: Bag; state?: string }> =
   },
   'AWS::SSM::Parameter': { properties: { Value: 'v', Type: 'String' } },
   'AWS::Connect::Instance': { properties: { Attributes: { InboundCalls: true, OutboundCalls: true } } },
+  'AWS::DynamoDB::GlobalTable': { properties: { BillingMode: 'PAY_PER_REQUEST' } },
   'AWS::EC2::EIP': { id: '192.0.2.1|eipalloc-1' },
   'AWS::FraudDetector::Detector': {
     id: 'arn:aws:any:us-east-1:123456789012:kind/id-1',
@@ -120,8 +123,8 @@ const reached = { every: [] as string[], none: [] as string[] };
 
 /** Runs the update that changes `color`, and reads its calls. */
 async function runUpdate(
-  type: string, key: string, spell: (tags: Tags) => unknown
-): Promise<{ notSent: ReadonlySet<string> | undefined; isSent: boolean; isResent: boolean }> {
+  type: string, key: string, spell: (tags: Tags) => unknown, holder: string = OWN_TAGS
+): Promise<{ notSent: ReadonlySet<string> | undefined; isSent: boolean; isResent: boolean; sends: TagSend[] }> {
   sent.length = 0;
   const sends: TagSend[] = [];
   const { id = 'id-1', properties = {} } = NEEDS[type] ?? {};
@@ -139,7 +142,8 @@ async function runUpdate(
   return {
     isResent: writes.some((text) => text.includes(TO['team']!)),
     isSent: writes.some((text) => text.includes(TO['color']!)),
-    notSent: tagsNotSentIn(sends, new Map(Object.entries(TO))),
+    notSent: tagsNotSentIn(sends, holder, new Map(Object.entries(TO))),
+    sends,
   };
 }
 
@@ -198,13 +202,56 @@ describe('the same for tags inside another property', () => {
       ...{ ruleId: 'r', expression: 'x > 1', language: 'DETECTORPL' },
       ...(!isOutcome && { outcomes: ['o'] }),
     };
-    const { notSent, isSent, isResent } = await runUpdate(type, path.split(/[.[]/)[0]!, NESTED[type]![path]!);
+    const ids: Record<string, string> = { Region: 'us-east-1', RuleId: 'r' };
+    const holder = tagHolderAt(...path.split('.').map((part) => {
+      const [name = '', by] = part.replace(']', '').split('[');
+      return by === undefined ? name : ([name, ids[by] ?? (isOutcome ? 'o' : 'n')] as const);
+    }));
+    const { notSent, isSent, isResent } = await runUpdate(type, path.split(/[.[]/)[0]!, NESTED[type]![path]!, holder);
     expect({ isSent, isResent, notSent }).toEqual({ isSent: true, isResent: false, notSent: new Set(['team']) });
   });
 });
 
+describe('each part has its own plan', () => {
+  const list = (tags: Tags): Bag[] => Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
+  const names = new Set(Object.keys(TO));
+  const [local, remote] = ['us-east-1', 'eu-west-1'].map((region) => tagHolderAt(['Replicas', region]));
+
+  it.each([
+    ['the local', local!, remote!, (tags: Tags) => [tags, FROM]],
+    ['another', remote!, local!, (tags: Tags) => [FROM, tags]],
+  ] as const)('of two replicas, where the tags of %s one change', async (_name, changed, other, tagsOf) => {
+    held = { RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' };
+    const { sends } = await runUpdate('AWS::DynamoDB::GlobalTable', 'Replicas', (tags) => {
+      const [here, there] = tagsOf(tags);
+      return [{ Region: 'us-east-1', Tags: list(here!) }, { Region: 'eu-west-1', Tags: list(there!) }];
+    });
+    expect(tagsNotSentIn(sends, changed, new Map(Object.entries(TO)))).toEqual(new Set(['team']));
+    expect(tagsNotSentIn(sends, other, new Map(Object.entries(FROM)))).toEqual(names);
+    expect(tagsRemovedIn(sends, other, names)).toEqual(new Set());
+  });
+
+  it.each<[string, string, string, string, Bag, (tags: Tags) => unknown]>([
+    ['a stream', 'AWS::DynamoDB::Table', 'StreamSpecification', tagHolderAt('StreamSpecification'),
+      { StreamSpecification: { StreamEnabled: true, StreamViewType: 'KEYS_ONLY' } },
+      (tags) => ({ StreamViewType: tags === TO ? 'NEW_IMAGE' : 'KEYS_ONLY', Tags: list(TO) })],
+    ['a replica', 'AWS::DynamoDB::GlobalTable', 'Replicas', remote!, { RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' },
+      (tags) => [{ Region: 'us-east-1' }, ...(tags === TO ? [{ Region: 'eu-west-1', Tags: list(TO) }] : [])]],
+    ['a rule version', 'AWS::FraudDetector::Detector', 'Rules', tagHolderAt(['Rules', 'r']),
+      { name: 'n', ruleId: 'r', expression: 'x > 1', language: 'DETECTORPL', outcomes: ['o'] },
+      (tags) => [{ RuleId: 'r', Expression: tags === TO ? 'x > 2' : 'x > 1', Language: 'DETECTORPL', Outcomes: [{ Name: 'o' }], Tags: list(TO) }]],
+  ])('%s made anew lost the tags of the one before it', async (_name, type, key, holder, answers, spell) => {
+    held = answers;
+    const { sends } = await runUpdate(type, key, spell);
+    expect(sends.filter((send) => send.holder === holder && send.isFresh === true)).not.toEqual([]);
+    expect(tagsRemovedIn(sends, holder, names)).toBeUndefined();
+    expect(tagsNotSentIn(sends, holder, new Map(Object.entries(TO)))).toEqual(new Set());
+  });
+});
+
 describe('what the plans say', () => {
-  const plan = (from: Tags, to: Tags): TagSend => ({
+  const plan = (from: Tags, to: Tags, holder: string = OWN_TAGS): TagSend => ({
+    holder,
     declared: new Map(Object.entries(to)),
     set: new Map(Object.entries(to).filter(([name, value]) => from[name] !== value)),
     removed: new Set(Object.keys(from).filter((name) => !(name in to))),
@@ -215,9 +262,10 @@ describe('what the plans say', () => {
     ['one plan', [plan(FROM, TO)], ['team']],
     ['none, for a provider that sends every tag or a Cloud Control update', [], undefined],
     ['one for other tags, as those of a replica', [plan({}, { other: 'x' })], undefined],
+    ['one for the same tags of a part', [plan(FROM, TO, '/Part')], undefined],
     ['a second one that sends every tag, after an unfinished update', [plan(FROM, TO), plan({}, TO)], []],
     ['a retry that sent another set', [plan(FROM, TO), plan(TO, { ...TO, team: 'old' })], []],
   ])('%s', (_name, sends, expected) => {
-    expect(tagsNotSentIn(sends, declared)).toEqual(expected && new Set(expected));
+    expect(tagsNotSentIn(sends, OWN_TAGS, declared)).toEqual(expected && new Set(expected));
   });
 });

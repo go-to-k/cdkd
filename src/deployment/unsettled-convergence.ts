@@ -316,9 +316,9 @@ function withAttemptedTags(
   return [...((recorded as unknown[] | undefined) ?? []), ...removable];
 }
 
-/** AWS answers a number or a boolean of the template as text. */
-const tagText = (value: unknown): string | undefined =>
-  JSON.stringify(typeof value === 'number' || typeof value === 'boolean' ? String(value) : value);
+/** AWS answers a number or a boolean of the template as text, and a value left out as an empty one. */
+const tagText = (value: unknown): string =>
+  typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
 
 export function tagsHeld(desired: unknown, live: unknown): boolean {
   const asMap = (value: unknown): Map<string, unknown> | undefined => {

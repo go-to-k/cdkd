@@ -4,7 +4,7 @@
  * one the write changed.
  */
 import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
-import { tagsRemovedIn, type TagSend } from '../provisioning/tag-sends.js';
+import { OWN_TAGS, tagsRemovedIn, type TagSend } from '../provisioning/tag-sends.js';
 import {
   unreadAtCaptureOf,
   unreadKeyOf,
@@ -14,7 +14,12 @@ import type { ResourceState } from '../types/state.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { isIntrinsic, setOwn, tagMap } from './expected-baseline.js';
-import { holdsNestedTags, mapNestedTagHolders, nestedTagHolders } from './nested-tags.js';
+import {
+  holdsNestedTags,
+  mapNestedTagHolders,
+  nestedTagHolders,
+  showsNestedTags,
+} from './nested-tags.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -71,7 +76,10 @@ export interface UnsentTagsArgs {
   sends?: readonly TagSend[] | undefined;
 }
 
-type OneListArgs = Omit<UnsentTagsArgs, 'resourceType'>;
+type OneListArgs = Omit<UnsentTagsArgs, 'resourceType'> & {
+  /** Whose tags they are, as a plan names it. */
+  holder: string;
+};
 
 /** Whether the write sent this tag. Tag plans compare values as text too. */
 const isSentFrom = (
@@ -106,7 +114,7 @@ export function changedTagKeys(
  */
 export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
   const { resourceType, key, earlier } = args;
-  if (isTagListKey(key)) return withUnsentTagsOfOne(baseline, args);
+  if (isTagListKey(key)) return withUnsentTagsOfOne(baseline, { ...args, holder: OWN_TAGS });
   const holdersOf = (bag: Readonly<Bag> | undefined) => nestedTagHolders(resourceType, key, bag);
   const [read, after, was] = [args.read, args.after, earlier].map(holdersOf);
   const starts = args.before.map(holdersOf);
@@ -115,12 +123,15 @@ export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
     const before = starts.flatMap((bags): Bag[] => (bags.has(address) ? [bags.get(address)!] : []));
     // The write made one that a start lacks, with all its tags.
     if (!live || !declared || before.length < starts.length) return holder;
+    if (!showsNestedTags(resourceType, live)) return holder;
+    const then = was!.get(address);
     return withUnsentTagsOfOne(holder, {
       key: 'Tags',
       read: live,
       before,
       after: declared,
-      earlier: was!.get(address),
+      earlier: showsNestedTags(resourceType, then) ? then : undefined,
+      holder: address,
       sends: args.sends,
     });
   });
@@ -134,7 +145,7 @@ function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
   const isSent = (name: string): boolean => isSentFrom(starts, declared, name);
   // An answer without any tag that lacks one just sent does not show tags at all.
   if (!hasOwnKey(read, key) && [...declared.keys()].some(isSent)) return baseline;
-  const removed = tagsRemovedIn(args.sends ?? [], new Set(declared.keys()));
+  const removed = tagsRemovedIn(args.sends ?? [], args.holder, new Set(declared.keys()));
   const wanted = new Map<string, Tag | undefined>();
   for (const name of new Set([...declared.keys(), ...live.keys(), ...was.keys()])) {
     if (isSent(name) || (isServiceManagedTagKey(name) && !declared.has(name))) continue;
@@ -196,6 +207,7 @@ export function withNewerUnsentTags(
       const [now, own] = [later.get(address), declared.get(address)];
       const bags = starts.flatMap((at): Bag[] => (at.has(address) ? [at.get(address)!] : []));
       if (!now || !own || bags.length < starts.length) return holder;
+      if (![now, holder].every((bag) => showsNestedTags(resourceType, bag))) return holder;
       const one = { resourceType, key: 'Tags', before: bags, after: own };
       return withNewerUnsentTags(holder, now, one);
     });
