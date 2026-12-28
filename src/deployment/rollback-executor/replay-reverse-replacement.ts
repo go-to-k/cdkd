@@ -50,6 +50,7 @@ import {
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import { refuseMarkedNoEchoRecreate } from './replay-noecho.js';
 import { refuseRemovingOrphanReadersCopy, type ReplayOpScope } from './replay-scope.js';
+import { refuseRemovingFailedReadersCopy } from './delete-first-readers.js';
 import { refuseUnrecordableRetainedKey } from './readopt-keep.js';
 import { replayReadopt } from './replay-revert.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
@@ -358,6 +359,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     deleteFirstBlocked === undefined &&
     !keepsHeldNewKey;
   if (!rollbackRetainsNewResource(current)) {
+    refuseRemovingFailedReadersCopy(s, current, reverseDeleteFirst);
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
   } else {
     refuseUnrecordableRetainedKey(s.readersOnNewCopy?.(true), op.logicalId, current);

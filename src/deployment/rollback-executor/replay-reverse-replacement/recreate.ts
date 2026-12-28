@@ -58,6 +58,7 @@ import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './fail
 import type { ReverseReplacementScope } from './scope.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
+import { noteDeletedFirstCopy, refuseRemovingFailedReadersCopy } from '../delete-first-readers.js';
 
 export async function recreateOldResource(
   s: ReplayOpScope,
@@ -93,6 +94,7 @@ export async function recreateOldResource(
   // A failed or skipped delete must throw BEFORE the record is dropped, so state still names the
   // live resource and a re-run works.
   const deleteNewResourceFirst = async (purpose: string): Promise<void> => {
+    refuseRemovingFailedReadersCopy(s, current, true);
     refuseRemovingOrphanReadersCopy(s, current, true);
     // Must run before the delete, which would destroy the source the old record restores from.
     refuseRestoreFromItself(oldType, replayCreateProps(), current.physicalId, op.logicalId, {
@@ -153,6 +155,7 @@ export async function recreateOldResource(
     );
     getStackRecords()?.ccCreateKeys?.confirmDeleted(op.logicalId, current);
     delete stateResources[op.logicalId];
+    noteDeletedFirstCopy(stateResources, op.logicalId);
     await afterOp?.(op.logicalId);
     await deleteNewFirstRoute.provider.waitForNameReleased?.(
       op.logicalId,
