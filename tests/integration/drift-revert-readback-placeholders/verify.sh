@@ -279,35 +279,69 @@ deploy_mode() { # usage: deploy_mode <CDKD_TEST_UPDATE modes>
 UNFILLED="$(plain_settings)"
 expect_text "Phase 10" "plain job before any UpdateJob" "${UNFILLED}" "$(printf 'plain one\tNone\tNone\t10.0\t2')"
 
-echo "==> Phase 11: accept a tag changed by hand, then deploy a change of another tag"
-aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY}" --tags Key=team,Value=handedit
-aws iam tag-user --user-name "${USER_NAME}" --tags Key=team,Value=handedit
-wait_tags "Phase 11 (by hand)" gateway_tags "color=red extra=x team=handedit" || exit 1
-wait_tags "Phase 11 (by hand)" user_tags "color=red extra=x team=handedit" || exit 1
-run_drift
-expect_drift_rc 1 "Phase 11 (drift)"
+expect_clean() { # usage: expect_clean <phase label>; names which of the three resources drifted
+  local name id drifted=""
+  run_drift
+  [ "${DRIFT_RC}" = "0" ] && return 0
+  for name in PLAIN_LID GATEWAY_LID USER_LID; do
+    id="${!name}"
+    if grep -qF "${id} (AWS::" "${DRIFT_LOG}"; then drifted="${drifted} ${id}"; fi
+  done
+  echo "FAIL: $1: cdkd drift exited ${DRIFT_RC}, want 0; of the plain job, gateway and user, drifted:${drifted:- none}" >&2
+  exit 1
+}
+expect_drifted() { # usage: expect_drifted <phase label> <logical id>...
+  local label="$1" id
+  shift
+  run_drift
+  expect_drift_rc 1 "${label}"
+  for id in "$@"; do
+    if ! grep -qF "${id} (AWS::" "${DRIFT_LOG}"; then
+      echo "FAIL: ${label}: cdkd drift does not report ${id}" >&2
+      exit 1
+    fi
+  done
+}
+hand_edit_team() { # usage: hand_edit_team <value>
+  aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY}" --tags "Key=team,Value=$1"
+  aws iam tag-user --user-name "${USER_NAME}" --tags "Key=team,Value=$1"
+}
+
+echo "==> Phase 11: a deploy of another tag leaves a tag changed by hand, accepted or not"
+hand_edit_team accepted
+wait_tags "Phase 11 (by hand)" gateway_tags "color=red extra=x team=accepted" || exit 1
+wait_tags "Phase 11 (by hand)" user_tags "color=red extra=x team=accepted" || exit 1
+expect_drifted "Phase 11 (by hand)" "${GATEWAY_LID}" "${USER_LID}"
 run_drift --accept -y
 expect_drift_rc 0 "Phase 11 (accept)"
-run_drift
-expect_drift_rc 0 "Phase 11 (after the accept)"
-deploy_mode tags
-wait_tags "Phase 11" gateway_tags "color=blue extra=x team=core" || exit 1
-wait_tags "Phase 11" user_tags "color=blue extra=x team=core" || exit 1
+expect_clean "Phase 11 (after the accept)"
+deploy_mode color-blue
+wait_tags "Phase 11 (accepted)" gateway_tags "color=blue extra=x team=accepted" || exit 1
+wait_tags "Phase 11 (accepted)" user_tags "color=blue extra=x team=accepted" || exit 1
 expect_text "Phase 11" "plain job color tag" "$(job_tag color)" "blue"
 expect_text "Phase 11" "plain job after a tag-only deploy" "$(plain_settings)" "${UNFILLED}"
-run_drift
-expect_drift_rc 0 "Phase 11 (after the deploy)"
+expect_clean "Phase 11 (accepted, after the deploy)"
+hand_edit_team unaccepted
+wait_tags "Phase 11 (by hand again)" gateway_tags "color=blue extra=x team=unaccepted" || exit 1
+wait_tags "Phase 11 (by hand again)" user_tags "color=blue extra=x team=unaccepted" || exit 1
+deploy_mode color-green
+wait_tags "Phase 11 (unaccepted)" gateway_tags "color=green extra=x team=unaccepted" || exit 1
+wait_tags "Phase 11 (unaccepted)" user_tags "color=green extra=x team=unaccepted" || exit 1
+expect_drifted "Phase 11 (unaccepted, after the deploy)" "${GATEWAY_LID}" "${USER_LID}"
+run_drift --revert -y
+expect_drift_rc 0 "Phase 11 (revert)"
+wait_tags "Phase 11 (revert)" gateway_tags "color=green extra=x team=accepted" || exit 1
+wait_tags "Phase 11 (revert)" user_tags "color=green extra=x team=accepted" || exit 1
+expect_clean "Phase 11 (after the revert)"
 
 echo "==> Phase 12: revert a tag changed by hand on the plain job"
 aws glue tag-resource --region "${REGION}" --resource-arn "${PLAIN_ARN}" --tags-to-add color=handedit
-run_drift
-expect_drift_rc 1 "Phase 12 (drift)"
+expect_drifted "Phase 12 (drift)" "${PLAIN_LID}"
 run_drift --revert -y
 expect_drift_rc 0 "Phase 12 (revert)"
-expect_text "Phase 12" "plain job color tag" "$(job_tag color)" "blue"
+expect_text "Phase 12" "plain job color tag" "$(job_tag color)" "green"
 expect_text "Phase 12" "plain job after a tag-only revert" "$(plain_settings)" "${UNFILLED}"
-run_drift
-expect_drift_rc 0 "Phase 12 (after the revert)"
+expect_clean "Phase 12 (after the revert)"
 
 echo "==> Phase 13: revert a setting: UpdateJob fills in the workers"
 aws glue update-job --region "${REGION}" --job-name "${PLAIN}" --job-update "$(aws glue get-job --region "${REGION}" \
@@ -321,36 +355,34 @@ fi
 run_drift --revert -y
 expect_drift_rc 0 "Phase 13 (revert)"
 expect_text "Phase 13" "plain job after the revert" "$(plain_settings)" "$(printf 'plain one\tG.1X\t10\t10.0\t2')"
-run_drift
-expect_drift_rc 0 "Phase 13 (after the revert)"
+expect_clean "Phase 13 (after the revert)"
 
 echo "==> Phase 14: deploy a setting, beside only removed tags on the gateway and the user"
-aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY}" --tags Key=team,Value=handedit
-aws iam tag-user --user-name "${USER_NAME}" --tags Key=team,Value=handedit
-wait_tags "Phase 14 (by hand)" gateway_tags "color=blue extra=x team=handedit" || exit 1
-wait_tags "Phase 14 (by hand)" user_tags "color=blue extra=x team=handedit" || exit 1
-run_drift --accept -y
-expect_drift_rc 0 "Phase 14 (accept)"
-deploy_mode tags,setting,untag
-wait_tags "Phase 14" gateway_tags "color=blue team=handedit" || exit 1
-wait_tags "Phase 14" user_tags "color=blue team=handedit" || exit 1
+deploy_mode color-green,setting,untag
+wait_tags "Phase 14" gateway_tags "color=green team=accepted" || exit 1
+wait_tags "Phase 14" user_tags "color=green team=accepted" || exit 1
 expect_text "Phase 14" "plain job after a deployed setting" "$(plain_settings)" "$(printf 'plain two\tG.1X\t10\t10.0\t3')"
-run_drift
-expect_drift_rc 0 "Phase 14 (after the deploy)"
+expect_clean "Phase 14 (after the deploy)"
 
-echo "==> Phase 15: a capacity changed by hand is still reported"
+echo "==> Phase 15: a capacity changed by hand is still reported, also after a tag-only deploy"
 aws glue update-job --region "${REGION}" --job-name "${PLAIN}" --job-update "$(aws glue get-job --region "${REGION}" \
   --job-name "${PLAIN}" --output json | jq -c '.Job | {Role, Command, Description, GlueVersion, MaxCapacity: 5}')" >/dev/null
-run_drift
-expect_drift_rc 1 "Phase 15 (drift)"
-if ! grep -qF "MaxCapacity" "${DRIFT_LOG}"; then
-  echo "FAIL: Phase 15: drift does not report the changed MaxCapacity" >&2
-  exit 1
-fi
+expect_capacity_drift() { # usage: expect_capacity_drift <phase label>
+  expect_drifted "$1" "${PLAIN_LID}"
+  if ! grep -qF "MaxCapacity" "${DRIFT_LOG}"; then
+    echo "FAIL: $1: drift does not report the changed MaxCapacity" >&2
+    exit 1
+  fi
+}
+expect_capacity_drift "Phase 15 (drift)"
+deploy_mode color-purple,setting,untag
+expect_text "Phase 15" "plain job color tag" "$(job_tag color)" "purple"
+expect_text "Phase 15" "plain job after a tag-only deploy" "$(plain_settings)" "$(printf 'plain two\tG.1X\t5\t5.0\t3')"
+expect_capacity_drift "Phase 15 (after the deploy)"
 run_drift --revert -y
 expect_drift_rc 0 "Phase 15 (revert)"
-run_drift
-expect_drift_rc 0 "Phase 15 (after the revert)"
+expect_text "Phase 15" "plain job after the revert" "$(plain_settings)" "$(printf 'plain two\tG.1X\t10\t10.0\t3')"
+expect_clean "Phase 15 (after the revert)"
 
 echo "==> Phase 16: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

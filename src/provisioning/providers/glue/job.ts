@@ -188,7 +188,9 @@ export async function jobUpdate(
   try {
     // `UpdateJob` also writes settings the template does not declare.
     const sendsJob = !onlyJobTagsChanged(properties, previousProperties, context);
-    this.sentUpdateJob.set(physicalId, sendsJob);
+    // What a deploy sent still stands when its own rollback sends only tags.
+    const sentBefore = context?.replayingState === true && this.sentUpdateJob.get(physicalId);
+    this.sentUpdateJob.set(physicalId, sendsJob || sentBefore === true);
     if (sendsJob) {
       const command = properties['Command'] as Record<string, unknown> | undefined;
       const update: JobUpdate = {

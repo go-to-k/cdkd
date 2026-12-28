@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#9609: for every type whose capture takes the declared tags as written, the baseline
  * after a deploy, a rollback or a `--revert` holds AWS's tags or a difference `cdkd drift` reports,
- * never the template's value for a tag no call sent.
+ * never the template's value for a tag no call sent. Only changed and added tags are sent.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -16,6 +16,7 @@ import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
+import { ownWriteTagCapture } from '../../../src/provisioning/own-write-tags.js';
 import { OWN_WRITE_TAG_TYPES } from '../../../src/provisioning/providers/ec2/tags-errors.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
@@ -184,13 +185,14 @@ describe('a deploy after a tag was changed by hand', () => {
     const before = recordOf(type, TEMPLATE, accepted ? live : TEMPLATE);
     const now = await deploy(type, before, next);
 
-    const sets = Object.entries(next).some(([key, value]) => TEMPLATE[key] !== value);
+    const sent = Object.fromEntries(Object.entries(next).filter(([key, value]) => TEMPLATE[key] !== value));
+    const sets = Object.keys(sent).length > 0;
     const removes = Object.keys(TEMPLATE).some((key) => !(key in next));
-    expect(calls.filter((c) => /^(Create|Tag)/.test(c.name)).map((c) => c.values)).toEqual(sets ? [next] : []);
+    expect(calls.filter((c) => /^(Create|Tag)/.test(c.name)).map((c) => c.values)).toEqual(sets ? [sent] : []);
     expect(calls).toHaveLength(Number(sets) + Number(removes));
     expect(calls.every((c) => TAG_CALLS.includes(c.name))).toBe(true);
-    if (sets) expect(live).toEqual(next);
-    const reported = !sets && !accepted && hand !== 'left alone';
+    expect(live['team']).toBe(BY_HAND[hand]!['team']);
+    const reported = !accepted && hand !== 'left alone';
     expect(await drift(type, now)).toEqual(reported ? ['Tags'] : []);
   });
 });
@@ -221,6 +223,8 @@ describe('a rollback after an accepted tag', () => {
       );
       expect(result.failures).toBe(0);
       expect(state[ID].properties).toEqual(before.properties);
+      expect(live).toEqual(BY_HAND['edited']);
+      expect(calls.flatMap((c) => c.keys)).not.toContain('team');
       expect(await drift(type, state[ID])).toEqual([]);
     }
   );
@@ -229,22 +233,54 @@ describe('a rollback after an accepted tag', () => {
 describe('--revert of a tag', () => {
   it.each(Object.keys(TYPES))('%s sends no `aws:` tag and leaves no drift', async (type) => {
     install(type);
-    const record = recordOf(type, TEMPLATE, { ...TEMPLATE, 'aws:kept': '1' });
+    const record = recordOf(type, TEMPLATE, TEMPLATE);
     live = { ...TEMPLATE, color: 'handedit', 'aws:kept': '1' };
-    const read = { ...readOf(type, live) };
+    const read = (await providerOf(type).readCurrentState!(record.physicalId, ID, type, record.properties)) as Bag;
     const desired = buildRevertNewProperties([{ path: 'Tags' }] as never, record.observedProperties!, read);
     await providerOf(type).update(ID, record.physicalId, type, desired, read, { desiredFromAwsReadback: true });
-    expect(calls.map((c) => c.values)).toEqual([TEMPLATE]);
+    expect(calls.map((c) => c.values)).toEqual([{ color: 'red' }]);
     expect(live).toEqual({ ...TEMPLATE, 'aws:kept': '1' });
+    expect(await drift(type, record)).toEqual([]);
   });
 });
 
-it.each(['{{resolve:secretsmanager:a}}', '***'])('an unchanged tag recorded as %s is not sent', async (value) => {
-  install('AWS::EC2::VPC');
-  live = { color: 'red', secret: 'plain' };
-  const tags = { color: 'red', secret: value };
-  await providerOf('AWS::EC2::VPC').update(
-    ID, 'vpc-1', 'AWS::EC2::VPC', bagOf('AWS::EC2::VPC', { ...tags, color: 'blue' }), bagOf('AWS::EC2::VPC', tags)
-  );
-  expect(calls.map((c) => c.values)).toEqual([{ color: 'blue' }]);
+describe('a tag resolved from a secret, not changed', () => {
+  const REF = '{{resolve:secretsmanager:a}}';
+  const TAGS: Tags = { color: 'red', secret: 'plain' };
+
+  it.each(Object.keys(TYPES))('%s: a rollback, whose bags are both resolved, does not send it', async (type) => {
+    install(type);
+    live = { ...TAGS, color: 'blue' };
+    await providerOf(type).update(ID, TYPES[type]!.id, type, bagOf(type, TAGS), bagOf(type, live), {
+      replayingState: true,
+    });
+    expect(calls.map((c) => c.values)).toEqual([{ color: 'red' }]);
+  });
+
+  it.each(Object.keys(TYPES))('%s: a deploy, whose record holds the reference, sends it again', async (type) => {
+    install(type);
+    live = TAGS;
+    await providerOf(type).update(
+      ID, TYPES[type]!.id, type, bagOf(type, { ...TAGS, color: 'blue' }), bagOf(type, { ...TAGS, secret: REF })
+    );
+    expect(calls.map((c) => c.values)).toEqual([{ color: 'blue', secret: 'plain' }]);
+  });
+
+  it.each([REF, '***'])('records the template value, not %s, where AWS holds another one', (recorded) => {
+    const note = { removedKeys: new Set<string>(), unsentKeys: new Set(['secret']), earlier: list({ secret: recorded }) };
+    expect(ownWriteTagCapture(list({ secret: 'handedit' }), list({ secret: 'plain' }), note)).toEqual(
+      list({ secret: 'plain' })
+    );
+  });
+});
+
+describe('a tag the update did not send, with no earlier baseline for it', () => {
+  it.each<[string, Bag, Tags, Tags]>([
+    ['no snapshot: a changed value', {}, { team: 'handedit' }, { team: 'core' }],
+    ['no snapshot: a deleted tag', {}, {}, { team: 'core' }],
+    ['a snapshot without it: a changed value', { earlier: [] }, { team: 'handedit' }, { team: 'core' }],
+  ])('%s is recorded as the template has it', (_name, earlier, read, recorded) => {
+    const note = { removedKeys: new Set<string>(), unsentKeys: new Set(['team']), ...earlier };
+    expect(ownWriteTagCapture(list(read), list({ team: 'core' }), note)).toEqual(list(recorded));
+  });
 });

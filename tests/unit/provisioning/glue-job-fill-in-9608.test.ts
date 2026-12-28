@@ -115,7 +115,13 @@ async function drift(record: ResourceState): Promise<string[]> {
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger } as never;
 async function deploy(before: ResourceState, properties: Bag, context?: Bag): Promise<ResourceState> {
   const p = provider();
-  await p.update(ID, NAME, TYPE, properties, before.properties, context);
+  const changed = Object.keys({ ...properties, ...before.properties }).filter(
+    (key) => JSON.stringify(properties[key]) !== JSON.stringify(before.properties[key])
+  );
+  await p.update(ID, NAME, TYPE, properties, before.properties, {
+    changedProperties: new Set(changed),
+    ...context,
+  });
   const capture = new ObservedCapture({
     logger,
     options: { captureObservedState: true, dryRun: false },
@@ -238,6 +244,68 @@ describe.each(Object.keys(SHAPES))('a job declaring %s', (name) => {
   });
 });
 
+describe('a setting changed by hand before a deploy of a tag alone', () => {
+  const DECLARED: Bag = {
+    GlueVersion: '5.0',
+    MaxRetries: 1,
+    Timeout: 60,
+    LogUri: 's3://b/log',
+    DefaultArguments: { '--a': '1' },
+    Connections: { Connections: ['c1'] },
+    ExecutionProperty: { MaxConcurrentRuns: 2 },
+    WorkerType: 'G.1X',
+    NumberOfWorkers: 2,
+    ExecutionClass: 'STANDARD',
+  };
+  const BY_HAND: Record<string, Bag> = {
+    Role: { Role: 'arn:aws:iam::123456789012:role/other' },
+    'Command.ScriptLocation': { Command: { ...COMMAND, PythonVersion: '3', ScriptLocation: 's3://b/y.py' } },
+    Description: { Description: 'by hand' },
+    LogUri: { LogUri: 's3://b/other' },
+    DefaultArguments: { DefaultArguments: { '--a': '2' } },
+    NonOverridableArguments: { NonOverridableArguments: { '--n': '1' } },
+    Connections: { Connections: { Connections: ['c2'] } },
+    MaxRetries: { MaxRetries: 5 },
+    Timeout: { Timeout: 90 },
+    ExecutionProperty: { ExecutionProperty: { MaxConcurrentRuns: 9 } },
+    NotificationProperty: { NotificationProperty: { NotifyDelayAfter: 7 } },
+    GlueVersion: { GlueVersion: '4.0' },
+    workers: { NumberOfWorkers: 4, MaxCapacity: 4, AllocatedCapacity: 4 },
+    MaxCapacity: { MaxCapacity: 5, AllocatedCapacity: 5 },
+    SecurityConfiguration: { SecurityConfiguration: 'sc' },
+    ExecutionClass: { ExecutionClass: 'FLEX' },
+    JobMode: { JobMode: 'NOTEBOOK' },
+    JobRunQueuingEnabled: { JobRunQueuingEnabled: true },
+    MaintenanceWindow: { MaintenanceWindow: 'Sun:10' },
+    SourceControlDetails: { SourceControlDetails: { Provider: 'GITHUB' } },
+  };
+
+  it.each(
+    [{}, DECLARED].flatMap((shape) =>
+      Object.keys(BY_HAND).map((name) => [name, shape === DECLARED ? 'declared' : 'undeclared', shape] as const)
+    )
+  )('%s, beside settings %s, is reported as before the deploy', async (name, _how, shape) => {
+    create(base(shape));
+    const before = await recordOf(base(shape));
+    job = { ...job, ...BY_HAND[name] };
+    const reported = await drift(before);
+    const now = await deploy(before, base({ ...shape, ...OTHER_TAG }));
+    expect(updates).toEqual([]);
+    expect(await drift(now)).toEqual(reported);
+    // Drift never reports source control; AWS keeps the capacity equal to declared workers.
+    const silent = name === 'SourceControlDetails' || (name === 'MaxCapacity' && shape === DECLARED);
+    expect(reported.length > 0).toBe(!silent);
+  });
+
+  it('stays the baseline where it was accepted', async () => {
+    create(base());
+    job = { ...job, MaxCapacity: 5, AllocatedCapacity: 5 };
+    const now = await deploy(await recordOf(base()), base(OTHER_TAG));
+    expect(now.observedProperties!['MaxCapacity']).toBe(5);
+    expect(await drift(now)).toEqual([]);
+  });
+});
+
 describe('when UpdateJob is sent beside a tag change', () => {
   const record = async (): Promise<ResourceState> => {
     create(base());
@@ -261,19 +329,58 @@ describe('when UpdateJob is sent beside a tag change', () => {
     expect(updates).toHaveLength(1);
   });
 
-  it('takes a secret recorded as its reference as unchanged where the engine says so', async () => {
-    const args = (value: string): Bag => ({ DefaultArguments: { '--p': value } });
-    create(base(args('plain')));
-    const before = await recordOf(base(args('{{resolve:secretsmanager:s}}')));
-    const p = provider();
-    await p.update(ID, NAME, TYPE, base({ ...args('plain'), ...OTHER_TAG }), before.properties, {
+  const REF = '{{resolve:secretsmanager:s}}';
+  const args = (value: string): Bag => ({ DefaultArguments: { '--p': value } });
+  it.each([
+    ['the same value', REF, 'secret-one'],
+    ['a rotated value', REF, 'secret-two'],
+    ['a value embedded in text', `jdbc:u:${REF}@h`, 'jdbc:u:secret-two@h'],
+    ['a NoEcho value', '***', 'secret-one'],
+  ])('sends a secret again with a tag: %s', async (_name, recorded, value) => {
+    create(base(args('secret-one')));
+    await provider().update(ID, NAME, TYPE, base({ ...args(value), ...OTHER_TAG }), base(args(recorded)), {
       changedProperties: new Set(['Tags']),
     });
-    expect(updates).toEqual([]);
-    const mirrored = await p.getMirroredMembers!(
-      TYPE, base({ ...args('plain'), ...OTHER_TAG }), [before.properties], await live(before.properties)
+    expect(updates).toHaveLength(1);
+    expect(job['DefaultArguments']).toEqual({ '--p': value });
+  });
+
+  it.each<[string, Bag, number]>([
+    ['a baseline that holds a secret', { restoredObservedProperties: args(REF) }, 1],
+    ['no baseline, which could', {}, 1],
+    ['a baseline without one', { restoredObservedProperties: args('x') }, 0],
+  ])('a rollback of a tag to %s', async (_name, context, sent) => {
+    create(base({ ...args('x'), ...OTHER_TAG }));
+    await provider().update(ID, NAME, TYPE, base(args('x')), base({ ...args('x'), ...OTHER_TAG }), {
+      replayingState: true,
+      ...context,
+    });
+    expect(updates).toHaveLength(sent);
+  });
+
+  it('keeps what its deploy filled in when the rollback then sends only tags', async () => {
+    const p = provider();
+    create(base());
+    await p.update(ID, NAME, TYPE, base({ Description: 'two' }), base());
+    const previousBaseline = { ...(await live(base())), GlueVersion: 'earlier' };
+    const read = async (): Promise<Bag> =>
+      (await p.readCurrentState!(NAME, ID, TYPE, base(), { afterOwnWrite: true, previousBaseline })) as Bag;
+    const tagsAlone = (context: Bag): Promise<unknown> =>
+      p.update(ID, NAME, TYPE, base(), base(OTHER_TAG), { restoredObservedProperties: {}, ...context });
+    await tagsAlone({ replayingState: true });
+    expect((await read())['GlueVersion']).toBe('6.0');
+    expect(await p.getMirroredMembers!(TYPE, base(), [], await read())).toHaveLength(1);
+    await tagsAlone({});
+    expect((await read())['GlueVersion']).toBe('earlier');
+    expect(await p.getMirroredMembers!(TYPE, base(), [base({ Description: 'x' })], await read())).toEqual([]);
+  });
+
+  it('takes only the Python version AWS fills in as its own', async () => {
+    const before = await record();
+    const [member] = await provider().getMirroredMembers!(
+      TYPE, base({ Description: 'two' }), [before.properties], await live(before.properties)
     );
-    expect(mirrored).toEqual([]);
+    expect(['3', '2', '3.9', undefined].map((value) => member!.holdsDeclared(value))).toEqual([true, false, false, false]);
   });
 
   it('answers for an earlier process that sent it, by what the bags show', async () => {

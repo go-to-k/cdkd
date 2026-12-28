@@ -45,7 +45,7 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
     trigger.addDependency(job);
 
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
-    const color = modes.includes('tags') ? 'blue' : 'red';
+    const color = modes.find((mode) => mode.startsWith('color-'))?.slice('color-'.length) ?? 'red';
     // No GlueVersion, capacity or PythonVersion: only such a job is filled in by an UpdateJob.
     new glue.CfnJob(this, 'PlainJob', {
       name: `${this.stackName}-plain-job`,
