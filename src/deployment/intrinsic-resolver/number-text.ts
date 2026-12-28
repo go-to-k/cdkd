@@ -1,6 +1,6 @@
 /**
- * CloudFormation writes a Number / List<Number> parameter into `Fn::Join` and `Fn::Sub` as the text
- * it was given (`1.50`, `007`), not as its number.
+ * CloudFormation writes a Number / List<Number> parameter into `Fn::Join` and `Fn::Sub`, and reads one
+ * as an `Fn::FindInMap` key, as the text it was given (`1.50`, `007`), not as its number.
  */
 import type { ResolverContext } from './context.js';
 

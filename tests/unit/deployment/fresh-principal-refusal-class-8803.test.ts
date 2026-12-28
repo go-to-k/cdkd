@@ -236,6 +236,18 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     }
   );
 
+  it.each([undefined, 'cannot be assumed'])(
+    '3: a body the service could not read ends on the first answer (#9604), quoted text: %s',
+    async (quoted) => {
+      const refused = Object.assign(sdk(quoted ?? 'NUMBER_VALUE can not be converted to a String', 400), {
+        name: 'SerializationException',
+      });
+      for (const error of [refused, Object.assign(new Error('Failed to create G'), { cause: refused })]) {
+        expect(await run(() => error, 3, 0)).toMatchObject({ ok: false, calls: 1 });
+      }
+    }
+  );
+
   it.each(['execution role', 'the bucket does not exist', 'cannot be assumed'])(
     '3: a value the refusal quotes ("%s") does not make a shape refusal retryable (#9056)',
     async (value) => {

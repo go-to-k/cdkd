@@ -9556,7 +9556,8 @@
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
-        "glue-update-hardening"
+        "glue-update-hardening",
+        "schema-scalar-coerce"
       ],
       "signals": {
         "cc-removal-read-back-groups": [
@@ -9577,6 +9578,9 @@
           "l1"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "schema-scalar-coerce": [
           "l1"
         ]
       }
@@ -10273,6 +10277,7 @@
         "s3-subconfig-removal",
         "sagemaker-domain-vpc",
         "scheduler-custom-group",
+        "schema-scalar-coerce",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
@@ -10943,6 +10948,9 @@
           "literal"
         ],
         "scheduler-custom-group": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "schema-v18-to-v19-migration": [
@@ -11823,6 +11831,7 @@
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
+        "schema-scalar-coerce",
         "schema-v10-to-v11-migration",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
@@ -12411,6 +12420,9 @@
           "l2"
         ],
         "scheduled-task": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "schema-v10-to-v11-migration": [
@@ -17110,6 +17122,7 @@
         "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
+        "schema-scalar-coerce",
         "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
@@ -17139,6 +17152,9 @@
         "rollback-launch-template-version": [
           "l1",
           "literal"
+        ],
+        "schema-scalar-coerce": [
+          "l1"
         ],
         "secret-substring-literal": [
           "l1",

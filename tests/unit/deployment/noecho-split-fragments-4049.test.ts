@@ -385,7 +385,8 @@ describe('the up-front record of a NoEcho value records its split pieces (go-to-
       new Map(),
       splitTemplate(true),
       { Secret: NOECHO },
-      {}
+      {},
+      new Map()
     );
     expect(masker(`requires replacement ("${SECOND}" -> "new")`)).toBe(
       `requires replacement ("${SECRET_MASK}" -> "new")`
@@ -401,7 +402,8 @@ describe('the up-front record of a NoEcho value records its split pieces (go-to-
         Resources: { R: { Type: 'AWS::SSM::Parameter', Properties: { Value: 'x' } } },
       },
       { Secret: NOECHO },
-      {}
+      {},
+      new Map()
     );
     expect(noSplit(`("${SECOND}" -> "new")`)).toBe(`("${SECOND}" -> "new")`);
   });
