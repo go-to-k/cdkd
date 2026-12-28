@@ -52,6 +52,8 @@ export interface MovedIdCleanupQueue {
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
   /** The moved-off copies a delete the provider confirmed removed; a settled entry may be live. */
   readonly deleted: GoneCopy[];
+  /** The moved-off copies the cleanup did not delete, listed or not: each may still be live. */
+  readonly undeleted: LeftLiveReaders;
 }
 
 export function newMovedIdCleanupQueue(hooks: {
@@ -69,6 +71,7 @@ export function newMovedIdCleanupQueue(hooks: {
     onSupersededSettled: hooks.onSupersededSettled,
     supersededNaming: hooks.supersededNaming,
     deleted: [],
+    undeleted: [],
   };
 }
 
@@ -320,6 +323,7 @@ export async function runMovedIdCleanups(
       });
     };
     if (scope.interrupted) {
+      queue.undeleted.push({ logicalId, record: sent });
       logger.warn(
         mask(
           `  Rollback: the physical id ${safe(logicalId)} moved off (${shown}) was not sent its ` +
@@ -353,6 +357,7 @@ export async function runMovedIdCleanups(
         typeof record === 'object' && record !== null && record.physicalId === sent.physicalId
     )?.[0];
     if (holder !== undefined) {
+      queue.undeleted.push({ logicalId, record: sent });
       logger.warn(
         mask(
           `  Rollback: the physical id ${safe(logicalId)} moved off (${shown}) is not sent a ` +
@@ -372,6 +377,7 @@ export async function runMovedIdCleanups(
       queue.leftLiveReaders
     );
     if (readers.length > 0) {
+      queue.undeleted.push({ logicalId, record: sent });
       const named = readers.map((id) => safe(id)).join(', ');
       logger.warn(
         mask(
@@ -463,6 +469,7 @@ export async function runMovedIdCleanups(
         )
       );
       result.warnings++;
+      queue.undeleted.push({ logicalId, record: sent });
       if (superseded === undefined) untracked('its Delete did not complete');
     }
     if (deleted) {

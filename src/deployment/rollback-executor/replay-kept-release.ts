@@ -77,7 +77,8 @@ export function keptRelease(
     listed: readonly SupersededResourceRecord[];
     stateResources: Record<string, ResourceState>;
     restored: ReadonlyMap<string, ResourceState>;
-    leftLive: LeftLiveReaders;
+    /** Resources the replay left live, the cleanup's undeleted moved-off copies included. */
+    leftLive: () => LeftLiveReaders;
     /** Main's reader check for the copy, run now. */
     readers: () => Pick<NewCopyReaders, 'blocking' | 'settled'>;
     releaseCreated: () => Promise<boolean>;
@@ -90,7 +91,7 @@ export function keptRelease(
     if (created && deps.stateResources[target.logicalId]?.physicalId !== target.physicalId) {
       return false;
     }
-    if (heldElsewhere(deps.stateResources, deps.leftLive, target.logicalId, kept.copy)) {
+    if (heldElsewhere(deps.stateResources, deps.leftLive(), target.logicalId, kept.copy)) {
       return false;
     }
     const now = deps.readers();

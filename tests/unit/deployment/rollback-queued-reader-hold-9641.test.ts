@@ -356,6 +356,15 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
     expect(listed(world)).toContain('X:x-new-2');
   });
 
+  it('an unlisted moved-off reader whose delete fails keeps the copy', async () => {
+    const world: World = { ...oneStepWorld(), failDelete: ['S:s-fwd'] };
+    withS(world, 's-fwd', { noEchoLeaves: ['Secret'] } as Partial<ReturnType<typeof reader>>);
+    await replay(world);
+    expect(listed(world)).not.toContain('S:s-fwd');
+    expect(world.deleted).toEqual(['R:r-fwd']);
+    expect(world.deleted).not.toContain('X:x-new-2');
+  });
+
   it("a record of another type that takes the created resource's id keeps it", async () => {
     const world = createdWorld();
     world.state.Y = reader('y-1', 'none', CR, []);
