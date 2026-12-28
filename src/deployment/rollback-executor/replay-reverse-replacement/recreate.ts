@@ -58,7 +58,7 @@ import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './fail
 import type { ReverseReplacementScope } from './scope.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
-import { noteDeletedFirstCopy, refuseRemovingFailedReadersCopy } from '../delete-first-readers.js';
+import { noteDeletedCopy, refuseRemovingFailedReadersCopy } from '../delete-first-readers.js';
 
 export async function recreateOldResource(
   s: ReplayOpScope,
@@ -155,7 +155,7 @@ export async function recreateOldResource(
     );
     getStackRecords()?.ccCreateKeys?.confirmDeleted(op.logicalId, current);
     delete stateResources[op.logicalId];
-    noteDeletedFirstCopy(stateResources, op.logicalId);
+    noteDeletedCopy(stateResources, op.logicalId, 'first');
     await afterOp?.(op.logicalId);
     await deleteNewFirstRoute.provider.waitForNameReleased?.(
       op.logicalId,
