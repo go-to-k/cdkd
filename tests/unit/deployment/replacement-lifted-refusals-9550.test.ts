@@ -378,6 +378,8 @@ describe('a proven replacement lifts every plan refusal a replacement lifts (go-
     const type = 'AWS::IAM::User';
     await of(planOf(WRITE_ONLY, { type, nameRow: RENAME }, { Ref: 'P' }));
     expect(readModel).not.toHaveBeenCalled();
+    await of(planOf(WRITE_ONLY, { type, nameRow: undefined }, { Ref: 'P' }));
+    expect(readModel).toHaveBeenCalled();
   });
 
   it('keeps the refusal where the caller has no template to prove from', () => {
