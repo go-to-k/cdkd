@@ -673,9 +673,11 @@ async function revertNestedChildScoped(args: {
     });
     const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
     let displacedUnsaved = false;
+    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver);
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
+      await evidence.save();
       await saver.save();
     };
 
@@ -755,10 +757,8 @@ async function revertNestedChildScoped(args: {
       execCtx,
       revertGate(() => reverts, saveLanded, childStackName)
     );
-    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver);
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
-      if (!displacedUnsaved) await evidence.save();
       await save();
     });
     const noteFailures = trackNestedRevert(childStackName, region);

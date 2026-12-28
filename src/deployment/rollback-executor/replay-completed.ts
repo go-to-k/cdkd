@@ -943,11 +943,7 @@ export async function replayRollbackUnbound(
   if (unrestoredCopies.size > 0) result.unrestoredReplacements = new Map(unrestoredCopies);
   noteLeftCopies(
     revisionMoves,
-    leftNewCopies(
-      operations,
-      stateResources,
-      (op) => failedOps.has(op as CompletedOperation) || keptCreates.has(op.logicalId)
-    )
+    leftNewCopies(operations, stateResources, (op) => failedOps.has(op as CompletedOperation))
   );
   return result;
 }

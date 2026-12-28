@@ -29,6 +29,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { CdkdError } from '../../../src/utils/error-handler.js';
 import {
   classifyFailedOp,
   planFailedOps,
@@ -292,6 +293,28 @@ describe('a segment replay notes what it left (#9446)', () => {
     const op = { ...replace('x', 'x'), properties: { Dest: 'new' }, previousState: { ...rec('x'), properties: { Dest: 'old' } } };
     await replayRollback([op as CompletedOperation], state, 'S', ctx, { revisionMoves: moves });
     expect(provider.create).not.toHaveBeenCalled();
+    expect(takeLeftCopies(moves, {}, state)).toEqual({ R: ['x'] });
+  });
+
+  it('a same-id replacement whose new copy a kept reader holds leaves it marked', async () => {
+    const provider = {
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(async () => {
+        throw new CdkdError('test: a kept copy reads it', 'ROLLBACK_NEW_COPY_HELD');
+      }),
+    };
+    const ctx = {
+      region: 'us-east-1',
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    } as unknown as RollbackExecutorContext;
+    const moves: RevisionMoves = new Map();
+    const state = { R: { ...rec('x'), properties: { Dest: 'new' } } };
+    const op = { ...replace('x', 'x'), properties: { Dest: 'new' }, previousState: { ...rec('x'), properties: { Dest: 'old' } } };
+    const result = await replayRollback([op as CompletedOperation], state, 'S', ctx, { revisionMoves: moves });
+    expect(provider.delete).toHaveBeenCalled();
+    expect(result.failures).toBe(0);
     expect(takeLeftCopies(moves, {}, state)).toEqual({ R: ['x'] });
   });
 

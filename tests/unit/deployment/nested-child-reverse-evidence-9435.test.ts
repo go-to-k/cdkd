@@ -26,6 +26,19 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => l };
 });
 
+/** What the kept access key check before each child save answers; empty: the real check. */
+const mayStore = vi.hoisted(() => [] as boolean[]);
+vi.mock('../../../src/deployment/retained-readoption.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/deployment/retained-readoption.js')>();
+  return {
+    ...real,
+    displacedKeyRecorder: (...args: Parameters<typeof real.displacedKeyRecorder>) => {
+      const check = real.displacedKeyRecorder(...args);
+      return async (...given: Parameters<typeof check>) => mayStore.shift() ?? (await check(...given));
+    },
+  };
+});
+
 vi.mock('../../../src/deployment/rollback-executor.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/deployment/rollback-executor.js')>();
@@ -189,6 +202,7 @@ beforeEach(() => {
   del.mockClear();
   addRecreated.mockClear();
   calls.length = 0;
+  mayStore.length = 0;
   create.mockClear();
   vi.mocked(replayRollback).mockClear();
 });
@@ -282,6 +296,31 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     await harness([segment('r2', [reversal])], ['r2'], new Map(), 1)();
     expect(create).toHaveBeenCalledTimes(1);
     expect(addRecreated).not.toHaveBeenCalled();
+  });
+
+  it('a save the kept access key check stops writes no re-create evidence either', async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    mayStore.push(true, ...Array<boolean>(20).fill(false));
+    await harness([segment('r2', [reversal])], ['r2'])();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c === 'state')).toHaveLength(1);
+    expect(addRecreated).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ recreatedCopies: expect.anything() }),
+      expect.anything()
+    );
   });
 
   // An interrupted child replay saved its re-create on this segment: the CREATE follows it.
