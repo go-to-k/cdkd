@@ -739,7 +739,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.knownPhysicalId && isSnsTopicArnList(input.knownPhysicalId)) {
       return input.knownPhysicalIdFromCloudFormation === true
-        ? cfnTopicPolicyImport(input.knownPhysicalId, input.cloudFormationDeployedProperties)
+        ? cfnTopicPolicyImport(input.knownPhysicalId, input)
         : topicPolicyResult(input.knownPhysicalId);
     }
 

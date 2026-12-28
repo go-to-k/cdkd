@@ -157,6 +157,8 @@ export interface ResourceImportInput {
 export interface ResourceImportResult {
   physicalId: string;
   attributes?: Record<string, unknown>;
+  /** Set when no attribute is copied from the id the caller gave. */
+  attributesFromAws?: true;
   /**
    * Keys whose live value a pending modification will change: the stale-attribute heal serves that
    * value but never records it in state.

@@ -9,6 +9,8 @@ import {
 import { getLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { unknownParentError } from '../import-helpers.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import {
@@ -432,7 +434,23 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     if (input.resourceType !== TYPE || !input.knownPhysicalId) return null;
     const gatewayId = input.properties['VpnGatewayId'];
     const routeTableIds = readRouteTableIds(input.properties['RouteTableIds']);
-    if (typeof gatewayId !== 'string' || gatewayId === '' || !routeTableIds?.length) return null;
+    if (typeof gatewayId !== 'string' || gatewayId === '' || isRedactedRecordedValue(gatewayId)) {
+      throw unknownParentError(input, {
+        noun: 'VPN gateway',
+        property: 'VpnGatewayId',
+        shape: 'a gateway id (vgw-...)',
+        lookedUpBy: ['VpnGatewayId', 'RouteTableIds'],
+      });
+    }
+    if (routeTableIds === undefined || routeTableIds.some(isRedactedRecordedValue)) {
+      throw unknownParentError(input, {
+        noun: 'route table',
+        property: 'RouteTableIds',
+        shape: 'a list of route table ids (rtb-...)',
+        lookedUpBy: ['VpnGatewayId', 'RouteTableIds'],
+      });
+    }
+    if (routeTableIds.length === 0) return null;
     const live = await this.propagatingTables(gatewayId, routeTableIds);
     if (live.length !== routeTableIds.length) return null;
     return { physicalId: input.knownPhysicalId, attributes: {} };

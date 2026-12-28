@@ -5,14 +5,18 @@ import {
   ListInstanceGroupsCommand,
   type InstanceGroup,
 } from '@aws-sdk/client-emr';
-import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resource.js';
+import {
+  RESOURCE_NOT_FOUND,
+  type ResourceImportInput,
+  type ResourceImportResult,
+  type ResourceNotFound,
+} from '../../../types/resource.js';
 import {
   autoScalingPolicyOf,
   configurationsOf,
   ebsConfigurationOf,
 } from '../emr-cluster/readback.js';
-
-const CLUSTER_ID = /^j-[A-Z0-9]+$/;
+import { CLUSTER_ID, importClusterPart } from '../emr-cluster/import-part.js';
 
 export const getGroupReadbackKeys = (): readonly string[] => [
   'AutoScalingPolicy',
@@ -76,6 +80,19 @@ export async function readCurrentState(
   const policy = autoScalingPolicyOf(group.AutoScalingPolicy);
   if (policy !== undefined) out['AutoScalingPolicy'] = policy;
   return out;
+}
+
+export async function importImpl(
+  this: EMRInstanceGroupConfigProvider,
+  input: ResourceImportInput
+): Promise<ResourceImportResult | null> {
+  return importClusterPart(input, {
+    noun: 'group',
+    clusterProperty: 'JobFlowId',
+    roleProperty: 'InstanceRole',
+    idAttribute: 'InstanceGroupId',
+    read: (id) => this.readCurrentState(id, input.logicalId, input.resourceType, input.properties),
+  });
 }
 
 /**

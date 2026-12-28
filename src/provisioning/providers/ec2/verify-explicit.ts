@@ -13,21 +13,61 @@ import {
   DescribeNetworkAclsCommand,
 } from '@aws-sdk/client-ec2';
 import { findResourceRoute } from './cidr-spelling.js';
-import { compositeIdSeparatorRefusal, packCompositeId } from '../../composite-id.js';
+import {
+  compositeIdSeparatorRefusal,
+  logicalIdShown,
+  packCompositeId,
+} from '../../composite-id.js';
 import { definedAttributes } from '../../attribute-map.js';
-import type { ResourceImportResult } from '../../../types/resource.js';
+import { importAloneAdvice, refusalTypeShown, unknownValueShown } from '../../import-helpers.js';
+import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 import { describedInstanceAttributes } from './instance-support.js';
 import { natGatewayAttributes } from './nat-support.js';
 import { vpcGatewayAttachmentAttributes } from './network-support.js';
 import { SG_RULE_ID_PATTERN } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
+/** The rule is told apart by these three, so one that is not known is refused, never defaulted. */
+function declaredAclEntry(input: ResourceImportInput): {
+  networkAclId: string;
+  ruleNumber: number;
+  egress: boolean;
+} {
+  const deployed = input.cloudFormationDeployedProperties;
+  const properties =
+    input.knownPhysicalIdFromCloudFormation && deployed ? deployed : input.properties;
+  const aclEntryFieldError = (property: string, shape: string): Error => {
+    return new Error(
+      `Cannot look up ${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}: ` +
+        `AWS finds it by its network ACL, rule number and direction, and ${property} ` +
+        `${unknownValueShown(properties[property])} is not known as ` +
+        `${shape} during import. ` +
+        importAloneAdvice(input, {
+          literals: ['NetworkAclId', 'RuleNumber', 'Egress'],
+          idShape: 'networkAclId|ruleNumber|egress',
+          idIsEnough: true,
+        })
+    );
+  };
+  const { NetworkAclId: networkAclId, RuleNumber: rule, Egress: egress } = properties;
+  if (typeof networkAclId !== 'string' || !/^acl-[0-9a-f]+$/.test(networkAclId)) {
+    throw aclEntryFieldError('NetworkAclId', 'a network ACL id (acl-...)');
+  }
+  const ruleNumber = typeof rule === 'string' || typeof rule === 'number' ? Number(rule) : NaN;
+  if (rule === '' || !Number.isInteger(ruleNumber))
+    throw aclEntryFieldError('RuleNumber', 'a number');
+  const direction = egress === undefined ? false : coerceCfnBoolean(egress);
+  if (typeof direction !== 'boolean') throw aclEntryFieldError('Egress', 'true or false');
+  return { networkAclId, ruleNumber, egress: direction };
+}
+
 export async function verifyExplicit(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   physicalId: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  input?: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
   try {
     switch (resourceType) {
@@ -243,17 +283,15 @@ export async function verifyExplicit(
       }
       case 'AWS::EC2::NetworkAclEntry': {
         const own = /^(acl-[0-9a-f]+)\|(\d+)\|(true|false)$/i.exec(physicalId);
-        const networkAclId = own
-          ? own[1]
-          : typeof properties['NetworkAclId'] === 'string'
-            ? properties['NetworkAclId']
-            : undefined;
-        const ruleNumber = own ? Number(own[2]) : Number(properties['RuleNumber']);
-        const egress = own
-          ? coerceCfnBoolean(own[3]) === true
-          : coerceCfnBoolean(properties['Egress']) === true;
-        if (!networkAclId || !/^acl-[0-9a-f]+$/.test(networkAclId)) return null;
-        if (!Number.isInteger(ruleNumber)) return null;
+        const address = own
+          ? {
+              networkAclId: own[1]!,
+              ruleNumber: Number(own[2]),
+              egress: coerceCfnBoolean(own[3]) === true,
+            }
+          : input && declaredAclEntry(input);
+        if (address === undefined) return null;
+        const { networkAclId, ruleNumber, egress } = address;
         const resp = await this.ec2Client.send(
           new DescribeNetworkAclsCommand({ NetworkAclIds: [networkAclId] })
         );

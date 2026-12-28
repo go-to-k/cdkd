@@ -1,5 +1,5 @@
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import { subTarget } from '../../../utils/sub-target.js';
+import { subTargets } from '../../../utils/sub-target.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   DescribeStacksCommand,
@@ -171,14 +171,6 @@ const STACK_LOCAL_INTRINSICS: ReadonlySet<string> = new Set([
   'Fn::GetAZs',
   'Fn::Cidr',
 ]);
-
-function subTargets(text: string, localVariables: ReadonlySet<string>, out: Set<string>): void {
-  for (const match of text.matchAll(/\$\{([^}]*)\}/g)) {
-    const inner = match[1] ?? '';
-    const name = subTarget(inner, localVariables)?.trim();
-    if (name) out.add(name);
-  }
-}
 
 function collectNames(value: unknown, out: ReferencedNames): void {
   if (value === null || typeof value !== 'object') return;
