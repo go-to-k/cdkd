@@ -636,10 +636,11 @@ describe('what an unfinished row must not do', () => {
   });
 });
 
-async function orphanRow(): Promise<void> {
+/** `by` an older cdkd, it leaves the journal as it is. */
+async function orphanRow(by: Recorded = 'now'): Promise<void> {
   const read = (await world.backend.getState(PARENT, REGION))!;
   const { state } = await rewriteResourceReferences(read.state, ['Child'], world.registry as never);
-  await disownNestedCreates(world.backend, PARENT, REGION, read.state, ['Child']);
+  if (by === 'now') await disownNestedCreates(world.backend, PARENT, REGION, read.state, ['Child']);
   await world.backend.saveState(PARENT, REGION, state, { expectedEtag: read.etag });
 }
 
@@ -763,6 +764,23 @@ describe('whose the child is, and what the next deploy and a destroy may do to i
     'failed, then cdkd orphan': ['other', async (depth) => {
       await end('failed', depth, undefined);
       await orphanRow();
+    }],
+    'failed, then an old cdkd orphan': ['other', async (depth) => {
+      await end('failed', depth, undefined);
+      await orphanRow('before');
+    }],
+    'an old cdkd: failed, then failed, then an old cdkd orphan': ['other', async (depth) => {
+      await end('failed', depth, undefined);
+      asBefore();
+      await end('failed', depth, undefined);
+      await orphanRow('before');
+    }],
+    'an old cdkd: failed, and the journal of its child is gone': ['journal', async (depth) => {
+      await end('failed', depth, undefined);
+      asBefore();
+      for (const key of [...world.s3.objects.keys()]) {
+        if (key.includes('~') && key.endsWith('/rollback-journal.json')) world.s3.objects.delete(key);
+      }
     }],
     'force quit, then cdkd orphan': ['other', async (depth) => {
       await end('force quit', depth, undefined);
