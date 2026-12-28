@@ -16,6 +16,7 @@ const IDS: ReadonlyArray<[string, { physicalId: string; attributes?: Record<stri
   ['a path', { physicalId: '/app/orders' }, '/app/orders'],
   ['an ARN', { physicalId: 'x1x1', attributes: { Arn: 'arn:aws:sns:us-east-1:1:api' } }, 'arn:aws:sns:us-east-1:1:api'],
   ['the end of an ARN', { physicalId: 'x1x1', attributes: { Arn: 'arn:aws:sns:us-east-1:1:api' } }, 'api'],
+  ['a joiner at the end of a URL', { physicalId: 'https://sqs.us-east-1.amazonaws.com/1/_' }, '_'],
   ['the end of a URL', { physicalId: 'https://sqs.us-east-1.amazonaws.com/1/api' }, 'api'],
 ];
 const APART = ['', ' ', '"', '/', ':', '=', ',', '.', '|', '(', '\n'];

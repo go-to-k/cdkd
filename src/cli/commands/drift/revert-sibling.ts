@@ -130,7 +130,7 @@ function recordIds(
   const tails = ids
     .filter((id) => id.startsWith('arn:') || id.includes('://'))
     .map((id) => id.split(/[/:]/).pop() ?? '')
-    .filter((tail) => /[A-Za-z0-9]/.test(tail));
+    .filter((tail) => NAME_CHARACTER.test(tail));
   return [...new Set([...ids, ...tails])];
 }
 
