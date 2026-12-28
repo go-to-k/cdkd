@@ -56,7 +56,7 @@ describe('Retain arms record the access key they keep', () => {
   });
 
   it("a rollback's moved-off id under UpdateReplacePolicy: Retain", async () => {
-    const queue = { onSuperseded: vi.fn(), cleanups: [] } as never;
+    const queue = { onSuperseded: vi.fn(), cleanups: [], leftLiveReaders: [] } as never;
     const out = await recorded(() =>
       queueMovedIdCleanup(
         queue,

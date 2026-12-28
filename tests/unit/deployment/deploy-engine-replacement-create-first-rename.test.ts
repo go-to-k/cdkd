@@ -2032,6 +2032,42 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     expect(h.callOrder).toEqual(['import']);
   });
 
+  it('never advises deleting a refused bucket that may be the old copy state keeps (#9511)', async () => {
+    h = makeHarness('AWS::S3::Bucket');
+    h.importResult = Object.assign(new Error('Forbidden'), {
+      name: 'Forbidden',
+      $metadata: { httpStatusCode: 403 },
+    });
+    const engine = makeEngine(h, { forceStatefulRecreation: true });
+    engine.replacementRun.supersededHost = {
+      resources: {},
+      supersededResources: [
+        {
+          logicalId: 'Fn',
+          supersededAt: 1,
+          state: {
+            physicalId: 'their-bucket',
+            resourceType: 'AWS::S3::Bucket',
+            properties: { BucketName: 'their-bucket', x: 1 },
+            attributes: {},
+            dependencies: [],
+          },
+        },
+      ],
+    } as never;
+
+    const err = await provision(engine, {
+      type: 'AWS::S3::Bucket',
+      nameProperty: 'BucketName',
+      recorded: 'my-bucket',
+      desired: 'their-bucket',
+    });
+
+    expect(err!.message).toContain('S3 answered 403 Forbidden');
+    expect(err!.message).toContain('do not delete it by hand');
+    expect(err!.message).not.toContain('(or delete it)');
+  });
+
   it('sends an S3 credential failure to the "could not check … re-run" refusal', async () => {
     h = makeHarness('AWS::S3::Bucket');
     h.importResult = Object.assign(new Error('The provided token has expired.'), {

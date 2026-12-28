@@ -33,12 +33,14 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # Must match lib/cr-physid-replace-stack.ts.
 CR_ID="Res"
+READER_ID="Reader"
 FN_ON_EVENT="${STACK}-on-event"
 ROOT="/cdkd-integ/${STACK}"
 NAME_1="${STACK}-name-1"
 NAME_2="${STACK}-name-2"
 NAME_3="${STACK}-name-3"
 NAME_4="${STACK}-name-4"
+NAME_5="${STACK}-name-5"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -200,7 +202,11 @@ if [ "${RECORDED_1}" != "${NAME_1}" ]; then
   echo "FAIL: PREMISE not met — ${CR_ID} records '${RECORDED_1}', expected ${NAME_1}" >&2
   exit 1
 fi
-echo "    OK: PREMISE — res/${NAME_1} written, ${CR_ID} records ${NAME_1}"
+if [ "$(param_value reader)" != "${NAME_1}" ]; then
+  echo "FAIL: PREMISE not met — ${READER_ID} does not name ${NAME_1}" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — res/${NAME_1} written, ${CR_ID} records ${NAME_1}, ${READER_ID} names it"
 
 echo "==> Phase 2: redeploy (Name = ${NAME_2}) — the Update answers a new physical id"
 set +e
@@ -316,6 +322,131 @@ if [ "${PENDING_2B}" != "0" ]; then
   exit 1
 fi
 echo "    OK: the rollback Updated ${NAME_4} back to ${NAME_2}, then deleted ${NAME_4}; state records ${NAME_2}, nothing pending"
+READER_2B=$(param_value reader)
+if [ "${READER_2B}" != "${NAME_2}" ]; then
+  echo "FAIL: ${READER_ID} names '${READER_2B}' after the automatic rollback, expected ${NAME_2}" >&2
+  exit 1
+fi
+
+echo "==> Phase 2c: --no-rollback redeploy (Name = ${NAME_5}), Gate failing; ${READER_ID} follows ${CR_ID} onto ${NAME_5}"
+set +e
+ORPHAN_OUT=$(CDKD_TEST_UPDATE=orphan node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+ORPHAN_RC=$?
+set -e
+printf '%s\n' "${ORPHAN_OUT}"
+ORPHAN_TXT=$(printf '%s' "${ORPHAN_OUT}" | strip_ansi)
+if [ "${ORPHAN_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the deploy with a failing Gate succeeded" >&2
+  exit 1
+fi
+if ! grep -qF "Resource ${CR_ID} was replaced: ${NAME_2} -> ${NAME_5}" <<<"${ORPHAN_TXT}"; then
+  echo "FAIL: PREMISE not met — the forward Update did not move ${CR_ID} ${NAME_2} -> ${NAME_5}" >&2
+  exit 1
+fi
+READER_2C=$(param_value reader)
+if [ "${READER_2C}" != "${NAME_5}" ]; then
+  echo "FAIL: PREMISE not met — ${READER_ID} names '${READER_2C}', expected ${NAME_5}" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — ${CR_ID} moved to ${NAME_5}, ${READER_ID} names it, Gate failed"
+
+echo "==> Phase 2d: cdkd rollback with ${READER_ID}'s revert failing, then --orphan ${READER_ID}"
+aws ssm put-parameter --name "${ROOT}/block-reader" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+set +e
+RB1_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+RB1_RC=$?
+RB2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --orphan "${READER_ID}" \
+  --force 2>&1)
+RB2_RC=$?
+set -e
+printf '%s\n' "${RB1_OUT}" "${RB2_OUT}"
+RB_TXT=$(printf '%s\n%s' "${RB1_OUT}" "${RB2_OUT}" | strip_ansi)
+if [ "${RB1_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the rollback succeeded although ${READER_ID}'s revert was blocked" >&2
+  exit 1
+fi
+if ! grep -qF "cdkd-integ deliberate Reader update failure" <<<"${RB_TXT}"; then
+  echo "FAIL: PREMISE not met — ${READER_ID}'s revert did not fail on the block" >&2
+  exit 1
+fi
+if [ "${RB2_RC}" -ne 0 ] && [ "${RB2_RC}" -ne 2 ]; then
+  echo "FAIL: the --orphan ${READER_ID} rollback exited ${RB2_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if ! grep -qF "Leaving ${READER_ID} at its new state (--orphan)" <<<"${RB_TXT}"; then
+  echo "FAIL: PREMISE not met — the re-run did not leave ${READER_ID} alone" >&2
+  exit 1
+fi
+STATE_2D=$(state_json)
+RECORDED_2D=$(printf '%s' "${STATE_2D}" | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')
+if [ "${RECORDED_2D}" != "${NAME_2}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} records '${RECORDED_2D}' after the rollback, expected ${NAME_2}" >&2
+  exit 1
+fi
+# The kept line and its reader are two markers: a reworded line fails on the first.
+if ! grep -qF "moved off (${NAME_5}) is not sent a Delete" <<<"${RB_TXT}"; then
+  echo "FAIL (#9470): the rollback never said it kept ${NAME_5} for a reader" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_5}) is not sent a Delete" <<<"${RB_TXT}" | grep -qF "${READER_ID} still reads it"; then
+  echo "FAIL (#9470): the kept line for ${NAME_5} does not name ${READER_ID}" >&2
+  exit 1
+fi
+if param_present "deleted/${NAME_5}"; then
+  echo "FAIL (#9470): the rollback deleted ${NAME_5} while the --orphan ${READER_ID} still names it" >&2
+  exit 1
+fi
+if ! param_present "res/${NAME_5}"; then
+  echo "FAIL (#9470): res/${NAME_5} is gone while ${READER_ID} still names it" >&2
+  exit 1
+fi
+READER_2D=$(param_value reader)
+if [ "${READER_2D}" != "${NAME_5}" ]; then
+  echo "FAIL: ${READER_ID} names '${READER_2D}' after --orphan, expected ${NAME_5}" >&2
+  exit 1
+fi
+PENDING_2D=$(printf '%s' "${STATE_2D}" | jq -r --arg id "${CR_ID}" \
+  '[(.supersededResources // [])[] | select(.logicalId == $id) | .state.physicalId] | join(",")')
+if [ "${PENDING_2D}" != "${NAME_5}" ]; then
+  echo "FAIL (#9470): state lists '${PENDING_2D}' as ${CR_ID}'s kept id, expected ${NAME_5}" >&2
+  exit 1
+fi
+echo "    OK: ${NAME_5} kept, live and listed while the --orphan ${READER_ID} names it"
+
+echo "==> Phase 2e: a clean deploy moves ${READER_ID} back to ${NAME_2}, then deletes the listed ${NAME_5}"
+aws ssm delete-parameter --name "${ROOT}/block-reader" --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+READER_2E=$(param_value reader)
+if [ "${READER_2E}" != "${NAME_2}" ]; then
+  echo "FAIL: ${READER_ID} names '${READER_2E}' after the clean deploy, expected ${NAME_2}" >&2
+  exit 1
+fi
+if ! param_present "deleted/${NAME_5}"; then
+  echo "FAIL (#9470): the clean deploy never sent the listed ${NAME_5} its Delete" >&2
+  exit 1
+fi
+assert_gone "res/${NAME_5} survived the clean deploy's Delete (#9470 orphan)" \
+  aws ssm get-parameter --name "${ROOT}/res/${NAME_5}" --region "${REGION}"
+PENDING_2E=$(state_json | jq -r '(.supersededResources // []) | length')
+if [ "${PENDING_2E}" != "0" ]; then
+  echo "FAIL: state still lists ${PENDING_2E} superseded resource(s) after the clean deploy" >&2
+  exit 1
+fi
+echo "    OK: ${READER_ID} back on ${NAME_2}; ${NAME_5} deleted; nothing pending"
 
 echo "==> Phase 3: redeploy (Name = ${NAME_3}) with Gate failing, under --no-rollback"
 set +e
@@ -390,10 +521,12 @@ if ! param_present "deleted/${NAME_3}"; then
   echo "FAIL: ${NAME_3} did not get its Delete from the destroy" >&2
   exit 1
 fi
-for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}"; do
+for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}"; do
   assert_gone "res/${name} still exists after the clean destroy (orphan)" \
     aws ssm get-parameter --name "${ROOT}/res/${name}" --region "${REGION}"
 done
+assert_gone "${READER_ID}'s ${ROOT}/reader still exists after the clean destroy (orphan)" \
+  aws ssm get-parameter --name "${ROOT}/reader" --region "${REGION}"
 assert_gone "Lambda ${FN_ON_EVENT} still exists after the clean destroy (orphan)" \
   aws lambda get-function --function-name "${FN_ON_EVENT}" --region "${REGION}"
 LEFT_FNS=$(aws lambda list-functions --region "${REGION}" \
@@ -415,11 +548,11 @@ echo "    OK: every id got its Delete; functions, roles, parameters and the stat
 trap - EXIT INT TERM
 sweep_params
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}"; do
+for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}"; do
   assert_gone "marker ${ROOT}/deleted/${name} survived the sweep" \
     aws ssm get-parameter --name "${ROOT}/deleted/${name}" --region "${REGION}"
 done
-for name in "${NAME_2}" "${NAME_3}" "${NAME_4}"; do
+for name in "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}"; do
   assert_gone "marker ${ROOT}/updated/${name} survived the sweep" \
     aws ssm get-parameter --name "${ROOT}/updated/${name}" --region "${REGION}"
 done
@@ -433,4 +566,4 @@ if [ -n "${LEFT_GROUPS}" ]; then
 fi
 
 echo ""
-echo "[verify] PASS — custom-resource-physid-replace (#6117: the old physical id gets a Delete with the old properties after the Update; a failed deploy keeps it for destroy, which deletes it first; #6120: the automatic rollback Updates the new id back and deletes it)"
+echo "[verify] PASS — custom-resource-physid-replace (#6117: the old physical id gets a Delete with the old properties after the Update; a failed deploy keeps it for destroy, which deletes it first; #6120: the automatic rollback Updates the new id back and deletes it; #9470: cdkd rollback keeps the id it moved off while an --orphan reader names it)"

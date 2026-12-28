@@ -7,7 +7,11 @@ import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayAwsMessage, displaySafe } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { ownStateRecordHolding, ownStateRecordRemedy } from '../../own-name-holder.js';
+import {
+  ownNameHolderAdvice,
+  ownStateRecordHolding,
+  ownStateRecordRemedy,
+} from '../../own-name-holder.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import {
   type ReplacementNameChange,
@@ -168,6 +172,13 @@ async function checkReplacementNameChange(
     );
   } catch (probeError) {
     if (probeErrorMeansNameHeld(resourceType, probeError)) {
+      const ownCopyAdvice = ownNameHolderAdvice(
+        deps.ownStateRecords?.(),
+        input.stackName,
+        logicalId,
+        resourceType,
+        input.createProps
+      );
       throw markNonRetryable(
         new CdkdError(
           maskName(
@@ -175,8 +186,10 @@ async function checkReplacementNameChange(
               `${displaySafe(change.desiredName)}: another account owns that name, or a bucket ` +
               `of this account denies this identity \`s3:ListBucket\`, or the request's ` +
               `credentials were rejected. Nothing was created or deleted. Choose another name, ` +
-              `or if the bucket is yours grant \`s3:ListBucket\` on it (or delete it) and ` +
-              `re-run.`
+              `or if the bucket is yours grant \`s3:ListBucket\` on it` +
+              (ownCopyAdvice === undefined
+                ? ` (or delete it) and re-run.`
+                : ` and re-run. ${ownCopyAdvice}`)
           ),
           'NAMED_REPLACEMENT_COLLISION',
           probeError instanceof Error ? probeError : undefined
