@@ -323,6 +323,27 @@ describe("a nested child's revert settles the marker of a resource it re-created
     ]);
   });
 
+  it('stamps nothing while the child save naming the re-created copy has not landed (#9514)', async () => {
+    const w = world({
+      resources: { R: rec('r-old'), C: rec('c-1') },
+      operations: [
+        { logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' },
+      ],
+    });
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: { Arn: 'arn:new' } });
+    del.mockRejectedValue(awsFailure('ValidationError', 'the delete was refused', 400, 'C', 'c-1'));
+    await harness(
+      w,
+      (state) =>
+        (state.resources['R']?.attributes as Record<string, unknown> | undefined)?.['Arn'] ===
+        'arn:new'
+    )();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(w.segments[0]?.failedOperations?.map((op) => op.recreatedPhysicalId)).toEqual([
+      undefined,
+    ]);
+  });
+
   it('drops a stamped op it handled from the child journal (#9514)', async () => {
     const w = world({ resources: { R: rec('r-old'), Q: rec('q-1') }, inFlight: ['Q'] });
     create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });

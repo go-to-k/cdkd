@@ -389,6 +389,14 @@ describe('a copy cdkd rollback re-created under its old id is created once (#951
     expect(journaled.map((op) => op.recreatedPhysicalId)).toEqual([undefined]);
   });
 
+  it('adds no journal rewrite once the stamp landed', async () => {
+    install(true);
+    refuseCompletedDelete = true;
+    await run();
+    expect(snapshots.filter((w) => w.after === 'stamp')).toHaveLength(1);
+    expect(snapshots.filter((w) => w.after === 'strip')).toHaveLength(0);
+  });
+
   it('writes a stamp whose own write failed with the next rewrite of the segment', async () => {
     install(true);
     refuseCompletedDelete = true;
