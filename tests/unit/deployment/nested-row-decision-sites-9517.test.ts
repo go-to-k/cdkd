@@ -22,6 +22,15 @@ const registry = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => registry.current),
 }));
+const templateReads = vi.hoisted(() => ({ count: 0 }));
+vi.mock('node:fs', async (actual) => {
+  const fs = await actual<typeof import('node:fs')>();
+  const readFileSync = vi.fn((...args: Parameters<typeof fs.readFileSync>) => {
+    if (String(args[0]).includes('cdkd-held-noecho-')) templateReads.count++;
+    return fs.readFileSync(...args);
+  });
+  return { ...fs, default: { ...fs, readFileSync }, readFileSync };
+});
 vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
@@ -228,14 +237,13 @@ const CHECKS: Record<Driver, (c: Case) => Promise<void>> = {
     const quiet = await readsBelow(w, () => ranBelow(() => deploy(w, template)));
     expect(quiet.result).toEqual({ error: undefined, ran: input.everyDeploy ? below : [] });
     expect(w.sent).toEqual([]);
-    const [records, journals, parameters] = QUIET_READS[name]![depth === 'child' ? 0 : 1];
-    expect(quiet.reads).toEqual({ records, journals, parameters });
+    const [records, journals, parameters, templates] = QUIET_READS[name]![depth === 'child' ? 0 : 1];
+    expect(quiet.reads).toEqual({ records, journals, parameters, templates });
   },
   'automatic rollback': (c) => rolledBack(c, true),
   'cdkd rollback': (c) => rolledBack(c, false),
 };
 
-/** Cells whose command does not yet agree with the child; each fails until its issue is fixed. */
 /**
  * Cells whose rollback does not yet agree with the child: what the next deploy sends instead of
  * the input's `sent`. A cell its issue's fix corrects fails until it is removed here.
@@ -273,11 +281,11 @@ async function rolledBack(c: Case, automatic: boolean): Promise<void> {
     ]);
     expect(warnings().join('\n')).not.toContain('is not a function');
     expect(w.live.get('T')?.['DisplayName']).toBe('fixed');
-    expect(ids.deleted).toEqual(ids.created);
     // A child journal left behind holds only ops already reverted: rolling it back sends nothing.
     w.sent = [];
     for (const child of [...w.journals.keys()]) await cdkdRollback(w, {}, child);
     expect(w.sent).toEqual([]);
+    expect(ids.deleted).toEqual(ids.created);
     expect(await deploy(w, template)).toBeUndefined();
     expect(w.sent).toEqual([]);
     return;
@@ -334,18 +342,20 @@ function physicalIds(w: World): { created: string[]; deleted: string[] } {
   return ids;
 }
 
-/** How many nested-stack records and journals, and SSM parameters, a run reads. */
+/** How many nested-stack records, journals and template files, and SSM parameters, a run reads. */
 async function readsBelow<T>(w: World, work: () => Promise<T>) {
   const records = vi.spyOn(w.backend, 'getState');
   const journals = vi.spyOn(w.backend, 'loadRollbackJournal');
   const ssm = aws.ssm;
   let parameters = 0;
+  const templatesBefore = templateReads.count;
   aws.ssm = async (command: { input?: { Name?: string } }) => (parameters++, ssm(command));
   try {
     const result = await work();
     const below = (spy: typeof records | typeof journals) =>
       spy.mock.calls.map(([name]) => name).filter((name) => name !== 'R').length;
-    return { result, reads: { records: below(records), journals: below(journals), parameters } };
+    const templates = templateReads.count - templatesBefore;
+    return { result, reads: { records: below(records), journals: below(journals), parameters, templates } };
   } finally {
     aws.ssm = ssm;
     records.mockRestore();
@@ -353,24 +363,24 @@ async function readsBelow<T>(w: World, work: () => Promise<T>) {
   }
 }
 
-type Counts = [records: number, journals: number, parameters: number];
+type Counts = [records: number, journals: number, parameters: number, templates: number];
 /** What a deploy with nothing left to do reads today, as a child and as a grandchild. */
 const QUIET_READS: Record<string, [child: Counts, grandchild: Counts]> = {
-  'a value read through an inline reference moved': [[3, 1, 1], [6, 2, 1]],
-  'a value read through an SSM-typed parameter with its own Default moved': [[3, 1, 1], [6, 2, 1]],
-  'a value read through a reference beside a value the parent passes moved': [[3, 1, 1], [6, 2, 1]],
-  'a value read through a reference assembled by Fn::Sub moved': [[3, 1, 1], [6, 2, 1]],
-  'a value read through a reference in a plain parameter Default moved': [[4, 1, 2], [8, 2, 2]],
-  'a value read through a reference in a mapping moved': [[4, 1, 2], [8, 2, 2]],
-  'a value read through a condition that picks a property branch moved': [[3, 1, 1], [6, 2, 1]],
-  'a value read through a value beside AWS::StackName moved': [[3, 1, 1], [7, 2, 1]],
-  "another stack's value read through Fn::ImportValue moved": [[4, 1, 0], [8, 2, 0]],
-  "another stack's value read through Fn::GetStackOutput moved": [[4, 1, 0], [7, 2, 0]],
-  'a value its row passes by SSM parameter key moved': [[4, 2, 1], [8, 4, 1]],
-  'the stack tags changed': [[2, 1, 0], [4, 2, 0]],
-  'another command changed its own record': [[2, 1, 0], [4, 2, 0]],
-  'an earlier deploy left its update unfinished': [[2, 1, 0], [4, 2, 0]],
-  'nothing moved': [[2, 1, 0], [4, 2, 0]],
+  'a value read through an inline reference moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
+  'a value read through an SSM-typed parameter with its own Default moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
+  'a value read through a reference beside a value the parent passes moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
+  'a value read through a reference assembled by Fn::Sub moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
+  'a value read through a reference in a plain parameter Default moved': [[4, 1, 2, 3], [8, 2, 2, 6]],
+  'a value read through a reference in a mapping moved': [[4, 1, 2, 3], [8, 2, 2, 6]],
+  'a value read through a condition that picks a property branch moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
+  'a value read through a value beside AWS::StackName moved': [[3, 1, 1, 3], [7, 2, 1, 6]],
+  "another stack's value read through Fn::ImportValue moved": [[4, 1, 0, 3], [8, 2, 0, 6]],
+  "another stack's value read through Fn::GetStackOutput moved": [[4, 1, 0, 3], [7, 2, 0, 6]],
+  'a value its row passes by SSM parameter key moved': [[4, 2, 1, 4], [8, 4, 1, 11]],
+  'the stack tags changed': [[2, 1, 0, 3], [4, 2, 0, 6]],
+  'another command changed its own record': [[2, 1, 0, 3], [4, 2, 0, 6]],
+  'an earlier deploy left its update unfinished': [[2, 1, 0, 3], [4, 2, 0, 6]],
+  'nothing moved': [[2, 1, 0, 3], [4, 2, 0, 6]],
 };
 
 async function cdkdRollback(w: World, flags: Bag = {}, stackName = 'R'): Promise<void> {
@@ -404,8 +414,7 @@ async function cdkdRollback(w: World, flags: Bag = {}, stackName = 'R'): Promise
 /** The journal rewrites `cdkd rollback` makes, over the world's journals, as the S3 backend does. */
 function journalWriter(w: World) {
   const rewrite = async (name: string, change: (segments: RollbackJournalSegment[]) => number) => {
-    const journal = w.journals.get(name);
-    if (journal === undefined) return 0;
+    const journal = w.journals.get(name) ?? { segments: [] as RollbackJournalSegment[] };
     const changed = change(journal.segments);
     if (journal.segments.length === 0) w.journals.delete(name);
     return changed;
@@ -444,7 +453,7 @@ function journalWriter(w: World) {
       rewrite(name, (segments) =>
         segments.reduce((sum, segment) => sum + dropFailed(segment, (op) => drop(op, segment)), 0)
       ),
-    setRollbackJournalFailedOperations: (
+    setRollbackJournalFailedOperations: async (
       name: string,
       _region: string,
       remaining: FailedOperation[],
