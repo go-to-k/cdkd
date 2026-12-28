@@ -425,7 +425,9 @@ export class EventBridgeRuleProvider implements ResourceProvider {
         // caller's account even when the id names another one.
         const busFromId =
           givenArn === undefined
-            ? idBus
+            ? templateBus?.endsWith(`:event-bus/${idBus}`)
+              ? templateBus
+              : idBus
             : templateBus?.startsWith('arn:')
               ? this.busParamFromArn(givenArn).EventBusName
               : /:rule\/(.+)\/[^/]+$/.exec(givenArn)?.[1];
@@ -439,7 +441,7 @@ export class EventBridgeRuleProvider implements ResourceProvider {
             ...busParam,
           })
         );
-        if (givenArn !== undefined && resp.Arn !== undefined && resp.Arn !== givenArn) return null;
+        if (givenArn !== undefined && resp.Arn !== givenArn) return null;
         return { physicalId: resp.Arn ?? input.knownPhysicalId, attributes: {} };
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return null;

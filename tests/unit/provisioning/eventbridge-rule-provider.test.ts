@@ -728,6 +728,9 @@ describe('EventBridgeRuleProvider', () => {
         [`${FOREIGN}:event-bus/orders|r`, 'orders', 'rule/orders/r'],
         [`${FOREIGN}:rule/r`, 'default', 'rule/r'],
         [`${FOREIGN}:event-bus/default|r`, 'default', 'rule/r'],
+        [`${FOREIGN}:rule/aws.partner/x.com/1/r`, 'aws.partner/x.com/1', 'rule/aws.partner/x.com/1/r'],
+        ['orders|r', 'orders', 'rule/orders/r'],
+        ['aws.partner/x.com/1|r', 'aws.partner/x.com/1', 'rule/aws.partner/x.com/1/r'],
       ])(
         'is imported for %s when the template gives that bus as an ARN',
         async (knownPhysicalId, bus, rule) => {
