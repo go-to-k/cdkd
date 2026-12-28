@@ -39,11 +39,12 @@ export interface DeployEngineOptions {
   unsettledRevertWait?: { timeoutMs: number; pollMs: number };
   captureObservedState?: boolean;
 
-  /** `undefined` skips like false but also prints a hint: never default it in the constructor. */
   /**
    * A nested create sets it: its parent's record must name this stack before it changes anything.
    */
   beforeFirstChange?: (() => Promise<void>) | undefined;
+
+  /** `undefined` skips like false but also prints a hint: never default it in the constructor. */
   updatePolicy?: boolean;
 
   assetRedirect?: AssetRedirectMap;

@@ -73,6 +73,7 @@ cleanup() {
     purge_child_records "${stack}"
     aws ssm delete-parameter --name "/cdkd-integ/${stack}/parent" --region "${REGION}" >/dev/null 2>&1
     aws ssm delete-parameter --name "/cdkd-integ/${stack}/child" --region "${REGION}" >/dev/null 2>&1
+    aws ssm delete-parameter --name "/cdkd-integ/${stack}/after" --region "${REGION}" >/dev/null 2>&1
   done
   aws lambda delete-function --function-name "${LEFT}-slow" --region "${REGION}" >/dev/null 2>&1
   aws iam delete-role --role-name "${LEFT}-slow" >/dev/null 2>&1
@@ -242,6 +243,8 @@ nothing_left() { # usage: nothing_left <arm>
     aws ssm get-parameter --name "/cdkd-integ/${LEFT}/child" --region "${REGION}"
   assert_gone "[$1] the parent's parameter is left" \
     aws ssm get-parameter --name "/cdkd-integ/${LEFT}/parent" --region "${REGION}"
+  assert_gone "[$1] the parameter after the custom resource is left" \
+    aws ssm get-parameter --name "/cdkd-integ/${LEFT}/after" --region "${REGION}"
   assert_gone "[$1] the function is left" \
     aws lambda get-function --function-name "${LEFT}-slow" --region "${REGION}"
   assert_gone "[$1] the role is left" aws iam get-role --role-name "${LEFT}-slow"
@@ -261,15 +264,19 @@ fail_child() { # usage: fail_child <arm>
   MARK="$(row_mark)"
 }
 # The late answer of a custom resource whose deploy was stopped is an object no command reads.
+# cdkd does not wait for its write of the rule, so this runs before the deploy is stopped.
 responses_expire() {
-  local shape
-  shape="$(aws s3api get-bucket-lifecycle-configuration --bucket "${STATE_BUCKET}" --region "${REGION}" \
-    --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" --output text)" || return 1
-  shape="$(tr '\t' ' ' <<<"${shape}")"
-  if [ "${shape}" != "Enabled custom-resource-responses/cdkd-1 1" ]; then
-    echo "FAIL: [${LEFT}] no lifecycle rule expires a late custom resource response (rule: '${shape}')" >&2
-    exit 1
-  fi
+  local shape=""
+  for _ in $(seq 1 15); do
+    # A bucket with no rule yet answers with an error.
+    shape="$(aws s3api get-bucket-lifecycle-configuration --bucket "${STATE_BUCKET}" --region "${REGION}" \
+      --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" --output text 2>&1 || true)"
+    shape="$(tr '\t' ' ' <<<"${shape}")"
+    if [ "${shape}" = "Enabled custom-resource-responses/cdkd-1 1" ]; then return 0; fi
+    sleep 1
+  done
+  echo "FAIL: [${LEFT}] no lifecycle rule expires a late custom resource response (last answer: '${shape}')" >&2
+  exit 1
 }
 stop_in_child() { # usage: stop_in_child <arm> <KILL|INT>
   local log="${LOG_DIR}/$1-stopped" ready=no body
@@ -286,6 +293,7 @@ stop_in_child() { # usage: stop_in_child <arm> <KILL|INT>
     fi
     sleep 1
   done
+  if [ "${ready}" = yes ]; then responses_expire; fi
   kill "-$2" "${DEPLOY_PID}" 2>/dev/null || true
   RC=0
   wait "${DEPLOY_PID}" 2>/dev/null || RC=$?
@@ -300,7 +308,6 @@ stop_in_child() { # usage: stop_in_child <arm> <KILL|INT>
     unlock "${CHILD}" || { echo "FAIL: could not unlock ${CHILD}" >&2; exit 1; }
   fi
   MARK="$(row_mark)"
-  responses_expire
 }
 
 echo "==> [${LEFT}] A: --no-rollback failure, then destroy"

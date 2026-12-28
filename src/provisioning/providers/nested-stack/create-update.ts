@@ -89,17 +89,18 @@ export async function create(
   // region.
   const physicalId = this.synthesizeArn(ctx.accountId, childRegion, ctx.parentStackName, logicalId);
   const onStarted = context?.onNestedCreateStarted;
+  const childCtx = withKeptChildGuard(
+    ctx,
+    logicalId,
+    childStackName,
+    context?.replayingState === true,
+    'create',
+    onStarted && (() => onStarted(physicalId))
+  );
   let pendingChildDeletes: Awaited<ReturnType<NestedStackProvider['runChildDeploy']>>;
   try {
     pendingChildDeletes = await this.runChildDeploy(
-      withKeptChildGuard(
-        ctx,
-        logicalId,
-        childStackName,
-        context?.replayingState === true,
-        'create',
-        onStarted && (() => onStarted(physicalId))
-      ),
+      childCtx,
       logicalId,
       childStackName,
       childRegion,
@@ -112,7 +113,7 @@ export async function create(
     clearCreatedBeforeFailure(error);
     throw error;
   } finally {
-    context?.onNestedCreateEnded?.();
+    context?.onNestedCreateEnded?.(childCtx.childHeldNothing());
   }
 
   try {

@@ -244,9 +244,13 @@ export async function runDriftForStack(
       }
 
       if (isUnfinishedCreateRow(resource)) {
+        const childName = nestedChildStackName(stackName, logicalId);
         const unfinished =
-          safeMsg`${logicalId}: the create of this nested stack never finished, so the resources ` +
-          `its state records, checked under its own name, may not be all it holds. A deploy has to finish it first.`;
+          safeMsg`${logicalId}: the create of this nested stack never finished, ` +
+          (nestedChildRecord(childName, region) === 'missing'
+            ? 'and it has no state record, so nothing in it is checked. '
+            : 'so the resources its state records, checked under its own name, may not be all it holds. ') +
+          `A deploy has to finish it first.`;
         logger.warn(unfinished);
         unfinishedCreates.push(unfinished);
         outcomes.push({ kind: 'unsupported', logicalId, resourceType: resource.resourceType });

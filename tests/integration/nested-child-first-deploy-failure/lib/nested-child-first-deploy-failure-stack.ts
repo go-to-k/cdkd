@@ -90,5 +90,11 @@ exports.handler = (e, c) => setTimeout(() => r.send(e, c, r.SUCCESS, {}, 'slow')
       properties: { WaitMs: mode === 'slow' ? '60000' : '0' },
     });
     slow.node.addDependency(param);
+    // One Ctrl-C lets the running create finish, so the deploy stops only if a resource is left.
+    const after = new ssm.StringParameter(child, 'AfterSlow', {
+      parameterName: `/cdkd-integ/${id}/after`,
+      stringValue: 'after',
+    });
+    after.node.addDependency(slow);
   }
 }

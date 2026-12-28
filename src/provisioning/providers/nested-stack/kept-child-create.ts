@@ -4,7 +4,7 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StackState } from '../../../types/state.js';
 import { recordHoldsNothing } from '../../../state/record-holds-nothing.js';
 import {
-  hasFailedCreateInJournal,
+  journalOwnsNestedChild,
   markRefusedBeforeApplying,
 } from '../../../deployment/prior-attempt-scope.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
@@ -12,6 +12,11 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
+
+type GuardedChildContext = NestedStackProviderContext & {
+  /** Whether the child engine's first reads found no resource; false until it has made both. */
+  childHeldNothing: () => boolean;
+};
 
 /**
  * The child engine's own load is checked, so a nested CREATE pays no extra read. Every other
@@ -24,10 +29,12 @@ export function withKeptChildGuard(
   replayingState: boolean,
   op: 'create' | 'update' = 'create',
   onCreateStarted?: () => Promise<void>
-): NestedStackProviderContext {
-  if (replayingState) return ctx;
+): GuardedChildContext {
+  if (replayingState) return { ...ctx, childHeldNothing: () => false };
   const backend = ctx.stateBackend;
   let checked = false;
+  let emptyRecord = false;
+  let emptyJournal: boolean | undefined;
   let started: Promise<void> | undefined;
   const getState: S3StateBackend['getState'] = async (stackName, region, options) => {
     const read = await backend.getState(stackName, region, options);
@@ -36,6 +43,7 @@ export function withKeptChildGuard(
       // A child deploy's save rebuilds the record without the move's mark: only the move writes it.
       refuseDetachingSource(childStackName, read?.state);
       if (op === 'create') await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state);
+      emptyRecord = read === null || recordHoldsNothing(read.state);
       // After the refusals: a refused create leaves no row.
       started = onCreateStarted?.();
       // Awaited before the child's first change; a child that fails sooner never awaits it.
@@ -43,21 +51,48 @@ export function withKeptChildGuard(
     }
     return read;
   };
+  const loadRollbackJournal: S3StateBackend['loadRollbackJournal'] = async (stackName, region) => {
+    const journal = await backend.loadRollbackJournal(stackName, region);
+    if (stackName === childStackName && region === ctx.parentRegion) {
+      emptyJournal ??= journalNamesNothing(journal);
+    }
+    return journal;
+  };
   const stateBackend = new Proxy(backend, {
     get(target, key) {
       if (key === 'getState') return getState;
+      if (key === 'loadRollbackJournal') return loadRollbackJournal;
       const value: unknown = Reflect.get(target, key, target);
       return typeof value === 'function'
         ? (value as (...a: unknown[]) => unknown).bind(target)
         : value;
     },
   });
-  return { ...ctx, stateBackend, beforeFirstChange: async () => started };
+  return {
+    ...ctx,
+    stateBackend,
+    beforeFirstChange: async () => started,
+    childHeldNothing: () => emptyRecord && emptyJournal === true,
+  };
+}
+
+function journalNamesNothing(journal: RollbackJournal | null): boolean {
+  return (journal?.segments ?? []).every(
+    (segment) =>
+      segment.operations.length === 0 &&
+      (segment.failedOperations ?? []).every(
+        // One of a nested stack with no id: an earlier cdkd may have left a grandchild below it.
+        (op) =>
+          !op.physicalId &&
+          op.pendingCloudControlRequest === undefined &&
+          op.resourceType !== 'AWS::CloudFormation::Stack'
+      )
+  );
 }
 
 /**
- * A nested CREATE over a child record that holds resources takes them over, and its rollback
- * deletes them: only a failed create of this row in the parent's journal makes them this row's.
+ * A nested CREATE over a child record that holds resources takes them over, and a later rollback or
+ * destroy deletes them: only the parent's journal can show that they are this row's.
  */
 export async function refuseKeptChildRecord(
   ctx: Pick<NestedStackProviderContext, 'stateBackend' | 'parentStackName' | 'parentRegion'>,
@@ -74,7 +109,7 @@ export async function refuseKeptChildRecord(
   } catch {
     journalUnread = true;
   }
-  if (hasFailedCreateInJournal(journal, logicalId, 'AWS::CloudFormation::Stack')) return;
+  if (journalOwnsNestedChild(journal, logicalId)) return;
   const target = { value: childStackName, hole: 'stack', opts: { plainIdent: true } } as const;
   const regionArg = { flag: '--stack-region', value: region, hole: 'region' } as const;
   const orphan = pasteableCommand('cdkd state orphan', [target, regionArg]).command;
@@ -83,10 +118,11 @@ export async function refuseKeptChildRecord(
     markNonRetryable(
       new CdkdError(
         safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the state record of ` +
-          safeMsg`${displayStackName(childStackName)} already holds resources, and no failed ` +
-          `create of this row ${journalUnread ? '(its rollback journal could not be read) ' : ''}` +
-          `made them. A DeletionPolicy: Retain row, or an earlier cdkd (one killed while it ` +
-          `created this nested stack, for example), left them there; this ` +
+          safeMsg`${displayStackName(childStackName)} already holds resources, and ` +
+          `nothing ${journalUnread ? '(the rollback journal could not be read) ' : ''}shows that ` +
+          `they are this row's to change. A DeletionPolicy: Retain row, a \`cdkd orphan\` of the ` +
+          `row, or an earlier cdkd (one killed while it created this nested stack, for example), ` +
+          `left them there; this ` +
           `create would take them over and a rollback would delete them. Nothing was created. ` +
           `Choose one, then re-run:\n` +
           `  keep them in AWS and forget the record: ${orphan}\n` +

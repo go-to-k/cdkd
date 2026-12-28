@@ -409,17 +409,16 @@ function destroyChildRemedy(child: string, region: string): ReturnType<typeof pa
   ]);
 }
 
-export function destroyChildCommand(child: string, region: string): string {
-  return destroyChildRemedy(child, region).command;
-}
-
-/** Ends a message: the command may be followed by why it cannot name the stack. */
+/** Ends a message with the command, after why it cannot name the stack if it cannot. */
 export function destroyChildSentence(child: string, region: string): string {
   const remedy = destroyChildRemedy(child, region);
-  return (
-    `To delete its resources, run: ${remedy.command}` +
-    withheldTargetClause(remedy, 'stack', 'cdkd state destroy', "This nested stack's name")
-  );
+  const withheld = withheldTargetClause(
+    remedy,
+    'stack',
+    'cdkd state destroy',
+    "This nested stack's name"
+  ).trimStart();
+  return `${withheld && `${withheld} `}To delete its resources, run: ${remedy.command}`;
 }
 
 function keptUnfinishedChildWarning(child: string, region: string): string {

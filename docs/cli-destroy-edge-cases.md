@@ -164,16 +164,27 @@ record and keep them with `cdkd state orphan`, then deploy.
 ### Records an earlier cdkd version wrote
 
 An earlier version did not record such a nested stack in the parent, so cdkd
-cannot prove that it may delete it. No command on the parent does. These name
-it and print the `cdkd state destroy` command that deletes it:
+usually cannot prove that it may delete it, and no command on the parent does.
+These name it and print the `cdkd state destroy` command that deletes it:
 
 - `cdkd destroy` and `cdkd state destroy` of the parent
 - `cdkd deploy` and `cdkd diff` of an app that no longer declares it, unless the
   earlier version was killed (`kill -9`)
 
-The same holds for a nested stack that `cdkd orphan` removed from the parent. A
-deploy of the same app continues it as before, but refuses to take it over
-after a kill.
+The exception is a nested stack that was created in full before a later step of
+its create failed. The rollback journal proves that, so `cdkd destroy` of the
+parent deletes it.
+
+A deploy of the same app continues what an earlier version left, except after a
+kill: then it refuses to take the nested stack over.
+
+### After `cdkd orphan`
+
+A nested stack that `cdkd orphan` removed from the parent is yours: no command
+on the parent deletes it. `cdkd destroy` names it, with the
+`cdkd state destroy` command. A deploy of the same app refuses to create the
+nested stack over it, and prints the commands that delete it or drop its
+record.
 
 ## A damaged state record refuses the destroy
 

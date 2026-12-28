@@ -50,20 +50,33 @@ export function nestedCreateStarted(
       resources[logicalId] = row;
       return save(logicalId);
     },
-    onNestedCreateEnded: () => {
-      if (row !== undefined) endedChildDeploys.add(row);
+    onNestedCreateEnded: (heldNothing) => {
+      if (row !== undefined) endedChildDeploys.set(row, { heldNothing });
     },
   };
 }
 
 /** Rows whose child deploy has returned: a timed-out create leaves its child still running. */
-const endedChildDeploys = new WeakSet<ResourceState>();
+const endedChildDeploys = new WeakMap<ResourceState, { heldNothing: boolean }>();
 
 const createdChildOps = new WeakSet<FailedOperation>();
 
-/** The child was created in full and a later step of the row's create failed. */
-export function noteCreatedChild(op: FailedOperation): void {
-  createdChildOps.add(op);
+/**
+ * The child was deployed in full and a later step of the row's create failed. A child that already
+ * held resources is not this deploy's to delete.
+ */
+export function noteCreatedChild(op: FailedOperation, row: ResourceState | undefined): void {
+  if (row !== undefined && isUnfinishedCreateRow(row) && endedChildDeploys.get(row)?.heldNothing) {
+    createdChildOps.add(op);
+  }
+}
+
+/**
+ * A nested create that left no row made nothing. Journaled with no id, it would read as one of a
+ * cdkd before #9540, which gives the next create whatever the child holds.
+ */
+export function leftNoNestedRow(op: FailedOperation): boolean {
+  return op.resourceType === NESTED_STACK_TYPE && op.changeType === 'CREATE' && !op.physicalId;
 }
 
 /** Only the deploy that failed sees `true`: its rollback deletes the child, as any it created. */
@@ -85,6 +98,21 @@ export async function dropRowOfEmptyChild(
   if (await childTracksNothing(backend, child, region)) {
     delete resources[logicalId];
   }
+}
+
+/**
+ * Before a command drops the rows of `ids`: a failed CREATE an earlier cdkd journaled for one would
+ * still give its child to the next create. It throws, so that the caller then keeps the rows.
+ */
+export async function disownNestedCreates(
+  backend: Pick<S3StateBackend, 'markRollbackJournalSuperseded'>,
+  stackName: string,
+  region: string,
+  { resources }: Pick<StackState, 'resources'>,
+  ids: readonly string[]
+): Promise<void> {
+  const nested = ids.filter((id) => resources[id]?.resourceType === NESTED_STACK_TYPE);
+  if (nested.length > 0) await backend.markRollbackJournalSuperseded(stackName, region, nested);
 }
 
 async function childTracksNothing(

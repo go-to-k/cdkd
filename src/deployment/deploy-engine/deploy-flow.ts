@@ -559,6 +559,7 @@ export async function doDeployWithPrefetch(
     const hasChanges = engine.diffCalculator.hasChanges(changes);
 
     clock.lap('post-diff checks');
+    if (!engine.options.dryRun) await engine.options.beforeFirstChange?.();
     if (!hasChanges) {
       if (marksNestedCheck) currentState.nestedSsmNamesChecked = true;
       return await deployWithoutChanges(engine, {
@@ -604,7 +605,6 @@ export async function doDeployWithPrefetch(
       };
     }
 
-    await engine.options.beforeFirstChange?.();
     // The cleanup of an old copy takes its record off `currentState` before the drain.
     const startedWith = { ...currentState };
     await prepareChangeExecution(engine, {
