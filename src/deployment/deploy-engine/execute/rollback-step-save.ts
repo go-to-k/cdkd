@@ -13,6 +13,7 @@ import {
 } from '../../../types/state.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
 import { movedOutputs, recreatedCopiesSaver } from '../../rollback-executor/revision-readers.js';
+import { leftLiveReadsWriter } from '../../rollback-executor/left-live-reads.js';
 import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
@@ -96,10 +97,18 @@ export function rollbackStepSaves(
               runId: engine.options.eventRecorder.runId,
             }),
           },
+          reads: leftLiveReadsWriter(
+            engine.stateBackend,
+            stackName,
+            engine.stackRegion,
+            engine.logger
+          ),
         };
+  evidence?.reads.at(evidence.at);
   const reverts = new RevertWriteMarks(completedOperations, newResources);
   // Another process wrote the record: no later step writes over it.
   let declined = false;
+  let readsUnsaved = false;
   return {
     host: currentState,
     stackName,
@@ -109,9 +118,21 @@ export function rollbackStepSaves(
         if (declined) return;
         evidence.saver.replaying(progress.revisionMoves, evidence.at);
         await evidence.saver.save();
+        // Unsaved, no later step save may drop the record that is the only other note of it.
+        if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? []))) {
+          declined = true;
+          readsUnsaved = true;
+        }
       },
+      savedReads: () => evidence.reads.held(),
     }),
+    readsUnsaved: () => readsUnsaved,
     save: async (progress) => {
+      // No segment to note what it left live on: an older segment's re-run would not know it.
+      if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
+        declined = true;
+        readsUnsaved = true;
+      }
       if (declined) return false;
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
       // The holds saved before the first step stand until the rollback's last save.

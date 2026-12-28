@@ -296,7 +296,12 @@ in the record as the older segment's `heldCopies`, which no older op treats as i
 own copy: `cdkd rollback` in the pop's own write, a nested child through
 `leftCopies` on the replayed segment, which the drop folds in. Removing a segment
 carries `recreatedCopies` onto the older one too (#9446; all additive, no
-`journalVersion` bump). `cdkd import` writes the
+`journalVersion` bump). Before each state save, and before a segment is removed,
+a rollback also saves on it which resources it left in AWS while they read a
+custom resource's id (`leftLiveReads`: logical ids and that physical id only),
+added to what the segment holds; removing it carries them onto the older one, so
+a re-run keeps that id (#9515, additive). A segment whose reads cannot be saved
+is not removed. `cdkd import` writes the
 journal too: before its state write, it records each resource it adopts, as its
 logical id, physical id and type, on every segment holding an op of that logical id
 (`importedResources`, additive, no `journalVersion` bump), and supersedes each

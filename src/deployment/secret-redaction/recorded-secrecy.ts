@@ -130,3 +130,13 @@ export function recordedSecrecyOf(
   }
   return 'clear';
 }
+
+export function secretPropertiesOf(
+  recorded: Readonly<Record<string, unknown>> | undefined
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(recorded ?? {})
+      .filter(([, value]) => mentionsMask(value) || valueMentionsDynamicReference(value))
+      .map(([key]) => key)
+  );
+}

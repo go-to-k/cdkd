@@ -130,6 +130,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'migrate-nested-outputs/CdkdMigrateNestedOutputs.tla',
       'moved-id-cleanup/CdkdMovedIdCleanup.tla',
       'nat-clear/CdkdNatClear.tla',
+      'nested-cleanup-order/CdkdNestedCleanupOrder.tla',
       'nested-detach/CdkdNestedDetach.tla',
       'nested-tags-revert/CdkdNestedTagsRevert.tla',
       'observed-restore/CdkdObservedRestore.tla',

@@ -2,7 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getCurrentSkipPrefix } from '../../../provisioning/resource-name.js';
 import { getCdkdVersion } from '../../../state/deployment-events-store.js';
-import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import type { LeftLiveRead, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { isSettledWithOrphan } from '../../rollback-executor/journaled-orphans.js';
 import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
@@ -38,7 +38,9 @@ export async function writeRollbackJournalSegment(
   >,
   regeneratedSecrets?: ReadonlySet<string>,
   /** The segment's key: the automatic rollback saves its evidence on it by this. */
-  timestamp = Date.now()
+  timestamp = Date.now(),
+  /** What the run left live reading a custom resource's id, carried onto the new segment. */
+  leftLiveReads: readonly LeftLiveRead[] = []
 ): Promise<boolean> {
   // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
   const proof = reason === 'auto-rollback-clean' && initialDeploy;
@@ -62,6 +64,7 @@ export async function writeRollbackJournalSegment(
       operations: redactedCompleted,
       ...(redactedFailed.length > 0 && { failedOperations: redactedFailed }),
       ...(regeneratedSecrets !== undefined && { regeneratedSecrets: [...regeneratedSecrets] }),
+      ...(leftLiveReads.length > 0 && { leftLiveReads: [...leftLiveReads] }),
       ...(nestedPending?.previousOutputs && {
         previousOutputs: {
           ...nestedPending.previousOutputs,
