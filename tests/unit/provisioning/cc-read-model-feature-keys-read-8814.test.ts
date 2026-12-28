@@ -344,8 +344,8 @@ describe('a measured feature key never goes out as the read model holds it (go-t
   });
 
   it('names a key the update goes out without, from the record the engine passes, once (#9007)', async () => {
-    wire([() => Promise.resolve({ ResourceDescription: { Properties: '{"Name":"c"}' } })]);
-    const bag = { Name: 'c', ConnectionType: 'secret-value' };
+    wire([() => Promise.resolve({ ResourceDescription: { Properties: '{"Name":"c","Type":"FEDERATED"}' } })]);
+    const bag = { Name: 'c', Type: 'FEDERATED', ConnectionType: 'secret-value' };
     await new CloudControlProvider()
       .update('R', 'id-1', 'AWS::Athena::DataCatalog', { ...bag, Description: 'b' }, { ...bag, Description: 'a' }, {
         readModelOmittedKeys: ['ConnectionType'],

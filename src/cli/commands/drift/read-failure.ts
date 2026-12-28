@@ -20,6 +20,10 @@ export function notComparedReason(
       'its state records a `{{resolve:...}}` spelling cdkd resolves for nobody ' +
       '(permanent; a re-run cannot clear it)',
     readFailed: 'the read or comparison threw, so NONE of its properties were compared',
+    incompleteRead:
+      `AWS returned it without ${unreadKeys.length > 0 ? unreadKeys.map((key) => displaySafe(key)).join(', ') : 'a property'}, ` +
+      'which its type requires, so the read is incomplete and NONE of its properties were compared ' +
+      '(AWS answers this way while it modifies a resource: run again when the modification has ended)',
     readAborted:
       `cdkd never read it: ${DRIFT_READ_FAILURE_BREAKER_THRESHOLD} reads in a row earlier in ` +
       'this stack, the same way it would have been read, failed — expired credentials, a ' +
