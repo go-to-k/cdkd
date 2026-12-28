@@ -13480,6 +13480,7 @@
         "route53",
         "route53-drift-import",
         "sdk-unmodelled-nested-route",
+        "tags-propagation",
         "throttle-wide-dag",
         "unrecognized-key-autoroute"
       ],
@@ -13517,6 +13518,9 @@
         "sdk-unmodelled-nested-route": [
           "l1",
           "literal"
+        ],
+        "tags-propagation": [
+          "l1"
         ],
         "throttle-wide-dag": [
           "l2"
