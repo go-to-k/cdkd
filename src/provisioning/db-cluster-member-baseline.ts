@@ -59,7 +59,8 @@ export function withClusterDecidedValues(
   siblings: ReadCurrentStateContext['siblings']
 ): Bag {
   const clusterType = hasOwnKey(CLUSTER_OF, resourceType) ? CLUSTER_OF[resourceType] : undefined;
-  const clusterId = ownValue(properties ?? {}, 'DBClusterIdentifier');
+  // The live membership: a restore ignores a declared `DBClusterIdentifier`.
+  const clusterId = ownValue(aws, 'DBClusterIdentifier');
   if (clusterType === undefined || typeof clusterId !== 'string' || clusterId === '') {
     return baseline;
   }

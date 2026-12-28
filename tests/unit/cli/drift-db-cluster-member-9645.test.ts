@@ -17,6 +17,8 @@ interface Case {
   live: Bag;
   /** The cluster's record; no `observed` is a cluster without a snapshot. */
   cluster?: { declared?: Bag; observed?: Bag; id?: unknown };
+  /** The instance is in no cluster, whatever its template says. */
+  standalone?: boolean;
 }
 
 const record = (resourceType: string, physicalId: unknown, properties: Bag, observed?: Bag) =>
@@ -46,7 +48,7 @@ async function drifted({ type = RDS, ...c }: Case): Promise<Bag> {
     logicalId: 'Member',
     provider: {} as ResourceProvider,
     comparisonBaseline: Member.observedProperties!,
-    aws: { ...id, ...c.live },
+    aws: { ...(c.standalone !== true && id), ...c.live },
     resolvePrincipalUniqueId: async () => undefined,
     readContext: buildReadCurrentStateContext(
       { resources: { Member, ...(Db && { Db }) } },
@@ -108,6 +110,11 @@ describe('a DB cluster member and the values its cluster decides (go-to-k/cdkd#9
       ]) {
         expect(Object.keys(await drifted(c))).toEqual([key]);
       }
+      // A restore from a snapshot ignores the declared cluster.
+      expect(await drifted({ ...moved, standalone: true, cluster: { observed } })).toEqual({
+        DBClusterIdentifier: 'My-Cluster',
+        [key]: before,
+      });
     });
   });
 

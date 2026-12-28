@@ -34,6 +34,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 const mockGetState =
   vi.fn<(stackName: string, region: string) => Promise<{ state: StackState; etag: string } | null>>();
+const mockSaveState = vi.fn(async (..._args: unknown[]) => '"etag-2"');
 const mockListStacks = vi.fn<() => Promise<Array<{ stackName: string; region?: string }>>>();
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
@@ -41,7 +42,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     getState: mockGetState,
     listStacks: mockListStacks,
     verifyBucketExists: vi.fn(async () => undefined),
-    saveState: vi.fn(async () => '"etag-2"'),
+    saveState: mockSaveState,
   })),
 }));
 
@@ -79,13 +80,13 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
-async function runRevert(): Promise<void> {
+async function runDrift(mode: '--revert' | '--accept'): Promise<void> {
   const original = process.stdout.write.bind(process.stdout);
   process.stdout.write = (() => true) as typeof process.stdout.write;
   try {
     const cmd = createDriftCommand();
     cmd.exitOverride();
-    await cmd.parseAsync(['TestStack', '--revert', '--yes'], { from: 'user' });
+    await cmd.parseAsync(['TestStack', mode, '--yes'], { from: 'user' });
   } catch {
     // The command exits through the stubbed `process.exit`.
   } finally {
@@ -94,8 +95,8 @@ async function runRevert(): Promise<void> {
 }
 
 
-/** What `--revert` sends for a DB instance whose cluster was upgraded after it was created. */
-it('drift --revert sends a DB instance the values its cluster left, never the old engine’s (#9645)', async () => {
+/** A DB instance whose cluster was upgraded after it was created, with another group by hand. */
+async function runOnMember(mode: '--revert' | '--accept'): Promise<ReturnType<typeof vi.fn>> {
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new Error('__exit__');
   }) as never);
@@ -147,14 +148,34 @@ it('drift --revert sends a DB instance the values its cluster left, never the ol
     update,
   }));
 
-  await runRevert();
+  await runDrift(mode);
   exitSpy.mockRestore();
+  return update;
+}
 
+it('drift --revert sends a DB instance the values its cluster left, never the old engine’s (#9645)', async () => {
+  const update = await runOnMember('--revert');
   expect(update).toHaveBeenCalledTimes(1);
   expect(update.mock.calls[0]![3]).toEqual({
     DBClusterIdentifier: 'db',
     EngineVersion: '17.12',
     BackupRetentionPeriod: 3,
     DBParameterGroupName: 'default.aurora-postgresql17',
+  });
+});
+
+// Beside the old version, a later change to the group the cluster names would read as the upgrade's.
+it('drift --accept records a group with the engine version it was compared under (#9645)', async () => {
+  mockSaveState.mockClear();
+  const update = await runOnMember('--accept');
+  expect(update).not.toHaveBeenCalled();
+  const saved = mockSaveState.mock.calls
+    .flat()
+    .find((arg): arg is StackState => typeof arg === 'object' && arg !== null && 'resources' in arg);
+  expect(saved!.resources['Member']!.observedProperties).toEqual({
+    DBClusterIdentifier: 'db',
+    EngineVersion: '17.12',
+    BackupRetentionPeriod: 3,
+    DBParameterGroupName: 'by-hand',
   });
 });
