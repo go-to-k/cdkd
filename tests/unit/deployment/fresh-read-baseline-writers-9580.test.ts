@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vite-plus/test';
  */
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
-const SEEDERS = /\b(baselineHoldingExpected|seedExpected|installExpectedBaseline)\b/;
+const SEEDERS = /\b(baselineHoldingExpected|seedExpected|installExpectedBaseline)\(/;
 const READ = /\.readCurrentState\(|\breadCurrentState\(/;
 const BASELINE_WRITE = /observedProperties\s*=(?!=)|observedProperties:\s*[\w{(]/;
 

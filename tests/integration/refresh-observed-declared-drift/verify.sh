@@ -167,7 +167,7 @@ refresh "Phase 5b"
 assert_drift "Phase 5" 1 "Queue.VisibilityTimeout"
 
 echo "==> Phase 6: an undeclared property changed out of band becomes the new baseline"
-aws sqs set-queue-attributes --region "${REGION}" --queue-url "${QUEUE_URL}" --attributes VisibilityTimeout=45 DelaySeconds=5
+aws sqs set-queue-attributes --region "${REGION}" --queue-url "${QUEUE_URL}" --attributes VisibilityTimeout=45,DelaySeconds=5
 assert_drift "Phase 6a" 1 "Queue.DelaySeconds"
 refresh "Phase 6b"
 assert_drift "Phase 6b" 0 ""

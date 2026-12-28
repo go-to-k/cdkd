@@ -1829,6 +1829,44 @@ describe('cdkd state refresh-observed — a declared property changed outside cd
     expect(saved?.observedProperties).toEqual(accepted);
   });
 
+  it('compares a declared key the earlier baseline lacks with the template', async () => {
+    const { InvocationRateLimitPerSecond: _unread, ...unread } = declared;
+    const saved = await refreshWith(
+      makeResource({
+        physicalId: 'dest',
+        resourceType: TYPE,
+        properties: declared,
+        observedProperties: { ...unread, Name: 'dest' },
+      }),
+      { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' }
+    );
+    expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest' });
+  });
+
+  it('takes an engine version AWS moved within the declared one', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Db: makeResource({
+          physicalId: 'db',
+          resourceType: 'AWS::RDS::DBInstance',
+          properties: { Engine: 'postgres', EngineVersion: '15' },
+          observedProperties: { Engine: 'postgres', EngineVersion: '15.5' },
+        }),
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Engine: 'postgres', EngineVersion: '15.6' }),
+    });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    expect(saved.resources['Db']?.observedProperties).toEqual({
+      Engine: 'postgres',
+      EngineVersion: '15.6',
+    });
+  });
+
   it('takes AWS whole when nothing declared differs', async () => {
     const read = { ...declared, Name: 'dest' };
     const saved = await refreshWith(
