@@ -50,6 +50,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 
 import { replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
+import { withUnsentTags } from '../../../src/deployment/unsent-tags.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { deployOnce, SECRET, type Bag } from './_held-reference-harness.js';
 
@@ -173,5 +174,17 @@ describe('a tag accepted between a deploy and its rollback', () => {
     await rollBack(first.after.resources['Queue']!, state);
     expect(live).toEqual({ color: 'red', team: held, secret: 'plain' });
     expect(tagsIn(state.Queue)).toEqual({ color: 'red', team: recorded, secret: 'plain' });
+  });
+});
+
+describe('the tag that holds the secret itself', () => {
+  it.each([SECRET, '***'])('is left as read where the baseline holds %s', (stored) => {
+    const read = { Tags: list({ color: 'blue', secret: PLAIN, team: 'hand' }) };
+    const bag = (color: string, secret: string): Bag => ({ Tags: list({ color, secret, team: 'core' }) });
+    expect(
+      withUnsentTags(read, {
+        key: 'Tags', read, before: [bag('red', stored)], after: bag('blue', stored), earlier: bag('red', stored),
+      })
+    ).toEqual({ Tags: list({ color: 'blue', secret: PLAIN, team: 'core' }) });
   });
 });

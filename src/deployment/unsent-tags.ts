@@ -72,8 +72,8 @@ export function changedTagKeys(
 }
 
 /**
- * `baseline` with each tag of `key` no write sent as AWS holds it where that is the template's or the
- * earlier value, else as the earlier baseline has it.
+ * `baseline` with each tag of `key` no write sent as AWS holds it where that is the template's value,
+ * else as the earlier baseline has it.
  */
 export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
   const { key, read, earlier } = args;
@@ -91,13 +91,11 @@ export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
     // A masked or unresolved value could never equal what AWS holds.
     if (isSecret(own) || isSecret(then)) continue;
     if (own !== undefined) {
-      const isFine =
-        (now !== undefined && sameTag(own, now, false)) ||
-        (earlier !== undefined && sameTag(now, then, true));
-      wanted.set(name, isFine ? now : earlier === undefined ? own : then);
+      const holdsOwn = now !== undefined && sameTag(own, now, false);
+      wanted.set(name, holdsOwn ? now : earlier === undefined ? own : then);
     } else if (earlier !== undefined && now !== undefined) {
       // One AWS lacks can be gone because the write replaced every tag.
-      wanted.set(name, sameTag(now, then, true) ? now : then);
+      wanted.set(name, then);
     }
   }
   return withTags(baseline, key, wanted, [read[key], earlier?.[key], args.after?.[key]]);
