@@ -1,5 +1,6 @@
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import type { RollbackOptions } from './options.js';
+import { isIamRoleArn } from '../../../utils/role-arn.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import {
   cdkdRemedy,
@@ -32,6 +33,7 @@ import {
   displaySafe,
   isPasteableIdent,
   ROLE_ARN_MAX_CODE_POINTS,
+  safeMsg,
   STACK_REF_MAX_CODE_POINTS,
 } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -266,6 +268,22 @@ export function safeStack(value: unknown): string {
 /** IAM role ARNs reach 613 characters, past displayIdent's 255 default. */
 export function safeRoleArn(value: unknown): string {
   return displayIdent(value, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS });
+}
+
+export function roleArnNote(
+  roleArn: string | undefined,
+  options: Pick<RollbackOptions, 'roleArn'>,
+  logger: { info(message: string): void }
+): void {
+  if (!roleArn || options.roleArn) return;
+  const roleArnIsPlain = isIamRoleArn(roleArn) && safeRoleArn(roleArn) === roleArn;
+  logger.info(
+    (roleArnIsPlain
+      ? safeMsg`Note: the failed deploy ran with --role-arn ${safeRoleArn(roleArn)}; `
+      : `Note: the failed deploy ran with --role-arn and a role ARN that is not a plain ` +
+        `identifier (read it from the rollback journal); `) +
+      `this rollback is running with ambient credentials (pass --role-arn to match).`
+  );
 }
 
 /** Use words, not `->`: pasted into a shell, `>` redirects. */

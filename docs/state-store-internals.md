@@ -121,8 +121,12 @@ balancer; a creation time this identity may not read counts as none): a
 resource of the same name re-created later, after the kept one
 was deleted out of band, is someone else's. The keep time in `retained.json`
 is S3's clock (the write that recorded the entry), or this machine's clock at
-that write when reading S3's back failed (a warning says so); an entry without
-one, which only a hand edit produces, is trusted by its name alone.
+that write when reading S3's back failed (a warning says so). An old copy a
+rollback lists there carries the time of the failed deploy that kept it,
+except an access key, which the kept-key record writes first with its own
+time. An
+entry without one, which only a hand edit produces, is trusted by its name
+alone.
 
 Otherwise the deploy refuses before that create, as CloudFormation refuses a
 name that already exists; that resource is not created (resources the deploy

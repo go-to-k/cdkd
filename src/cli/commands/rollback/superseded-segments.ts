@@ -5,7 +5,10 @@ import {
 } from '../../../types/state/superseded-journal-segments.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
-import type { StackState, SupersededJournalSegment } from '../../../types/state.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import type { ResourceState, StackState, SupersededJournalSegment } from '../../../types/state.js';
+import { retainedCopiesKeeper } from '../../../deployment/rollback-executor/retained-copies.js';
+import { stackSecretNamesMasker } from '../../../deployment/secret-name-needles.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import type { StateSetup } from '../state.js';
 import { carrySupersededIds } from '../../../state/s3-state-backend/shared.js';
@@ -109,4 +112,42 @@ export function withoutPendingParentSegments(
     kept[kept.length - 1] = copy;
   }
   return kept;
+}
+
+/**
+ * Drops the nested records no parent run replays, after `keep` listed each retained old copy one
+ * of them alone records; a failed listing drops nothing and stops the rollback.
+ */
+export async function discardOrphanedPending(
+  setup: Pick<StateSetup, 'stateBackend'>,
+  stackName: string,
+  region: string,
+  segments: readonly RollbackJournalSegment[],
+  resources: Record<string, ResourceState>,
+  base: Pick<StackState, 'orphans' | 'supersededResources'>
+): Promise<void> {
+  const keep = retainedCopiesKeeper(
+    { backend: setup.stateBackend, stackName, region, logger: getLogger() },
+    { maskStackSecretNames: stackSecretNamesMasker(resources, undefined) },
+    () => ({ resources, base, superseded: {}, minted: [] })
+  );
+  for (const segment of segments) {
+    if (segment.reason !== NESTED_PENDING_PARENT_REASON || (await keep(segment))) continue;
+    throw new CdkdError(
+      safeMsg`Not rolling back ${displayStackName(stackName)}: a record of a nested deploy whose ` +
+        `parent run no longer has a journal is the only record of an old copy UpdateReplacePolicy: ` +
+        `Retain kept, and cdkd could not list that copy (see above). Nothing was reverted or ` +
+        `discarded. Re-run the rollback once the state bucket accepts writes.`,
+      'ROLLBACK_RETAINED_COPY_UNRECORDED'
+    );
+  }
+  const discarded = await setup.stateBackend.dropRollbackJournalSegments(
+    stackName,
+    region,
+    (s) => s.reason === NESTED_PENDING_PARENT_REASON
+  );
+  getLogger().info(
+    safeMsg`Discarded ${discarded} record(s) of nested deploys whose parent run no longer has a ` +
+      `journal to replay them.`
+  );
 }

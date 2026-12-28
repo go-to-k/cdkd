@@ -77,6 +77,8 @@ on its arm.
 | 5 | Read state.json | every record points at its v1 copy, and `retain-v2` appears NOWHERE |
 | 6 | Read `cdkd events --run <failed> --format json` | the retained subject's `ROLLBACK_RESOURCE_SUCCEEDED` carries `physicalId` = `retain-v2`, a `reason` naming BOTH ids, and `provisionedBy`; both control rows carry NEITHER `physicalId` nor `reason` |
 | 7 | `cdkd destroy` | `retain-v1` + `control-v1` gone; `retain-v2` still alive (untracked); `deletion-policy-v1` still alive (`DeletionPolicy: Retain`); state.json gone; the fixture then deletes the two deliberate survivors and asserts the whole parameter path is empty |
+| 8a-8e | Deploy v1 again; a `--no-rollback` deploy renames only `RetainParam` to `retain-v3` and fails; `cdkd rollback --orphan RetainParam --revert-failed` ([#9444](https://github.com/go-to-k/cdkd/issues/9444)) | the journal held the retained replacement `retain-v1` -> `retain-v3`; after the rollback the journal is gone, `retain-v1` is live and listed under `RetainParam` in the stack's `retained.json`, the console names it, and state stays on `retain-v3`; destroy removes `retain-v3`, leaves `retain-v1` and its `retained.json` entry |
+| 8f-8h | Deploy v1 again; the failing `--no-rollback` rename to `retain-v3`; `cdkd state orphan --resource RetainParam`; `cdkd rollback --revert-failed` | the rollback skips `RetainParam` as absent from state, the journal is gone, and `retain-v1` is listed in `retained.json` again |
 
 Each log grep in phase 3 carries a **sentinel** — a second, independent marker
 that separates "the condition did not occur" from "the wording drifted and this
