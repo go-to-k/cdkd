@@ -74,17 +74,6 @@ export async function readRecreatedCopy(
   return replacementCreateAdoptsName(oldType, prev.provisionedBy) ? 'create' : 'held';
 }
 
-/** Whether a re-run's read can recognise this op's re-created copy without its stamp. */
-export function recreatedCopyRecognisable(op: FailedOperation): boolean {
-  const prev = op.previousState;
-  return (
-    op.forwardCopyLeft === false &&
-    prev !== undefined &&
-    Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, prev.resourceType) &&
-    recordedIdentityId(prev.resourceType, { recordedAttributes: prev.attributes }) !== undefined
-  );
-}
-
 /** Use the type's provider, not the record's route: Cloud Control's has no resourceIdentity. */
 async function readLiveIdentity(
   s: RecreatedCopyScope,

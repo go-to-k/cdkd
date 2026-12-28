@@ -21,6 +21,7 @@ import type { FailedOperation, FailedOpReplayResult } from './rollback-executor/
 import {
   journalRecreateStamp,
   sameJournalSegment,
+  stampUnwritten,
   writeUnwrittenStamps,
   type RecordRecreate,
   type RecreateStampTarget,
@@ -154,6 +155,17 @@ export async function dropHandledChildFailedOps(args: {
     { backend: args.stateBackend, stackName: childStackName, region, logger: args.logger },
     sameJournalSegment(segment),
     ops.filter((op) => !handled.includes(op))
+  );
+  // Still unstamped, an op kept only for the settle would be re-created by a re-run: it leaves.
+  const settleOnly = { ...result, settleAwaits: [] };
+  handled.push(
+    ...ops.filter(
+      (op) =>
+        !handled.includes(op) &&
+        stampUnwritten([op]) &&
+        !result.remainingFailedOps.includes(op) &&
+        !keptAfterHandled(op, settleOnly, completedRemain)
+    )
   );
   if (handled.length === 0) return;
   const gone = new Set(handled.flatMap((op) => entries.get(op) ?? []));

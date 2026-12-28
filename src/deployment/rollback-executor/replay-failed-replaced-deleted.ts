@@ -58,11 +58,7 @@ import {
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
-import {
-  readRecreatedCopy,
-  recreatedCopyHeldRefusal,
-  recreatedCopyRecognisable,
-} from './recreated-copy-read.js';
+import { readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
 
 export interface ReplacedDeletedScope {
   op: FailedOperation;
@@ -386,11 +382,8 @@ export async function recreateFailedReplacedDeleted(
   // save, so a stamped op always has a record naming the copy's attributes.
   if (sameId && cause === 'replacement') {
     const stamped = await s.options.recordRecreate?.(op, createResult.physicalId);
-    // Kept unstamped, only a re-run's read can tell the copy from one to create again.
-    if (
-      stamped === true ||
-      (op.recreatedPhysicalId === createResult.physicalId && recreatedCopyRecognisable(op))
-    ) {
+    // A stamp held only in memory rides the driver's next rewrite of the segment, or the op leaves.
+    if (stamped === true || op.recreatedPhysicalId === createResult.physicalId) {
       noteRecreatedRecord(ctx.deleteMarks, op.logicalId, { op, result: s.result });
     }
   }
