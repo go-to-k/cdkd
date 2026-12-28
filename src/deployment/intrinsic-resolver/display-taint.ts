@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { MIN_NEEDLE_LENGTH, type RecordedSecretValues } from '../secret-redaction.js';
-import { logOnlyValuesOf, recordLogOnlyValue } from '../secret-redaction/log-only.js';
+import { printedSideValuesOf, recordLogOnlyValue } from '../secret-redaction/log-only.js';
 import {
   attributionRefusedParameters,
   cutSecretParameters,
@@ -43,7 +43,7 @@ function visibleBags(context: ResolverContext | undefined): RecordedSecretValues
 
 function isRecordedSubFloorValue(text: string, bags: readonly RecordedSecretValues[]): boolean {
   if (text === '' || text.length >= MIN_NEEDLE_LENGTH) return false;
-  return bags.some((bag) => logOnlyValuesOf.get(bag)?.has(text) === true);
+  return bags.some((bag) => printedSideValuesOf(bag).includes(text));
 }
 
 export function parameterDisplayTainted(
@@ -127,7 +127,7 @@ const namesByContext = new WeakMap<
 
 function bagsSignature(context: ResolverContext): string {
   return visibleBags(context)
-    .map((bag) => `${bag.size}.${logOnlyValuesOf.get(bag)?.size ?? 0}`)
+    .map((bag) => `${bag.size}.${printedSideValuesOf(bag).length}`)
     .join(',');
 }
 

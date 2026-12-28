@@ -1,3 +1,4 @@
+import { maskHandlerText } from '../../../deployment/resource-secrets-scope.js';
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
 import { awaitUpstreamReadiness } from '../../deferred-readiness.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -181,10 +182,10 @@ export async function invokeCustomResourceWithRetry(
         failedResponseRetries += 1;
         this.logger.warn(
           `Custom resource ${operation} for ${logicalId} returned a transient IAM-authorization FAILED ` +
-            `(attempt ${attempt + 1}/${this.transientAuthzMaxRetries + 1}): ${this.truncateReason(cfnResponse.Reason === undefined ? undefined : shown(cfnResponse.Reason))}. ` +
+            `(attempt ${attempt + 1}/${this.transientAuthzMaxRetries + 1}): ${this.truncateReason(cfnResponse.Reason === undefined ? undefined : maskHandlerText(cfnResponse.Reason, mask))}. ` +
             (logAuthzMatch === undefined
               ? ''
-              : `The handler's reason carried no authorization wording; the denial was found in the backing function's log: ${this.truncateReason(shown(logAuthzMatch.line))}. `) +
+              : `The handler's reason carried no authorization wording; the denial was found in the backing function's log: ${this.truncateReason(maskHandlerText(logAuthzMatch.line, mask))}. `) +
             `Recycling the backing function's execution environment and retrying so its next cold start picks up the propagated policy.`
         );
         await this.recycleBackingFunctionExecEnv(serviceToken, logicalId, mask);
@@ -197,7 +198,7 @@ export async function invokeCustomResourceWithRetry(
         return {
           ...cfnResponse,
           Reason:
-            `${shown(cfnResponse.Reason ?? 'Unknown reason')} ` +
+            `${maskHandlerText(cfnResponse.Reason ?? 'Unknown reason', mask)} ` +
             `[cdkd: the reason carried no authorization wording, but the backing function's ` +
             `invocation log matched the IAM-authorization signal "${logAuthzMatch.signal}" — ` +
             `see the cdkd warning for the log line, or the function's CloudWatch log group]`,
@@ -211,7 +212,7 @@ export async function invokeCustomResourceWithRetry(
             `the reason. Log tail from the DISPATCH invocation (for the CDK Provider ` +
             `framework's async pattern the failure may have occurred in a later execution, ` +
             `whose log this is not):\n` +
-            this.truncateReason(shown(logTail), CR_LOG_TAIL_WARN_MAX_CHARS)
+            this.truncateReason(maskHandlerText(logTail, mask), CR_LOG_TAIL_WARN_MAX_CHARS)
         );
       }
 

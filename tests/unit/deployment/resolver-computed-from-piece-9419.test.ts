@@ -72,7 +72,7 @@ interface Operand {
 
 /** The parameter the operand reads: `S` (cut), `L` (a long value read whole). */
 const OPERANDS: readonly Operand[] = [
-  { name: 'digits by -', delimiter: '-', values: ['17-12', '24-16'], source: 'piece' },
+  { name: 'digits by -', delimiter: '-', values: ['17-12', '24-19'], source: 'piece' },
   { name: 'long whole', delimiter: '', values: ['17-secret', '24-secret'], source: 'whole' },
 ];
 /** Upper case: the canonical region, and so each zone, matches no needle or twin. */
