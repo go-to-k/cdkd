@@ -32,7 +32,7 @@ function sitesOf(tree: ScalarTypeTree): Site[] {
     for (const [key, child] of Object.entries(node)) {
       if (typeof child !== 'object') continue;
       if (key !== '[]') {
-        walk(child, top || key, top ? (v) => wrap({ [key]: v }) : wrap);
+        walk(child, top || key, top ? (v) => wrap({ [key === '{}' ? 'mine' : key]: v }) : wrap);
         continue;
       }
       const scalars = Object.entries(child).filter(
@@ -176,5 +176,23 @@ describe('a member AWS fills inside a list element (#9303)', () => {
     const sent = [worker('Driver', 2)];
     expect(await emr(sent, [worker('Driver', 2, '20 GB'), worker('Executor', 1)])).toEqual([]);
     expect(await emr([...sent, worker('Executor', 1)], [worker('Driver', 2, '20 GB')])).toEqual([]);
+  });
+
+  it('keeps a map key nobody sent, which is a change made outside cdkd (#9604)', async () => {
+    const type = 'AWS::ECS::TaskDefinition';
+    const bag = (labels: Bag): Bag => ({ ContainerDefinitions: [{ Name: 'c', DockerLabels: labels }] });
+    const names = (live: Bag): Promise<string[]> => {
+      const sent = bag({ A: '1' });
+      const known = { ContainerDefinitions: sent['ContainerDefinitions'] };
+      return filledListNames(type, ['ContainerDefinitions'], sent, live, {
+        attemptsKnown: new Set(['ContainerDefinitions']),
+        unsettledRecordedValues: known,
+        unsettledForwardValues: known,
+      });
+    };
+    expect(await names(bag({ A: '1', B: '2' }))).toEqual([]);
+    const filled = bag({ A: '1' });
+    (filled['ContainerDefinitions'] as Bag[])[0]!['Hostname'] = 'aws';
+    expect(await names(filled)).toEqual(['ContainerDefinitions']);
   });
 });

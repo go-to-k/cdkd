@@ -20,11 +20,16 @@ export interface ScalarNodeTree {
 
 export type ScalarNode = ScalarNodeTree | string | undefined;
 
-/** `segment` is a member's name, or `[]` for a list's elements. */
-export function scalarChildNode(node: ScalarNode, segment: string): ScalarNode {
-  if (node === undefined || typeof node === 'string') return undefined;
-  if (segment === '[]') return Object.hasOwn(node, segment) ? node[segment] : undefined;
-  return memberNode(node, segment);
+const ITEMS = '[]';
+
+/** The node of a member; a map may hold one named `[]`. */
+export function scalarChildNode(node: ScalarNode, key: string): ScalarNode {
+  return node === undefined || typeof node === 'string' ? undefined : memberNode(node, key);
+}
+
+/** The node of a list's elements. */
+export function scalarItemNode(node: ScalarNode): ScalarNode {
+  return typeof node === 'object' && Object.hasOwn(node, ITEMS) ? node[ITEMS] : undefined;
 }
 
 export function sameScalarTextAt(a: unknown, b: unknown, node: ScalarNode): boolean {
@@ -37,7 +42,7 @@ export function schemaTypeOf(node: ScalarNode): string | undefined {
   return typeof node === 'object' ? node[SCHEMA_TYPE] : node;
 }
 
-/** `node` for a place where a secret reference of the state side resolved to `text`. */
+/** `node` for a place where a secret reference of the state side resolved to `text`; `[]` is an item. */
 export function withReferenceText(
   node: ScalarNode,
   [segment, ...rest]: readonly string[],
@@ -46,7 +51,8 @@ export function withReferenceText(
   const own: ScalarNodeTree =
     typeof node === 'object' ? node : node === undefined ? {} : { [SCHEMA_TYPE]: node };
   if (segment !== undefined) {
-    return { ...own, [segment]: withReferenceText(scalarChildNode(own, segment), rest, text) };
+    const child = segment === ITEMS ? scalarItemNode(own) : scalarChildNode(own, segment);
+    return { ...own, [segment]: withReferenceText(child, rest, text) };
   }
   return { ...own, [REFERENCE_TEXTS]: new Set([...(own[REFERENCE_TEXTS] ?? []), text]) };
 }

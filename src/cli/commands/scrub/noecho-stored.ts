@@ -6,7 +6,7 @@ import {
   noEchoLeavesOf,
   readbackPathFor,
   statusCodeKeyedListAt,
-  spellsSameValue,
+  echoesNoEchoLeaf,
   valueAtCoordinate,
   type NoEchoCoordinate,
   type NoEchoPositionSources,
@@ -187,7 +187,11 @@ export function planScrubStoredNoEcho(
       const echoes = leaves.some(
         (coordinate) =>
           coordinate[0] === name &&
-          spellsSameValue(valueAtCoordinate(record.properties, coordinate), attribute)
+          echoesNoEchoLeaf(
+            { coordinate, value: valueAtCoordinate(record.properties, coordinate) },
+            name,
+            attribute
+          )
       );
       if (echoes) names.add(name);
     }

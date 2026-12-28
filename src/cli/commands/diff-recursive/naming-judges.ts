@@ -21,7 +21,8 @@ export function recordNoEchoParameterNeedles(
   template: CloudFormationTemplate,
   parameters: Readonly<Record<string, unknown>> | undefined,
   secrets: RecordedSecretValues,
-  splitPieces: RecordedSecretValues
+  splitPieces: RecordedSecretValues,
+  numberText: ReadonlyMap<string, string> = new Map()
 ): void {
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     if (
@@ -31,9 +32,11 @@ export function recordNoEchoParameterNeedles(
       !isWholeDynamicReferenceValue(parameters[name])
     ) {
       recordLogOnlyParameterValue(secrets, parameters[name]);
+      recordLogOnlyParameterValue(secrets, numberText.get(name));
       // Only the delimiters of a Split that reads THIS value: another's would over-mask its text.
       const splitDelimiters = literalSplitDelimitersOf(template, new Set([name]));
       recordLogOnlyParameterValue(splitPieces, parameters[name], splitDelimiters);
+      recordLogOnlyParameterValue(splitPieces, numberText.get(name), splitDelimiters);
     }
   }
 }

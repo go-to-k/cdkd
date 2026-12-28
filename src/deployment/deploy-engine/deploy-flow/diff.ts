@@ -219,7 +219,8 @@ export async function calculateDeployDiff(
         diffResolverContext.recordedSecretValues,
         effectiveTemplate,
         parameterValues,
-        currentState.resources
+        currentState.resources,
+        numberParameterText(effectiveTemplate, engine.options.parameters)
       ),
       forcedReplacementIds(
         recreateTargetIdsFor(engine.options.recreateTargets, stackName),

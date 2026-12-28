@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 import * as events from 'aws-cdk-lib/aws-events';
+import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -41,7 +42,7 @@ export class SchemaScalarCoerceStack extends cdk.Stack {
     if (arms.has('map')) {
       const level = new cdk.CfnParameter(this, 'Level', { type: 'Number', default: 5 });
       const ratio = new cdk.CfnParameter(this, 'Ratio', { type: 'Number', default: '1.50' });
-      const pin = new cdk.CfnParameter(this, 'Pin', { type: 'Number', default: 960417, noEcho: true });
+      const pin = new cdk.CfnParameter(this, 'Pin', { type: 'Number', default: '0960417', noEcho: true });
       const fn = new lambda.Function(this, 'MapFunction', {
         functionName: `${id}-map`,
         runtime: lambda.Runtime.NODEJS_22_X,
@@ -49,7 +50,10 @@ export class SchemaScalarCoerceStack extends cdk.Stack {
         code: lambda.Code.fromInline('exports.handler = async () => "ok";'),
         role: new iam.Role(this, 'MapRole', {
           roleName: `${id}-map`,
-          assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+          assumedBy: new iam.CompositePrincipal(
+            new iam.ServicePrincipal('lambda.amazonaws.com'),
+            new iam.ServicePrincipal('glue.amazonaws.com')
+          ),
         }),
         environment: {
           LEVEL: level.valueAsString,
@@ -60,6 +64,14 @@ export class SchemaScalarCoerceStack extends cdk.Stack {
       const cfn = fn.node.defaultChild as lambda.CfnFunction;
       cfn.addPropertyOverride('Environment.Variables.LITERAL', 7);
       cfn.addPropertyOverride('Environment.Variables.FLAG', true);
+      // The registry schema types this map only as an object. The job never runs.
+      new glue.CfnJob(this, 'MapJob', {
+        name: `${id}-map`,
+        role: fn.role!.roleArn,
+        glueVersion: '4.0',
+        command: { name: 'glueetl', scriptLocation: 's3://cdkd-integ-never-run/job.py' },
+        defaultArguments: { '--param': { Ref: level.logicalId }, '--num': 7, '--flag': true },
+      });
     }
 
     if (arms.has('refuse')) {

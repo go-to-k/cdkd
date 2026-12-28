@@ -238,11 +238,10 @@ export async function resolveUpdateInputs(
   if (parameterCoordinates.length > 0) {
     engine.noEchoRun.noEchoPositionedValues.set(
       logicalId,
-      new Set(
-        parameterCoordinates.map((coordinate) =>
-          keyOrderFreeJson(valueAtCoordinate(resolvedProps, coordinate))
-        )
-      )
+      parameterCoordinates.map((coordinate) => ({
+        coordinate,
+        value: valueAtCoordinate(resolvedProps, coordinate),
+      }))
     );
   }
   const fingerprintSources =

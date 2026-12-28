@@ -38,6 +38,12 @@ const NO_SCHEMA = [
   'AWS::FSx::FileSystem WindowsConfiguration.FsrmConfiguration.EventLogDestination',
 ];
 
+/** Below a map, which a row cannot name yet: how the service returns these is not measured. */
+const BELOW_A_MAP = [
+  'AWS::Elasticsearch::Domain LogPublishingOptions.{}.CloudWatchLogsLogGroupArn',
+  'AWS::OpenSearchService::Domain LogPublishingOptions.{}.CloudWatchLogsLogGroupArn',
+];
+
 const nest = (path: readonly string[], value: unknown): Bag =>
   path.reduceRight<unknown>(
     (inner, key) => (key === '*' ? [inner] : { [key]: inner }),
@@ -73,7 +79,7 @@ describe('a log group ARN with and without its closing `:*`', () => {
       expect(PROPERTY_SCALAR_TYPES.has(path.split(' ')[0]!), path).toBe(false);
       population.push(path);
     }
-    expect(rows.map(({ type, path }) => `${type} ${path.join('.')}`).sort()).toEqual(
+    expect([...rows.map(({ type, path }) => `${type} ${path.join('.')}`), ...BELOW_A_MAP].sort()).toEqual(
       population.sort()
     );
   });

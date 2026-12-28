@@ -13,7 +13,7 @@ import {
   type NoEchoPositionSources,
   isSingleDynamicReferenceToken,
   recordNoEchoParameterFreshValue,
-  spellsSameValue,
+  echoesNoEchoLeaf,
   valueAtCoordinate,
   type NoEchoCoordinate,
   physicalNameCopiesOf,
@@ -116,7 +116,11 @@ export function planScrubNoEcho(
           const echoes = leaves.some(
             (coordinate) =>
               coordinate[0] === name &&
-              spellsSameValue(valueAtCoordinate(record.properties, coordinate), attribute)
+              echoesNoEchoLeaf(
+                { coordinate, value: valueAtCoordinate(record.properties, coordinate) },
+                name,
+                attribute
+              )
           );
           const recordNames = names.get(logicalId)!;
           if (echoes && !recordNames.has(name)) {

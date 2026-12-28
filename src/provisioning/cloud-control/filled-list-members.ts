@@ -2,7 +2,12 @@
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { registryDriftUnorderedPaths } from '../registry-unordered-paths.js';
-import { namedMember, scalarTypeTreeFor, type ScalarTypeTree } from '../schema-scalar-coerce.js';
+import {
+  memberNode,
+  namedMember,
+  scalarTypeTreeFor,
+  type ScalarTypeTree,
+} from '../schema-scalar-coerce.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -50,13 +55,16 @@ function withoutFilled(
   if (!isBag(live) || !isBag(sent)) return live;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(live)) {
-    const kind = namedMember(node, key);
     if (sent[key] !== undefined) {
       const below = sides
         .map((side) => (isBag(side) ? side[key] : side))
         .filter((side) => side !== undefined);
-      out[key] = withoutFilled(value, sent[key], below, kind, inElement);
-    } else if (!inElement || typeof kind !== 'string' || sides.some((side) => mayName(side, key))) {
+      out[key] = withoutFilled(value, sent[key], below, memberNode(node, key), inElement);
+    } else if (
+      !inElement ||
+      typeof namedMember(node, key) !== 'string' ||
+      sides.some((side) => mayName(side, key))
+    ) {
       out[key] = value;
     }
   }

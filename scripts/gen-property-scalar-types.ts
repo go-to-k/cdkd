@@ -1,6 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { UNTYPED_STRING_MAPS } from './untyped-string-maps.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(__filename), '..');
@@ -16,6 +17,24 @@ export const ZONE_ID_PAIRS: ReadonlyArray<readonly [name: string, id: string]> =
 
 const MIN_TYPES = 1000;
 
+type Tree = { [segment: string]: Tree | string };
+
+/** Adds the maps `UNTYPED_STRING_MAPS` types to a tree the registry schema gave. */
+export function withUntypedStringMaps(type: string, tree: Tree): Tree {
+  const out = structuredClone(tree);
+  for (const path of Object.hasOwn(UNTYPED_STRING_MAPS, type) ? UNTYPED_STRING_MAPS[type]! : []) {
+    let node = out;
+    for (const step of path.replaceAll('[]', '.[]').split('.')) {
+      const child = (node[step] ??= {});
+      if (typeof child === 'string') throw new Error(`${type} ${path}: the schema types it now`);
+      node = child;
+    }
+    if (Object.keys(node).length > 0) throw new Error(`${type} ${path}: the schema types it now`);
+    node['{}'] = 's';
+  }
+  return out;
+}
+
 export function collectScalarTypes(snapshot: {
   types?: Record<string, unknown>;
 }): Array<[string, string]> {
@@ -25,7 +44,7 @@ export function collectScalarTypes(snapshot: {
     .flatMap((type): Array<[string, string]> => {
       const tree = types[type];
       if (typeof tree !== 'object' || tree === null || Object.keys(tree).length === 0) return [];
-      return [[type, JSON.stringify(tree)]];
+      return [[type, JSON.stringify(withUntypedStringMaps(type, tree as Tree))]];
     });
 }
 
@@ -104,7 +123,8 @@ function main(): void {
  *
  * Per registry resource type, a JSON tree of the property paths whose schema
  * admits exactly one scalar type: a property name per key, \`[]\` for an
- * array's elements, \`{}\` for a map key the schema does not name, and \`s\` /
+ * array's elements, \`{}\` for a map key the schema does not name (and for the
+ * maps of scripts/untyped-string-maps.ts), and \`s\` /
  * \`i\` / \`n\` / \`b\` (string / integer / number / boolean) at a leaf.
  * \`schema-scalar-coerce.ts\` parses a type's string on its first lookup;
  * strings rather than object literals keep this module's import cost to a

@@ -2,6 +2,7 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import {
   sameScalarTextAt,
   scalarChildNode,
+  scalarItemNode,
   type ScalarNode,
 } from '../../../analyzer/drift-scalar-text.js';
 import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
@@ -180,7 +181,7 @@ function fill(
   const below = writeOnly.filter((w) => w[0] === segment).map((w) => w.slice(1));
   if (segment === '*') {
     if (!Array.isArray(t) || !Array.isArray(d)) return { d, p, skipped: false };
-    const items = scalarChildNode(node, '[]');
+    const items = scalarItemNode(node);
     const dPartners = pairItems(d, t, below, items);
     let skipped =
       dPartners.includes(undefined) &&
@@ -294,7 +295,7 @@ function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
     );
   }
   if (Array.isArray(template)) {
-    const items = scalarChildNode(node, '[]');
+    const items = scalarItemNode(node);
     return (
       Array.isArray(actual) &&
       template.length === actual.length &&

@@ -12,7 +12,7 @@ import {
   scalarTypeTree,
   serializeSnapshot,
 } from '../../../scripts/refresh-registry-scalar-types.ts';
-import { extractFreeKeyTypes, extractPropertyTypes } from '../../../scripts/refresh-cfn-schemas.mjs';
+import { extractFreeKeyTypes, extractOpenObjects, extractPropertyTypes } from '../../../scripts/refresh-cfn-schemas.mjs';
 import { collectScalarTypes } from '../../../scripts/gen-property-scalar-types.ts';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
 
@@ -147,7 +147,7 @@ describe('a map in the tree (#9604)', () => {
     [
       'arms that name a key only one of them has',
       { oneOf: [{ properties: { A: n }, ...closed }, { patternProperties: { '.*': s } }] },
-      undefined,
+      { A: {}, '{}': 's' },
     ],
     [
       'arms that are both maps',
@@ -156,6 +156,45 @@ describe('a map in the tree (#9604)', () => {
     ],
   ])('%s', (_what, map, tree) => {
     expect(treeOf(map, { V: { type: 'object', properties: { W: n } } })).toEqual(tree);
+  });
+});
+
+describe('what a schema leaves open (#9604)', () => {
+  const text = JSON.stringify({
+    typeName: 'AWS::T::Open',
+    handlers: { create: {} },
+    definitions: {
+      Conf: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          Name: { type: 'string' },
+          Props: { type: 'object', patternProperties: { '.*': { type: 'string' } } },
+          Confs: { type: 'array', items: { $ref: '#/definitions/Conf' } },
+        },
+      },
+    },
+    properties: {
+      Args: { type: 'object' },
+      Doc: { type: ['object', 'string'] },
+      Closed: { type: 'object', additionalProperties: false, properties: { A: { type: 'string' } } },
+      Items: { type: 'array', items: { type: 'object' } },
+      Confs: { type: 'array', items: { $ref: '#/definitions/Conf' } },
+    },
+  });
+
+  it('lists each object whose members it does not type', () => {
+    expect([...extractOpenObjects(text)].sort()).toEqual(['Args', 'Doc', 'Items[]']);
+  });
+
+  it('types the map of a definition that holds itself, one level down', () => {
+    const tree = scalarTypeTree({
+      ...extractPropertyTypes(text).propertyTypes,
+      ...extractFreeKeyTypes(text),
+    });
+    expect(tree['Confs']).toMatchObject({
+      '[]': { Name: 's', Props: { '{}': 's' }, Confs: { '[]': { Props: { '{}': 's' } } } },
+    });
   });
 });
 

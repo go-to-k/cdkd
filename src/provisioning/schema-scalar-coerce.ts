@@ -160,6 +160,8 @@ export interface CoerceOptions {
   readonly skipKeys?: ReadonlySet<string>;
   readonly secretLeaf?: (value: unknown) => boolean;
   readonly tree?: ScalarTypeTree;
+  /** Told of each parameter whose given text a leaf is sent as. */
+  readonly onNumberText?: (parameter: string, text: string) => void;
   readonly numberParameters?: {
     readonly template: Record<string, unknown>;
     readonly text: ReadonlyMap<string, string>;
@@ -241,19 +243,14 @@ const joinPath = (path: string, key: string): string => (path ? `${path}.${key}`
 
 /**
  * Whether a leaf of a secret-served key is converted. Redaction and the `NoEcho` echo matchers find
- * a secret by its text, so a secret leaf keeps it: a number may become the text they hold.
+ * a secret by its text, so one becomes a text (`onNumberText` hands it to them), never a number.
  */
 function convertsInSkipped(
   value: string | number | boolean,
   node: KindCode,
-  parameterText: string | undefined,
   secretLeaf: CoerceOptions['secretLeaf']
 ): boolean {
-  if (node === 'b') return secretLeaf?.(value) === false;
-  if (node !== 's' || typeof value === 'string') return false;
-  if (typeof value === 'boolean' || parameterText === undefined) return true;
-  const own = String(value);
-  return parameterText === own || [own, parameterText].every((t) => secretLeaf?.(t) === false);
+  return node === 'b' ? secretLeaf?.(value) === false : node === 's' && typeof value !== 'string';
 }
 
 export async function coerceSchemaScalars(
@@ -285,11 +282,12 @@ export async function coerceSchemaScalars(
         return value;
       }
       const text = numberParameterTextAt(source, parameterText);
-      if (inSkipped && !convertsInSkipped(value, node, text, options.secretLeaf)) return value;
+      if (inSkipped && !convertsInSkipped(value, node, options.secretLeaf)) return value;
       if (typeof value === 'string' && value.includes('{{resolve:')) return value;
       if (exempt?.has(schemaPath)) return value;
       if (node === 's' && typeof value === 'number' && text !== undefined) {
         coerced.push(path);
+        options.onNumberText?.((source as { Ref: string }).Ref, text);
         return text;
       }
       const outcome = coerceScalar(value, node);

@@ -247,10 +247,16 @@ schema type. A literal in the template is refused before the deploy starts; a
 value an intrinsic resolves to is refused before that resource is created or
 updated, with `found` naming the type, never the value.
 
-A property whose value comes from a secret (a `{{resolve:secretsmanager:...}}`
-reference or a `NoEcho` parameter), even in part, is sent as resolved and not
-converted, so its secret never takes a form cdkd's state redaction cannot find.
-Spell such a value in its schema type.
+The same holds for the values of a map, such as a Lambda function's environment
+variables or a Glue job's `DefaultArguments`, except that cdkd never refuses
+one: a value it cannot convert is sent as written, and AWS decides.
+
+In a property whose value comes from a secret (a
+`{{resolve:secretsmanager:...}}` reference or a `NoEcho` parameter), even in
+part, cdkd converts a number or a boolean to a string where the schema wants
+one, and sends a `NoEcho` `Number` as the text it was given. It converts nothing
+to a number there, so a secret never takes a form cdkd's state redaction cannot
+find. Spell a number or integer member of such a property in its schema type.
 
 One more refusal is cdkd's own: CloudFormation sends a number for a string
 member spelled as the template wrote it (`2.0` as `"2.0"`, `1e21` as

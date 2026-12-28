@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
-import { sameScalarTextAt, schemaTypeOf, scalarChildNode, withReferenceText } from '../../../src/analyzer/drift-scalar-text.js';
+import { sameScalarTextAt, schemaTypeOf, scalarChildNode, scalarItemNode, withReferenceText } from '../../../src/analyzer/drift-scalar-text.js';
 import { canonicalizeUnorderedArraysAtPaths } from '../../../src/analyzer/drift-normalize.js';
 
 describe('a text a secret reference resolved to', () => {
@@ -23,7 +23,7 @@ describe('a text a secret reference resolved to', () => {
   });
 
   it('keeps the schema type of the place, and adds none', () => {
-    const node = scalarChildNode(scalarChildNode(scalarChildNode(tree, 'Items'), '[]'), 'Value');
+    const node = scalarChildNode(scalarItemNode(scalarChildNode(tree, 'Items')), 'Value');
     expect(schemaTypeOf(node)).toBe('string');
     const untyped = withReferenceText(undefined, ['A'], '1');
     expect(schemaTypeOf(scalarChildNode(untyped, 'A'))).toBeUndefined();

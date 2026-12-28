@@ -40,7 +40,9 @@ describe('CDK L1 types against the shipped scalar table', () => {
     const db = loadAwsServiceSpecSync();
 
     const disagreements: string[] = [];
+    const missing: string[] = [];
     let compared = 0;
+    let maps = 0;
     const walk = (
       type: SpecPropertyType,
       tree: ScalarTypeTree | string | undefined,
@@ -48,7 +50,12 @@ describe('CDK L1 types against the shipped scalar table', () => {
       resourceType: string,
       depth: number
     ): void => {
-      if (tree === undefined || depth > 10) return;
+      if (depth > 10) return;
+      if (type.type === 'map' && type.element?.type === 'string') {
+        maps++;
+        if (typeof tree !== 'object' || tree['{}'] !== 's') missing.push(`${resourceType} ${path}`);
+      }
+      if (tree === undefined) return;
       if (type.type in KIND) {
         if (typeof tree !== 'string') return;
         compared++;
@@ -76,6 +83,8 @@ describe('CDK L1 types against the shipped scalar table', () => {
       }
     }
 
+    expect(maps).toBeGreaterThan(400);
+    expect(missing.sort(), 'a map CDK types as strings, which the table lacks').toEqual([]);
     // Floor: the walk must reach the population, or "no disagreement" is vacuous.
     expect(compared).toBeGreaterThan(25_000);
     const reviewed = new Set([

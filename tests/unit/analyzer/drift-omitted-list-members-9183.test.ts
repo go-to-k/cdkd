@@ -6,7 +6,7 @@ import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.j
 import { NESTED_REQUIRED } from '../../../src/provisioning/nested-required.generated.js';
 import { READ_ONLY_ELEMENT_PATHS } from '../../../src/provisioning/read-only-element-paths.generated.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
-import { namedSchemaTree } from '../_named-schema-tree.js';
+import { namedSchemaTreeAboveMaps } from '../_named-schema-tree.js';
 
 /**
  * go-to-k/cdkd#9183: every optional scalar member of a list element, of each type with an SDK
@@ -36,7 +36,7 @@ const sdkTypes = new Set(
 type Tree = string | { [key: string]: Tree };
 
 const treeOf = (type: string): Tree =>
-  namedSchemaTree(JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as { [key: string]: Tree });
+  namedSchemaTreeAboveMaps(JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as { [key: string]: Tree });
 
 const plain = (path: readonly string[]): string => path.filter((key) => key !== '*').join('.');
 

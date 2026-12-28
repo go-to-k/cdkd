@@ -70,14 +70,19 @@ const templateOf = (pin: string, level = '1.50'): CloudFormationTemplate =>
 
 describe('a Number parameter in an environment variable beside NoEcho ones', () => {
   let saved: StackState | undefined;
+  /** Everything handed to the state backend: state, journal and the rest. */
+  const stored: string[] = [];
   const create = vi.fn();
   const update = vi.fn();
+  const imported = vi.fn();
   /** AWS answers with what it was last sent. */
   const readCurrentState = vi.fn();
 
   beforeEach(() => {
     saved = undefined;
+    imported.mockResolvedValue(null);
     lines.length = 0;
+    stored.length = 0;
     readCurrentState.mockImplementation(() =>
       Promise.resolve(update.mock.calls.at(-1)?.[3] ?? create.mock.calls.at(-1)?.[2])
     );
@@ -85,10 +90,10 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
     update.mockResolvedValue({ physicalId: 'fn', wasReplaced: false, attributes: {} });
   });
 
-  async function deploy(template: CloudFormationTemplate): Promise<void> {
-    const provider = { create, update, delete: vi.fn(), getAttribute: vi.fn(), readCurrentState, disableOuterRetry: true };
+  async function deploy(template: CloudFormationTemplate, options: Bag = {}): Promise<void> {
+    const provider = { create, update, delete: vi.fn(), getAttribute: vi.fn(), import: imported, readCurrentState, disableOuterRetry: true };
     await new DeployEngine(
-      {
+      recording({
         getState: async () => (saved ? { state: structuredClone(saved), etag: 'e' } : null),
         saveState: async (...args: unknown[]) => {
           saved = structuredClone(
@@ -104,7 +109,7 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
         rollbackJournalReadAbsent: () => false,
         stackInstanceIdForFirstWrite: async () => undefined,
         warmConnections: async () => {},
-      } as never,
+      }) as never,
       { acquireLockWithRetry: async () => true, releaseLock: async () => {} } as never,
       new DagBuilder(),
       new DiffCalculator(),
@@ -116,11 +121,22 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
         validateResourceProperties: () => {},
         ccRouteUnavailableReason: () => undefined,
       } as never,
-      { dryRun: false, captureObservedState: false, noRollback: true },
+      { dryRun: false, captureObservedState: false, noRollback: true, ...options } as never,
       'us-east-1',
       { updateForStack: async () => {}, lookup: async () => null, loadCount: 1, patchEntry: async () => {} } as never
     ).deploy('number-map-9604', template);
   }
+  const recording = <T extends object>(backend: T): T =>
+    new Proxy(backend, {
+      get: (target, key) => {
+        const member = Reflect.get(target, key) as unknown;
+        if (typeof member !== 'function') return member;
+        return (...args: unknown[]) => {
+          stored.push(JSON.stringify(args) ?? '');
+          return (member as (...a: unknown[]) => unknown)(...args);
+        };
+      },
+    });
   const variables = (bag: unknown): Bag => (bag as { Environment: { Variables: Bag } }).Environment.Variables;
 
   it.each(['123456', '7', '4711'])('sends every text, hides NoEcho %s, and re-deploys nothing', async (pin) => {
@@ -168,7 +184,113 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
       },
     } as unknown as CloudFormationTemplate);
     expect((create.mock.calls[0]![2] as Bag)['Value']).toBe('4711');
-    expect(JSON.stringify(saved)).not.toContain('4711');
+    expect(saved!.resources['Param']).toMatchObject({
+      properties: { Value: '***' },
+      attributes: { Value: '***' },
+    });
+  });
+
+  // The number's text beside the given one. Log lines keep the floor for texts under four characters.
+  const GIVEN: ReadonlyArray<readonly [given: string, number: string]> = [
+    ['42', '42'],
+    ['4711', '4711'],
+    ['0042', '42'],
+    ['0123456', '123456'],
+    ['000000027', '27'],
+    ['91.50', '91.5'],
+    ['1.50', '1.5'],
+    ['1e3', '1000'],
+  ];
+  const LOG_FLOOR = 4;
+  /** A clock value or a hash can hold any digits. */
+  const readable = (text: string): string =>
+    text.replace(/:\d{13}\b|sha256:[0-9a-f]+/g, '');
+  const refuse = (bag: unknown): Promise<never> =>
+    Promise.reject(new Error(`refused <${String(variables(bag)['PIN'])}>`));
+  const shows = (texts: readonly string[], [given, number]: readonly [string, string]): string[] =>
+    [given, number]
+      .filter((spelling) => spelling.length >= LOG_FLOOR)
+      .flatMap((spelling) => texts.map(readable).filter((text) => text.includes(spelling)));
+
+  it.each(GIVEN)('sends NoEcho %s as given; no error, line, journal or state shows it', async (...pin) => {
+    create.mockImplementation((_l: string, _t: string, bag: unknown) => refuse(bag));
+    await deploy(templateOf(pin[0], '8.25')).catch((error: unknown) => lines.push(String(error)));
+    expect(variables(create.mock.calls[0]![2])['PIN']).toBe(pin[0]);
+    expect(lines.some((line) => line.includes('refused <'))).toBe(true);
+
+    create.mockReset().mockResolvedValue({ physicalId: 'fn', attributes: {} });
+    await deploy(templateOf(pin[0], '8.25'));
+    update.mockImplementation((_l: string, _p: string, _t: string, bag: unknown) => refuse(bag));
+    await deploy(templateOf(pin[0], '9.25'), { noRollback: false }).catch((error: unknown) =>
+      lines.push(String(error))
+    );
+    expect(variables(update.mock.calls[0]![3])['PIN']).toBe(pin[0]);
+    expect(variables(saved!.resources['Fn']!.properties)['PIN']).not.toBe(pin[0]);
+    expect(shows([...lines, ...stored], pin)).toEqual([]);
+  });
+
+  it("sends a public Number's text where another NoEcho value is part of it", async () => {
+    const template = templateOf('123456', '1.70');
+    template.Parameters!['Password'] = { Type: 'String', NoEcho: true, Default: '7' };
+    await deploy(template);
+    expect(variables(create.mock.calls[0]![2])).toMatchObject({ LEVEL: '1.70', DB: '7' });
+    await deploy(template);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('records a count beside a NoEcho id that is the same digit', async () => {
+    create.mockResolvedValue({ physicalId: 'b', attributes: { Users: 2 } });
+    await deploy({
+      Parameters: { Id: { Type: 'String', NoEcho: true, Default: '2' } },
+      Resources: {
+        Broker: {
+          Type: 'AWS::AmazonMQ::Broker',
+          Properties: { BrokerName: 'b', Users: [{ Username: 'u', Password: { Ref: 'Id' } }] },
+        },
+      },
+    } as unknown as CloudFormationTemplate);
+    expect(saved!.resources['Broker']!.attributes).toEqual({ Users: 2 });
+    expect(JSON.stringify(saved!.resources['Broker']!.properties)).toContain('"Password":"***"');
+  });
+
+  it.each([
+    ['its update returns', true],
+    ['a later read returns', false],
+  ])('hides a changed NoEcho number a consumer takes from an attribute %s', async (_what, returned) => {
+    const templateWith = (pin: string): CloudFormationTemplate =>
+      ({
+        Parameters: { Pin: { Type: 'Number', NoEcho: true, Default: pin } },
+        Resources: {
+          Param: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Name: '/app/p', Type: 'String', Value: { Ref: 'Pin' } },
+          },
+          Fn: {
+            Type: TYPE,
+            Properties: {
+              FunctionName: 'fn',
+              Environment: { Variables: { ECHO: { 'Fn::GetAtt': ['Param', 'Value'] } } },
+            },
+          },
+        },
+      }) as unknown as CloudFormationTemplate;
+    const echo = (bag: Bag): Bag => ('Value' in bag ? { Value: Number(bag['Value']) } : {});
+    create.mockImplementation((id: string, _t: string, bag: Bag) =>
+      Promise.resolve({ physicalId: id, attributes: echo(bag) })
+    );
+    update.mockImplementation((_l: string, id: string, _t: string, bag: Bag) =>
+      Promise.resolve({ physicalId: id, wasReplaced: false, ...(returned && { attributes: echo(bag) }) })
+    );
+    if (!returned) {
+      imported.mockResolvedValue({ physicalId: 'Param', attributes: { Value: 123456 } });
+    }
+    readCurrentState.mockResolvedValue(undefined);
+    await deploy(templateWith('0654321'));
+    await deploy(templateWith('0123456'));
+    const sent = update.mock.calls.find((call) => call[2] === TYPE)![3];
+    expect(variables(sent)).toEqual({ ECHO: '123456' });
+    expect(shows([...lines, ...stored], ['0123456', '123456'])).toEqual([]);
+    expect(shows([...lines, ...stored], ['0654321', '654321'])).toEqual([]);
   });
 
   it('plans nothing over a record an older cdkd wrote with the literals as numbers and booleans', async () => {

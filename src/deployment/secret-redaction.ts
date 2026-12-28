@@ -177,7 +177,7 @@ export {
   noEchoParameterNodesAt,
   recordedNoEchoValuesOf,
   maskWholeValue,
-  spellsSameValue,
+  echoesNoEchoLeaf,
   valueAtCoordinate,
   maskAtCoordinates,
   maskHeldTexts,

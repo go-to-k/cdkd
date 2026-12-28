@@ -637,7 +637,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
     expect(population.get('AWS::ImageBuilder::InfrastructureConfiguration')).toBe('InstanceProfileName');
     expect(population.get('AWS::IAM::InstanceProfile')).toBe('Roles[]');
     expect(population.get('AWS::DMS::MigrationProject')).not.toContain('InstanceProfile');
-    expect(nameOnly.has('AWS::Cognito::IdentityPoolRoleAttachment')).toBe(false);
     expect(population.get('AWS::Cognito::IdentityPoolRoleAttachment')).toContain('Roles{}');
     expect(population.size).toBeGreaterThan(100);
   });
@@ -653,7 +652,7 @@ describe('fresh-role consumer ledger (#8049)', () => {
     );
     expect(Object.keys(types)).not.toContain('AWS::IoTEvents::DetectorModel');
     expect(population.get('AWS::IoTEvents::DetectorModel')).toBe('RoleArn');
-    expect(nameOnly.get('AWS::AppConfig::Extension')).toBeUndefined();
+    expect(nameOnly.get('AWS::AppConfig::Extension')).toEqual(['Actions{}[].RoleArn']);
     expect(population.get('AWS::AppConfig::Extension')).toBe('Actions{}[].RoleArn');
     expect(population.get('AWS::EKS::AccessEntry')).toContain('PrincipalArn');
     expect(population.get('AWS::CloudWatch::DomainAccessGrantForOrganization')).toBe('Principal.PrincipalId');

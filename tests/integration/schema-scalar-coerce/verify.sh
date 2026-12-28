@@ -42,6 +42,7 @@ cleanup() {
   aws logs delete-metric-filter --log-group-name "${LOG_GROUP}" --filter-name "${FILTER}" --region "${REGION}" >/dev/null 2>&1 || true
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
   aws lambda delete-function --function-name "${MAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws glue delete-job --job-name "${MAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${MAP_NAME}" >/dev/null 2>&1 || true
   QURL="$(aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
   [ -n "${QURL}" ] && [ "${QURL}" != "None" ] && aws sqs delete-queue --queue-url "${QURL}" --region "${REGION}" >/dev/null 2>&1
@@ -156,7 +157,7 @@ if grep -qF -- "UPDATE: MistypedRule (" <<<"${OUT}"; then
 fi
 echo "    OK: sent and recorded as the number 0, on Cloud Control; the unchanged rule planned no UPDATE"
 
-echo "==> Arm (d): Number parameters and mistyped literals in a Lambda environment map (go-to-k/cdkd#9604)"
+echo "==> Arm (d): Number parameters and mistyped literals in a Lambda environment map and a Glue job's arguments (go-to-k/cdkd#9604)"
 if OUT="$(deploy_arms sdk,cc,map)"; then RC=0; else RC=$?; fi
 printf '%s\n' "${OUT}" | tail -20
 if [ "${RC}" -ne 0 ]; then
@@ -165,9 +166,16 @@ if [ "${RC}" -ne 0 ]; then
 fi
 ENV_LIVE="$(aws lambda get-function-configuration --function-name "${MAP_NAME}" --region "${REGION}" \
   --query 'Environment.Variables' --output json | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')"
-ENV_WANT='{"FLAG": "true", "LEVEL": "5", "LITERAL": "7", "PIN": "960417", "RATIO": "1.50"}'
+ENV_WANT='{"FLAG": "true", "LEVEL": "5", "LITERAL": "7", "PIN": "0960417", "RATIO": "1.50"}'
 if [ "${ENV_LIVE}" != "${ENV_WANT}" ]; then
   echo "FAIL: arm (d): Lambda holds ${ENV_LIVE}, expected ${ENV_WANT}" >&2
+  exit 1
+fi
+ARGS_LIVE="$(aws glue get-job --job-name "${MAP_NAME}" --region "${REGION}" \
+  --query 'Job.DefaultArguments' --output json | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')"
+ARGS_WANT='{"--flag": "true", "--num": "7", "--param": "5"}'
+if [ "${ARGS_LIVE}" != "${ARGS_WANT}" ]; then
+  echo "FAIL: arm (d): Glue holds DefaultArguments ${ARGS_LIVE}, expected ${ARGS_WANT}" >&2
   exit 1
 fi
 for pair in 'LEVEL="5"' 'RATIO="1.50"' 'LITERAL="7"' 'FLAG="true"'; do
@@ -243,6 +251,7 @@ if grep -qxF -- "${LOG_GROUP}" <<<"$(tr '\t' '\n' <<<"${GROUPS_LEFT}")"; then
   exit 1
 fi
 assert_gone "function still exists after destroy" aws lambda get-function --function-name "${MAP_NAME}" --region "${REGION}"
+assert_gone "Glue job still exists after destroy" aws glue get-job --job-name "${MAP_NAME}" --region "${REGION}"
 assert_gone "role still exists after destroy" aws iam get-role --role-name "${MAP_NAME}"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: everything gone"

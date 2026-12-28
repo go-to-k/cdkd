@@ -327,7 +327,13 @@ async function stackDiffOf(
     template,
     { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
   );
-  recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
+  recordNoEchoParameterNeedles(
+    template,
+    mergedParameters,
+    diffSecrets,
+    splitPieces,
+    scalarConversion.parameterText
+  );
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
   // which would over-mask.
   const noEchoJudgeValues: RecordedSecretValues = new Map(diffSecrets);

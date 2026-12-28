@@ -15,7 +15,7 @@ import {
 
 /**
  * Skip secret-served keys: maskers find secrets by text, so numeric conversion would hide them.
- * Send all bags through here.
+ * The text a NoEcho Number is sent as joins the number's in the bag. Send all bags through here.
  */
 export async function convertScalars(
   resourceType: string,
@@ -30,7 +30,13 @@ export async function convertScalars(
       corpus !== undefined && (hasMaskableValues(corpus) || derivedSecretTextOf(corpus).size > 0)
   );
   const skipKeys = maskable ? new Set(possiblyMaskedKeys(bag, corpora)) : undefined;
+  const held = scope.numberParameters?.childSecrets;
   const result = await coerceSchemaScalars(resourceType, bag, {
+    ...(held && {
+      onNumberText: (parameter: string, text: string) => {
+        if (held.fed(parameter, parameter)) recordLogOnlyValue(held.bag, text);
+      },
+    }),
     ...(skipKeys && {
       skipKeys,
       secretLeaf: (value: unknown) => possiblyMaskedKeys({ leaf: value }, corpora).length > 0,
@@ -44,7 +50,7 @@ export async function convertScalars(
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/** The bag a nested child inherits, and which of its parameters a NoEcho source feeds. */
+/** The secrets of one resource, and which parameters a NoEcho source feeds. */
 export interface NestedChildSecrets {
   readonly bag: RecordedSecretValues;
   readonly fed: (childParameter: string, parentParameter: string) => boolean;
@@ -187,6 +193,29 @@ export function numberParameterText(
     }
   }
   return text;
+}
+
+/**
+ * The texts that spell each `NoEcho` Number, under every one of them: a property is sent as the
+ * given one, and an attribute may return the number.
+ */
+export function numberSpellings(
+  noEchoNames: Iterable<string>,
+  values: Readonly<Record<string, unknown>> | undefined,
+  numberText: ReadonlyMap<string, string>
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const name of noEchoNames) {
+    const value = values !== undefined && Object.hasOwn(values, name) ? values[name] : undefined;
+    for (const number of Array.isArray(value) ? value : [value]) {
+      if (typeof number !== 'number') continue;
+      const texts = [String(number), ...(value === number ? [numberText.get(name)] : [])].filter(
+        (text) => text !== undefined
+      );
+      for (const text of texts) out.set(text, new Set([...(out.get(text) ?? []), ...texts]));
+    }
+  }
+  return out;
 }
 
 export interface DiffScalarConversion {

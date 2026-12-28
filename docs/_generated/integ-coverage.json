@@ -9476,7 +9476,8 @@
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
-        "glue-update-hardening"
+        "glue-update-hardening",
+        "schema-scalar-coerce"
       ],
       "signals": {
         "cc-removal-read-back-groups": [
@@ -9497,6 +9498,9 @@
           "l1"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "schema-scalar-coerce": [
           "l1"
         ]
       }

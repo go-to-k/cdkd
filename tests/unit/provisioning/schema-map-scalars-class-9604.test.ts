@@ -2,7 +2,7 @@
  * go-to-k/cdkd#9604 (recurrence of #7896): the value of every map the registry schemas type, under
  * every kind of key, is converted on each route as an ordinary property is, and is never refused.
  */
-import { describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { convertReplayedScalars, convertScalars } from '../../../src/deployment/scalar-coerce.js';
 import { maskSecretsInText } from '../../../src/deployment/secret-redaction.js';
@@ -128,8 +128,6 @@ describe('a map of strings, every one the registry types (#9604)', () => {
   it('shows no drift between a number an older cdkd recorded and the text AWS returns', async () => {
     expect(
       await wrongAt(async (site, key) => {
-        // `[]` names a list's elements to the comparison.
-        if (key === '[]') return [];
         const drift = (recorded: unknown, live: unknown): number =>
           calculateResourceDrift(bagAt(site, key, recorded), bagAt(site, key, live), {
             resourceType: site.type,
@@ -165,17 +163,22 @@ describe('a secret Number (#9604)', () => {
   const sent = async (value: number, given: string): Promise<unknown> =>
     (
       await convertScalars(LAMBDA, vars(value), {
-        secretCorpora: [new Map([[String(value), '***']])],
-        numberParameters: { template: vars({ Ref: 'P' }), text: new Map([['P', given]]) },
+        secretCorpora: [bag],
+        numberParameters: {
+          template: vars({ Ref: 'P' }),
+          text: new Map([['P', given]]),
+          childSecrets: { bag, fed: () => true },
+        },
       })
     ).properties;
-
-  it('is sent as the text the maskers hold', async () => {
-    expect(await sent(123456, '123456')).toEqual(vars('123456'));
+  let bag: Map<string, string>;
+  beforeEach(() => {
+    bag = new Map([['123456', '***']]);
   });
 
-  it('is left as resolved where its given text is another one, which they would miss', async () => {
-    expect(await sent(123456, '0123456')).toEqual(vars(123456));
+  it.each(['123456', '0123456', '123456.0'])('is sent as given (%s), which the maskers then hold', async (given) => {
+    expect(await sent(123456, given)).toEqual(vars(given));
+    expect(maskSecretsInText(`refused <${given}>`, bag)).toBe('refused <***>');
   });
 });
 
