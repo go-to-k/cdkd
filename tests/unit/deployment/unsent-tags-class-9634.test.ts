@@ -27,6 +27,8 @@ import { baselineAfterRevert } from '../../../src/deployment/rollback-executor/r
 import { listsOwnTags } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { planTagDiff } from '../../../src/provisioning/tag-list.js';
+import { collectingTagSends, type TagSend } from '../../../src/provisioning/tag-sends.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
 type Bag = Record<string, unknown>;
@@ -142,7 +144,7 @@ type Kind = (typeof KINDS_OF_WRITE)[number];
  * unfinished deploy changed another tag and saved no baseline: the earlier one is in its journal.
  */
 async function write(
-  kind: Kind, row: Row, from: Tags, to: Tags, baseline: Tags, live: Tags
+  kind: Kind, row: Row, from: Tags, to: Tags, baseline: Tags, live: Tags, sends: TagSend[]
 ): Promise<ResourceState> {
   const read = { [row.key]: row.spell(live) };
   const target = recordOf(row, to);
@@ -156,7 +158,7 @@ async function write(
     await installExpectedBaseline(
       { logger, providerRegistry }, 'R', target, structuredClone(read), { R: target }, prior, undefined, [], journaled
     );
-    await markUnappliedSentKeys(logger, row, 'R', target, prior, read);
+    await markUnappliedSentKeys(logger, row, 'R', target, prior, read, undefined, { sends });
     return target;
   }
   const { baseline: observedProperties } = await baselineAfterRevert({
@@ -180,7 +182,11 @@ async function check(
   const { before, accepted } = HAND[hand]!;
   const live = WRITES[wrote]!(before, from, to);
   const baseline = accepted ?? TEMPLATE;
-  const now = await write(kind, row, from, to, baseline, live);
+  const sends: TagSend[] = [];
+  // Only an SDK provider that sends the difference says so (`tag-sends-class-9634.test.ts`).
+  const isNoted = row.provisionedBy === 'sdk' && wrote === 'the changed tags';
+  if (isNoted) collectingTagSends(sends, () => planTagDiff(list(from), list(to)));
+  const now = await write(kind, row, from, to, baseline, live, sends);
   const { keys, refused } = await driftOf(row, now, live);
   // Of the tags the write left alone, does AWS hold one neither the template nor the baseline has?
   const isUnexpected = (key: string): boolean =>
@@ -200,7 +206,13 @@ async function check(
   for (const key of unexpected) {
     if (held[key] !== baseline[key]) problems.push(`${at}: ${key} recorded as ${held[key]}`);
   }
-  if (refused.length > 0 || (now.unsettledProperties ?? []).length > 0) problems.push(`${at}: revert refused`);
+  const isMarked = refused.length > 0 || (now.unsettledProperties ?? []).length > 0;
+  // Unnoted, a write that sends every tag may be one AWS has yet to apply.
+  const isUnnoted = kind !== 'rollback' && !isNoted;
+  const lacksDeclared = Object.entries(to).some(([key, value]) => live[key] !== value);
+  if (isMarked ? !isUnnoted : isUnnoted && lacksDeclared && keys.length > 0) {
+    problems.push(`${at}: revert ${isMarked ? '' : 'not '}refused`);
+  }
   return problems;
 }
 

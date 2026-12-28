@@ -51,6 +51,8 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 import { replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
 import { withUnsentTags } from '../../../src/deployment/unsent-tags.js';
+import { planTagDiff } from '../../../src/provisioning/tag-list.js';
+import { sentUnshownKeysOf } from '../../../src/state/sent-unshown-keys.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { deployOnce, SECRET, type Bag } from './_held-reference-harness.js';
 
@@ -61,6 +63,8 @@ const mapOf = (value: unknown): Tags =>
   Object.fromEntries(((value ?? []) as Bag[]).map((tag) => [tag['Key'], tag['Value']])) as Tags;
 
 let live: Tags;
+/** Whether the provider plans its tags as cdkd's own do, which says what it sent. */
+let isPlanned = true;
 /** Sends the difference between the two sides, and reads what AWS holds. */
 const provider = {
   create: async (_id: string, _type: string, props: Bag) => {
@@ -69,6 +73,7 @@ const provider = {
   },
   update: async (_id: string, physicalId: string, _type: string, to: Bag, from: Bag) => {
     const [next, was] = [mapOf(to['Tags']), mapOf(from['Tags'])];
+    if (isPlanned) planTagDiff(from['Tags'], to['Tags']);
     for (const name of Object.keys(was)) if (!(name in next)) delete live[name];
     for (const [name, value] of Object.entries(next)) if (was[name] !== value) live[name] = value;
     return { physicalId, wasReplaced: false, attributes: {} };
@@ -136,6 +141,7 @@ const HAND: Record<string, (tags: Tags) => void> = {
 };
 beforeEach(() => {
   live = {};
+  isPlanned = true;
 });
 
 describe.each(Object.keys(SECRETS))('beside a tag that holds %s', (held) => {
@@ -187,4 +193,17 @@ describe('the tag that holds the secret itself', () => {
       })
     ).toEqual({ Tags: list({ color: 'blue', secret: PLAIN, team: 'core' }) });
   });
+});
+
+it.each([
+  ['says which tags it sent', true, []],
+  ['says nothing', false, ['Tags']],
+] as const)('a provider that %s: the mark that refuses a revert is set only where it cannot tell (%s)', async (_name, planned, marked) => {
+  isPlanned = planned;
+  const first = await deploy('red', 'plain');
+  live['team'] = 'hand';
+  const second = await deploy('blue', 'plain', first.after);
+  const record = second.after.resources['Queue']!;
+  expect(tagsIn(record)['team']).toBe('core');
+  expect([...sentUnshownKeysOf(record), ...(record.unsettledProperties ?? [])]).toEqual(marked);
 });
