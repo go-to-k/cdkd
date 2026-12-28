@@ -254,6 +254,8 @@ const markNames = (id: string): boolean =>
   (world.state.destroyUnsettled?.inFlight ?? []).includes(id);
 const journaled = (): FailedOperation[] =>
   world.segments.flatMap((s) => (s['failedOperations'] as FailedOperation[] | undefined) ?? []);
+const journaledAt = (p: Snapshot): FailedOperation[] =>
+  p.segments.flatMap((s) => (s['failedOperations'] as FailedOperation[] | undefined) ?? []);
 const warned = (): string =>
   [...vi.mocked(logger['warn'] as (m: string) => void).mock.calls, ...vi.mocked(logger['error'] as (m: string) => void).mock.calls]
     .map((c) => String(c[0]))
@@ -316,6 +318,7 @@ describe('a re-run reads the old id before re-creating an unstamped copy (#9548)
         vi.mocked(provider.create).mockClear();
         vi.mocked(logger['warn'] as () => void).mockClear();
         vi.mocked(logger['error'] as () => void).mockClear();
+        vi.mocked(logger['info'] as () => void).mockClear();
         const error = await run();
         expect({ after: point.after, collisions: world.collisions }).toEqual({
           after: point.after,
@@ -325,12 +328,19 @@ describe('a re-run reads the old id before re-creating an unstamped copy (#9548)
         if (point.after === 'create') {
           // The record still names the deleted old copy: the copy is not proven this stack's.
           expect(error).toBeInstanceOf(Error);
-          expect(warned()).toContain('under its old id');
+          // The integration test's needle.
+          expect(warned()).toContain('Cannot re-create R (AWS::IAM::Role) under its old id');
           expect(journaled().map((op) => op.logicalId)).toEqual(['R']);
           expect(world.state.resources['R']?.attributes?.['RoleId']).toBe(OLD_ROLE_ID);
         } else {
           expect(error).toBeUndefined();
           expect(world.segments).toEqual([]);
+          const infos = vi.mocked(logger['info'] as (m: string) => void).mock.calls.map((c) => String(c[0]));
+          const stamped = journaledAt(point).some((op) => op.recreatedPhysicalId === ID);
+          // The integration test's needle: an unstamped op is recognised by the read.
+          expect(infos.some((m) => m.includes('Rollback: R (AWS::IAM::Role) was already re-created by an earlier rollback'))).toBe(
+            !stamped && journaledAt(point).length > 0
+          );
           expect(world.state.resources['R']?.attributes?.['RoleId']).toBe(world.live);
           expect({ after: point.after, marked: markNames('R') }).toEqual({ after: point.after, marked: false });
         }

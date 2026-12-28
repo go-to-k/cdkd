@@ -295,6 +295,102 @@ MARK_3B="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '(.destroyUns
 expect_eq "phase 3b: destroyUnsettled names Role after the second rollback" "${MARK_3B}" "false"
 echo "[verify] phase 3b ok: the second cdkd rollback kept ${ROLE} (${ROLE_ID_4}) and created nothing again"
 
+echo "[verify] phase 3d: a stopped cdkd rollback whose stamp of ${ROLE}'s re-create is lost, then again (#9548)"
+set +e
+e_out=$(CDKD_TEST_UPDATE=fail,stop node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --replace --no-rollback </dev/null 2>&1)
+e_rc=$?
+set -e
+e_out="$(printf '%s' "${e_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${e_out}" | sed 's/^/  /'
+assert_forward_premise "${e_out}" "${e_rc}" "phase 3d's failing --replace --no-rollback deploy with StopRole"
+assert_gone "${ROLE} survived phase 3d's --no-rollback delete-first deploy" aws iam get-role --role-name "${ROLE}"
+aws iam create-instance-profile --instance-profile-name "${STOP_PROFILE}" >/dev/null
+aws iam add-role-to-instance-profile --instance-profile-name "${STOP_PROFILE}" --role-name "${STOP_ROLE}"
+set +e
+re1_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+re1_rc=$?
+set -e
+re1_plain="$(printf '%s' "${re1_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${re1_plain}" | sed 's/^/  /'
+if [ "${re1_rc}" -eq 0 ] || ! grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role): its replacement deleted the old resource" <<<"${re1_plain}"; then
+  echo "[verify] FAIL: phase 3d premise: the first cdkd rollback did not re-create Role and stop on StopRole (rc=${re1_rc})" >&2
+  exit 1
+fi
+ROLE_ID_5="$(role_field RoleId)"
+if [ "${ROLE_ID_5}" = "${ROLE_ID_4}" ]; then
+  echo "[verify] FAIL: phase 3d premise: ${ROLE} keeps RoleId ${ROLE_ID_4}; it was never deleted and re-created" >&2
+  exit 1
+fi
+expect_eq "phase 3d premise: the journal stamps the re-create" "$(journal_stamp)" "${ROLE}"
+expect_eq "phase 3d premise: state RoleId names the re-created copy" "$(state_field .attributes.RoleId)" "${ROLE_ID_5}"
+# Out of band: drop the stamp, as a kill after the step's save or a failed stamp write leaves it.
+J_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)
+jq '(.segments[-1].failedOperations[]? | select(.logicalId == "Role")) |= del(.recreatedPhysicalId)' <<<"${J_BODY}" \
+  | aws s3 cp - "s3://${STATE_BUCKET}/${JOURNAL_KEY}" --content-type application/json >/dev/null
+expect_eq "phase 3d: the stamp is gone from the journal" "$(journal_stamp)" "absent"
+# And the record back on the deleted copy's RoleId, as a step save that did not land leaves it.
+S_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+jq --arg id "${ROLE_ID_4}" '.resources.Role.attributes.RoleId = $id' <<<"${S_BODY}" \
+  | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+aws iam remove-role-from-instance-profile --instance-profile-name "${STOP_PROFILE}" --role-name "${STOP_ROLE}"
+aws iam delete-instance-profile --instance-profile-name "${STOP_PROFILE}"
+set +e
+re2_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+re2_rc=$?
+set -e
+re2_plain="$(printf '%s' "${re2_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${re2_plain}" | sed 's/^/  /'
+if [ "${re2_rc}" -eq 0 ]; then
+  echo "[verify] FAIL: phase 3d: the rollback over an unsaved re-create exited 0; the copy is not proven this stack's (#9548)" >&2
+  exit 1
+fi
+if ! grep -qF -- "Cannot re-create Role (AWS::IAM::Role) under its old id" <<<"${re2_plain}"; then
+  echo "[verify] FAIL: phase 3d: the rollback over an unsaved re-create did not refuse it by its RoleId (#9548)" >&2
+  exit 1
+fi
+if grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role)" <<<"${re2_plain}"; then
+  echo "[verify] FAIL: phase 3d: the rollback over an unsaved re-create sent a second create (#9548)" >&2
+  exit 1
+fi
+expect_eq "phase 3d: Role kept the copy the first rollback made, after the refusal" "$(role_field RoleId)" "${ROLE_ID_5}"
+# The step's save landed after all: the record names the copy, the journal still no stamp.
+S_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+jq --arg id "${ROLE_ID_5}" '.resources.Role.attributes.RoleId = $id' <<<"${S_BODY}" \
+  | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+expect_eq "phase 3d: still no stamp before the last rollback" "$(journal_stamp)" "absent"
+set +e
+re3_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+re3_rc=$?
+set -e
+re3_plain="$(printf '%s' "${re3_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${re3_plain}" | sed 's/^/  /'
+if [ "${re3_rc}" -ne 0 ]; then
+  echo "[verify] FAIL: phase 3d: the rollback over a saved, unstamped re-create exited ${re3_rc} (#9548)" >&2
+  exit 1
+fi
+if ! grep -qF -- "Rollback: Role (AWS::IAM::Role) was already re-created by an earlier rollback" <<<"${re3_plain}"; then
+  echo "[verify] FAIL: phase 3d: the rollback did not recognise the saved, unstamped copy by its RoleId (#9548)" >&2
+  exit 1
+fi
+if grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role)" <<<"${re3_plain}"; then
+  echo "[verify] FAIL: phase 3d: the rollback over a saved, unstamped re-create sent a second create (#9548)" >&2
+  exit 1
+fi
+expect_eq "phase 3d: Role kept the copy the first rollback made" "$(role_field RoleId)" "${ROLE_ID_5}"
+expect_eq "phase 3d: state RoleId after the last rollback" "$(state_field .attributes.RoleId)" "${ROLE_ID_5}"
+assert_gone "StopRole ${STOP_ROLE} survived phase 3d's rollbacks" aws iam get-role --role-name "${STOP_ROLE}"
+assert_gone "rollback-journal.json survived phase 3d's last rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+MARK_3D="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '(.destroyUnsettled.inFlight // []) | index("Role") != null')"
+expect_eq "phase 3d: destroyUnsettled names Role after the last rollback" "${MARK_3D}" "false"
+echo "[verify] phase 3d ok: ${ROLE} (${ROLE_ID_5}) was refused unsaved, recognised saved, and created once"
+# Phase 3c starts from the copy phase 3d left.
+ROLE_ID_4="${ROLE_ID_5}"
+
 echo "[verify] phase 3c: a cdkd rollback that stops after reversing a COMPLETED delete-first replacement of ${ROLE}, then again (#9452)"
 set +e
 d_out=$(CDKD_TEST_UPDATE=rev,stop node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \

@@ -6,7 +6,10 @@ import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
-import { isSameIdentityValue, SURVIVOR_IDENTITY_ATTRIBUTES } from '../recorded-identity-attributes.js';
+import {
+  isSameIdentityValue,
+  SURVIVOR_IDENTITY_ATTRIBUTES,
+} from '../recorded-identity-attributes.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
