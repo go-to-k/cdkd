@@ -16,6 +16,10 @@ export class EksServiceOmissionsStack extends cdk.Stack {
     super(scope, id, props);
     const omit = process.env.CDKD_TEST_UPDATE === 'true';
     const ca = process.env.CDKD_TEST_ACTIVE_CA;
+    const oldVersion = process.env.CDKD_TEST_NODE_VERSION;
+    const newVersion = process.env.CDKD_TEST_NEW_NODE_VERSION;
+    // EKS refuses a version change beside any other node group change.
+    const refused = process.env.CDKD_TEST_REFUSED_NODE_VERSION;
     const vpc = new cdk.CfnResource(this, 'Network', {
       type: 'AWS::EC2::VPC',
       properties: { CidrBlock: '10.0.0.0/16', EnableDnsSupport: true, EnableDnsHostnames: true },
@@ -39,7 +43,7 @@ export class EksServiceOmissionsStack extends cdk.Stack {
         RoleArn: clusterRole.roleArn,
         BootstrapSelfManagedAddons: false,
         ResourcesVpcConfig: {
-          SubnetIds: subnets, EndpointPrivateAccess: true, EndpointPublicAccess: false,
+          SubnetIds: subnets, EndpointPrivateAccess: true, EndpointPublicAccess: newVersion !== undefined,
         },
         AccessConfig: { AuthenticationMode: 'API' },
         ...(!omit && { Force: true, RollbackConfig: { TimeoutMinutes: 180 } }),
@@ -64,10 +68,8 @@ export class EksServiceOmissionsStack extends cdk.Stack {
     });
     // Behind the cluster by one minor version until the version phase: one node group then declares
     // the upgrade, the other drops its Version.
-    const oldVersion = process.env.CDKD_TEST_NODE_VERSION;
-    const newVersion = process.env.CDKD_TEST_NEW_NODE_VERSION;
     for (const [logicalId, name, version] of [
-      ['UpgradedNodes', 'UpgradedNodes', newVersion ?? oldVersion],
+      ['UpgradedNodes', 'UpgradedNodes', newVersion ?? refused ?? oldVersion],
       ['UnpinnedNodes', 'UnpinnedNodes', newVersion ? undefined : oldVersion],
     ] as const) {
       new cdk.CfnResource(this, logicalId, {
@@ -79,6 +81,10 @@ export class EksServiceOmissionsStack extends cdk.Stack {
           Subnets: subnets,
           ScalingConfig: { DesiredSize: 0, MinSize: 0, MaxSize: 1 },
           ...(version && { Version: version }),
+          ...(refused && name === 'UpgradedNodes' && {
+            Taints: [{ Key: 'probe', Value: 'x', Effect: 'NO_SCHEDULE' }],
+            Labels: { probe: 'x' },
+          }),
         },
       });
     }

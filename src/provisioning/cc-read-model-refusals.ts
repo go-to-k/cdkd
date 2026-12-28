@@ -10,6 +10,8 @@ import {
   valueAtIndexed,
   type Json,
 } from './cc-patch-model.js';
+import { nameSpelledIn } from './cc-named-member-retry.js';
+import { isMaskedPlaceholderAt } from './cloud-control/read-masked-members.js';
 import { immutablePathsBeyondSchema } from './cc-update-immutable-paths.js';
 import { describeTypeWithThrottleRetry, hasNoRegistrySchema } from './describe-type.js';
 
@@ -166,6 +168,47 @@ export function undeclaredUnsetRemovals(
     gone.set(toPointer(parent), parent);
   }
   return [...gone.keys()].map((path) => ({ op: 'remove', path }));
+}
+
+/**
+ * A whole-object write drops the members AWS filled in, and a handler comparing it with the read
+ * model can refuse that as a removal. Returns what puts all of them back once a refusal names one;
+ * a member either template declares is never among them.
+ */
+export function droppedMembersNamedIn(
+  resourceType: string,
+  refusals: readonly string[],
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Json>,
+  previous: Readonly<Json>,
+  live: Json | undefined
+): JsonPatchOp[] {
+  if (live === undefined || refusals.length === 0) return [];
+  const sent = appliedModel(live, patch);
+  if (sent === undefined) return [];
+  return writtenObjectKeys(patch).flatMap((key) => {
+    const [held, written] = [live[key], sent[key]];
+    if (!isPlainObject(held) || !isPlainObject(written)) return [];
+    const dropped = Object.keys(held).filter(
+      (name) =>
+        !Object.hasOwn(written, name) &&
+        !isMaskedPlaceholderAt(resourceType, [key, name], held[name]) &&
+        [desired, previous].every((bag) => valueAtIndexed(bag, [key, name]) === undefined)
+    );
+    if (!dropped.some((name) => refusals.some((text) => nameSpelledIn(name, text)))) return [];
+    return dropped.map((name) => ({
+      op: 'add' as const,
+      path: toPointer([key, name]),
+      value: structuredClone(held[name]),
+    }));
+  });
+}
+
+export function writtenObjectKeys(patch: readonly JsonPatchOp[]): string[] {
+  return patch.flatMap((op) => {
+    const at = parsePointer(op.path);
+    return op.op !== 'remove' && at?.length === 1 && isPlainObject(op.value) ? [at[0]!] : [];
+  });
 }
 
 /** Cloud Control's answer to a patch whose tag change drops an `aws:` tag the resource holds. */

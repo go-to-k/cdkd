@@ -277,7 +277,7 @@ export async function attachRegisteredTargets(
       targets.push({
         Id: id,
         ...(port !== undefined && port !== groupPort && { Port: port }),
-        ...(isIpTargetGroup && az !== undefined && az !== 'all' && { AvailabilityZone: az }),
+        ...(isIpTargetGroup && ownZone(az)),
         ...(typeof quicServerId === 'string' &&
           quicServerId.length > 0 && { QuicServerId: quicServerId }),
       });
@@ -480,11 +480,50 @@ export async function attachTags(
   }
 }
 
+/**
+ * `attachRegisteredTargets` leaves out the group's own port and `AvailabilityZone: all`, and AWS
+ * lists the targets in an order of its own: spell a declared list the same way.
+ */
+function withTargetsAsRead(properties: Record<string, unknown>): Record<string, unknown> {
+  const targets = properties['Targets'];
+  if (!Array.isArray(targets) || !targets.every(isTargetEntry)) return properties;
+  const groupPort = properties['Port'];
+  const spelled = targets.map((target) => {
+    const { Port: port, AvailabilityZone: zone, ...rest } = target;
+    const ownPort = port != null && !(groupPort != null && Number(port) === Number(groupPort));
+    return {
+      ...rest,
+      ...(ownPort && { Port: port }),
+      ...ownZone(zone),
+    };
+  });
+  const sortKey = (target: Record<string, unknown>): string =>
+    JSON.stringify([target['Id'], Number(target['Port'] ?? 0)]);
+  spelled.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+  return { ...properties, Targets: spelled };
+}
+
+/** `all` is what AWS reports for a target outside the VPC; it is no zone of its own. */
+function ownZone<T>(az: T | undefined): { AvailabilityZone?: T } {
+  return az !== undefined && az !== 'all' ? { AvailabilityZone: az } : {};
+}
+
+function isTargetEntry(value: unknown): value is Record<string, unknown> & { Id: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Record<string, unknown>)['Id'] === 'string'
+  );
+}
+
 export function canonicalizeDriftProperties(
   this: ELBv2Provider,
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
+  if (resourceType === 'AWS::ElasticLoadBalancingV2::TargetGroup') {
+    return withTargetsAsRead(properties);
+  }
   if (resourceType !== 'AWS::ElasticLoadBalancingV2::Listener') return properties;
   const recorded = properties['MutualAuthentication'];
   const mutualAuth = withoutTrustStoreStatus(recorded);

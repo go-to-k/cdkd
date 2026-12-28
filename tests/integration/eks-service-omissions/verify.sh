@@ -38,7 +38,7 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 
 echo "==> Testing ${STACK} with state prefix ${STATE_PREFIX}"
 test -f "${LOCAL_DIST}"
-unset CDKD_TEST_UPDATE CDKD_TEST_ACTIVE_CA
+unset CDKD_TEST_UPDATE CDKD_TEST_ACTIVE_CA CDKD_TEST_NEW_NODE_VERSION CDKD_TEST_REFUSED_NODE_VERSION
 
 assert_empty() {
   assert_gone "state still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -76,7 +76,7 @@ cleanup() {
 }
 
 deploy() {
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 
 preflight() {
@@ -158,11 +158,36 @@ UPDATED="$(set -eo pipefail; live)"
 test "${BEFORE}" = "${AFTER}"
 test "${LIVE}" = "${UPDATED}"
 
+echo "==> A refused change that adds taints and labels, then the old template again (go-to-k/cdkd#9591)"
+REFUSED_LOG="$(mktemp)"
+if CDKD_TEST_REFUSED_NODE_VERSION="${NEW_VERSION}" CDKD_TEST_UPDATE=true deploy --verbose >"${REFUSED_LOG}" 2>&1; then
+  echo "FAIL: premise: EKS accepted a version change beside new taints" >&2
+  exit 1
+fi
+if ! grep -qF 'updates cannot be combined with other updates' "${REFUSED_LOG}"; then
+  tail -40 "${REFUSED_LOG}" >&2
+  echo "FAIL: premise: the deploy failed for another reason than the combined version change" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true deploy --verbose >>"${REFUSED_LOG}" 2>&1 || { tail -40 "${REFUSED_LOG}" >&2; exit 1; }
+# The refused deploy's rollback or the next deploy sends the removals, whichever comes first.
+grep -qF 'AWS already holds nothing at' "${REFUSED_LOG}" ||
+  { echo "FAIL: no refused removal was left out, so this arm tested nothing" >&2; exit 1; }
+rm -f "${REFUSED_LOG}"
+TAINTS="$(aws eks describe-nodegroup --region "${REGION}" --cluster-name "${STACK}" --nodegroup-name UpgradedNodes --query 'length(nodegroup.taints || `[]`)' --output text)"
+test "${TAINTS}" = 0
+SAME_NODES="$(node_versions)"
+test "${SAME_NODES}" = "${OLD_NODES}"
+
 echo "==> Upgrade one node group by its declared Version, and drop the other's Version"
 IDS="$(node_ids)"
 CDKD_TEST_NEW_NODE_VERSION="${NEW_VERSION}" CDKD_TEST_UPDATE=true deploy
 NEW_NODES="$(node_versions)"
 test "${NEW_NODES}" = "${NEW_VERSION} ${NEW_VERSION}"
+# The cluster declares neither PublicAccessCidrs nor SecurityGroupIds (go-to-k/cdkd#9585).
+aws eks describe-cluster --region "${REGION}" --name "${STACK}" --output json |
+  jq -e '.cluster.resourcesVpcConfig | .endpointPublicAccess == true and .endpointPrivateAccess == true
+    and .publicAccessCidrs == ["0.0.0.0/0"]' >/dev/null || { echo "FAIL: the public endpoint is not on" >&2; exit 1; }
 KEPT_IDS="$(node_ids)"
 test "${KEPT_IDS}" = "${IDS}"
 
@@ -181,4 +206,4 @@ while read -r role; do
   assert_gone "role still present" aws iam get-role --role-name "${role}"
 done < <(jq -r '.roles[]' <<<"${BEFORE}")
 cleanup
-echo "[verify] PASS — EKS write-only omissions preserved the cluster, active CA, node group and add-on, and a Version upgrade and removal moved the node groups"
+echo "[verify] PASS — EKS write-only omissions preserved the cluster, active CA, node group and add-on, a Version upgrade and removal moved the node groups, a refused taint left nothing behind, and the endpoint access changed"

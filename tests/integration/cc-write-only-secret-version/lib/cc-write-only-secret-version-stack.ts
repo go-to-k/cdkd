@@ -36,6 +36,7 @@ export class CcWriteOnlySecretVersionStack extends cdk.Stack {
         adminUserPassword: secret.secretValueFromJson('password').unsafeUnwrap(),
       }),
       dbName: 'dev',
+      ...(process.env.WOS_LOGS && { logExports: process.env.WOS_LOGS.split(',') }),
       tags,
     });
     namespace.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

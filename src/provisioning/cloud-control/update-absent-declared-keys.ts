@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
-import { readModelReconcilingSend } from './read-model-reconcile.js';
+import { readModelReconcilingSend, type AttemptSides } from './read-model-reconcile.js';
 import { requireModelBeforeSend } from './update-live-read.js';
 import {
   latestModelReadThrough,
@@ -101,6 +101,7 @@ export function absentDeclaredKeyResender<T>(args: {
   readonly send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readonly onResend: (keys: readonly string[]) => void;
   readonly budget?: AbsentKeyBudget;
+  readonly attempts?: AttemptSides | undefined;
   readonly resourceType?: string;
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };
@@ -108,6 +109,7 @@ export function absentDeclaredKeyResender<T>(args: {
     resourceType: args.resourceType,
     desired: args.desired,
     previous: args.previous,
+    attempts: args.attempts,
     readLiveModel: args.readLiveModel,
     requireModel: (purpose) => requireModelBeforeSend(budget.log, purpose),
     send: args.send,
