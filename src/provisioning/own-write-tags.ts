@@ -3,8 +3,8 @@
  * adds.
  */
 import {
-  noteOwnWriteMember,
   peekOwnWriteRemovals,
+  recordOwnWriteRemoval,
   type OwnWriteRemovals,
 } from './own-write-removals.js';
 import { holdsSecretDerivedEntry } from './iam-policy-targets.js';
@@ -30,16 +30,15 @@ export function noteTagsNotSent(
   declared: unknown,
   sent: ReadonlyMap<string, unknown>
 ): void {
-  const unsent = noteOwnWriteMember(resourceType, id, TAGS_NOT_SENT);
   for (const tag of Array.isArray(declared) ? (declared as (TagEntry | null)[]) : []) {
     const key = tag?.['Key'];
     if (typeof key !== 'string' || sent.has(key)) continue;
-    unsent.add(key);
+    recordOwnWriteRemoval(resourceType, id, TAGS_NOT_SENT, key);
   }
 }
 
 /**
- * The declared tags the update just made did not send; undefined where its provider did not say.
+ * The declared tags the update just made did not send; undefined where its provider named none.
  * Call it before the capture, which takes the note.
  */
 export function tagsNotSentBy(resourceType: string, id: string): ReadonlySet<string> | undefined {
