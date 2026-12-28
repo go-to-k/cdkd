@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { deleteFirstBlocker } from '../../../src/deployment/rollback-executor/plan/delete-first.js';
 import { newerReaderHit } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
 import {
   addRecreatedCopies,
@@ -660,10 +661,45 @@ describe('what a planned segment leaves binds the older ones, as the run\'s pop 
     const kept = await topLevel([older([inPlace]), newer([reversal])], { R: record('r') }, listed);
     expect(kept).toMatch(/- skip +R\b/);
     expect(kept).not.toMatch(/REFUSED/);
+    // The run decides these, so the plan predicts no hold: an old copy read from AWS first, and a
+    // rotated key whose reader marks are absent.
+    const survives = { ...reversal, oldResourceMaySurvive: 'unconfirmed' } as CompletedOperation;
+    const key = { ...reversal, resourceType: 'AWS::IAM::AccessKey' } as CompletedOperation;
+    const keyRecord = { ...record('r'), resourceType: 'AWS::IAM::AccessKey' };
+    // The newer reversal is planned as such, not kept (the older CREATE, which Q reads, is kept).
+    expect(await topLevel([older([op('R', 'CREATE', 'r0')]), newer([survives])], { R: record('r') }, listed)).toMatch(/reverse-replace R\b/);
+    expect(await topLevel([older([op('R', 'CREATE', 'r0')]), newer([key])], { R: keyRecord }, listed)).toMatch(/reverse-replace R\b/);
+    // A kept created resource holds no restore that depends on it: only a held reversal does.
+    const createC = op('C', 'CREATE', 'c');
+    const dOnC = op('D', 'UPDATE', 'd', { previousState: record('d', ['C'], 'old') });
+    const keptC = await topLevel([newer([createC, dOnC])], { C: record('c'), D: record('d', ['C']) }, [{ logicalId: 'Q', state: record('q-old', ['C']) }]);
+    expect(keptC).toMatch(/keep +C\b/);
+    expect(keptC).not.toMatch(/keep +D\b/);
     // Q's own revert in the same segment takes its old record back: no listed copy reads R.
     const qRevert = op('Q', 'UPDATE', 'q', { previousState: record('q-old', ['R'], 'old'), wasReplaced: true });
     const restored = await topLevel([older([op('R', 'CREATE', 'r0')]), newer([reversal, qRevert])], { R: record('r'), Q: record('q', ['R']) }, listed);
     expect(restored).not.toMatch(/keep +R\b/);
+  });
+});
+
+describe("the plan's delete-first read leaves the run's marks alone (#9446)", () => {
+  it('a blocker the plan finds is not marked on the journal\'s op', async () => {
+    const R = { logicalId: 'R', changeType: 'UPDATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'r', properties: {}, wasReplaced: true, oldDeletedBeforeCreate: true, previousState: { ...rec('r0'), properties: { Target: 'x-old' } } } as unknown as CompletedOperation;
+    const X = { logicalId: 'X', changeType: 'UPDATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'x-new', properties: {}, wasReplaced: true, previousState: rec('x-old') } as unknown as CompletedOperation;
+    await printRollbackPlanSegments({
+      journal: { journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ ...seg([X, R]), reason: 'no-rollback-failure', initialDeploy: false }] },
+      logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+      options: {},
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: rec('r'), X: rec('x-new') },
+      listedCopies: [{ logicalId: 'Q', state: { ...rec('q-old'), dependencies: ['R'] } }],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    expect(deleteFirstBlocker(R)).toBeUndefined();
   });
 });
 

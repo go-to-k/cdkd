@@ -708,11 +708,15 @@ export function deferredDeleteStillPending(
  * A reversal deletes the new copy first unless it is retained or blocked; a new key a started
  * reader may hold then still goes create-first. The plan reads it to predict a hold.
  */
-export function reversalDeletesFirst(op: CompletedOperation, current: ResourceState): boolean {
+export function reversalDeletesFirst(
+  op: CompletedOperation,
+  current: ResourceState,
+  blocked: unknown = deleteFirstBlocker(op)
+): boolean {
   return (
     op.oldDeletedBeforeCreate === true &&
     !rollbackRetainsNewResource(current) &&
-    deleteFirstBlocker(op) === undefined
+    blocked === undefined
   );
 }
 

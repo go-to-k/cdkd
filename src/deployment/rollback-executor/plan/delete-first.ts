@@ -18,6 +18,17 @@ export function markDeleteFirstBlocked(
   operations: readonly CompletedOperation[],
   failedOperations: readonly FailedOperation[] = []
 ): void {
+  for (const [op, hit] of deleteFirstBlockers(operations, failedOperations)) {
+    deleteFirstBlockedBy.set(op, hit);
+  }
+}
+
+/** The plan's read of the same blockers: its own map, so the run's marks stay the run's. */
+export function deleteFirstBlockers(
+  operations: readonly CompletedOperation[],
+  failedOperations: readonly FailedOperation[] = []
+): Map<CompletedOperation, { logicalId: string; physicalId: string }> {
+  const blocked = new Map<CompletedOperation, { logicalId: string; physicalId: string }>();
   const gone: Array<{ logicalId: string; physicalId: string; needles: string[] }> = [];
   const add = (
     logicalId: string,
@@ -50,7 +61,7 @@ export function markDeleteFirstBlocked(
         !movedIdLeftForCleanup(op));
     if (replacedAway) add(op.logicalId, prev, op.previousState?.attributes);
   }
-  if (gone.length === 0) return;
+  if (gone.length === 0) return blocked;
   for (const op of operations) {
     if (op.oldDeletedBeforeCreate !== true) continue;
     const props = op.previousState?.properties;
@@ -60,8 +71,9 @@ export function markDeleteFirstBlocked(
         g.logicalId !== op.logicalId &&
         someStringLeaf(props, (leaf) => g.needles.some((n) => namesResource(leaf, n)))
     );
-    if (hit) deleteFirstBlockedBy.set(op, { logicalId: hit.logicalId, physicalId: hit.physicalId });
+    if (hit) blocked.set(op, { logicalId: hit.logicalId, physicalId: hit.physicalId });
   }
+  return blocked;
 }
 
 function identityAttributeValues(

@@ -17,10 +17,11 @@ import {
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import {
-  markDeleteFirstBlocked,
+  deleteFirstBlockers,
   movedIdLeftForCleanup,
   orphanReaders,
 } from '../../../deployment/rollback-executor/plan.js';
+import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { reversalDeletesFirst } from '../../../deployment/rollback-executor/replay-reverse-replacement.js';
 import { canRecordSuperseded } from '../../../deployment/superseded-resources.js';
 import { rollbackRetainsNewResource } from '../../../deployment/rollback-executor/messages.js';
@@ -188,14 +189,12 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds,
       replayMovesOf(moves)
     );
-    markDeleteFirstBlocked(
-      plan.map((item) => item.op),
-      failedToReplay
-    );
     const held = planHolds(
       plan,
       planStateView,
-      listedNotCleaned(ctx.listedCopies, journal.segments)
+      listedNotCleaned(ctx.listedCopies, journal.segments),
+      failedToReplay,
+      false
     );
     for (const item of plan) {
       if (held.has(item)) {
@@ -275,7 +274,9 @@ const RESTORING: ReadonlySet<string> = new Set([
 function planHolds(
   plan: readonly RollbackPlanItem[],
   view: Record<string, ResourceState>,
-  listed: readonly SupersededResourceRecord[]
+  listed: readonly SupersededResourceRecord[],
+  failedOps: readonly FailedOpPlanItem['op'][],
+  nested: boolean
 ): Set<RollbackPlanItem> {
   const restored = new Map(
     plan.flatMap((item) =>
@@ -283,6 +284,11 @@ function planHolds(
         ? [[item.op.logicalId, item.op.previousState] as const]
         : []
     )
+  );
+  // Computed apart from the run's own marks (plan/delete-first.ts), which the run sets later.
+  const blockers = deleteFirstBlockers(
+    plan.map((item) => item.op),
+    failedOps
   );
   const held = new Set(
     plan.filter((item) => {
@@ -293,18 +299,24 @@ function planHolds(
       if (item.op.changeType === 'CREATE' && item.action.startsWith('delete')) return readers > 0;
       if (item.action !== 'reverse-replacement' || readers === 0) return false;
       if (rollbackRetainsNewResource(current)) return false;
+      // An old copy that may survive is read from AWS first, and may be re-adopted: not predicted.
+      if (item.op.oldResourceMaySurvive !== undefined) return false;
       // replay-scope.ts `refuseRemovingOrphanReadersCopy`: a create-first reversal keeps the new
-      // copy listed instead. A new key a started reader may hold goes create-first: not predicted.
-      const rotation = item.op.readersPresent === true || item.op.readerStarted === true;
+      // copy listed instead; a new key a started reader may hold goes create-first.
+      const started = startedCredentialReaders(item.op, nested).length > 0;
       return (
-        (reversalDeletesFirst(item.op, current) && !rotation) || !canRecordSuperseded(current, {})
+        (reversalDeletesFirst(item.op, current, blockers.get(item.op)) && !started) ||
+        !canRecordSuperseded(current, {})
       );
     })
   );
-  // unrestored-replacements.ts `heldBehind`: an old record depending on a held one is kept too.
+  // unrestored-replacements.ts `heldBehind`: an old record depending on a held reversal is kept;
+  // only a held reversal is an unrestored copy that holds others.
   for (let grew = true; grew;) {
     grew = false;
-    const ids = new Set([...held].map((item) => item.op.logicalId));
+    const ids = new Set(
+      [...held].filter((item) => item.action === 'reverse-replacement').map((i) => i.op.logicalId)
+    );
     for (const item of plan) {
       const deps = item.op.previousState?.dependencies ?? [];
       if (held.has(item) || !RESTORING.has(item.action) || !deps.some((d) => ids.has(d))) continue;
@@ -472,14 +484,12 @@ export async function previewNestedChildRevert(
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
-      markDeleteFirstBlocked(
-        childPlan.map((item) => item.op),
-        failed.replay.get(segments[s]!) ?? []
-      );
       const held = planHolds(
         childPlan,
         view,
-        listedNotCleaned(childState.state.supersededResources, segments)
+        listedNotCleaned(childState.state.supersededResources, segments),
+        failed.replay.get(segments[s]!) ?? [],
+        true
       );
       for (const item of childPlan) {
         lines.push(
