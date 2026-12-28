@@ -155,6 +155,7 @@ gates:
       - "src/analyzer/dag-builder.ts"
       - "src/analyzer/moved-attr-reader-edges.ts"
       - "src/analyzer/implicit-delete-deps.ts"
+      - "src/analyzer/recorded-dependency-cycles.ts"
       - "src/analyzer/implicit-delete-retained-tables.ts"
       - "src/analyzer/connect-campaign-delete-edges.ts"
       - "src/analyzer/anomaly-band-delete-edges.ts"
@@ -575,6 +576,8 @@ gates:
       - "src/cli/commands/state/destroy-order.ts"
       - "src/cli/commands/destroy/helpers.ts"
       - "src/state/active-import-consumers.ts"
+      # recorded-cycle/CdkdRecordedCycle.tla (#9519); its other cited files are listed elsewhere here.
+      - "src/analyzer/recorded-dependency-cycles.ts"
       # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
       - "src/cli/commands/import/locked-import.ts"
       - "src/cli/commands/import/nested.ts"
