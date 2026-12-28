@@ -312,7 +312,9 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
       await deploy(template);
       expect(create.mock.calls[0]![2]).toEqual(sent(text));
       readCurrentState.mockResolvedValue(undefined);
+      lines.length = 0;
       await deploy(template);
+      expect(lines.filter((line) => line.includes('No changes detected'))).toHaveLength(1);
       expect(update).not.toHaveBeenCalled();
       expect(create).toHaveBeenCalledTimes(1);
     }
