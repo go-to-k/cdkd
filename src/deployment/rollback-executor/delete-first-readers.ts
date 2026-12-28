@@ -11,8 +11,11 @@ import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import type { RollbackExecutorContext } from './types.js';
 
-/** How a reversal deleted its new copy: before or after re-creating the old one, or re-adopting it. */
-export type DeletedCopyWhen = 'first' | 'after' | 'readopt';
+/**
+ * How a reversal let its new copy go: deleted before re-creating the old one, sent its delete after
+ * re-creating or re-adopting it, or found it already gone.
+ */
+export type DeletedCopyWhen = 'first' | 'after' | 'readopt' | 'gone';
 
 /** Per state bag: the logical ids whose new copy a reversal deleted in this process. */
 const deletedCopies = new WeakMap<Record<string, ResourceState>, Map<string, DeletedCopyWhen>>();
@@ -63,15 +66,18 @@ export function warnReaderOfDeletedCopy(
   const kinds = new Set(named.map((id) => ids.get(id)));
   // Only a delete-first reversal is sure it deleted the copy: a later delete may find it gone or
   // handed to another owner.
+  const them = one ? 'the new one' : 'the new ones';
   const what =
     kinds.size === 1 && kinds.has('first')
-      ? `that no longer ${one ? 'exists' : 'exist'}: this rollback deleted the new ${one ? 'one' : 'ones'} to re-create ${old}`
-      : `that this rollback no longer keeps: it removed the new ${one ? 'one' : 'ones'} when it ${
+      ? `that no longer ${one ? 'exists' : 'exist'}: this rollback deleted ${them} to re-create ${old}`
+      : `that this rollback no longer keeps: ${
           kinds.size > 1
-            ? 'reversed their replacements'
-            : kinds.has('readopt')
-              ? `re-adopted ${old}`
-              : `re-created ${old}`
+            ? `it let ${them} go when it reversed their replacements`
+            : kinds.has('gone')
+              ? `it found ${them} already gone when it re-created ${old}`
+              : kinds.has('readopt')
+                ? `it let ${them} go when it re-adopted ${old}`
+                : `it let ${them} go when it re-created ${old}`
         }`;
   const deploy =
     ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined

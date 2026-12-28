@@ -271,7 +271,7 @@ if [ "$(reader_value)" != "c" ]; then
   exit 1
 fi
 # The warning and its sentinel: a reworded line fails on the second marker.
-WARN_LINE="${READER_ID} may still name a copy of ${POLICY_ID} that this rollback no longer keeps: it removed the new one when it re-created the old one."
+WARN_LINE="${READER_ID} may still name a copy of ${POLICY_ID} that this rollback no longer keeps: it let the new one go when it re-created the old one."
 if ! grep -qF "${WARN_LINE}" <<<"${RB1_TXT}"; then
   if grep -qF "may still name a copy of ${POLICY_ID}" <<<"${RB1_TXT}"; then
     echo "FAIL: the warning for ${READER_ID} is worded differently than this fixture expects" >&2

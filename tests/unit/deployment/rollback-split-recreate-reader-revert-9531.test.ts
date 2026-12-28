@@ -50,7 +50,7 @@ const issue = (extra: Partial<Scenario> = {}): Scenario => ({
 });
 
 const WARNING =
-  "  Rollback: T may still name a copy of A that this rollback no longer keeps: it removed the new one when it re-created the old one. Re-running `cdkd rollback` retries its revert, or `cdkd deploy S` re-converges it.";
+  "  Rollback: T may still name a copy of A that this rollback no longer keeps: it let the new one go when it re-created the old one. Re-running `cdkd rollback` retries its revert, or `cdkd deploy S` re-converges it.";
 
 describe("a split reversal whose new copy cannot be listed, under a reader whose revert needs its re-create (#9531)", () => {
   it('runs the reader between the two steps and warns when it fails', async () => {
@@ -85,7 +85,7 @@ describe("a split reversal whose new copy cannot be listed, under a reader whose
     it(`a nested child's rollback names the top-level deploy (${Object.keys(nested)[0]})`, async () => {
       const run = await runScenario(issue(nested));
       expect(run.warnings.join('\n')).toContain(
-        'T may still name a copy of A that this rollback no longer keeps: it removed the new one when it re-created the old one.'
+        'T may still name a copy of A that this rollback no longer keeps: it let the new one go when it re-created the old one.'
       );
       expect(run.warnings.join('\n')).toContain(
         'or a deploy of the top-level stack re-converges it.'
@@ -122,7 +122,7 @@ describe("a split reversal whose new copy cannot be listed, under a reader whose
       );
       expect(run.deleted).toContain('a-new');
       expect(run.warnings.join('\n')).toContain(
-        `T may still name a copy of A that this rollback no longer keeps: it removed the new one when it ${how}.`
+        `T may still name a copy of A that this rollback no longer keeps: it let the new one go when it ${how}.`
       );
     });
   }
@@ -191,7 +191,7 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
     const warn = vi.fn();
     expect(warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S', true)).toBe(true);
     expect(warn).toHaveBeenCalledWith(
-      "  Rollback: T may still name a copy of A that this rollback no longer keeps: it removed the new one when it re-created the old one. AWS refuses its revert for good, so a re-run cannot move it on: `cdkd deploy S` re-converges it."
+      "  Rollback: T may still name a copy of A that this rollback no longer keeps: it let the new one go when it re-created the old one. AWS refuses its revert for good, so a re-run cannot move it on: `cdkd deploy S` re-converges it."
     );
   });
 
@@ -209,6 +209,16 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
     ]);
   });
 
+  it('says the rollback found a copy already gone rather than that it deleted it', () => {
+    const state = bag();
+    noteDeletedCopy(state, 'A', 'gone');
+    const warn = vi.fn();
+    warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S');
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      'T may still name a copy of A that this rollback no longer keeps: it found the new one already gone when it re-created the old one.'
+    );
+  });
+
   it('names mixed reversals together', () => {
     const state = bag();
     noteDeletedCopy(state, 'A', 'readopt');
@@ -216,7 +226,7 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
     const warn = vi.fn();
     warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S');
     expect(String(warn.mock.calls[0]?.[0])).toContain(
-      'T may still name copies of A, B that this rollback no longer keeps: it removed the new ones when it reversed their replacements.'
+      'T may still name copies of A, B that this rollback no longer keeps: it let the new ones go when it reversed their replacements.'
     );
   });
 });

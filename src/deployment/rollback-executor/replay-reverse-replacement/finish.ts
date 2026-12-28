@@ -406,6 +406,7 @@ export async function finishReverseReplacement(
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {
+          noteDeletedCopy(stateResources, op.logicalId, 'gone');
           logger.warn(
             mask(
               safeMsg`  ⚠ Rollback: the new ${shownLogicalId(op.logicalId)} ` +
