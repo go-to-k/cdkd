@@ -48,6 +48,9 @@ export function conditionReads(definition: unknown): ConditionReads {
         else subTargets(text, new Set(Object.keys(map)), reads.names);
         // The keys are variable names, not functions.
         for (const item of Object.values(map)) walk(item, depth + 1);
+      } else if (key === 'Fn::If' && Array.isArray(value) && typeof value[0] === 'string') {
+        reads.conditions.add(value[0]);
+        walk(value.slice(1), depth + 1);
       } else {
         if (key === 'Ref' || key === 'Condition') reads.complete = false;
         if (key.startsWith('Fn::') && !PURE_FUNCTIONS.has(key)) reads.complete = false;

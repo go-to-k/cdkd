@@ -26,6 +26,7 @@ const AROUND_OPERAND: Record<string, Build> = {
   'FindInMap default': (inner) => ({ 'Fn::FindInMap': ['M', 'k', 'v', { DefaultValue: inner }] }),
   Join: (inner) => ({ 'Fn::Join': ['-', ['a', inner]] }),
   Select: (inner) => ({ 'Fn::Select': [0, [inner]] }),
+  'If branch': (inner) => ({ 'Fn::If': ['Region', 'a', inner] }),
   'Select of a Split': (inner) => ({ 'Fn::Select': [0, { 'Fn::Split': ['-', inner] }] }),
 };
 const equals: Build = (inner) => ({ 'Fn::Equals': [inner, 'x'] });
@@ -45,6 +46,8 @@ describe('which conditions the import decides without the parameters (#9557)', (
       )!
     ).sort();
 
+  const Region = equals({ Ref: 'AWS::Region' });
+
   const forms = Object.entries(OPERANDS).flatMap(([operand, read]) =>
     Object.entries(AROUND_OPERAND).flatMap(([place, at]) =>
       Object.entries(AROUND_CONDITION).map(([nesting, nest]) => ({
@@ -59,12 +62,13 @@ describe('which conditions the import decides without the parameters (#9557)', (
   it.each(forms)('$operand, in $place, under $nesting', ({ write }) => {
     for (const name of ['Stage', 'AWS::StackName', 'AWS::StackId', 'AWS::NotificationARNs']) {
       const direct = write(name);
-      expect([name, kept({ Direct: direct, Through: { Condition: 'Direct' } })]).toEqual([name, []]);
+      expect([name, kept({ Region, Direct: direct, Through: { Condition: 'Direct' } })]).toEqual([name, ['Region']]);
       const nested = { 'Fn::Not': [{ Condition: 'Through' }] };
-      expect(kept({ Twice: nested, Through: { Condition: 'Direct' }, Direct: direct })).toEqual([]);
+      expect(kept({ Region, Twice: nested, Through: { Condition: 'Direct' }, Direct: direct })).toEqual(['Region']);
     }
-    expect(kept({ Direct: write('AWS::Region'), Through: { Condition: 'Direct' } })).toEqual([
+    expect(kept({ Region, Direct: write('AWS::Region'), Through: { Condition: 'Direct' } })).toEqual([
       'Direct',
+      'Region',
       'Through',
     ]);
   });
@@ -86,6 +90,16 @@ describe('which conditions the import decides without the parameters (#9557)', (
     ['a malformed Ref', equals({ Ref: ['Stage'] })],
   ])('leaves %s to the deploy', (_what, definition) => {
     expect(kept({ C: definition })).toEqual([]);
+  });
+
+  it('follows the condition an Fn::If names, and leaves one it cannot read', () => {
+    const branch = (name: unknown) => equals({ 'Fn::If': [name, 'a', 'b'] });
+    const Fixed = equals('a');
+    const Reads = equals({ 'Fn::Sub': '${Stage}' });
+    expect(kept({ C: branch('Fixed'), Fixed })).toEqual(['C', 'Fixed']);
+    expect(kept({ C: branch('Reads'), Reads })).toEqual([]);
+    expect(kept({ C: branch('Missing') })).toEqual([]);
+    expect(kept({ C: branch({ Ref: 'AWS::Region' }) })).toEqual([]);
   });
 
   it('answers a cycle the same in any order, and a very deep definition as unknown', () => {
