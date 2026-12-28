@@ -6,6 +6,7 @@ import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.j
 import { NESTED_REQUIRED } from '../../../src/provisioning/nested-required.generated.js';
 import { READ_ONLY_ELEMENT_PATHS } from '../../../src/provisioning/read-only-element-paths.generated.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { namedSchemaTree } from '../_named-schema-tree.js';
 
 /**
  * go-to-k/cdkd#9183: every optional scalar member of a list element, of each type with an SDK
@@ -34,6 +35,9 @@ const sdkTypes = new Set(
 
 type Tree = string | { [key: string]: Tree };
 
+const treeOf = (type: string): Tree =>
+  namedSchemaTree(JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as { [key: string]: Tree });
+
 const plain = (path: readonly string[]): string => path.filter((key) => key !== '*').join('.');
 
 /** The members a template may set; no comparison takes the read-only ones. */
@@ -56,7 +60,7 @@ function optionalElementMembers(type: string): string[] {
       walk(child, [...path, key], inList);
     }
   };
-  walk(JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as Tree, [], false);
+  walk(treeOf(type), [], false);
   return found;
 }
 
@@ -116,7 +120,7 @@ describe('list-element members a template may omit', () => {
   it.each(
     population.flatMap(({ type }) => (ledger.clean[type] ?? []).map((member) => ({ type, member })))
   )('$type $member: a value that appears is drift', ({ type, member }) => {
-    const tree = JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as Tree;
+    const tree = treeOf(type);
     const build = (node: Tree, keys: readonly string[], leaf: unknown): unknown => {
       if (typeof node !== 'string' && node['[]'] !== undefined) return [build(node['[]'], keys, leaf)];
       if (keys.length === 0 || typeof node === 'string') return leaf;

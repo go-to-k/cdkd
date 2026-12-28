@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { LOG_GROUP_ARN_PATHS } from '../../../src/analyzer/drift-log-group-arns.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { namedSchemaTree } from '../_named-schema-tree.js';
 
 /**
  * go-to-k/cdkd#9551: a log group's `Arn` ends in `:*`, and some services read it back without.
@@ -63,7 +64,7 @@ const rows = Object.entries(LOG_GROUP_ARN_PATHS).flatMap(([type, paths]) =>
 describe('a log group ARN with and without its closing `:*`', () => {
   it('has a row for every schema path that takes one, and no other', () => {
     const population = [...PROPERTY_SCALAR_TYPES].flatMap(([type, tree]) =>
-      stringLeaves(JSON.parse(tree))
+      stringLeaves(namedSchemaTree(JSON.parse(tree)))
         .filter((path) => takesLogGroupArn(type, path))
         .map((path) => `${type} ${path.join('.')}`)
     );

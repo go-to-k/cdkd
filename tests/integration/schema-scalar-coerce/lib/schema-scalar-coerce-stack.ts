@@ -1,6 +1,8 @@
 import * as cdk from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 import * as events from 'aws-cdk-lib/aws-events';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
@@ -34,6 +36,30 @@ export class SchemaScalarCoerceStack extends cdk.Stack {
         ],
       });
       filter.addPropertyOverride('MetricTransformations.0.DefaultValue', '0');
+    }
+
+    if (arms.has('map')) {
+      const level = new cdk.CfnParameter(this, 'Level', { type: 'Number', default: 5 });
+      const ratio = new cdk.CfnParameter(this, 'Ratio', { type: 'Number', default: '1.50' });
+      const pin = new cdk.CfnParameter(this, 'Pin', { type: 'Number', default: 960417, noEcho: true });
+      const fn = new lambda.Function(this, 'MapFunction', {
+        functionName: `${id}-map`,
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'index.handler',
+        code: lambda.Code.fromInline('exports.handler = async () => "ok";'),
+        role: new iam.Role(this, 'MapRole', {
+          roleName: `${id}-map`,
+          assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+        }),
+        environment: {
+          LEVEL: level.valueAsString,
+          RATIO: ratio.valueAsString,
+          PIN: pin.valueAsString,
+        },
+      });
+      const cfn = fn.node.defaultChild as lambda.CfnFunction;
+      cfn.addPropertyOverride('Environment.Variables.LITERAL', 7);
+      cfn.addPropertyOverride('Environment.Variables.FLAG', true);
     }
 
     if (arms.has('refuse')) {

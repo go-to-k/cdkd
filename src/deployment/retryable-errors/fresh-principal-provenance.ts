@@ -332,7 +332,9 @@ export function isRequestShapeRefusal(error: unknown): boolean {
     depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
     depth++
   ) {
-    const message = (current as { message?: unknown }).message;
+    const { name, message } = current as { name?: unknown; message?: unknown };
+    // The service could not read the body, so it never looked at the role.
+    if (name === 'SerializationException') return true;
     if (
       typeof message === 'string' &&
       (MODEL_SCHEMA_REFUSAL.test(message) ||

@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { readFileSync } from 'node:fs';
+import { namedSchemaTree } from '../_named-schema-tree.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FRESH_PRINCIPAL_OPAQUE_WINDOW_MS } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
@@ -468,7 +469,7 @@ function registryTypes(): Record<string, ScalarTree> {
   if (!parsed.types || Object.keys(parsed.types).length === 0) {
     throw new Error(`${REGISTRY} has no "types" map`);
   }
-  return parsed.types;
+  return namedSchemaTree(parsed.types);
 }
 
 const ROLE_KEY = /(roles?(arns?|names?)?|role\w*arns?|credentials(arn)?|callerarn)$/i;

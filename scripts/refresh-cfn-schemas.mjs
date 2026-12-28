@@ -737,6 +737,7 @@ function walkRequiredAlternatives(schemaJson) {
  * @property {Map<string, ShapeNode>} props
  * @property {boolean} closed
  * @property {ShapeNode | undefined} items
+ * @property {ShapeNode | undefined} free a map's value, under a key `props` does not name
  * @returns {ShapeNode}
  */
 function anyShape() {
@@ -747,6 +748,7 @@ function anyShape() {
     props: new Map(),
     closed: false,
     items: undefined,
+    free: undefined,
   };
 }
 
@@ -805,6 +807,7 @@ function joinShapes(a, b) {
   }
   const items =
     a.items && b.items ? joinShapes(a.items, b.items) : (a.items ?? b.items);
+  const free = a.free && b.free ? joinShapes(a.free, b.free) : (a.free ?? b.free);
   return {
     types,
     raw: asSet(joinMaps(asMap(a.raw), asMap(b.raw))),
@@ -812,6 +815,7 @@ function joinShapes(a, b) {
     props,
     closed: a.closed || b.closed,
     items,
+    free,
   };
 }
 
@@ -849,6 +853,12 @@ function meetShapes(arms) {
     arrayArms.length > 0 && arrayArms.every((a) => a.items)
       ? meetShapes(arrayArms.map((a) => /** @type {ShapeNode} */ (a.items)))
       : undefined;
+  const openArms = objectArms.filter((a) => !a.closed);
+  // A name dropped above would read as a free key, whose type it does not have.
+  const free =
+    openArms.length > 0 && openArms.every((a) => a.free) && [...keys].every((k) => props.has(k))
+      ? meetShapes(openArms.map((a) => /** @type {ShapeNode} */ (a.free)))
+      : undefined;
   return {
     types,
     raw: asSet(meetMaps(arms.map((a) => asMap(a.raw)))),
@@ -856,6 +866,7 @@ function meetShapes(arms) {
     props,
     closed: objectArms.length > 0 && objectArms.every((a) => a.closed),
     items,
+    free,
   };
 }
 
@@ -918,6 +929,44 @@ export function extractPropertyTypes(schemaJson) {
   return { propertyTypes: sortedRecord(types), propertyEnums: sortedRecord(enums) };
 }
 
+export const FREE_KEY = '{}';
+const SCALAR_KINDS = new Set(['string', 'integer', 'number', 'boolean']);
+
+/**
+ * The rows `extractPropertyTypes` leaves out: each one below a map, whose free key is the segment
+ * `{}`. A `named` row is a property beside free keys that has no single type of its own.
+ * @param {string} schemaJson
+ * @returns {Record<string, string>}
+ */
+export function extractFreeKeyTypes(schemaJson) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  /**
+   * @param {ShapeNode} node
+   * @param {string} path
+   * @param {boolean} inMap
+   */
+  function flatten(node, path, inMap) {
+    if (inMap && node.raw !== undefined) out[path] = [...node.raw].sort().join('|');
+    for (const [name, child] of node.props) flatten(child, `${path}.${name}`, inMap);
+    if (node.items) flatten(node.items, `${path}[]`, inMap);
+    if (!node.free) return;
+    flatten(node.free, `${path}.${FREE_KEY}`, true);
+    for (const [name, child] of node.props) {
+      const kind = child.raw?.size === 1 ? [...child.raw][0] : undefined;
+      if (kind === undefined || !SCALAR_KINDS.has(kind)) out[`${path}.${name}`] = 'named';
+    }
+  }
+  for (const [topName, tree] of shapeTrees(schemaJson)) flatten(tree, topName, false);
+  return out;
+}
+
+/**
+ * @param {unknown} node
+ * @returns {node is Record<string, unknown>}
+ */
+const isPlainNode = (node) => node !== null && typeof node === 'object' && !Array.isArray(node);
+
 /**
  * @param {string} schemaJson
  * @returns {Map<string, ShapeNode>}
@@ -975,6 +1024,7 @@ function shapeTrees(schemaJson) {
       props: new Map(),
       closed: obj['additionalProperties'] === false && obj['patternProperties'] === undefined,
       items: undefined,
+      free: undefined,
     };
     const props = obj['properties'];
     if (props && typeof props === 'object' && !Array.isArray(props)) {
@@ -986,6 +1036,7 @@ function shapeTrees(schemaJson) {
     if (items && typeof items === 'object' && !Array.isArray(items)) {
       result.items = shapeOf(items, ancestorRefs, depth + 1);
     }
+    result.free = freeShapeOf(obj, ancestorRefs, depth);
     const allOf = obj['allOf'];
     if (Array.isArray(allOf)) {
       for (const arm of allOf) result = joinShapes(result, shapeOf(arm, ancestorRefs, depth));
@@ -997,6 +1048,23 @@ function shapeTrees(schemaJson) {
       }
     }
     return result;
+  }
+
+  /**
+   * @param {Record<string, unknown>} obj
+   * @param {ReadonlySet<string>} ancestorRefs
+   * @param {number} depth
+   * @returns {ShapeNode | undefined}
+   */
+  function freeShapeOf(obj, ancestorRefs, depth) {
+    const patterns = isPlainNode(obj['patternProperties']) ? obj['patternProperties'] : {};
+    const rest = obj['additionalProperties'];
+    const values = Object.values(patterns);
+    if (isPlainNode(rest)) values.push(rest);
+    // An open map types only the keys a pattern matches; every anchorless one matches any real key.
+    else if (rest !== false && Object.keys(patterns).every((p) => p.startsWith('^'))) return undefined;
+    if (values.length === 0) return undefined;
+    return meetShapes(values.map((v) => shapeOf(v, ancestorRefs, depth + 1)));
   }
 
     /** @type {Map<string, ShapeNode>} */

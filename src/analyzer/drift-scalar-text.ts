@@ -3,6 +3,7 @@
  * JSON keeps its types. A resolved reference also equals the number or boolean it spells.
  */
 import { isScalar, spellsScalar } from '../deployment/secret-redaction/scalar-text.js';
+import { memberNode } from '../provisioning/schema-scalar-coerce.js';
 
 export { isScalar };
 
@@ -19,10 +20,11 @@ export interface ScalarNodeTree {
 
 export type ScalarNode = ScalarNodeTree | string | undefined;
 
+/** `segment` is a member's name, or `[]` for a list's elements. */
 export function scalarChildNode(node: ScalarNode, segment: string): ScalarNode {
-  if (node === undefined || typeof node === 'string' || !Object.hasOwn(node, segment))
-    return undefined;
-  return node[segment];
+  if (node === undefined || typeof node === 'string') return undefined;
+  if (segment === '[]') return Object.hasOwn(node, segment) ? node[segment] : undefined;
+  return memberNode(node, segment);
 }
 
 export function sameScalarTextAt(a: unknown, b: unknown, node: ScalarNode): boolean {

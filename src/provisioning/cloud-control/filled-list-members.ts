@@ -2,7 +2,7 @@
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { registryDriftUnorderedPaths } from '../registry-unordered-paths.js';
-import { scalarTypeTreeFor, type ScalarTypeTree } from '../schema-scalar-coerce.js';
+import { namedMember, scalarTypeTreeFor, type ScalarTypeTree } from '../schema-scalar-coerce.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -50,7 +50,7 @@ function withoutFilled(
   if (!isBag(live) || !isBag(sent)) return live;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(live)) {
-    const kind = Object.hasOwn(node, key) ? node[key] : undefined;
+    const kind = namedMember(node, key);
     if (sent[key] !== undefined) {
       const below = sides
         .map((side) => (isBag(side) ? side[key] : side))

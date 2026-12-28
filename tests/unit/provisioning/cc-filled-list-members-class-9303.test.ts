@@ -10,6 +10,7 @@ import { filledListNames } from '../../../src/provisioning/cloud-control/filled-
 import { showsDesired } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import { scalarTypeTreeFor, type ScalarTypeTree } from '../../../src/provisioning/schema-scalar-coerce.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { namedSchemaTree } from '../_named-schema-tree.js';
 
 type Bag = Record<string, unknown>;
 const VALUE = { s: 'v', i: 1, n: 1, b: true } as const;
@@ -76,7 +77,7 @@ describe('a member AWS fills inside a list element (#9303)', () => {
     let folded = 0;
     const wrong: string[] = [];
     for (const type of PROPERTY_SCALAR_TYPES.keys()) {
-      const tree = (await scalarTypeTreeFor(type))!;
+      const tree = namedSchemaTree((await scalarTypeTreeFor(type))!);
       for (const site of sitesOf(tree)) {
         sites++;
         const at = `${type} ${site.top} ${site.extra}`;

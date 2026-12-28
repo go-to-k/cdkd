@@ -104,10 +104,11 @@ function main(): void {
  *
  * Per registry resource type, a JSON tree of the property paths whose schema
  * admits exactly one scalar type: a property name per key, \`[]\` for an
- * array's elements, and \`s\` / \`i\` / \`n\` / \`b\` (string / integer /
- * number / boolean) at a leaf. \`schema-scalar-coerce.ts\` parses a type's
- * string on its first lookup; strings rather than object literals keep this
- * module's import cost to a string scan.
+ * array's elements, \`{}\` for a map key the schema does not name, and \`s\` /
+ * \`i\` / \`n\` / \`b\` (string / integer / number / boolean) at a leaf.
+ * \`schema-scalar-coerce.ts\` parses a type's string on its first lookup;
+ * strings rather than object literals keep this module's import cost to a
+ * string scan.
  */
 
 export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string, string>([

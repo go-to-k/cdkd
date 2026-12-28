@@ -10148,6 +10148,7 @@
         "s3-subconfig-removal",
         "sagemaker-domain-vpc",
         "scheduler-custom-group",
+        "schema-scalar-coerce",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
@@ -10814,6 +10815,9 @@
           "literal"
         ],
         "scheduler-custom-group": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "schema-v18-to-v19-migration": [
@@ -11680,6 +11684,7 @@
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
+        "schema-scalar-coerce",
         "schema-v10-to-v11-migration",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
@@ -12261,6 +12266,9 @@
           "l2"
         ],
         "scheduled-task": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "schema-v10-to-v11-migration": [
