@@ -2,7 +2,7 @@ import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import type { ResourceState } from '../../types/state.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { safeMsg } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
 import type { FailedOperation } from './types.js';
 
@@ -80,7 +80,7 @@ export function journalRecreateStamp(
       );
     } catch (error) {
       target.logger.warn(
-        safeMsg`Could not record in the rollback journal that ${shownLogicalId(op.logicalId)} was re-created: ${describeAwsFailure(error).detail}. A re-run of the rollback may try to create it again.`
+        safeMsg`Could not record in the rollback journal that ${shownLogicalId(op.logicalId)} was re-created: ${displaySafe(describeAwsFailure(error).detail)}. A re-run of the rollback may try to create it again.`
       );
       return false;
     }
