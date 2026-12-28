@@ -40,6 +40,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { THROTTLED_DELETE_BUDGET_MS } from '../../../src/cli/commands/destroy-runner/delete-retry.js';
 import {
   markNonRetryable,
   markRedactedCause,
@@ -164,12 +165,11 @@ describe('runDestroyForStack honors the non-retryable marker (issue #1778)', () 
     vi.useFakeTimers();
 
     const pending = runDestroyForStack('TestStack', makeState(), makeCtx(mockProviderDelete));
-    for (const delay of [5_000, 10_000, 20_000]) {
-      await vi.advanceTimersByTimeAsync(delay);
-    }
+    // The budget of throttled deletes, short of the 30 min per-resource deadline.
+    await vi.advanceTimersByTimeAsync(THROTTLED_DELETE_BUDGET_MS);
     const result = await pending;
 
-    expect(mockProviderDelete).toHaveBeenCalledTimes(4);
+    expect(mockProviderDelete.mock.calls.length).toBeGreaterThan(4);
     expect(result.errorCount).toBe(1);
   });
 
@@ -196,21 +196,18 @@ describe('runDestroyForStack honors the non-retryable marker (issue #1778)', () 
     expect(result.errorCount).toBe(1);
   });
 
-  it('INVERTED CONTROL — the same UNMARKED message still retries all 4 attempts', async () => {
+  it('INVERTED CONTROL — the same UNMARKED message is retried past the 3 of a refusal', async () => {
     const mockProviderDelete = vi.fn().mockRejectedValue(new Error(THROTTLE_MESSAGE));
     vi.useFakeTimers();
 
     const pending = runDestroyForStack('TestStack', makeState(), makeCtx(mockProviderDelete));
 
-    // Advance only the backoff steps: running all timers also fires the per-resource deadline and
-    // aborts the delete.
-    for (const delay of [5_000, 10_000, 20_000]) {
-      await vi.advanceTimersByTimeAsync(delay);
-    }
+    // The budget of throttled deletes, short of the 30 min per-resource deadline.
+    await vi.advanceTimersByTimeAsync(THROTTLED_DELETE_BUDGET_MS);
 
     const result = await pending;
 
-    expect(mockProviderDelete).toHaveBeenCalledTimes(4);
+    expect(mockProviderDelete.mock.calls.length).toBeGreaterThan(4);
     expect(result.errorCount).toBe(1);
   });
 });

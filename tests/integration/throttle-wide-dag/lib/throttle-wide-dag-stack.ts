@@ -4,6 +4,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as route53 from 'aws-cdk-lib/aws-route53';
 
 export class ThrottleWideDagStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -14,6 +15,7 @@ export class ThrottleWideDagStack extends cdk.Stack {
     const ROLE_COUNT = 10;
     const TOPIC_COUNT = 10;
     const ALARM_COUNT = 300;
+    const RECORD_COUNT = 300;
 
     const chain: ssm.CfnParameter[] = [];
     for (let i = 0; i < CHAIN_DEPTH; i++) {
@@ -72,6 +74,17 @@ export class ThrottleWideDagStack extends cdk.Stack {
         threshold: 1,
         comparisonOperator: 'GreaterThanThreshold',
         treatMissingData: 'notBreaching',
+      });
+    }
+
+    const zone = new route53.PublicHostedZone(this, 'WideZone', {
+      zoneName: 'cdkd-throttle-wide-dag.integ-cdkd.net',
+    });
+    for (let i = 0; i < RECORD_COUNT; i++) {
+      new route53.ARecord(this, `WideRecord${i}`, {
+        zone,
+        recordName: `h${i}`,
+        target: route53.RecordTarget.fromIpAddresses(`192.0.2.${(i % 250) + 1}`),
       });
     }
   }

@@ -83,14 +83,14 @@ export function protectionFlipKey(
  */
 export const PROTECTION_FLIP_REUSE_WINDOW_MS = LONGEST_DEFAULT_DEADLINE_MS;
 
-const finalDeleteAttempt = new AsyncLocalStorage<boolean | (() => boolean)>();
+const finalDeleteAttempt = new AsyncLocalStorage<boolean | ((error: unknown) => boolean)>();
 
 /**
  * Pass isFinal on every attempt, false included, so a nested stack's child does not inherit its
  * parent's "final".
  */
 export function runDeleteAttempt<T>(
-  isFinal: boolean | (() => boolean),
+  isFinal: boolean | ((error: unknown) => boolean),
   attempt: () => Promise<T>
 ): Promise<T> {
   return finalDeleteAttempt.run(isFinal, attempt);
@@ -100,7 +100,8 @@ export function runDeleteAttempt<T>(
 export function isTerminalDeleteFailure(error: unknown): boolean {
   if (isInterruptedWaitError(error)) return true;
   const finalAttempt = finalDeleteAttempt.getStore();
-  if (finalAttempt === true || (typeof finalAttempt === 'function' && finalAttempt())) return true;
+  if (finalAttempt === true || (typeof finalAttempt === 'function' && finalAttempt(error)))
+    return true;
   if (isMarkedNonRetryable(error)) return true;
   // Classify the cause-chain text, as the loop does: a redacted wrap's top-level message can read
   // as terminal.

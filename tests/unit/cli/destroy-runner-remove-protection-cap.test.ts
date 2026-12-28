@@ -104,7 +104,9 @@ function denyingProvider(extra: Record<string, unknown> = {}) {
   const del = vi.fn(async () => {
     // An await first, as a real provider has: the scope must survive it.
     await Promise.resolve();
-    const error = Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+    const error = Object.assign(new Error('DependencyViolation: resource sg-1 has a dependent object'), {
+      name: 'DependencyViolation',
+    });
     seen.push(isTerminalDeleteFailure(error));
     throw error;
   });
@@ -118,9 +120,10 @@ describe('runDestroyForStack scopes each delete attempt (issue #4318)', () => {
 
   it('a persistent retryable failure reads terminal on the LAST of the 4 attempts only', async () => {
     const { provider, seen, del } = denyingProvider();
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
     const pending = runDestroyForStack('TestStack', makeState(), makeCtx(provider));
+    await vi.waitFor(() => expect(del).toHaveBeenCalled());
     for (const delay of [5_000, 10_000, 20_000]) {
       await vi.advanceTimersByTimeAsync(delay);
     }

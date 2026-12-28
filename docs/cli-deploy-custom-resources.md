@@ -166,12 +166,14 @@ where CloudFormation sends the old one.
 
 A deploy deletes a custom resource when the resource leaves the template, is
 replaced, or is rolled back. To delete it, cdkd invokes the handler. cdkd
-skips the delete, as `cdkd destroy` does, in three cases:
+skips the delete, as `cdkd destroy` does, in four cases:
 
 - the handler answers `FAILED`;
 - the invoke does not complete;
 - the recorded `ServiceToken` is the mask `***` or a `{{resolve:...}}`
-  reference.
+  reference;
+- a recorded property holds the mask `***` of a `NoEcho` value that cdkd could
+  not resolve again.
 
 What follows depends on why the resource was being deleted.
 

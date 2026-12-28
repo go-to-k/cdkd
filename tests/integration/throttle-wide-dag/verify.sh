@@ -44,11 +44,13 @@ CHAIN_DEPTH=10
 ROLE_COUNT=10
 TOPIC_COUNT=10
 ALARM_COUNT=300
-TOTAL=$((PARAM_COUNT + ROLE_COUNT + TOPIC_COUNT + ALARM_COUNT))
+RECORD_COUNT=300
+TOTAL=$((PARAM_COUNT + ROLE_COUNT + TOPIC_COUNT + ALARM_COUNT + RECORD_COUNT + 1))
 
 ROLE_PREFIX="${STACK}-role-"
 TOPIC_PREFIX="${STACK}-topic-"
 ALARM_PREFIX="${STACK}-alarm-"
+ZONE_NAME="cdkd-throttle-wide-dag.integ-cdkd.net."
 
 # Match only prefix + index below ALARM_COUNT: the prefix alone can match other alarms, which
 # xargs may split on spaces.
@@ -67,6 +69,23 @@ count_alarms() {
     exit 1
   fi
   printf '%s\n' "${names}" | fixture_alarm_names | awk 'END { print NR }'
+}
+
+# Prints the ids of the fixture's hosted zones, one per line.
+fixture_zone_ids() {
+  local ids
+  if ! ids=$(aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" \
+    --query "HostedZones[?Name=='${ZONE_NAME}'].Id" --output text); then
+    echo "FAIL: list-hosted-zones-by-name failed; hosted zones undetermined" >&2
+    return 1
+  fi
+  printf '%s\n' "${ids}" | tr '\t' '\n' | sed '/^$/d;/^None$/d'
+}
+
+# Prints the zone's own A records as one JSON array.
+zone_records() { # usage: zone_records <zone id>
+  aws route53 list-resource-record-sets --hosted-zone-id "$1" --output json \
+    --query "ResourceRecordSets[?Type=='A']"
 }
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -100,6 +119,14 @@ cleanup() {
     printf '%s\n' "${LEFT_ALARMS}" | xargs -n 100 \
       aws cloudwatch delete-alarms --region "${REGION}" --alarm-names >/dev/null 2>&1
   fi
+  for ZONE in $(fixture_zone_ids 2>/dev/null); do
+    LEFT_RECORDS=$(zone_records "${ZONE}" 2>/dev/null)
+    if [ -n "${LEFT_RECORDS}" ] && [ "${LEFT_RECORDS}" != "[]" ]; then
+      aws route53 change-resource-record-sets --hosted-zone-id "${ZONE}" \
+        --change-batch "$(jq -c '{Changes: map({Action: "DELETE", ResourceRecordSet: .})}' <<<"${LEFT_RECORDS}")" >/dev/null 2>&1
+    fi
+    aws route53 delete-hosted-zone --id "${ZONE}" >/dev/null 2>&1
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
@@ -242,6 +269,14 @@ if [ "${ALARM_SEEN}" -ne "${ALARM_COUNT}" ]; then
 fi
 echo "    OK: all ${ALARM_COUNT} CloudWatch alarms reached AWS"
 
+ZONE_ID=$(fixture_zone_ids) || exit 1
+RECORD_SEEN=$(zone_records "${ZONE_ID}" | jq 'length')
+if [ "${RECORD_SEEN}" -ne "${RECORD_COUNT}" ]; then
+  echo "FAIL: hosted zone ${ZONE_ID} has ${RECORD_SEEN} A records, expected ${RECORD_COUNT}" >&2
+  exit 1
+fi
+echo "    OK: all ${RECORD_COUNT} record sets reached AWS"
+
 # `cdkd destroy` does not accept --concurrency.
 echo "==> Phase 2: destroy ${TOTAL} resources"
 set +e
@@ -267,6 +302,10 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   if grep -q "Failed to delete CloudWatch alarm" "${DESTROY_LOG}"; then
     echo "      A CloudWatch alarm delete failed: go-to-k/cdkd#4774's throttled DeleteAlarms" >&2
     echo "      retry in src/provisioning/providers/cloudwatch-alarm-provider.ts did not absorb it." >&2
+  fi
+  if grep -q "Failed to delete record set" "${DESTROY_LOG}"; then
+    echo "      A record set delete failed: go-to-k/cdkd#9576's throttle budget in" >&2
+    echo "      src/cli/commands/destroy-runner/delete-retry.ts did not absorb it." >&2
   fi
   echo "----- destroy log tail -----" >&2
   tail -60 "${DESTROY_LOG}" >&2
@@ -311,6 +350,13 @@ if [ "${ALARM_LEFT}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: 0 CloudWatch alarm orphans"
+
+ZONE_LEFT=$(fixture_zone_ids) || exit 1
+if [ -n "${ZONE_LEFT}" ]; then
+  echo "FAIL: hosted zone ${ZONE_LEFT} still exists after destroy (orphan, #9576)" >&2
+  exit 1
+fi
+echo "    OK: 0 hosted zone orphans"
 
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"

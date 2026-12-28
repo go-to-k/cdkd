@@ -33,6 +33,7 @@
      src/deployment/rollback-executor/revision-readers.ts
      src/deployment/rollback-executor/plan/failed-ops.ts
      src/cli/commands/destroy-runner/delete-resource.ts
+     src/cli/commands/destroy-runner/delete-retry.ts
      src/cli/commands/destroy-runner/delete-dag.ts
      src/provisioning/providers/agentcore-evaluator-provider.ts
      src/deployment/retry.ts
@@ -51,7 +52,7 @@
               deleteWithRollbackRetry (replay-orphan-delete.ts#replayDelete,
               replay-retry.ts#deleteWithRollbackRetry, budget replay-retry.ts#ROLLBACK_DELETE_RETRY_SCHEDULE)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
-     destroy  delete F, C, P (delete-resource.ts#maxAttempts 3); a failed
+     destroy  delete F, C, P (delete-retry.ts#REFUSAL_RETRIES 3); a failed
               delete still lets its producers run (delete-dag.ts#runDeletesInDependencyOrder)
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
