@@ -261,5 +261,6 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
     expect(listed(world)).toEqual(['X:x-new-2']);
     // Both keeps still count, as on main.
     expect(result.warnings).toBe(2);
+    expect(result.skipped).toBe(0);
   });
 });
