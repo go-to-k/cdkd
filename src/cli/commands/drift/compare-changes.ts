@@ -26,6 +26,7 @@ import {
   readOnlyUncomparedDriftPaths,
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
+import { keysReportedOnCluster } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
@@ -78,6 +79,8 @@ export interface ComputeDriftChangesArgs {
   writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
   againstTemplate?: boolean;
+  /** The resources of the record's own stack, without those of other stacks. */
+  ownStackResources?: Readonly<Record<string, ResourceState>>;
 }
 
 export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promise<PropertyDrift[]> {
@@ -320,6 +323,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       readContext?.siblings
     ),
     ...undeclaredGrantIgnorePaths(grantBaseline, paired.aws, grantKeys),
+    ...keysReportedOnCluster(resource, aws, args.ownStackResources),
   ];
   const preFixIgnorePaths = preFixBaselineUncomparedDriftKeys(
     resource.resourceType,

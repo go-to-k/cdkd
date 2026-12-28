@@ -581,7 +581,7 @@ propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #
 raw-cfn-conditions-params	2026-12-27T02:49:40Z	PASS	110	verify.sh	PR 9454 at 4e02ad4c8: rc ok, orph clean
 rds-aurora	2026-12-28T18:49:39Z	PASS	4572	verify.sh	PR 9642: rc ok, orph clean
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
-rds-cluster-endpoint-member-removal	2026-12-22T09:50:36Z	PASS	1762	verify.sh	rc ok, orph clean; member swap in place (#8875)
+rds-cluster-endpoint-member-removal	2026-12-28T22:17:09Z	PASS	1949	verify.sh	PR #9622 sha 21c2b1513 (#9605 step 1a hand edits and --revert); rc=0, orph clean
 rds-dbcluster-pitr-restore	2026-12-23T00:46:29Z	PASS	426	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-12-24T09:05:51Z	PASS	5111	verify.sh	PR 9100: rc ok, orph clean

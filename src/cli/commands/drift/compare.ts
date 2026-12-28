@@ -93,6 +93,7 @@ interface CompareDriftReadbackArgs {
   writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
   unreadableWriterStacks?: readonly string[];
+  ownStackResources?: Readonly<Record<string, ResourceState>>;
 }
 
 export async function compareDriftReadback(args: CompareDriftReadbackArgs): Promise<void> {
@@ -115,6 +116,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     writeOnlyPathsLookup,
     notComparedPolicyArns,
     unreadableWriterStacks = [],
+    ownStackResources,
   } = args;
   const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
   const captured = withFailedTagCaptureUnread(args.resource, awsRead);
@@ -234,6 +236,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
+    ...(ownStackResources && { ownStackResources }),
   });
   // The template says nothing about the members AWS fills in.
   const compared = allCompared.filter(
