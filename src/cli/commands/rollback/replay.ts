@@ -97,6 +97,7 @@ import { withoutUnheldVersions } from '../../../deployment/same-content-versions
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   replayDeleteMarks,
+  settleRecreated,
   revertGate,
   settlingAfterOp,
 } from '../../../deployment/rollback-executor/replay-delete-marks.js';
@@ -595,23 +596,19 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     };
 
+    const saveLanded = async (): Promise<boolean> => {
+      await saveState();
+      return stateSaved && !displacedUnsaved;
+    };
     ctx.deleteMarks = replayDeleteMarks(
       baseState,
       async (onStart) => {
         onStart();
-        await saveState();
-        if (!stateSaved || displacedUnsaved) throw new Error('the state was not saved');
+        if (!(await saveLanded())) throw new Error('the state was not saved');
       },
       stackName
     );
-    ctx.beforeRevert = revertGate(
-      () => reverts,
-      async () => {
-        await saveState();
-        return stateSaved && !displacedUnsaved;
-      },
-      stackName
-    );
+    ctx.beforeRevert = revertGate(() => reverts, saveLanded, stackName);
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
       await saveState();
@@ -895,7 +892,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           interrupted = true;
           break;
         }
-        if (result.failures > 0) {
+        if (result.failures > 0) break;
+        if (!(await settleRecreated(ctx.deleteMarks, saveLanded))) {
+          if (declinedRewrite) break;
+          totalFailures++;
+          logger.error(
+            'The rollback re-created resources the failed deploy deleted, but could not save that ' +
+              'in state, so the rollback journal keeps this step.'
+          );
           break;
         }
         await popCarryingMoves(

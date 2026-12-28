@@ -214,9 +214,9 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 # destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
-# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227, #9242; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete; B: the automatic rollback's steps, B-step-only: a save per step with no marks; B-no-overlay: no revert keys unsettled).
-CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B"
-BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges"
+# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227, #9242; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete; B: the automatic rollback's steps, B-step-only: a save per step with no marks; B-no-overlay: no revert keys unsettled; C: `cdkd rollback` settles what it re-created, #9464, C-pop-unsaved: popped over an unsaved settle, C-strip: the op stripped before its settle, C-unread: a re-run settling a restored copy it did not read, C-carried: a nested child's carried marker written back; C-since-restamp / C-since-keep: a marker-wide since gate, which the rollback's own later mark leaves stale and a removal flush keeping the old since defeats; C-keep-stamp: a re-delete keeping a held suspect's old stamp).
+CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B destroy-interrupt/C"
+BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges destroy-interrupt/C-prefix:NoStaleSuspect destroy-interrupt/C-pop-unsaved:NoStaleSuspect destroy-interrupt/C-strip:NoStaleSuspect destroy-interrupt/C-unread:GoneRecordStaysSuspect destroy-interrupt/C-carried:NoStaleSuspect destroy-interrupt/C-since-restamp:NoStaleSuspect destroy-interrupt/C-since-keep:GoneRecordStaysSuspect destroy-interrupt/C-keep-stamp:GoneRecordStaysSuspect"
 # nested-detach/CdkdNestedDetach.tla (#9241; N-no-inert: no inert copy; N-no-complete: a copy live once its source is gone; N-no-mark: completing an unmarked copy; N-kill-window / N-partial-delete: no detachingTo mark on the sources; N-update-erases: a child UPDATE rewrites a marked source; N-delete-first: source before copy; N-no-refuse: no create refusal over a legacy record).
 CI_CONFIGS="$CI_CONFIGS nested-detach/N"
 BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-inert:NoDeleteInUse nested-detach/N-no-complete:NoForeignDelete nested-detach/N-no-mark:NoForeignDelete nested-detach/N-kill-window:NoForeignDelete nested-detach/N-partial-delete:NoForeignDelete nested-detach/N-update-erases:NoForeignDelete nested-detach/N-delete-first:KeptNamed nested-detach/N-no-refuse:NoAdoption"
@@ -290,6 +290,9 @@ BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-ta
 # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
 CI_CONFIGS="$CI_CONFIGS state-destroy-order/S state-destroy-order/U"
 BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
+# recorded-cycle/CdkdRecordedCycle.tla (#9519).
+CI_CONFIGS="$CI_CONFIGS recorded-cycle/RC"
+BUG_CONFIGS="$BUG_CONFIGS recorded-cycle/RC-prefix:NeverRefused"
 # destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla (#9169).
 CI_CONFIGS="$CI_CONFIGS destroy-consumer-recheck/R"
 BUG_CONFIGS="$BUG_CONFIGS destroy-consumer-recheck/R-prefix:NoImportedProducerDestroyed destroy-consumer-recheck/R-orphans-prefix:NoUnlistedOrphanDropped destroy-consumer-recheck/R-empty-prefix:NoImportedProducerDestroyed"
@@ -405,6 +408,7 @@ module_for() {
     ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
+    recorded-cycle) echo CdkdRecordedCycle.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     export-index-region) echo CdkdExportIndexRegion.tla ;;
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;

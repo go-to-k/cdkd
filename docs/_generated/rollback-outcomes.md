@@ -74,6 +74,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `remainingFailedOps` | failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment |
 | `revisionMoves` | revision types whose revert registered a new revision: the save moves the stack's recorded outputs |
 | `rolledBackCreates` | CREATEs taken back: the caller retires each logical id's name generation |
+| `settleAwaits` | failed-op re-creates whose record the `destroyUnsettled` marker still names: `cdkd rollback` and a nested child's revert keep each such op on the segment until the save dropping it from the marker lands, so a re-run settles it while its `markedAt` predates the segment |
 | `settledNested` | the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's |
 | `skipped` | ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning |
 | `skippedOps` | the failed ops counted in `skipped`: handled, out of the journal, unless also in `remainingFailedOps` (a skip that keeps the op pending, such as a hold behind a replacement not restored or a name another holder still holds) |

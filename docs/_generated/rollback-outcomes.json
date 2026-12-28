@@ -718,6 +718,10 @@
       "meaning": "CREATEs taken back: the caller retires each logical id's name generation"
     },
     {
+      "field": "settleAwaits",
+      "meaning": "failed-op re-creates whose record the `destroyUnsettled` marker still names: `cdkd rollback` and a nested child's revert keep each such op on the segment until the save dropping it from the marker lands, so a re-run settles it while its `markedAt` predates the segment"
+    },
+    {
       "field": "settledNested",
       "meaning": "the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's"
     },
