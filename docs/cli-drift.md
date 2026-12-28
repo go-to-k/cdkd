@@ -98,7 +98,7 @@ A snapshot taken after AWS was already changed out of band keeps that change
 visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after
 a failed or interrupted one left a resource without a snapshot, `cdkd import`,
-a rollback, for the properties it did not send or that AWS reported done but
+`cdkd state refresh-observed`, a rollback, for the properties it did not send or that AWS reported done but
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
 `--revert` restores it. That includes a member only AWS holds in a map or a list

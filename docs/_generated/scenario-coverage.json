@@ -3748,6 +3748,11 @@
       "scenarios": []
     },
     {
+      "name": "refresh-observed-declared-drift",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "remote-nested-stack-refusal",
       "annotated": false,
       "scenarios": []
@@ -5997,6 +6002,7 @@
     "refactor-command",
     "refactor-lambda-version",
     "refactor-move",
+    "refresh-observed-declared-drift",
     "remote-nested-stack-refusal",
     "removal-delete-failure-kept",
     "remove-protection-compensation",

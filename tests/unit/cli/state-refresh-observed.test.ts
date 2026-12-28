@@ -1748,3 +1748,93 @@ describe('cdkd state refresh-observed — import-refused baselines (issue #2944)
     });
   });
 });
+
+describe('cdkd state refresh-observed — a declared property changed outside cdkd (issue #9580)', () => {
+  let exitSpy: ReturnType<typeof vi.spyOn>;
+  const TYPE = 'AWS::Events::ApiDestination';
+  const declared = {
+    ConnectionArn: 'arn:aws:events:us-east-1:111111111111:connection/c/1',
+    InvocationEndpoint: 'https://example.com/hook',
+    HttpMethod: 'POST',
+    InvocationRateLimitPerSecond: 5,
+  };
+
+  beforeEach(() => {
+    mockGetState.mockReset();
+    mockListStacks.mockReset();
+    mockVerifyBucketExists.mockReset().mockResolvedValue(undefined);
+    mockSaveState.mockReset().mockResolvedValue('"etag-2"');
+    mockAcquireLock.mockReset().mockResolvedValue(true);
+    mockReleaseLock.mockReset().mockResolvedValue(undefined);
+    mockRegistryGetProvider.mockReset();
+    mockRegistryShouldSkip.mockReset().mockReturnValue(false);
+    errorSpy.mockReset();
+    infoSpy.mockReset();
+    warnSpy.mockReset();
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('__exit__');
+    }) as never);
+  });
+
+  afterEach(() => {
+    exitSpy.mockRestore();
+    vi.clearAllMocks();
+  });
+
+  async function refreshWith(
+    resource: ResourceState,
+    read: Record<string, unknown>
+  ): Promise<ResourceState | undefined> {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Dest: resource }));
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => read });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    return saved.resources['Dest'];
+  }
+
+  it('keeps the declared value in a first baseline, so drift still reports the change', async () => {
+    const saved = await refreshWith(
+      makeResource({ physicalId: 'dest', resourceType: TYPE, properties: declared }),
+      { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' }
+    );
+    expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest' });
+  });
+
+  it('keeps the earlier baseline at a declared key, and takes AWS at an undeclared one', async () => {
+    const saved = await refreshWith(
+      makeResource({
+        physicalId: 'dest',
+        resourceType: TYPE,
+        properties: declared,
+        observedProperties: { ...declared, Name: 'dest', Description: 'before' },
+      }),
+      { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest', Description: 'after' }
+    );
+    expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest', Description: 'after' });
+  });
+
+  it('keeps a value drift --accept took, which AWS still holds', async () => {
+    const accepted = { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' };
+    const saved = await refreshWith(
+      makeResource({
+        physicalId: 'dest',
+        resourceType: TYPE,
+        properties: declared,
+        observedProperties: accepted,
+      }),
+      accepted
+    );
+    expect(saved?.observedProperties).toEqual(accepted);
+  });
+
+  it('takes AWS whole when nothing declared differs', async () => {
+    const read = { ...declared, Name: 'dest' };
+    const saved = await refreshWith(
+      makeResource({ physicalId: 'dest', resourceType: TYPE, properties: declared }),
+      read
+    );
+    expect(saved?.observedProperties).toEqual(read);
+  });
+});

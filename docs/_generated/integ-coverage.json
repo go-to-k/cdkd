@@ -12699,6 +12699,7 @@
         "pipes-input-template-removal",
         "recreate-renamed-logs-delivery",
         "ref-shape-compound-cc-ids",
+        "refresh-observed-declared-drift",
         "remove-protection",
         "rollback-observed-baseline-refresh",
         "rollback-replacement-retain",
@@ -12911,6 +12912,9 @@
         "ref-shape-compound-cc-ids": [
           "l1",
           "literal"
+        ],
+        "refresh-observed-declared-drift": [
+          "l1"
         ],
         "remove-protection": [
           "l1"
@@ -14841,6 +14845,7 @@
         "refactor-command",
         "refactor-lambda-version",
         "refactor-move",
+        "refresh-observed-declared-drift",
         "removal-delete-failure-kept",
         "rename-refactor",
         "replace-predelete-snapshot-failed-rollback",
@@ -15333,6 +15338,9 @@
         ],
         "refactor-move": [
           "l2"
+        ],
+        "refresh-observed-declared-drift": [
+          "l1"
         ],
         "removal-delete-failure-kept": [
           "l2"

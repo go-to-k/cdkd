@@ -378,6 +378,11 @@ filled in, and keys your template never set. [`cdkd drift`](cli-drift.md)
 compares AWS against this snapshot. In the record it is the
 `observedProperties` field.
 
+A property your template declares that AWS holds differently, changed outside
+cdkd, keeps the value cdkd recorded, so `cdkd drift` still reports it and
+`--revert` puts it back. A value `cdkd drift --accept` took stays as accepted.
+The other keys take what AWS holds now.
+
 ```bash
 cdkd state refresh-observed MyStack
 cdkd state refresh-observed --all --dry-run   # count what would be refreshed

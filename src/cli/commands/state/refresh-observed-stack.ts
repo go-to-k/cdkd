@@ -54,7 +54,14 @@ import {
 } from '../state-refresh-observed.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { resolvedStackNameOf, stateRecordReader } from '../../../state/nested-stack-name.js';
-import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import {
+  RESOURCE_NOT_FOUND,
+  type ReadCurrentStateContext,
+  type ResourceProvider,
+} from '../../../types/resource.js';
+import type { ResourceState } from '../../../types/state.js';
+import { baselineHoldingExpected } from '../../../deployment/expected-baseline.js';
+import { warnUncompared } from '../../../deployment/deploy-engine/observed-capture-expected.js';
 import { formatStackRefSafe } from './refs.js';
 import { stampCcUnsetKeysAtCapture } from '../../../provisioning/cc-unset-at-capture.js';
 
@@ -301,7 +308,7 @@ export async function refreshObservedForStack(
               );
               return;
             }
-            const observed = withoutSiblingBusStatements(resource, readback, readContext);
+            const read = withoutSiblingBusStatements(resource, readback, readContext);
             const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
             const unexplained = (bag: Record<string, unknown>, read?: true): boolean =>
               hasUnexplainedMember(
@@ -319,7 +326,7 @@ export async function refreshObservedForStack(
                 readContext.siblings ?? {},
                 { certain: true }
               );
-            if (unreadable.length > 0 && unexplained(observed, true)) {
+            if (unreadable.length > 0 && unexplained(read, true)) {
               const previous = resource.observedProperties;
               const kept = previous !== undefined && !unexplained(previous);
               if (!kept) failed++;
@@ -331,6 +338,18 @@ export async function refreshObservedForStack(
               );
               return;
             }
+            // A refused record's properties are distrusted, so its baseline is AWS's read alone.
+            const observed =
+              logicalId === acceptId
+                ? read
+                : await keepingDeclaredDrift(
+                    logger,
+                    logicalId,
+                    resource,
+                    read,
+                    provider,
+                    readContext
+                  );
             // The readback can hold decrypted secrets: never persist it unredacted. noEchoLeaves
             // positions (*** in properties) are masked first.
             const publicSsmProof = await publicSsmProver.proofBagFor(resource.properties ?? {});
@@ -475,4 +494,32 @@ export async function refreshObservedForStack(
       logger.warn(safeMsg`Failed to release lock for ${ref}: ${describeAwsFailure(err).detail}`);
     });
   }
+}
+
+/** A declared property AWS holds differently keeps the recorded value, so drift still reports it. */
+async function keepingDeclaredDrift(
+  logger: ReturnType<typeof getLogger>,
+  logicalId: string,
+  resource: ResourceState,
+  read: Record<string, unknown>,
+  provider: ResourceProvider,
+  readContext: ReadCurrentStateContext
+): Promise<Record<string, unknown>> {
+  const expected = await baselineHoldingExpected({
+    logicalId,
+    record: resource,
+    read,
+    provider,
+    readContext,
+    keys: new Set(Object.keys(resource.properties ?? {})),
+  });
+  if (expected.seeded.length > 0) {
+    logger.debug(
+      safeMsg`${displayIdent(logicalId)}: AWS differs from the record at ${displayIdent(expected.seeded.join(', '))}; the drift baseline keeps the recorded value there, so 'cdkd drift' reports it.`
+    );
+  }
+  if (!expected.compared && resource.observedProperties === undefined) {
+    warnUncompared(logger, logicalId, resource.resourceType);
+  }
+  return expected.baseline;
 }
