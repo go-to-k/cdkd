@@ -404,6 +404,14 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-handler-timeouts.ts --check',
         cache: false,
       },
+      'gen:stack-tag-targets': {
+        command: 'node --experimental-strip-types scripts/gen-stack-tag-targets.ts',
+        cache: false,
+      },
+      'gen:stack-tag-targets:check': {
+        command: 'node --experimental-strip-types scripts/gen-stack-tag-targets.ts --check',
+        cache: false,
+      },
       'gen:property-shape': {
         command: 'node --experimental-strip-types scripts/gen-property-shape.ts',
         cache: false,
@@ -653,6 +661,7 @@ export default defineConfig({
           'vp run gen:nested-required',
           'vp run gen:top-level-required',
           'vp run gen:handler-timeouts',
+          'vp run gen:stack-tag-targets',
           'vp run gen:property-shape',
           'vp run gen:closed-object-members',
           'vp run gen:property-scalar-types',
