@@ -6,10 +6,11 @@
 import fc from 'fast-check';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
-import { journalOf, stackState, type AwsWorld } from './_repoint-oracle-world.js';
+import { journalOf, stackState, type AwsWorld, type FailOn } from './_repoint-oracle-world.js';
 
 export type XMode = 'create-first' | 'delete-first' | 'failed-delete-first' | 'old-delete-sent' | 'own-update';
 export type Target = 'X' | 'G' | 'A';
+export type Failing = 'X' | 'R' | 'G' | 'A' | 'B' | 'F' | 'O';
 
 export interface RowSpec {
   /** `skip`: the row's record is what its op restores; `revert`: it differs. */
@@ -37,7 +38,13 @@ export interface StackSpec {
    * Another segment's completed in-place UPDATE of R, on the id R's record holds: a newer
    * segment's move of R leaves that older update's record on another copy (D4).
    */
-  ru?: { seg: number };
+  ru?: { seg: number; more?: number[] };
+  /** Another segment's completed in-place UPDATE of X, on the id X's record held then. */
+  xu?: { seg: number };
+  /** The call AWS fails for one logical id of this stack. */
+  fail?: { who: Failing; on: FailOn };
+  /** A nested stack this deploy CREATED, so its rollback deletes it with what it holds. */
+  childNew?: { seg: number };
   o?: { target: Target };
   held: boolean;
   /**
@@ -89,7 +96,15 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         moves: fc.constantFrom<'fresh' | 'created' | 'none'>('fresh', 'fresh', 'created', 'created', 'none'),
       })
     ),
-    ru: opt(fc.record({ seg: seg(nSeg) })),
+    ru: opt(fc.record({ seg: seg(nSeg), more: fc.array(seg(nSeg), { maxLength: 2 }) })),
+    xu: opt(fc.record({ seg: seg(nSeg) })),
+    fail: opt(
+      fc.record({
+        who: fc.constantFrom<Failing>('X', 'X', 'R', 'R', 'G', 'A', 'B', 'F', 'O'),
+        on: fc.constantFrom<FailOn>('update', 'create', 'create-made', 'delete'),
+      })
+    ),
+    childNew: opt(fc.record({ seg: seg(nSeg) })),
     o: opt(fc.record({ target: fc.constantFrom<Target>('X', 'G', 'A') })),
     held: fc.boolean(),
     own: depth > 0 ? fc.boolean() : fc.constant(undefined),
@@ -157,7 +172,7 @@ export function build(top: TopSpec): Built {
   const out: Built = {
     states: {},
     journals: {},
-    world: { createIds: {}, movesTo: {}, updateAttributes: {} },
+    world: { createIds: {}, movesTo: {}, updateAttributes: {}, fails: {} },
     revertFailed: top.revertFailed,
   };
   const runIds = Array.from({ length: top.stack.nSeg }, (_, i) => `r${i + 1}`);
@@ -247,6 +262,21 @@ function buildStack(
     if (spec.held && (spec.x.mode === 'delete-first' || spec.x.mode === 'create-first')) {
       listed.push({ logicalId: id('Q'), supersededAt: 1, state: { ...topic(`${lower('Q')}-old-1`, 'old'), dependencies: [X] } });
     }
+  }
+  if (spec.xu && spec.x && spec.xu.seg !== spec.x.seg) {
+    const X = id('X');
+    const replaced = spec.x.mode === 'create-first' || spec.x.mode === 'delete-first';
+    const onId = spec.xu.seg > spec.x.seg ? resources[X]!.physicalId : oldIdOf.X!;
+    const tag = spec.xu.seg > spec.x.seg && replaced ? 'new' : 'old';
+    segments[spec.xu.seg]!.operations.push({
+      logicalId: X,
+      changeType: 'UPDATE',
+      resourceType: T,
+      provisionedBy: 'sdk',
+      physicalId: onId,
+      properties: { Tag: tag },
+      previousState: { ...topic(onId, tag), properties: { Tag: tag, Older: 'y' } },
+    } as never);
   }
   if (spec.g) {
     const G = id('G');
@@ -370,17 +400,20 @@ function buildStack(
       }
     }
   }
-  if (spec.ru && spec.r && spec.ru.seg !== spec.r.seg && resources[id('R')] !== undefined) {
+  if (spec.ru && spec.r && resources[id('R')] !== undefined) {
     const r = resources[id('R')]!;
-    segments[spec.ru.seg]!.operations.push({
-      logicalId: id('R'),
-      changeType: 'UPDATE',
-      resourceType: r.resourceType,
-      provisionedBy: 'sdk',
-      physicalId: r.physicalId,
-      properties: r.properties,
-      previousState: { ...structuredClone(r), properties: { ...r.properties, Older: 'y' } },
-    } as never);
+    const segs = [...new Set([spec.ru.seg, ...(spec.ru.more ?? [])])].filter((k) => k !== spec.r!.seg);
+    for (const k of segs) {
+      segments[k]!.operations.push({
+        logicalId: id('R'),
+        changeType: 'UPDATE',
+        resourceType: r.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: r.physicalId,
+        properties: r.properties,
+        previousState: { ...structuredClone(r), properties: { ...r.properties, Older: `y${k}` } },
+      } as never);
+    }
   }
   if (spec.o) {
     const O = id('O');
@@ -402,6 +435,28 @@ function buildStack(
       attemptedProperties: { Tag: 'new' },
     } as never);
   }
+  if (spec.childNew) {
+    const N = id('N');
+    const childName = `${stackName}~${N}`;
+    resources[N] = {
+      physicalId: `arn:aws:cloudformation:us-east-1:1:stack/${childName.replace(/~/g, '-')}/id`,
+      resourceType: STACK,
+      properties: { Parameters: { P: 'new' } },
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    };
+    segments[spec.childNew.seg]!.operations.push({
+      logicalId: N,
+      changeType: 'CREATE',
+      resourceType: STACK,
+      provisionedBy: 'sdk',
+      physicalId: resources[N]!.physicalId,
+      properties: resources[N]!.properties,
+    } as never);
+    out.states[childName] = stackState(childName, { [`${N}T`]: topic(`${lower('N')}t-1`, 'new') });
+  }
+  if (spec.fail && resources[id(spec.fail.who)] !== undefined) out.world.fails[id(spec.fail.who)] = spec.fail.on;
   const childRuns: string[] = [];
   if (spec.child) {
     const C = id('Child');

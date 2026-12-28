@@ -81,6 +81,28 @@ export interface NewCopyReaders {
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
 }
 
+/** Whether every one of `holders` reads the copy only through a copy the moved-id cleanup deletes. */
+export function heldOnlyByQueuedCopies(
+  readers: NewCopyReaders,
+  holders: readonly string[] = readers.settled
+): boolean {
+  const queued = new Set(readers.settledListedQueued ?? []);
+  const other = new Set([
+    ...readers.blocking,
+    ...(readers.settledLost ?? []),
+    ...(readers.settledOrphaned ?? []),
+    ...(readers.settledStarted ?? []),
+    ...(readers.settledHeldKeys ?? []),
+    ...(readers.settledKept ?? []),
+    ...(readers.failedCopies ?? []),
+  ]);
+  return (
+    readers.blocking.length === 0 &&
+    holders.length > 0 &&
+    holders.every((id) => queued.has(id) && !other.has(id))
+  );
+}
+
 export function settledReadersWhy(readers: NewCopyReaders): string {
   const lost = new Set(readers.settledLost ?? []);
   const orphaned = new Set(readers.settledOrphaned ?? []);
@@ -272,4 +294,20 @@ export function refuseRemovingOrphanReadersCopy(
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );
+}
+
+/** Why a new copy stays: the readers that keep it, or the revert that did not run. */
+export function newCopyKeepReason(readers: NewCopyReaders): string {
+  const orphaned = readers.settledOrphaned ?? [];
+  const kept = [
+    ...(readers.settledStarted ?? []),
+    ...(readers.settledHeldKeys ?? []),
+    ...(readers.settledListed ?? []),
+    ...(readers.settledKept ?? []),
+  ];
+  return orphaned.length > 0
+    ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
+    : kept.length > 0
+      ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
+      : 'a resource that references it did not revert';
 }

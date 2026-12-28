@@ -7,7 +7,12 @@ import {
 import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
-import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
+import {
+  heldOnlyByQueuedCopies,
+  replayStackMask,
+  settledReadersWhy,
+  withReplayDeletePrinting,
+} from '../replay-scope.js';
 import {
   noteDeletedCopy,
   stillNamingNewCopy,
@@ -47,7 +52,7 @@ import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
-import type { ReplayOpScope } from '../replay-scope.js';
+import type { NewCopyReaders, ReplayOpScope } from '../replay-scope.js';
 import { markedReplayDelete, noteRecreatedRecord } from '../replay-delete-marks.js';
 import { noteNewCopyKept, noteOldCopyRecreated } from '../reversal-stamp.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
@@ -525,6 +530,25 @@ export async function finishReverseReplacement(
     hooks?.onSupersededSettled?.(superseded);
     await afterOp?.(op.logicalId);
   };
+  const finishFailed = (finishError: unknown): void => {
+    logger.warn(
+      maskedFailureText(
+        `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
+        finishError,
+        mask
+      )
+    );
+    result.failures++;
+    ctx.recordEvent?.({
+      eventType: 'ROLLBACK_RESOURCE_FAILED',
+      stackName,
+      operation: op.changeType,
+      logicalId: op.logicalId,
+      resourceType: op.resourceType,
+      ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+      error: maskedRollbackEventError(finishError, mask),
+    });
+  };
   if (deferral !== undefined) {
     logger.info(
       safeMsg`  Rollback: old ${safe(op.logicalId)} re-created first; the new resource ` +
@@ -573,23 +597,7 @@ export async function finishReverseReplacement(
             }
           }
         } catch (finishError) {
-          logger.warn(
-            maskedFailureText(
-              `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
-              finishError,
-              mask
-            )
-          );
-          result.failures++;
-          ctx.recordEvent?.({
-            eventType: 'ROLLBACK_RESOURCE_FAILED',
-            stackName,
-            operation: op.changeType,
-            logicalId: op.logicalId,
-            resourceType: op.resourceType,
-            ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-            error: maskedRollbackEventError(finishError, mask),
-          });
+          finishFailed(finishError);
         }
         // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();
@@ -600,22 +608,7 @@ export async function finishReverseReplacement(
   }
   const leftInUse =
     retained || deletedNewFirst || adoptedLiveNewResource ? undefined : s.readersOnNewCopy?.(true);
-  // Readers left on their own new record after a failed or refused revert.
-  const leftOnIt = stillNamingNewCopy(s, [
-    ...(leftInUse?.blocking ?? []),
-    ...(leftInUse?.settledLost ?? []),
-  ]);
-  const holders = [
-    ...new Set([
-      ...(leftInUse?.settledOrphaned ?? []),
-      ...(leftInUse?.settledStarted ?? []),
-      ...(leftInUse?.settledHeldKeys ?? []),
-      ...(leftInUse?.settledListed ?? []),
-      ...(leftInUse?.settledKept ?? []),
-      ...(leftInUse?.failedCopies ?? []),
-      ...leftOnIt,
-    ]),
-  ].sort();
+  const holders = leftInUse === undefined ? [] : newCopyHolders(s, leftInUse).holders;
   const recordable = leftInUse?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
   if (leftInUse !== undefined && holders.length > 0 && (recordable || mustKeep)) {
     if (recordable && verifiable) {
@@ -624,10 +617,61 @@ export async function finishReverseReplacement(
     }
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
-    await keep(
-      safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders, failedCopies: [...(leftInUse.failedCopies ?? []), ...leftOnIt.filter((id) => leftInUse.blocking.includes(id))] })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
-    );
+    const waiting = s.movedIdCleanups?.afterCleanups;
+    if (
+      waiting !== undefined &&
+      entryRecorded &&
+      !mustKeep &&
+      heldOnlyByQueuedCopies(leftInUse, holders)
+    ) {
+      waiting.push({
+        logicalId: op.logicalId,
+        copy: current,
+        decide: async (interrupted) => {
+          const now = interrupted ? undefined : s.readersOnNewCopy?.(true);
+          if (interrupted || now === undefined || newCopyHolders(s, now).holders.length > 0) {
+            await keep(
+              now === undefined ? 'the rollback was interrupted' : newCopyHeldReason(s, now)
+            );
+            return;
+          }
+          try {
+            if (await finish()) await settle();
+          } catch (finishError) {
+            finishFailed(finishError);
+          }
+        },
+      });
+      return;
+    }
+    await keep(newCopyHeldReason(s, leftInUse));
     return;
   }
   if (await finish()) await settle();
+}
+
+/** Who keeps a reversal's new copy: settled readers and readers left on their own new record. */
+function newCopyHolders(
+  s: ReplayOpScope,
+  readers: NewCopyReaders
+): { holders: string[]; leftOnIt: string[] } {
+  // Readers left on their own new record after a failed or refused revert.
+  const leftOnIt = stillNamingNewCopy(s, [...readers.blocking, ...(readers.settledLost ?? [])]);
+  const holders = [
+    ...new Set([
+      ...(readers.settledOrphaned ?? []),
+      ...(readers.settledStarted ?? []),
+      ...(readers.settledHeldKeys ?? []),
+      ...(readers.settledListed ?? []),
+      ...(readers.settledKept ?? []),
+      ...(readers.failedCopies ?? []),
+      ...leftOnIt,
+    ]),
+  ].sort();
+  return { holders, leftOnIt };
+}
+
+function newCopyHeldReason(s: ReplayOpScope, readers: NewCopyReaders): string {
+  const { holders, leftOnIt } = newCopyHolders(s, readers);
+  return safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders, failedCopies: [...(readers.failedCopies ?? []), ...leftOnIt.filter((id) => readers.blocking.includes(id))] })}, still ${holders.length === 1 ? 'uses' : 'use'} it`;
 }

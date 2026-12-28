@@ -426,8 +426,8 @@ function undecidedLabel(op: CompletedOperation | FailedOperation): string {
   }
   if (isReplacementOp(op as CompletedOperation)) {
     return (
-      `${head} may re-create or re-adopt its old resource and delete the new one (or keep or ` +
-      `retain it, ${tail}`
+      `${head} may re-create or re-adopt its old resource and delete the new one, or the copy a ` +
+      `failed re-create made is deleted (or keep or retain it, ${tail}`
     );
   }
   // replay-moved-id-cleanup.ts: a custom resource's revert may move its id and delete the old one.
@@ -518,7 +518,7 @@ function heldLabel(item: RollbackPlanItem, hold: 'held' | 'in-use'): string {
   const head = `${safe(item.op.logicalId)} (${safe(item.op.resourceType)})`;
   return hold === 'held'
     ? `  - keep     ${head} — a resource the rollback keeps still uses it, so it is left as ` +
-        `the deploy made it`
+        `the deploy made it (REFUSED instead if a resource reading it is not deleted first)`
     : `  - (REFUSED) ${head} — a resource the rollback keeps still uses its new copy: the ` +
         `rollback stops here and keeps the journal`;
 }

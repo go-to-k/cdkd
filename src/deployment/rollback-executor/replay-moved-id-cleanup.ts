@@ -49,6 +49,32 @@ export interface MovedIdCleanupQueue {
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
+  /** Keep-or-delete decisions on copies only queued entries read, run in order after the deletes. */
+  readonly afterCleanups?: AfterCleanup[] | undefined;
+}
+
+export interface AfterCleanup {
+  readonly logicalId: string;
+  /** Until its decision runs, the copy reads what it names only as a queued entry does. */
+  readonly copy: ResourceState | undefined;
+  /** Told whether an interrupt skipped the deletes. */
+  readonly decide: (interrupted: boolean) => Promise<void>;
+}
+
+/** Whether `row` is a copy this queue still deletes or decides on, so it reads only until then. */
+export function awaitsQueuedEnd(
+  queue: MovedIdCleanupQueue,
+  row: SupersededResourceRecord
+): boolean {
+  return (
+    queue.pending.some((p) => p.superseded !== undefined && namesSameResource(p.sent, row.state)) ||
+    (queue.afterCleanups ?? []).some(
+      (a) =>
+        a.logicalId === row.logicalId &&
+        a.copy !== undefined &&
+        namesSameResource(a.copy, row.state)
+    )
+  );
 }
 
 export function newMovedIdCleanupQueue(hooks: {
@@ -65,6 +91,7 @@ export function newMovedIdCleanupQueue(hooks: {
     onSuperseded: hooks.onSuperseded,
     onSupersededSettled: hooks.onSupersededSettled,
     supersededNaming: hooks.supersededNaming,
+    afterCleanups: [],
   };
 }
 
@@ -464,6 +491,14 @@ export async function runMovedIdCleanups(
     if (deleted) {
       logger.info(mask(`  ✓ Rollback: ${safe(logicalId)}'s old physical id (${shown}) deleted`));
       await settle();
+    }
+  }
+  // One at a time: a decision still waiting holds what its copy reads until it runs.
+  for (let next = queue.afterCleanups?.[0]; next !== undefined; next = queue.afterCleanups?.[0]) {
+    try {
+      await next.decide(scope.interrupted);
+    } finally {
+      queue.afterCleanups!.shift();
     }
   }
 }

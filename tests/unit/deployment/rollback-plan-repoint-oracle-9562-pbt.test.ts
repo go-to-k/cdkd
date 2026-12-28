@@ -1,7 +1,9 @@
 /**
  * go-to-k/cdkd#9562 differential oracle: the real `cdkd rollback` command prints its plan and
  * then replays the journal (the nested-stack provider reverting each child from its own journal).
- * Over generated journals: (1) every Delete the run sends is named in the plan, (2) every
+ * Over generated journals: (1) every Delete the run sends is named in the plan, in the same
+ * stack's block of the same segment, with the wording of what it deletes (the new copy, an id a
+ * revert moves off, a created resource), (2) every
  * refusal the run makes (a newer reader, a stale or unroutable op, a kept new copy in use, ...) is
  * shown as REFUSED or May be REFUSED in the same stack's block of the same segment, and (3) printing the plan first leaves the run's deletes, refusals, updates
  * and creates as they are.
@@ -19,6 +21,8 @@ const hooks = vi.hoisted(() => ({
   refusals: [] as Array<{ stack: string; runId: string | undefined; code: string; detail: string }>,
   runOf: undefined as undefined | (() => { runId: string | undefined } | undefined),
   stackOf: undefined as undefined | (() => { parentStackName: string } | undefined),
+  /** A failure the fake AWS was told to make is not cdkd refusing. */
+  injected: (_error: unknown): boolean => false,
 }));
 
 const logger = vi.hoisted(() => {
@@ -100,8 +104,8 @@ vi.mock('../../../src/deployment/rollback-executor/newer-readers-preflight.js', 
     },
   };
 });
-// Every other refusal: the fake AWS never fails, so each op the replay counts as failed is cdkd
-// refusing it (classify's refuse-* ops, a new copy still in use, a final snapshot it cannot take),
+// Every other refusal: the fake AWS fails only where told (`hooks.injected`), so each other op the
+// replay counts as failed is cdkd refusing it (classify's refuse-* ops, a new copy still in use, a final snapshot it cannot take),
 // and that failure keeps its segment. A nested provider's own wrapper of a child's failure is not
 // counted: the child's refusal is, in the child's block.
 vi.mock('../../../src/deployment/rollback-executor/failed-line.js', async (importOriginal) => {
@@ -110,6 +114,7 @@ vi.mock('../../../src/deployment/rollback-executor/failed-line.js', async (impor
     const run = hooks.runOf?.();
     const message = error instanceof Error ? error.message : String(error);
     if (hooks.inPlan || run === undefined || message.startsWith('Cannot revert nested stack ')) return;
+    if (hooks.injected(error)) return;
     const code = (error as { code?: unknown }).code;
     hooks.refusals.push({
       stack: hooks.stackOf?.()?.parentStackName ?? 'S',
@@ -159,23 +164,27 @@ import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-s
 import {
   makeBucket,
   makeProvider,
-  deleteKinds,
-  planDeleteCount,
-  planNamesDeleteOfKind,
-  planNamesDelete,
+  deleteKind,
+  isInjected,
+  nestedDeleting,
+  planDeletes,
   planNamesRefusal,
   planNamesRefusalReader,
+  sentFrom,
   type Outcome,
+  type SentDelete,
 } from './_repoint-oracle-world.js';
 
 type Scenario = Built;
 
 async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
-  const deleted: string[] = [];
+  const deleted: SentDelete[] = [];
+  const thrown: string[] = [];
   const errors: string[] = [];
   hooks.printPlan = printPlan;
   hooks.plan = [];
-  hooks.provider = makeProvider(s.world, deleted, errors);
+  hooks.injected = isInjected;
+  hooks.provider = makeProvider(s.world, deleted, errors, thrown);
   hooks.refusals = [];
   hooks.runOf = getNestedRevertRun;
   hooks.stackOf = getCurrentNestedStackContext;
@@ -186,12 +195,19 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     nestedCalls.push(`UPDATE ${args[0]} ${args[1]}`);
     return nestedUpdate(...args);
   };
+  const nestedDelete = nested.delete.bind(nested);
+  nested.delete = (...args: Parameters<typeof nested.delete>) => {
+    const at = sentFrom(args[0], args[1]);
+    deleted.push(at);
+    return nestedDeleting.run(at, () => nestedDelete(...args));
+  };
   hooks.nested = nested;
   const { backend } = makeBucket(s.states, s.journals);
   hooks.setup = {
     stateBackend: backend,
     lockManager: {
       acquireLockWithRetry: async () => true,
+      acquireLock: async () => true,
       releaseLock: async () => undefined,
       getLockInfo: async () => null,
     },
@@ -224,7 +240,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   ];
   errors.push(...calls);
   const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
-  return { deleted, refused, calls, plan: [...hooks.plan], errors };
+  return { deleted, thrown, refused, calls, plan: [...hooks.plan], errors };
 }
 
 /**
@@ -233,38 +249,113 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
  */
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
-/** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0 };
+/** How many scenarios reached each outcome and generator dimension. */
+const REACH = [
+  'deleting',
+  'refusing',
+  'nestedDeletes',
+  'delete:new',
+  'delete:old',
+  'delete:moved-off',
+  'delete:created',
+  'delete:made',
+  'delete:nested-stack',
+  'revertFailed:failed-ops',
+  'revertFailed:nested-failed-replay',
+  'R:updates-in-several-segments',
+  'failed-op-over-older-update',
+  'thrown:update',
+  'thrown:create',
+  'thrown:create-made',
+  'thrown:delete',
+  'thrown:replacement-recreate',
+  'thrown:delete-first-recreate',
+  'thrown:reader-update-beside-reversal',
+] as const;
+type Reach = (typeof REACH)[number];
+const stats: { runs: number } & Record<Reach, number> = {
+  runs: 0,
+  ...(Object.fromEntries(REACH.map((k) => [k, 0])) as Record<Reach, number>),
+};
+
+const opsOf = (s: Scenario, stack: string, failed: boolean) =>
+  (s.journals[stack]?.segments ?? []).flatMap((seg, i) =>
+    (failed ? (seg.failedOperations ?? []) : seg.operations).map((op) => ({ op, i }))
+  );
+
+/** The dimensions this scenario reached, from its journals and what the run sent. */
+function reached(s: Scenario, o: Outcome): Set<Reach> {
+  const hit = new Set<Reach>();
+  const touched = (id: string) =>
+    o.calls.some((c) => c.split(' ')[1] === id) || o.deleted.some((d) => d.logicalId === id);
+  if (o.deleted.length > 0) hit.add('deleting');
+  if (o.refused.length > 0) hit.add('refusing');
+  if (o.deleted.some((d) => d.logicalId.startsWith('K'))) hit.add('nestedDeletes');
+  for (const d of o.deleted) {
+    const kind = deleteKind(d, s.journals);
+    if (!kind.startsWith('unknown')) hit.add(`delete:${kind}` as Reach);
+    if (d.site === 'nested') hit.add('delete:nested-stack');
+  }
+  for (const stack of Object.keys(s.journals)) {
+    const failed = opsOf(s, stack, true);
+    const done = opsOf(s, stack, false);
+    if (s.revertFailed && failed.length > 0) {
+      hit.add('revertFailed:failed-ops');
+      if (stack.includes('~') && failed.some(({ op }) => touched(op.logicalId))) {
+        hit.add('revertFailed:nested-failed-replay');
+      }
+    }
+    const rUpdates = new Set(
+      done.filter(({ op }) => op.logicalId.endsWith('R') && op.changeType === 'UPDATE').map(({ i }) => i)
+    );
+    if (rUpdates.size >= 2) hit.add('R:updates-in-several-segments');
+    if (failed.some(({ op, i }) => done.some((d) => d.i < i && d.op.logicalId === op.logicalId && d.op.changeType === 'UPDATE'))) {
+      hit.add('failed-op-over-older-update');
+    }
+    for (const t of o.thrown) {
+      const [on, id] = t.split(' ') as [string, string];
+      hit.add(`thrown:${on}` as Reach);
+      const replacement = done.find(({ op }) => op.logicalId === id && (op as { wasReplaced?: boolean }).wasReplaced);
+      if (on.startsWith('create') && replacement) {
+        hit.add('thrown:replacement-recreate');
+        if ((replacement.op as { oldDeletedBeforeCreate?: boolean }).oldDeletedBeforeCreate) hit.add('thrown:delete-first-recreate');
+      }
+      if (on === 'update' && /^K*[ROB]$/.test(id) && o.calls.some((c) => /^\S+ K*[XG] /.test(c))) {
+        hit.add('thrown:reader-update-beside-reversal');
+      }
+    }
+  }
+  return hit;
+}
+
+const deleteKey = (d: SentDelete) => `${d.stack}|${d.runId}|${d.logicalId}:${d.physicalId}|${d.site}`;
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
   const bare = await runCommand(s, false);
   stats.runs++;
-  if (printed.deleted.length > 0) stats.deleting++;
-  if (printed.refused.length > 0) stats.refusing++;
-  if (printed.deleted.some((d) => d.startsWith('K'))) stats.nestedDeletes++;
+  for (const k of reached(s, printed)) stats[k]++;
   const found: string[] = [];
+  const byRow = new Map<string, { d: SentDelete; kind: string; ids: Set<string> }>();
   for (const d of printed.deleted) {
-    const id = d.slice(0, d.indexOf(':'));
-    if (!planNamesDelete(printed.plan, id)) found.push(`unplanned-delete ${d}`);
-  }
-  const kinds = deleteKinds(printed.errors);
-  for (const d of printed.deleted) {
-    const id = d.slice(0, d.indexOf(':'));
-    const kind = kinds.get(d) ?? 'other';
-    if (planNamesDelete(printed.plan, id) && !planNamesDeleteOfKind(printed.plan, id, kind)) {
-      found.push(`unplanned-${kind}-delete ${d}`);
+    const kind = deleteKind(d, s.journals);
+    const at = `at ${d.stack}/${d.runId}`;
+    if (kind.startsWith('unknown')) {
+      found.push(`unclassified-delete ${d.logicalId}:${d.physicalId} ${at} from ${kind}`);
+      continue;
     }
+    const row = `${d.stack}|${d.runId}|${d.logicalId}|${kind}`;
+    const entry = byRow.get(row) ?? { d, kind, ids: new Set<string>() };
+    byRow.set(row, entry.ids.add(d.physicalId) && entry);
   }
-  const byId = new Map<string, Set<string>>();
-  for (const d of printed.deleted) {
-    const at = d.indexOf(':');
-    byId.set(d.slice(0, at), (byId.get(d.slice(0, at)) ?? new Set()).add(d.slice(at + 1)));
-  }
-  for (const [id, ids] of byId) {
-    const named = planDeleteCount(printed.plan, id);
-    if (named > 0 && ids.size > named) found.push(`uncounted-delete ${id}:${[...ids].join(',')} (plan names ${named})`);
+  for (const { d, kind, ids } of byRow.values()) {
+    const named = planDeletes(printed.plan, d, kind as Parameters<typeof planDeletes>[2]);
+    const at = `at ${d.stack}/${d.runId}`;
+    if (named === 0) found.push(`unplanned-${kind}-delete ${d.logicalId}:${[...ids].join(',')} ${at}`);
+    else if (ids.size > named) {
+      found.push(`uncounted-${kind}-delete ${d.logicalId}:${[...ids].join(',')} ${at} (plan names ${named})`);
+    }
   }
   for (const r of printed.refused) {
     const [stack, runId, code, detail] = r.split('|') as [string, string, string, string];
@@ -282,7 +373,8 @@ async function findings(s: Scenario): Promise<string[]> {
   }
   const key = (o: Outcome) =>
     JSON.stringify({
-      deleted: [...o.deleted].sort(),
+      deleted: o.deleted.map(deleteKey).sort(),
+      thrown: [...o.thrown].sort(),
       refused: [...o.refused].sort(),
       calls: [...o.calls].sort(),
     });
@@ -290,12 +382,41 @@ async function findings(s: Scenario): Promise<string[]> {
   return found;
 }
 
+/** Per dimension, the least share of scenarios that must reach it. */
+const FLOORS: Record<Reach, number> = {
+  deleting: 0.47,
+  refusing: 0.13,
+  nestedDeletes: 0.27,
+  'delete:new': 0.1,
+  // No generated journal records a replacement whose delete sends the copy it replaced.
+  'delete:old': 0,
+  'delete:moved-off': 0.1,
+  'delete:created': 0.46,
+  'delete:made': 0.01,
+  'delete:nested-stack': 0.39,
+  'revertFailed:failed-ops': 0.22,
+  'revertFailed:nested-failed-replay': 0.03,
+  'R:updates-in-several-segments': 0.08,
+  'failed-op-over-older-update': 0.07,
+  'thrown:update': 0.03,
+  'thrown:create': 0.006,
+  'thrown:create-made': 0.013,
+  'thrown:delete': 0.02,
+  'thrown:replacement-recreate': 0.016,
+  'thrown:delete-first-recreate': 0.005,
+  'thrown:reader-update-beside-reversal': 0.005,
+};
+const NESTED_ONLY = new Set<Reach>(['nestedDeletes', 'revertFailed:nested-failed-replay']);
+
 const SEED = Number(process.env['ORACLE_SEED'] ?? 9562);
 // ~4 ms a scenario (two command runs): 1000 stay well under the 30 s budget.
 const RUNS = Number(process.env['ORACLE_RUNS'] ?? 1000);
 const DEPTH = Number(process.env['ORACLE_DEPTH'] ?? 2);
 const OUT = process.env['ORACLE_OUT'];
-/** Fail only on findings whose class matches: shrinks one class's counterexample. */
+/**
+ * Fail only on findings whose class matches: shrinks one class's counterexample. By default all
+ * but the copy a failed re-create made, which the plan does not name (reported on #9639).
+ */
 const CLASS = new RegExp(process.env['ORACLE_CLASS'] ?? '');
 
 describe('the rollback plan names every delete and refusal its run makes (#9562)', () => {
@@ -318,7 +439,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0 });
+      for (const k of ['runs', ...REACH] as const) stats[k] = 0;
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -327,11 +448,12 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         }),
         { seed: SEED, numRuns: RUNS }
       );
-      // Not vacuous: about half the rates a survey at seed 9562 saw (883, 112, 517 of 1000).
+      // Not vacuous: each dimension's floor is about half the rate a survey at seed 9562 saw.
       expect(stats.runs).toBe(RUNS);
-      expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.44));
-      expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.056));
-      if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.25));
+      for (const [k, rate] of Object.entries(FLOORS) as Array<[Reach, number]>) {
+        if (DEPTH === 0 && NESTED_ONLY.has(k)) continue;
+        expect(stats[k], k).toBeGreaterThanOrEqual(Math.floor(RUNS * rate));
+      }
     },
     600_000
   );
@@ -418,7 +540,7 @@ describe('minimize', () => {
       changed = false;
       const depth = stacks(spec).length;
       for (let d = 0; d < depth; d++) {
-        for (const key of ['child', 'x', 'g', 'a', 'b', 'r', 'ru', 'o', 'f', 'prevDeps', 'held', 'own', 'rows', 'revertFailed']) {
+        for (const key of ['child', 'x', 'xu', 'g', 'a', 'b', 'r', 'ru', 'o', 'f', 'fail', 'childNew', 'prevDeps', 'held', 'own', 'rows', 'revertFailed']) {
           const cand = structuredClone(spec);
           const st = stacks(cand)[d];
           if (st === undefined) continue;
@@ -497,9 +619,10 @@ function dropSeg(st: Record<string, unknown>, k: number): void {
   }
   st['nSeg'] = (st['nSeg'] as number) - 1;
   (st['rows'] as unknown[]).splice(k, 1);
-  for (const key of ['x', 'g', 'a', 'b', 'r', 'ru', 'f', 'prevDeps']) {
-    const v = st[key] as { seg: number } | undefined;
+  for (const key of ['x', 'xu', 'g', 'a', 'b', 'r', 'ru', 'f', 'childNew', 'prevDeps']) {
+    const v = st[key] as { seg: number; more?: number[] } | undefined;
     if (v === undefined || v === null) continue;
+    if (v.more) v.more = v.more.filter((m) => m !== k).map((m) => (m > k ? m - 1 : m));
     if (v.seg === k) delete st[key];
     else if (v.seg > k) v.seg--;
   }

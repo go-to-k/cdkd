@@ -511,7 +511,7 @@ describe('the plan predicts a reversal a listed copy holds, as the run does (#94
   it('keeps the held copy, so the older segment skips it and deletes the rest', async () => {
     const listed = [{ logicalId: 'Q', state: record('q-old', ['R']) }];
     const shown = await preview(listed);
-    expect(shown).not.toContain('REFUSED');
+    expect(shown).not.toMatch(/^ *REFUSED:|\(REFUSED\)/m);
     expect(shown).toMatch(/keep +R\b/);
     // D's old record depends on R, which stays: the run keeps D too (`heldBehind`).
     expect(shown).toMatch(/keep +D\b/);
@@ -674,7 +674,7 @@ describe('what a planned segment leaves binds the older ones, as the run\'s pop 
     const inPlace = op('R', 'UPDATE', 'r', { previousState: record('r', [], 'older') });
     const kept = await topLevel([older([inPlace]), newer([reversal])], { R: record('r') }, listed);
     expect(kept).toMatch(/- skip +R\b/);
-    expect(kept).not.toMatch(/REFUSED/);
+    expect(kept).not.toMatch(/^ *REFUSED:|\(REFUSED\)/m);
     // The run decides these, so the plan predicts no hold: an old copy read from AWS first, and a
     // rotated key whose reader marks are absent.
     const survives = { ...reversal, oldResourceMaySurvive: 'unconfirmed' } as CompletedOperation;

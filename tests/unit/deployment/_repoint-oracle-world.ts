@@ -3,8 +3,13 @@
  * `cdkd rollback` command (its plan, then its replay, the nested-stack provider's child reverts
  * included) over one journal. The journal methods are the real backend's, bound to this fake.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { vi, type Mock } from 'vite-plus/test';
 import * as journalOps from '../../../src/state/s3-state-backend/rollback-journal.js';
+import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
+import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { ProvisioningError } from '../../../src/utils/error-handler/base-errors.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -17,44 +22,116 @@ export interface AwsWorld {
   movesTo: Record<string, string>;
   /** By logical id, the attributes each update answers, in turn (the last repeats). */
   updateAttributes: Record<string, Array<Record<string, unknown>>>;
+  /**
+   * By logical id, the call AWS fails: `create-made` fails after the create returned, so the
+   * error carries the id it made.
+   */
+  fails: Record<string, FailOn>;
 }
+
+export type FailOn = 'update' | 'create' | 'create-made' | 'delete';
+export const INJECTED = 'OracleInjectedFailure';
 
 /**
- * What each Delete the run sent was, from the run's own log around it: a created resource's delete,
- * the delete of an id a re-point moved off, or another (a replacement's copy).
+ * Which copy a Delete removes: the new copy, the old one, an id a revert moved off, a created
+ * one, or the copy a failed re-create made.
  */
-export function deleteKinds(log: string[]): Map<string, 'created' | 'moved-off' | 'other'> {
-  const kinds = new Map<string, 'created' | 'moved-off' | 'other'>();
-  log.forEach((line, i) => {
-    const m = /^DELETE (\S+?):(.*)$/.exec(line);
-    if (!m) return;
-    const [, id, phys] = m;
-    const before = log.slice(0, i).reverse().find((l) => l.startsWith('INFO '));
-    const after = log.slice(i + 1).find((l) => l.startsWith('INFO '));
-    kinds.set(
-      `${id}:${phys}`,
-      before?.includes(`Deleting created resource ${id} (`)
-        ? 'created'
-        : after?.includes(`${id}'s old physical id (${phys}) deleted`)
-          ? 'moved-off'
-          : 'other'
-    );
-  });
-  return kinds;
+export type DeleteKind = 'new' | 'old' | 'moved-off' | 'created' | 'made';
+
+/** One Delete the run sent: what it deleted, the replay block it was sent from, and its call site. */
+export interface SentDelete {
+  logicalId: string;
+  physicalId: string;
+  /** The stack whose journal the replay was replaying, and its segment's run. */
+  stack: string;
+  runId: string | undefined;
+  /** The `src/` file that called the provider's delete (`nested` inside a nested stack's delete). */
+  site: string;
 }
 
-/** Whether the plan names a delete of `logicalId` of the kind the run sent. */
-export function planNamesDeleteOfKind(plan: string[], logicalId: string, kind: 'created' | 'moved-off' | 'other'): boolean {
-  if (kind !== 'created') return planNamesDelete(plan, logicalId);
-  const id = escape(logicalId);
-  const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?delete\\s+${id} \\(`);
-  const worst = new RegExp(`^\\s*- \\(decided at run time\\) ${id} \\(.*may delete it`);
-  return plan.some((l) => row.test(l) || worst.test(l));
+/** Inside a nested stack's delete: the row of the parent's replay that sent it. */
+export const nestedDeleting = new AsyncLocalStorage<SentDelete>();
+
+function callSite(): string {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  const stack = new Error().stack ?? '';
+  Error.stackTraceLimit = limit;
+  for (const frame of stack.split('\n').slice(1)) {
+    const m = /\/src\/(\S+?\.ts)/.exec(frame);
+    if (m && !m[1]!.startsWith('provisioning/providers/nested-stack')) return m[1]!;
+  }
+  return 'unknown';
+}
+
+/** Where the replay is: the stack it replays and the segment's run (`S` at the top level). */
+export function sentFrom(logicalId: string, physicalId: string): SentDelete {
+  const outer = nestedDeleting.getStore();
+  if (outer !== undefined) return { ...outer, site: 'nested' };
+  return {
+    logicalId,
+    physicalId,
+    stack: getCurrentNestedStackContext()?.parentStackName ?? 'S',
+    runId: getNestedRevertRun()?.runId,
+    site: callSite(),
+  };
+}
+
+const RECREATE_SITES = [
+  'deployment/rollback-executor/replay-revert.ts',
+  'deployment/rollback-executor/replay-reverse-replacement/recreate.ts',
+  'deployment/rollback-executor/replay-reverse-replacement/finish.ts',
+];
+
+/**
+ * What a Delete removed, from its call site and the journal: a replacement's delete removes the
+ * new copy unless the id it sent is the copy the op replaced.
+ */
+export function deleteKind(d: SentDelete, journals: Record<string, RollbackJournal>): DeleteKind | `unknown ${string}` {
+  if (d.site === 'nested') return 'created';
+  if (d.site.endsWith('replay-moved-id-cleanup.ts')) return 'moved-off';
+  if (d.site.endsWith('replay-orphan-delete.ts') || d.site.endsWith('rollback-executor/replay-failed.ts')) return 'created';
+  if (d.site.endsWith('replay-reverse-replacement/failures.ts')) return 'made';
+  if (!RECREATE_SITES.includes(d.site)) return `unknown ${d.site}`;
+  const ops = (journals[d.stack]?.segments ?? []).flatMap((s) => [...s.operations, ...(s.failedOperations ?? [])]);
+  const old = ops.some(
+    (o) =>
+      o.logicalId === d.logicalId &&
+      (o as { previousState?: ResourceState }).previousState?.physicalId === d.physicalId &&
+      o.physicalId !== d.physicalId
+  );
+  const created = ops.some((o) => o.logicalId === d.logicalId && o.physicalId === d.physicalId);
+  return old && !created ? 'old' : 'new';
+}
+
+function injected(world: AwsWorld, logicalId: string, verb: FailOn, resourceType: string, thrown: string[], madeId?: string): void {
+  const on = world.fails[logicalId];
+  if (on !== verb && !(verb === 'create' && on === 'create-made')) return;
+  thrown.push(`${on} ${logicalId}`);
+  const cause = Object.assign(new Error(`${INJECTED}: AWS failed the ${verb} of ${logicalId}`), {
+    name: INJECTED,
+    $fault: 'client',
+    $metadata: { httpStatusCode: 400 },
+  });
+  const error = new ProvisioningError(cause.message, resourceType, logicalId, madeId, cause);
+  throw on === 'create-made' && madeId !== undefined
+    ? markCreatedBeforeFailure(error, logicalId, resourceType, madeId)
+    : error;
+}
+
+/** Whether an error, or one it wraps, is a failure the fake AWS was told to make. */
+export function isInjected(error: unknown): boolean {
+  for (let e = error, i = 0; typeof e === 'object' && e !== null && i < 10; e = (e as { cause?: unknown }).cause, i++) {
+    if (String((e as { message?: unknown }).message ?? '').includes(INJECTED)) return true;
+  }
+  return String(error).includes(INJECTED);
 }
 
 export interface Outcome {
-  /** `<logicalId>:<physicalId>` of every Delete sent, at any depth. */
-  deleted: string[];
+  /** Every Delete sent, at any depth. */
+  deleted: SentDelete[];
+  /** Every call the fake AWS failed, as `<fail-on> <logicalId>`. */
+  thrown: string[];
   /**
    * Every refusal the run made, as `<stack>|<run>|<code>|<detail>`: a newer-reader refusal's detail
    * is `<reader>-><target>`, any other's the first logical id its message names.
@@ -85,6 +162,7 @@ export function makeBucket(
     listTopLevelPrefixes: vi.fn().mockResolvedValue([]),
     recordUnderPrefix: vi.fn().mockResolvedValue('absent'),
     listRawKeys: vi.fn().mockResolvedValue([]),
+    ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
     listStacks: vi.fn(async () => Object.keys(st).map((stackName) => ({ stackName, region: REGION }))),
     getState: vi.fn(async (name: string) =>
       st[name] === undefined
@@ -142,16 +220,19 @@ export function makeBucket(
 /** The AWS fake: one provider for every non-nested type. */
 export function makeProvider(
   world: AwsWorld,
-  deleted: string[],
-  log: string[] = []
+  deleted: SentDelete[],
+  log: string[] = [],
+  thrown: string[] = []
 ): Record<string, Mock> {
   const updates: Record<string, number> = {};
   return {
-    create: vi.fn(async (logicalId: string) => ({
-      physicalId: world.createIds[logicalId] ?? `${logicalId}-created`,
-      attributes: {},
-    })),
+    create: vi.fn(async (logicalId: string, resourceType: string) => {
+      const physicalId = world.createIds[logicalId] ?? `${logicalId}-created`;
+      injected(world, logicalId, 'create', resourceType, thrown, physicalId);
+      return { physicalId, attributes: {} };
+    }),
     update: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
+      injected(world, logicalId, 'update', resourceType, thrown);
       const n = (updates[logicalId] = (updates[logicalId] ?? 0) + 1);
       const to = world.movesTo[logicalId];
       if (to !== undefined && resourceType.startsWith('Custom::')) {
@@ -160,9 +241,10 @@ export function makeProvider(
       const list = world.updateAttributes[logicalId] ?? [];
       return { physicalId, wasReplaced: false, attributes: list[Math.min(n, list.length) - 1] ?? {} };
     }),
-    delete: vi.fn(async (logicalId: string, physicalId: string) => {
-      deleted.push(`${logicalId}:${physicalId}`);
+    delete: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
+      deleted.push(sentFrom(logicalId, physicalId));
       log.push(`DELETE ${logicalId}:${physicalId}`);
+      injected(world, logicalId, 'delete', resourceType, thrown);
     }),
     getAttribute: vi.fn(),
   };
@@ -190,33 +272,35 @@ export const refusalsIn = (lines: string[]): string[] =>
     return m ? [`${m[1]}->${m[2]}`] : [];
   });
 
-/** The delete phrases the plan emits beside a row's own `delete` / `reverse-replace` action. */
-const DELETE_WORDS = /\bdelete new\b|delete the new one|the one it moves off is deleted|may delete it/;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Whether the plan names a delete of `logicalId` in any segment. */
-export function planNamesDelete(plan: string[], logicalId: string): boolean {
+/** The deletes of each kind one plan line names for `logicalId`: one per row or clause. */
+export function lineDeletes(line: string, logicalId: string): Record<DeleteKind, number> {
   const id = escape(logicalId);
-  const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:delete|reverse-replace)\\s+${id} \\(`);
-  const named = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`);
-  return plan.some((l) => row.test(l) || (named.test(l) && DELETE_WORDS.test(l)));
+  const n: Record<DeleteKind, number> = { new: 0, old: 0, 'moved-off': 0, created: 0, made: 0 };
+  if (!new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`).test(line)) return n;
+  const count = (re: RegExp) => (line.match(re) ?? []).length;
+  n.created =
+    (new RegExp(`^\\s*- (?:\\([^)]*\\) )?delete\\s+${id} \\(`).test(line) ? 1 : 0) + count(/\bmay delete it\b/g);
+  n.new = count(/\bdelete new\b|\bdelete the new one\b/g);
+  n['moved-off'] = count(/the one it moves off is deleted|delete a physical id it moves off/g);
+  n.made = count(/the copy a failed re-create made is deleted/g);
+  return n;
 }
 
 /**
- * How many deletes of `logicalId` the plan names, in any segment: one per delete row, and one per
- * delete clause of a row (a re-point line may name the new copy's delete and the moved-off one).
+ * How many deletes of `logicalId` of `kind` the plan names in that stack's block of that segment
+ * (every block of the stack when the run sent it outside a segment's replay).
  */
-export function planDeleteCount(plan: string[], logicalId: string): number {
-  const id = escape(logicalId);
-  const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:delete|reverse-replace)\\s+${id} \\(`);
-  const named = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`);
-  let n = 0;
-  for (const l of plan) {
-    if (!named.test(l) && !row.test(l)) continue;
-    const clauses = (l.match(/delete the new one|the one it moves off is deleted|may delete it/g) ?? []).length;
-    n += (row.test(l) ? 1 : 0) + clauses || (DELETE_WORDS.test(l) ? 1 : 0);
-  }
-  return n;
+export function planDeletes(plan: string[], d: Pick<SentDelete, 'stack' | 'runId' | 'logicalId'>, kind: DeleteKind): number {
+  const blocks = planBlocks(plan);
+  return plan.reduce(
+    (n, l, i) =>
+      blocks[i]!.stack === d.stack && (d.runId === undefined || blocks[i]!.runId === d.runId)
+        ? n + lineDeletes(l, d.logicalId)[kind]
+        : n,
+    0
+  );
 }
 
 /** A refusal the run made: the stack it refused, and the deploy run of the segment. */
