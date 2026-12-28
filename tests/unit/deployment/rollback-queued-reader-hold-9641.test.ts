@@ -358,7 +358,7 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
 
   it('an unlisted moved-off reader whose delete fails keeps the copy', async () => {
     const world: World = { ...oneStepWorld(), failDelete: ['S:s-fwd'] };
-    withS(world, 's-fwd', { noEchoLeaves: ['Secret'] } as Partial<ReturnType<typeof reader>>);
+    withS(world, 's-fwd', { noEchoLeaves: [['Secret']] });
     await replay(world);
     expect(listed(world)).not.toContain('S:s-fwd');
     expect(world.deleted).toEqual(['R:r-fwd']);
