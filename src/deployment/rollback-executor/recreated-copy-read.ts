@@ -6,11 +6,7 @@ import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
-import {
-  isSameIdentityValue,
-  physicalIdIsIdentity,
-  SURVIVOR_IDENTITY_ATTRIBUTES,
-} from '../recorded-identity-attributes.js';
+import { isSameIdentityValue, SURVIVOR_IDENTITY_ATTRIBUTES } from '../recorded-identity-attributes.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
@@ -56,8 +52,6 @@ export async function readRecreatedCopy(
     return 'create';
   }
   if (!Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, oldType)) return 'create';
-  // An AWS-minted id never comes back from a create.
-  if (physicalIdIsIdentity(oldType, id, prev.provisionedBy)) return 'create';
   if (record === undefined || record.physicalId !== id || record.resourceType !== oldType) {
     return 'create';
   }
@@ -67,10 +61,8 @@ export async function readRecreatedCopy(
   if (s.isInterrupted?.() === true) return 'create';
   const live = await readLiveIdentity(s, oldType, id, timeoutMs);
   if (live === undefined || isSameIdentityValue(old, live)) return 'create';
-  if (saved !== undefined && !isSameIdentityValue(old, saved) && isSameIdentityValue(saved, live)) {
-    return 'restored';
-  }
-  return 'held';
+  // live differs from the old copy's, so a saved identity equal to it is the re-created copy's.
+  return saved !== undefined && isSameIdentityValue(saved, live) ? 'restored' : 'held';
 }
 
 /** Use the type's provider, not the record's route: Cloud Control's has no resourceIdentity. */
