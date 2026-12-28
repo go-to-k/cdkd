@@ -80,7 +80,6 @@ export async function previewNodeRefusals(args: {
   changes: Map<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
   stackHasInstanceId: boolean;
-  template: CloudFormationTemplate;
   knownConditions: Record<string, boolean> | undefined;
   maskForLog: MaskerFn;
   scope: ConditionScope;
@@ -124,7 +123,7 @@ export async function previewNodeRefusals(args: {
   const { registry, inStackRegion = (run) => run() } = options.preflight;
   const preflight = await inStackRegion(() =>
     previewTemplatePreflightRefusals(
-      args.template,
+      scope.template,
       stateResources,
       registry,
       args.knownConditions,
@@ -133,7 +132,7 @@ export async function previewNodeRefusals(args: {
       options.preflight?.withoutFlags
     )
   );
-  const cycle = previewCycleRefusal(args.template, scope, options.updatePolicy === true);
+  const cycle = previewCycleRefusal(scope.template, scope, options.updatePolicy === true);
   const gated = underNodeCondition([...preflight.blocking, ...cycle.blocking], options.preflight);
   return {
     blocking: [...blocking, ...gated.blocking],

@@ -258,7 +258,6 @@ const nodeRefusals = async ({ changes, resources, template }: Plan): Promise<str
       changes,
       stateResources: resources,
       stackHasInstanceId: false,
-      template,
       knownConditions: {},
       maskForLog: (text: string) => text,
       scope: { stackName: STACK, template, conditions: {}, stillUnknown: [] },

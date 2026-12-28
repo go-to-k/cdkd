@@ -67,7 +67,7 @@ import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untr
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
+import { conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -778,7 +778,6 @@ async function stackDiffOf(
     changes,
     stateResources: stateForDiff.resources,
     stackHasInstanceId: stateForDiff.stackInstanceId !== undefined,
-    template: effectiveTemplate,
     knownConditions: settledConditions,
     maskForLog,
     scope: { ...conditionScope, stillUnknown: [...undecidedConditions] },
