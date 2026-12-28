@@ -776,6 +776,22 @@ describe('a property with a secret that AWS keeps after the template drops it (g
     expect(paths.sort()).toEqual(['Echo.A.B', 'Echo.AB', 'Echo.C']);
   });
 
+  it('a public value recorded beside a mask in a list item is still compared', async () => {
+    const current = new UnsentSecretWorld(target[0]);
+    await current.deploy(dropped('1'));
+    current.live['Echo'] = { L: [{ K: 'v', P: 'p' }] };
+    Object.assign(current.state.resources['R']!, {
+      observedMaskedLeaves: [['Echo']],
+      observedProperties: {
+        ...current.state.resources['R']!.observedProperties,
+        Echo: { L: [{ K: '***', P: 'p' }] },
+      },
+    });
+    expect((await reportOf(current))['drifted']).toHaveLength(0);
+    current.live['Echo'] = { L: [{ K: 'v', P: 'edited' }] };
+    expect((await reportOf(current))['drifted']).toHaveLength(1);
+  });
+
   it('a public value below a masked member that changed is drift', async () => {
     const current = new UnsentSecretWorld(target[0]);
     await current.deploy(dropped('1'));
