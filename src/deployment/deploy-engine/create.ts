@@ -151,7 +151,7 @@ export async function provisionCreate(
     resourceType,
     (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>,
     context.recordedSecretValues,
-    { template, desiredProps }
+    { template, desiredProps, given: context.givenNumberTexts }
   );
   noteSecretNamedRecord(engine.secretsRun, logicalId, { resourceType, properties: resolvedProps });
   refuseRedactedAttributeReads(logicalId, resourceType, context);

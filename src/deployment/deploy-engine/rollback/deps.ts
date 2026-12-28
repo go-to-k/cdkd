@@ -1,3 +1,4 @@
+import type { ResourceState } from '../../../types/state.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { HandledOrphans } from '../create-over-leftover.js';
 import type { NoEchoDeps } from '../noecho.js';
@@ -18,6 +19,8 @@ export interface RollbackDeps {
   ccCreateSegments?: () => DeployEngine['replacementRun']['ccCreateSegments'];
   /** Journaled leftovers this deploy already deleted; the next segment write drops them. */
   clearedLeftovers?: () => HandledOrphans;
+  /** The deploy's records as state saves them. */
+  savedRecords?: (stackName: string) => Record<string, ResourceState>;
   resumedCreates: () => DeployEngine['resumedCreates'];
   /** Assigns a new map; never clear it in place. */
   resetResumedCreates: () => void;

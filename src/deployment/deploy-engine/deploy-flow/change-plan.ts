@@ -1,6 +1,7 @@
 import { diffLogMasker } from '../masking.js';
 import type { OldCopiesKeptForConsumers } from '../../../analyzer/destructive-changes.js';
 import { subFloorDisplayTainted } from '../sub-floor-display.js';
+import { numberParameterText } from '../../scalar-coerce.js';
 import { redactParametersForDiff } from '../masking.js';
 import { readsNoEchoParameter, settleMovedGrants } from '../../../analyzer/moved-grants.js';
 import { childStacksOf } from '../../nested-child-stack.js';
@@ -234,7 +235,8 @@ export async function prepareChangeExecution(
         diffResolverContext.recordedSecretValues,
         effectiveTemplate,
         parameterValues,
-        currentState.resources
+        currentState.resources,
+        numberParameterText(effectiveTemplate, engine.options.parameters)
       ),
     securityShown: (compute, asked) =>
       securityDiffWithPassedSecretWithheld(

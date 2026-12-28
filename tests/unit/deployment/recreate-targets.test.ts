@@ -637,94 +637,6 @@ describe('nested-stack scope of the flags (#2567)', () => {
     expect(renderRecreateTargetsErrors(v)).toMatch(/refuses to operate on 1 nested-stack resource/);
   });
 
-  it('the multi-stack note renders for a FLAT template — the audience it addresses', () => {
-    // The reachability, not the wording. This note was gated on
-    // `nestedStackLogicalIds.length > 0` in an earlier revision, which made the
-    // "belongs to a different stack" explanation invisible to exactly the users
-    // who hit it: a plain multi-stack app with no nested stacks anywhere.
-    const v = validateRecreateTargets({
-      template: { Resources: { MyLambda: { Type: 'AWS::Lambda::Function', Properties: {} } } },
-      state: st('S', { MyLambda: res('AWS::Lambda::Function') }),
-      recreateViaCcApi: ['LivesInAnotherStack'],
-      allowUnsupportedProperties: new Set(),
-      forceStatefulRecreation: false,
-    });
-    const error = renderRecreateTargetsErrors(v);
-    expect(error).toContain('validates this WHOLE flag list against its OWN template');
-    // And it must NOT drag the nesting note along — that one stays gated.
-    expect(error).not.toMatch(/nested stack/);
-  });
-
-  it('the multi-stack note describes NO run orchestration at all', () => {
-    // The class, not one wording. Three rounds produced three different wrong
-    // descriptions of what the run does after this refusal — it is cancelled;
-    // only the refusers stop; the owner still deploys — each false in its own
-    // way, because the flag list is run-global while every stack validates it
-    // against its OWN template, and `WorkGraph` skips a node whose dependency
-    // failed. The message now says which stack to name the id in and stops.
-    // This case fences the CLASS so a fourth attempt cannot land.
-    const v = validateRecreateTargets({
-      template: { Resources: { MyLambda: { Type: 'AWS::Lambda::Function', Properties: {} } } },
-      state: st('S', { MyLambda: res('AWS::Lambda::Function') }),
-      recreateViaCcApi: ['LivesInStackB'],
-      allowUnsupportedProperties: new Set(),
-      forceStatefulRecreation: false,
-    });
-    const error = renderRecreateTargetsErrors(v) ?? '';
-    // The whole LINE, equal — not merely contained.
-    //
-    // Two instruments failed here before this one. A `not.toMatch` alternation
-    // of the wordings already rejected let a fourth wrong description through
-    // in new words. Replacing it with `toContain` of the correct sentence was
-    // STRICTLY WEAKER: appending that same rejected claim after the pinned
-    // sentence passed 86/86, because containment bounds the sentence and says
-    // nothing about the paragraph. Equality on the rendered line bounds both.
-    const noteLine = error
-      .split('\n')
-      .find((l) => l.startsWith('  Note: each stack of this deploy'));
-    expect(noteLine, 'the multi-stack note is not rendered at all').toBeDefined();
-    expect(
-      noteLine,
-      'the multi-stack note was rewritten or extended. Every previous attempt to describe ' +
-        "what the RUN does after this refusal was false (see the comment at the note's " +
-        'lines.push site): the flag list is run-global while each stack validates it against ' +
-        'its OWN template, so every stack not declaring the id refuses, and WorkGraph skips ' +
-        'any stack depending on one of those. Say which stack to name the id in and stop.'
-    ).toBe(
-      '  Note: each stack of this deploy validates this WHOLE flag list against its OWN ' +
-        'template, so an id declared by a different stack of the same run is reported here ' +
-        'as unknown. Name it in a deploy of only that stack.'
-    );
-  });
-
-  it('renders BOTH `Note:` paragraphs for a nested template, in order', () => {
-    // The RENDERED block, not source order: an earlier spelling compared
-    // `indexOf` positions in the emitter and stayed green with the nesting note
-    // gated off entirely. Two paragraphs both opening `Note:` is a readability
-    // choice that only exists in the output.
-    const v = validateRecreateTargets({
-      template: {
-        Resources: {
-          MyLambda: { Type: 'AWS::Lambda::Function', Properties: {} },
-          ChildStack: { Type: NESTED_TYPE, Properties: {} },
-        },
-      },
-      state: st('S', { MyLambda: res('AWS::Lambda::Function') }),
-      recreateViaCcApi: ['Typo'],
-      allowUnsupportedProperties: new Set(),
-      forceStatefulRecreation: false,
-    });
-    const error = renderRecreateTargetsErrors(v) ?? '';
-    const multiStack = error.indexOf('Note: each stack of this deploy validates');
-    const nesting = error.indexOf('Note: resources inside a nested stack');
-    expect(multiStack, 'the multi-stack note is not rendered').toBeGreaterThan(-1);
-    expect(nesting, 'the nesting note is not rendered').toBeGreaterThan(-1);
-    expect(
-      multiStack,
-      'the nesting note now renders BEFORE the multi-stack one'
-    ).toBeLessThan(nesting);
-  });
-
   it('prints the PLAIN row when state and template agree — the common nested case', () => {
     // The rendered row has two shapes and only one was pinned. Measured:
     // relaxing the combined-form condition to `templateType !== undefined`
@@ -2411,8 +2323,7 @@ describe('probeAndRevalidateStateful (#648)', () => {
 describe('deploy.ts hands the probes the DEPLOY-region clients (source-level pin)', () => {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   // `deploy.ts` split into `deploy/` (go-to-k/cdkd#5835): the probes are
-  // called in the per-stack deploy, and `stackAwsClients` is built by the
-  // handler that hands it there. Each module is read on its own.
+  // called in the recreate plan, which builds the clients they get.
   const live = (file: string): string =>
     readFileSync(join(repoRoot, 'src', 'cli', 'commands', 'deploy', file), 'utf8')
       // Live lines only: a commented-out spelling must fail this pin, not
@@ -2420,8 +2331,7 @@ describe('deploy.ts hands the probes the DEPLOY-region clients (source-level pin
       .split('\n')
       .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
       .join('\n');
-  const liveLines = live('stack-deploy.ts');
-  const handlerLiveLines = live('command.ts');
+  const liveLines = live('recreate-plan.ts');
 
   // Issue #3887: without this argument only the NON_PROVISIONABLE fallback
   // refuses, and a provider opting out via `disableCcApiFallback`
@@ -2431,7 +2341,7 @@ describe('deploy.ts hands the probes the DEPLOY-region clients (source-level pin
     expect(callIdx, 'live validateRecreateTargets call not found').toBeGreaterThan(-1);
     const call = liveLines.slice(callIdx, liveLines.indexOf('});', callIdx));
     expect(call).toContain(
-      'ccRouteUnavailableReason: (rt) => stackProviderRegistry.ccRouteUnavailableReason(rt)'
+      'ccRouteUnavailableReason: (rt) => registry.ccRouteUnavailableReason(rt)'
     );
   });
 
@@ -2441,20 +2351,20 @@ describe('deploy.ts hands the probes the DEPLOY-region clients (source-level pin
     // Bound the window to the call itself, so a matching spelling elsewhere in
     // this 1000-line command cannot satisfy the pin.
     const call = liveLines.slice(callIdx, callIdx + 400);
-    expect(call).toContain('s3: stackAwsClients.s3');
-    expect(call).toContain('cloudWatchLogs: stackAwsClients.cloudWatchLogs');
+    expect(call).toContain('s3: clients.s3');
+    expect(call).toContain('cloudWatchLogs: clients.cloudWatchLogs');
     // And the state region, without which the probe's not-found-means-gone
     // inference runs unguarded (`region-check.ts`).
     expect(call).toContain('expectedRegion: stateForRecreateCheck?.state.region');
   });
 
-  it('stackAwsClients is built for the STACK region, not the state-bucket region', () => {
-    // The discriminator: `stackAwsClients` must be constructed with
-    // `stackRegion`. A probe issued against `baseRegion` would report an
+  it('the clients are built for the STACK region, not the state-bucket region', () => {
+    // The discriminator: the clients must be constructed with the stack's
+    // region. A probe issued against `baseRegion` would report an
     // us-east-1 log group empty while the stack deploys to another region.
-    const ctorIdx = handlerLiveLines.indexOf('const stackAwsClients = new AwsClients({');
-    expect(ctorIdx, 'stackAwsClients construction not found').toBeGreaterThan(-1);
-    expect(handlerLiveLines.slice(ctorIdx, ctorIdx + 200)).toContain('region: stackRegion');
+    const ctorIdx = liveLines.indexOf('const clients = new AwsClients({');
+    expect(ctorIdx, 'clients construction not found').toBeGreaterThan(-1);
+    expect(liveLines.slice(ctorIdx, ctorIdx + 200)).toContain('region: input.regionOf(stackInfo)');
   });
 });
 

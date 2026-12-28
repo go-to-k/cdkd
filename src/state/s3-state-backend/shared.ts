@@ -1,7 +1,8 @@
 import { NoSuchKey } from '@aws-sdk/client-s3';
-import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
+import type { RollbackJournalSegment, RestoredRecords } from '../../types/rollback-journal.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { UNRENDERABLE } from '../lock-contention-message.js';
+import { carriedRestoredRecords } from '../newer-ids.js';
 
 export function errorDetail(error: unknown): string {
   return (
@@ -180,13 +181,18 @@ export function isNoSuchKey(error: unknown): boolean {
 /** Without this, removing a segment lets the attempts it superseded count as evidence again. */
 export function carrySupersededIds(
   removed: RollbackJournalSegment,
-  older: RollbackJournalSegment | undefined
+  older: RollbackJournalSegment | undefined,
+  /** The records of its ops the removed segment's rollback put back. */
+  restored: RestoredRecords = removed.ownRestoredRecords ?? {}
 ): void {
   if (older === undefined) return;
+  const putBack = carriedRestoredRecords(removed, older, restored);
   addSupersededIds(older, [
     ...removed.operations.map((op) => op.logicalId),
     ...(removed.supersededLogicalIds ?? []),
   ]);
+  if (Object.keys(putBack).length > 0) older.restoredRecords = putBack;
+  else delete older.restoredRecords;
   const deleted = { ...older.deletedNewCopies, ...removed.deletedNewCopies };
   for (const op of removed.operations) {
     const when = op.reversal?.newCopy === 'deleted' ? op.reversal.newCopyDeleted : undefined;
@@ -198,4 +204,11 @@ export function carrySupersededIds(
 export function addSupersededIds(segment: RollbackJournalSegment, ids: readonly string[]): void {
   const merged = new Set([...(segment.supersededLogicalIds ?? []), ...ids]);
   if (merged.size > 0) segment.supersededLogicalIds = [...merged];
+  // A later write to an id voids the proof that it was put back.
+  if (segment.restoredRecords === undefined) return;
+  const added = new Set(ids);
+  segment.restoredRecords = Object.fromEntries(
+    Object.entries(segment.restoredRecords).filter(([id]) => !added.has(id))
+  );
+  if (Object.keys(segment.restoredRecords).length === 0) delete segment.restoredRecords;
 }

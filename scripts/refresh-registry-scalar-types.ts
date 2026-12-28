@@ -2,7 +2,10 @@ import { renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  FREE_KEY,
   downloadSchemaBundle,
+  extractFreeKeyTypes,
+  extractOpenObjects,
   extractPropertyTypes,
   readSchemaBundle,
 } from './refresh-cfn-schemas.mjs';
@@ -29,13 +32,15 @@ export interface ScalarTypeTree {
 }
 
 export const ITEMS_KEY = '[]';
+export { FREE_KEY };
 
 export function scalarTypeTree(propertyTypes: Readonly<Record<string, string>>): ScalarTypeTree {
   const root: ScalarTypeTree = {};
   for (const path of Object.keys(propertyTypes).sort()) {
     const type = propertyTypes[path]!;
-    if (!Object.hasOwn(SCALAR_KIND_CODES, type)) continue;
-    const kind = SCALAR_KIND_CODES[type as keyof typeof SCALAR_KIND_CODES];
+    const named = type === 'named';
+    if (!named && !Object.hasOwn(SCALAR_KIND_CODES, type)) continue;
+    const kind = named ? {} : SCALAR_KIND_CODES[type as keyof typeof SCALAR_KIND_CODES];
     const steps: string[] = [];
     for (const segment of path.split('.')) {
       const name = segment.replace(/(\[\])+$/, '');
@@ -57,6 +62,7 @@ export interface RegistryScalarTypesSnapshot {
   readonly _comment: readonly string[];
   readonly source: string;
   readonly types: Readonly<Record<string, ScalarTypeTree>>;
+  readonly openObjects: Readonly<Record<string, readonly string[]>>;
 }
 
 export function buildSnapshot(
@@ -64,14 +70,20 @@ export function buildSnapshot(
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
 ): RegistryScalarTypesSnapshot {
   const types: Record<string, ScalarTypeTree> = {};
+  const open: Record<string, string[]> = {};
   const read = new Set<string>();
   for (const bundle of [entries, ...fallbacks.map(([, b]) => b)]) {
     for (const schemaJson of bundle.values()) {
       const typeName = (JSON.parse(schemaJson) as { typeName?: unknown }).typeName;
       if (typeof typeName !== 'string' || read.has(typeName)) continue;
       read.add(typeName);
-      const tree = scalarTypeTree(extractPropertyTypes(schemaJson).propertyTypes);
+      const tree = scalarTypeTree({
+        ...extractPropertyTypes(schemaJson).propertyTypes,
+        ...extractFreeKeyTypes(schemaJson),
+      });
       if (Object.keys(tree).length > 0) types[typeName] = tree;
+      const objects = extractOpenObjects(schemaJson);
+      if (objects.length > 0) open[typeName] = objects;
     }
   }
   if (read.size < MIN_TYPES) {
@@ -81,17 +93,21 @@ export function buildSnapshot(
   }
   const sorted: Record<string, ScalarTypeTree> = {};
   for (const type of Object.keys(types).sort()) sorted[type] = types[type]!;
+  const openObjects = Object.fromEntries(Object.entries(open).sort(([a], [b]) => (a < b ? -1 : 1)));
   return {
     _comment: [
       'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
       `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with a property path whose schema admits`,
-      'exactly one scalar type, as a tree: a property name per key, `[]` for array elements, and',
-      's / i / n / b (string / integer / number / boolean) at a leaf. Rendered by',
+      'exactly one scalar type, as a tree: a property name per key, `[]` for array elements, `{}`',
+      'for a key of a map the schema does not name, and s / i / n / b (string / integer / number /',
+      'boolean) at a leaf; `openObjects` lists the paths that admit an object whose members the',
+      'schema does not type. Rendered by',
       'scripts/gen-property-scalar-types.ts into src/provisioning/property-scalar-types.generated.ts',
       '(go-to-k/cdkd#7896). Refresh: `vp run gen:cfn-registry-scalar-types` (network).',
     ],
     source: BUNDLE_URL,
     types: sorted,
+    openObjects,
   };
 }
 
@@ -102,10 +118,17 @@ export function serializeSnapshot(snapshot: RegistryScalarTypesSnapshot): string
     `  "source": ${JSON.stringify(snapshot.source)},`,
     '  "types": {',
   ];
-  const entries = Object.entries(snapshot.types);
-  entries.forEach(([type, tree], i) => {
-    lines.push(`    ${JSON.stringify(type)}: ${JSON.stringify(tree)}${i < entries.length - 1 ? ',' : ''}`);
-  });
+  const rows = (record: Readonly<Record<string, unknown>>): void => {
+    const entries = Object.entries(record);
+    entries.forEach(([type, value], i) => {
+      lines.push(
+        `    ${JSON.stringify(type)}: ${JSON.stringify(value)}${i < entries.length - 1 ? ',' : ''}`
+      );
+    });
+  };
+  rows(snapshot.types);
+  lines.push('  },', '  "openObjects": {');
+  rows(snapshot.openObjects);
   lines.push('  }', '}', '');
   return lines.join('\n');
 }

@@ -1,3 +1,4 @@
+import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
@@ -662,11 +663,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         sdkProviders(providerRegistry)
       );
       // What the pops carry onto the next older segment on disk, mirrored for the in-memory one.
-      const poppedIds = new Set<string>();
+      const newer = newerIdsWalk(stateResources);
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
-        const newerIds = new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]);
+        const newerIds = newer.of(segment);
         evidence.replaying(revisionMoves, segment);
         noteSegmentCarry(segment, stateResources);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
@@ -912,8 +913,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
         await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
-        for (const id of newerIds) poppedIds.add(id);
-        for (const op of segment.operations) poppedIds.add(op.logicalId);
+        newer.popped(segment, newerIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
           stateBackend: setup.stateBackend,

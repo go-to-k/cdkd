@@ -1,3 +1,4 @@
+import { leftArguments } from '../../rollback-executor/restored-records.js';
 import { recordStackAccessKeys, withStackAccessKeys } from '../../stack-access-keys.js';
 import { keptAccessKeyWriter } from '../../retained-readoption.js';
 import { movesRecord, takeLeftCopies } from '../../rollback-executor/revision-readers.js';
@@ -8,7 +9,11 @@ import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { nestedDependencySnapshot } from '../record-shape.js';
-import type { LeftLiveRead, RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import type {
+  LeftLiveRead,
+  RestoredRecords,
+  RollbackJournalSegment,
+} from '../../../types/rollback-journal.js';
 import {
   asIsMessage,
   displaySafe,
@@ -281,15 +286,18 @@ export async function settleJournalAfterCleanRollback(
   removedByOwn?: (op: FailedOperation) => boolean,
   regeneratedSecrets?: ReadonlySet<string>,
   /** The popped segment's: the new one its revertable ops go to must carry them. */
-  leftLiveReads?: readonly LeftLiveRead[]
+  leftLiveReads?: readonly LeftLiveRead[],
+  /** The records of this attempt's ops its rollback put back. */
+  restored: RestoredRecords = {}
 ): Promise<boolean> {
   // What the replay left in the record (a held reversal's copy) is marked on the older segment.
   const left = revisionMoves === undefined ? {} : takeLeftCopies(revisionMoves, {}, {});
   const popAttempt = async (): Promise<void> => {
     const pop = deps.stateBackend.popRollbackJournalSegment.bind(deps.stateBackend);
     const moves = movesRecord(revisionMoves ?? new Map());
-    if (Object.keys(left).length > 0) {
-      await pop(stackName, deps.stackRegion, moves, regeneratedSecrets, left);
+    const last = leftArguments(left, restored);
+    if (last.length > 0) {
+      await pop(stackName, deps.stackRegion, moves, regeneratedSecrets, ...last);
     } else if (revisionMoves !== undefined || regeneratedSecrets !== undefined) {
       await pop(stackName, deps.stackRegion, moves, regeneratedSecrets);
     } else await pop(stackName, deps.stackRegion);
