@@ -258,4 +258,73 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(world.deleted).toEqual(['R:r-fwd']);
     expect(listed(world)).toEqual(['S:s-fwd', 'X:x-new-2']);
   });
+
+  it("a listed new copy reading the moved-off id is deleted first, then the id", async () => {
+    const world = splitWorld();
+    world.state.X = { ...world.state.X!, dependencies: ['R'], properties: { Tag: 'new', Peer: 'r-fwd' } };
+    world.ops[0] = { ...world.ops[0]!, properties: world.state.X.properties } as CompletedOperation;
+    world.state.R = reader('r-fwd', 'none', CR, []);
+    world.ops.unshift({
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'r-fwd',
+      properties: world.state.R.properties,
+      previousState: reader('r-fwd', 'old', CR, []),
+    } as unknown as CompletedOperation);
+    const result = await replay(world);
+    expect(world.deleted.indexOf('X:x-new-2')).toBeGreaterThanOrEqual(0);
+    expect(world.deleted.indexOf('R:r-fwd')).toBeGreaterThan(world.deleted.indexOf('X:x-new-2'));
+    expect(result.warnings).toBe(0);
+  });
+
+  it('an unlisted moved-off copy reading the moved-off id goes first', async () => {
+    const world = oneStepWorld();
+    world.state.S = {
+      ...reader('s-fwd', 'r-fwd', CR, ['R']),
+      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other', Target: 'r-fwd' },
+      noEchoLeaves: [['Secret']],
+    } as ReturnType<typeof reader>;
+    world.ops.unshift({
+      logicalId: 'S',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 's-fwd',
+      properties: world.state.S.properties,
+      previousState: { ...reader('s-fwd', 'none', CR, []), properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other', Target: 'none' } },
+    } as unknown as CompletedOperation);
+    await replay(world);
+    expect(listed(world)).not.toContain('S:s-fwd');
+    expect(world.deleted.indexOf('S:s-fwd')).toBeGreaterThanOrEqual(0);
+    expect(world.deleted.indexOf('R:r-fwd')).toBeGreaterThan(world.deleted.indexOf('S:s-fwd'));
+  });
+
+  it('a late failed op still to revert onto the moved-off id holds its cleanup', async () => {
+    const world = oneStepWorld();
+    const ssm = 'AWS::SSM::Parameter';
+    world.state.F = reader('f-1', 'none', ssm, []);
+    const late = {
+      logicalId: 'F',
+      changeType: 'UPDATE',
+      resourceType: ssm,
+      provisionedBy: 'sdk',
+      physicalId: 'f-1',
+      previousState: reader('f-1', 'r-fwd', ssm, ['R']),
+    };
+    world.options = {
+      lateFailedOps: {
+        ops: [late],
+        awaits: new Map([[late, new Set(['X'])]]),
+        run: async () => {
+          world.state.F = late.previousState;
+          return { interrupted: false, movedUpstreams: [] };
+        },
+      },
+    };
+    await replay(world);
+    expect(world.state.F?.properties).toEqual({ Target: 'r-fwd' });
+    expect(world.deleted).not.toContain('R:r-fwd');
+  });
 });

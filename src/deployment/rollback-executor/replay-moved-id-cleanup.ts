@@ -43,8 +43,6 @@ export type LeftLiveReaders = Array<{ readonly logicalId: string; readonly recor
 
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
-  /** Moved-off copies whose delete this queue sent and AWS did not complete. */
-  readonly undeleted: ResourceState[];
   readonly leftLiveReaders: LeftLiveReaders;
   readonly listedCopies: (() => readonly SupersededResourceRecord[]) | undefined;
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -62,7 +60,6 @@ export function newMovedIdCleanupQueue(hooks: {
 }): MovedIdCleanupQueue {
   return {
     pending: [],
-    undeleted: [],
     leftLiveReaders: hooks.leftLiveReaders ?? [],
     listedCopies: hooks.listedCopies,
     onSuperseded: hooks.onSuperseded,
@@ -336,8 +333,6 @@ function sendableNow(
   ) {
     return false;
   }
-  // Settling this entry drops every listed row naming the same resource, an undeleted one's too.
-  if (queue.undeleted.some((copy) => namesSameResource(copy, sent))) return false;
   if (Object.values(stateResources).some(holds)) return false;
   const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
   if (movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders).length > 0) {
@@ -539,7 +534,6 @@ async function runCleanupEntries(
         )
       );
       result.warnings++;
-      queue.undeleted.push(sent);
       if (superseded === undefined) untracked('its Delete did not complete');
     }
     if (deleted) {

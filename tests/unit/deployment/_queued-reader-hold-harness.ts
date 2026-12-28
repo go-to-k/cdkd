@@ -98,6 +98,7 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
         throw awsFailure('ValidationException', resourceType, logicalId, physicalId);
       }
       (world.updated ??= []).push(logicalId);
+      world.timeline?.push(`updated ${logicalId}`);
       if (resourceType !== CR && world.movesTo?.[logicalId] === undefined) {
         return { physicalId, wasReplaced: false, attributes: {} };
       }

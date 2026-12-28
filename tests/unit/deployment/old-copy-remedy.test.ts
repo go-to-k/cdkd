@@ -296,7 +296,7 @@ const PATHS: Record<string, Path> = {
     let rows = 1;
     const sent = record(type, 'x-old', RECORDED);
     await runMovedIdCleanups(
-      { pending: [{ logicalId: 'X', sent, provider, provisionedBy: 'cc-api', superseded: entry(sent), secrets: new Map(), mask: (t: string) => t }], undeleted: [], leftLiveReaders: [], onSupersededSettled: () => rows-- } as never,
+      { pending: [{ logicalId: 'X', sent, provider, provisionedBy: 'cc-api', superseded: entry(sent), secrets: new Map(), mask: (t: string) => t }], leftLiveReaders: [], onSupersededSettled: () => rows-- } as never,
       { stateResources: { X: record(type, 'x-new', LIVE) }, stackName: 'S', ctx: { region: 'us-east-1', logger } as never, result: { warnings: 0 } as never, afterOp: undefined, interrupted: false }
     );
     return rows;
