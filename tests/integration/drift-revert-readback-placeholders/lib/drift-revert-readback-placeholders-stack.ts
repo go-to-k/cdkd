@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -42,5 +43,23 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
       actions: [{ jobName: `${this.stackName}-job` }],
     });
     trigger.addDependency(job);
+
+    const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+    const color = modes.includes('tags') ? 'blue' : 'red';
+    // No GlueVersion, capacity or PythonVersion: only such a job is filled in by an UpdateJob.
+    new glue.CfnJob(this, 'PlainJob', {
+      name: `${this.stackName}-plain-job`,
+      role: role.roleArn,
+      description: modes.includes('setting') ? 'plain two' : 'plain one',
+      command: { name: 'glueetl', scriptLocation: `s3://${scripts.bucketName}/x.py` },
+      tags: { team: 'core', color },
+    });
+    const tags = [
+      { key: 'team', value: 'core' },
+      { key: 'color', value: color },
+      ...(modes.includes('untag') ? [] : [{ key: 'extra', value: 'x' }]),
+    ];
+    new ec2.CfnInternetGateway(this, 'Gateway', { tags });
+    new iam.CfnUser(this, 'TaggedUser', { tags });
   }
 }

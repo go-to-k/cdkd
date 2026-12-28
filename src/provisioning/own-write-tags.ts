@@ -2,9 +2,54 @@
  * Keep read tags cdkd did not write, or `drift --revert` may later delete them as out-of-band
  * adds.
  */
+import { recordOwnWriteRemoval, type OwnWriteRemovals } from './own-write-removals.js';
+import { holdsSecretDerivedEntry } from './iam-policy-targets.js';
+import type { ReadCurrentStateContext } from '../types/resource.js';
 
 export interface OwnWriteTagNote {
   removedKeys: ReadonlySet<string>;
+  /** Set when the update sent no tag: what the baseline held before it. */
+  unsentSince?: unknown;
+}
+
+const TAGS_NOT_SENT = 'Tags:not-sent';
+
+/** An update that sets no tag must say so, or the capture takes the template's tags as written. */
+export function noteTagsNotSent(resourceType: string, id: string): void {
+  recordOwnWriteRemoval(resourceType, id, TAGS_NOT_SENT, '');
+}
+
+export function ownWriteTagNoteOf(
+  removed: OwnWriteRemovals | undefined,
+  context: ReadCurrentStateContext | undefined
+): OwnWriteTagNote {
+  return {
+    removedKeys: removed?.get('Tags') ?? new Set(),
+    ...(removed?.has(TAGS_NOT_SENT) === true &&
+      context?.previousBaseline !== undefined && {
+        unsentSince: context.previousBaseline['Tags'] ?? [],
+      }),
+  };
+}
+
+type TagEntry = Record<string, unknown>;
+
+const entryOf = (list: unknown, key: unknown): TagEntry | undefined =>
+  Array.isArray(list)
+    ? ((list as (TagEntry | null)[]).find((tag) => tag?.['Key'] === key) ?? undefined)
+    : undefined;
+
+const sameValue = (a: TagEntry | undefined, b: TagEntry | undefined): boolean =>
+  a === undefined || b === undefined
+    ? a === b
+    : String(a['Value'] ?? '') === String(b['Value'] ?? '');
+
+/** A declared tag nobody sent: AWS's where that is accepted or the template's, else a change. */
+function unsentTag(own: TagEntry, read: readonly TagEntry[], since: unknown): TagEntry | undefined {
+  const live = entryOf(read, own['Key']);
+  const earlier = entryOf(since, own['Key']);
+  if (sameValue(live, own) || sameValue(live, earlier)) return live;
+  return holdsSecretDerivedEntry(earlier?.['Value']) ? own : earlier;
 }
 
 export function ownWriteTagCapture(
@@ -18,8 +63,13 @@ export function ownWriteTagCapture(
     const declaredKeys = new Set(
       declaredList.map((tag) => (tag as Record<string, unknown> | null)?.['Key'])
     );
+    const { unsentSince } = ownWrite;
+    const own: unknown[] =
+      unsentSince === undefined
+        ? declaredList
+        : (declaredList as TagEntry[]).flatMap((tag) => unsentTag(tag, read, unsentSince) ?? []);
     bag = [
-      ...declaredList,
+      ...own,
       ...read.filter(
         (tag) =>
           !declaredKeys.has(tag['Key']) &&

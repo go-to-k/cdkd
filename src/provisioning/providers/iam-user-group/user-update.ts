@@ -21,7 +21,13 @@ import {
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
+import {
+  planTagDiff,
+  tagPlanWarning,
+  refuseMalformedDesiredTags,
+  wholeTagsToSet,
+} from '../../tag-list.js';
+import { noteTagsNotSent } from '../../own-write-tags.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { diffPrincipalNames, SECRET_DERIVED_READ_LIVE } from '../../iam-policy-targets.js';
 import type { InlinePolicyClaimed, ResourceUpdateResult } from '../../../types/resource.js';
@@ -312,9 +318,10 @@ export async function applyUserTagDiff(
   if (tagWarning !== undefined) {
     log.warn(tagWarning);
   }
-  const tagsToAdd = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
+  const tagsToAdd = [...wholeTagsToSet(plan, newTagsRaw)].map(([Key, Value]) => ({ Key, Value }));
   const tagsToRemove = plan.remove;
 
+  if (tagsToAdd.length === 0) noteTagsNotSent(USER_TYPE, userName);
   if (tagsToRemove.length > 0) {
     await this.iamClient.send(new UntagUserCommand({ UserName: userName, TagKeys: tagsToRemove }));
     for (const key of tagsToRemove) recordOwnWriteRemoval(USER_TYPE, userName, 'Tags', key);

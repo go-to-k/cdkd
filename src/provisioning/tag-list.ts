@@ -155,6 +155,21 @@ export function planTagDiff(
   return { set, remove, recordedUnreadable: false, recordedHidden: prev.hidden };
 }
 
+/**
+ * What a write of a changed tag list sends, for a type whose drift baseline then takes the whole
+ * list as written. A list that only lost keys, or did not change, sends nothing.
+ */
+export function wholeTagsToSet(plan: TagDiffPlan, desired: unknown): Map<string, string> {
+  const next = readTagList(desired, 'desired');
+  if (plan.set.size === 0 || next.kind === 'malformed') return plan.set;
+  return new Map(
+    [...toTagMap(next.tags)].filter(
+      ([key, value]) =>
+        plan.set.has(key) || (!key.startsWith('aws:') && !holdsSecretDerivedEntry(value))
+    )
+  );
+}
+
 export function tagPlanWarning(
   plan: TagDiffPlan,
   resourceType: string,

@@ -49,6 +49,11 @@ import {
 } from './shared.js';
 import { jobReadResourceAbsence } from './absence.js';
 import { JOB_KEYS } from './readback-keys.js';
+import {
+  jobCanonicalizeDriftPair,
+  jobGetMirroredMembers,
+  onlyJobTagsChanged,
+} from './job-fill-in.js';
 
 export function jobWrapMaskedError(
   this: GlueJobProvider,
@@ -180,23 +185,28 @@ export async function jobUpdate(
   log.debug(`Updating Glue Job ${logicalId}: ${v(physicalId)}`);
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   try {
-    const command = properties['Command'] as Record<string, unknown> | undefined;
-    const update: JobUpdate = {
-      ...(command !== undefined && { Command: buildJobCommand(command) }),
-      ...buildJobCommonFields(
-        withoutCapacityEchoes(
-          withoutReadbackPlaceholders(
-            properties,
-            JOB_READBACK_PLACEHOLDERS,
+    this.updatedJobs.delete(physicalId);
+    // `UpdateJob` also writes settings the template does not declare.
+    if (!onlyJobTagsChanged(properties, previousProperties, context)) {
+      const command = properties['Command'] as Record<string, unknown> | undefined;
+      const update: JobUpdate = {
+        ...(command !== undefined && { Command: buildJobCommand(command) }),
+        ...buildJobCommonFields(
+          withoutCapacityEchoes(
+            withoutReadbackPlaceholders(
+              properties,
+              JOB_READBACK_PLACEHOLDERS,
+              context?.desiredFromAwsReadback
+            ),
+            previousProperties,
             context?.desiredFromAwsReadback
-          ),
-          previousProperties,
-          context?.desiredFromAwsReadback
-        )
-      ),
-      ...(properties['Role'] !== undefined && { Role: properties['Role'] as string }),
-    };
-    await this.getClient().send(new UpdateJobCommand({ JobName: physicalId, JobUpdate: update }));
+          )
+        ),
+        ...(properties['Role'] !== undefined && { Role: properties['Role'] as string }),
+      };
+      await this.getClient().send(new UpdateJobCommand({ JobName: physicalId, JobUpdate: update }));
+      this.updatedJobs.add(physicalId);
+    }
 
     await applyGlueTagDiff(
       this.getClient(),
@@ -519,4 +529,6 @@ export const jobMethods = {
   getDriftReadbackKeys: (): readonly string[] => JOB_KEYS,
   refuseCreate: jobCreatePreflight,
   readResourceAbsence: jobReadResourceAbsence,
+  getMirroredMembers: jobGetMirroredMembers,
+  canonicalizeDriftPair: jobCanonicalizeDriftPair,
 };

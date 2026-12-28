@@ -26,7 +26,7 @@ import {
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import type { OwnWriteTagNote } from '../../own-write-tags.js';
+import { ownWriteTagNoteOf, type OwnWriteTagNote } from '../../own-write-tags.js';
 import { takeOwnWriteRemovals, type OwnWriteRemovals } from '../../own-write-removals.js';
 import { OWN_WRITE_TAG_TYPES } from './tags-errors.js';
 import {
@@ -252,7 +252,7 @@ function ownWriteTagNote(
     resourceType === 'AWS::EC2::EIP'
       ? (this.parseEipPhysicalId(physicalId).allocationId ?? physicalId)
       : physicalId;
-  return { removedKeys: takeOwnWriteRemovals(resourceType, id)?.get('Tags') ?? new Set() };
+  return ownWriteTagNoteOf(takeOwnWriteRemovals(resourceType, id), context);
 }
 
 export async function readCurrentStateOnce(
