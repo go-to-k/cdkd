@@ -62,6 +62,8 @@ interface World {
   /** Deletes and warnings in the order they happened. */
   timeline?: string[];
   failUpdate?: string[];
+  /** By logical id, the physical id a custom resource's update answers. */
+  movesTo?: Record<string, string>;
   options?: Record<string, unknown>;
 }
 
@@ -75,7 +77,7 @@ async function replay(world: World): Promise<{ interrupted: boolean }> {
       if (world.failUpdate?.includes(logicalId) === true) throw new Error('ValidationException');
       if (resourceType !== CR) return { physicalId, wasReplaced: false, attributes: {} };
       return {
-        physicalId: `${logicalId}-moved`,
+        physicalId: world.movesTo?.[logicalId] ?? `${logicalId}-moved`,
         wasReplaced: true,
         attributes: {},
         oldPhysicalIdLeftForCleanup: true,
@@ -351,5 +353,54 @@ describe('a new copy held only by queued moved-id copies (#9641)', () => {
     await replay(world);
     expect(world.deleted).toEqual(['R:r-fwd', 'X:x-new-2', 'Y:y-new-2']);
     expect(listed(world)).toEqual([]);
+  });
+
+  /** R reads only a created C, which reads X's new copy: C's delete waits on R's cleanup. */
+  function chainWorld(): World {
+    const world = cascadeWorld();
+    world.state.R = reader('r-fwd', 'c-1', CR, ['C']);
+    world.ops[2] = { ...world.ops[2]!, properties: world.state.R.properties } as CompletedOperation;
+    return world;
+  }
+
+  it('R -> C -> X: the new copy is deleted only after the created resource reading it', async () => {
+    const world = chainWorld();
+    await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd', 'C:c-1', 'X:x-new-2']);
+  });
+
+  it('R -> C -> X: a cleanup that fails keeps the created resource and the new copy it reads', async () => {
+    const world: World = { ...chainWorld(), failCleanup: true };
+    await replay(world);
+    expect(world.deleted).toEqual([]);
+    expect(world.state.C?.physicalId).toBe('c-1');
+    expect(listed(world)).toContain('X:x-new-2');
+  });
+
+  it('a queued reader whose delete is skipped for a shared physical id keeps holding the copy', async () => {
+    const world = oneStepWorld();
+    world.state.Other = reader('r-fwd', 'none', 'Custom::Other', []);
+    await replay(world);
+    expect(world.warns.some((w) => /Other records the same physical id/.test(w))).toBe(true);
+    expect(world.deleted).toEqual([]);
+    expect(listed(world)).toContain('X:x-new-2');
+  });
+
+  it('the deferred delete leaves a physical id a record took after the hold', async () => {
+    const world = oneStepWorld();
+    world.state.Y = reader('y-1', 'x-new-2', CR);
+    world.ops.unshift({
+      logicalId: 'Y',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'y-1',
+      properties: world.state.Y.properties,
+      previousState: reader('y-1', 'x-old-1', CR),
+    } as unknown as CompletedOperation);
+    world.movesTo = { Y: 'x-new-2' };
+    await replay(world);
+    expect(world.state.Y?.physicalId).toBe('x-new-2');
+    expect(world.deleted).not.toContain('X:x-new-2');
   });
 });
