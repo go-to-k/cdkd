@@ -680,17 +680,16 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
   });
 
   it('a listed copy a step save drops once a record holds it again reads nothing later', async () => {
-    // Newer: Q's reversal puts its old copy back, so the step save drops Q's listed row.
-    const newer = [op('Q', 'UPDATE', 'q', { previousState: record('q-old', [], 'old'), wasReplaced: true })];
-    // Older: Q's CREATE of that copy deletes it, then R's delete-first reversal meets no reader.
-    const older = [
-      op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
-      op('Q', 'CREATE', 'q-old'),
-    ];
+    // Newest: Q's reversal puts its old copy back, so that step's save drops Q's listed row.
+    const newest = [op('Q', 'UPDATE', 'q', { previousState: record('q-old', [], 'old'), wasReplaced: true })];
+    // Middle: Q's CREATE of that copy deletes it; the row is not held by any record from here on.
+    const middle = [op('Q', 'CREATE', 'q-old')];
+    // Oldest: R's delete-first reversal meets no reader, since the row was dropped.
+    const oldest = [op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true })];
     const state = { R: record('r'), Q: record('q') };
     const listed = [listedRow('Q', record('q-old', ['R']))];
-    const shown = await plan([older, newer], state, listed);
-    const deleted = await run([older, newer], state, listed);
+    const shown = await plan([oldest, middle, newest], state, listed);
+    const deleted = await run([oldest, middle, newest], state, listed);
     expect(deleted).toContain('r');
     expect(planDeletes(shown, 'R')).toBe(true);
     expect(shown).not.toMatch(/keep +R\b/);
