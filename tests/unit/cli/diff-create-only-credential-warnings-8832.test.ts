@@ -49,7 +49,7 @@ function warnings(
       template,
       ccRouteUnavailableReason: undefined,
       conditionSettled: () => true,
-      stackRegion: 'us-east-1',
+      stackName: 'S', stackRegion: 'us-east-1',
       knownConditions: opts.knownConditions,
       resolveForRedactedReads: opts.resolveForRedactedReads,
     }

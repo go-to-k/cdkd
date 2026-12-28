@@ -242,6 +242,7 @@ export function conditionSettledIn(
 }
 
 export interface ConditionScope {
+  readonly stackName: string;
   readonly template: CloudFormationTemplate;
   readonly conditions: Readonly<Record<string, boolean>> | undefined;
   readonly stillUnknown: readonly string[];
@@ -326,12 +327,13 @@ export async function previewLiveHeldRemovals(
   stateResources: Record<string, ResourceState>,
   createRouteOf: CreateRouteOf,
   readModel: CcModelReader,
-  template: CloudFormationTemplate
+  scope: Pick<ConditionScope, 'template' | 'stackName'>
 ): Promise<ReadonlySet<string>> {
   const routesToCloudControl = recordedRoute(createRouteOf);
   const recorded = findCcWriteOnlyRemovalRefusals({
     changes,
-    template,
+    template: scope.template,
+    stackName: scope.stackName,
     stateResources,
     routesToCloudControl,
   });
@@ -372,6 +374,7 @@ export function previewTypeAndServiceTokenRefusals(
       stateResources,
       routesToCloudControl,
       template: scope?.template,
+      stackName: scope?.stackName,
     }).map((refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const)
   );
   const resentWarnings: string[] = [];
@@ -380,6 +383,7 @@ export function previewTypeAndServiceTokenRefusals(
       ...findCcWriteOnlyRemovalRefusals({
         changes,
         template: scope?.template,
+        stackName: scope?.stackName,
         stateResources,
         routesToCloudControl,
         onUnprovenReadbackOmission: (row) =>
@@ -503,6 +507,7 @@ export async function deployRefusalWarnings(
   stateResources: Record<string, ResourceState>,
   options: {
     template: CloudFormationTemplate;
+    stackName: string;
     createRouteOf?: CreateRouteOf | undefined;
     ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
     conditionSettled: (name: string) => boolean;
@@ -550,6 +555,7 @@ export async function deployRefusalWarnings(
       changes: of,
       state: { resources: stateResources },
       template: options.template,
+      stackName: options.stackName,
       stackRegion: options.stackRegion,
       replace: false,
       ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
@@ -577,6 +583,7 @@ export async function deployRefusalWarnings(
     changes,
     resources: stateResources,
     template: options.template,
+    stackName: options.stackName,
     conditions: options.knownConditions,
     parameters: options.parameters,
     routesToSdk: (logicalId) => {

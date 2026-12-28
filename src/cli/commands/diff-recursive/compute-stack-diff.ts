@@ -437,7 +437,12 @@ async function stackDiffOf(
     };
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
-  const conditionScope: ConditionScope = { template: effectiveTemplate, conditions, stillUnknown };
+  const conditionScope: ConditionScope = {
+    stackName,
+    template: effectiveTemplate,
+    conditions,
+    stillUnknown,
+  };
   const orphanSplice = await previewOrphanSplice({
     currentState,
     options,
@@ -801,6 +806,7 @@ async function stackDiffOf(
     }),
     createRouteOf: options.createRouteOf,
     template: effectiveTemplate,
+    stackName,
     ccRouteUnavailableReason,
     conditionSettled: conditionSettledIn(conditions, stillUnknown),
     scalarConversion,

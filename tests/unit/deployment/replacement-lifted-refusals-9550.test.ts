@@ -12,7 +12,17 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { findCreateOnlyCredentialReads } from '../../../src/deployment/create-only-credential-reads.js';
-import { NAME_DERIVED_READS } from '../../../src/deployment/propagated-name-replacement.js';
+import {
+  NAME_DERIVED_READS,
+  planReplacesForCertain,
+} from '../../../src/deployment/propagated-name-replacement.js';
+import { SENT_NAME_REWRITTEN } from '../../../src/deployment/replacement-name-holder/name-keys.js';
+import {
+  generateResourceNameWithFallback,
+  PATTERN_B_NAME_OPTIONS,
+  withSkipPrefix,
+  withStackScope,
+} from '../../../src/provisioning/resource-name.js';
 import { findCcTopLevelRemovalRefusals } from '../../../src/provisioning/cc-top-level-removals.js';
 import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-write-only-removals.js';
 import {
@@ -41,6 +51,7 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
 );
 
 const REGION = 'us-east-1';
+const STACK = 'S';
 const OLD = 'old-name';
 const NEW = 'new-name';
 
@@ -196,7 +207,7 @@ async function planCodeOf(plan: Plan): Promise<unknown[]> {
         state: {
           version: STATE_SCHEMA_VERSION_CURRENT,
           region: REGION,
-          stackName: 'S',
+          stackName: STACK,
           resources: plan.resources,
           outputs: {},
           lastModified: 0,
@@ -232,7 +243,7 @@ async function planCodeOf(plan: Plan): Promise<unknown[]> {
   );
   const codes: unknown[] = [];
   try {
-    await engine.deploy('S', plan.template);
+    await engine.deploy(STACK, plan.template);
   } catch (error) {
     for (let e: unknown = error; e instanceof Error; e = e.cause) {
       codes.push((e as { code?: unknown }).code);
@@ -250,7 +261,7 @@ const nodeRefusals = async ({ changes, resources, template }: Plan): Promise<str
       template,
       knownConditions: {},
       maskForLog: (text: string) => text,
-      scope: { template, conditions: {}, stillUnknown: [] },
+      scope: { stackName: STACK, template, conditions: {}, stillUnknown: [] },
       options: { createRouteOf: CC_ROUTE as never },
     })
   ).blocking.join('\n');
@@ -259,7 +270,7 @@ const nodeRefusals = async ({ changes, resources, template }: Plan): Promise<str
 const REFUSALS: Record<string, { reader: Reader; refuses: (plan: Plan) => Promise<boolean> }> = {
   'credential read': {
     reader: KEY,
-    refuses: async (plan) => (await findCreateOnlyCredentialReads(plan)).unavailable.length > 0,
+    refuses: async (plan) => (await findCreateOnlyCredentialReads({ ...plan, stackName: STACK })).unavailable.length > 0,
   },
   'credential read, cdkd diff': {
     reader: KEY,
@@ -267,6 +278,7 @@ const REFUSALS: Record<string, { reader: Reader; refuses: (plan: Plan) => Promis
       (
         await deployRefusalWarnings(changes, resources, {
           template,
+          stackName: STACK,
           ccRouteUnavailableReason: undefined,
           conditionSettled: () => true,
           stackRegion: REGION,
@@ -282,6 +294,7 @@ const REFUSALS: Record<string, { reader: Reader; refuses: (plan: Plan) => Promis
         changes,
         stateResources: resources,
         template,
+        stackName: STACK,
         routesToCloudControl: () => true,
       }).length > 0,
   },
@@ -292,6 +305,7 @@ const REFUSALS: Record<string, { reader: Reader; refuses: (plan: Plan) => Promis
         changes,
         stateResources: resources,
         template,
+        stackName: STACK,
         routesToCloudControl: () => true,
       }).length > 0,
   },
@@ -317,7 +331,9 @@ const producersOf = (type: string): Array<[string, Producer, boolean]> => [
   ['masked name', { type, nameRow: { newValue: '***' } }, false],
   ['name row a ceiling', { type, nameRow: { replacementPropagated: true } }, false],
   ['name row provisional', { type, nameRow: { provisionalReplacement: true } }, false],
-  ['stack prefix added', { type, nameRow: { newValue: `S-${OLD}` } }, false],
+  ['given a leading prefix', { type, nameRow: { newValue: `prod-${OLD}` } }, true],
+  ['given the stack prefix', { type, nameRow: { newValue: `${STACK}-${OLD}` } }, true],
+  ['stripped of a leading prefix', { type, nameRow: { newValue: 'name' } }, true],
   ['created', { type, nameRow: RENAME, over: { changeType: 'CREATE' } }, false],
   ['not changed', { type, nameRow: RENAME, over: { changeType: 'NO_CHANGE' } }, false],
   ['re-typed', { type, nameRow: RENAME, over: { resourceType: 'AWS::SNS::Subscription' } }, false],
@@ -374,7 +390,10 @@ describe('a proven replacement lifts every plan refusal a replacement lifts (go-
   it('reads no live model for a removal the rename lifts', async () => {
     const readModel = vi.fn().mockResolvedValue(undefined);
     const of = ({ changes, resources, template }: Plan) =>
-      previewLiveHeldRemovals(changes, resources, CC_ROUTE as never, readModel, template);
+      previewLiveHeldRemovals(changes, resources, CC_ROUTE as never, readModel, {
+        template,
+        stackName: STACK,
+      });
     const unread: Reader = {
       type: 'AWS::Athena::DataCatalog',
       link: 'Name',
@@ -405,6 +424,90 @@ describe('a proven replacement lifts every plan refusal a replacement lifts (go-
       CC_ROUTE as never
     );
     expect(blocking.join('\n')).toContain('PolicyDocument');
+  });
+});
+
+const PREFIXED_TYPES = TYPES.filter((type) => Object.hasOwn(PATTERN_B_NAME_OPTIONS, type));
+
+/**
+ * Old name x new name x prefix off/on when the resource was made x prefix off/on when it is made
+ * again x producer type. The expected answer comes from the names the provider sends, not from
+ * the helper: the read moves in every mode the next create may run in, or it is not proven.
+ */
+describe('a rename is proven exactly where the physical name moves (go-to-k/cdkd#9550)', () => {
+  // The hyphen sits where the cut falls, so the cut name is 63 characters, within the proven length.
+  const LONG = `${'x'.repeat(48)}-${'y'.repeat(12)}`;
+  const NAMES = [
+    'ci-user', 'prod-ci-user', 'ci', 'myci', 'user', 'CI-USER',
+    'Stack-ci-user', 'stack-ci-user', 'Stack-Stack-ci-user', 'Other-ci-user', LONG,
+    // What the prefix makes of LONG once it is cut to the length limit.
+    ...PREFIXED_TYPES.map((type) => sentName(type, LONG, 'Stack', false)),
+  ].filter((name, i, all) => all.indexOf(name) === i);
+
+  function sentName(type: string, declared: string, stackName: string, skip: boolean): string {
+    const options = PATTERN_B_NAME_OPTIONS[type];
+    if (options === undefined) return declared;
+    return withStackScope({ stackName, stackInstanceId: undefined, nameGenerations: undefined }, () =>
+      withSkipPrefix(skip, () => generateResourceNameWithFallback(declared, 'P', options))
+    );
+  }
+
+  const proves = (type: string, oldName: string, newName: string, recorded: string, stackName?: string) => {
+    const plan = planOf(KEY, { type, nameRow: { oldValue: oldName, newValue: newName } }, { Ref: 'P' });
+    const row = plan.changes.get('R')!.propertyChanges![0]!;
+    row.oldValue = recorded;
+    return planReplacesForCertain('R', { ...plan, stackName });
+  };
+
+  it('covers both kinds of type', () => {
+    expect(PREFIXED_TYPES).toEqual(['AWS::IAM::Role', 'AWS::IAM::User']);
+    expect(PREFIXED_TYPES).toEqual(TYPES.filter((type) => Object.hasOwn(SENT_NAME_REWRITTEN, type)));
+  });
+
+  it.each(TYPES)('%s', (type) => {
+    const wrong: string[] = [];
+    const seen = { proven: 0, unproven: 0 };
+    for (const stackName of ['Stack', 'Parent~Child']) {
+      for (const oldName of NAMES) {
+        for (const newName of NAMES) {
+          if (oldName === newName) continue;
+          for (const madeWithout of [true, false]) {
+            const recorded = sentName(type, oldName, stackName, madeWithout);
+            const next = [true, false].map((skip) => sentName(type, newName, stackName, skip));
+            const expected = next.every((name) => name.toLowerCase() !== recorded.toLowerCase());
+            seen[expected ? 'proven' : 'unproven']++;
+            if (proves(type, oldName, newName, recorded, stackName) !== expected) {
+              wrong.push(`${stackName}: ${oldName} -> ${newName}, recorded ${recorded}`);
+            }
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(seen.proven).toBeGreaterThan(100);
+    expect(seen.unproven).toBeGreaterThanOrEqual(4);
+  });
+
+  it.each([
+    ['a prefix added', 'ci-user', 'prod-ci-user', true],
+    ['a prefix with no hyphen added', 'ci', 'myci', true],
+    ['a prefix dropped', 'prod-ci-user', 'ci-user', true],
+    ['the stack prefix added', 'ci-user', 'Stack-ci-user', true],
+    ['the stack prefix dropped', 'Stack-ci-user', 'ci-user', false],
+  ])('AWS::IAM::User, %s', (_label, oldName, newName, expected) => {
+    expect(proves('AWS::IAM::User', oldName, newName, oldName, 'Stack')).toBe(expected);
+  });
+
+  it('does not prove a type that takes the prefix when the stack name is not given', () => {
+    for (const type of TYPES) {
+      expect(proves(type, 'ci', 'other', 'ci'), type).toBe(!PREFIXED_TYPES.includes(type));
+    }
+  });
+
+  it('does not prove a rename when the recorded read holds neither form of the old name', () => {
+    for (const type of TYPES) {
+      expect(proves(type, 'ci', 'other', 'someone-else', 'Stack'), type).toBe(false);
+    }
   });
 });
 

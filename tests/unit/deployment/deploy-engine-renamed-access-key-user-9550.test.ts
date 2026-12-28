@@ -226,6 +226,7 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
     (
       await deployRefusalWarnings(changes, stateOf(c).resources, {
         template: templateOf(c),
+        stackName: STACK,
         ccRouteUnavailableReason: undefined,
         conditionSettled: () => true,
         stackRegion: REGION,
@@ -252,6 +253,19 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
     expect(changes.get('Key')?.propertyChanges).toEqual([
       expect.objectContaining({ path: 'UserName', replacementPropagated: true }),
     ]);
+    expect(await warningsOf(c, changes)).not.toContain(CREDENTIAL_TEXT);
+  });
+
+  it.each([
+    ['adds a leading prefix', 'prod-ci-user-a'],
+    ['adds a prefix with no hyphen', 'myci-user-a'],
+    ['drops a leading prefix', 'user-a'],
+    ['adds the stack prefix', `${STACK}-ci-user-a`],
+  ])('replaces the key when the rename %s', async (_label, name) => {
+    const c: Case = { user: { UserName: name } };
+    const { error, changes } = await deploy(c);
+    expect(error).toBeUndefined();
+    expect(updatesOf('Secret').map((props) => props['SecretString'])).toEqual([NEW_SECRET]);
     expect(await warningsOf(c, changes)).not.toContain(CREDENTIAL_TEXT);
   });
 
@@ -290,6 +304,15 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
       { userRecord: rec('ci-user-a', USER, {}, [], {}), user: { UserName: 'ci-user-b' } },
     ],
     ['only the case of the name changes', { user: { UserName: 'CI-user-a' } }],
+    [
+      'only the stack prefix is dropped, which the prefix setting can put back',
+      {
+        userRecord: rec(`${STACK}-ci-user`, USER, { UserName: `${STACK}-ci-user` }, []),
+        keyRecord: { properties: { UserName: `${STACK}-ci-user` } },
+        user: { UserName: 'ci-user' },
+      },
+    ],
+    ['the new name is longer than 63 characters', { user: { UserName: 'u'.repeat(64) } }],
     ['the name holds a character cdkd rewrites', { user: { UserName: 'ci_user_b' } }],
     [
       'the name comes from a parameter',

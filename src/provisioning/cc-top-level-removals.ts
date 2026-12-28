@@ -841,6 +841,7 @@ export function findCcTopLevelRemovalRefusals(input: {
   stateResources: Record<string, ResourceState>;
   /** Without it, a replacement that only propagates from a renamed resource stays refused. */
   template?: CloudFormationTemplate | undefined;
+  stackName?: string | undefined;
   recreateTargetIds?: ReadonlySet<string> | undefined;
   routesToCloudControl?: (
     logicalId: string,
@@ -862,6 +863,7 @@ export function findCcTopLevelRemovalRefusals(input: {
         changes: input.changes,
         resources: input.stateResources,
         template: input.template,
+        stackName: input.stackName,
       })
     ) {
       continue;

@@ -162,6 +162,7 @@ export async function refuseUnsafePlan(
     changes,
     resources: currentState.resources,
     template: effectiveTemplate,
+    stackName,
     recreateTargets,
     conditions,
     parameters: parameterValues,
@@ -298,6 +299,7 @@ export async function refuseUnsafePlan(
   const ccRemovalRefusals = findCcTopLevelRemovalRefusals({
     changes,
     template: effectiveTemplate,
+    stackName,
     routesToCloudControl,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
@@ -314,6 +316,7 @@ export async function refuseUnsafePlan(
   const recordedRemovalRefusals = findCcWriteOnlyRemovalRefusals({
     changes,
     template: effectiveTemplate,
+    stackName,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     routesToCloudControl,
@@ -414,6 +417,7 @@ export async function refuseUnsafePlan(
       changes,
       state: currentState,
       template: effectiveTemplate,
+      stackName,
       stackRegion: engine.stackRegion,
       replace: engine.options.replace === true,
       exempt: new Set([
@@ -432,6 +436,7 @@ export function findStatefulTemplateReplacementRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   state: Pick<StackState, 'resources'>;
   template: CloudFormationTemplate;
+  stackName: string;
   stackRegion: string;
   replace: boolean;
   exempt?: ReadonlySet<string>;

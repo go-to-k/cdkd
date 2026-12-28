@@ -283,7 +283,7 @@ describe('every named stateful type x --replace', () => {
       changes: new Map([['Res', change]]),
       state: { resources: { Res: record } },
       template: { Resources: { Res: { Type: resourceType, Properties: change.desiredProperties } } },
-      stackRegion: REGION,
+      stackName: 'S', stackRegion: REGION,
       replace,
     });
     const guard = guardMessage(change, record, replace);

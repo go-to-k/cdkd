@@ -687,6 +687,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
   stateResources: Record<string, ResourceState>;
   /** Without it, a replacement that only propagates from a renamed resource stays refused. */
   template?: CloudFormationTemplate | undefined;
+  stackName?: string | undefined;
   routesToCloudControl: (
     logicalId: string,
     change: ResourceChange,
@@ -707,6 +708,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         changes: input.changes,
         resources: input.stateResources,
         template: input.template,
+        stackName: input.stackName,
       })
     ) {
       continue;

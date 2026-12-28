@@ -48,6 +48,7 @@ export async function findCreateOnlyCredentialReads(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   resources: Readonly<Record<string, ResourceState>>;
   template: CloudFormationTemplate;
+  stackName?: string | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   conditions?: Readonly<Record<string, boolean>> | undefined;
   parameters?: Readonly<Record<string, unknown>> | undefined;
@@ -178,6 +179,7 @@ function producerHoldsOnlyMask(
     changes: ReadonlyMap<string, ResourceChange>;
     resources: Readonly<Record<string, ResourceState>>;
     template: CloudFormationTemplate;
+    stackName?: string | undefined;
     recreateTargets?: ReadonlySet<string> | undefined;
   }
 ): boolean {

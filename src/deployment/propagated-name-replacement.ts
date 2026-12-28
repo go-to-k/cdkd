@@ -7,6 +7,12 @@ import {
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
 } from './secret-redaction/recorded-secrecy.js';
+import {
+  generateResourceName,
+  PATTERN_B_NAME_OPTIONS,
+  withSkipPrefix,
+  withStackScope,
+} from '../provisioning/resource-name.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
 
@@ -45,16 +51,22 @@ export function planReplacesForCertain(
     changes: ReadonlyMap<string, ResourceChange>;
     resources: Readonly<Record<string, ResourceState>>;
     template: CloudFormationTemplate | undefined;
+    stackName?: string | undefined;
   }
 ): boolean {
-  const { changes, resources, template } = input;
+  const { changes, resources, template, stackName } = input;
   const change = changes.get(logicalId);
   if (change?.changeType !== 'UPDATE') return false;
   const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
   if (updateReplacesForCertain(change, record?.resourceType)) return true;
   if (template === undefined) return false;
   return (change.propertyChanges ?? []).some((pc) =>
-    isNameDerivedPropagatedReplacement(pc, logicalId, { changes, state: { resources }, template })
+    isNameDerivedPropagatedReplacement(pc, logicalId, {
+      changes,
+      state: { resources },
+      template,
+      stackName,
+    })
   );
 }
 
@@ -65,6 +77,8 @@ export function isNameDerivedPropagatedReplacement(
     changes: ReadonlyMap<string, ResourceChange>;
     state: Pick<StackState, 'resources'>;
     template: CloudFormationTemplate;
+    /** Without it, a type whose names can get the stack prefix is never proven. */
+    stackName?: string | undefined;
   }
 ): boolean {
   if (
@@ -106,24 +120,40 @@ export function isNameDerivedPropagatedReplacement(
   if (
     typeof oldName !== 'string' ||
     typeof newName !== 'string' ||
-    // cdkd may rewrite declared names, so two different literals can name one resource.
+    // cdkd may rewrite other declared names, so two different literals can name one resource.
     !SETTLED_NAME.test(oldName) ||
     !SETTLED_NAME.test(newName) ||
-    // Some services fold case.
-    oldName.toLowerCase() === newName.toLowerCase() ||
-    // A stack prefix added or dropped can make these the same physical name.
-    oldName.endsWith(newName) ||
-    newName.endsWith(oldName) ||
     unreadable(oldName) ||
     unreadable(newName) ||
     input.template.Resources?.[read.logicalId]?.Properties?.[derivation.name] !== newName
   ) {
     return false;
   }
+  const recordedRead = pc.oldValue;
+  if (typeof recordedRead !== 'string' || unreadable(recordedRead)) return false;
+  const recordedName = physicalNamesOf(producerType, oldName, input.stackName).find((name) =>
+    holdsNameSegment(recordedRead, name)
+  );
+  const nextNames = physicalNamesOf(producerType, newName, input.stackName);
   return (
-    typeof pc.oldValue === 'string' &&
-    !unreadable(pc.oldValue) &&
-    holdsNameSegment(pc.oldValue, oldName)
+    recordedName !== undefined &&
+    nextNames.length > 0 &&
+    // Some services fold case.
+    !nextNames.some((name) => name.toLowerCase() === recordedName.toLowerCase())
+  );
+}
+
+/** Every name a create can give, with the stack prefix on and off; empty when not known. */
+function physicalNamesOf(
+  resourceType: string,
+  declared: string,
+  stackName: string | undefined
+): string[] {
+  if (!Object.hasOwn(PATTERN_B_NAME_OPTIONS, resourceType)) return [declared];
+  if (stackName === undefined) return [];
+  const options = { ...PATTERN_B_NAME_OPTIONS[resourceType]!, userSupplied: true };
+  return withStackScope({ stackName, stackInstanceId: undefined, nameGenerations: undefined }, () =>
+    [true, false].map((skip) => withSkipPrefix(skip, () => generateResourceName(declared, options)))
   );
 }
 
