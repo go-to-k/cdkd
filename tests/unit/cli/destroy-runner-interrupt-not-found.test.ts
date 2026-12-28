@@ -222,13 +222,15 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   describe('a TRANSIENT failure carrying the needle (go-to-k/cdkd#5228)', () => {
-    const throttle = (): Error =>
+    const transient = (reason: string) => (): Error =>
       new ProvisioningError(
-        `Failed to delete ECS cluster ${NEEDLE_LOGICAL_ID}: key not found; Rate exceeded`,
+        `Failed to delete ECS cluster ${NEEDLE_LOGICAL_ID}: key not found; ${reason}`,
         'AWS::ECS::Cluster',
         NEEDLE_LOGICAL_ID,
         `phys-${NEEDLE_LOGICAL_ID}`
       );
+    const refusal = transient('DependencyViolation: resource sg-1 has a dependent object');
+    const throttle = transient('Rate exceeded');
 
     async function destroyUnderFakeTimers(error: () => Error) {
       vi.useFakeTimers();
@@ -238,15 +240,13 @@ describe('an interrupted delete is never read as "already deleted"', () => {
       const run = runDestroyForStack('TestStack', makeState(NEEDLE_LOGICAL_ID), ctx).finally(() => {
         settled = true;
       });
-      // Step past the 5s/10s/20s retry backoff without reaching the minutes-long slow-delete
-      // warning.
-      for (let i = 0; i < 200 && !settled; i++) await vi.advanceTimersByTimeAsync(1_000);
+      for (let i = 0; i < 700 && !settled; i++) await vi.advanceTimersByTimeAsync(1_000);
       return { result: await run, mockProviderDelete, deleteState };
     }
 
     it('is retried, and once the retries run out the state row is kept', async () => {
       const { result, mockProviderDelete, deleteState } = await destroyUnderFakeTimers(() =>
-        markNotGone(throttle())
+        markNotGone(refusal())
       );
 
       expect(mockProviderDelete).toHaveBeenCalledTimes(4);
@@ -255,8 +255,17 @@ describe('an interrupted delete is never read as "already deleted"', () => {
       expect(deleteState).not.toHaveBeenCalled();
     });
 
-    it('CONTROL — unmarked, the exhausted throttle WAS read as already deleted', async () => {
+    it('an exhausted throttle keeps the state row, marked or not', async () => {
       const { result, mockProviderDelete, deleteState } = await destroyUnderFakeTimers(throttle);
+
+      expect(mockProviderDelete.mock.calls.length).toBeGreaterThan(4);
+      expect(result.deletedCount).toBe(0);
+      expect(result.errorCount).toBe(1);
+      expect(deleteState).not.toHaveBeenCalled();
+    });
+
+    it('CONTROL — unmarked, the exhausted refusal IS read as already deleted', async () => {
+      const { result, mockProviderDelete, deleteState } = await destroyUnderFakeTimers(refusal);
 
       expect(mockProviderDelete).toHaveBeenCalledTimes(4);
       expect(result.deletedCount).toBe(1);

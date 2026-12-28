@@ -563,6 +563,9 @@ gates:
       # endpoint-change/CdkdEndpointChange.tla (#9367).
       - "src/provisioning/providers/apigateway/rest-api-endpoint-change.ts"
       - "src/provisioning/providers/apigateway/rest-api.ts"
+      # throttled-destroy/CdkdThrottledDestroy.tla (#9576).
+      - "src/cli/commands/destroy-runner/delete-resource.ts"
+      - "src/cli/commands/destroy-runner/delete-retry.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # export-index-removal/CdkdExportIndexRemoval.tla (#9202).

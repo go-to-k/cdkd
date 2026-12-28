@@ -13397,6 +13397,7 @@
         "route53",
         "route53-drift-import",
         "sdk-unmodelled-nested-route",
+        "throttle-wide-dag",
         "unrecognized-key-autoroute"
       ],
       "signals": {
@@ -13431,6 +13432,9 @@
           "l1",
           "literal"
         ],
+        "throttle-wide-dag": [
+          "l2"
+        ],
         "unrecognized-key-autoroute": [
           "l1",
           "literal"
@@ -13443,7 +13447,8 @@
         "cc-write-only-reapplied-inputs",
         "rollback-observed-baseline-refresh",
         "route53",
-        "route53-drift-import"
+        "route53-drift-import",
+        "throttle-wide-dag"
       ],
       "signals": {
         "cc-write-only-reapplied-inputs": [
@@ -13458,6 +13463,9 @@
           "l2"
         ],
         "route53-drift-import": [
+          "l2"
+        ],
+        "throttle-wide-dag": [
           "l2"
         ]
       }

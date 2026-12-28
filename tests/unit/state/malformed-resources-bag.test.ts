@@ -298,6 +298,7 @@ const DESTROY_RUNNER_ORDER = [
   'superseded-schedule.ts',
   'delete-dag.ts',
   'delete-resource.ts',
+  'delete-retry.ts',
   'protection-refusal-hint.ts',
   'state-and-receiver.ts',
   'ledger-only-creates.ts',
