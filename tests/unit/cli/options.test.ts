@@ -1073,13 +1073,15 @@ describe('deploy merges both route-preference spellings', () => {
     // the counts equal at 2/2 while a user typing the alias has the registry
     // preference silently dropped, which is the exact defect this describe is
     // named for. A count is not a pairing.
-    const merges = [...src.matchAll(/\.\.\.\(options\.\w+ \?\? \[\]\),\s*\.\.\.\(options\.\w+ \?\? \[\]\),/g)].map(
+    const merges = [...src.matchAll(/\.\.\.\(options\.\w+ \?\? \[\]\),\s*\.\.\.\(options\.\w+ \?\? \[\]\)/g)].map(
       (m) => m[0]
     );
     expect(
       merges.length,
       'deploy.ts has no two-spelling merge expression — the scan is looking at nothing'
-    ).toBe(2);
+    ).toBe(1);
+    // The merge is one helper; both the registry and the recreate check read through it.
+    expect(src.match(/preferSdkRouteEntries\(options\)/g)).toHaveLength(2);
     for (const merge of merges) {
       expect(merge, 'a merge site reads only one spelling').toContain('options.preferSdkRoute');
       expect(merge, 'a merge site reads only one spelling').toContain(

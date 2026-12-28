@@ -3664,6 +3664,11 @@
       "scenarios": []
     },
     {
+      "name": "recreate-multi-stack",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-nested-logical-id-collision",
       "annotated": false,
       "scenarios": []
@@ -6003,6 +6008,7 @@
     "rds-multiaz-cluster",
     "rds-option-group-revert",
     "recreate-mixed-direction",
+    "recreate-multi-stack",
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",
     "recreate-renamed-logs-delivery",

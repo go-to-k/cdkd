@@ -82,6 +82,8 @@ import { addStacksToWorkGraph, dryRunPredictsAutoCreatedStorage } from './work-g
 import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
+import { planRecreateTargets } from './recreate-plan.js';
+import { checkRecreateTargetOptions } from './recreate-target-checks.js';
 import { selectDeployStacks } from './cfn-managed-dependencies.js';
 import { dependenciesInPool, deployRunConsumers, importedFromInRun } from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
@@ -279,6 +281,7 @@ export async function deployCommand(
     });
     const storageReads = new Map<string, AssetStorageRead>();
     const leftOutStacks = new Set<(typeof allStacks)[number]>();
+    const requestedStacks = new Set(targetStacks);
     if (!options.exclusively) {
       const { stacks: deployStacks, leftToCloudFormation } = await selectDeployStacks({
         selected: targetStacks,
@@ -369,6 +372,10 @@ export async function deployCommand(
     // Must run after macro expansion: HostedRotation's nested-stack row only exists once expanded.
     refuseRemoteNestedStackRows(targetStacks, (message) => logger.info(message));
 
+    checkPinCcApiOptions(options, targetStacks, logger);
+    checkReplaceResourceOptions(options, targetStacks);
+    checkRecreateTargetOptions(options, targetStacks, (stack) => requestedStacks.has(stack));
+
     const accountId = (await callerIdentityPromise).Account!;
     runClock.lap('caller identity');
 
@@ -408,6 +415,35 @@ export async function deployCommand(
         ? `${s.stackName}@${stackRegions.get(s) ?? deployStackRegion(s, baseRegion)}`
         : s.stackName;
     const stackRedirects = new Map<(typeof targetStacks)[number], AssetRedirectMap>();
+
+    const regionOf = (s: (typeof targetStacks)[number]): string =>
+      stackRegions.get(s) ?? deployStackRegion(s, baseRegion);
+    const inRunConsumers = deployRunConsumers({
+      targetStacks,
+      allStacks,
+      inferred: inferredCrossStackDeps,
+      leftOut: leftOutStacks,
+      keyOf: (s) => inRunStackKey(s.stackName, regionOf(s)),
+    });
+    const recreateTargets = await planRecreateTargets({
+      targetStacks,
+      regionOf,
+      labelOf: graphKey,
+      options,
+      providerClasses,
+      stateBackend: preflightStateBackend,
+      stateBucket,
+      baseRegion,
+      skipPrefix,
+      refusalRecovery,
+      inRunConsumers,
+    });
+    if (recreateTargets === undefined) {
+      if (outputsFile !== undefined) {
+        writeStackOutputsFile(outputsFile, {}, { deployFailed: false });
+      }
+      return;
+    }
 
     await addStacksToWorkGraph({
       targetStacks,
@@ -520,19 +556,10 @@ export async function deployCommand(
           inRunStackKey(s.stackName, stackRegions.get(s) ?? deployStackRegion(s, baseRegion))
         )
       ),
-      inRunConsumers: deployRunConsumers({
-        targetStacks,
-        allStacks,
-        inferred: inferredCrossStackDeps,
-        leftOut: leftOutStacks,
-        keyOf: (s) =>
-          inRunStackKey(s.stackName, stackRegions.get(s) ?? deployStackRegion(s, baseRegion)),
-      }),
+      inRunConsumers,
+      recreateTargets,
       ...(consumerHold !== undefined && { consumerHold }),
     };
-
-    checkPinCcApiOptions(options, targetStacks, logger);
-    checkReplaceResourceOptions(options, targetStacks);
 
     runClock.lap('work graph build, recreate checks');
     let workGraphCompleted = false;

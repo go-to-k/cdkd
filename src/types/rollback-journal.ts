@@ -24,6 +24,22 @@ export type RestoredMoves = Record<string, Record<string, string>>;
 
 export type HeldCopies = Record<string, string[]>;
 
+/** `readers`, left live in AWS by this run, read `logicalId`'s record at `physicalId`. Ids only. */
+export interface LeftLiveRead {
+  logicalId: string;
+  physicalId: string;
+  readers: string[];
+}
+
+export interface JournalEvidence {
+  recreatedCopies?: RestoredMoves;
+  heldCopies?: HeldCopies;
+  /** Replaces the segment's own, `{}` included. */
+  leftCopies?: HeldCopies;
+  /** Unioned with the segment's own: only the segment's removal drops one. */
+  leftLiveReads?: LeftLiveRead[];
+}
+
 export interface RollbackJournalSegment {
   runId?: string;
   timestamp: number;
@@ -74,6 +90,12 @@ export interface RollbackJournalSegment {
    * a reader left on it from here once that segment is gone. Saved like `restoredMoves`.
    */
   deletedNewCopies?: Record<string, 'first' | 'after' | 'readopt' | 'gone'>;
+  /**
+   * What this segment's replay, or a newer one's, left live in AWS and dropped from state while it
+   * reads an id: the moved-id cleanup keeps that id. Saved before each step's state save, carried
+   * onto the older segment by the pop like `heldCopies`.
+   */
+  leftLiveReads?: LeftLiveRead[];
   importedResources?: ImportedResourceMark[];
 }
 
@@ -696,6 +718,12 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         );
       }
     }
+    if (seg['leftLiveReads'] !== undefined && !isLeftLiveReads(seg['leftLiveReads'])) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].leftLiveReads must be an array of { logicalId, physicalId, readers } when present.`
+      );
+    }
     if (
       seg['importedResources'] !== undefined &&
       (!Array.isArray(seg['importedResources']) ||
@@ -851,6 +879,31 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
  */
 export function safeMoveKey(key: string): boolean {
   return key !== '' && key !== '__proto__';
+}
+
+function isLeftLiveReads(value: unknown): value is LeftLiveRead[] {
+  const id = (v: unknown): boolean => typeof v === 'string' && v !== '';
+  return (
+    Array.isArray(value) &&
+    value.every((read: unknown) => {
+      if (typeof read !== 'object' || read === null) return false;
+      const { logicalId, physicalId, readers } = read as Record<string, unknown>;
+      return id(logicalId) && id(physicalId) && Array.isArray(readers) && readers.every(id);
+    })
+  );
+}
+
+/** One entry per (logicalId, physicalId), readers unioned and sorted. */
+export function mergedLeftLiveReads(
+  ...sources: (readonly LeftLiveRead[] | undefined)[]
+): LeftLiveRead[] {
+  const merged = new Map<string, LeftLiveRead>();
+  for (const read of sources.flatMap((source) => source ?? [])) {
+    const key = JSON.stringify([read.logicalId, read.physicalId]);
+    const readers = [...new Set([...(merged.get(key)?.readers ?? []), ...read.readers])].sort();
+    merged.set(key, { logicalId: read.logicalId, physicalId: read.physicalId, readers });
+  }
+  return [...merged.values()];
 }
 
 /** Whether two sets of held copies name the same copies, in any order. */

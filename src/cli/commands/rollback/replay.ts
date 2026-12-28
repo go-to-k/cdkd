@@ -2,8 +2,11 @@ import { orphanedReplacements } from '../../../deployment/rollback-executor/unre
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
+  LEFT_LIVE_UNSAVED,
+  withLeftLiveReads,
+} from '../../../deployment/rollback-executor/left-live-reads.js';
+import {
   regeneratedRevision,
-  regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../deployment/rollback-executor/regenerated-scope.js';
 import { noteSegmentCarry } from '../../../deployment/rollback-executor/segment-carry.js';
@@ -164,6 +167,7 @@ import {
   laterFailedOpPasses,
   splitDeferredReaders,
   journalStamps,
+  failedOpsSetter,
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
@@ -591,7 +595,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     const gate = revertGate(() => reverts, saveLanded, stackName);
     Object.assign(ctx, gate);
-    const evidence = recreatedCopiesSaver(setup.stateBackend, stackName, region, logger);
+    const evidence = withLeftLiveReads(
+      recreatedCopiesSaver(setup.stateBackend, stackName, region, logger),
+      setup.stateBackend,
+      { stackName, region, logger, host: supersededHost, stateResources },
+      () => declinedRewrite,
+      () => ([declinedRewrite, declinedRewriteReason, declinedRewriteRemedy] = LEFT_LIVE_UNSAVED)
+    );
     const keepRetained = retainedCopiesKeeper(
       { backend: setup.stateBackend, stackName, region, logger },
       ctx,
@@ -662,7 +672,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
         reverts = new RevertWriteMarks(completedOps, stateResources);
-        const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState);
+        const cleanup = segmentCleanupOptions(
+          completedOps.length > 0,
+          supersededHost,
+          baseState,
+          segment
+        );
         const displaced = [
           ...completedSplit.displaced,
           ...splitImportedOps(segment.failedOperations ?? [], segment).displaced,
@@ -738,18 +753,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     segment,
                     writable: () => !declinedRewrite,
                     saved: () => stateSaved && !displacedUnsaved,
-                    set: (ops) =>
-                      setup.stateBackend.setRollbackJournalFailedOperations(
-                        stackName,
-                        region,
-                        ops,
-                        ...((regeneratedSecretsSoFar().size === 0
-                          ? []
-                          : [undefined, regeneratedSecretsSoFar()]) as [
-                          undefined?,
-                          ReadonlySet<string>?,
-                        ])
-                      ),
+                    set: failedOpsSetter(setup.stateBackend, stackName, region, evidence.saveReads),
                     logger,
                     stackName,
                     region,

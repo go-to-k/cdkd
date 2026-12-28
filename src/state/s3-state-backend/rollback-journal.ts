@@ -8,8 +8,10 @@ import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
   parseRollbackJournal,
+  mergedLeftLiveReads,
   safeMoveKey,
   type HeldCopies,
+  type JournalEvidence,
   type ImportedResourceMark,
   type RestoredMoves,
   type RollbackJournal,
@@ -388,6 +390,16 @@ export function carryEvidence(
     mergedMoves(older.recreatedCopies, removed.recreatedCopies),
     mergedHeld(older.heldCopies, removed.heldCopies, removed.leftCopies, heldCopies)
   );
+  setLeftLiveReads(older, older.leftLiveReads, removed.leftLiveReads);
+}
+
+function setLeftLiveReads(
+  segment: RollbackJournalSegment,
+  ...sources: Parameters<typeof mergedLeftLiveReads>
+): void {
+  const reads = mergedLeftLiveReads(...sources);
+  if (reads.length > 0) segment.leftLiveReads = reads;
+  else delete segment.leftLiveReads;
 }
 
 /**
@@ -398,8 +410,7 @@ export async function addRollbackJournalEvidence(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  /** `leftCopies` replaces the segment's own, `{}` included. */
-  evidence: { recreatedCopies?: RestoredMoves; heldCopies?: HeldCopies; leftCopies?: HeldCopies },
+  evidence: JournalEvidence,
   /** The segment by timestamp, and by run where it has one: another run may share a timestamp. */
   at?: { timestamp: number; runId?: string }
 ): Promise<void> {
@@ -416,6 +427,7 @@ export async function addRollbackJournalEvidence(
     mergedHeld(segment.heldCopies, evidence.heldCopies)
   );
   if (evidence.leftCopies !== undefined) segment.leftCopies = mergedHeld(evidence.leftCopies);
+  setLeftLiveReads(segment, segment.leftLiveReads, evidence.leftLiveReads);
   await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),

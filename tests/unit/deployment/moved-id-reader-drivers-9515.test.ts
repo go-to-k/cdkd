@@ -1,0 +1,286 @@
+/**
+ * go-to-k/cdkd#9515, through the real drivers: the automatic rollback (`performRollback`) selects
+ * which failed ops' attempts reach the moved-id cleanup, and how its failed-op passes share the
+ * run's notes. Its #9470 shape, a reader whose update AWS refused, still deletes the id.
+ *
+ * NoReaderOnDeletedId (CdkdMovedIdCleanup.tla) -> the `keeps` cases.
+ * NoNeedlessKeep (CdkdMovedIdCleanup.tla) -> the `deletes` cases.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+const printed = vi.hoisted(() => ({ warn: [] as string[] }));
+vi.mock('../../../src/utils/logger.js', () => {
+  const logger: Record<string, unknown> = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn((m: unknown) => printed.warn.push(String(m))),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+  };
+  logger['child'] = () => logger;
+  return { getLogger: () => logger };
+});
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { performRollback } from '../../../src/deployment/deploy-engine/rollback.js';
+import { rollbackStepSaves } from '../../../src/deployment/deploy-engine/execute/rollback-step-save.js';
+import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-engine/rollback/settle.js';
+import type { CompletedOperation, FailedOperation } from '../../../src/deployment/rollback-executor.js';
+import type { ResourceProvider, ResourceUpdateResult } from '../../../src/types/resource.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+
+const CR = 'Custom::Thing';
+const SSM = 'AWS::SSM::Parameter';
+const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:handler';
+
+const record = (
+  physicalId: string,
+  properties: Record<string, unknown>,
+  extra: Partial<ResourceState> = {}
+): ResourceState => ({
+  physicalId,
+  resourceType: CR,
+  properties,
+  attributes: {},
+  dependencies: [],
+  provisionedBy: 'sdk',
+  ...extra,
+});
+const ssm = (id: string, value: string, extra: Partial<ResourceState> = {}): ResourceState =>
+  record(id, { Type: 'String', Value: value }, { resourceType: SSM, dependencies: ['Res'], ...extra });
+
+const movedOp = (): CompletedOperation => ({
+  logicalId: 'Res',
+  changeType: 'UPDATE',
+  resourceType: CR,
+  provisionedBy: 'sdk',
+  physicalId: 'name-2',
+  properties: { ServiceToken: TOKEN, Name: 'name-2' },
+  previousState: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }),
+  previousResourceType: CR,
+  oldResourceRetained: false,
+  oldDeletedBeforeCreate: false,
+  wasReplaced: true,
+  oldPhysicalIdLeftForCleanup: true,
+});
+
+/** `M`'s update onto name-2 failed; `acceptedWrite` says AWS may hold it. */
+const failedUpdate = (accepted: boolean): FailedOperation => ({
+  logicalId: 'M',
+  changeType: 'UPDATE',
+  resourceType: SSM,
+  provisionedBy: 'sdk',
+  physicalId: '/app/m',
+  previousState: ssm('/app/m', 'name-1'),
+  attemptedProperties: { Type: 'String', Value: 'name-2' },
+  ...(accepted && { acceptedWrite: true as const }),
+});
+
+/** A proven orphan of a failed CREATE reading name-2, kept by `DeletionPolicy: Retain`. */
+const retainedOrphan = (): FailedOperation => ({
+  logicalId: 'N',
+  changeType: 'CREATE',
+  resourceType: SSM,
+  provisionedBy: 'sdk',
+  physicalId: '/app/n',
+  attemptedProperties: { Type: 'String', Value: 'name-2' },
+  deletionPolicy: 'Retain',
+  physicalIdRecoveredFromError: true,
+});
+
+describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
+  let calls: string[];
+  let provider: ResourceProvider;
+
+  beforeEach(() => {
+    calls = [];
+    evidence = [];
+    printed.warn.length = 0;
+    provider = {
+      create: vi.fn(),
+      update: vi.fn(async (logicalId: string, physicalId: string): Promise<ResourceUpdateResult> => {
+        calls.push(`update ${logicalId} ${physicalId}`);
+        if (logicalId !== 'Res') return { physicalId, wasReplaced: false };
+        return { physicalId: 'name-1', wasReplaced: true, oldPhysicalIdLeftForCleanup: true };
+      }),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => {
+        calls.push(`delete ${logicalId} ${physicalId}`);
+      }),
+      getAttribute: vi.fn(),
+    } as unknown as ResourceProvider;
+  });
+
+  let evidence: unknown[];
+  function engine(): InstanceType<typeof DeployEngine> {
+    const registry = {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    };
+    return new DeployEngine(
+      {
+        getState: vi.fn(),
+        saveState: vi.fn(async () => 'etag'),
+        readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'foreign' }),
+        stackRef: (stack: string, region: string) => `${stack} (${region})`,
+        addRollbackJournalEvidence: vi.fn(async (_s: string, _r: string, e: unknown) => {
+          evidence.push(e);
+        }),
+        popRollbackJournalSegment: vi.fn(async () => 0),
+        appendRollbackJournalSegment: vi.fn(async (_s: string, _r: string, segment: unknown) => {
+          evidence.push({ appended: segment });
+        }),
+      } as unknown as never,
+      { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as unknown as never,
+      { buildGraph: vi.fn(), getExecutionLevels: vi.fn(), getDirectDependencies: vi.fn() } as never,
+      { calculateDiff: vi.fn(), hasChanges: vi.fn(), filterByType: vi.fn() } as never,
+      registry as unknown as never,
+      { eventRecorder: { runId: 'run-1', record: vi.fn() } } as never,
+      'us-east-1'
+    );
+  }
+
+  const previousState = (resources: Record<string, ResourceState>): StackState =>
+    ({
+      version: 19,
+      stackName: 'S',
+      region: 'us-east-1',
+      resources,
+      outputs: {},
+      lastModified: 1,
+    }) as unknown as StackState;
+
+  const deleted = (): boolean => calls.includes('delete Res name-2');
+  const keptFor = (who: string): boolean =>
+    printed.warn.some(
+      (l) => l.includes('moved off (name-2) is not sent a Delete') &&
+        (l.includes(`${who} still read`) ||
+          l.includes(`of ${who} may have written it`) ||
+          l.includes(`left ${who} in AWS, which may still read it`))
+    );
+
+  const cases: Array<{ name: string; failed: FailedOperation[]; reader?: string }> = [
+    { name: 'keeps the id a failed update AWS may have taken names', failed: [failedUpdate(true)], reader: 'M' },
+    { name: 'deletes the id a failed update AWS refused would have named', failed: [failedUpdate(false)] },
+    { name: 'keeps the id a Retain-kept failed create names', failed: [retainedOrphan()], reader: 'N' },
+    {
+      name: 'keeps, for the run, the id a failed create named even once it is deleted',
+      failed: [{ ...retainedOrphan(), deletionPolicy: 'Delete' }],
+      reader: 'N',
+    },
+  ];
+  for (const { name, failed, reader } of cases) {
+    it(name, async () => {
+      const state: Record<string, ResourceState> = {
+        Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+        M: ssm('/app/m', 'name-1'),
+      };
+      const before = structuredClone(state);
+      before['Res'] = record('name-1', { ServiceToken: TOKEN, Name: 'name-1' });
+      await performRollback(
+        engine().rollbackDeps(),
+        [movedOp()],
+        state,
+        'S',
+        previousState(before),
+        failed,
+        [],
+        undefined,
+        false,
+        undefined
+      );
+      expect(state['Res']?.physicalId).toBe('name-1');
+      expect(deleted()).toBe(reader === undefined);
+      if (reader !== undefined) expect(keptFor(reader)).toBe(true);
+    });
+  }
+
+  it('keeps the id an update call it abandoned, still running, may write', async () => {
+    const state: Record<string, ResourceState> = {
+      Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+      M: ssm('/app/m', 'name-1'),
+    };
+    const before = { ...structuredClone(state), Res: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }) };
+    const hooks = {
+      runMarks: () => ({ names: new Set<string>(), items: new Map<string, ReadonlySet<string>>() }),
+      stillRunning: (logicalId: string) => (logicalId === 'M' ? Promise.resolve(false) : undefined),
+      recordMarks: vi.fn(),
+      onReverted: vi.fn(),
+    };
+    await performRollback(engine().rollbackDeps(), [movedOp()], state, 'S', previousState(before), [failedUpdate(false)], [], hooks, false, undefined);
+    expect(state['Res']?.physicalId).toBe('name-1');
+    expect(deleted()).toBe(false);
+    expect(keptFor('M')).toBe(true);
+  });
+
+  for (const [name, view] of [
+    ['a write AWS accepted after the failed ops were stamped', { acceptedWrite: (id: string) => id === 'M' }],
+    ['marks the failed update left on its record', { marks: ['Value'] }],
+  ] as const) {
+    it(`keeps the id for ${name}, read live from the run`, async () => {
+      const state: Record<string, ResourceState> = {
+        Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+        M: ssm('/app/m', 'name-1'),
+      };
+      const before = { ...structuredClone(state), Res: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }) };
+      const names = new Set<string>('marks' in view ? view.marks : []);
+      const hooks = {
+        runMarks: () => ({ names, items: new Map<string, ReadonlySet<string>>() }),
+        stillRunning: () => undefined,
+        recordMarks: vi.fn(),
+        onReverted: vi.fn(),
+        ...('acceptedWrite' in view && { acceptedWrite: view.acceptedWrite }),
+      };
+      // The op itself carries no flag: the run learned of the write after stamping it.
+      await performRollback(engine().rollbackDeps(), [movedOp()], state, 'S', previousState(before), [failedUpdate(false)], [], hooks, false, undefined);
+      expect(deleted()).toBe(false);
+      expect(keptFor('M')).toBe(true);
+    });
+  }
+
+  it("saves what it left live on its journal segment from the driver's own step saves", async () => {
+    const state: Record<string, ResourceState> = {
+      Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+    };
+    const before = { Res: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }) };
+    const e = engine();
+    const current = previousState(before);
+    const steps = rollbackStepSaves(e as never, 'S', current, state, [movedOp()], [], { current: undefined }, 7);
+    await performRollback(e.rollbackDeps(), [movedOp()], state, 'S', current, [retainedOrphan()], [], undefined, true, steps);
+    expect(evidence).toContainEqual({
+      leftLiveReads: [{ logicalId: 'Res', physicalId: 'name-2', readers: ['N'] }],
+    });
+    expect(deleted()).toBe(false);
+  });
+
+  it("a clean rollback's settle carries the reads onto the segment it writes for the ops left", async () => {
+    const reads = [{ logicalId: 'Res', physicalId: 'name-2', readers: ['N'] }];
+    const kept = await settleJournalAfterCleanRollback(
+      engine().rollbackDeps(),
+      'S',
+      [failedUpdate(true)],
+      false,
+      undefined,
+      () => true,
+      undefined,
+      reads
+    );
+    expect(kept).toBe(true);
+    const appended = evidence.find((e) => typeof e === 'object' && e !== null && 'appended' in e) as
+      | { appended: { reason: string; leftLiveReads?: unknown } }
+      | undefined;
+    expect(appended?.appended.reason).toBe('auto-rollback-clean');
+    expect(appended?.appended.leftLiveReads).toEqual(reads);
+  });
+});

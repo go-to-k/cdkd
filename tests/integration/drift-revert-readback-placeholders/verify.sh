@@ -25,6 +25,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+unset CDKD_TEST_UPDATE
 # shellcheck source=../revert-identity.sh
 . ../revert-identity.sh
 # shellcheck source=../cr-log-groups.sh
@@ -227,10 +228,169 @@ echo "==> Phase 9: cdkd drift is clean again"
 run_drift
 expect_drift_rc 0 "Phase 9"
 
-echo "==> Phase 10: destroy"
+echo "==> Phase 10: a job AWS fills in: its state before any UpdateJob"
+PLAIN_LID="$(logical_id_at "${STACK}/PlainJob")"
+GATEWAY_LID="$(logical_id_at "${STACK}/Gateway")"
+USER_LID="$(logical_id_at "${STACK}/TaggedUser")"
+if [ -z "${PLAIN_LID}" ] || [ -z "${GATEWAY_LID}" ] || [ -z "${USER_LID}" ]; then
+  echo "FAIL: Phase 10: the state lacks the plain job, gateway or user record" >&2
+  exit 1
+fi
+PLAIN="$(pid_of "${PLAIN_LID}")"
+GATEWAY="$(pid_of "${GATEWAY_LID}")"
+USER_NAME="$(pid_of "${USER_LID}")"
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+PLAIN_ARN="arn:aws:glue:${REGION}:${ACCOUNT_ID}:job/${PLAIN}"
+for id in "${PLAIN_LID}" "${GATEWAY_LID}" "${USER_LID}"; do
+  if [ "$(jq -r --arg id "${id}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "sdk" ]; then
+    echo "FAIL: premise: ${id} is not SDK provisioned" >&2
+    exit 1
+  fi
+done
+plain_settings() {
+  aws glue get-job --region "${REGION}" --job-name "${PLAIN}" \
+    --query 'Job.[Description,WorkerType,NumberOfWorkers,MaxCapacity,Command.PythonVersion]' --output text
+}
+job_tag() { aws glue get-tags --region "${REGION}" --resource-arn "${PLAIN_ARN}" --query "Tags.$1" --output text; }
+gateway_tags() {
+  aws ec2 describe-tags --region "${REGION}" --filters "Name=resource-id,Values=${GATEWAY}" --output json \
+    | jq -r '[.Tags[] | "\(.Key)=\(.Value)"] | sort | join(" ")'
+}
+user_tags() {
+  aws iam list-user-tags --user-name "${USER_NAME}" --output json \
+    | jq -r '[.Tags[] | "\(.Key)=\(.Value)"] | sort | join(" ")'
+}
+wait_tags() { # usage: wait_tags <phase label> <reader> <want>; EC2 and IAM reads can lag a tag write
+  local got="" i
+  for i in $(seq 1 12); do
+    got="$("$2")" || return 1
+    if [ "${got}" = "$3" ]; then
+      echo "    ok: $1: $2 '${got}'"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "FAIL: $1: $2 is '${got}', want '$3'" >&2
+  return 1
+}
+deploy_mode() { # usage: deploy_mode <CDKD_TEST_UPDATE modes>
+  CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+}
+UNFILLED="$(plain_settings)"
+expect_text "Phase 10" "plain job before any UpdateJob" "${UNFILLED}" "$(printf 'plain one\tNone\tNone\t10.0\t2')"
+
+expect_clean() { # usage: expect_clean <phase label>; names which of the three resources drifted
+  local name id drifted=""
+  run_drift
+  [ "${DRIFT_RC}" = "0" ] && return 0
+  for name in PLAIN_LID GATEWAY_LID USER_LID; do
+    id="${!name}"
+    if grep -qF "${id} (AWS::" "${DRIFT_LOG}"; then drifted="${drifted} ${id}"; fi
+  done
+  echo "FAIL: $1: cdkd drift exited ${DRIFT_RC}, want 0; of the plain job, gateway and user, drifted:${drifted:- none}" >&2
+  exit 1
+}
+expect_drifted() { # usage: expect_drifted <phase label> <logical id>...
+  local label="$1" id
+  shift
+  run_drift
+  expect_drift_rc 1 "${label}"
+  for id in "$@"; do
+    if ! grep -qF "${id} (AWS::" "${DRIFT_LOG}"; then
+      echo "FAIL: ${label}: cdkd drift does not report ${id}" >&2
+      exit 1
+    fi
+  done
+}
+hand_edit_team() { # usage: hand_edit_team <value>
+  aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY}" --tags "Key=team,Value=$1"
+  aws iam tag-user --user-name "${USER_NAME}" --tags "Key=team,Value=$1"
+}
+
+echo "==> Phase 11: a deploy of another tag leaves a tag changed by hand, accepted or not"
+hand_edit_team accepted
+wait_tags "Phase 11 (by hand)" gateway_tags "color=red extra=x team=accepted" || exit 1
+wait_tags "Phase 11 (by hand)" user_tags "color=red extra=x team=accepted" || exit 1
+expect_drifted "Phase 11 (by hand)" "${GATEWAY_LID}" "${USER_LID}"
+run_drift --accept -y
+expect_drift_rc 0 "Phase 11 (accept)"
+expect_clean "Phase 11 (after the accept)"
+deploy_mode color-blue
+wait_tags "Phase 11 (accepted)" gateway_tags "color=blue extra=x team=accepted" || exit 1
+wait_tags "Phase 11 (accepted)" user_tags "color=blue extra=x team=accepted" || exit 1
+expect_text "Phase 11" "plain job color tag" "$(job_tag color)" "blue"
+expect_text "Phase 11" "plain job after a tag-only deploy" "$(plain_settings)" "${UNFILLED}"
+expect_clean "Phase 11 (accepted, after the deploy)"
+hand_edit_team unaccepted
+wait_tags "Phase 11 (by hand again)" gateway_tags "color=blue extra=x team=unaccepted" || exit 1
+wait_tags "Phase 11 (by hand again)" user_tags "color=blue extra=x team=unaccepted" || exit 1
+deploy_mode color-green
+wait_tags "Phase 11 (unaccepted)" gateway_tags "color=green extra=x team=unaccepted" || exit 1
+wait_tags "Phase 11 (unaccepted)" user_tags "color=green extra=x team=unaccepted" || exit 1
+expect_drifted "Phase 11 (unaccepted, after the deploy)" "${GATEWAY_LID}" "${USER_LID}"
+run_drift --revert -y
+expect_drift_rc 0 "Phase 11 (revert)"
+wait_tags "Phase 11 (revert)" gateway_tags "color=green extra=x team=accepted" || exit 1
+wait_tags "Phase 11 (revert)" user_tags "color=green extra=x team=accepted" || exit 1
+expect_clean "Phase 11 (after the revert)"
+
+echo "==> Phase 12: revert a tag changed by hand on the plain job"
+aws glue tag-resource --region "${REGION}" --resource-arn "${PLAIN_ARN}" --tags-to-add color=handedit
+expect_drifted "Phase 12 (drift)" "${PLAIN_LID}"
+run_drift --revert -y
+expect_drift_rc 0 "Phase 12 (revert)"
+expect_text "Phase 12" "plain job color tag" "$(job_tag color)" "green"
+expect_text "Phase 12" "plain job after a tag-only revert" "$(plain_settings)" "${UNFILLED}"
+expect_clean "Phase 12 (after the revert)"
+
+echo "==> Phase 13: revert a setting: UpdateJob fills in the workers"
+aws glue update-job --region "${REGION}" --job-name "${PLAIN}" --job-update "$(aws glue get-job --region "${REGION}" \
+  --job-name "${PLAIN}" --output json | jq -c '.Job | {Role, Command, Description: "oob", GlueVersion, MaxCapacity}')" >/dev/null
+run_drift
+expect_drift_rc 1 "Phase 13 (drift)"
+if grep -qE "WorkerType|NumberOfWorkers|PythonVersion" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 13: drift reports what UpdateJob filled in" >&2
+  exit 1
+fi
+run_drift --revert -y
+expect_drift_rc 0 "Phase 13 (revert)"
+expect_text "Phase 13" "plain job after the revert" "$(plain_settings)" "$(printf 'plain one\tG.1X\t10\t10.0\t2')"
+expect_clean "Phase 13 (after the revert)"
+
+echo "==> Phase 14: deploy a setting, beside only removed tags on the gateway and the user"
+deploy_mode color-green,setting,untag
+wait_tags "Phase 14" gateway_tags "color=green team=accepted" || exit 1
+wait_tags "Phase 14" user_tags "color=green team=accepted" || exit 1
+expect_text "Phase 14" "plain job after a deployed setting" "$(plain_settings)" "$(printf 'plain two\tG.1X\t10\t10.0\t3')"
+expect_clean "Phase 14 (after the deploy)"
+
+echo "==> Phase 15: a capacity changed by hand is still reported, also after a tag-only deploy"
+aws glue update-job --region "${REGION}" --job-name "${PLAIN}" --job-update "$(aws glue get-job --region "${REGION}" \
+  --job-name "${PLAIN}" --output json | jq -c '.Job | {Role, Command, Description, GlueVersion, MaxCapacity: 5}')" >/dev/null
+expect_capacity_drift() { # usage: expect_capacity_drift <phase label>
+  expect_drifted "$1" "${PLAIN_LID}"
+  if ! grep -qF "MaxCapacity" "${DRIFT_LOG}"; then
+    echo "FAIL: $1: drift does not report the changed MaxCapacity" >&2
+    exit 1
+  fi
+}
+expect_capacity_drift "Phase 15 (drift)"
+deploy_mode color-purple,setting,untag
+expect_text "Phase 15" "plain job color tag" "$(job_tag color)" "purple"
+expect_text "Phase 15" "plain job after a tag-only deploy" "$(plain_settings)" "$(printf 'plain two\tG.1X\t5\t5.0\t3')"
+expect_capacity_drift "Phase 15 (after the deploy)"
+run_drift --revert -y
+expect_drift_rc 0 "Phase 15 (revert)"
+expect_text "Phase 15" "plain job after the revert" "$(plain_settings)" "$(printf 'plain two\tG.1X\t10\t10.0\t3')"
+expect_clean "Phase 15 (after the revert)"
+
+echo "==> Phase 16: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "API ${API_ID} leaked" aws appsync get-graphql-api --region "${REGION}" --api-id "${API_ID}"
 assert_gone "job ${JOB} leaked" aws glue get-job --region "${REGION}" --job-name "${JOB}"
+assert_gone "job ${PLAIN} leaked" aws glue get-job --region "${REGION}" --job-name "${PLAIN}"
+assert_gone "gateway ${GATEWAY} leaked" aws ec2 describe-internet-gateways --region "${REGION}" --internet-gateway-ids "${GATEWAY}"
+assert_gone "user ${USER_NAME} leaked" aws iam get-user --user-name "${USER_NAME}"
 assert_gone "trigger ${TRIGGER} leaked" aws glue get-trigger --region "${REGION}" --name "${TRIGGER}"
 assert_gone "bucket ${SCRIPTS} leaked" aws s3api head-bucket --bucket "${SCRIPTS}"
 assert_gone "role ${GLUE_ROLE} leaked" aws iam get-role --role-name "${GLUE_ROLE}"

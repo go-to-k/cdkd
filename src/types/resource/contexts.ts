@@ -142,6 +142,12 @@ export interface UpdateContext extends SecretMaskingContext {
 
   noEchoOnlyChangedProperties?: ReadonlySet<string> | undefined;
 
+  /**
+   * Properties the record holds as a mask or a reference: either side of the update can show their
+   * value of today instead.
+   */
+  recordSecretProperties?: ReadonlySet<string> | undefined;
+
   keptNoEchoOnlyProperty?: ((propertyName: string) => void) | undefined;
 
   /**

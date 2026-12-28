@@ -17,6 +17,7 @@ import {
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
+  type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 import type {
@@ -134,6 +135,9 @@ export async function replayRollbackUnbound(
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
     movedIdCleanups?: MovedIdCleanupQueue;
+    /** As `segmentCleanupOptions` returns them: shared with the run's other queues. */
+    leftLiveReaders?: LeftLiveReaders;
+    supersededNaming?: (state: ResourceState) => SupersededResourceRecord[];
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
     heldReaders?: ReadonlySet<string>;
@@ -180,12 +184,9 @@ export async function replayRollbackUnbound(
           recordedSuperseded.push(entry);
           options.onSuperseded!(entry);
         };
+  // A nested child's segment without failed ops builds its queue here, from the run's lists.
   const movedIdCleanups =
-    options.movedIdCleanups ??
-    newMovedIdCleanupQueue({
-      onSuperseded,
-      onSupersededSettled: options.onSupersededSettled,
-    });
+    options.movedIdCleanups ?? newMovedIdCleanupQueue({ ...options, onSuperseded });
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =

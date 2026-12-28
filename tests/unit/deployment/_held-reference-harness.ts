@@ -35,6 +35,8 @@ export async function deployOnce(input: {
   nestedTemplates?: Record<string, string>;
   /** What AWS reports for a resource, given the last properties it was sent. */
   readBack?: (id: string, sent: Bag | undefined) => Bag | undefined;
+  /** A real provider, in place of the one that records what it is sent. */
+  provider?: unknown;
 }) {
   const state = {
     version: input.stateVersion ?? 19,
@@ -45,7 +47,7 @@ export async function deployOnce(input: {
     lastModified: 0,
   } as unknown as StackState;
   const sent: Array<{ op: string; id: string; props: Bag }> = [];
-  const provider = {
+  const provider = input.provider ?? {
     create: vi.fn(async (id: string, _type: string, props: Bag) => {
       sent.push({ op: 'create', id, props: structuredClone(props) });
       return { physicalId: `${id}-1`, attributes: {} };
