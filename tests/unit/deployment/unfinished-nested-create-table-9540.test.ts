@@ -1162,6 +1162,26 @@ describe('whose the child is, and what the next deploy and a destroy may do to i
       expect(ofChild()).toEqual(before);
     });
 
+    it.each([
+      ['an access key', 'AWS::IAM::AccessKey', 'Never delete the journal'],
+      ['no access key', 'AWS::SSM::Parameter', REFUSED.split(' (')[0]!],
+    ] as const)('malformed, naming %s: never advises removing it', async (_n, type, expected) => {
+      await journalOnly(1, undefined);
+      await orphanRow();
+      const key = `cdkd/${CHILD}/${REGION}/rollback-journal.json`;
+      const whole = JSON.parse(world.s3.body(key)!) as object;
+      const body = JSON.stringify({ ...whole, segments: [{ operations: type }] });
+      world.s3.objects.get(key)!.body = body;
+      printed.length = 0;
+      await expect(world.deployApp(app(1, undefined, 'ok'))).rejects.toThrow();
+      const said = printed.join('\n');
+      expect(said).toContain(expected);
+      expect(said).not.toContain('to discard it');
+      expect(rowOf(PARENT, 'Child')).toBe('none');
+      expect(world.s3.body(key)).toBe(body);
+      expect(world.aws.has('/a')).toBe(true);
+    });
+
     it('unreadable once, over a child that holds nothing: the re-run works', async () => {
       await ARRIVALS['rolled back']![1](1);
       world.fault = undefined;

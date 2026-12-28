@@ -1,4 +1,7 @@
-import type { RollbackJournal } from '../../../types/rollback-journal.js';
+import {
+  MalformedRollbackJournalError,
+  type RollbackJournal,
+} from '../../../types/rollback-journal.js';
 import type { NestedStackProviderContext } from '../../nested-stack-context.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StackState } from '../../../types/state.js';
@@ -19,6 +22,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 import { loadJournaledOrphans } from '../../../deployment/rollback-executor/journaled-orphans.js';
+import { refuseUnreadableKeyJournal } from '../../../deployment/unsettled-key-holds.js';
 import { leftoversTakenBy } from '../../../deployment/unfinished-nested-creates.js';
 import { getLogger } from '../../../utils/logger.js';
 
@@ -172,17 +176,26 @@ export async function refuseKeptChildRecord(
     journalUnread = true;
   }
   if (journalOwnsNestedChild(journal, logicalId)) return;
+  if (!inRecord && isUnread(childJournal)) {
+    refuseUnreadableKeyJournal(childStackName, childJournal.unread, child, 'cdkd deploy');
+  }
   const target = { value: childStackName, hole: 'stack', opts: { plainIdent: true } } as const;
   const regionArg = { flag: '--stack-region', value: region, hole: 'region' } as const;
   const orphan = pasteableCommand('cdkd state orphan', [target, regionArg]).command;
   const destroy = pasteableCommand('cdkd state destroy', [target, regionArg]).command;
   if (!inRecord && isUnread(childJournal)) {
+    const { unread } = childJournal;
+    // Not the parser's own remedy, which discards the journal.
+    const cause =
+      unread instanceof MalformedRollbackJournalError
+        ? unread.reason
+        : describeAwsFailure(unread).summary;
     throw markRefusedBeforeApplying(
       markNonRetryable(
         new CdkdError(
           safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the rollback journal of ` +
             safeMsg`${displayStackName(childStackName)} could not be read ` +
-            safeMsg`(${displaySafe(describeAwsFailure(childJournal.unread).summary)}), so cdkd ` +
+            safeMsg`(${displaySafe(cause)}), so cdkd ` +
             `cannot tell whether it still holds resources that are not this row's to change. ` +
             `Nothing was created. Re-run once it can be read. If it stays unreadable, choose one, ` +
             `then re-run:\n` +
