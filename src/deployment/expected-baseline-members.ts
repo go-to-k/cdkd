@@ -126,7 +126,7 @@ export function seedPlainMembers(
       continue;
     }
     // A member set that changed may hide a secret moved onto another member: keep the read there.
-    if (!sameMembers(from, live)) {
+    if (!sameMembers(from, live) || !hasOwnKey(from, member)) {
       skipped++;
       continue;
     }
