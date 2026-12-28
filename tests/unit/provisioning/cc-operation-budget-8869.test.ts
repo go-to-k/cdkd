@@ -105,7 +105,16 @@ describe('the default Cloud Control budget over every registry type (#8869)', ()
   it('keeps the committed snapshot in step with the capture', () => {
     expect(
       readFileSync(join(ROOT, 'src/provisioning/handler-timeouts.generated.ts'), 'utf8')
-    ).toBe(renderHandlerTimeouts(TYPES as Record<string, Record<string, number>>));
+    ).toBe(
+      renderHandlerTimeouts(
+        TYPES as Record<string, Record<string, number>>,
+        (
+          JSON.parse(
+            readFileSync(join(ROOT, 'tests/fixtures/cfn-registry-handlers.json'), 'utf8')
+          ) as { types: Record<string, string[]> }
+        ).types
+      )
+    );
   });
 
   it('captures only a stated, usable value', () => {

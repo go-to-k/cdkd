@@ -230,11 +230,12 @@ describe('getTopLevelWriteOnlyProperties under --aws-emulator (#6249)', () => {
     expect(mockLoggerInfo).toHaveBeenCalledTimes(1);
   });
 
-  it('against real AWS the same failure still warns with the Grant remedy', async () => {
+  it('against real AWS the same failure still warns, without the Grant remedy', async () => {
     mockCloudFormationSend.mockRejectedValue(typeNotFound());
     await getTopLevelWriteOnlyProperties('AWS::Lambda::Url');
     expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
-    expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain('Grant cloudformation:DescribeType');
+    expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain('committed registry schema snapshot');
+    expect(String(mockLoggerWarn.mock.calls[0]![0])).not.toContain('Grant');
   });
 });
 
