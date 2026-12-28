@@ -302,7 +302,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
 
   it('a kept copy the run lists only after an AWS identity read holds nothing in the plan', async () => {
     const B = 'AWS::S3::Bucket';
-    const newer = [{ ...op('R', 'UPDATE', 'r', { previousState: { ...record('r0', [], 'old'), resourceType: B }, wasReplaced: true }), resourceType: B } as CompletedOperation];
+    const newer = [{ ...op('R', 'UPDATE', 'r', { previousState: { ...record('r0', [], 'old'), resourceType: B, properties: { BucketName: 'r0', Tag: 'old' } }, wasReplaced: true }), resourceType: B } as CompletedOperation];
     const older = [op('A', 'CREATE', 'a')];
     const state = { R: { ...record('r', ['A']), resourceType: B }, A: record('a') };
     const shown = await plan([older, newer], state, [listedRow('Q', record('q-old', ['R']))]);
@@ -1028,6 +1028,16 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(asked({ ...record('r0', [], 'old'), physicalId: 'arn:topic:r0' })).toBe('kept-listed');
     expect(asked({ ...record('r0', [], 'old'), physicalId: 'groups/r0' })).toBe('kept-listed');
     expect(asked(record('r0', [], 'old'))).toBe('kept-listed');
+    // The name ends the id; inside it is another id.
+    expect(asked({ ...record('r0', [], 'old'), physicalId: 'arn:r0:other' })).toBe('runtime');
+    // A dynamic-reference name never carries the id, whatever another property holds.
+    expect(asked({ ...record('r0', [], 'old'), properties: { TopicName: '{{resolve:ssm:/n}}', Other: 'r0' } })).toBe('runtime');
+    // Only the type's name key counts, not another property that happens to end the id.
+    expect(asked({ ...generated, physicalId: 'arn:topic:1', properties: { Version: '1' } })).toBe('runtime');
+    // A name the provider rewrites is derived again, so it counts as unknown.
+    const role = (id: string, tag: string): ResourceState => ({ ...record(id, [], tag), resourceType: 'AWS::IAM::Role', properties: { RoleName: id } });
+    const R = { ...op('R', 'UPDATE', 'r', { previousState: role('r0', 'old'), wasReplaced: true }), resourceType: 'AWS::IAM::Role' } as CompletedOperation;
+    expect(holds([R], { R: role('r', 'new'), Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R).toBe('runtime');
   });
 
   it('an --orphan reader refuses the reversal of the copy it reads (a transient holder)', () => {
