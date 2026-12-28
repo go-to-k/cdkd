@@ -165,11 +165,15 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
     const outcome = {
       baseline: {},
       seeded: ['Environment', 'Timeout'],
-      unseeded: [{ key: 'Environment', reason: 'secret-beside' as const }],
+      unseeded: [
+        { key: 'Environment', reason: 'secret-beside' as const },
+        { key: 'Timeout', reason: 'unresolved' as const },
+      ],
       compared: true,
     };
     reportDeployedDifferences(logger as never, 'App', new Map([['Fn', { resourceType: TYPE, outcome }]]));
     expect(info.join('\n')).toContain('Fn (Timeout)');
+    expect(info.join('\n')).not.toContain('Environment');
     expect(warn.join('\n')).toContain('Environment (holds a secret; the settings beside it are reported)');
   });
 

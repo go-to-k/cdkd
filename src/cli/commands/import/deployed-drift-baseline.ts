@@ -18,7 +18,9 @@ export function reportDeployedDifferences(
 ): void {
   const sorted = [...outcomes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const fully = (o: ExpectedBaseline): string[] =>
-    o.seeded.filter((key) => !o.unseeded.some((u) => u.key === key));
+    o.seeded.filter(
+      (key) => !o.unseeded.some((u) => u.key === key && u.reason === 'secret-beside')
+    );
   const seeded = sorted.filter(([, o]) => fully(o.outcome).length > 0);
   if (seeded.length > 0) {
     const listed = seeded
