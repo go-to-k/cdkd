@@ -147,7 +147,7 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster AutoMinorVersionUpgrade': {
     verdict: 'writer',
-    why: "Measured on an Aurora PostgreSQL member: ModifyDBInstance accepts it and the cluster's AutoMinorVersionUpgrade follows, on and off.",
+    why: "Measured on an Aurora PostgreSQL member: ModifyDBInstance accepts it and the cluster's AutoMinorVersionUpgrade follows, off and on (2026-12-28, one member; what a second member reads is not measured).",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster DBInstanceParameterGroupName': {
     verdict: 'unsettled',
@@ -164,10 +164,6 @@ export const KEPT_REFUSALS_8593: Readonly<
   'AWS::RDS::DBInstance AWS::RDS::DBCluster DomainIAMRoleName': {
     verdict: 'unsettled',
     why: 'Measured on an Aurora PostgreSQL member only with a role that does not exist and no domain: ModifyDBInstance accepts that and the cluster stays as it was, which does not show what a real role does.',
-  },
-  'AWS::RDS::DBInstance AWS::RDS::DBCluster EnableCloudwatchLogsExports': {
-    verdict: 'unsettled',
-    why: "Not measured on a member of a cluster that exports logs: whether an instance call moves the cluster's value is not established.",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster Engine': {
     verdict: 'unsettled',
@@ -192,10 +188,6 @@ export const KEPT_REFUSALS_8593: Readonly<
   'AWS::RDS::DBInstance AWS::RDS::DBCluster MonitoringRoleArn': {
     verdict: 'unsettled',
     why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
-  },
-  'AWS::RDS::DBInstance AWS::RDS::DBCluster PerformanceInsightsRetentionPeriod': {
-    verdict: 'unsettled',
-    why: 'Measured on an Aurora PostgreSQL member only while its cluster does not manage Performance Insights: ModifyDBInstance accepts it and the cluster stays as it was, which does not show a cluster that does.',
   },
   'AWS::RDS::GlobalCluster AWS::RDS::DBCluster': {
     verdict: 'writer',

@@ -82,7 +82,10 @@ import {
   withCertificateRotationInPlace,
   withoutUnappliedMovedAttributes,
 } from './instance-moved-attributes.js';
-import { withoutUnchangedClusterKeys } from './cluster-managed-member-keys.js';
+import {
+  refuseClusterManagedRevert,
+  withoutUnchangedClusterKeys,
+} from './cluster-managed-member-keys.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 
 export async function updateDBInstance(
@@ -96,6 +99,15 @@ export async function updateDBInstance(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating DBInstance ${logicalId}: ${physicalId}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  await refuseClusterManagedRevert.call(
+    this,
+    properties,
+    previousProperties,
+    resourceType,
+    logicalId,
+    physicalId,
+    context
+  );
   const roles = this.desiredAssociatedRoles(properties, resourceType, logicalId, physicalId, false);
   const logExportConfig = logExportsDelta(
     desiredLogExports(properties, resourceType, logicalId, physicalId),

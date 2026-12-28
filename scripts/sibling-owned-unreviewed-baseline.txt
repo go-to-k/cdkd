@@ -47,14 +47,12 @@ AWS::RDS::DBInstance AWS::RDS::DBCluster DBInstanceParameterGroupName
 AWS::RDS::DBInstance AWS::RDS::DBCluster DeleteAutomatedBackups
 AWS::RDS::DBInstance AWS::RDS::DBCluster Domain
 AWS::RDS::DBInstance AWS::RDS::DBCluster DomainIAMRoleName
-AWS::RDS::DBInstance AWS::RDS::DBCluster EnableCloudwatchLogsExports
 AWS::RDS::DBInstance AWS::RDS::DBCluster Engine
 AWS::RDS::DBInstance AWS::RDS::DBCluster EngineLifecycleSupport
 AWS::RDS::DBInstance AWS::RDS::DBCluster MasterUserSecret
 AWS::RDS::DBInstance AWS::RDS::DBCluster MasterUsername
 AWS::RDS::DBInstance AWS::RDS::DBCluster MonitoringInterval
 AWS::RDS::DBInstance AWS::RDS::DBCluster MonitoringRoleArn
-AWS::RDS::DBInstance AWS::RDS::DBCluster PerformanceInsightsRetentionPeriod
 AWS::RDS::GlobalCluster AWS::RDS::DBCluster
 AWS::RTBFabric::ResponderGateway AWS::AutoScaling::AutoScalingGroup
 AWS::RoboMaker::RobotApplicationVersion AWS::RoboMaker::RobotApplication

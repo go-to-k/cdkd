@@ -141,6 +141,7 @@ const ROWS: readonly Row[] = [
   row('EnableIAMDatabaseAuthentication', false, true, { field: 'IAMDatabaseAuthenticationEnabled' }),
   row('EngineVersion', '16.11', '16.13'),
   row('NetworkType', 'IPV4', 'DUAL'),
+  row('PerformanceInsightsRetentionPeriod', 7, 31),
   row('PreferredBackupWindow', '03:00-03:30', '05:00-05:30'),
   row('StorageType', 'aurora', 'aurora-iopt1'),
   row('Port', 5432, 5433),
@@ -401,6 +402,12 @@ beforeEach(() => {
         return { TagList: [] };
       case 'ModifyDBInstanceCommand': {
         const refused = REFUSED_INPUTS.filter((name) => cmd.input[name] !== undefined);
+        if (
+          cmd.input['PerformanceInsightsRetentionPeriod'] !== undefined &&
+          live.cluster['PerformanceInsightsRetentionPeriod'] !== undefined
+        ) {
+          refused.push('PerformanceInsightsRetentionPeriod');
+        }
         if (live.instance['DBClusterIdentifier'] !== undefined && refused.length > 0) {
           throw Object.assign(
             new Error(`The specified DB Instance is a member of a cluster. ${refused.join(' ')}`),
@@ -408,6 +415,9 @@ beforeEach(() => {
           );
         }
         applyModify(live.instance, cmd.input);
+        if (cmd.input['AutoMinorVersionUpgrade'] !== undefined) {
+          live.cluster['AutoMinorVersionUpgrade'] = cmd.input['AutoMinorVersionUpgrade'];
+        }
         return { DBInstance: structuredClone({ ...live.instance }) };
       }
       case 'ModifyDBClusterCommand': {
@@ -578,6 +588,56 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     editCluster(groups);
     expect(await drifted()).toContain('Writer.VPCSecurityGroups');
   });
+
+  it('restores the Performance Insights retention of a member whose cluster has none', async () => {
+    record();
+    delete state.resources['Cluster']!.observedProperties!['PerformanceInsightsRetentionPeriod'];
+    delete live.cluster['PerformanceInsightsRetentionPeriod'];
+    live.instance['PerformanceInsightsRetentionPeriod'] = 31;
+    expect(await drifted()).toEqual(['Writer.PerformanceInsightsRetentionPeriod']);
+    await runDrift(['--revert', '--yes']);
+    expect(live.instance['PerformanceInsightsRetentionPeriod']).toBe(7);
+  });
+
+  it.each(
+    // A changed secret key is withheld on any instance before the call is built.
+    ROWS.filter((r) => r.notRead !== true && r.member !== 'MasterUserSecret').map((r) => [r.member, r] as const)
+  )('--revert refuses %s on a member of an unmanaged cluster and names the cluster', async (_name, r) => {
+    record({ at: 'unmanaged' });
+    changeOnMember(r);
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBInstanceCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain(
+      `cannot restore ${r.member} on this instance: its DB cluster c-1 manages it`
+    );
+  });
+
+  it.each([
+    ['the same', true, true],
+    ['different', true, false],
+  ])(
+    'a member revert of AutoMinorVersionUpgrade never claims the cluster too, %s values declared',
+    async (_name, onMember, onCluster) => {
+      record({
+        member: { AutoMinorVersionUpgrade: onMember },
+        cluster: { AutoMinorVersionUpgrade: onCluster },
+      });
+      state.resources['Writer']!.observedProperties!['AutoMinorVersionUpgrade'] = onMember;
+      live.instance['AutoMinorVersionUpgrade'] = !onMember;
+      live.cluster['AutoMinorVersionUpgrade'] = !onCluster;
+      await runDrift(['--revert', '--yes']);
+      expect(sent('ModifyDBInstanceCommand')).toEqual([
+        expect.objectContaining({ AutoMinorVersionUpgrade: onMember }),
+      ]);
+      expect(sent('ModifyDBClusterCommand')).toEqual([]);
+      const cluster = logged.lines.filter((line) => line.includes('Cluster (AWS::RDS::DBCluster)'));
+      expect(cluster.join('\n')).toContain('could not revert');
+      expect(cluster.join('\n')).not.toMatch(/✓|: reverted/);
+      expect(await drifted()).toEqual(
+        onMember === onCluster ? [] : ['Cluster.AutoMinorVersionUpgrade']
+      );
+    }
+  );
 
   it('leaves out the log exports an earlier baseline holds for the member', async () => {
     record({ earlierBaseline: true });

@@ -136,15 +136,19 @@ member_settings() { # the first two as the member instance repeats them, then it
   aws rds describe-db-instances --db-instance-identifier "${MEMBER}" --region "${REGION}" --output json \
     | jq -r '.DBInstances[0] | "\([.VpcSecurityGroups[].VpcSecurityGroupId] | sort | join(",")) \(.BackupRetentionPeriod) \(.PromotionTier)"'
 }
-wait_member_settings() { # usage: wait_member_settings <expected member_settings line>
+wait_settings() { # usage: wait_settings <cluster_settings|member_settings> <expected line>
   local i got=""
   for i in $(seq 1 60); do
-    got="$(member_settings)" || return 1
-    if [ "${got}" = "$1" ]; then return 0; fi
+    got="$("$1")" || return 1
+    if [ "${got}" = "$2" ]; then return 0; fi
     sleep 10
   done
-  echo "FAIL: the member instance reads '${got}' after 10 min, want '$1'" >&2
+  echo "FAIL: $1 reads '${got}' after 10 min, want '$2'" >&2
   return 1
+}
+wait_available() { # both the cluster and its member instance
+  aws rds wait db-cluster-available --db-cluster-identifier "${CLUSTER}" --region "${REGION}"
+  aws rds wait db-instance-available --db-instance-identifier "${MEMBER}" --region "${REGION}"
 }
 drift_rows() { # prints "<logical id>.<top-level key>" of every reported change, one space apart
   local out rc=0
@@ -171,7 +175,7 @@ MEMBER="$(LOGICAL_ID=Instance; record_field '.physicalId')"
 [ -n "${MEMBER}" ] || { echo "FAIL: no member instance recorded" >&2; exit 1; }
 GROUP="$(aws ec2 describe-security-groups --region "${REGION}" \
   --filters "Name=tag:cdkd-integ-fixture,Values=${FIXTURE_TAG}" --output json \
-  | jq -r '[.SecurityGroups[] | select(.GroupDescription | endswith("/HandEditGroup")) | .GroupId] | join(" ")')"
+  | jq -r '[.SecurityGroups[] | select(.Description | endswith("/HandEditGroup")) | .GroupId] | join(" ")')"
 grep -qE '^sg-[0-9a-f]+$' <<<"${GROUP}" || { echo "FAIL: want one HandEditGroup, got '${GROUP}'" >&2; exit 1; }
 CLUSTER_BEFORE="$(cluster_settings)"
 MEMBER_BEFORE="$(member_settings)"
@@ -180,12 +184,13 @@ ROWS="$(drift_rows)"
 [ -z "${ROWS}" ] || { echo "FAIL: premise: the fresh stack drifts: ${ROWS}" >&2; exit 1; }
 aws rds modify-db-cluster --db-cluster-identifier "${CLUSTER}" --vpc-security-group-ids "${GROUP}" \
   --backup-retention-period 5 --deletion-protection --apply-immediately --region "${REGION}" >/dev/null
-wait_member_settings "${GROUP} 5 1"
-aws rds wait db-instance-available --db-instance-identifier "${MEMBER}" --region "${REGION}"
+wait_settings cluster_settings "${GROUP} 5 true"
+wait_settings member_settings "${GROUP} 5 1"
+wait_available
 aws rds modify-db-instance --db-instance-identifier "${MEMBER}" --promotion-tier 5 \
   --apply-immediately --region "${REGION}" >/dev/null
-wait_member_settings "${GROUP} 5 5"
-[ "$(cluster_settings)" = "${GROUP} 5 true" ] || { echo "FAIL: premise: the cluster does not hold the hand edit" >&2; exit 1; }
+wait_settings member_settings "${GROUP} 5 5"
+wait_available
 WANT_ROWS="Cluster.BackupRetentionPeriod Cluster.DeletionProtection Cluster.VpcSecurityGroupIds Instance.PromotionTier"
 ROWS="$(drift_rows)"
 [ "${ROWS}" = "${WANT_ROWS}" ] || { echo "FAIL: drift reports '${ROWS}', want '${WANT_ROWS}'" >&2; exit 1; }
@@ -198,8 +203,9 @@ if [ "${REVERT_RC}" -ne 0 ]; then
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-[ "$(cluster_settings)" = "${CLUSTER_BEFORE}" ] || { echo "FAIL: the cluster reads '$(cluster_settings)', want '${CLUSTER_BEFORE}'" >&2; exit 1; }
-wait_member_settings "${MEMBER_BEFORE}"
+wait_settings cluster_settings "${CLUSTER_BEFORE}"
+wait_settings member_settings "${MEMBER_BEFORE}"
+wait_available
 ROWS="$(drift_rows)"
 [ -z "${ROWS}" ] || { echo "FAIL: drift after the revert: ${ROWS}" >&2; exit 1; }
 echo "    OK: reported on the cluster, the member's own tier on the member, both reverted, then clean"

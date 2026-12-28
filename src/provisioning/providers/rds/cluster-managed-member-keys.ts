@@ -1,10 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { isReadableResourceEntry } from '../../../state/malformed-resources-bag.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { isCapturedEmpty } from '../../cc-unset-at-capture.js';
 import { undeclaredWrittenDriftKeys } from '../../undeclared-unset-recapture.js';
+import type { RDSProvider } from '../rds-provider.js';
 
 /**
  * Member key to cluster key. ModifyDBInstance refuses these on a cluster member, so a change read
@@ -21,6 +26,7 @@ const CLUSTER_KEY_OF_MEMBER_KEY = {
   Iops: 'Iops',
   MasterUserSecret: 'MasterUserSecret',
   NetworkType: 'NetworkType',
+  PerformanceInsightsRetentionPeriod: 'PerformanceInsightsRetentionPeriod',
   Port: 'Port',
   PreferredBackupWindow: 'PreferredBackupWindow',
   StorageType: 'StorageType',
@@ -36,7 +42,10 @@ function clusterOf(live: Record<string, unknown>): string | undefined {
   return typeof cluster === 'string' && cluster !== '' ? cluster.toLowerCase() : undefined;
 }
 
-/** Drift compares an undeclared key only from a baseline that holds it. */
+/**
+ * Drift compares an undeclared key only from a baseline that holds it. A cluster without a
+ * Performance Insights retention holds none, and its instances set their own.
+ */
 function comparedOnCluster(cluster: ResourceState, key: string): boolean {
   if (hasOwnKey(cluster.properties ?? {}, key)) return true;
   return (
@@ -87,4 +96,46 @@ export function withoutUnchangedClusterKeys(
     if (isDeepStrictEqual(properties[key], previousProperties[key])) delete out[key];
   }
   return out;
+}
+
+const spelled = (value: unknown): string =>
+  Array.isArray(value)
+    ? JSON.stringify(value.map(String).sort())
+    : typeof value === 'object'
+      ? JSON.stringify(value)
+      : String(value);
+
+/** RDS refuses the whole call for one of these, naming no cluster. */
+export async function refuseClusterManagedRevert(
+  this: RDSProvider,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  resourceType: string,
+  logicalId: string,
+  physicalId: string,
+  context: UpdateContext | undefined
+): Promise<void> {
+  const cluster = clusterOf(previousProperties);
+  if (context?.desiredFromAwsReadback !== true || cluster === undefined) return;
+  let changed = CLUSTER_MANAGED_MEMBER_KEYS.filter(
+    (key) =>
+      properties[key] != null && spelled(properties[key]) !== spelled(previousProperties[key])
+  );
+  const retention = 'PerformanceInsightsRetentionPeriod';
+  if (changed.includes(retention)) {
+    // Without a retention on the cluster, the instance sets its own. An unread cluster is RDS's call.
+    const live = await this.describeDBCluster(cluster).catch(() => undefined);
+    if (live?.PerformanceInsightsRetentionPeriod === undefined) {
+      changed = changed.filter((key) => key !== retention);
+    }
+  }
+  if (changed.length === 0) return;
+  throw markNonRetryable(
+    new ProvisioningError(
+      safeMsg`${resourceType} ${logicalId}: drift --revert cannot restore ${changed.join(', ')} on this instance: its DB cluster ${cluster} manages it, and RDS refuses the change on a member. Change it on the cluster, or record the live value with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}`,
+      resourceType,
+      logicalId,
+      physicalId
+    )
+  );
 }

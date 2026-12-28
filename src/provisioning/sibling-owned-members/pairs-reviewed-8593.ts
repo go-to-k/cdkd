@@ -433,8 +433,8 @@ export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
   [
     'AWS::RDS::DBInstance',
     'AWS::RDS::DBCluster',
-    'AllocatedStorage / BackupRetentionPeriod / CopyTagsToSnapshot / DatabaseInsightsMode / DeletionProtection / EnableIAMDatabaseAuthentication / EngineVersion / Iops / ManageMasterUserPassword / MasterUserAuthenticationType / MasterUserPassword / NetworkType / Port / PreferredBackupWindow / PreferredMaintenanceWindow / StorageType',
-    "Measured on an Aurora PostgreSQL 16.11 member: ModifyDBInstance refuses these, except CopyTagsToSnapshot and PreferredMaintenanceWindow, which it accepts for the instance alone; the cluster's description stays as it was after each. An instance of a Multi-AZ DB cluster can only be rebooted (RDS User Guide, not measured). The pair's other keys stay refused in KEPT_REFUSALS_8593.",
+    'AllocatedStorage / BackupRetentionPeriod / CopyTagsToSnapshot / DatabaseInsightsMode / DeletionProtection / EnableCloudwatchLogsExports / EnableIAMDatabaseAuthentication / EngineVersion / Iops / ManageMasterUserPassword / MasterUserAuthenticationType / MasterUserPassword / NetworkType / PerformanceInsightsRetentionPeriod / Port / PreferredBackupWindow / PreferredMaintenanceWindow / StorageType',
+    "Measured on an Aurora PostgreSQL 16.11 member: ModifyDBInstance refuses these, except CopyTagsToSnapshot and PreferredMaintenanceWindow, which it accepts for the instance alone; the cluster's description stays as it was after each. PerformanceInsightsRetentionPeriod and EnableCloudwatchLogsExports: 2026-12-28, on a cluster with a retention and a log export of its own; on a cluster without a retention, the instance's was accepted and the cluster still had none. An instance of a Multi-AZ DB cluster can only be rebooted (RDS User Guide, not measured). The pair's other keys stay refused in KEPT_REFUSALS_8593.",
   ],
   [
     'AWS::RDS::DBInstance',
