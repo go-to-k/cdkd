@@ -1,4 +1,4 @@
-import { adoptUnfinishedNestedCreates } from '../unfinished-nested-creates.js';
+import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
@@ -387,14 +387,13 @@ export async function doDeployWithPrefetch(
       currentState,
       effectiveTemplate
     );
-    await adoptUnfinishedNestedCreates({
+    await nameLeftoverChildren({
       state: currentState,
       stackName,
       region: engine.stackRegion,
       segments: engine.replacementRun.ccCreateSegments,
-      template,
+      declared: effectiveTemplate,
       backend: engine.stateBackend,
-      accountId: () => Promise.resolve(getCurrentNestedStackContext()?.accountId),
       warn: (message) => engine.logger.warn(message),
     });
     captureStoredNoEchoNamingValues(
@@ -605,6 +604,7 @@ export async function doDeployWithPrefetch(
       };
     }
 
+    await engine.options.beforeFirstChange?.();
     // The cleanup of an old copy takes its record off `currentState` before the drain.
     const startedWith = { ...currentState };
     await prepareChangeExecution(engine, {

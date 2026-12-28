@@ -222,11 +222,18 @@ row_mark() { # prints the parent's nested row: none, creating or finished
   aws s3 cp "s3://${STATE_BUCKET}/${PARENT_STATE}" - --region "${REGION}" |
     node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const r=(JSON.parse(s).resources??{})[process.argv[1]];console.log(!r?"none":r.properties?.["cdkd:ChildRecordChanged"]==="creating"?"creating":"finished")})' "${CHILD_ID}"
 }
-expect_mark() { # usage: expect_mark <none|creating|finished>
-  local mark
-  mark="$(row_mark)"
-  if [ "${mark}" != "$1" ]; then
-    echo "FAIL: [${LEFT}] the parent's nested row is '${mark}', expected '$1'" >&2
+MARK=""
+# Checked after an arm's own assertion, so that a leak fails the arm as a leak.
+was_creating() {
+  if [ "${MARK}" != creating ]; then
+    echo "FAIL: [${LEFT}] the parent's nested row was '${MARK}' after its create stopped, expected 'creating'" >&2
+    exit 1
+  fi
+}
+expect_mark() { # usage: expect_mark <none|finished>
+  MARK="$(row_mark)"
+  if [ "${MARK}" != "$1" ]; then
+    echo "FAIL: [${LEFT}] the parent's nested row is '${MARK}', expected '$1'" >&2
     exit 1
   fi
 }
@@ -251,34 +258,49 @@ fail_child() { # usage: fail_child <arm>
   says "$1-deploy" 'Failed to create BadQueue'
   exists "premise: the child's parameter was not created" \
     aws ssm get-parameter --name "/cdkd-integ/${LEFT}/child" --region "${REGION}"
-  expect_mark creating
+  MARK="$(row_mark)"
 }
-kill_in_child() { # usage: kill_in_child <arm>
-  local log="${LOG_DIR}/$1-killed" ready=no
+# The late answer of a custom resource whose deploy was stopped is an object no command reads.
+responses_expire() {
+  local shape
+  shape="$(aws s3api get-bucket-lifecycle-configuration --bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" --output text)"
+  shape="$(tr '\t' ' ' <<<"${shape}")"
+  if [ "${shape}" != "Enabled custom-resource-responses/cdkd-1 1" ]; then
+    echo "FAIL: [${LEFT}] no lifecycle rule expires a late custom resource response (rule: '${shape}')" >&2
+    exit 1
+  fi
+}
+stop_in_child() { # usage: stop_in_child <arm> <KILL|INT>
+  local log="${LOG_DIR}/$1-stopped" ready=no body
   CDKD_TEST_LEFT=slow node "${LOCAL_DIST}" deploy "${LEFT}" --state-bucket "${STATE_BUCKET}" \
-    --region "${REGION}" --yes >"${log}" 2>&1 &
+    --region "${REGION}" --yes --no-rollback >"${log}" 2>&1 &
   DEPLOY_PID=$!
   for _ in $(seq 1 120); do
     kill -0 "${DEPLOY_PID}" 2>/dev/null || break
     # The child's record names the function: only the custom resource is still in flight.
-    if aws s3 cp "s3://${STATE_BUCKET}/${LEFT_CHILD_STATE}" - --region "${REGION}" 2>/dev/null |
-      grep -qF 'AWS::Lambda::Function'; then
+    body="$(aws s3 cp "s3://${STATE_BUCKET}/${LEFT_CHILD_STATE}" - --region "${REGION}" 2>/dev/null || true)"
+    if grep -qF 'AWS::Lambda::Function' <<<"${body}"; then
       ready=yes
       break
     fi
     sleep 1
   done
-  kill -KILL "${DEPLOY_PID}" 2>/dev/null || true
-  wait "${DEPLOY_PID}" 2>/dev/null || true
+  kill "-$2" "${DEPLOY_PID}" 2>/dev/null || true
+  RC=0
+  wait "${DEPLOY_PID}" 2>/dev/null || RC=$?
   DEPLOY_PID=""
-  if [ "${ready}" != yes ]; then
+  if [ "${ready}" != yes ] || [ "${RC}" -eq 0 ]; then
     cat "${log}" >&2
-    echo "FAIL: [${LEFT}] premise: the deploy ended before it could be killed in the child" >&2
+    echo "FAIL: [${LEFT}] premise: the deploy ended (exit ${RC}) before it was stopped in the child" >&2
     exit 1
   fi
-  unlock "${LEFT}" || { echo "FAIL: could not unlock ${LEFT}" >&2; exit 1; }
-  unlock "${CHILD}" || { echo "FAIL: could not unlock ${CHILD}" >&2; exit 1; }
-  expect_mark creating
+  if [ "$2" = KILL ]; then
+    unlock "${LEFT}" || { echo "FAIL: could not unlock ${LEFT}" >&2; exit 1; }
+    unlock "${CHILD}" || { echo "FAIL: could not unlock ${CHILD}" >&2; exit 1; }
+  fi
+  MARK="$(row_mark)"
+  responses_expire
 }
 
 echo "==> [${LEFT}] A: --no-rollback failure, then destroy"
@@ -288,14 +310,20 @@ logged A-destroy node "${LOCAL_DIST}" destroy "${LEFT}" --force \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
 must ok A-destroy
 nothing_left A
+was_creating
 
 echo "==> [${LEFT}] B: --no-rollback failure, then the nested stack leaves the app"
 fail_child B
 export CDKD_TEST_LEFT=none
 logged B-diff node "${LOCAL_DIST}" diff "${LEFT}" --fail-on=destructive \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
-must fails B-diff
-says B-diff "${CHILD_ID}"
+if [ "${RC}" -ne 1 ]; then
+  cat "${LOG_DIR}/B-diff" >&2
+  echo "FAIL: [${LEFT}] B-diff exited ${RC}, expected 1 (a destructive change)" >&2
+  exit 1
+fi
+says B-diff "[-] ${CHILD_ID}"
+was_creating
 logged B-redeploy node "${LOCAL_DIST}" deploy "${LEFT}" --yes \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
 must ok B-redeploy
@@ -310,11 +338,12 @@ must ok B-destroy
 nothing_left B
 
 echo "==> [${LEFT}] C: SIGKILL inside the child, then the same deploy finishes it"
-kill_in_child C
+stop_in_child C KILL
 export CDKD_TEST_LEFT=done
 logged C-redeploy node "${LOCAL_DIST}" deploy "${LEFT}" --yes \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
 must ok C-redeploy
+was_creating
 expect_mark finished
 logged C-destroy node "${LOCAL_DIST}" destroy "${LEFT}" --force \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
@@ -322,11 +351,20 @@ must ok C-destroy
 nothing_left C
 
 echo "==> [${LEFT}] D: SIGKILL inside the child, then destroy"
-kill_in_child D
+stop_in_child D KILL
 logged D-destroy node "${LOCAL_DIST}" destroy "${LEFT}" --force \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
 must ok D-destroy
 nothing_left D
+was_creating
+
+echo "==> [${LEFT}] F: Ctrl-C inside the child, then destroy"
+stop_in_child F INT
+logged F-destroy node "${LOCAL_DIST}" destroy "${LEFT}" --force \
+  --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
+must ok F-destroy
+nothing_left F
+was_creating
 
 # CloudFormation keeps both when the parent is deleted; only a rollback deletes under the second.
 for ARM in E-true E-except; do
@@ -344,6 +382,7 @@ for ARM in E-true E-except; do
   node "${LOCAL_DIST}" state destroy "${CHILD}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes >"${LOG_DIR}/${ARM}-child" 2>&1 || RC=$?
   must ok "${ARM}-child"
   nothing_left "${ARM}"
+  was_creating
 done
 
 cleanup

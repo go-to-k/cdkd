@@ -48,7 +48,7 @@ import {
   replacementOrphanOpFor,
 } from './helpers.js';
 import { markRowOfUnsettledChild } from './unsettled-child.js';
-import { dropRowOfEmptyChild } from '../../unfinished-nested-creates.js';
+import { dropRowOfEmptyChild, noteCreatedChild } from '../../unfinished-nested-creates.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import type { DeployRun } from './run.js';
 import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.js';
@@ -315,6 +315,9 @@ export async function provisionCreateUpdateNode(
         engine.resolvedUpdatePolicies.get(logicalId)
       ),
     };
+    if (markedCreatedId !== undefined && isUnfinishedCreateRow(newResources[logicalId])) {
+      noteCreatedChild(failedOp);
+    }
     failedOperations.push(failedOp);
     engine.secretsRun.previousGenerationIds.add(logicalId);
     const toDiagnose = failureToDiagnose(provisionError);

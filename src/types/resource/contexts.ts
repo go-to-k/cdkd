@@ -218,9 +218,11 @@ export interface CreateContext extends SecretMaskingContext {
 
   /**
    * A nested stack calls it once its create is allowed to start: the row is recorded as unfinished.
-   * The child must not save its first record before the promise settles.
+   * The child must change nothing before the promise resolves; it rejects when no save landed.
    */
   onNestedCreateStarted?: ((physicalId: string) => Promise<void>) | undefined;
+  /** The child's deploy returned, so nothing writes its record any more. */
+  onNestedCreateEnded?: (() => void) | undefined;
 }
 
 export interface RefuseCreateAfterReadsContext extends CreateContext {

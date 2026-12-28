@@ -38,6 +38,8 @@ export function withKeptChildGuard(
       if (op === 'create') await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state);
       // After the refusals: a refused create leaves no row.
       started = onCreateStarted?.();
+      // Awaited before the child's first change; a child that fails sooner never awaits it.
+      started?.catch(() => undefined);
     }
     return read;
   };
@@ -45,19 +47,12 @@ export function withKeptChildGuard(
     get(target, key) {
       if (key === 'getState') return getState;
       const value: unknown = Reflect.get(target, key, target);
-      if (key === 'saveState' && onCreateStarted !== undefined) {
-        // No child record may exist that its parent does not name. The child's save is unchanged.
-        return async (...a: unknown[]) => {
-          await started;
-          return (value as (...a: unknown[]) => unknown).apply(target, a);
-        };
-      }
       return typeof value === 'function'
         ? (value as (...a: unknown[]) => unknown).bind(target)
         : value;
     },
   });
-  return { ...ctx, stateBackend };
+  return { ...ctx, stateBackend, beforeFirstChange: async () => started };
 }
 
 /**

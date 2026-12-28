@@ -93,6 +93,20 @@ export async function buildImportPlan(
     ? createIdentifierBackfillDeps(options.ec2Client)
     : undefined;
 
+  // From the state, not the template: the parent's record goes with the export, and with it the only
+  // row that names the child.
+  for (const [logicalId, row] of Object.entries(state.resources)) {
+    if (!isUnfinishedCreateRow(row)) continue;
+    blocked.push({
+      logicalId,
+      resourceType: NESTED_STACK_RESOURCE_TYPE,
+      reason:
+        `the create of this nested stack never finished, so its state may lack resources. ` +
+        `Deploy the parent stack first (that finishes it, or removes it if the app no longer ` +
+        `declares it), then export.`,
+    });
+  }
+
   for (const [logicalId, raw] of Object.entries(templateResources as Record<string, unknown>)) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const resource = raw as { Type?: string };
@@ -116,16 +130,7 @@ export async function buildImportPlan(
         });
         continue;
       }
-      if (isUnfinishedCreateRow(parentRow)) {
-        blocked.push({
-          logicalId,
-          resourceType,
-          reason:
-            `the create of this nested stack never finished, so its state may lack resources. ` +
-            `Re-deploy the parent stack to finish it, then export.`,
-        });
-        continue;
-      }
+      if (isUnfinishedCreateRow(parentRow)) continue;
       nestedStackRows.push({
         logicalId,
         childStackName: `${parentStackName}~${logicalId}`,

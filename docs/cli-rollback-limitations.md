@@ -293,8 +293,9 @@ cdkd rollback MyStack --revert-failed
 After an automatic rollback that finished there is nothing left to revert, so
 a plain rollback is not refused.
 
-If the run was creating the nested stack, a plain rollback leaves what it made
-and `--revert-failed` deletes it; see
+The exception is a run that was creating the nested stack: a plain rollback is
+not refused. It leaves what the nested stack made, and `--revert-failed` deletes
+it; see
 [A nested stack whose create did not finish](cli-destroy-edge-cases.md#a-nested-stack-whose-create-did-not-finish).
 
 A few failed operations have to wait for others, or for AWS to finish. The

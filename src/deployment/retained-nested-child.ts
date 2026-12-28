@@ -6,7 +6,13 @@ import { markNonRetryable } from './retryable-errors.js';
 import { moveRetainedEntries } from './retained-readoption.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
+import {
+  cdkdRemedy,
+  pasteableCommand,
+  proseQuoted,
+  withheldTargetClause,
+  type PasteableCommand,
+} from '../utils/pasteable-command.js';
 import { isUnfinishedCreateRow } from '../state/nested-child-record.js';
 import { getLogger } from '../utils/logger.js';
 import { removeStackRecord, type StackExportsRemover } from '../state/stack-record-removal.js';
@@ -397,18 +403,31 @@ export async function detachKeptNestedChild(
   return target;
 }
 
-export function destroyChildCommand(child: string, region: string): string {
+function destroyChildRemedy(child: string, region: string): PasteableCommand {
   return pasteableCommand('cdkd state destroy', [
     { value: child, hole: 'stack', opts: { plainIdent: true } },
     { flag: '--stack-region', value: region, hole: 'region' },
-  ]).command;
+  ]);
+}
+
+export function destroyChildCommand(child: string, region: string): string {
+  return destroyChildRemedy(child, region).command;
+}
+
+/** Ends a message: the command may be followed by why it cannot name the stack. */
+export function destroyChildSentence(child: string, region: string): string {
+  const remedy = destroyChildRemedy(child, region);
+  return (
+    `To delete its resources, run: ${remedy.command}` +
+    withheldTargetClause(remedy, 'stack', 'cdkd state destroy', "This nested stack's name")
+  );
 }
 
 function keptUnfinishedChildWarning(child: string, region: string): string {
   return (
     safeMsg`Kept nested stack ${displayStackName(child)} where it is, as its DeletionPolicy retains it: ` +
-    `its create never finished, so it does not become a stack of its own. Its resources stay in AWS; ` +
-    `to delete them, run: ${destroyChildCommand(child, region)}`
+    `its create never finished, so it does not become a stack of its own. ` +
+    destroyChildSentence(child, region)
   );
 }
 
@@ -428,8 +447,7 @@ export async function keepRetainedNestedChild(
   // Its records are not a finished stack's: the failed create's journal still belongs to them.
   const parent = await ctx.stateBackend.getState(ctx.parentStackName, ctx.parentRegion);
   const rows = parent?.state.resources;
-  // A row its record lacks was adopted from the journal, so its create never finished either.
-  if (isReadableBag(rows) && (!rows![logicalId] || isUnfinishedCreateRow(rows![logicalId]))) {
+  if (isReadableBag(rows) && isUnfinishedCreateRow(rows![logicalId])) {
     const child = `${ctx.parentStackName}~${logicalId}`;
     if ((await ctx.stateBackend.getState(child, ctx.parentRegion)) !== null) {
       getLogger().warn(keptUnfinishedChildWarning(child, ctx.parentRegion));

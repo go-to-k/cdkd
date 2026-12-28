@@ -245,8 +245,8 @@ export async function runDriftForStack(
 
       if (isUnfinishedCreateRow(resource)) {
         const unfinished =
-          safeMsg`${logicalId}: the create of this nested stack never finished, so what it holds is not ` +
-          `known to be complete, and it was not checked. A deploy has to finish it first.`;
+          safeMsg`${logicalId}: the create of this nested stack never finished, so the resources ` +
+          `its state records, checked under its own name, may not be all it holds. A deploy has to finish it first.`;
         logger.warn(unfinished);
         unfinishedCreates.push(unfinished);
         outcomes.push({ kind: 'unsupported', logicalId, resourceType: resource.resourceType });

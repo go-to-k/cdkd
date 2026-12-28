@@ -146,7 +146,7 @@ as a nested stack the parent has:
 | `cdkd deploy` of the same app | Continued from what it already holds |
 | `cdkd deploy` of an app without it | Deleted; `cdkd diff` lists the delete |
 | `cdkd rollback` | Left as it is; `--revert-failed` deletes it |
-| `cdkd drift` | Not checked; the report says so |
+| `cdkd drift` | The resources it recorded are checked under its own name; a warning says there may be more |
 | `cdkd export` | Refused until a deploy finishes it |
 
 `DeletionPolicy: Retain` on the nested stack keeps it in each of these cases.
@@ -156,19 +156,24 @@ the same way, as CloudFormation does when you delete the parent. Only a
 rollback of the create deletes it: the automatic one, or
 `cdkd rollback --revert-failed`.
 
+Under `Retain`, `--revert-failed` removes the nested stack from the parent and
+keeps its resources. A deploy of the same app then refuses to create it over
+them. Delete them with the printed `cdkd state destroy` command, or drop the
+record and keep them with `cdkd state orphan`, then deploy.
+
 ### Records an earlier cdkd version wrote
 
-An earlier version recorded such a nested stack only in the parent's rollback
-journal. `cdkd destroy` deletes it when both of these hold:
+An earlier version did not record such a nested stack in the parent, so cdkd
+cannot prove that it may delete it. No command on the parent does. These name
+it and print the `cdkd state destroy` command that deletes it:
 
-- The nested stack's own journal shows that the failed run deployed it.
-- The app you pass still declares it, so its `DeletionPolicy` is known.
+- `cdkd destroy` and `cdkd state destroy` of the parent
+- `cdkd deploy` and `cdkd diff` of an app that no longer declares it, unless the
+  earlier version was killed (`kill -9`)
 
-In any other case cdkd leaves it, names it, and prints the `cdkd state destroy`
-command that deletes it. `cdkd state destroy` of the parent reads no app, so it
-always leaves it. After an earlier version was killed (`kill -9`), only the
-nested stack's own record is left: `cdkd destroy` names it, and `cdkd deploy`
-of the same app refuses to take it over.
+The same holds for a nested stack that `cdkd orphan` removed from the parent. A
+deploy of the same app continues it as before, but refuses to take it over
+after a kill.
 
 ## A damaged state record refuses the destroy
 

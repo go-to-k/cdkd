@@ -316,10 +316,10 @@ export class DeployEngine {
   writeAheadRecord: ((logicalId: string, record: ResourceState) => Promise<void>) | undefined =
     undefined;
   /**
-   * Queues a save of the live records; settles, never rejects, once that save ended.
+   * Saves the live records, once more if that save fails; rejects when neither landed.
    * @internal
    */
-  saveRecordSoon: ((logicalId: string) => Promise<void>) | undefined = undefined;
+  saveRecordNow: ((logicalId: string) => Promise<void>) | undefined = undefined;
   /** @internal */
   stackRecordsView: StackRecordsView | undefined = undefined;
   /** @internal */
