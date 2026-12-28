@@ -5,6 +5,7 @@ import type { ExpectedBaseline } from '../../../deployment/expected-baseline.js'
 
 const UNSEEDED_REASONS: Record<ExpectedBaseline['unseeded'][number]['reason'], string> = {
   secret: 'holds a secret',
+  'secret-beside': 'holds a secret; the settings beside it are reported',
   'tags-shape': 'tags in a shape cdkd cannot merge',
   unresolved: 'holds a reference cdkd could not resolve',
 };
@@ -16,10 +17,14 @@ export function reportDeployedDifferences(
   outcomes: ReadonlyMap<string, { resourceType: string; outcome: ExpectedBaseline }>
 ): void {
   const sorted = [...outcomes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const seeded = sorted.filter(([, o]) => o.outcome.seeded.length > 0);
+  const fully = (o: ExpectedBaseline): string[] =>
+    o.seeded.filter(
+      (key) => !o.unseeded.some((u) => u.key === key && u.reason === 'secret-beside')
+    );
+  const seeded = sorted.filter(([, o]) => fully(o.outcome).length > 0);
   if (seeded.length > 0) {
     const listed = seeded
-      .map(([id, o]) => safeMsg`${logicalIdShown(id)} (${o.outcome.seeded.join(', ')})`)
+      .map(([id, o]) => safeMsg`${logicalIdShown(id)} (${fully(o.outcome).join(', ')})`)
       .join(', ');
     logger.info(
       safeMsg`${seeded.length} migrated resource(s) in ${stackLabel} differ in AWS from the template CloudFormation last deployed: ${listed}. ` +

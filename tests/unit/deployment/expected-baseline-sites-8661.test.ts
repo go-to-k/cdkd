@@ -238,8 +238,9 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       read: { Cfg: { a: 'plain', b: 2 } },
       provider: provider(() => ({})),
     });
-    expect(kept).toMatchObject({ seeded: [], unseeded: [{ key: 'Cfg', reason: 'secret' }] });
-    expect(kept.baseline).toEqual({ Cfg: { a: 'plain', b: 2 } });
+    // The plain member beside the secret keeps the earlier value (#9581); the secret keeps the read.
+    expect(kept).toMatchObject({ seeded: ['Cfg'], unseeded: [] });
+    expect(kept.baseline).toEqual({ Cfg: { a: 'plain', b: 1 } });
     const tags = await baselineHoldingExpected({
       logicalId: ID,
       record: record({ Tags: 'not-a-tag-list' }),

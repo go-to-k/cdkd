@@ -87,6 +87,11 @@ interface Row {
    * the mask.
    */
   readonly closedByMask?: boolean;
+  /**
+   * Refused, and a replay writes the record's wrong literal over the secret, as a plain member
+   * beside a secret keeps the recorded value (#9581): the baseline would claim a value AWS lacks.
+   */
+  readonly wrongLiteral?: string;
   readonly expectedOnReplay?: Record<string, unknown>;
   readonly needle?: string;
 }
@@ -243,6 +248,7 @@ const ROWS: readonly Row[] = [
     readback: { Detail: { kept: PLAINTEXT, dropped: PLAINTEXT_2 } },
     refused: true,
     needle: PLAINTEXT_2,
+    wrongLiteral: 'dev-placeholder',
     why:
       'a surviving sibling reference must not vouch for the dropped one — and ' +
       'the secrets differ, so the derived-needle pass cannot rescue it either',
@@ -1255,12 +1261,20 @@ describe('cdkd import: which resources may take an observedProperties baseline (
   it('the premise holds: every refused row was refused over something REAL', async () => {
     let provenByPlaintext = 0;
     let provenByMask = 0;
+    let provenByWrongLiteral = 0;
     for (const row of ROWS.filter((r) => r.refused && !r.overRefusal)) {
       const { persisted } = await classify(row);
       const { observed: redacted } = await captureVia(row, persisted, new Set());
       const json = JSON.stringify(redacted);
       const needle = row.needle ?? PLAINTEXT;
-      if (row.closedByMask) {
+      if (row.wrongLiteral !== undefined) {
+        expect(json, `${row.name}: the plaintext survived the capture`).not.toContain(needle);
+        expect(
+          json,
+          `${row.name}: refused, but capturing keeps neither the plaintext nor the wrong literal`
+        ).toContain(row.wrongLiteral);
+        provenByWrongLiteral++;
+      } else if (row.closedByMask) {
         expect(
           json,
           `${row.name}: marked closedByMask, but the plaintext survived the capture — ` +
@@ -1286,7 +1300,8 @@ describe('cdkd import: which resources may take an observedProperties baseline (
         provenByPlaintext++;
       }
     }
-    expect(provenByPlaintext, 'the loop ran over every refusal earned by a PLAINTEXT').toBe(26);
+    expect(provenByPlaintext, 'the loop ran over every refusal earned by a PLAINTEXT').toBe(25);
+    expect(provenByWrongLiteral, 'the loop ran over every refusal earned by a WRONG LITERAL').toBe(1);
     expect(provenByMask, 'the loop ran over every refusal earned by a MASK').toBe(4);
   });
 });
