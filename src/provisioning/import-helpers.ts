@@ -74,8 +74,9 @@ export function unknownParentError(
       `${isPlainImportJson(value) ? JSON.stringify(value) : VALUE_NOT_SHOWN} is not known as ` +
       `${shape} during import. If the ${noun} is in this stack, import it in the same run ` +
       `(--resource ${commandHole('parentLogicalId')}=${commandHole('parentId')}). Otherwise write ` +
-      `the literal value of ${property} in the template and re-run; the reference can go back ` +
-      `after the import.`
+      `the literal value of ${property} in the template and import only this resource, without ` +
+      `--migrate-from-cloudformation (--resource ${remedyLogicalId(input.logicalId)}=` +
+      `${commandHole('physicalId')}); the reference can go back after the import.`
   );
 }
 

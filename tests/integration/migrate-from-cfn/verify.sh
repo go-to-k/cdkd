@@ -479,6 +479,8 @@ assert_get_att_children_gone() {
   local state
   assert_gone "AppConfig environment ${GA_ENV} outlived the destroy" \
     aws appconfig get-environment --region "${REGION}" --application-id "${GA_APP}" --environment-id "${GA_ENV}"
+  assert_gone "AppConfig application ${GA_APP} outlived the destroy" \
+    aws appconfig get-application --region "${REGION}" --application-id "${GA_APP}"
   assert_gone "queue ${GA_QUEUE} (and its policy) outlived the destroy" \
     aws sqs get-queue-attributes --region "${REGION}" --queue-url "${GA_QUEUE}" --attribute-names Policy
   assert_gone "network ACL ${GA_ACL} (and its entry) outlived the destroy" \

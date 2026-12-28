@@ -195,6 +195,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       physicalId: result.physicalId,
       ...shownPhysicalId(result.physicalId, printingBagWith(result.physicalId)),
       ...(task.overrideReadsSecret === true && { idFromSecret: true }),
+      ...(override !== undefined && overrideFromCloudFormation !== true && { idFromUser: true }),
       ...(result.attributes !== undefined && { attributes: result.attributes }),
       provisionedBy: route.provisionedBy,
     };

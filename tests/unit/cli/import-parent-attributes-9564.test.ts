@@ -43,6 +43,12 @@ describe('a Fn::GetAtt of a resource imported in this run (#9564)', () => {
       'Name',
       'bus',
     ],
+    [
+      'a read-only attribute that equals the id',
+      { resourceType: 'AWS::CodeCommit::Repository', physicalId: 'repo', attributes: { Name: 'repo' } },
+      'Name',
+      'repo',
+    ],
   ] as const)('is %s', async (_what, parent, attribute, value) => {
     expect(await ask(parent, attribute)).toBe(value);
   });
@@ -112,6 +118,41 @@ describe('a Fn::GetAtt of a resource imported in this run (#9564)', () => {
     ],
   ] as const)('is left as written for %s', async (_what, parent, attribute) => {
     expect(await ask(parent as Partial<ImportRow>, attribute)).toEqual(getAtt(attribute));
+  });
+
+  // AWS answers a lookup by an alias or a shortened ARN too, and most imports record what was typed.
+  it.each([
+    ['AWS::KMS::Key', 'alias/orders', 'KeyId', {}],
+    ['AWS::KMS::Key', 'alias/orders', 'KeyId', { KeyId: 'alias/orders' }],
+    ['AWS::Events::EventBus', 'bus', 'Name', { Name: 'bus' }],
+    ['AWS::StepFunctions::StateMachine', 'arn:aws:states:us-east-1:123456789012:stateMachine:s', 'Arn', {}],
+    ['AWS::SQS::Queue', 'https://queue.amazonaws.com/123456789012/q', 'QueueUrl', {}],
+  ])('is left as written for %s %s typed by the user, not from CloudFormation', async (resourceType, physicalId, attribute, attributes) => {
+    const parent = { resourceType, physicalId, attributes };
+    expect(await ask({ ...parent, idFromUser: true }, attribute)).toEqual(getAtt(attribute));
+    expect(await ask(parent, attribute)).toBe(physicalId);
+  });
+
+  it.each([
+    ['AWS::EC2::VPC', 'vpc-0123456789abcdef0', 'VpcId'],
+    ['AWS::EC2::VPC', 'vpc-01234567', 'VpcId'],
+    ['AWS::KMS::Key', '01234567-89ab-cdef-0123-456789abcdef', 'KeyId'],
+    ['AWS::KMS::Key', `mrk-${'0a'.repeat(16)}`, 'KeyId'],
+    ['AWS::EMR::Cluster', 'j-2AXXXXXXGAPLF', 'Id'],
+    ['AWS::Route53::HostedZone', 'Z0123456789ABC', 'Id'],
+    ['AWS::SQS::Queue', QUEUE, 'QueueUrl'],
+    ['AWS::SNS::Topic', TOPIC, 'TopicArn'],
+  ])('is the id of %s typed as %s, which has one spelling', async (resourceType, physicalId, attribute) => {
+    expect(await ask({ resourceType, physicalId, idFromUser: true }, attribute)).toBe(physicalId);
+  });
+
+  it('is what AWS answered for an id the user typed', async () => {
+    const typed = { physicalId: 'app1', idFromUser: true } as const;
+    const read = { resourceType: 'AWS::Kinesis::Stream', attributes: { Arn: TOPIC } };
+    expect(await ask({ ...typed, ...read }, 'Arn')).toBe(TOPIC);
+    const app = { ...typed, resourceType: 'AWS::AppConfig::Application', provisionedBy: 'cc-api' } as const;
+    expect(await ask({ ...app, attributes: { ApplicationId: 'app1' } }, 'ApplicationId')).toBe('app1');
+    expect(await ask(app, 'ApplicationId')).toEqual(getAtt('ApplicationId'));
   });
 
   it('is left for a resource this run did not import', async () => {

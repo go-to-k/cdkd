@@ -346,7 +346,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         });
         const removed = deployedOnlyResource.get(logicalId);
         return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
-      }
+      },
+      (logicalId) => deployedPropertiesOf(deployedTemplate, logicalId)
     );
   await refuseImportPropertyViolations(
     dispatchResources.filter((r) => !selectiveMode || overrides.has(r.logicalId)),

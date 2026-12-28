@@ -38,8 +38,12 @@ function refTargets(value: unknown, out: Set<string>): void {
   for (const v of Object.values(obj)) refTargets(v, out);
 }
 
+/** The properties CloudFormation deployed: an import can read a reference only they have. */
+export type DeployedPropertiesLookup = (logicalId: string) => Record<string, unknown> | undefined;
+
 export function inRefOrder<T extends { logicalId: string; resource: TemplateResource }>(
-  resources: readonly T[]
+  resources: readonly T[],
+  deployedOf: DeployedPropertiesLookup = () => undefined
 ): T[] {
   const byId = new Map(resources.map((r) => [r.logicalId, r]));
   const ordered: T[] = [];
@@ -49,6 +53,7 @@ export function inRefOrder<T extends { logicalId: string; resource: TemplateReso
     state.set(entry.logicalId, 'visiting');
     const targets = new Set<string>();
     refTargets(entry.resource.Properties, targets);
+    refTargets(deployedOf(entry.logicalId), targets);
     for (const id of targets) {
       const target = byId.get(id);
       if (target && id !== entry.logicalId) visit(target);
@@ -89,12 +94,13 @@ export async function dispatchInRefOrder<
     entry: T,
     refValues: Map<string, string>,
     imported: ReadonlyMap<string, ImportRow>
-  ) => Promise<ImportRow>
+  ) => Promise<ImportRow>,
+  deployedOf?: DeployedPropertiesLookup
 ): Promise<ImportRow[]> {
   const refValues = new Map(overrides);
   const imported = new Map<string, ImportRow>();
   const rows: ImportRow[] = [];
-  for (const entry of inRefOrder(resources)) {
+  for (const entry of inRefOrder(resources, deployedOf)) {
     const row = await importRow(entry, refValues, imported);
     rows.push(row);
     if (row.outcome === 'imported') imported.set(entry.logicalId, row);

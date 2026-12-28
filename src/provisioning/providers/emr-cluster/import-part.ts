@@ -50,18 +50,23 @@ export async function importClusterPart(
   }
   const declared = input.properties[roleProperty];
   const actual = live[roleProperty];
-  // Destroy scales a TASK part to 0, so another role's part must not be adopted. CloudFormation's
-  // own id already names this resource, so its unresolved role is accepted.
-  const ownButUnresolved =
-    input.knownPhysicalIdFromCloudFormation === true && typeof declared === 'object';
-  if (!ownButUnresolved && declared !== actual) {
+  // Destroy scales a TASK part to 0, going by the recorded role, so the role must be known to match.
+  if (typeof declared !== 'string') {
+    throw new Error(
+      `Cannot import ${subject}: ${roleProperty} is not known during import, and cdkd destroy goes ` +
+        `by it. Write its literal value in the template and import only this resource, without ` +
+        `--migrate-from-cloudformation (--resource ${remedyLogicalId(input.logicalId)}=` +
+        `${commandHole('physicalId')}).`
+    );
+  }
+  if (declared !== actual) {
     const shown = (value: unknown): string =>
       typeof value === 'string' && isPlainImportValue(value) ? value : VALUE_NOT_SHOWN;
     throw new Error(
       `Refusing to import ${subject}: ${roleProperty} is ${shown(declared)} in the template, but ` +
         `${shown(actual)} on the instance ${noun} with the given id in cluster ${clusterId}. ` +
         `Re-run with --resource ${remedyLogicalId(input.logicalId)}=${commandHole('physicalId')}, ` +
-        `the id of the ${noun} the template describes; ${roleProperty} must be a literal.`
+        `the id of the ${noun} the template describes.`
     );
   }
   return { physicalId: id, attributes: { Id: id, [part.idAttribute]: id } };

@@ -505,10 +505,13 @@ keeps the construct path in template metadata.
 A resource that names another by `Ref` or `Fn::GetAtt` is looked up after it.
 Once the other resource is imported, its value replaces the reference, so a
 Route 53 record finds the hosted zone imported in the same run. For
-`Fn::GetAtt` this covers the attribute that is the resource's id, and the
-attributes the import read. Any other `Fn::GetAtt`, and one of a resource the
-run did not import, stays as written, and a resource that cannot be looked up
-without it fails with the reason.
+`Fn::GetAtt` this covers an attribute whose value is text and that is the
+resource's id, or that the import read and is read-only. Any other
+`Fn::GetAtt`, and one of a resource the run did not import, stays as written.
+So does one that would give an id you typed with `--resource`, when AWS also
+accepts other spellings of that id, such as the alias of a KMS key: type the
+key id. A resource that cannot be looked up without the value is not imported;
+the summary names it, for most types with the property that is unknown.
 
 [How the lookups can fall short](import-reference.md#how-the-lookups-can-fall-short)
 covers a missing permission and a name built from the account or region.

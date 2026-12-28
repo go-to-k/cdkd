@@ -170,10 +170,16 @@ describe('SNSTopicPolicyProvider', () => {
         });
       });
 
-      it('skips an unresolved deployed entry and keeps the literal ones', async () => {
-        await expect(
-          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [{ Ref: 'Other' }, TOPIC_ARN])
-        ).resolves.toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN_2 } });
+      it('refuses a list with an unresolved deployed entry: destroy would leave its policy', async () => {
+        for (const deployed of [
+          [{ Ref: 'Other' }, TOPIC_ARN],
+          [{ Ref: 'Other' }, TOPIC_ARN_2],
+          [{ Ref: 'Other' }, { Ref: 'Another' }],
+        ]) {
+          await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], deployed)).rejects.toThrow(
+            'Topics holds a value not known during import'
+          );
+        }
       });
 
       it('with no deployed list, or no topic ARN in it, records the CloudFormation id topic alone', async () => {

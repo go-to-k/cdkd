@@ -34,12 +34,15 @@ const cc = (id: string): Aws => ({
 
 interface Parent {
   id: string;
+  /** CloudFormation's id, where cdkd records another one. */
+  cfnId?: string;
   aws: Aws;
 }
 const LISTENER = arn('elasticloadbalancing', 'listener/app/lb/1/2');
 const TOPIC = arn('sns', 'topic');
 const QUEUE = `https://sqs.us-east-1.amazonaws.com/${ACCOUNT}/q`;
 const STREAM = arn('kinesis', 'stream/st');
+const CERTIFICATE = arn('acm', 'certificate/c');
 const FUNCTION = arn('lambda', 'web-function/fn');
 const DESTINATION = arn('logs', 'delivery-destination:dd');
 const PARENTS: Record<string, Parent> = {
@@ -79,6 +82,18 @@ const PARENTS: Record<string, Parent> = {
   'AWS::Logs::DeliveryDestination': {
     id: 'dd',
     aws: { GetDeliveryDestination: () => ({ deliveryDestination: { name: 'dd', arn: DESTINATION } }) },
+  },
+  'AWS::CertificateManager::Certificate': {
+    id: CERTIFICATE,
+    aws: { DescribeCertificate: () => ({ Certificate: { CertificateArn: CERTIFICATE, Status: 'ISSUED' } }) },
+  },
+  'AWS::CodeCommit::Repository': {
+    id: 'repo',
+    cfnId: 'repo-id',
+    aws: {
+      ListRepositories: () => ({ repositories: [{ repositoryName: 'repo', repositoryId: 'repo-id' }] }),
+      GetRepository: () => ({ repositoryMetadata: { repositoryName: 'repo', repositoryId: 'repo-id' } }),
+    },
   },
   'AWS::Kinesis::Stream': {
     id: 'st',
@@ -159,7 +174,15 @@ const CHILDREN: Readonly<Record<string, readonly Child[]>> = {
     { property: 'Queues', parent: 'AWS::SQS::Queue', attribute: 'QueueUrl', value: QUEUE, wrap: list, cfnId: 'S-Pol-1' },
   ],
   'AWS::SNS::TopicPolicy': [
-    { property: 'Topics', parent: 'AWS::SNS::Topic', attribute: 'TopicArn', value: TOPIC, wrap: list, cfnId: TOPIC },
+    {
+      property: 'Topics',
+      parent: 'AWS::SNS::Topic',
+      attribute: 'TopicArn',
+      value: TOPIC,
+      wrap: list,
+      // An update took this topic off the list, so only the deployed list gives the recorded one.
+      cfnId: `${TOPIC}-before`,
+    },
   ],
   'AWS::EC2::NetworkAclEntry': [
     {
@@ -171,7 +194,10 @@ const CHILDREN: Readonly<Record<string, readonly Child[]>> = {
       cfnId: 'S-Entry-1',
       aws: {
         DescribeNetworkAcls: () => ({
-          NetworkAcls: [{ NetworkAclId: 'acl-0a1', Entries: [{ RuleNumber: 100, Egress: true }] }],
+          NetworkAcls: [{ NetworkAclId: 'acl-0a1', Entries: [
+            { RuleNumber: 100, Egress: false },
+            { RuleNumber: 100, Egress: true },
+          ] }],
         }),
       },
     },
@@ -241,6 +267,31 @@ const CHILDREN: Readonly<Record<string, readonly Child[]>> = {
           }),
       },
     },
+    {
+      property: 'Certificates',
+      parent: 'AWS::CertificateManager::Certificate',
+      attribute: 'CertificateArn',
+      value: CERTIFICATE,
+      wrap: (CertificateArn) => [{ CertificateArn }],
+      properties: { ListenerArn: LISTENER },
+      cfnId: 'S-Cert-1',
+      aws: { DescribeListenerCertificates: () => ({ Certificates: [{ CertificateArn: CERTIFICATE }] }) },
+    },
+  ],
+  'AWS::ECR::Repository': [
+    {
+      property: 'RepositoryName',
+      parent: 'AWS::CodeCommit::Repository',
+      attribute: 'Name',
+      value: 'repo',
+      aws: {
+        DescribeRepositories: (i) =>
+          when(i.repositoryNames?.[0] === 'repo', {
+            repositories: [{ repositoryName: 'repo', repositoryArn: arn('ecr', 'repository/repo') }],
+          }),
+      },
+      refDiffers: true,
+    },
   ],
   'AWS::EMR::InstanceFleetConfig': [
     {
@@ -284,6 +335,17 @@ const CHILDREN: Readonly<Record<string, readonly Child[]>> = {
       properties: {
         RecordSets: [{ Name: 'www.example.com', Type: 'A', TTL: '60', ResourceRecords: ['203.0.113.5'] }],
       },
+      cfnId: 'S-Group-1',
+      aws: RECORDS,
+    },
+    {
+      property: 'RecordSets',
+      parent: 'AWS::Route53::HostedZone',
+      attribute: 'Id',
+      value: 'Z1',
+      wrap: (HostedZoneId) => [
+        { HostedZoneId, Name: 'www.example.com', Type: 'A', TTL: '60', ResourceRecords: ['203.0.113.5'] },
+      ],
       cfnId: 'S-Group-1',
       aws: RECORDS,
     },
@@ -365,7 +427,6 @@ const CHILDREN: Readonly<Record<string, readonly Child[]>> = {
 /** Read by import(), but no attribute of another resource gives the value. */
 const TAKES_NO_ATTRIBUTE: Readonly<Record<string, readonly string[]>> = {
   'AWS::EC2::NetworkAclEntry': ['RuleNumber', 'Egress'],
-  'AWS::ElasticLoadBalancingV2::ListenerCertificate': ['Certificates'],
   'AWS::Glue::Connection': ['ConnectionInput', 'CatalogId'],
   'AWS::Glue::Database': ['DatabaseInput', 'CatalogId'],
   'AWS::Glue::Table': ['DatabaseName', 'TableInput', 'CatalogId'],
@@ -374,10 +435,21 @@ const TAKES_NO_ATTRIBUTE: Readonly<Record<string, readonly string[]>> = {
   'AWS::Lambda::WebFunctionEndpoint': ['EndpointName'],
   'AWS::Logs::Delivery': ['DeliverySourceName'],
   'AWS::Route53::RecordSet': ['Type', 'SetIdentifier'],
-  'AWS::Route53::RecordSetGroup': ['RecordSets', 'HostedZoneName'],
+  'AWS::Route53::RecordSetGroup': ['HostedZoneName'],
   'AWS::S3::BucketPolicy': ['Bucket'],
   'AWS::SSM::Parameter': ['Value'],
   'AWS::Scheduler::Schedule': ['GroupName'],
+};
+
+/** The given id names the resource without the property: recorded as with it, or as given. */
+const NOT_NEEDED: Readonly<Record<string, 'as with it' | 'as given'>> = {
+  'AWS::EC2::VPCGatewayAttachment VpcId': 'as with it',
+  'AWS::Kinesis::StreamConsumer ConsumerName': 'as with it',
+  'AWS::Route53::HostedZone Name': 'as with it',
+  // Delete addresses these by the recorded properties, resolved after the imports.
+  'AWS::Route53::RecordSet Name': 'as with it',
+  'AWS::Route53::RecordSet Type': 'as given',
+  'AWS::Route53::RecordSetGroup RecordSets': 'as given',
 };
 
 /** A resource's own name: `Name`, or `<type>Name` with a service prefix or suffix. */
@@ -444,58 +516,194 @@ describe('a child whose parent is named by an attribute of a resource in the sam
     expect(uncovered).toEqual([]);
   });
 
-  it.each(cases)('$type $property from $parent $attribute', async (child) => {
+  const importChild = async (
+    child: (typeof cases)[number],
+    reference: unknown,
+    unresolved?: string
+  ): Promise<{ row: ImportRow; given: unknown }> => {
     const parent = PARENTS[child.parent]!;
     const wrap = child.wrap ?? ((value: unknown) => value);
-    const run = async (reference: unknown): Promise<{ row: ImportRow; given: unknown }> => {
-      let current = '';
-      vi.spyOn(smithyClient, 'send').mockImplementation(async (command) => {
-        const name = command.constructor.name.replace(/Command$/, '');
-        const aws = current === 'Parent' ? parent.aws : (child.aws ?? {});
-        return aws[name]?.((command as { input: Input }).input) ?? {};
-      });
-      const provider = registry.getProvider(child.type);
-      const lookup = vi.spyOn(provider, 'import');
-      const rows = await dispatchInRefOrder(
-        // The child is written first: the order of the template must not matter.
+    const properties = {
+      ...child.properties,
+      ...(unresolved && { [unresolved]: { 'Fn::If': ['C', 'a', 'b'] } }),
+      [child.property]: wrap(reference),
+    };
+    let current = '';
+    vi.spyOn(smithyClient, 'send').mockImplementation(async (command) => {
+      const name = command.constructor.name.replace(/Command$/, '');
+      const aws = current === 'Parent' ? parent.aws : (child.aws ?? {});
+      return aws[name]?.((command as { input: Input }).input) ?? {};
+    });
+    const lookup = vi.spyOn(registry.getProvider(child.type), 'import');
+    const rows = await dispatchInRefOrder(
+      // The child is written first: the order of the template must not matter.
+      [
+        { logicalId: 'Child', resource: { Type: child.type, Properties: properties } },
+        { logicalId: 'Parent', resource: { Type: child.parent, Properties: {} } },
+      ],
+      new Map([...(child.cfnId ? ([['Child', child.cfnId]] as const) : []), ['Parent', parent.cfnId ?? parent.id]]),
+      ({ logicalId, resource }, overrides, imported) => {
+        current = logicalId;
+        return importOne({
+          logicalId,
+          resource,
+          stackName: 'S',
+          region: 'us-east-1',
+          providerRegistry: registry,
+          override: logicalId === 'Child' ? child.cfnId : (parent.cfnId ?? parent.id),
+          overrides,
+          imported,
+          overrideFromCloudFormation: true,
+          cloudFormationDeployedProperties: resource.Properties,
+        });
+      }
+    );
+    expect(rows[1]).toMatchObject({ outcome: 'imported', physicalId: parent.id });
+    const given = lookup.mock.calls.find(([input]) => input.logicalId === 'Child')?.[0].properties;
+    vi.restoreAllMocks();
+    return { row: rows[0]!, given };
+  };
+
+  it.each(cases)('$type $property from $parent $attribute', async (child) => {
+    const literal = await importChild(child, child.value);
+    expect(literal.row.outcome, literal.row.reason).toBe('imported');
+    expect(await importChild(child, { 'Fn::GetAtt': ['Parent', child.attribute] })).toEqual(literal);
+    expect(await importChild(child, { 'Fn::GetAtt': `Parent.${child.attribute}` })).toEqual(literal);
+    if (!child.refDiffers) expect(await importChild(child, { Ref: 'Parent' })).toEqual(literal);
+  });
+
+  // With the parent known, the lookup goes on to the properties beside it.
+  it.each(cases.flatMap((child) => Object.keys(child.properties ?? {}).map((beside) => ({ ...child, beside }))))(
+    '$type does not guess an unresolved $beside once $property is known',
+    async ({ beside, ...child }) => {
+      const reference = { 'Fn::GetAtt': ['Parent', child.attribute] };
+      const { row } = await importChild(child, reference, beside);
+      const key = `${child.type} ${beside}`;
+      if (Object.hasOwn(NOT_NEEDED, key)) {
+        const known = (await importChild(child, reference)).row.physicalId;
+        const id = NOT_NEEDED[key] === 'as given' ? child.cfnId : known;
+        expect(row).toMatchObject({ outcome: 'imported', physicalId: id });
+      } else {
+        expect([key, row.outcome]).not.toEqual([key, 'imported']);
+      }
+    }
+  );
+
+  const importEntry = (fromCloudFormation: boolean, properties: Input, deployed?: Input) => {
+    vi.spyOn(smithyClient, 'send').mockImplementation(async () => ({
+      NetworkAcls: [
+        {
+          NetworkAclId: 'acl-0a1',
+          Entries: [
+            { RuleNumber: 100, Egress: false },
+            { RuleNumber: 100, Egress: true },
+          ],
+        },
+      ],
+    }));
+    return importOne({
+      logicalId: 'Entry',
+      resource: { Type: 'AWS::EC2::NetworkAclEntry', Properties: { NetworkAclId: 'acl-0a1', ...properties } },
+      stackName: 'S',
+      region: 'us-east-1',
+      providerRegistry: registry,
+      override: 'S-Entry-1',
+      overrides: new Map(),
+      ...(fromCloudFormation && { overrideFromCloudFormation: true }),
+      ...(deployed && { cloudFormationDeployedProperties: { NetworkAclId: 'acl-0a1', ...deployed } }),
+    });
+  };
+  const either = { 'Fn::If': ['C', true, false] };
+
+  it('takes the direction of a network ACL rule from the deployed template', async () => {
+    const synthesized = { RuleNumber: 100, Egress: either };
+    const row = await importEntry(true, synthesized, { RuleNumber: 100, Egress: true });
+    expect(row).toMatchObject({ outcome: 'imported', physicalId: 'acl-0a1|100|true' });
+    expect(await importEntry(true, { RuleNumber: 100 })).toMatchObject({
+      physicalId: 'acl-0a1|100|false',
+    });
+  });
+
+  it.each([
+    ['Egress', { RuleNumber: 100, Egress: either }],
+    ['RuleNumber', { RuleNumber: either, Egress: true }],
+    ['NetworkAclId', { NetworkAclId: either, RuleNumber: 100 }],
+  ])('fails a network ACL rule whose %s is unknown, with the cause', async (property, properties) => {
+    for (const row of [
+      await importEntry(true, { RuleNumber: 100 }, properties),
+      await importEntry(false, properties),
+    ]) {
+      expect(row.outcome).toBe('failed');
+      expect(row.reason).toContain(`${property} {"Fn::If":["C",true,false]} is not known as`);
+    }
+  });
+
+  it('gives a child no alias typed for its key, but the key id CloudFormation gave', async () => {
+    const target = { 'Fn::GetAtt': ['Key', 'KeyId'] };
+    const given = async (id: string, fromCloudFormation: boolean): Promise<unknown> => {
+      vi.spyOn(smithyClient, 'send').mockImplementation(async () => ({ KeyMetadata: { KeyId: 'k' } }));
+      const lookup = vi.spyOn(registry.getProvider('AWS::KMS::Alias'), 'import');
+      await dispatchInRefOrder(
         [
-          {
-            logicalId: 'Child',
-            resource: {
-              Type: child.type,
-              Properties: { ...child.properties, [child.property]: wrap(reference) },
-            },
-          },
-          { logicalId: 'Parent', resource: { Type: child.parent, Properties: {} } },
+          { logicalId: 'Alias', resource: { Type: 'AWS::KMS::Alias', Properties: { TargetKeyId: target } } },
+          { logicalId: 'Key', resource: { Type: 'AWS::KMS::Key', Properties: {} } },
         ],
-        new Map([
-          ...(child.cfnId ? ([['Child', child.cfnId]] as const) : []),
-          ['Parent', parent.id],
-        ]),
-        ({ logicalId, resource }, overrides, imported) => {
-          current = logicalId;
-          return importOne({
+        new Map([['Key', id]]),
+        ({ logicalId, resource }, overrides, imported) =>
+          importOne({
             logicalId,
             resource,
             stackName: 'S',
             region: 'us-east-1',
             providerRegistry: registry,
-            override: logicalId === 'Child' ? child.cfnId : parent.id,
+            override: overrides.get(logicalId),
             overrides,
             imported,
-            overrideFromCloudFormation: true,
-          });
-        }
+            ...(fromCloudFormation && { overrideFromCloudFormation: true }),
+          })
       );
-      expect(rows[1]).toMatchObject({ outcome: 'imported', physicalId: parent.id });
-      const given = lookup.mock.calls.find(([input]) => input.logicalId === 'Child')?.[0].properties;
+      const seen = lookup.mock.calls.find(([input]) => input.logicalId === 'Alias')![0].properties['TargetKeyId'];
       vi.restoreAllMocks();
-      return { row: rows[0]!, given };
+      return seen;
     };
-    const literal = await run(child.value);
-    expect(literal.row.outcome, literal.row.reason).toBe('imported');
-    expect(await run({ 'Fn::GetAtt': ['Parent', child.attribute] })).toEqual(literal);
-    expect(await run({ 'Fn::GetAtt': `Parent.${child.attribute}` })).toEqual(literal);
-    if (!child.refDiffers) expect(await run({ Ref: 'Parent' })).toEqual(literal);
+    expect(await given('alias/orders', false)).toEqual(target);
+    expect(await given('0a-key', true)).toBe('0a-key');
+  });
+
+  it('records every topic CloudFormation deployed a policy to, one only its template names too', async () => {
+    const topics: Record<string, string> = { A: arn('sns', 'a'), B: arn('sns', 'b') };
+    vi.spyOn(smithyClient, 'send').mockImplementation(async () => ({ Attributes: {} }));
+    const topicArn = (logicalId: string): object => ({ 'Fn::GetAtt': [logicalId, 'TopicArn'] });
+    const deployedOf = (logicalId: string): Input | undefined =>
+      logicalId === 'Policy' ? { Topics: [topicArn('A'), topicArn('B')] } : {};
+    const [row] = await dispatchInRefOrder(
+      [
+        {
+          logicalId: 'Policy',
+          resource: { Type: 'AWS::SNS::TopicPolicy', Properties: { Topics: [topicArn('A')] } },
+        },
+        { logicalId: 'A', resource: { Type: 'AWS::SNS::Topic', Properties: {} } },
+        { logicalId: 'B', resource: { Type: 'AWS::SNS::Topic', Properties: {} } },
+      ],
+      new Map([['Policy', topics['B']!]]),
+      ({ logicalId, resource }, overrides, imported) =>
+        importOne({
+          logicalId,
+          resource,
+          stackName: 'S',
+          region: 'us-east-1',
+          providerRegistry: registry,
+          override: topics[logicalId] ?? topics['B'],
+          overrides,
+          imported,
+          overrideFromCloudFormation: true,
+          cloudFormationDeployedProperties: deployedOf(logicalId),
+        }),
+      deployedOf
+    );
+    expect(row).toMatchObject({
+      outcome: 'imported',
+      physicalId: `${topics['A']},${topics['B']}`,
+    });
   });
 });

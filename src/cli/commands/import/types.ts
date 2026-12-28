@@ -48,6 +48,8 @@ export interface ImportRow {
   physicalIdShown?: string;
   /** The id was given as one that reads a secret. */
   idFromSecret?: true;
+  /** The id was typed with --resource, so it can be another spelling of the one AWS gives. */
+  idFromUser?: true;
   note?: string;
   /**
    * Left out of --record-resource-mapping: --resource-mapping refuses a logical id the synthesized

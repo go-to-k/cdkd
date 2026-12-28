@@ -17,6 +17,13 @@ function recordsPrimaryIdentifier(row: ImportRow): boolean {
   return row.provisionedBy === 'cc-api' || AWS_ID_TYPES.has(row.resourceType);
 }
 
+/**
+ * AWS accepts other spellings of an id the user types (a KMS alias, an ARN with a part left out).
+ * These forms have one spelling each.
+ */
+const ONE_SPELLING =
+  /^(?:[a-z]+-(?:[0-9a-f]{8}|[0-9a-f]{17}|[0-9a-f]{32})|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|j-[A-Z0-9]+|Z[A-Z0-9]+|https:\/\/sqs\.[a-z0-9.-]+\/\d{12}\/[\w.-]+|arn:[a-z-]+:(?:acm|elasticloadbalancing|sns):[a-z0-9-]+:\d{12}:[\w./-]+)$/;
+
 function attributeOf(
   row: ImportRow,
   attribute: string,
@@ -34,24 +41,29 @@ function attributeOf(
     return undefined;
   }
   const read = Object.hasOwn(attributes, attribute) ? attributes[attribute] : undefined;
-  if (read !== undefined && read !== physicalId) {
+  const identifier = identifiers.get(resourceType);
+  const isIdentifier = identifier?.length === 1 && identifier[0] === `/properties/${attribute}`;
+  // An SDK provider can return the typed id as the attribute without reading it.
+  const typed =
+    row.idFromUser === true &&
+    !(row.provisionedBy === 'cc-api' && read !== undefined) &&
+    !ONE_SPELLING.test(physicalId);
+  if (typed && (read === undefined || read === physicalId)) return undefined;
+  if (read !== undefined) {
     // A writable property can echo a value the template keeps secret.
     const readOnlyAttribute = readOnly
       .get(resourceType)
       ?.some((path) => path.length === 1 && path[0] === attribute);
-    return readOnlyAttribute &&
+    return (readOnlyAttribute || (isIdentifier && read === physicalId)) &&
       typeof read === 'string' &&
       read !== '' &&
       recordedSecrecyOf({ attributes }, { field: 'attributes', key: attribute }) === 'clear'
       ? read
       : undefined;
   }
-  const identifier = identifiers.get(resourceType);
-  if (identifier?.length !== 1 || identifier[0] !== `/properties/${attribute}`) return undefined;
-  if (read === physicalId) return physicalId;
-  // An id given as an ARN can stand for an attribute that is not one, and the other way round.
-  if (/arn$/i.test(attribute) !== physicalId.startsWith('arn:')) return undefined;
-  return recordsPrimaryIdentifier(row) ? physicalId : undefined;
+  // cdkd records the id of some types that have an ARN as their primary identifier.
+  const sameForm = /arn$/i.test(attribute) === physicalId.startsWith('arn:');
+  return isIdentifier && sameForm && recordsPrimaryIdentifier(row) ? physicalId : undefined;
 }
 
 /**

@@ -9044,6 +9044,83 @@ describe('cdkd import', () => {
         }
       });
 
+      it('records a topic policy on a topic only the deployed template names, in the root and in a child (#9557)', async () => {
+        const { SNSTopicPolicyProvider } = await import(
+          '../../../src/provisioning/providers/sns-topic-policy-provider.js'
+        );
+        const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
+        try {
+          const topicArn = (id: string) => ({ 'Fn::GetAtt': [id, 'TopicArn'] });
+          const resources = (Topics: object[], PolicyDocument: object) => ({
+            Policy: { Type: 'AWS::SNS::TopicPolicy', Properties: { Topics, PolicyDocument } },
+            A: { Type: 'AWS::SNS::Topic', Properties: {} },
+            B: { Type: 'AWS::SNS::Topic', Properties: {} },
+          });
+          const synthesized = resources([topicArn('A')], {});
+          // The condition the code no longer has keeps the deployed properties out of the record.
+          const deployed = {
+            Conditions: { Gone: { 'Fn::Equals': ['a', 'a'] } },
+            Resources: resources([topicArn('A'), topicArn('B')], { 'Fn::If': ['Gone', {}, {}] }),
+          };
+          const childTemplatePath = join(dir, 'Child.nested.template.json');
+          writeFileSync(childTemplatePath, JSON.stringify({ Resources: synthesized }));
+          const child = { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } };
+          mockSynthesize.mockResolvedValue({
+            stacks: [
+              {
+                ...stackInfo('P', template({ ...synthesized, Child: child })),
+                nestedTemplates: { Child: childTemplatePath },
+              },
+            ],
+          });
+          mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+            args[1] === 'P'
+              ? { ...deployed, Resources: { ...deployed.Resources, Child: child } }
+              : deployed
+          );
+          mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+          const policies = new SNSTopicPolicyProvider();
+          const topics = {
+            import: vi.fn(async ({ knownPhysicalId: id }: { knownPhysicalId: string }) => ({
+              physicalId: id,
+              attributes: {},
+            })),
+          };
+          mockGetProvider.mockImplementation((t: string) =>
+            t === 'AWS::SNS::Topic' ? topics : policies
+          );
+          const arnOf = (stack: string, id: string) => `arn:aws:sns:us-east-1:123456789012:${stack}-${id}`;
+          const node = (id: string, stack: string) => ({
+            stackName: id,
+            physicalId: id,
+            resources: new Map([
+              ['Policy', arnOf(stack, 'B')],
+              ['A', arnOf(stack, 'A')],
+              ['B', arnOf(stack, 'B')],
+            ]),
+            nested: new Map(),
+          });
+          const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+          const root = node('P', 'root');
+          root.resources.set('Child', childArn);
+          mockGetCfnResourceTree.mockResolvedValue({
+            ...root,
+            nested: new Map([['Child', node(childArn, 'child')]]),
+          });
+
+          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+          for (const [stack, name] of [['P', 'root'], ['P~Child', 'child']] as const) {
+            const state = mockSaveState.mock.calls.findLast((c) => c[0] === stack)![2] as {
+              resources: Record<string, { physicalId: string }>;
+            };
+            expect(state.resources['Policy']?.physicalId).toBe(`${arnOf(name, 'A')},${arnOf(name, 'B')}`);
+          }
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
       it("writes the child's state under cdkd/<parent>~<child>/<region>/state.json with parentStack populated", async () => {
         const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
         try {

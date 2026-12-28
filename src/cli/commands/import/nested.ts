@@ -389,7 +389,8 @@ export async function importNestedStackChildrenRecursive(args: {
           return childDeployedOnlyEntry.has(logicalId)
             ? withRemovedFromCodeNote(outcome, childDeployedOnlyEntry.get(logicalId)!)
             : outcome;
-        }
+        },
+        (logicalId) => deployedPropertiesOf(childDeployedTemplate, logicalId)
       );
       const settled = settleDeployedOnly(
         childDeployedOnly,

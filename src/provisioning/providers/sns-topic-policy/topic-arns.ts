@@ -1,3 +1,5 @@
+import { commandHole } from '../../../utils/pasteable-command.js';
+import { remedyLogicalId } from '../../import-helpers.js';
 import { isSnsTopicArn } from '../../sns-default-topic-policy.js';
 
 export function isSnsTopicArnList(value: string): boolean {
@@ -29,13 +31,29 @@ export function topicPolicyResult(physicalId: string): {
  */
 export function cfnTopicPolicyImport(
   cfnPhysicalId: string,
-  deployed: Record<string, unknown> | undefined
+  deployed: Record<string, unknown> | undefined,
+  logicalId: string
 ): { physicalId: string; attributes: { Id: string } } {
-  const written = deployed === undefined ? [] : listedTopics(deployed);
+  const written = deployed === undefined ? [] : deployedTopics(deployed, logicalId);
   return {
     physicalId: written.length > 0 ? written.join(',') : cfnPhysicalId,
     attributes: { Id: lastTopicPolicySegment(cfnPhysicalId) },
   };
+}
+
+/** The id of CloudFormation can name a topic an update took off the list, so it fills no gap. */
+function deployedTopics(deployed: Record<string, unknown>, logicalId: string): string[] {
+  const listed = Array.isArray(deployed['Topics']) ? (deployed['Topics'] as unknown[]) : [];
+  const allKnown = listed.every((topic) => typeof topic === 'string' && isSnsTopicArn(topic));
+  if (!allKnown && listed.length > 1) {
+    throw new Error(
+      'Topics holds a value not known during import, and cdkd destroy would leave the policy on ' +
+        'that topic. Import only this resource, without --migrate-from-cloudformation: ' +
+        `--resource ${remedyLogicalId(logicalId)}=${commandHole('comma-joined-topic-ARNs')}, with ` +
+        `every topic the policy is attached to.`
+    );
+  }
+  return listedTopics(deployed);
 }
 
 export function topicPolicyIdAttribute(

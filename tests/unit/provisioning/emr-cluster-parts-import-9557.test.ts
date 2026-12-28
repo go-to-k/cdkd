@@ -97,12 +97,13 @@ describe.each([
     await expect(importPart(declared, 'part', true)).rejects.toThrow('Refusing to import');
   });
 
-  it("takes a role it cannot read only with CloudFormation's own id", async () => {
-    const unread = { ...declared, [role]: { Ref: 'Role' } };
-    answer({ Id: 'part' });
-    await expect(importPart(unread, 'part')).rejects.toThrow(`${role} must be a literal`);
-    answer({ Id: 'part' });
-    expect((await importPart(unread, 'part', true))?.physicalId).toBe('part');
+  it('refuses a role it cannot read, whoever gave the id: destroy goes by the recorded role', async () => {
+    for (const fromCloudFormation of [false, true]) {
+      answer({ Id: 'part' });
+      await expect(
+        importPart({ ...declared, [role]: { Ref: 'Role' } }, 'part', fromCloudFormation)
+      ).rejects.toThrow(`${role} is not known during import`);
+    }
   });
 
   it('a cluster from another stack fails the row with the cause, not as "no matching resource"', async () => {
