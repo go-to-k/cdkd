@@ -1,3 +1,4 @@
+import { givenNumberText } from '../number-text.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { logOperand, maskValueLeaves } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
@@ -21,10 +22,15 @@ export async function resolveFindInMap(
 ): Promise<unknown> {
   const [rawMapName, rawTopLevelKey, rawSecondLevelKey, rawOptions] = findInMapArgs;
 
+  // A mapping's keys are texts, so a Number parameter names one by the text it was given.
+  const operandOf = async (node: unknown): Promise<ComputedOperand> => {
+    const value = await resolver.resolveValue(node, context);
+    return { node, value: givenNumberText(context, node, value) ?? value };
+  };
   const operands: ComputedOperand[] = [
-    { node: rawMapName, value: await resolver.resolveValue(rawMapName, context) },
-    { node: rawTopLevelKey, value: await resolver.resolveValue(rawTopLevelKey, context) },
-    { node: rawSecondLevelKey, value: await resolver.resolveValue(rawSecondLevelKey, context) },
+    await operandOf(rawMapName),
+    await operandOf(rawTopLevelKey),
+    await operandOf(rawSecondLevelKey),
   ];
   const [mapName, topLevelKey, secondLevelKey] = operands.map(({ value }) => String(value)) as [
     string,

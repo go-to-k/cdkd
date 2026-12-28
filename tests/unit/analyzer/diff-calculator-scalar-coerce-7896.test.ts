@@ -33,19 +33,20 @@ const ALARM = 'AWS::CloudWatch::Alarm';
 const diff = async (
   recorded: Record<string, unknown>,
   desired: Record<string, unknown>,
-  provisionedBy: 'sdk' | 'cc-api' = 'sdk'
+  provisionedBy: 'sdk' | 'cc-api' = 'sdk',
+  type = ALARM
 ) => {
   const state = {
     version: 1,
     stackName: 'S',
     resources: {
-      A: { physicalId: 'a', resourceType: ALARM, properties: recorded, attributes: {}, provisionedBy },
+      A: { physicalId: 'a', resourceType: type, properties: recorded, attributes: {}, provisionedBy },
     },
     outputs: {},
     lastModified: 0,
   } as unknown as StackState;
   const template: CloudFormationTemplate = {
-    Resources: { A: { Type: ALARM, Properties: desired } },
+    Resources: { A: { Type: type, Properties: desired } },
   };
   return (await new DiffCalculator().calculateDiff(state, template)).get('A');
 };
@@ -83,6 +84,25 @@ describe('diff converts both sides to the schema scalar types', () => {
     );
     expect(change?.changeType).toBe('NO_CHANGE');
   });
+
+  it.each([
+    ['AWS::Lambda::Function', 'sdk', (v: unknown) => ({ Environment: { Variables: { LEVEL: v } } })],
+    ['AWS::Batch::JobQueue', 'cc-api', (v: unknown) => ({ Tags: { LEVEL: v } })],
+  ] as const)(
+    'a map value of %s (%s) an older cdkd recorded as a number or boolean: NO_CHANGE (#9604)',
+    async (type, route, bag) => {
+      for (const value of [5, true, 1.5]) {
+        for (const [recorded, desired] of [
+          [value, value],
+          [String(value), value],
+          [value, String(value)],
+        ]) {
+          expect((await diff(bag(recorded), bag(desired), route, type))?.changeType).toBe('NO_CHANGE');
+        }
+      }
+      expect((await diff(bag(5), bag(6), route, type))?.changeType).toBe('UPDATE');
+    }
+  );
 
   it('a real value change still diffs', async () => {
     const change = await diff(

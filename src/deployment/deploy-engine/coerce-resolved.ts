@@ -31,13 +31,18 @@ export async function coerceResolvedProperties(
   resourceType: string,
   resolvedProps: Record<string, unknown>,
   recordedSecretValues: RecordedSecretValues | undefined,
-  source: { template: CloudFormationTemplate | undefined; desiredProps: Record<string, unknown> }
+  source: {
+    template: CloudFormationTemplate | undefined;
+    desiredProps: Record<string, unknown>;
+    given?: ReadonlyMap<string, string | readonly string[]> | undefined;
+  }
 ): Promise<Record<string, unknown>> {
   const { properties, coerced, refusals } = await convertScalars(resourceType, resolvedProps, {
     secretCorpora: deploySecretCorpora(engine, recordedSecretValues),
     numberParameters: {
       template: source.desiredProps,
       text: numberParameterText(source.template, engine.options.parameters),
+      given: source.given,
       ...(engine.noEchoRun.noEchoConditions !== undefined && {
         conditions: engine.noEchoRun.noEchoConditions,
       }),

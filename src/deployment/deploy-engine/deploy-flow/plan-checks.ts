@@ -1,3 +1,4 @@
+import { numberParameterText } from '../../scalar-coerce.js';
 import { refuseSecretsHeldForCustomResources } from '../../unsent-reference-heal.js';
 import {
   mentionsDynamicReference,
@@ -285,7 +286,8 @@ export async function refuseUnsafePlan(
       diffResolverContext.recordedSecretValues,
       effectiveTemplate,
       parameterValues,
-      currentState.resources
+      currentState.resources,
+      numberParameterText(effectiveTemplate, engine.options.parameters)
     );
     throw markNonRetryable(
       new CdkdError(

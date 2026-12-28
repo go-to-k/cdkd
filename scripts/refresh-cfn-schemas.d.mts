@@ -38,6 +38,9 @@ export declare function extractPropertyTypes(schemaJson: string): {
   propertyTypes: Record<string, string>;
   propertyEnums: Record<string, unknown[]>;
 };
+export declare const FREE_KEY: '{}';
+export declare function extractFreeKeyTypes(schemaJson: string): Record<string, string>;
+export declare function extractOpenObjects(schemaJson: string): string[];
 export declare function buildFixture(
   schemaJson: string,
   resourceType: string,

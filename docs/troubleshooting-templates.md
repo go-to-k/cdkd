@@ -247,10 +247,16 @@ schema type. A literal in the template is refused before the deploy starts; a
 value an intrinsic resolves to is refused before that resource is created or
 updated, with `found` naming the type, never the value.
 
-A property whose value comes from a secret (a `{{resolve:secretsmanager:...}}`
-reference or a `NoEcho` parameter), even in part, is sent as resolved and not
-converted, so its secret never takes a form cdkd's state redaction cannot find.
-Spell such a value in its schema type.
+The same holds for the values of a map, such as a Lambda function's environment
+variables or a Glue job's `DefaultArguments`, except that cdkd never refuses
+one: a value it cannot convert is sent as written, and AWS decides.
+
+In a property whose value comes from a secret (a
+`{{resolve:secretsmanager:...}}` reference or a `NoEcho` parameter), even in
+part, cdkd converts a number or a boolean to a string where the schema wants
+one, and sends a `NoEcho` `Number` as the text it was given. It converts nothing
+to a number there, so a secret never takes a form cdkd's state redaction cannot
+find. Spell a number or integer member of such a property in its schema type.
 
 One more refusal is cdkd's own: CloudFormation sends a number for a string
 member spelled as the template wrote it (`2.0` as `"2.0"`, `1e21` as
@@ -267,10 +273,13 @@ also refuses.
 
 A `Ref` to a `Number` parameter on a string member is sent as the parameter's
 text, as CloudFormation sends it: `007` stays `"007"`, `2.0` stays `"2.0"`,
-also through an `Fn::If`, and when passed to a nested stack's parameters. This
-holds for a value you supply and for a `Default` written as a string; a
-numeric `"Default": 2.0` is already the number `2` once the template is parsed,
-so it is sent as `"2"`.
+also through an `Fn::If`, when passed to a nested stack's parameters or to a
+custom resource, and as an `Fn::FindInMap` key (a custom resource and a mapping
+key get a `NoEcho` one as its number). If a mapping key is reported as not
+found, spell it as the parameter is given (`007`, not `7`). This holds for a
+value you supply and for a `Default` written as a string; a numeric
+`"Default": 2.0` is already the number `2` once the template is parsed, so it is
+sent as `"2"`.
 
 ## "The following custom resources pass a secure dynamic reference"
 
