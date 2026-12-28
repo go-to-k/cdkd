@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 /**
  * go-to-k/cdkd#8968: an interrupted create's leftover can be what AWS refuses the next create for.
@@ -374,7 +375,9 @@ describe('the journal after a cleared leftover', () => {
     const backend = {
       journalTouches: new Map(),
       journalsReadAbsent: new Set(),
-      loadRollbackJournal: async () => ({ segments: [structuredClone(old)] }),
+      ...rollbackJournalFake({
+        loadRollbackJournal: async () => ({ segments: [structuredClone(old)] }) as never,
+      }),
       getRollbackJournalKey: () => 'key',
       putRawObject: async (_key: string, body: string) => {
         written = JSON.parse(body);

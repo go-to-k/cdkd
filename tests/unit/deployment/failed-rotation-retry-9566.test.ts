@@ -13,6 +13,7 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -162,7 +163,24 @@ describe('the deploy after a failed access key rotation (go-to-k/cdkd#9566)', ()
     loadCreateTokenLedger: async () => null,
     saveCreateTokenLedger: async () => undefined,
     readOwnStateWrite: async () => ({ kind: 'foreign' }),
-    setRollbackJournalFailedOperations: async () => undefined,
+    ...rollbackJournalFake({
+      setRollbackJournalFailedOperations: async () => undefined,
+      appendRollbackJournalSegment: async (...args: unknown[]) => {
+        const segment = args.find((x) => x !== null && typeof x === 'object');
+        journal ??= { segments: [] };
+        journal.segments.push(structuredClone(segment));
+      },
+      deleteRollbackJournal: async () => {
+        journal = null;
+        return true;
+      },
+      loadRollbackJournal: async () =>
+        journal === null
+          ? null
+          : ({ journalVersion: 1, stackName: STACK, region: REGION, ...structuredClone(journal) } as never),
+      markRollbackJournalSuperseded: async () => undefined,
+      popRollbackJournalSegment: async () => 0,
+    }),
     deleteState: async () => undefined,
     getState: async () => readAtKeyRegion(structuredClone(state), REGION),
     saveState: async (_s: string, _r: string, next: StackState) => {
@@ -172,23 +190,9 @@ describe('the deploy after a failed access key rotation (go-to-k/cdkd#9566)', ()
       if (holds && interruptAt === 'the held key is saved') interrupt();
       return 'e';
     },
-    appendRollbackJournalSegment: async (...args: unknown[]) => {
-      const segment = args.find((x) => x !== null && typeof x === 'object');
-      journal ??= { segments: [] };
-      journal.segments.push(structuredClone(segment));
-    },
-    deleteRollbackJournal: async () => {
-      journal = null;
-    },
-    loadRollbackJournal: async () =>
-      journal === null
-        ? null
-        : { journalVersion: 1, stackName: STACK, region: REGION, ...structuredClone(journal) },
     purgeRollbackJournalVersions: async () => undefined,
     rollbackJournalReadAbsent: () => false,
     warmConnections: async () => undefined,
-    markRollbackJournalSuperseded: async () => undefined,
-    popRollbackJournalSegment: async () => 0,
     listStacks: async () => [{ stackName: STACK, region: REGION }],
   };
 

@@ -10,6 +10,7 @@ import type { RollbackJournalSegment } from '../../../src/types/rollback-journal
 import { getLogger } from '../../../src/utils/logger.js';
 import type { Bag } from './_held-reference-harness.js';
 import { REGION, type World } from './_held-reference-world.js';
+import { type RollbackJournalApi, rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 let runs = 0;
 const registries = new WeakMap<World, unknown>();
@@ -88,8 +89,10 @@ function journalWriter(w: World) {
     return dropped;
   };
   return {
+    ...rollbackJournalFake(),
     ...w.backend,
     putRawObject: async () => undefined,
+    ...({
     dropRollbackJournalSegments: (
       name: string,
       _r: string,
@@ -108,13 +111,15 @@ function journalWriter(w: World) {
       rewrite(name, (segments) =>
         segments.reduce((sum, segment) => sum + dropFailed(segment, (op) => drop(op, segment)), 0)
       ),
-    setRollbackJournalFailedOperations: (name: string, _r: string, remaining: FailedOperation[]) =>
-      rewrite(name, (segments) => {
+    setRollbackJournalFailedOperations: async (name: string, _r: string, remaining: FailedOperation[]) => {
+      await rewrite(name, (segments) => {
         const newest = segments[segments.length - 1];
         if (newest === undefined) return 0;
         if (remaining.length === 0) delete newest.failedOperations;
         else newest.failedOperations = remaining;
         return 1;
-      }),
+      });
+    },
+    } satisfies Partial<RollbackJournalApi>),
   };
 }

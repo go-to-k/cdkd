@@ -10,6 +10,7 @@ import type { StackState } from '../../../src/types/state.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -192,6 +193,7 @@ function restore(s: Snapshot): void {
 
 function wire(): void {
   const backend = {
+    ...rollbackJournalFake(),
     getRegistryMarker: vi.fn().mockResolvedValue(null),
     claimRegistryMarker: vi.fn().mockResolvedValue('claimed'),
     lockUnderPrefix: vi.fn().mockResolvedValue(false),
@@ -201,6 +203,7 @@ function wire(): void {
     listRawKeys: vi.fn().mockResolvedValue([]),
     getState: vi.fn(async () => readAtKeyRegion(structuredClone(world.state), REGION)),
     loadRollbackJournal: vi.fn(async () =>
+      (
       world.segments.length === 0
         ? null
         : {
@@ -209,6 +212,7 @@ function wire(): void {
             region: REGION,
             segments: structuredClone(world.segments),
           }
+      ) as never
     ),
     saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
       if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');
@@ -257,7 +261,7 @@ function wire(): void {
     ),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
-  };
+  } satisfies RollbackJournalFakeShape;
   setupMock.mockResolvedValue({
     stateBackend: { ...backend, prefix: 'cdkd' },
     lockManager: {

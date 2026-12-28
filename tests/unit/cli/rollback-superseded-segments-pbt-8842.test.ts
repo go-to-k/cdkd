@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const l = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => l };
@@ -276,6 +277,26 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         };
         setupMock.mockImplementation(async () => ({
           stateBackend: {
+            ...rollbackJournalFake({
+              loadRollbackJournal: async () =>
+                journal.segments.length === 0 ? null : (structuredClone(journal) as never),
+              popRollbackJournalSegment: (stack, region, moves) =>
+                popRollbackJournalSegment.call(journalStore as never, stack, region, moves),
+              addRollbackJournalEvidence: (stack, region, evidence, at) => {
+                // A copy's evidence is saved before the state save that records it.
+                const recorded = new Set(Object.values(saved.resources).map((r) => r.physicalId));
+                for (const id of Object.values(evidence.recreatedCopies ?? {}).flatMap((p) => Object.values(p))) {
+                  if (!evidenceSeen.has(id) && recorded.has(id)) evidenceAfterState.push(id);
+                  evidenceSeen.add(id);
+                }
+                return addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);
+              },
+              setRollbackJournalFailedOperations: async () => undefined,
+              deleteRollbackJournal: async () => {
+                journal.segments.length = 0;
+                return true;
+              },
+            }),
             listTopLevelPrefixes: async () => [],
             getRegistryMarker: async () => null,
             claimRegistryMarker: async () => 'claimed',
@@ -283,8 +304,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             listRawKeys: async () => [],
             getState: async (name: string) =>
               name === 'S' && !deleted ? { state: structuredClone(saved), etag: 'e' } : null,
-            loadRollbackJournal: async () =>
-              journal.segments.length === 0 ? null : structuredClone(journal),
             purgeRollbackJournalVersions: async () => undefined,
             rollbackJournalReadAbsent: () => false,
             warmConnections: async () => undefined,
@@ -297,30 +316,10 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
               untracked.push(...[...world.live.keys()].filter((id) => !names.has(id)));
               return 'e';
             },
-            popRollbackJournalSegment: (stack: string, region: string, moves?: never) =>
-              popRollbackJournalSegment.call(journalStore as never, stack, region, moves),
-            addRollbackJournalEvidence: (
-              stack: string,
-              region: string,
-              evidence: { recreatedCopies?: Record<string, Record<string, string>> },
-              at?: { timestamp: number; runId?: string }
-            ) => {
-              // A copy's evidence is saved before the state save that records it.
-              const recorded = new Set(Object.values(saved.resources).map((r) => r.physicalId));
-              for (const id of Object.values(evidence.recreatedCopies ?? {}).flatMap((p) => Object.values(p))) {
-                if (!evidenceSeen.has(id) && recorded.has(id)) evidenceAfterState.push(id);
-                evidenceSeen.add(id);
-              }
-              return addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);
-            },
-            setRollbackJournalFailedOperations: async () => undefined,
             deleteState: async () => {
               deleted = true;
             },
             loadCreateTokenLedger: async () => null,
-            deleteRollbackJournal: async () => {
-              journal.segments.length = 0;
-            },
             readOwnStateWrite: async () => ({ kind: 'own', etag: 'e' }),
             stackRef: (stack: string, region: string) => `${stack} (${region})`,
           },

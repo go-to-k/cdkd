@@ -10,6 +10,7 @@ import { setGoneRereadDelayMs } from '../../../src/deployment/held-copy-gone.js'
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -124,14 +125,16 @@ describe('the deploy after a failed rename of an access key user (go-to-k/cdkd#9
           state = structuredClone(next);
           return 'e';
         },
-        appendRollbackJournalSegment: async () => undefined,
-        deleteRollbackJournal: async () => undefined,
-        loadRollbackJournal: async () => null,
+        ...rollbackJournalFake({
+          appendRollbackJournalSegment: async () => undefined,
+          deleteRollbackJournal: async () => true,
+          loadRollbackJournal: async () => null,
+          markRollbackJournalSuperseded: async () => undefined,
+          popRollbackJournalSegment: async () => 0,
+        }),
         purgeRollbackJournalVersions: async () => undefined,
         rollbackJournalReadAbsent: () => false,
         warmConnections: async () => undefined,
-        markRollbackJournalSuperseded: async () => undefined,
-        popRollbackJournalSegment: async () => 0,
         listStacks: async () => [],
       } as never,
       { acquireLockWithRetry: async () => true, releaseLock: async () => undefined } as never,

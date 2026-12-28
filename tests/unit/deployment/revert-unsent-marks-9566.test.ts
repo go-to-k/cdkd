@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { CompletedOperation, FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const fake = vi.hoisted(() => ({
   provider: { create: vi.fn(), update: vi.fn(), delete: vi.fn(), readCurrentState: vi.fn() },
@@ -392,6 +393,28 @@ const segmentOf = (w: World, nestedChild: boolean, timestamp = 0) => ({
 });
 const backendOf = (stackName: string, w: World) => ({
   prefix: 'cdkd',
+  ...rollbackJournalFake({
+    loadRollbackJournal: async () =>
+      ({
+        journalVersion: 1,
+        stackName,
+        region: REGION,
+        segments: [
+          ...(w.older ? [segmentOf({ ...w, ops: w.older }, stackName.includes('~'))] : []),
+          segmentOf(w, stackName.includes('~'), 1),
+        ],
+      }) as never,
+    popRollbackJournalSegment: async () => {
+      popped++;
+      return 0;
+    },
+    setRollbackJournalFailedOperations: async () => undefined,
+    addRollbackJournalEvidence: async () => undefined,
+    deleteRollbackJournal: async () => {
+      popped++;
+      return true;
+    },
+  }),
   getRegistryMarker: async () => null,
   claimRegistryMarker: async () => 'claimed',
   lockUnderPrefix: async () => false,
@@ -400,15 +423,6 @@ const backendOf = (stackName: string, w: World) => ({
   listStacks: async () => [{ stackName, region: REGION }],
   listRawKeys: async () => [],
   getState: async () => readAtKeyRegion(stateOf(stackName, w), REGION),
-  loadRollbackJournal: async () => ({
-    journalVersion: 1,
-    stackName,
-    region: REGION,
-    segments: [
-      ...(w.older ? [segmentOf({ ...w, ops: w.older }, stackName.includes('~'))] : []),
-      segmentOf(w, stackName.includes('~'), 1),
-    ],
-  }),
   saveState: async (_s: string, _r: string, state: StackState) => {
     if (failSave?.(state)) throw new Error('the state bucket is down');
     saved.push(structuredClone(state));
@@ -419,16 +433,7 @@ const backendOf = (stackName: string, w: World) => ({
   stackRef: (s: string, r: string) => `${s} (${r})`,
   loadCreateTokenLedger: async () => null,
   saveCreateTokenLedger: async () => undefined,
-  popRollbackJournalSegment: async () => {
-    popped++;
-    return 0;
-  },
-  setRollbackJournalFailedOperations: async () => undefined,
-  addRollbackJournalEvidence: async () => undefined,
   deleteState: async () => undefined,
-  deleteRollbackJournal: async () => {
-    popped++;
-  },
 });
 const locks = {
   acquireLockWithRetry: async () => true,

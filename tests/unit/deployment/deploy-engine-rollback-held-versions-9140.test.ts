@@ -12,6 +12,7 @@ import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -252,12 +253,14 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
         readOwnStateWrite: () => Promise.resolve({ kind: 'own', etag: 'etag' }),
         stackInstanceIdForFirstWrite: () => Promise.resolve('11111111-2222-4333-8444-555555555555'),
         listStacks: () => Promise.resolve([{ stackName: 'producer', region: REGION }]),
-        loadRollbackJournal: () => Promise.resolve(null),
+        ...rollbackJournalFake({
+          loadRollbackJournal: () => Promise.resolve(null),
+          appendRollbackJournalSegment: () => Promise.resolve(),
+          popRollbackJournalSegment: () => Promise.resolve(undefined as never),
+          deleteRollbackJournal: () => Promise.resolve(true),
+        }),
         rollbackJournalReadAbsent: () => false,
         purgeRollbackJournalVersions: () => Promise.resolve(undefined),
-        appendRollbackJournalSegment: () => Promise.resolve(undefined),
-        popRollbackJournalSegment: () => Promise.resolve(undefined),
-        deleteRollbackJournal: () => Promise.resolve(undefined),
         stackRef: (stack: string, region: string) => `${stack} (${region})`,
       } as never,
       {

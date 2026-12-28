@@ -16,6 +16,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import type { StackState } from '../../../src/types/state.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -222,6 +223,7 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
     disk.live.delete(physicalId);
   });
   const backend = {
+    ...rollbackJournalFake(),
     getRegistryMarker: vi.fn(async () => null),
     claimRegistryMarker: vi.fn(async () => 'claimed'),
     lockUnderPrefix: vi.fn(async () => false),
@@ -231,9 +233,11 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
     listRawKeys: vi.fn(async () => []),
     getState: vi.fn(async () => readAtKeyRegion(structuredClone(disk.state), REGION)),
     loadRollbackJournal: vi.fn(async () =>
+      (
       disk.segments.length === 0
         ? null
         : { journalVersion: 1, stackName: STACK, region: REGION, segments: structuredClone(disk.segments) }
+      ) as never
     ),
     saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
       const kept = new Set(state.destroyUnsettled?.inFlight ?? []);
@@ -294,8 +298,8 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
       }
     ),
     deleteState: vi.fn(async () => undefined),
-    deleteRollbackJournal: vi.fn(async () => undefined),
-  };
+    deleteRollbackJournal: vi.fn(async () => true),
+  } satisfies RollbackJournalFakeShape;
   setupMock.mockResolvedValue({
     stateBackend: { ...backend, prefix: 'cdkd' },
     lockManager: {

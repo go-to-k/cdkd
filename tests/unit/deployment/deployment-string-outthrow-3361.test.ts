@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { S3Client } from '@aws-sdk/client-s3';
 import type { CloudWatchLogsClient } from '@aws-sdk/client-cloudwatch-logs';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const l = {
@@ -165,9 +166,12 @@ describe('dropNestedChildJournals (#3361)', () => {
     const sweep = dropNestedChildJournals({
       stateBackend: {
         getState: () => Promise.reject(unconvertible()),
-        deleteRollbackJournal: async (name: string) => {
-          deleted.push(name);
-        },
+        ...rollbackJournalFake({
+          deleteRollbackJournal: async (name: string) => {
+            deleted.push(name);
+            return true;
+          },
+        }),
       } as never,
       lockManager: {
         acquireLockWithRetry: async () => true,
@@ -191,7 +195,7 @@ describe('dropNestedChildJournals (#3361)', () => {
     const sweep = dropNestedChildJournals({
       stateBackend: {
         getState: async () => null,
-        deleteRollbackJournal: async () => {},
+        ...rollbackJournalFake({ deleteRollbackJournal: async () => true }),
       } as never,
       lockManager: {
         acquireLockWithRetry: async () => true,

@@ -3,6 +3,7 @@
  * written by a redacted record the child no longer manages. The executor is the real one.
  */
 import { expect, it, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({}),
@@ -116,17 +117,20 @@ async function run(
         getState,
         listStacks,
         saveState,
-        addRollbackJournalEvidence: async () => undefined,
-        loadRollbackJournal: async () => ({
-          segments: segments
-            .filter((operations) => operations.length > 0)
-            .map((operations, i) => ({
-              runId: 'r',
-              timestamp: 1 + i,
-              reason: 'nested-pending-parent',
-              initialDeploy: false,
-              operations,
-            })),
+        ...rollbackJournalFake({
+          addRollbackJournalEvidence: async () => undefined,
+          loadRollbackJournal: async () =>
+            ({
+              segments: segments
+                .filter((operations) => operations.length > 0)
+                .map((operations, i) => ({
+                  runId: 'r',
+                  timestamp: 1 + i,
+                  reason: 'nested-pending-parent',
+                  initialDeploy: false,
+                  operations,
+                })),
+            }) as never,
         }),
         loadCreateTokenLedger: async () => null,
         saveCreateTokenLedger: async () => {},
