@@ -298,7 +298,7 @@ export async function coerceSchemaScalars(
         coerced.push(path);
         return outcome.value;
       }
-      // Whether CloudFormation refuses it there is not measured, so AWS decides.
+      // Sent as written: no verdict is measured for a map value, so AWS decides.
       if (inMap || (inSkipped && node === 's')) return value;
       refusals.push({
         resourceType,
