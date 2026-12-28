@@ -411,22 +411,37 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     const eventBusName = input.properties['EventBusName'] as string | undefined;
     if (input.knownPhysicalId) {
       try {
-        const ruleName = this.extractRuleNameFromArn(input.knownPhysicalId);
-        // Take the bus from an ARN override: the template property may still be an unresolved
-        // intrinsic.
-        const arnBusParam = this.busParamFromArn(input.knownPhysicalId);
-        const busParam =
-          'EventBusName' in arnBusParam
-            ? arnBusParam
-            : typeof eventBusName === 'string' && eventBusName
-              ? { EventBusName: eventBusName }
-              : {};
+        // CloudFormation's id of a rule on a custom bus is `<bus>|<rule>`.
+        const [, idBus, idRule] = /^(.+)\|([^|:/]+)$/.exec(input.knownPhysicalId) ?? [];
+        const givenArn = idBus?.startsWith('arn:')
+          ? `${idBus.replace(/:event-bus\/(?:default$)?/, ':rule/').replace(/\/$/, '')}/${idRule}`
+          : input.knownPhysicalId.startsWith('arn:')
+            ? input.knownPhysicalId
+            : undefined;
+        const ruleName = idRule ?? this.extractRuleNameFromArn(input.knownPhysicalId);
+        const templateBus =
+          typeof eventBusName === 'string' && eventBusName ? eventBusName : undefined;
+        // A later update sends the template's bus, so a bus given by name is looked up on the
+        // caller's account even when the id names another one.
+        const busFromId =
+          givenArn === undefined
+            ? templateBus?.endsWith(`:event-bus/${idBus}`)
+              ? templateBus
+              : idBus
+            : templateBus?.startsWith('arn:')
+              ? this.busParamFromArn(givenArn).EventBusName
+              : /:rule\/(.+)\/[^/]+$/.exec(givenArn)?.[1];
+        // Take the bus from the id when it names one: the template property may still be an
+        // unresolved intrinsic.
+        const bus = busFromId ?? templateBus;
+        const busParam = bus === undefined ? {} : { EventBusName: bus };
         const resp = await this.eventBridgeClient.send(
           new DescribeRuleCommand({
             Name: ruleName,
             ...busParam,
           })
         );
+        if (givenArn !== undefined && resp.Arn !== givenArn) return null;
         return { physicalId: resp.Arn ?? input.knownPhysicalId, attributes: {} };
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return null;
@@ -502,17 +517,9 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return parts[parts.length - 1] ?? arn;
   }
 
+  /** Sends the bus as an ARN: the rule's ARN names the account that owns the bus. */
   busParamFromArn(arn: string): { EventBusName?: string } {
-    const eventBusName = this.extractBusNameFromArn(arn);
-    return eventBusName && eventBusName !== 'default' ? { EventBusName: eventBusName } : {};
-  }
-
-  private extractBusNameFromArn(arn: string): string | undefined {
-    if (!arn.startsWith('arn:')) return undefined;
-    const parts = arn.split('/');
-    // Partner-bus names contain slashes and rule names cannot: the bus is every segment between
-    // the first and last.
-    if (parts.length >= 3) return parts.slice(1, -1).join('/');
-    return 'default';
+    const [, bus, name] = /^(arn:[^:]*:events:[^:]*:[^:]*):rule\/(?:(.+)\/)?[^/]+$/.exec(arn) ?? [];
+    return bus ? { EventBusName: `${bus}:event-bus/${name ?? 'default'}` } : {};
   }
 }

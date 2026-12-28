@@ -15,7 +15,7 @@ of its standard `cdkd deploy` → `cdkd destroy` flow.
 ## Prerequisites
 
 - AWS credentials with permission to deploy CloudFormation, S3, IAM,
-  Lambda, AppConfig, and SSM in the target region (default `us-east-1`).
+  Lambda, AppConfig, DynamoDB, EventBridge, Kinesis, and SSM in the target region (default `us-east-1`).
 - cdkd state bucket bootstrapped (`cdkd bootstrap`). The script uses
   `STATE_BUCKET` when set (`/run-integ` passes a per-run bucket), else
   auto-detects `cdkd-state-{accountId}` and falls back to the legacy
@@ -44,8 +44,12 @@ The script:
 5. Asserts: cdkd state was written, the CFn stack is gone, and
    `s3://<bucket>/cdkd-migrate-tmp/` is empty (the large path uploads a
    transient template; the cleanup must run in `finally`).
+   For the small stack, also asserts that a rule on a custom event bus, a
+   scaling policy that names its target, and a stream consumer are recorded.
+   Their CloudFormation physical ids are not the ids a plain lookup takes.
 6. Runs `cdkd destroy <stack> --force`.
-7. Asserts: cdkd state is empty and, for the small stack, that the
+7. Asserts: cdkd state is empty and, for the small stack, that those three
+   are gone, that the
    `CdkdMigrateSmall-TestDocument-*` replacement the retirement's Retain update
    created is gone after the destroy, so this fails when state records the
    superseded copy (issue #4873), and that the deployed copy it superseded

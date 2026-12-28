@@ -1,3 +1,4 @@
+import { maskHandlerText } from '../../../deployment/resource-secrets-scope.js';
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { GetFunctionCommand } from '@aws-sdk/client-lambda';
@@ -244,7 +245,7 @@ export async function deleteImpl(
       this.logger.warn(
         show(
           `Custom resource delete handler returned FAILED for ${logicalId}: ` +
-            `${show(cfnResponse.Reason || 'Unknown reason')}. The handler reported that it did NOT ` +
+            `${maskHandlerText(cfnResponse.Reason || 'Unknown reason', deleteMask)}. The handler reported that it did NOT ` +
             `delete, so anything this custom resource manages is LEFT IN PLACE${handlerSkipRemedy(context, logicalId)}`
         )
       );
