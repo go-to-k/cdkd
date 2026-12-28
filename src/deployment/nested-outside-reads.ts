@@ -490,7 +490,8 @@ async function ownReadsVerdict(
   const tagged = await applyStackTagsToTemplate(
     { ...template, Resources: resources },
     level.stackTags,
-    () => undefined
+    () => undefined,
+    state.resources
   );
   for (const [logicalId, { Properties }] of Object.entries(resources)) {
     const target = tagged.Resources[logicalId]!;
