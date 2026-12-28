@@ -1,5 +1,5 @@
 ----------------------- MODULE CdkdDestroyInterrupt ------------------------
-(* go-to-k/cdkd#9194, #9207, #9227, #9242, #9464, #9514, #9452. `cdkd destroy`, and a deploy's cleanup pass
+(* go-to-k/cdkd#9194, #9207, #9227, #9242, #9464, #9514, #9452, #9548. `cdkd destroy`, and a deploy's cleanup pass
    deleting the resources removed from its template, drop a resource's record
    only after its delete returns; a deploy replacing a resource by deleting the
    old one before its successor's record is saved (Op = "replace") rewrites the
@@ -39,6 +39,7 @@
      src/deployment/rollback-executor/plan/delete-first.ts
      src/deployment/rollback-executor/plan/failed-ops.ts
      src/deployment/rollback-executor/recreate-stamp.ts
+     src/deployment/rollback-executor/recreated-copy-read.ts
      src/deployment/rollback-executor/reversal-stamp.ts
      src/deployment/rollback-executor/replay-completed.ts
 
@@ -126,11 +127,14 @@
                    its old physical id, so only the journal's stamp tells a re-run
                    it is restored (plan/failed-ops.ts#classifyFailedOp's
                    `skip-failed-noop`); a create sent for it while AWS holds a
-                   copy collides.
+                   copy collides. Unstamped, the re-run first reads the id
+                   (recreated-copy-read.ts#readRecreatedCopy): a copy whose
+                   identity the saved record holds is restored, any other
+                   copy refuses the create.
      CSave(r)      the step's save: the record names the live copy; the id is
                    noted while the marker names it (replay-delete-marks.ts#noteRecreatedRecord).
                    For a resource in Same the journal stamp follows the landed save
-                   (recreate-stamp.ts#journalRecreateStamp).
+                   (recreate-stamp.ts#journalRecreateStamp) and may not land.
      CRecognise(r) a re-run finds the record on the restored copy (the
                    `skip-failed-noop` arm, plan/failed-ops.ts#recreatedOwnRemoval) and
                    notes it once AWS reads it present (replay-failed-skips.ts#skipFailedNoop).
@@ -181,10 +185,13 @@
    reading it in AWS; "sinceGate" gates on the marker-wide since (later than
    the segment holds back every id), which a rollback's own later mark and a
    removal pass re-deleting a held suspect (keeping the old since) both
-   defeat; "keepStamp" lets that re-delete keep the suspect's old stamp. The
-   journal stamp lands with the step's save: a kill between AWS's answer to a
-   re-create under the old id and that stamp is not modelled (a re-run sends the
-   create again and fails, as on main before #9514).
+   defeat; "keepStamp" lets that re-delete keep the suspect's old stamp;
+   "noRead" is main before #9548 (no read before an unstamped re-create, so a
+   kill or a lost stamp after AWS's answer leads a re-run to create again); "none"
+   and "noStamp" keep a kill out of the window between a re-create under the old
+   id and its save. The read models a type
+   whose record carries an identity AWS mints per copy; for any other the
+   re-run still sends the create, which a held name refuses.
    Op = "cliRev" is Op = "cli" with resource 1 a completed reversal
    (replay-reverse-replacement/finish.ts) instead of a failed op: never stripped,
    done on a re-run once its record names the old copy, and noted again only by
@@ -484,11 +491,18 @@ Done ==
   /\ phase = "deployed"
   /\ UNCHANGED vars
 
+\* Modes with the read before an unstamped re-create under the old id (#9548).
+ReadsFirst == Mode \notin {"none", "noStamp", "noRead"}
+
 cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, made, rvStamp>>
 cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, rvStamp>>
 
-\* What a run reads to know the copy is restored: the record's new id, or under its old id the stamp.
-Restored(r) == IF r \in Same THEN r \in jStamp ELSE saved[r]
+\* What a run reads to know the copy is restored: the record's new id, or under its old id the stamp
+\* or, with the read, AWS holding the copy whose identity the saved record names.
+Restored(r) ==
+  IF r \in Same
+    THEN r \in jStamp \/ (ReadsFirst /\ saved[r] /\ aws[r] \in {"live", "deleting"})
+    ELSE saved[r]
 \* The record names a copy the rollback re-created.
 RecNamesCopy(r) == IF r \in Same THEN done[r] ELSE saved[r]
 
@@ -515,8 +529,9 @@ CStart ==
 CRecreate(r) ==
   /\ phase = "cliRun"
   /\ r \in journaled /\ ~Restored(r) /\ r \notin made
-  \* Under a new id the create never meets the copy an earlier run made.
-  /\ r \notin Same => aws[r] = "gone"
+  \* Under a new id the create never meets the copy an earlier run made; under the old one the read
+  \* refuses it over any copy.
+  /\ (r \notin Same \/ ReadsFirst) => aws[r] = "gone"
   /\ IF aws[r] = "gone"
        THEN /\ aws' = [aws EXCEPT ![r] = "live"]
             /\ done' = [done EXCEPT ![r] = TRUE]
@@ -535,7 +550,9 @@ CSave(r) ==
   /\ r \in Same => r \in made
   /\ saved' = [saved EXCEPT ![r] = TRUE]
   /\ noted' = IF Mode # "none" /\ r \in suspect THEN noted \cup {r} ELSE noted
-  /\ jStamp' = IF r \in Same /\ Mode \notin {"none", "noStamp"} THEN jStamp \cup {r} ELSE jStamp
+  /\ \E landed \in BOOLEAN :
+       jStamp' = IF r \in Same /\ Mode \notin {"none", "noStamp"} /\ landed
+                   THEN jStamp \cup {r} ELSE jStamp
   /\ rvStamp' = IF r \in Reversed /\ Mode # "noRevStamp" THEN rvStamp \cup {r} ELSE rvStamp
   /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun,
                  rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, collided, made>>
@@ -561,7 +578,7 @@ CStrip ==
   \* A completed op is never stripped: it stays until the pop.
   /\ journaled' = (journaled \cap Reversed) \cup
                    CASE Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread",
-                                  "noRevStamp"}
+                                  "noRevStamp", "noRead"}
                         -> {r \in journaled : r \in noted}
                      [] Mode = "noStamp" -> {r \in journaled : r \in noted /\ r \notin Same}
                      [] OTHER -> {}
@@ -591,10 +608,10 @@ CEndFailed ==
   /\ phase' = "cliStopped"
   /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
 
-\* Not between a re-create under the old id and its step's save: the residual window.
+\* "none" and "noStamp": not between a re-create under the old id and its step's save.
 CKill ==
   /\ phase \in {"cliRun", "cliStripped", "cliPopping"}
-  /\ \A r \in Same : r \in made => saved[r]
+  /\ Mode \in {"none", "noStamp"} => \A r \in Same : r \in made => saved[r]
   /\ phase' = "cliStopped"
   /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
 

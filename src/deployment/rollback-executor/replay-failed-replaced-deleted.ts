@@ -58,6 +58,7 @@ import {
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
+import { readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
 
 export interface ReplacedDeletedScope {
   op: FailedOperation;
@@ -109,28 +110,45 @@ export class NewCopyTracker {
 export async function replayReplacedDeleted(
   action: 'skip-failed-replaced-deleted' | 'recreate-failed-replaced-deleted',
   s: ReplacedDeletedScope
-): Promise<void> {
+): Promise<'restored' | undefined> {
   // A destroy drops the stack's records, so a re-created resource would be left untracked in AWS:
   // skip it.
   if (action === 'skip-failed-replaced-deleted' || s.options.forDestroy === true) {
     skipFailedReplacedDeleted(s);
-    return;
+    return undefined;
   }
   if (s.newCopy === 'pending') {
     s.ctx.logger.warn(
       safeMsg`  Rollback: not re-creating ${shownLogicalId(s.op.logicalId)} (${refusalResourceType(s.op.resourceType)}) yet — the new copy its replacement left was not deleted, and may hold its name; re-running the rollback retries both`
     );
     s.keepPending();
-    return;
+    return undefined;
   }
   if (s.newCopy === 'left') {
     skipFailedReplacedDeleted(
       s,
       'the new copy its replacement left is kept, and may hold its name'
     );
-    return;
+    return undefined;
   }
+  const verdict = await readRecreatedCopy({
+    op: s.op,
+    record: Object.hasOwn(s.stateResources, s.op.logicalId)
+      ? s.stateResources[s.op.logicalId]
+      : undefined,
+    ctx: s.ctx,
+    secrets: s.secrets,
+    isInterrupted: s.options.isInterrupted,
+  });
+  if (verdict === 'restored') {
+    s.ctx.logger.info(
+      safeMsg`  Rollback: ${shownLogicalId(s.op.logicalId)} (${refusalResourceType(s.op.previousState?.resourceType ?? s.op.resourceType)}) was already re-created by an earlier rollback: AWS holds the copy its state record names, so it is not created again`
+    );
+    return 'restored';
+  }
+  if (verdict === 'held') throw recreatedCopyHeldRefusal(s);
   await recreateFailedReplacedDeleted(s);
+  return undefined;
 }
 
 export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?: string): void {
@@ -362,12 +380,12 @@ export async function recreateFailedReplacedDeleted(
   await s.options.afterOp?.(op.logicalId);
   // Under its old id only the journal's stamp tells a re-run the copy is restored; it follows the
   // save, so a stamped op always has a record naming the copy's attributes.
-  if (
-    sameId &&
-    cause === 'replacement' &&
-    (await s.options.recordRecreate?.(op, createResult.physicalId)) === true
-  ) {
-    noteRecreatedRecord(ctx.deleteMarks, op.logicalId, { op, result: s.result });
+  if (sameId && cause === 'replacement') {
+    const stamped = await s.options.recordRecreate?.(op, createResult.physicalId);
+    // A stamp held only in memory is written by the driver's next rewrite of the segment.
+    if (stamped === true || op.recreatedPhysicalId === createResult.physicalId) {
+      noteRecreatedRecord(ctx.deleteMarks, op.logicalId, { op, result: s.result });
+    }
   }
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',

@@ -193,14 +193,13 @@ export async function replayFailedOperationsUnbound(
         case 'skip-failed-noop':
           await skipFailedNoop(skipScope, op, options);
           break;
-
         case 'skip-failed-mismatch':
           skipFailedMismatch(skipScope, op);
           break;
 
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
-          await replayReplacedDeleted(action, {
+          const restored = await replayReplacedDeleted(action, {
             ...skipScope,
             op,
             secrets,
@@ -209,6 +208,7 @@ export async function replayFailedOperationsUnbound(
             newCopy: options.newCopyOf?.(op) ?? newCopies.of(op),
             keepPending: () => pending.add(op),
           });
+          if (restored === 'restored') await skipFailedNoop(skipScope, op, options);
           break;
         }
 
