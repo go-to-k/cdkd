@@ -1486,6 +1486,8 @@ describe('a secret in a definition the service reads back rendered', () => {
         return { ...sent, [key]: Array.isArray(read) || !held ? read : held(read) };
       },
     };
+    // Required, and AWS keeps it across an update.
+    const named = type === 'AWS::IAM::Policy' ? { PolicyName: 'p' } : {};
     const leaks: string[] = [];
     for (const [name, kind] of Object.entries(KINDS)) {
       const h = await movedReadbackHarness(route);
@@ -1493,7 +1495,7 @@ describe('a secret in a definition the service reads back rendered', () => {
       const declared =
         typeof kind.value === 'string' ? body.replace('@', kind.value) : joined(kind.value, body);
       for (const other of ['one', 'two']) {
-        await h.deploy({ [key]: declared }, { extra: EXTRA, other });
+        await h.deploy({ ...named, [key]: declared }, { extra: EXTRA, other });
         const state = h.states.get(STACK)!;
         expect(state.resources['R']!.observedProperties?.[key], name).toBeDefined();
         if (shows(state, kind.secret)) leaks.push(`${name} ${other}`);
