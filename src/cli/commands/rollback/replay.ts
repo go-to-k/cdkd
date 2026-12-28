@@ -428,6 +428,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       options,
       inSegmentScope,
       planStateView,
+      listedCopies: supersededResourcesOf(baseState),
       providerRegistry,
       region,
       setup,

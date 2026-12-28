@@ -615,6 +615,18 @@ grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM p
 [ "$(journal_json | jq -r --arg t "${HELD_TABLE}" '[.segments[-1].operations[]? | select(.logicalId == "HeldTable" and .changeType == "CREATE" and .physicalId == $t)] | length')" = "1" ] ||
   { echo "FAIL: premise: the journal does not hold HeldTable's CREATE of ${HELD_TABLE}" >&2; exit 1; }
 
+echo "==> Phase 24i2: tag HeldTable (an in-place UPDATE) while StaleBreaker fails, under --no-rollback (a middle segment)"
+set +e
+TFAIL15_OUT=$(env STALE_PHASE=tupdate node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+TFAIL15_RC=$?
+set -e
+printf '%s\n' "${TFAIL15_OUT}"
+[ "${TFAIL15_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24i2 deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${TFAIL15_OUT}" ||
+  { echo "FAIL: premise: the phase 24i2 deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+[ "$(journal_json | jq -r --arg t "${HELD_TABLE}" '[.segments[-1].operations[]? | select(.logicalId == "HeldTable" and .changeType == "UPDATE" and .physicalId == $t and .previousState.physicalId == $t and (.wasReplaced // false) == false)] | length')" = "1" ] ||
+  { echo "FAIL: premise: the middle segment does not journal HeldTable's in-place UPDATE: $(journal_json | jq -c '[.segments[-1].operations[]? | select(.logicalId == "HeldTable")]')" >&2; exit 1; }
+
 echo "==> Phase 24j: change HeldTable's key (re-created delete-first under the same name), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
 set +e
 TFAIL2_OUT=$(env STALE_PHASE=tsame node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --replace --force-stateful-recreation --yes 2>&1)
@@ -652,8 +664,12 @@ HELD_SEEN=$(aws dynamodb describe-table --table-name "${HELD_TABLE}" --region "$
   { echo "FAIL: the older segment's CREATE deleted or replaced HeldTable's held newer copy under the same name: ${HELD_SEEN} (issue #9446)" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.HeldTable.physicalId // "<absent>"')" = "${HELD_TABLE}" ] ||
   { echo "FAIL: state does not record HeldTable as the held newer copy (issue #9446)" >&2; exit 1; }
-grep -qF "Rollback: Skipping HeldTable — its record holds the copy a newer deploy made" <<<"${TRB_FLAT}" ||
-  { echo "FAIL: the older CREATE of HeldTable was not skipped as a newer deploy's copy (issue #9446)" >&2; exit 1; }
+# The middle in-place UPDATE and the oldest CREATE each skip the held copy; neither stops the run.
+[ "$(grep -oF "Rollback: Skipping HeldTable — its record holds the copy a newer deploy made" <<<"${TRB_FLAT}" | wc -l | tr -d ' ')" -ge 2 ] ||
+  { echo "FAIL: the older in-place UPDATE and CREATE of HeldTable were not both skipped as a newer deploy's copy (issue #9446)" >&2; exit 1; }
+if grep -qF "Cannot revert the in-place update of HeldTable" <<<"${TRB_FLAT}"; then
+  echo "FAIL: the older in-place UPDATE of HeldTable refused the held copy and stopped the rollback (issue #9446)" >&2; exit 1
+fi
 [ "${TRB_RC}" -eq 2 ] && grep -qF "skipped/unrecoverable operation(s)" <<<"${TRB_FLAT}" ||
   { echo "FAIL: cdkd rollback did not end with its skips reported (rc=${TRB_RC})" >&2; exit 1; }
 assert_gone "the rollback journal ${JOURNAL_KEY} survived the finished rollback" \

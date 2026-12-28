@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { newerReaderHit } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
 import {
   addRecreatedCopies,
   leftNewCopies,
@@ -451,6 +452,111 @@ describe('the plan reads what the run reads (#9446)', () => {
     expect(await plan({ recreatedCopies: { R: { a: 'b' } }, heldCopies: { R: ['b'] } })).toContain(
       'physical id changed'
     );
+  });
+});
+
+describe('the plan predicts a reversal a listed copy holds, as the run does (#9446)', () => {
+  const op = (logicalId: string, changeType: 'CREATE' | 'UPDATE', id: string, extra: Record<string, unknown> = {}) =>
+    ({ logicalId, changeType, resourceType: TYPE, provisionedBy: 'sdk', physicalId: id, properties: { Dest: 'new' }, ...extra }) as unknown as CompletedOperation;
+  const record = (id: string, deps: string[] = [], dest = 'new'): ResourceState => ({ ...rec(id), properties: { Dest: dest }, dependencies: deps });
+  const preview = async (listed: unknown[]): Promise<string> => {
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: {
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          { ...seg([op('R', 'CREATE', 'r'), op('D', 'CREATE', 'd'), op('T', 'CREATE', 't')]), reason: 'no-rollback-failure', initialDeploy: false },
+          {
+            ...seg([
+              op('R', 'UPDATE', 'r', { previousState: record('r', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
+              op('D', 'UPDATE', 'd', { previousState: record('d', ['R'], 'old') }),
+            ]),
+            timestamp: 2,
+            reason: 'no-rollback-failure',
+            initialDeploy: false,
+          },
+        ],
+      },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: {},
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: record('r'), D: record('d', ['R']), T: record('t') },
+      listedCopies: listed,
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    return info.join('\n');
+  };
+
+  it('keeps the held copy, so the older segment skips it and deletes the rest', async () => {
+    const listed = [{ logicalId: 'Q', state: record('q-old', ['R']) }];
+    const shown = await preview(listed);
+    expect(shown).not.toContain('REFUSED');
+    expect(shown).toMatch(/keep +R\b/);
+    expect(shown).toMatch(/- delete +D\b/);
+    expect(shown).toMatch(/- delete +T\b/);
+    expect(shown).not.toMatch(/- delete +R\b/);
+    // The run holds R's reversal too, marks its copy, and then lets the older segment run.
+    const provider = { create: vi.fn(async () => ({ physicalId: 'r', attributes: {} })), update: vi.fn(async () => ({ physicalId: 'd', wasReplaced: false, attributes: {} })), delete: vi.fn() };
+    const ctx = {
+      region: 'us-east-1',
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      supersededResources: listed,
+    } as unknown as RollbackExecutorContext;
+    const state = { R: record('r'), D: record('d', ['R']), T: record('t') };
+    const moves: RevisionMoves = new Map();
+    await replayRollback(
+      [
+        op('R', 'UPDATE', 'r', { previousState: record('r', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
+      ],
+      state,
+      'S',
+      ctx,
+      { revisionMoves: moves }
+    );
+    expect(provider.delete).not.toHaveBeenCalled();
+    loadSegmentMoves(moves, { ...seg([]), heldCopies: takeLeftCopies(moves, {}, state) } as never);
+    const older = [op('R', 'CREATE', 'r'), op('D', 'CREATE', 'd'), op('T', 'CREATE', 't')];
+    expect(classifyRollbackOp(older[0]!, state, new Set(), replayMovesOf(moves))).toBe('skip-mismatch');
+    expect(
+      newerReaderHit({ operations: older, failedOperations: [], stateResources: state, newerIds: new Set(['R', 'D']), orphanLogicalIds: new Set(), moves })
+    ).toBeUndefined();
+    // A nested child's plan predicts the same hold from its own record.
+    const child = (
+      await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: { version: 10, stackName: 'P~C', region: 'us-east-1', resources: { R: record('r') }, outputs: {}, lastModified: 0, supersededResources: listed },
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({
+            segments: [
+              { ...seg([op('R', 'CREATE', 'r')]), runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false },
+              {
+                ...seg([op('R', 'UPDATE', 'r', { previousState: record('r', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true })]),
+                timestamp: 2,
+                runId: 'r1',
+                reason: 'nested-pending-parent',
+                initialDeploy: false,
+              },
+            ],
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(child).toMatch(/keep +R\b/);
+    expect(child).not.toMatch(/- delete +R\b/);
+    // With no listed reader the reversal runs, and the older CREATE of R under D is refused.
+    expect(await preview([])).toContain('REFUSED');
   });
 });
 

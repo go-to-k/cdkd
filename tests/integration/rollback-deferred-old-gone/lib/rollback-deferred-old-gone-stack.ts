@@ -181,18 +181,20 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
    * policy and scope: re-created delete-first) and `back` (the first policy and scope again,
    * re-created delete-first, with `replace`'s reader and rename): the newest copy then holds the
    * very properties the oldest segment's CREATE recorded. `tcreate` creates HeldTable under a fixed
-   * name; `tsame` changes its key, which `--replace` re-creates delete-first under the same name,
-   * with a reader and rename as in `replace`: the held copy then has the older CREATE's id.
+   * name; `tupdate` tags it (an in-place UPDATE); `tsame` changes its key, which `--replace`
+   * re-creates delete-first under the same name, with a reader and rename as in `replace`: the held
+   * copy then has the older CREATE's and in-place UPDATE's id.
    */
   private staleArm(phase: string): void {
     const back = phase === 'back';
     const tsame = phase === 'tsame';
+    const tupdate = phase === 'tupdate';
     const replace = phase === 'replace' || back || tsame;
     const topic = new sns.CfnTopic(this, 'StaleTopic', { topicName: `${this.stackName}-stale` });
     const queue = new sqs.CfnQueue(this, 'StaleQueue', { queueName: `${this.stackName}-stale` });
     const created = phase === 'create' || back;
     const sub =
-      phase === 'nosub' || phase === 'tcreate' || tsame
+      phase === 'nosub' || phase === 'tcreate' || tupdate || tsame
         ? undefined
         : new sns.CfnSubscription(this, 'StaleSub', {
             topicArn: topic.ref,
@@ -211,10 +213,11 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
             }),
           });
     const table =
-      phase === 'tcreate' || tsame
+      phase === 'tcreate' || tupdate || tsame
         ? new dynamodb.CfnTable(this, 'HeldTable', {
             tableName: `${this.stackName}-held`,
             billingMode: 'PAY_PER_REQUEST',
+            ...(tupdate && { tags: [{ key: 'phase', value: 'tupdate' }] }),
             keySchema: [{ attributeName: tsame ? 'b' : 'a', keyType: 'HASH' }],
             attributeDefinitions: [{ attributeName: tsame ? 'b' : 'a', attributeType: 'S' }],
           })

@@ -74,6 +74,9 @@
                            interrupted replay saved on a newer segment it
                            plans itself: it previews a skip where the
                            re-replay reverses and the older CREATE deletes.
+     S-9446-planheld-prefix the plan does not predict a newer reversal a listed
+                           copy holds, nor mark what it leaves: it plans the
+                           older CREATE's delete where the run skips.
      S-9446-orphan-prefix  `cdkd rollback` of a nested child drops an orphaned
                            segment in memory without the carry the on-disk
                            drop makes: the older CREATE deletes the held copy.
@@ -85,7 +88,7 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Scenario, HeldMarks, SaveHeld, MarkByIdOnly, MarkForwardOnly, Heuristic, PreviewLoadsNewer, PreviewPlannedFirst,
-          SaveByTimestamp, DropCarries,
+          SaveByTimestamp, DropCarries, PreviewMarksPlanned,
           MaxRuns, MaxInterrupts
 
 VARIABLES segs, rec, idOf, live, nextTok, protected, ev, held, newer,
@@ -180,6 +183,14 @@ Init ==
           /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
           /\ live = {2} /\ rec = 2 /\ protected = None /\ nextTok = 3
           /\ phase = "preview"
+       [] Scenario = "planheld" ->
+          \* As "sameid", planned first: the plan of S1's held reversal (a listed copy
+          \* reads its new copy) and then of S0's CREATE.
+          /\ segs = << Seg("create", 0, 1, 0, FALSE, FALSE),
+                       Seg("replace", 1, 1, 1, TRUE, TRUE) >>
+          /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
+          /\ live = {2} /\ rec = 2 /\ protected = 2 /\ nextTok = 3
+          /\ phase = "preview"
        [] Scenario = "orphan" ->
           \* `cdkd rollback` of a nested child: S1, the segment of a parent run that
           \* popped before an interrupt, saved X (its held same-id copy, 2) as left;
@@ -231,11 +242,17 @@ Act(i, evs, hs) ==
 PlannedLeft == IF PreviewPlannedFirst THEN {}
                ELSE UNION {segs[j].lm : j \in {k \in 2..Len(segs) : ~segs[k].child}}
 
+\* What the plan's own newer held reversals leave (preview.ts `planHolds`, `markPlannedLeft`):
+\* the record's copy, as the run's marks do.
+PlannedHeld == IF PreviewMarksPlanned
+                 THEN UNION {IF segs[j].hold /\ ~segs[j].child THEN {RecId} ELSE {} : j \in 2..Len(segs)}
+                 ELSE {}
+
 \* The plan of a nested child (preview.ts `previewNestedChildRevert`).
 Preview ==
   /\ phase = "preview"
   /\ previewAct' = Act(1, IF PreviewLoadsNewer THEN EvNow(1) ELSE ev \cup segs[1].re,
-                        HeldNow(1) \cup PlannedLeft)
+                        HeldNow(1) \cup PlannedLeft \cup PlannedHeld)
   /\ phase' = "run"
   /\ UNCHANGED <<segs, rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed,
                  interrupts, ranAct, savedOn>>

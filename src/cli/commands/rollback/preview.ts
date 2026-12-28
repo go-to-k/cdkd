@@ -26,7 +26,8 @@ import {
   type RollbackPlanItem,
   type FailedOpPlanItem,
 } from '../../../deployment/rollback-executor.js';
-import { type ResourceState } from '../../../types/state.js';
+import type { ResourceState, SupersededResourceRecord } from '../../../types/state.js';
+import { listedCopyReaders } from '../../../deployment/rollback-executor/listed-copy-readers.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
 import { malformedJournalText, STATE_NOT_READ } from '../../../deployment/unsettled-key-holds.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -50,6 +51,9 @@ import {
   newerReaderRefusal,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
+  leftNewCopies,
+  noteLeftCopies,
+  takeLeftCopies,
   loadNewerSegmentMoves,
   loadSegmentMoves,
   replayMovesOf,
@@ -63,6 +67,8 @@ export interface RollbackPlanPreviewContext {
   options: RollbackOptions;
   inSegmentScope: <T>(segment: { skipPrefix?: boolean }, fn: () => Promise<T>) => Promise<T>;
   planStateView: Record<string, ResourceState>;
+  /** The record's `supersededResources`: a listed copy reading a new copy holds its reversal. */
+  listedCopies?: readonly SupersededResourceRecord[];
   providerRegistry: ProviderRegistry;
   region: string;
   setup: StateSetup;
@@ -125,6 +131,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     for (const op of [...failedOps.displaced, ...completedOps.displaced]) {
       logger.info(displacedOpLabel(op, segment));
     }
+    let failedPlanFails = false;
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
         const failedPlan = await inSegmentScope(segment, () =>
@@ -151,6 +158,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           }
         }
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
+        failedPlanFails = failedPlan.some((item) =>
+          plannedFailure(item, options.skipFinalSnapshot === true, item.op.attemptedProperties)
+        );
       }
       for (const fop of failedOps.replay.filter((op) => !failedToReplay.includes(op))) {
         logger.info(
@@ -171,7 +181,12 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds,
       replayMovesOf(moves)
     );
+    const held = planHolds(plan, planStateView, ctx.listedCopies ?? []);
     for (const item of plan) {
+      if (held.has(item)) {
+        logger.info(heldLabel(item));
+        continue;
+      }
       logger.info(actionLabel(item, options.skipFinalSnapshot === true));
       // Only a reverted row replays its child; any other leaves the child's journal as it is.
       if (item.action === 'revert' && revertedNestedRowIds([item.op]).length > 0) {
@@ -188,8 +203,109 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         }
       }
     }
-    applyPlanToPreview(plan, planStateView, options.skipFinalSnapshot === true);
+    applyPlanToPreview(
+      plan.filter((item) => !held.has(item)),
+      planStateView,
+      options.skipFinalSnapshot === true
+    );
+    // A segment the run fails is never popped: what it leaves binds no older one.
+    if (
+      !failedPlanFails &&
+      !plan.some((item) =>
+        plannedFailure(item, options.skipFinalSnapshot === true, item.op.properties)
+      )
+    ) {
+      markPlannedLeft(moves, plan, held, planStateView, segment);
+    }
   }
+}
+
+/** An item the run counts as a failure, which keeps its segment journaled. */
+function plannedFailure(
+  item: RollbackPlanItem | FailedOpPlanItem,
+  skipFinalSnapshot: boolean,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  return (
+    item.action.startsWith('refuse-') ||
+    ((item.action === 'delete-with-final-snapshot' ||
+      item.action === 'delete-failed-create-with-final-snapshot') &&
+      planItemWillBeRefused(
+        item.op.resourceType,
+        item.effectiveProvisionedBy,
+        skipFinalSnapshot,
+        properties
+      ))
+  );
+}
+
+/** The plan actions the run counts as a skip or a failure: the op leaves the record's copy. */
+const NOT_UNDONE: ReadonlySet<string> = new Set([
+  'unrecoverable-delete',
+  'skip-mismatch',
+  'skip-absent',
+  'refuse-stale-update',
+  'refuse-replacement-routing',
+]);
+const RESTORING: ReadonlySet<string> = new Set([
+  'revert',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+]);
+
+/**
+ * The reversals the run holds because a copy listed for the next deploy reads the new copy
+ * (replay-completed.ts `listedReadersOf`). Other holds depend on what the replay meets.
+ */
+function planHolds(
+  plan: readonly RollbackPlanItem[],
+  view: Record<string, ResourceState>,
+  listed: readonly SupersededResourceRecord[]
+): Set<RollbackPlanItem> {
+  const restored = new Map(
+    plan.flatMap((item) =>
+      RESTORING.has(item.action) && item.op.previousState
+        ? [[item.op.logicalId, item.op.previousState] as const]
+        : []
+    )
+  );
+  return new Set(
+    plan.filter(
+      (item) =>
+        item.action === 'reverse-replacement' &&
+        listedCopyReaders(item.op.logicalId, listed, view, restored).length > 0
+    )
+  );
+}
+
+function heldLabel(item: RollbackPlanItem): string {
+  return (
+    `  - keep     ${safe(item.op.logicalId)} (${safe(item.op.resourceType)}) — a copy listed ` +
+    `for the next deploy reads its new copy, so the replacement is left as the deploy made it`
+  );
+}
+
+/** As the run's pop: what this segment leaves in the record is no older op's copy (#9446). */
+function markPlannedLeft(
+  moves: RevisionMoves,
+  plan: readonly RollbackPlanItem[],
+  held: ReadonlySet<RollbackPlanItem>,
+  view: Record<string, ResourceState>,
+  segment: Parameters<typeof takeLeftCopies>[1]
+): void {
+  const notUndone = new Set(
+    plan.filter((item) => held.has(item) || NOT_UNDONE.has(item.action)).map((item) => item.op)
+  );
+  noteLeftCopies(
+    moves,
+    leftNewCopies(
+      plan.map((item) => item.op),
+      view,
+      (op) => notUndone.has(op as RollbackPlanItem['op'])
+    )
+  );
+  // Binds the older segments as the pop's carry does; a failed op not replayed leaves its copy.
+  takeLeftCopies(moves, segment, view);
 }
 
 /** By child, the segments this preview already planned (by timestamp). */
@@ -301,8 +417,22 @@ export async function previewNestedChildRevert(
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
-      for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot, true)}`);
-      applyPlanToPreview(childPlan, view, skipFinalSnapshot);
+      const held = planHolds(childPlan, view, childState.state.supersededResources ?? []);
+      for (const item of childPlan) {
+        lines.push(
+          `    ${held.has(item) ? heldLabel(item) : actionLabel(item, skipFinalSnapshot, true)}`
+        );
+      }
+      applyPlanToPreview(
+        childPlan.filter((item) => !held.has(item)),
+        view,
+        skipFinalSnapshot
+      );
+      const fails =
+        failedPlan.some((item) =>
+          plannedFailure(item, skipFinalSnapshot, item.op.attemptedProperties)
+        ) || childPlan.some((item) => plannedFailure(item, skipFinalSnapshot, item.op.properties));
+      if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
     }
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);

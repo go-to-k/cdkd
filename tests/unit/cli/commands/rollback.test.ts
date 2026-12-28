@@ -358,7 +358,9 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // `skip-failed-noop` row does.
 // 53 -> 55 (go-to-k/cdkd#9435): the `refuse-stale-update` label renders the op's logical id and
 // type.
-const EXPECTED_SAFE_REFERENCES = 55;
+// 55 -> 57 (go-to-k/cdkd#9446): the plan's held-reversal label renders the op's logical id and
+// type.
+const EXPECTED_SAFE_REFERENCES = 57;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of

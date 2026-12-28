@@ -567,7 +567,7 @@ function segmentKey(segment: JournalSegmentKey): JournalSegmentKey {
 
 function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
   const ids = (h: HeldCopies) =>
-    Object.entries(h).flatMap(([id, c]) => c.map((x) => `${id}\0${x}`));
+    Object.entries(h).flatMap(([id, c]) => c.map((x) => JSON.stringify([id, x])));
   const [x, y] = [new Set(ids(a)), new Set(ids(b))];
   return x.size === y.size && [...x].every((k) => y.has(k));
 }
