@@ -1,9 +1,9 @@
 {
   "summary": {
     "classifiedCount": 114,
-    "wrapped": 104,
+    "wrapped": 105,
     "noAws": 9,
-    "gap": 1,
+    "gap": 0,
     "unguardedWrap": 0,
     "allowListed": 0,
     "unresolvedCallee": 0
@@ -60,10 +60,8 @@
     {
       "file": "apigatewayv2-provider.ts",
       "className": "ApiGatewayV2Provider",
-      "bucket": "gap",
-      "unwrappedSendMethods": [
-        "updateRoute"
-      ],
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],
       "unresolvedCallees": []
     },
