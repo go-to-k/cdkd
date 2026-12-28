@@ -1,3 +1,4 @@
+import { withoutIncompleteBaseline } from '../../../provisioning/incomplete-cc-read.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
@@ -311,6 +312,15 @@ export async function refreshObservedForStack(
                   `not found in AWS — it was deleted outside cdkd; 'cdkd drift' reports it as deleted.`
               );
               return;
+            }
+            // The baseline an earlier version took from an incomplete read holds no change to keep.
+            const { observedProperties: usable } = await withoutIncompleteBaseline(
+              resource,
+              readback
+            );
+            if (usable === undefined && resource.observedProperties !== undefined) {
+              delete resource.observedProperties;
+              resource.observedCaptureMissed = true;
             }
             const read = withoutSiblingBusStatements(resource, readback, readContext);
             const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);

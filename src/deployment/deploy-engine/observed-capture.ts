@@ -7,6 +7,7 @@ import {
 } from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys, stampSdkRemovalShownKeys } from './removal-shown-keys.js';
+import { withoutIncompleteBaseline } from '../../provisioning/incomplete-cc-read.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
 import {
   captureMissedOf,
@@ -327,7 +328,8 @@ export class ObservedCapture {
         // masked re-capture.
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
-        const { prior, journaled } = earlierOf(logicalId, entries[i]![1]);
+        const { prior: recorded, journaled } = earlierOf(logicalId, entries[i]![1]);
+        const prior = recorded && (await withoutIncompleteBaseline(recorded, observed));
         const older = prior?.observedProperties === undefined ? journaled : undefined;
         const since = older?.record ?? prior;
         const carried = withCarriedKeys(

@@ -19,7 +19,8 @@ import {
 } from '../../utils/json-parse-failure.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { ResourceNotFound } from '../../types/resource.js';
-import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { IncompleteReadError, RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { keysMissingFromIncompleteRead } from '../incomplete-cc-read.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
 import { writableAttributeNames } from '../read-only-properties.js';
 import {
@@ -163,7 +164,7 @@ export async function readCcResourceModelOutcome(
   resourceType: string,
   physicalId: string,
   log: IdLogSink = this.logger,
-  options: { retryThrottles?: boolean; reserveMs?: number } = {}
+  options: { retryThrottles?: boolean; reserveMs?: number; refuseIncomplete?: boolean } = {}
 ): Promise<CcModelReadOutcome> {
   try {
     const send = (abortSignal?: AbortSignal): Promise<GetResourceCommandOutput> => {
@@ -198,7 +199,17 @@ export async function readCcResourceModelOutcome(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { failure: 'GetResource returned a model that is not an object', transient: false };
     }
-    return { model: withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>) };
+    const model = withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>);
+    if (options.refuseIncomplete === true) {
+      const missing = await keysMissingFromIncompleteRead(resourceType, model);
+      if (missing.length > 0) {
+        return {
+          failure: `GetResource returned the identifier without ${missing.join(', ')}, as it does while AWS modifies the resource`,
+          transient: false,
+        };
+      }
+    }
+    return { model };
   } catch (error) {
     if (error instanceof InterruptedWaitError) throw error;
     log.debug(
@@ -393,11 +404,22 @@ export async function readCurrentState(
         for (const id of unread) noteUnreadElement(context, 'Targets', 'Id', id);
       },
     });
-    return underDeclaredKeys(
+    const answer = underDeclaredKeys(
       resourceType,
       properties,
       withCurrentVersionMembers(resourceType, model)
     );
+    // Without a context the caller asks only whether the resource exists, which this does answer.
+    if (context !== undefined) {
+      const missing = await keysMissingFromIncompleteRead(resourceType, answer, {
+        baseline: context.previousBaseline ?? context.driftBaseline,
+        baselineFromCloudControl: context.ccApiRead,
+        properties,
+        explained: [...(context.unreadKeys ?? []), ...(context.readModelOmittedKeys ?? [])],
+      });
+      if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
+    }
+    return answer;
   } catch (error) {
     const err = error as { name?: string };
     if (err.name === 'ResourceNotFoundException') {

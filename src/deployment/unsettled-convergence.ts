@@ -13,7 +13,8 @@ import {
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
-import type { ResourceProvider } from '../types/resource.js';
+import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
+import { completeLiveRead } from './complete-live-read.js';
 import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
 import { ProvisioningError } from '../utils/error-handler.js';
@@ -85,6 +86,12 @@ export async function readLive(
   // none".
   if (Object.keys(live).length === 0 && provider instanceof CloudControlProvider) {
     return 'unreadable';
+  }
+  try {
+    await completeLiveRead(provider, resourceType, live, { properties: recordedProperties });
+  } catch (error) {
+    if (error instanceof IncompleteReadError) return 'unreadable';
+    throw error;
   }
   return live as Record<string, unknown>;
 }

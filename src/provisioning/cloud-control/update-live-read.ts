@@ -109,6 +109,7 @@ export function updateLiveModelOf(
     () =>
       readCcResourceModelOutcome.call(provider, ids.resourceType, ids.physicalId, log, {
         retryThrottles: true,
+        refuseIncomplete: true,
       }),
     ids
   );

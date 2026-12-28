@@ -56,7 +56,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
-  rm -f "${DEPLOY_LOG}" 2>/dev/null || true
+  rm -f "${DEPLOY_LOG}" "${DEPLOY_LOG}.accept" 2>/dev/null || true
   set -e
   exit "${rc}"
 }
@@ -250,6 +250,76 @@ case "${SEED_LEFT}" in
   *NumNodeGroups*) echo "FAIL: #8750: the record still names NumNodeGroups unsettled (${SEED_LEFT})" >&2; exit 1 ;;
 esac
 echo "    OK: deployed over the seeded record without re-sending NumNodeGroups; the record no longer names it"
+
+echo "==> Step 2a5 (#9606): a group AWS is modifying is not compared, and --accept keeps its record"
+cluster_status() {
+  aws elasticache describe-replication-groups --replication-group-id "${CLUSTER_RG_ID}" --region "${REGION}" \
+    --query 'ReplicationGroups[0].Status' --output text
+}
+cluster_record() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -cS '.resources.ClusterRedis'
+}
+cluster_row() { # usage: cluster_row <notCompared|drifted> <drift json file>: what the report says of ClusterRedis
+  jq -r --arg list "$1" '[.. | objects | select(has($list)) | .[$list][] | select(.logicalId == "ClusterRedis") | .cause // "drifted"] | first // "none"' "$2"
+}
+RECORD_BEFORE="$(cluster_record)"
+if ! jq -e '.observedProperties.ReplicationGroupDescription | type == "string"' <<<"${RECORD_BEFORE}" >/dev/null; then
+  echo "FAIL: #9606 premise: the baseline of ClusterRedis does not hold ReplicationGroupDescription" >&2
+  exit 1
+fi
+if [ "$(cluster_status)" != "available" ]; then
+  echo "FAIL: #9606 premise: ${CLUSTER_RG_ID} is not available before the modification" >&2
+  exit 1
+fi
+aws elasticache increase-replica-count --replication-group-id "${CLUSTER_RG_ID}" --new-replica-count 2 \
+  --apply-immediately --region "${REGION}" >/dev/null
+for _ in $(seq 1 30); do
+  [ "$(cluster_status)" = "modifying" ] && break
+  sleep 2
+done
+MODIFYING_MODEL="$(aws cloudcontrol get-resource --type-name AWS::ElastiCache::ReplicationGroup --identifier "${CLUSTER_RG_ID}" \
+  --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -c 'keys')"
+echo "    Cloud Control returns ${MODIFYING_MODEL} while modifying"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DEPLOY_LOG}"
+DRIFT_RC=$?
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes > "${DEPLOY_LOG}.accept" 2>&1
+ACCEPT_RC=$?
+set -e
+MODIFYING_AFTER="$(cluster_status)"
+if [ "${MODIFYING_AFTER}" != "modifying" ]; then
+  echo "FAIL: #9606 premise: ${CLUSTER_RG_ID} is '${MODIFYING_AFTER}' after the two drift runs, so they may not have read it while modifying" >&2
+  exit 1
+fi
+if [ "$(cluster_row notCompared "${DEPLOY_LOG}")" != "incompleteRead" ] || [ "$(cluster_row drifted "${DEPLOY_LOG}")" != "none" ]; then
+  echo "FAIL: #9606: drift (exit ${DRIFT_RC}) did not report ClusterRedis as an incomplete read (pre-fix: every property removed)" >&2
+  cat "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if [ "${ACCEPT_RC}" -ne 0 ] || [ "$(cluster_record)" != "${RECORD_BEFORE}" ]; then
+  echo "FAIL: #9606: drift --accept during the modification exited ${ACCEPT_RC}, or changed the record of ClusterRedis" >&2
+  cat "${DEPLOY_LOG}.accept" >&2
+  exit 1
+fi
+CLUSTER_SETTLED=""
+for _ in $(seq 1 120); do
+  CLUSTER_SETTLED="$(cluster_status)"
+  [ "${CLUSTER_SETTLED}" = "available" ] && break
+  sleep 15
+done
+if [ "${CLUSTER_SETTLED}" != "available" ]; then
+  echo "FAIL: #9606: ${CLUSTER_RG_ID} is still '${CLUSTER_SETTLED}' 30 minutes after the replica was added" >&2
+  exit 1
+fi
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DEPLOY_LOG}"
+set -e
+if [ "$(cluster_row notCompared "${DEPLOY_LOG}")" = "incompleteRead" ]; then
+  echo "FAIL: #9606: ${CLUSTER_RG_ID} is available, but drift still reports an incomplete read" >&2
+  cat "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+echo "    OK: not compared while modifying, record kept by --accept, compared again once available"
 
 echo "==> Step 2b (#7100): a NumNodeGroups change must be refused before any call (stateful replacement)"
 rg_ids() {

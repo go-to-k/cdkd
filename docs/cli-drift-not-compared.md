@@ -31,6 +31,7 @@ entry has a `cause` field holding one of the names below.
 | `cause` | How much was compared | Exit `2` |
 | --- | --- | --- |
 | [`readFailed`](#readfailed-the-read-failed) | Nothing | Yes |
+| [`incompleteRead`](#incompleteread-aws-is-modifying-the-resource) | Nothing | Yes |
 | [`readAborted`](#readaborted-cdkd-stopped-reading-the-stack) | Nothing | Yes |
 | [`baselineRefused`](#baselinerefused-an-import-recorded-no-snapshot) | Nothing | Yes |
 | [`unreadableRecord`](#unreadablerecord-and-unreadablemap-damaged-state) | Nothing | Yes |
@@ -78,6 +79,21 @@ copies differ and the recorded document holds a secret reference, cdkd cannot
 tell which copy was edited. It then lists the policy here and asks you to
 inspect each principal's copy by hand. Such a refusal does not count toward
 the five failures below.
+
+### `incompleteRead`: AWS is modifying the resource
+
+AWS answered, but without a property the resource type requires and the
+resource is known to have. The AWS Cloud Control API answers this way while a
+service modifies some resources. For example, an ElastiCache replication group
+in the `modifying` state is returned with its ID and nothing else.
+
+```text
+    ! Cache (AWS::ElastiCache::ReplicationGroup) — AWS returned it without ReplicationGroupDescription, which its type requires, so the read is incomplete and NONE of its properties were compared (AWS answers this way while it modifies a resource: run again when the modification has ended)
+```
+
+cdkd does not treat the missing properties as removed: `--accept` leaves the
+recorded baseline as it is, and `--revert` sends nothing for the resource.
+Wait until the modification has ended, then run the command again.
 
 ### `readAborted`: cdkd stopped reading the stack
 

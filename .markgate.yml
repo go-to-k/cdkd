@@ -461,6 +461,7 @@ gates:
       - "src/provisioning/providers/ec2/instance-delete-on-termination.ts"
       - "src/provisioning/providers/ec2/instance-apply.ts"
       - "src/provisioning/cloud-control/read.ts"
+      - "src/provisioning/incomplete-cc-read.ts"
       - "src/provisioning/cloud-control/ec2-instance-arming.ts"
       - "src/provisioning/interrupt-watch.ts"
       - "src/utils/interrupt-signals.ts"

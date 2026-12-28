@@ -191,9 +191,10 @@ human report before throwing, so that report is the only output for it.
 `drift unknown` (unsupported) resource: a type no provider reads back, a type
 Cloud Control has no READ handler for (whether the fallback signals that by
 returning nothing or by throwing `UnsupportedActionException`), and a
-deny-listed type. It also covers seven of the causes in the
+deny-listed type. It also covers eight of the causes in the
 [table above](cli-drift-not-compared.md#why-a-resource-was-not-compared): a
 resource cdkd `refused` to compare, one whose read or comparison `readFailed`,
+one AWS returned without a property its type requires (`incompleteRead`),
 one cdkd stopped reading after repeated read failures (`readAborted`),
 one whose baseline an import refused (`baselineRefused`), one whose baseline
 holds a mask cdkd could not certify (`uncertifiedBaseline`), a state row that

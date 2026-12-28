@@ -1,3 +1,4 @@
+import { withoutIncompleteBaseline } from '../../../provisioning/incomplete-cc-read.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -33,6 +34,7 @@ import {
 import {
   type ResourceNotFound,
   DriftReadRefusedError,
+  IncompleteReadError,
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -370,7 +372,8 @@ export async function runDriftForStack(
               resource.physicalId,
               logicalId,
               resource.resourceType,
-              resource.properties ?? {}
+              resource.properties ?? {},
+              { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
             );
             readReturned = true;
             noteReadReturned();
@@ -409,6 +412,9 @@ export async function runDriftForStack(
           if (resource.resourceType !== MANAGED_POLICY_TYPE) {
             notComparedPolicyArns ??= notComparedManagedPolicyArns(state.resources, outcomes);
           }
+          const compared = await withoutIncompleteBaseline(resource, aws);
+          // --accept and --revert take the record from the report's state.
+          if (compared !== resource) state.resources[logicalId] = compared;
           await compareDriftReadback({
             unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
             region,
@@ -419,7 +425,7 @@ export async function runDriftForStack(
             secretResolvers,
             producerRegions,
             stackSecretNames,
-            resource,
+            resource: compared,
             logicalId,
             provider,
             secrets,
@@ -444,6 +450,17 @@ export async function runDriftForStack(
               kind: 'unsupported',
               logicalId,
               resourceType: resource.resourceType,
+            });
+            return;
+          }
+          if (err instanceof IncompleteReadError) {
+            noteReadReturned();
+            outcomes.push({
+              kind: 'notCompared',
+              logicalId,
+              resourceType: resource.resourceType,
+              notComparedCause: 'incompleteRead',
+              unreadKeys: err.missingKeys,
             });
             return;
           }

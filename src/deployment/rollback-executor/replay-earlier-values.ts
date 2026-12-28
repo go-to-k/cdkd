@@ -20,6 +20,7 @@ import { ownValue } from '../../utils/own-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { completeLiveRead } from '../complete-live-read.js';
 import { MAX_CAUSE_CHAIN_DEPTH, isThrottlingError } from '../retryable-errors/marks.js';
 import {
   isAmbiguousCcHandlerErrorCode,
@@ -141,7 +142,8 @@ async function readLive({
       'earlier-value readback',
       { silent: true }
     );
-    return read === RESOURCE_NOT_FOUND ? undefined : read;
+    if (read === RESOURCE_NOT_FOUND) return undefined;
+    return await completeLiveRead(provider, resourceType, read, current);
   } catch {
     return undefined;
   }
