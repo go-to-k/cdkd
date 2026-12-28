@@ -207,3 +207,15 @@ it.each([
   expect(tagsIn(record)['team']).toBe('core');
   expect([...sentUnshownKeysOf(record), ...(record.unsettledProperties ?? [])]).toEqual(marked);
 });
+
+it('an accepted tag does not mark the one a deploy sent, so a later edit of that one can be reverted', async () => {
+  const first = await deploy('red', 'plain');
+  live['team'] = 'accepted';
+  first.after.resources['Queue']!.observedProperties = {
+    ...first.after.resources['Queue']!.observedProperties, Tags: list(live),
+  };
+  const second = await deploy('blue', 'plain', first.after);
+  const record = second.after.resources['Queue']!;
+  expect(tagsIn(record)).toEqual({ color: 'blue', team: 'accepted', secret: 'plain' });
+  expect([...sentUnshownKeysOf(record), ...(record.unsettledProperties ?? [])]).toEqual([]);
+});
