@@ -1,3 +1,4 @@
+import { isTagListKey } from '../../../cli/commands/drift/revert-merge.js';
 import { type RecordedSecretValues, SECRET_MASK, resolvedPlaintextOf } from '../pairs.js';
 import { isPlainObject } from '../rules.js';
 import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';
@@ -133,12 +134,12 @@ function settledValue(
   const template = new Texts([source], judge, parse);
   if (isCreated) {
     if (!lacksTokensOf(held, source, judge)) return held;
-    return withKnownOnly(held, { own: template, other: template.of([]) }, judge, true);
+    return withKnownOnly(held, { own: template, other: template.of([]) }, judge, true, key);
   }
   if (deepEqualJsonValue(held, source)) return held;
   // The secret can come from another property, as in a definition with its substitutions.
   const isDerived = ![source, before].some(hasSecretText);
-  const was = settledStored(stored, before ?? source, secrets, parse);
+  const was = settledStored(stored, before ?? source, secrets, parse, key);
   const known: Known = {
     own: template,
     other: new Texts([was], judge, parse),
@@ -151,7 +152,7 @@ function settledValue(
   const unsettled = earlier?.unsettledProperties;
   const isUnsettled = Array.isArray(unsettled) && unsettled.includes(key);
   return isSent || isUnsettled || stored === undefined || unmasks(was, held)
-    ? withKnownOnly(held, known, judge, false)
+    ? withKnownOnly(held, known, judge, false, key)
     : structuredClone(was);
 }
 
@@ -163,7 +164,8 @@ function settledStored(
   stored: unknown,
   source: unknown,
   secrets: RecordedSecretValues,
-  parse: (value: unknown) => unknown
+  parse: (value: unknown) => unknown,
+  name: string
 ): unknown {
   // State can hold what `drift --accept` took where nothing says that an `ssm` parameter is secret.
   const judge: SecretJudge = {
@@ -174,12 +176,18 @@ function settledStored(
       (resolvedPlaintextOf(secrets, token) !== undefined &&
         provenPublicValue(secrets, token) === undefined),
   };
-  const settled = (held: unknown, from: unknown): unknown => {
+  const settled = (held: unknown, from: unknown, key?: string): unknown => {
     if (held === undefined || held === SECRET_MASK) return held;
     if (!hasMask(from) && !holdsSecret(from, judge)) return held;
     const own = new Texts([from], judge, parse, true);
     if (own.hasAlone(held)) return held;
     const [was, declared] = [parse(held), parse(from)];
+    const [tags, declaredTags] = [tagsIn(was, key), tagsIn(declared, key)];
+    if (tags && declaredTags) {
+      const items = [...tags].map(([tag, item]) => settled(item, declaredTags.get(tag)));
+      if (items.every((item, i) => item === (was as unknown[])[i])) return held;
+      return maskPaths(items).length > maskPaths(was).length ? SECRET_MASK : items;
+    }
     if (Array.isArray(was) && Array.isArray(declared)) {
       const isInPlace = (): boolean =>
         was.length === declared.length &&
@@ -195,7 +203,7 @@ function settledStored(
     if (isPlainObject(was) && isPlainObject(declared)) {
       const entries = Object.entries(was).map(([key, value]) => [
         key,
-        settled(value, at(declared, key)),
+        settled(value, at(declared, key), key),
       ]);
       if (entries.every(([key, value]) => value === was[key as string])) return held;
       if (isNested(held)) return Object.fromEntries(entries);
@@ -203,11 +211,23 @@ function settledStored(
     // Beside the reference another text can be AWS's own spelling: the template's would be drift.
     return typeof from === 'string' && !holdsSecretsOf(held, from, judge) ? from : SECRET_MASK;
   };
-  return settled(stored, source);
+  return settled(stored, source, name);
 }
 
 const isListOfOne = (value: unknown): value is [unknown] =>
   Array.isArray(value) && value.length === 1;
+
+/** Tags by their key, as their order says nothing. A key with a secret or a mask names no tag. */
+function tagsIn(value: unknown, name: string | undefined): Map<string, Bag> | undefined {
+  if (name === undefined || !isTagListKey(name) || !Array.isArray(value)) return undefined;
+  const tags = new Map<string, Bag>();
+  for (const item of value) {
+    if (!isPlainObject(item) || typeof item['Key'] !== 'string') return undefined;
+    if (hasSecretText(item['Key']) || tags.has(item['Key'])) return undefined;
+    tags.set(item['Key'], item);
+  }
+  return tags;
+}
 
 const isNested = (value: unknown): value is object => value !== null && typeof value === 'object';
 
@@ -413,7 +433,8 @@ function withKnownOnly(
   held: unknown,
   known: Known,
   judge: SecretJudge,
-  isTrusted: boolean
+  isTrusted: boolean,
+  name?: string
 ): unknown {
   if (isKnown(held, known)) return held;
   const { own } = known;
@@ -425,7 +446,8 @@ function withKnownOnly(
         value,
         below(known, (texts) => texts.member(key)),
         judge,
-        isTrusted
+        isTrusted,
+        key
       ),
     ]);
     return entries.some(([key, value]) => value !== held[key as string])
@@ -435,6 +457,26 @@ function withKnownOnly(
   if (isTrusted && !lacksTokensOf(held, source, judge)) return held;
   if (!Array.isArray(held)) {
     return typeof source === 'string' && holdsSecret(source, judge) ? source : SECRET_MASK;
+  }
+  const declaredTags = tagsIn(own.list, name);
+  if (declaredTags && tagsIn(held, name)) {
+    return (held as Bag[]).map((tag) => {
+      const under = below(known, (texts) =>
+        texts.of([tagsIn(texts.list, name)?.get(tag['Key'] as string)])
+      );
+      const entries = Object.entries(tag).map(([key, value]) => [
+        key,
+        key === 'Key'
+          ? value
+          : withKnownOnly(
+              value,
+              below(under, (texts) => texts.member(key)),
+              judge,
+              isTrusted
+            ),
+      ]);
+      return Object.fromEntries(entries) as unknown;
+    });
   }
   const items = below(known, (texts) => texts.items);
   const inPlace = (i: number): Known => below(known, (texts) => texts.of([texts.list[i]]));

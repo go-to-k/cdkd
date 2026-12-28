@@ -165,15 +165,19 @@ function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
       wanted.set(name, then);
     }
   }
-  return withTags(baseline, key, wanted, [read[key], earlier?.[key], args.after?.[key]]);
+  return withTags(baseline, key, wanted, [read[key], earlier?.[key], args.after?.[key]], declared);
 }
 
-/** `spelled`: the first that holds anything says whether tags are a list or a map. */
+/**
+ * `spelled`: the first that holds anything says whether tags are a list or a map. A changed list takes
+ * the order of `declared`: redaction finds the secrets of a nested list by position.
+ */
 function withTags(
   bag: Bag,
   key: string,
   wanted: ReadonlyMap<string, Tag | undefined>,
-  spelled: readonly unknown[]
+  spelled: readonly unknown[],
+  declared: ReadonlyMap<string, Tag> = new Map()
 ): Bag {
   const held = tagsOf(bag, key);
   if (held === undefined) return bag;
@@ -187,9 +191,11 @@ function withTags(
   if (!changed) return bag;
   const out = { ...bag };
   if (Array.isArray(spelled.find((value) => value !== undefined && value !== null))) {
-    const list = [...held].map(([Key, tag]) =>
-      'entry' in tag ? structuredClone(tag.entry) : { Key, Value: tag.value }
-    );
+    const inOrder = [...declared.keys()].filter((name) => held.has(name));
+    const list = [...new Set([...inOrder, ...held.keys()])].map((Key) => {
+      const tag = held.get(Key)!;
+      return 'entry' in tag ? structuredClone(tag.entry) : { Key, Value: tag.value };
+    });
     setOwn(out, key, list);
   } else {
     const map: Bag = {};
