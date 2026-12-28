@@ -28,18 +28,24 @@ import { stringifyJsonProperties, stripNullValues } from './cloud-control/shared
 import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { getReadOnlyPropertyPaths } from './read-only-properties.js';
+import { getSettledWriteOnlyPropertyPaths } from './write-only-properties.js';
 import { isWriteOnlyKeyRefusedOnUpdate } from './write-only-refused-on-update.js';
 
 const VIOLATIONS = /^Model validation failed \(([\s\S]*)\)/;
 const VIOLATION = /^#(\/[A-Za-z0-9_]+(?:\/.*?)?): (.+)$/;
 const TALLY = /^#(?:\/\S*)?: \d+ schema violations found$/;
-const MISSING_MEMBER = /^required key \[[^\]]+\] not found/;
+const MISSING_MEMBER = /^required key \[([^\]]+)\] not found/;
+
+interface MissingMember {
+  readonly path: string[];
+  readonly member: string;
+}
 
 /**
  * Where the refusal finds a required member missing, as paths from the resource's properties. None
  * when it also names a violation elsewhere: a re-send would be refused over that one.
  */
-export function pathsMissingAMember(error: unknown): string[][] {
+export function missingMembers(error: unknown): MissingMember[] {
   if (!isContentRefusalCode((error as { ccErrorCode?: unknown } | null)?.ccErrorCode)) return [];
   const body = VIOLATIONS.exec(refusalText(error)?.split('\ncdkd:')[0] ?? '')?.[1];
   const found = (body ?? '')
@@ -49,22 +55,38 @@ export function pathsMissingAMember(error: unknown): string[][] {
     .map((line) => {
       const match = VIOLATION.exec(line);
       const path = match && parsePointer(match[1]!);
-      return path ? { path, missing: MISSING_MEMBER.test(match[2]!) } : undefined;
+      return path ? { path, member: MISSING_MEMBER.exec(match[2]!)?.[1] } : undefined;
     });
-  const missing = found.flatMap((at) => (at?.missing ? [at.path] : []));
-  const keys = new Set(missing.map((path) => path[0]));
+  const missing = found.flatMap((at) =>
+    at?.member === undefined ? [] : [{ path: at.path, member: at.member }]
+  );
+  const keys = new Set(missing.map((at) => at.path[0]));
   return found.every((at) => at !== undefined && keys.has(at.path[0])) ? missing : [];
 }
 
-/** `value` without the list entries and members at `paths`, which AWS refused as incomplete. */
-function withoutPaths(value: unknown, paths: ReadonlyArray<readonly string[]>): unknown {
-  const below = (key: string): ReadonlyArray<readonly string[]> =>
-    paths.filter((path) => path[0] === key).map((path) => path.slice(1));
+/** `value` without the list entries and members AWS refused, where they still lack the member. */
+function withoutRefused(value: unknown, refused: readonly MissingMember[]): unknown {
+  if (refused.length === 0) return value;
   const kept = (entries: Array<[string, unknown]>): Array<[string, unknown]> =>
-    entries
-      .filter(([key]) => !below(key).some((path) => path.length === 0))
-      .map(([key, member]) => [key, withoutPaths(member, below(key))]);
-  if (paths.length === 0) return value;
+    entries.flatMap(([key, child]) => {
+      const below = refused
+        .filter((at) => at.path[0] === key)
+        .map((at) => ({ path: at.path.slice(1), member: at.member }));
+      const lacks = below.some(
+        (at) => at.path.length === 0 && isPlainObject(child) && !Object.hasOwn(child, at.member)
+      );
+      return lacks
+        ? []
+        : [
+            [
+              key,
+              withoutRefused(
+                child,
+                below.filter((at) => at.path.length > 0)
+              ),
+            ],
+          ];
+    });
   if (Array.isArray(value)) {
     return kept((value as unknown[]).map((e, i) => [String(i), e])).map(([, e]) => e);
   }
@@ -103,7 +125,7 @@ export function withDeclaredProperties(
     readonly declared: Json;
     readonly live: Json | undefined;
     readonly baseline?: Json | undefined;
-    readonly refused?: ReadonlyArray<readonly string[]>;
+    readonly refused?: readonly MissingMember[];
   }
 ): JsonPatchOp[] | undefined {
   const { declared, live, baseline, refused = [] } = input;
@@ -116,12 +138,15 @@ export function withDeclaredProperties(
       return undefined;
     }
     if (baseline !== undefined) {
-      const at = refused.filter((path) => path[0] === key).map((path) => path.slice(1));
-      const rest = withoutPaths(
+      const rest = withoutRefused(
         sent[key],
-        at.filter((path) => path.length > 0)
+        refused
+          .filter((at) => at.path[0] === key && at.path.length > 1)
+          .map((at) => ({ path: at.path.slice(1), member: at.member }))
       );
-      if (!covers(baseline[key], declared[key]) || !covers(declared[key], rest)) return undefined;
+      // Both ways: the resource can have changed since the baseline was compared.
+      const same = covers(rest, declared[key]) && covers(declared[key], rest);
+      if (!same || !covers(baseline[key], declared[key])) return undefined;
     }
     const on = patch.filter((op) => parsePointer(op.path)?.[0] === key);
     const below = on.filter((op) => parsePointer(op.path)!.length > 1);
@@ -152,6 +177,13 @@ function neverResent(resourceType: string, key: string): boolean {
   );
 }
 
+function isWriteOnlyMember(resourceType: string, { path, member }: MissingMember): boolean {
+  const at = [...path, member].map((token) => (/^\d+$/.test(token) ? '*' : token));
+  return getSettledWriteOnlyPropertyPaths(resourceType).some((writeOnly) =>
+    isDeepStrictEqual(writeOnly.slice(0, at.length), at)
+  );
+}
+
 export interface DeclaredPropertyHooks {
   onDeclaredPropertiesSent?: (keys: readonly string[]) => void;
 }
@@ -176,11 +208,13 @@ export async function sendWithDeclaredProperties<T>(
 ): Promise<T> {
   const { resourceType } = args;
   const revert = args.desiredIsReadBack === true;
-  const refused = pathsMissingAMember(last);
-  const keys = [...new Set(refused.map((path) => path[0]!))];
+  const missing = missingMembers(last);
+  const keys = [...new Set(missing.map((at) => at.path[0]!))];
   const source = revert ? args.declaredBag : args.desired;
   if (resourceType === undefined || source === undefined || keys.length === 0) throw last;
   if (keys.some((key) => !Object.hasOwn(source, key) || neverResent(resourceType, key))) throw last;
+  // A read leaves a write-only member out, so an entry without it can be one the record holds.
+  if (revert && missing.some((at) => isWriteOnlyMember(resourceType, at))) throw last;
   const declared = revert
     ? stringifyJsonProperties(resourceType, stripNullValues(source) as Json)
     : source;
@@ -200,7 +234,13 @@ export async function sendWithDeclaredProperties<T>(
   const fixed = [...createOnly, ...readOnly].filter((path) => path.length === 1);
   if (fixed.some((path) => keys.includes(path[0]!))) throw last;
   const baseline = revert ? args.desired : undefined;
-  const replaced = withDeclaredProperties(keys, { patch, declared, live, baseline, refused });
+  const replaced = withDeclaredProperties(keys, {
+    patch,
+    declared,
+    live,
+    baseline,
+    refused: missing,
+  });
   if (replaced === undefined) throw last;
   const own = replaced.slice(-keys.length);
   const gaps = [
@@ -217,12 +257,13 @@ export async function sendWithDeclaredProperties<T>(
   try {
     result = await args.send(retry);
   } catch (retryError) {
-    // The engine classifies an error by its text: a transient answer keeps its own.
     if (retryError === last || !isSettledContentRefusal(retryError)) throw retryError;
+    // The engine classifies an error by its text, so the first refusal's own words stay out.
     try {
       (retryError as { message: string }).message +=
-        `\ncdkd: this was a re-send with the template's ${shown(keys)} (go-to-k/cdkd#9628); ` +
-        `before it, the update was refused: ${refusalText(last)}`;
+        `
+cdkd: this answers a re-send with the template's ${shown(keys)}, because what AWS read ` +
+        `back there lacked a member it requires (go-to-k/cdkd#9628).`;
     } catch {
       // A frozen error: propagate it as AWS sent it.
     }
@@ -247,7 +288,7 @@ async function requireBaselineHeld(
         (unread
           ? `cdkd could not read whether AWS still holds the rest of the recorded value there. `
           : `AWS no longer holds the whole recorded value there. `) +
-        `The other reverted values were applied. Run cdkd drift again to see what differs ` +
+        `The other reverted values were applied. The next drift check shows what differs ` +
         `(go-to-k/cdkd#9628).`
     )
   );

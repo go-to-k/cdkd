@@ -20,13 +20,14 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => child };
 });
 
+import { isRequestShapeRefusal } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearRemovableMembersCache } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import {
-  pathsMissingAMember,
+  missingMembers,
   withDeclaredProperties,
 } from '../../../src/provisioning/cc-required-member-retry.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
@@ -202,13 +203,29 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
     expect(live).toEqual({ ...bag('by hand', readBack(DECLARED)), Id: 'act-1' });
   });
 
-  it('a revert does not undo what changed in the definition after the drift read', async () => {
-    const changed = readBack([DECLARED[0]!, entry('Version', '2'), DECLARED[2]!]);
+  it.each<[string, Bag[]]>([
+    ['another value', readBack([DECLARED[0]!, entry('Version', '2'), DECLARED[2]!])],
+    ['an entry gone', readBack(DECLARED.slice(0, 2))],
+  ])('a revert sends nothing over a definition changed since the drift read: %s', async (_what, changed) => {
     live = { ...bag('by hand', changed), Id: 'act-1' };
     await expect(
       update(bag('a', readBack(DECLARED)), bag('by hand', readBack(DECLARED)), revertContext(bag('a')))
     ).rejects.toThrow('required key [Value] not found');
     expect(live['Definition']).toEqual(changed);
+  });
+
+  it('a revert keeps an entry whose missing member AWS never reads back', async () => {
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        ...SCHEMA,
+        writeOnlyProperties: ['/properties/AcceptLanguage', '/properties/Definition/*/Value'],
+      }),
+    });
+    live['Description'] = 'by hand';
+    await expect(
+      update(bag('a', readBack(DECLARED)), bag('by hand', readBack(DECLARED)), revertContext(bag('a')))
+    ).rejects.toThrow('required key [Value] not found');
+    expect(sentPatches()).toHaveLength(1);
   });
 
   it('a revert that loses a recorded entry fails, naming the property', async () => {
@@ -219,7 +236,7 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
     ).rejects.toThrow("AWS accepted the revert only with the template's Definition");
   });
 
-  it('a refused re-send names both answers, and is not repeated', async () => {
+  it('a refused re-send says it was one, and is not repeated', async () => {
     const answer = mockCloudControlSend.getMockImplementation()!;
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       if (commandName(cmd) === 'UpdateResourceCommand' && sentPatches().length > 1) {
@@ -228,8 +245,40 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
       return answer(cmd);
     });
     const failure = await update(bag('b'), bag('a')).catch((e: Error) => e);
-    expect((failure as Error).message).toMatch(/second answer[\s\S]*required key \[Value\] not found/);
+    expect((failure as Error).message).toMatch(
+      /second answer\ncdkd: this answers a re-send with the template's Definition/
+    );
     expect(sentPatches()).toHaveLength(2);
+  });
+
+  it('a revert keeps a value set on the refused entry before the model is read again', async () => {
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    live = { ...bag('by hand', readBack(DECLARED)), Id: 'act-1' };
+    const filled = readBack(DECLARED).map((e) => (e['Key'] === 'AssumeRole' ? entry('AssumeRole', 'r') : e));
+    mockCloudControlSend.mockImplementation((cmd: unknown) => {
+      const answered = answer(cmd);
+      if (commandName(cmd) === 'UpdateResourceCommand') live = { ...live, Definition: filled };
+      return answered;
+    });
+    await expect(
+      update(bag('a', readBack(DECLARED)), bag('by hand', readBack(DECLARED)), revertContext(bag('a')))
+    ).rejects.toThrow('required key [Value] not found');
+    expect(sentPatches()).toHaveLength(1);
+    expect(live['Definition']).toEqual(filled);
+  });
+
+  it('adds nothing to the answer that the retry rules read as a schema refusal', async () => {
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: unknown) =>
+      commandName(cmd) === 'UpdateResourceCommand' && sentPatches().length > 1
+        ? Promise.reject(
+            Object.assign(new Error('The specified principal is invalid'), { name: 'ValidationException' })
+          )
+        : answer(cmd)
+    );
+    const failure = await update(bag('b'), bag('a')).catch((e: Error) => e);
+    expect((failure as Error).message).toContain('The specified principal is invalid');
+    expect(isRequestShapeRefusal(failure)).toBe(false);
   });
 
   it.each([
@@ -277,7 +326,7 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
   });
 });
 
-describe('pathsMissingAMember', () => {
+describe('missingMembers', () => {
   const refused = (body: string, extra: object = {}): Error =>
     Object.assign(new Error(`Model validation failed (${body})`), { name: 'ValidationException', ...extra });
   it.each<[string, string, string[][]]>([
@@ -292,7 +341,7 @@ describe('pathsMissingAMember', () => {
     ['a missing top-level key beside it', '#: required key [V] not found\n#/A/0: required key [W] not found', []],
     ['another constraint', '#/A/0/K: expected minLength: 1, actual: 0', []],
   ])('%s', (_what, body, at) => {
-    expect(pathsMissingAMember(refused(body))).toEqual(at);
+    expect(missingMembers(refused(body)).map((m) => m.path)).toEqual(at);
   });
 
   it('reads a failed operation, not an interrupted wait or another code', () => {
@@ -302,10 +351,10 @@ describe('pathsMissingAMember', () => {
       ccOperation: 'UPDATE',
       ccErrorCode: 'InvalidRequest',
     });
-    expect(pathsMissingAMember(failed)).toEqual([['A', '2']]);
-    expect(pathsMissingAMember(refused(body, { name: 'InterruptedWaitError' }))).toEqual([]);
-    expect(pathsMissingAMember(refused(body, { ccErrorCode: 'Throttling' }))).toEqual([]);
-    expect(pathsMissingAMember(undefined)).toEqual([]);
+    expect(missingMembers(failed)).toEqual([{ path: ['A', '2'], member: 'V' }]);
+    expect(missingMembers(refused(body, { name: 'InterruptedWaitError' }))).toEqual([]);
+    expect(missingMembers(refused(body, { ccErrorCode: 'Throttling' }))).toEqual([]);
+    expect(missingMembers(undefined)).toEqual([]);
   });
 });
 

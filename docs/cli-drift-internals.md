@@ -889,7 +889,7 @@ resource schema requires, and Cloud Control then refuses every update
 ([#9628](https://github.com/go-to-k/cdkd/issues/9628)). cdkd sends the revert
 once more with the template's value of that top-level property, as a deploy does.
 This runs only when the baseline and the template hold the same value there, apart
-from what AWS refused, and never for a value the record keeps as a mask or a dynamic reference.
+from what AWS refused, only for a member AWS does read back, and never for a value the record keeps as a mask or a dynamic reference.
 Afterwards cdkd reads the resource again, and counts it as failed if AWS no
 longer holds the baseline there.
 
