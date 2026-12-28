@@ -1106,6 +1106,13 @@ describe('whose the child is, and what the next deploy and a destroy may do to i
     printed.length = 0;
     await expect(world.deployApp(app(1, undefined, 'ok'))).rejects.toThrow();
     expect(printed.join('\n')).toContain('already holds resources');
+    // The refusal prints the command that drops the record, and that is enough.
+    const kept = new Map(world.s3.objects);
+    await world.backend.deleteState(`${PARENT}~Child`, REGION);
+    spy.mockImplementation(load);
+    await world.deployApp(app(1, undefined, 'ok'));
+    world.s3.objects.clear();
+    for (const [k, o] of kept) world.s3.objects.set(k, o);
     spy.mockImplementation(async (name, region) => {
       if (name === `${PARENT}~Child`) throw new Error('journal unreadable');
       return load(name, region);
@@ -1144,15 +1151,42 @@ describe('the commands a failed deploy offers', () => {
 
   it('nor when it was interrupted with nothing to roll back', async () => {
     await world.deployApp(without());
+    const builtin = process.listeners('SIGINT').length;
     const read = world.backend.getState.bind(world.backend);
     vi.spyOn(world.backend, 'getState').mockImplementation(async (name, region, options) => {
-      if (name === `${PARENT}~Child`) throw new InterruptedError();
-      return read(name, region, options);
+      if (name !== `${PARENT}~Child`) return read(name, region, options);
+      for (const listener of process.listeners('SIGINT').slice(builtin)) (listener as () => void)();
+      throw new InterruptedError();
     });
     printed.length = 0;
     await expect(world.deployApp(app(1, undefined, 'ok'))).rejects.toThrow();
     expect(offered()).toContain('Resume or clean up with one of');
     expect(offered()).not.toContain('cdkd rollback');
+  });
+
+  it('a rollback when the journal could not be read', async () => {
+    await world.deployApp(without());
+    vi.spyOn(world.backend, 'loadRollbackJournal').mockRejectedValue(new Error('unreadable'));
+    world.refuse = '/a';
+    printed.length = 0;
+    await expect(world.deployApp(app(1, undefined, 'ok'), { noRollback: true })).rejects.toThrow();
+    expect(offered()).toContain('cdkd rollback Parent');
+  });
+
+  it('a rollback from a nested stack, which cannot tell what its parent journals', async () => {
+    const builtin = process.listeners('SIGINT').length;
+    const create = vi.mocked(world.leaf.create);
+    const real = create.getMockImplementation()!;
+    create.mockImplementation(async (id, type, props) => {
+      if (props['Name'] !== '/a') return real(id, type, props);
+      for (const listener of process.listeners('SIGINT').slice(builtin)) (listener as () => void)();
+      throw new InterruptedError();
+    });
+    printed.length = 0;
+    await expect(world.deployApp(app(1, undefined, 'ok'))).rejects.toThrow();
+    create.mockImplementation(real);
+    const nested = printed.join('\n').split('This is a nested stack: recover it')[1]!;
+    expect(nested.split('cdkd destroy')[0]).toContain('cdkd rollback Parent');
   });
 
   it.each([1, 2] as const)('a rollback when it left something, now or before, depth %s', async (depth) => {

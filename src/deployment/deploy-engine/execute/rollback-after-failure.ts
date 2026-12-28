@@ -121,7 +121,8 @@ export async function rollbackFailedDeploy(
   forgetRevertRefusals(stackName, engine.stackRegion);
   let autoRollbackJournaled = false;
   let replayedClean = false;
-  const journaledBefore = (engine.journalSegmentsAtStart?.length ?? 0) > 0;
+  // Unknown (a nested deploy, an unreadable journal) counts as journaled.
+  const journaledBefore = engine.journalSegmentsAtStart?.length !== 0;
   let rollbackOrphans: StackOrphanRecord[] = [];
   let rollbackCreates: RolledBackCreate[] = [];
   let rollbackSuperseded: SupersededResourceRecord[] = [];
