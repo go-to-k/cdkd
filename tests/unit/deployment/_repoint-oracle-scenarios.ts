@@ -21,7 +21,8 @@ export interface RowSpec {
 
 export interface StackSpec {
   nSeg: number;
-  x?: { seg: number; mode: XMode; recreateOld: boolean };
+  /** `retain`: the new copy's `UpdateReplacePolicy: Retain`, so a reversal leaves it untracked. */
+  x?: { seg: number; mode: XMode; recreateOld: boolean; retain?: boolean };
   g?: { seg: number; already: boolean };
   a?: { seg: number };
   b?: { seg: number; dep: 'A' | 'X' | 'none' };
@@ -80,6 +81,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         seg: seg(nSeg),
         mode: fc.constantFrom<XMode>('create-first', 'delete-first', 'failed-delete-first', 'old-delete-sent', 'own-update'),
         recreateOld: fc.boolean(),
+        retain: fc.boolean(),
       })
     ),
     g: opt(fc.record({ seg: seg(nSeg), already: fc.boolean() })),
@@ -227,7 +229,10 @@ function buildStack(
     switch (spec.x.mode) {
       case 'create-first':
       case 'delete-first':
-        resources[X] = topic(newId, 'new');
+        resources[X] = {
+          ...topic(newId, 'new'),
+          ...(spec.x.retain === true && { updateReplacePolicy: 'Retain' as const }),
+        };
         ops.operations.push({
           logicalId: X,
           changeType: 'UPDATE',

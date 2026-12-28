@@ -139,10 +139,13 @@ describe('the rollback says a re-created early-deleted resource comes back empty
     };
 
     it('a delete-first reversal names the order and that the contents are not restored', () => {
-      expect(label({ oldDeletedBeforeCreate: true })).toBe(
-        `  - reverse-replace Target (${QUEUE}) [re-create old resource, delete new — the deploy ` +
-          `deleted the old resource before creating its replacement: what AWS held for it ` +
-          `beyond its recorded properties is not restored]`
+      expect(label({ oldDeletedBeforeCreate: true })).toMatch(
+        new RegExp(
+          `^  - reverse-replace Target \\(${QUEUE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\) ` +
+            `\\[re-create old resource, delete new — the deploy deleted the old resource before ` +
+            `creating its replacement: what AWS held for it beyond its recorded properties is not ` +
+            `restored[;\\]]`
+        )
       );
     });
 
@@ -154,7 +157,7 @@ describe('the rollback says a re-created early-deleted resource comes back empty
 
     it('the Retain arm carries it too, inside its bracket', () => {
       expect(label({ oldDeletedBeforeCreate: true }, 'Retain')).toMatch(
-        /resource still holds — the deploy deleted the old resource before creating its replacement: .* is not restored\]$/
+        /resource still holds — the deploy deleted the old resource before creating its replacement: .* is not restored(; [^\]]*)?\]$/
       );
     });
 

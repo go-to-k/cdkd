@@ -364,15 +364,15 @@ export function actionLabel(
               : `REFUSED if AWS still has it (its delete may still be running, or only partly ran), `) +
           `REFUSED if cdkd cannot tell; ` +
           (item.retainsNewResource
-            ? `new one RETAINED (UpdateReplacePolicy: Retain) and left untracked]`
-            : `delete new]`)
+            ? `new one RETAINED (UpdateReplacePolicy: Retain) and left untracked${MADE_COPY}]`
+            : `delete new${FAILURE_PATHS}]`)
         );
       }
       return item.retainsNewResource
         ? `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
             `[re-create old resource; new one RETAINED (UpdateReplacePolicy: Retain) and left ` +
             `untracked — REFUSED instead if the re-create collides with the name the retained ` +
-            `resource still holds${earlyDeleteNote(op)}]`
+            `resource still holds${earlyDeleteNote(op)}${MADE_COPY}]`
         : `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) [re-create old resource, delete new${earlyDeleteNote(op)}${FAILURE_PATHS}]`;
     case 'reverse-replacement-readopt':
       return item.retainsNewResource
@@ -443,11 +443,11 @@ export function failedOpsToReplay(
 
 /**
  * What a reversal's failure paths send (replay-reverse-replacement/failures.ts, delete-first-readers.ts):
- * a failed re-create deletes the copy it made; the new copy's delete waits for its readers' deletes.
+ * a failed re-create deletes the copy it made, whatever happens to the new copy; the new copy's
+ * delete waits for its readers' deletes.
  */
-const FAILURE_PATHS =
-  '; if the re-create fails, the copy a failed re-create made is deleted; REFUSED instead if a ' +
-  'resource reading the new copy is not deleted first';
+const MADE_COPY = '; if the re-create fails, the copy a failed re-create made is deleted';
+const FAILURE_PATHS = `${MADE_COPY}; REFUSED instead if a resource reading the new copy is not deleted first`;
 
 /**
  * A reader the run re-points onto a copy its rollback re-creates (replay-completed.ts

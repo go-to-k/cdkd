@@ -13,6 +13,7 @@ import {
   isReplacementOp,
   movedIdLeftForCleanup,
   orphanedReaderRefs,
+  revertReferences,
 } from '../../../deployment/rollback-executor/plan.js';
 import {
   heldBehind,
@@ -278,6 +279,9 @@ export function predictHolds(args: {
   const unrestored: Map<string, UnrestoredKind> = orphanedReplacements(ops, view, orphanLogicalIds);
   const runtimeIds = new Set<string>();
   const kept = new Set<string>();
+  // replay-completed.ts `failedReadersOf`: a skipped or refused op keeps reading what it named.
+  const failing: Array<{ logicalId: string; refs: ReadonlySet<string> }> = [];
+  const writers: typeof failing = [];
   const out = new Map<RollbackPlanItem, PlannedHold>();
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
     const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
@@ -307,8 +311,15 @@ export function predictHolds(args: {
     const keptIds = [...kept].filter(
       (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
     );
+    const blocking = [
+      ...new Set(
+        failing
+          .filter((f) => f.logicalId !== op.logicalId && f.refs.has(op.logicalId))
+          .map((f) => f.logicalId)
+      ),
+    ].sort();
     return {
-      blocking: [],
+      blocking,
       settled: [...new Set([...orphanedIds, ...started, ...listedReaders, ...keptIds])].sort(),
       settledOrphaned: orphanedIds,
       settledStarted: started,
@@ -320,6 +331,7 @@ export function predictHolds(args: {
   for (const item of plan) {
     const { op, action } = item;
     const current = view[op.logicalId];
+    const reads = { logicalId: op.logicalId, refs: revertReferences(op, view) };
     let hold: PlannedHold | undefined;
     const deps = op.previousState?.dependencies ?? [];
     const behind =
@@ -363,9 +375,14 @@ export function predictHolds(args: {
       } else if (op.changeType === 'CREATE' && action.startsWith('delete')) {
         const verdict = createdDeleteVerdict(readers);
         if (verdict.kind !== 'proceed') hold = verdict.kind;
+        // A reader whose write the run sends first refuses this delete if AWS fails that write.
+        else if (writers.some((w) => w.logicalId !== op.logicalId && w.refs.has(op.logicalId)))
+          hold = 'runtime';
       }
     }
     if (hold !== undefined) out.set(item, hold);
+    if (SKIPS.has(action) || action.startsWith('refuse-') || hold === 'in-use') failing.push(reads);
+    else if (!NO_WRITE.has(action)) writers.push(reads);
     // replay-completed.ts: a kept created resource and a held reversal both keep what they read.
     if (hold === 'held') kept.add(op.logicalId);
     if (hold === undefined || hold === 'kept-listed' || hold === 'runtime') {

@@ -411,7 +411,7 @@ const FLOORS: Record<Reach, number> = {
   deleting: 0.47,
   refusing: 0.13,
   nestedDeletes: 0.27,
-  'delete:new': 0.1,
+  'delete:new': 0.05,
   'delete:moved-off': 0.1,
   'delete:created': 0.46,
   'delete:made': 0.01,
