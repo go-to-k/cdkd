@@ -2580,6 +2580,7 @@
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
+        "drift-revert-readback-placeholders",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -2800,6 +2801,9 @@
         ],
         "drift-revert-batch-fargate": [
           "l2"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -10954,6 +10958,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
         "drift-no-snapshot-spellings",
+        "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "held-key-rename",
@@ -10993,6 +10998,9 @@
           "literal"
         ],
         "drift-no-snapshot-spellings": [
+          "l1"
+        ],
+        "drift-revert-readback-placeholders": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
