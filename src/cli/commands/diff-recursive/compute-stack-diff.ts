@@ -325,9 +325,21 @@ async function stackDiffOf(
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
-    { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
+    {
+      parameters,
+      conditions,
+      unknown: stillUnknown,
+      asGiven: asEarlier !== undefined,
+      given: givenTexts,
+    }
   );
-  recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
+  recordNoEchoParameterNeedles(
+    template,
+    mergedParameters,
+    diffSecrets,
+    splitPieces,
+    scalarConversion.parameterText
+  );
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
   // which would over-mask.
   const noEchoJudgeValues: RecordedSecretValues = new Map(diffSecrets);

@@ -1,3 +1,4 @@
+import { numberParameterText } from '../../scalar-coerce.js';
 import {
   customResourcesHeldSecrets,
   refuseSecretsHeldForCustomResources,
@@ -315,7 +316,8 @@ export async function refuseUnsafePlan(
       diffResolverContext.recordedSecretValues,
       effectiveTemplate,
       parameterValues,
-      currentState.resources
+      currentState.resources,
+      numberParameterText(effectiveTemplate, engine.options.parameters)
     );
     throw markNonRetryable(
       new CdkdError(

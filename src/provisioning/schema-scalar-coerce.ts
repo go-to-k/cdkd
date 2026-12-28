@@ -17,6 +17,18 @@ const KIND_NAME: Readonly<Record<KindCode, ScalarTypeName>> = {
 };
 
 const ITEMS_KEY = '[]';
+/** The segment holding the type of a map's values. A map may also hold a key spelled this way. */
+const FREE_KEY = '{}';
+
+/** The type of `key` where the schema names it: neither marker is a name. */
+export function namedMember<T>(node: Readonly<Record<string, T>>, key: string): T | undefined {
+  return key !== ITEMS_KEY && key !== FREE_KEY && Object.hasOwn(node, key) ? node[key] : undefined;
+}
+
+/** The type of `key`: its own where the schema names it, else that of the map's values. */
+export function memberNode<T>(node: Readonly<Record<string, T>>, key: string): T | undefined {
+  return namedMember(node, key) ?? (Object.hasOwn(node, FREE_KEY) ? node[FREE_KEY] : undefined);
+}
 
 export interface ScalarCoercionRefusal {
   readonly resourceType: string;
@@ -51,6 +63,8 @@ export const NOT_COERCED: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       'LifecycleConfiguration.Rules[].ObjectSizeLessThan',
     ]),
   ],
+  // Converted by the caller, which also hides the text of a NoEcho Number from the child stack.
+  ['AWS::CloudFormation::Stack', new Set(['Parameters.{}'])],
 ]);
 
 let tableLoad: Promise<ReadonlyMap<string, string>> | undefined;
@@ -146,6 +160,8 @@ export interface CoerceOptions {
   readonly skipKeys?: ReadonlySet<string>;
   readonly secretLeaf?: (value: unknown) => boolean;
   readonly tree?: ScalarTypeTree;
+  /** Told of each parameter whose given text a leaf is sent as. */
+  readonly onNumberText?: (parameter: string, text: string) => void;
   readonly numberParameters?: {
     readonly template: Record<string, unknown>;
     readonly text: ReadonlyMap<string, string>;
@@ -223,6 +239,62 @@ function sourceAt(
   return member === NO_VALUE ? undefined : member;
 }
 
+/**
+ * `value` with each number a public Number / List<Number> parameter's `Ref` served as its given
+ * text, for a bag no schema types.
+ */
+export function withGivenNumberTexts(
+  value: unknown,
+  source: unknown,
+  given: ReadonlyMap<string, string | readonly string[]>,
+  conditions?: Readonly<Record<string, boolean>>
+): unknown {
+  const ref = numberParameterRefOf(source, conditions);
+  if (ref !== undefined) {
+    const text = given.get(ref);
+    if (typeof value === 'number') {
+      return typeof text === 'string' && Number(text) === value ? text : value;
+    }
+    return Array.isArray(value) &&
+      Array.isArray(text) &&
+      text.length === value.length &&
+      value.every((item, i) => typeof item === 'number' && Number(text[i]) === item)
+      ? [...(text as readonly string[])]
+      : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, i) =>
+      withGivenNumberTexts(item, sourceAt(source, i, conditions, value.length), given, conditions)
+    );
+  }
+  if (typeof value !== 'object' || value === null) return value;
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    Object.defineProperty(out, key, {
+      value: withGivenNumberTexts(member, sourceAt(source, key, conditions), given, conditions),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+const joinPath = (path: string, key: string): string => (path ? `${path}.${key}` : key);
+
+/**
+ * Whether a leaf of a secret-served key is converted. Redaction and the `NoEcho` echo matchers find
+ * a secret by its text, so one becomes a text (`onNumberText` hands it to them), never a number.
+ */
+function convertsInSkipped(
+  value: string | number | boolean,
+  node: KindCode,
+  secretLeaf: CoerceOptions['secretLeaf']
+): boolean {
+  return node === 'b' ? secretLeaf?.(value) === false : node === 's' && typeof value !== 'string';
+}
+
 export async function coerceSchemaScalars(
   resourceType: string,
   properties: Record<string, unknown>,
@@ -244,18 +316,20 @@ export async function coerceSchemaScalars(
     path: string,
     schemaPath: string,
     source: unknown,
-    booleansOnly = false
+    inSkipped = false,
+    inMap = false
   ): unknown => {
     if (typeof node === 'string') {
       if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
         return value;
       }
-      if (booleansOnly && (node !== 'b' || options.secretLeaf?.(value) !== false)) return value;
+      const text = numberParameterTextAt(source, parameterText);
+      if (inSkipped && !convertsInSkipped(value, node, options.secretLeaf)) return value;
       if (typeof value === 'string' && value.includes('{{resolve:')) return value;
       if (exempt?.has(schemaPath)) return value;
-      const text = numberParameterTextAt(source, parameterText);
       if (node === 's' && typeof value === 'number' && text !== undefined) {
         coerced.push(path);
+        options.onNumberText?.((source as { Ref: string }).Ref, text);
         return text;
       }
       const outcome = coerceScalar(value, node);
@@ -264,6 +338,8 @@ export async function coerceSchemaScalars(
         coerced.push(path);
         return outcome.value;
       }
+      // Sent as written: no verdict is measured for a map value, so AWS decides.
+      if (inMap || (inSkipped && node === 's')) return value;
       refusals.push({
         resourceType,
         path,
@@ -284,7 +360,8 @@ export async function coerceSchemaScalars(
           `${path}[${i}]`,
           `${schemaPath}[]`,
           sourceAt(source, i, conditions, value.length),
-          booleansOnly
+          inSkipped,
+          inMap
         );
         if (next !== element) (out ??= [...value])[i] = next;
       });
@@ -299,7 +376,7 @@ export async function coerceSchemaScalars(
     }
     const record = value as Record<string, unknown>;
     if (isIntrinsic(record)) return value;
-    return walkMembers(record, node, path, schemaPath, source, undefined, booleansOnly);
+    return walkMembers(record, node, path, schemaPath, source, undefined, inSkipped, inMap);
   };
 
   const walkMembers = (
@@ -309,24 +386,25 @@ export async function coerceSchemaScalars(
     schemaPath: string,
     source: unknown,
     skip?: ReadonlySet<string>,
-    booleansOnly = false
+    inSkipped = false,
+    inMap = false
   ): Record<string, unknown> => {
     let out: Record<string, unknown> | undefined;
     for (const key of Object.keys(record)) {
-      if (key === ITEMS_KEY || !Object.hasOwn(node, key)) continue;
-      // Secret-served keys stay as resolved, since `NoEcho` echo matchers compare the value
-      // itself; only non-secret boolean leaves are converted.
+      const child = memberNode(node, key);
+      if (child === undefined) continue;
+      const free = namedMember(node, key) === undefined;
       const skipped = skip?.has(key) === true;
       if (skipped && options.secretLeaf === undefined) continue;
       const before = record[key];
-      const child = node[key]!;
       const next = visit(
         before,
         child,
-        path ? `${path}.${key}` : key,
-        schemaPath ? `${schemaPath}.${key}` : key,
+        joinPath(path, key),
+        joinPath(schemaPath, free ? FREE_KEY : key),
         sourceAt(source, key, conditions),
-        booleansOnly || skipped
+        inSkipped || skipped,
+        inMap || free
       );
       if (next !== before) (out ??= { ...record })[key] = next;
     }

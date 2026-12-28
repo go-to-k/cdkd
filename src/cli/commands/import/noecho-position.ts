@@ -10,6 +10,7 @@ import {
   noEchoCoordinatesOf,
   readsNoEchoSource,
   type NoEchoPositionSources,
+  echoesNoEchoLeaf,
   valueAtCoordinate,
   type NoEchoCoordinate,
 } from '../../../deployment/secret-redaction.js';
@@ -22,6 +23,7 @@ export interface NoEchoImportInput {
   readonly template: Record<string, unknown>;
   readonly resolved: Record<string, unknown>;
   readonly attributes: Record<string, unknown> | undefined;
+  readonly numbers?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -85,8 +87,12 @@ export function positionImportedNoEcho(
         const echoes = leaves.some(
           (coordinate) =>
             coordinate[0] === name &&
-            JSON.stringify(valueAtCoordinate(input.resolved, coordinate)) ===
-              JSON.stringify(attribute)
+            echoesNoEchoLeaf(
+              { coordinate, value: valueAtCoordinate(input.resolved, coordinate) },
+              name,
+              attribute,
+              input.numbers
+            )
         );
         if (!echoes) continue;
         let names = declared.get(id);

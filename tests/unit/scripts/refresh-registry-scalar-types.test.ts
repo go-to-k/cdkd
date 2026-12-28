@@ -12,6 +12,7 @@ import {
   scalarTypeTree,
   serializeSnapshot,
 } from '../../../scripts/refresh-registry-scalar-types.ts';
+import { extractFreeKeyTypes, extractOpenObjects, extractPropertyTypes } from '../../../scripts/refresh-cfn-schemas.mjs';
 import { collectScalarTypes } from '../../../scripts/gen-property-scalar-types.ts';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
 
@@ -76,6 +77,7 @@ describe('buildSnapshot', () => {
       Enabled: 'b',
       Rules: { '[]': { Priority: 'i', Weight: 'n', Action: { Multiplier: 's' } } },
       Ids: { '[]': 's' },
+      Tags: { '{}': 's' },
     });
     expect(snapshot.types['AWS::Legacy::Thing']).toBeUndefined();
     expect(() => buildSnapshot(many(10))).toThrow(/refusing to write a truncated snapshot/);
@@ -93,6 +95,106 @@ describe('buildSnapshot', () => {
     expect(JSON.parse(serializeSnapshot(snapshot)).types['AWS::Only::Elsewhere']).toEqual(
       snapshot.types['AWS::Only::Elsewhere']
     );
+  });
+});
+
+describe('a map in the tree (#9604)', () => {
+  const treeOf = (map: Record<string, unknown>, definitions = {}): unknown => {
+    const text = JSON.stringify({
+      typeName: 'AWS::T::Map',
+      handlers: { create: {} },
+      definitions,
+      properties: { Name: { type: 'string' }, Map: { type: 'object', ...map } },
+    });
+    // Its other consumers must not see the rows.
+    expect(Object.keys(extractPropertyTypes(text).propertyTypes).join()).not.toContain('{}');
+    return scalarTypeTree({
+      ...extractPropertyTypes(text).propertyTypes,
+      ...extractFreeKeyTypes(text),
+    })['Map'];
+  };
+  const s = { type: 'string' };
+  const n = { type: 'number' };
+  const closed = { additionalProperties: false };
+
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ['one pattern', { patternProperties: { '.*': s }, ...closed }, { '{}': 's' }],
+    ['additionalProperties with a schema', { additionalProperties: n }, { '{}': 'n' }],
+    ['patterns of one type', { patternProperties: { a: s, b: s }, ...closed }, { '{}': 's' }],
+    ['patterns of two types', { patternProperties: { a: s, b: n }, ...closed }, undefined],
+    [
+      'a pattern and additionalProperties of two types',
+      { patternProperties: { a: s }, additionalProperties: n },
+      undefined,
+    ],
+    ['a value of two types', { patternProperties: { a: { type: ['string', 'number'] } } }, undefined],
+    ['free-form additionalProperties', { additionalProperties: true }, undefined],
+    ['an open map whose pattern leaves keys out', { patternProperties: { '^a$': s } }, undefined],
+    ['an open map whose pattern matches any key', { patternProperties: { '.*': s } }, { '{}': 's' }],
+    [
+      'a list per key',
+      { patternProperties: { a: { type: 'array', items: s } }, ...closed },
+      { '{}': { '[]': 's' } },
+    ],
+    ['an object per key', { additionalProperties: { $ref: '#/definitions/V' } }, { '{}': { W: 'n' } }],
+    ['a map per key', { additionalProperties: { additionalProperties: s } }, { '{}': { '{}': 's' } }],
+    ['a named property wins', { properties: { A: n }, additionalProperties: s }, { A: 'n', '{}': 's' }],
+    [
+      'a named property of two types stays unconverted',
+      { properties: { A: { type: ['string', 'number'] }, B: {} }, additionalProperties: s },
+      { A: {}, B: {}, '{}': 's' },
+    ],
+    [
+      'arms that name a key only one of them has',
+      { oneOf: [{ properties: { A: n }, ...closed }, { patternProperties: { '.*': s } }] },
+      { A: {}, '{}': 's' },
+    ],
+    [
+      'arms that are both maps',
+      { anyOf: [{ patternProperties: { '.*': s } }, { additionalProperties: s }] },
+      { '{}': 's' },
+    ],
+  ])('%s', (_what, map, tree) => {
+    expect(treeOf(map, { V: { type: 'object', properties: { W: n } } })).toEqual(tree);
+  });
+});
+
+describe('what a schema leaves open (#9604)', () => {
+  const text = JSON.stringify({
+    typeName: 'AWS::T::Open',
+    handlers: { create: {} },
+    definitions: {
+      Conf: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          Name: { type: 'string' },
+          Props: { type: 'object', patternProperties: { '.*': { type: 'string' } } },
+          Confs: { type: 'array', items: { $ref: '#/definitions/Conf' } },
+        },
+      },
+    },
+    properties: {
+      Args: { type: 'object' },
+      Doc: { type: ['object', 'string'] },
+      Closed: { type: 'object', additionalProperties: false, properties: { A: { type: 'string' } } },
+      Items: { type: 'array', items: { type: 'object' } },
+      Confs: { type: 'array', items: { $ref: '#/definitions/Conf' } },
+    },
+  });
+
+  it('lists each object whose members it does not type', () => {
+    expect([...extractOpenObjects(text)].sort()).toEqual(['Args', 'Doc', 'Items[]']);
+  });
+
+  it('types the map of a definition that holds itself, one level down', () => {
+    const tree = scalarTypeTree({
+      ...extractPropertyTypes(text).propertyTypes,
+      ...extractFreeKeyTypes(text),
+    });
+    expect(tree['Confs']).toMatchObject({
+      '[]': { Name: 's', Props: { '{}': 's' }, Confs: { '[]': { Props: { '{}': 's' } } } },
+    });
   });
 });
 

@@ -694,7 +694,7 @@ sagemaker-domain-vpc	2026-12-21T10:11:09Z	PASS	666	verify.sh	rc ok, orph clean; 
 schedule-group-rename-rollback	2026-12-24T20:42:49Z	PASS	236	verify.sh	#9195: rc ok, orph clean
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 scheduler-custom-group	2026-12-25T19:37:13Z	PASS	196	verify.sh	rc ok, orph clean (#9342)
-schema-scalar-coerce	2026-12-09T00:57:14Z	PASS	70	verify.sh	rc ok, orph clean; #7896 SDK/CC/pre-flight arms, pre-fix probe red on all 3
+schema-scalar-coerce	2026-12-28T19:48:47Z	PASS	216	verify.sh	PR #9623 sha 490c8b159 (#9604 maps, substitutions, RDS parameters); rc=0, orph clean
 schema-v10-to-v11-migration	2026-11-29T10:15:43Z	PASS	446	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v11-to-v12-migration	2026-11-29T11:29:07Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v12-to-v13-migration	2026-11-29T11:19:51Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
