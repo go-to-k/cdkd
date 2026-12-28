@@ -171,13 +171,16 @@ export async function resolveImportedProperties(
     }
   }
 
-  const noEchoNames = new Set([
-    ...Object.entries(template.Parameters ?? {}).flatMap(([name, definition]) =>
-      declaresNoEcho(definition) ? [name] : []
-    ),
-    ...(parentFed?.secret ?? []),
-  ]);
-  const numberText = numberParameterText(template, undefined);
+  const noEchoNames = new Set(parentFed?.secret);
+  let numberText: ReadonlyMap<string, string> = new Map();
+  try {
+    for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+      if (declaresNoEcho(definition)) noEchoNames.add(name);
+    }
+    numberText = numberParameterText(template, undefined);
+  } catch {
+    // An unreadable section bound no parameter above, so none has a text to hide.
+  }
   const numbers = numberSpellings(noEchoNames, parameters, numberText);
   const recordedImports: StateImportEntry[] = [];
   const recordedOutputReads: StateOutputReadEntry[] = [];
