@@ -25,7 +25,9 @@ and `--revert` restores it.
   ([#9555](https://github.com/go-to-k/cdkd/issues/9555)). Nothing changes
   them, so any drift on one fails step 4.
 - A tagged user pool and a tagged CodeBuild project
-  ([#9552](https://github.com/go-to-k/cdkd/issues/9552)).
+  ([#9552](https://github.com/go-to-k/cdkd/issues/9552)); the project's
+  `EncryptionKey` must not drift either
+  ([#9561](https://github.com/go-to-k/cdkd/issues/9561)).
 
 ## Flow
 

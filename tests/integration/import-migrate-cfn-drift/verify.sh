@@ -289,7 +289,7 @@ DRIFT1="$(drift_verdict "${WORK}/drift1.json")"
 EXPECTED='nested:ChildQueue:VisibilityTimeout root:Logs:RetentionInDays root:Queue:VisibilityTimeout root:ReadPolicy:PolicyDocument'
 if [ "${DRIFT_RC}" -ne 1 ] || [ "${DRIFT1}" != "${EXPECTED}" ]; then
   tail -20 "${WORK}/drift1.err" >&2 || true
-  echo "[verify] FAIL: cdkd drift exited ${DRIFT_RC} with '${DRIFT1}'; expected exit 1 with '${EXPECTED}' (issues #8654, #9551, #9554)"
+  echo "[verify] FAIL: cdkd drift exited ${DRIFT_RC} with '${DRIFT1}'; expected exit 1 with '${EXPECTED}' (issues #8654, #9551, #9554, #9561)"
   exit 1
 fi
 echo "[verify] step 6 ok: ${DRIFT1}"

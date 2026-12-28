@@ -32,6 +32,8 @@ vi.mock('../../../../src/utils/logger.js', () => {
   };
 });
 
+import { calculateResourceDrift } from '../../../../src/analyzer/drift-calculator.js';
+import { ownArnsOf } from '../../../../src/cli/commands/drift/compare-changes.js';
 import { CodeBuildProvider } from '../../../../src/provisioning/providers/codebuild-provider.js';
 import {
   CreateProjectCommand,
@@ -639,10 +641,32 @@ describe('CodeBuildProvider', () => {
 
       const result = await provider.import(makeInput({ knownPhysicalId: 'my-project' }));
 
-      expect(result).toEqual({ physicalId: 'my-project', attributes: {} });
+      expect(result).toEqual({
+        physicalId: 'my-project',
+        attributes: { Arn: 'arn:aws:codebuild:us-east-1:123456789012:project/my-project' },
+      });
       expect(mockSend).toHaveBeenCalledTimes(1);
       expect(mockSend.mock.calls[0][0]).toBeInstanceOf(BatchGetProjectsCommand);
       expect(mockSend.mock.calls[0][0].input).toEqual({ names: ['my-project'] });
+    });
+
+    it.each([
+      ['its own account', '123456789012', 0],
+      ['another account', '999999999999', 1],
+    ])('an EncryptionKey alias read back as an ARN in %s (#9561)', async (_, account, changes) => {
+      mockSend.mockResolvedValueOnce({
+        projects: [{ name: 'my-project', arn: 'arn:aws:codebuild:us-east-1:123456789012:project/my-project' }],
+        projectsNotFound: [],
+      });
+      const imported = await provider.import(makeInput({ knownPhysicalId: 'my-project' }));
+
+      const drift = calculateResourceDrift(
+        { EncryptionKey: 'alias/aws/s3' },
+        { EncryptionKey: `arn:aws:kms:us-east-1:${account}:alias/aws/s3` },
+        { resourceType: 'AWS::CodeBuild::Project', ownArns: ownArnsOf(imported!) }
+      );
+
+      expect(drift).toHaveLength(changes);
     });
 
     // No `aws:cdk:path` tag walk (issue #1134): AWS rejects `aws:`-prefixed
