@@ -296,8 +296,11 @@ const isUnseen = (move: string, kind: string): boolean =>
 /** The resources beside the one under test. */
 const BESIDE_TYPES = new Set(['AWS::SSM::Parameter', 'Custom::Made']);
 const MODES = [[], ['--json'], ['--revert', '--yes'], ['--accept', '--yes']];
+/** A time may spell the digits of a secret by chance. */
+const withoutTimes = (key: string, value: unknown): unknown =>
+  key === 'lastModified' || key === 'timestamp' ? undefined : value;
 const shows = (value: unknown, secret: string): boolean =>
-  (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).includes(secret);
+  (typeof value === 'string' ? value : (JSON.stringify(value, withoutTimes) ?? '')).includes(secret);
 
 describe('a secret that left its key in AWS', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
