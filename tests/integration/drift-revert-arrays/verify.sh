@@ -214,8 +214,9 @@ pl_cidrs() {
 pl_settle() { # usage: pl_settle <CIDRs in sorted order>
   local got="" state=""
   for _ in $(seq 1 30); do
-    state="$(aws ec2 describe-managed-prefix-lists --prefix-list-ids "${PL_ID}" --region "${REGION}" --query 'PrefixLists[0].State' --output text)"
-    got="$(pl_cidrs | tr ' ' '\n' | sort | paste -sd' ' -)"
+    state="$(aws ec2 describe-managed-prefix-lists --prefix-list-ids "${PL_ID}" --region "${REGION}" --query 'PrefixLists[0].State' --output text)" || return 1
+    got="$(pl_cidrs)" || return 1
+    got="$(tr ' ' '\n' <<<"${got}" | sort | paste -sd' ' -)"
     case "${state}" in *-complete) [ "${got}" = "$1" ] && return 0 ;; esac
     sleep 2
   done
