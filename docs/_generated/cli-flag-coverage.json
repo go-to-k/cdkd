@@ -3815,6 +3815,7 @@
         "codecommit",
         "create-only-tags",
         "docdb-fix-forward-orphan",
+        "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "dynamodb-fix-forward-orphan",
         "dynamodb-globaltable",
