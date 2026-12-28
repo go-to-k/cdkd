@@ -1041,6 +1041,9 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     };
     // An id AWS mints is new even when the name key equals the old one.
     expect(typed('AWS::EC2::SecurityGroup', { GroupName: 'r0' })).toBe('runtime');
+    // The name carries the id, but its scope resolves a dynamic reference and may move it.
+    expect(typed('AWS::Events::Rule', { Name: 'r0' })).toBe('kept-listed');
+    expect(typed('AWS::Events::Rule', { Name: 'r0', EventBusName: '{{resolve:ssm:/bus}}' })).toBe('runtime');
     // A name-class type with no name key carries nothing the plan can read.
     expect(typed('AWS::EC2::NetworkAclEntry', { TopicName: 'r0' })).toBe('runtime');
     // A name the provider rewrites is derived again, so it counts as unknown.

@@ -28,6 +28,7 @@ import {
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../deployment/physical-id-classes.js';
+import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { nameKeyFor } from '../../../deployment/replacement-name-holder/holder-probe.js';
 import { SENT_NAME_REWRITTEN } from '../../../deployment/replacement-name-holder/name-keys.js';
 
@@ -240,13 +241,14 @@ const PROPERTY_DERIVED_IDS: ReadonlySet<string> = new Set(
 /**
  * A write whose id the plan cannot know: one AWS mints or cdkd generates (a name the record's name
  * key does not carry is generated again, under the run's stack and logical id), one a provider
- * rewrites, a custom resource's (any id), a type not classified, or a name a dynamic reference
- * resolves (it never equals the recorded id). An in-place revert counts: some providers' `update()` replaces the resource (IAM role,
- * ACM certificate, EC2 route, ...).
+ * rewrites, a custom resource's (any id), a type not classified, or a name or scope a dynamic
+ * reference resolves. An in-place revert counts: some providers' `update()` replaces the resource
+ * (IAM role, ACM certificate, EC2 route, ...).
  */
 export function idUnknown(type: string | undefined, record: ResourceState | undefined): boolean {
   if (record === undefined || type === undefined || !PROPERTY_DERIVED_IDS.has(type)) return true;
   if (Object.hasOwn(SENT_NAME_REWRITTEN, type)) return true;
+  if (valueMentionsDynamicReference(record.properties)) return true;
   const key = nameKeyFor(type);
   const id = record.physicalId;
   if (key === undefined || typeof id !== 'string' || id === '') return true;
