@@ -1,5 +1,5 @@
 ----------------------- MODULE CdkdDestroyInterrupt ------------------------
-(* go-to-k/cdkd#9194, #9207, #9227, #9242, #9464, #9514. `cdkd destroy`, and a deploy's cleanup pass
+(* go-to-k/cdkd#9194, #9207, #9227, #9242, #9464, #9514, #9452. `cdkd destroy`, and a deploy's cleanup pass
    deleting the resources removed from its template, drop a resource's record
    only after its delete returns; a deploy replacing a resource by deleting the
    old one before its successor's record is saved (Op = "replace") rewrites the
@@ -39,6 +39,8 @@
      src/deployment/rollback-executor/plan/delete-first.ts
      src/deployment/rollback-executor/plan/failed-ops.ts
      src/deployment/rollback-executor/recreate-stamp.ts
+     src/deployment/rollback-executor/reversal-stamp.ts
+     src/deployment/rollback-executor/replay-completed.ts
 
    Code map (destroy; the removal pass's twin after each "/"):
      MarkAll       write A: the save of `destroyUnsettled` (every record
@@ -182,8 +184,17 @@
    defeat; "keepStamp" lets that re-delete keep the suspect's old stamp. The
    journal stamp lands with the step's save: a kill between AWS's answer to a
    re-create under the old id and that stamp is not modelled (a re-run sends the
-   create again and fails, as on main before #9514). Nor is a completed reversal killed before its settle
-   (replay-reverse-replacement/finish.ts): its mark waits for the next deploy (#9452). *)
+   create again and fails, as on main before #9514).
+   Op = "cliRev" is Op = "cli" with resource 1 a completed reversal
+   (replay-reverse-replacement/finish.ts) instead of a failed op: never stripped,
+   done on a re-run once its record names the old copy, and noted again only by
+   its journal stamp, written after the first landed step save holding the restored
+   record (reversal-stamp.ts#journalReversalStamp, replay-completed.ts's
+   `skip-already-done` arm). "noRevStamp" is main before #9452 (no stamp: a re-run
+   pops the segment with the mark kept). A kill or a failed write between that save
+   and the stamp, and a restored record landing only in a save outside the replay's
+   steps (marker, revert gate, in-update repoint, settle, closing), are not modelled: that re-run keeps the mark for the next deploy,
+   as before #9452. A re-adopted old copy is never noted, on either run. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS N, Mode, Op
@@ -199,42 +210,46 @@ Res == 1..N
 VARIABLES aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew,
           done, saved, val, recVal, unsettled, outcome,
           journaled, segment, noted, runs, failedRun, stamp, sinceAfter,
-          jStamp, collided, made
+          jStamp, collided, made, rvStamp
 rbVars == <<done, saved, val, recVal, unsettled, outcome>>
 \* jStamp: ops the journal stamps re-created; collided: a create sent over a live copy; made: this
 \* run's creates.
-cliVars == <<journaled, segment, noted, runs, failedRun, stamp, sinceAfter, jStamp, collided, made>>
+cliVars == <<journaled, segment, noted, runs, failedRun, stamp, sinceAfter, jStamp, collided, made, rvStamp>>
 vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew, rbVars, cliVars>>
 
 CliRuns == 3
 
 Del == {r \in Res : r % 2 = 1}
 \* Op = "cli": the resource re-created under its old physical id.
-Same == IF Op = "cli" THEN {N} ELSE {}
+IsCli == Op \in {"cli", "cliRev"}
+Same == IF IsCli THEN {N} ELSE {}
+\* Op = "cliRev": a completed reversal (a replacement's completed op), not a failed op.
+Reversed == IF Op = "cliRev" THEN {1} ELSE {}
 Rev == Res \ Del
 
 \* The rollback modes that mark each delete and name each revert's keys unsettled.
 Marks == Mode \in {"fixed", "staleMark", "stopMark", "dropSent"}
 
 Init ==
-  /\ aws = [r \in Res |-> IF Op = "cli" THEN "gone" ELSE "live"]
+  /\ aws = [r \in Res |-> IF IsCli THEN "gone" ELSE "live"]
   /\ rec = [r \in Res |-> TRUE]
   /\ inFlight = {}
   /\ notGone = {}
-  /\ marked = (Op = "cli")
-  /\ suspect = IF Op = "cli" THEN Res ELSE {}
+  /\ marked = IsCli
+  /\ suspect = IF IsCli THEN Res ELSE {}
   /\ phase = CASE Op = "destroy" -> "start"
               [] Op = "replace" -> "replacing"
-              [] Op = "cli" -> "cliStart"
+              [] IsCli -> "cliStart"
               [] OTHER -> "rbStart"
-  /\ journaled = IF Op = "cli" THEN Res ELSE {}
-  /\ segment = (Op = "cli")
+  /\ journaled = IF IsCli THEN Res ELSE {}
+  /\ segment = IsCli
   /\ noted = {}
   /\ runs = 0
   /\ failedRun = FALSE
   /\ stamp = [r \in Res |-> "before"]
   /\ sinceAfter = FALSE
   /\ jStamp = {}
+  /\ rvStamp = {}
   /\ collided = FALSE
   /\ made = {}
   /\ copy = [r \in Res |-> FALSE]
@@ -469,8 +484,8 @@ Done ==
   /\ phase = "deployed"
   /\ UNCHANGED vars
 
-cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, made>>
-cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided>>
+cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, made, rvStamp>>
+cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, rvStamp>>
 
 \* What a run reads to know the copy is restored: the record's new id, or under its old id the stamp.
 Restored(r) == IF r \in Same THEN r \in jStamp ELSE saved[r]
@@ -484,6 +499,9 @@ Recognisable(r) ==
   CASE Mode = "unread" -> TRUE
     [] Mode = "sinceGate" -> ~sinceAfter /\ aws[r] \in {"live", "deleting"}
     [] OTHER -> stamp[r] = "before" /\ aws[r] \in {"live", "deleting"}
+
+\* A completed reversal is recognised only by its journal stamp (reversal-stamp.ts#journalReversalStamp).
+Notable(r) == Mode # "none" /\ r \in suspect /\ Recognisable(r) /\ (r \in Reversed => r \in rvStamp)
 
 CStart ==
   /\ phase = "cliStart"
@@ -507,7 +525,7 @@ CRecreate(r) ==
        ELSE /\ collided' = TRUE
             /\ UNCHANGED <<aws, done, made>>
   /\ UNCHANGED <<marked, suspect, phase, saved, journaled, segment, noted, runs, failedRun,
-                 stamp, sinceAfter, jStamp, rec, inFlight, notGone, copy, recNew, val, recVal,
+                 stamp, sinceAfter, jStamp, rvStamp, rec, inFlight, notGone, copy, recNew, val, recVal,
                  unsettled, outcome>>
 
 CSave(r) ==
@@ -518,13 +536,14 @@ CSave(r) ==
   /\ saved' = [saved EXCEPT ![r] = TRUE]
   /\ noted' = IF Mode # "none" /\ r \in suspect THEN noted \cup {r} ELSE noted
   /\ jStamp' = IF r \in Same /\ Mode \notin {"none", "noStamp"} THEN jStamp \cup {r} ELSE jStamp
+  /\ rvStamp' = IF r \in Reversed /\ Mode # "noRevStamp" THEN rvStamp \cup {r} ELSE rvStamp
   /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun,
                  rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, collided, made>>
 
 CRecognise(r) ==
   /\ phase = "cliRun" /\ Mode # "none"
-  /\ r \in journaled /\ Restored(r) /\ r \in suspect /\ r \notin noted
-  /\ Recognisable(r)
+  /\ r \in journaled /\ Restored(r) /\ r \notin noted
+  /\ Notable(r)
   /\ noted' = noted \cup {r}
   /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, saved, journaled, segment, runs, failedRun, cliRest>>
 
@@ -537,9 +556,12 @@ CStrip ==
   /\ phase = "cliRun"
   /\ \A r \in journaled :
        /\ Restored(r) \/ (r \in Same /\ saved[r])
-       /\ (Mode # "none" /\ r \in suspect /\ Recognisable(r)) => r \in noted
+       /\ Notable(r) => r \in noted
   /\ phase' = "cliStripped"
-  /\ journaled' = CASE Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread"}
+  \* A completed op is never stripped: it stays until the pop.
+  /\ journaled' = (journaled \cap Reversed) \cup
+                   CASE Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread",
+                                  "noRevStamp"}
                         -> {r \in journaled : r \in noted}
                      [] Mode = "noStamp" -> {r \in journaled : r \in noted /\ r \notin Same}
                      [] OTHER -> {}
@@ -649,6 +671,7 @@ TypeOK ==
   /\ stamp \in [Res -> {"before", "after"}]
   /\ sinceAfter \in BOOLEAN
   /\ jStamp \subseteq Res
+  /\ rvStamp \subseteq Res
   /\ collided \in BOOLEAN
   /\ made \subseteq Res
 
@@ -680,5 +703,5 @@ NoCreateOverLive == ~collided
 \* Op = "cli": a record naming a deleted resource is always a suspect, so a
 \* settle drops only what the rollback re-created.
 GoneRecordStaysSuspect ==
-  Op = "cli" => \A r \in Res : aws[r] # "live" => r \in suspect
+  IsCli => \A r \in Res : aws[r] # "live" => r \in suspect
 ===========================================================================

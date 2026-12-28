@@ -65,7 +65,7 @@ import {
 } from './plan.js';
 import { isReplacementOp } from './plan/classify.js';
 import { warnReaderOfDeletedCopy } from './delete-first-readers.js';
-import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
+import { recordRollbackSkip, retainedSurvivorId, safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
   noteReversalMove,
@@ -86,12 +86,16 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { oldCopyRecreated, PendingReversalStamps, type RecordReversal } from './reversal-stamp.js';
+import { noteRestoredMarkedCopy } from './replay-failed-skips.js';
+import { ownRecord } from './replay-failed-checks.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
   listedReadersOfDeletedCopies,
   replacementNewCopies,
+  reversalNewCopyFate,
 } from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
@@ -127,6 +131,7 @@ export async function replayRollbackUnbound(
     heldReaders?: ReadonlySet<string>;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
+    recordReversal?: RecordReversal | undefined;
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
@@ -173,13 +178,22 @@ export async function replayRollbackUnbound(
       onSuperseded,
       onSupersededSettled: options.onSupersededSettled,
     });
+  const stamps = new PendingReversalStamps(options.recordReversal);
+  // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
+  const afterOp =
+    options.afterOp === undefined || !stamps.active
+      ? options.afterOp
+      : async (logicalId: string): Promise<void> => {
+          await options.afterOp!(logicalId);
+          await stamps.flush();
+        };
   const runCleanups = (): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
       stateResources,
       stackName,
       ctx,
       result,
-      afterOp: options.afterOp,
+      afterOp,
       interrupted: result.interrupted || options.isInterrupted?.() === true,
     });
 
@@ -452,6 +466,8 @@ export async function replayRollbackUnbound(
         ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds, movedView)
         : '';
     const reverses = REVERSAL_ACTIONS.has(action);
+    const newCopyFate =
+      forwardRecord === undefined ? undefined : reversalNewCopyFate(op, forwardRecord, action);
     noteEarlierReplayCopy(op, action, forwardRecord, stateResources, orphanLogicalIds, ctx);
     // Moves live only in memory, so a re-run must rebuild them.
     const reversedEarlier =
@@ -470,15 +486,25 @@ export async function replayRollbackUnbound(
       result,
       options.onOrphan,
       inlinePolicyWriters,
-      // Note a move before the save that follows the revert.
-      revertMayMoveRevision(op) && options.afterOp !== undefined
+      // Note a move, and the restored record a reversal's stamp waits on, before the save.
+      (revertMayMoveRevision(op) || newCopyFate !== undefined) && afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
-              noteRevisionMove(revisionMoves, op, stateResources, forward);
+              if (revertMayMoveRevision(op)) {
+                noteRevisionMove(revisionMoves, op, stateResources, forward);
+              }
+              const now = ownRecord(stateResources, op.logicalId);
+              if (newCopyFate !== undefined && now !== undefined && now !== forwardRecord) {
+                stamps.add(op, () => ({
+                  newCopy: newCopyFate,
+                  newCopyId: retainedSurvivorId(forwardRecord!, op),
+                  oldCopy: oldCopyRecreated(replayed) ? 'recreated' : 'readopted',
+                }));
+              }
             }
-            await options.afterOp!(logicalId);
+            await afterOp(logicalId);
           }
-        : options.afterOp,
+        : afterOp,
       options.isInterrupted,
       createdInSegment,
       options.onRolledBackCreate,
@@ -549,6 +575,10 @@ export async function replayRollbackUnbound(
       if (action === 'skip-already-done') {
         if (regenerates) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
         else warnIfReaderBehind(op.logicalId, op.previousState, stackName, ctx);
+        // The settle save of an earlier run's reversal may not have landed.
+        if (op.reversal?.oldCopy === 'recreated') {
+          await noteRestoredMarkedCopy(ctx, stackName, op.logicalId, forwardRecord);
+        }
       } else if (regenerates) noteRegeneratedNow(regeneratedSecretAddresses(op));
       noteRevisionMove(revisionMoves, op, stateResources, forward);
       if (reverses) await repointReaders(op, forwardRecord);
@@ -652,7 +682,7 @@ export async function replayRollbackUnbound(
         result,
         options.onOrphan,
         inlinePolicyWriters,
-        options.afterOp,
+        afterOp,
         options.isInterrupted,
         createdInSegment,
         options.onRolledBackCreate,
@@ -727,7 +757,7 @@ export async function replayRollbackUnbound(
         result,
         options.onOrphan,
         inlinePolicyWriters,
-        options.afterOp,
+        afterOp,
         options.isInterrupted,
         createdInSegment,
         options.onRolledBackCreate,

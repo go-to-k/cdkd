@@ -15,12 +15,14 @@ export class ReplaceDeleteFirstFailedRollbackStack extends cdk.Stack {
 
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
     const fail = modes.includes('fail');
+    // `rev`: a Path change --replace completes delete-first, while BreakerRole fails the deploy (#9452).
+    const rev = modes.includes('rev');
     const role = new iam.Role(this, 'Role', {
       roleName: 'cdkd-integ-rdffr-role',
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
       description: 'cdkd #7340 baseline role',
       maxSessionDuration: cdk.Duration.hours(2),
-      path: fail ? '/cdkd-7340/' : '/',
+      path: fail ? '/cdkd-7340/' : rev ? '/cdkd-9452/' : '/',
       ...(fail && {
         permissionsBoundary: iam.ManagedPolicy.fromManagedPolicyArn(
           this,
@@ -43,6 +45,21 @@ export class ReplaceDeleteFirstFailedRollbackStack extends cdk.Stack {
       stop.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
       (stop.node.defaultChild as iam.CfnRole).overrideLogicalId('StopRole');
       role.node.addDependency(stop);
+    }
+
+    if (rev) {
+      const breaker = new iam.Role(this, 'BreakerRole', {
+        roleName: 'cdkd-integ-rdffr-breaker-role',
+        assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+        permissionsBoundary: iam.ManagedPolicy.fromManagedPolicyArn(
+          this,
+          'BreakerMissingBoundary',
+          `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:policy/cdkd-integ-rdffr-missing-boundary`
+        ),
+      });
+      breaker.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      (breaker.node.defaultChild as iam.CfnRole).overrideLogicalId('BreakerRole');
+      breaker.node.addDependency(role);
     }
   }
 }

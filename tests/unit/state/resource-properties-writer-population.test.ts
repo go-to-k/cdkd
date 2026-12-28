@@ -136,6 +136,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'copy',
     why: "The journaled rotation's recorded properties, on the kept row of a key no state save recorded.",
   },
+  'src/deployment/rollback-executor/listed-copy-readers.ts#stampedDeletedNewCopy': {
+    sites: 1,
+    kind: 'transient',
+    why: "A journaled op's new copy, compared against the listed copies' records for a warning, never saved.",
+  },
   'src/deployment/rollback-executor/plan/classify.ts#recreatedNewCopy': {
     sites: 1,
     kind: 'transient',

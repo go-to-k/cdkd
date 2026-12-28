@@ -160,6 +160,17 @@ function safeJournalText(value: unknown): string {
   return displaySafe(value, { asciiOnly: true }) || UNRENDERABLE;
 }
 
+function isReversalFact(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  return (
+    (r['newCopy'] === 'deleted' || r['newCopy'] === 'retained') &&
+    (r['newCopyId'] === undefined ||
+      (typeof r['newCopyId'] === 'string' && r['newCopyId'] !== '')) &&
+    (r['oldCopy'] === 'recreated' || r['oldCopy'] === 'readopted')
+  );
+}
+
 function refuseMalformedOperation(shownStack: string, where: string, op: unknown): void {
   const fail = (field: string, value: unknown, expected: string): never =>
     refuseMalformed(shownStack, `${where}.${field} must be ${expected} (got ${kind(value)}).`);
@@ -259,6 +270,14 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   }
   if (o['cfnUpdatesInPlace'] !== undefined && o['cfnUpdatesInPlace'] !== true) {
     fail('cfnUpdatesInPlace', o['cfnUpdatesInPlace'], 'true when present');
+  }
+  const reversal: unknown = o['reversal'];
+  if (reversal !== undefined && !isReversalFact(reversal)) {
+    fail(
+      'reversal',
+      reversal,
+      "an object with newCopy 'deleted' or 'retained', oldCopy 'recreated' or 'readopted' and any newCopyId non-empty when present"
+    );
   }
   const attempt = o['replacementAttempt'];
   if (attempt !== undefined && attempt !== 'old-untouched' && attempt !== 'old-delete-sent') {

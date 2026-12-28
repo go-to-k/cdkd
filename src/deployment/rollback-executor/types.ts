@@ -77,6 +77,20 @@ export interface CompletedOperation {
   startedReaders?: string[] | undefined;
   /** This stack's Outputs that read the new copy's credential (a parent stack may hold it). */
   newCredentialOutputReads?: string[] | undefined;
+  /**
+   * A rollback reversed this replacement and a step save holding the restored record landed.
+   * `newCopy` is what its policy has it do with the new copy (a delete that then fails or is held
+   * still reads `deleted`), `newCopyId` that copy's id when addressable, `oldCopy` whether it
+   * re-created or re-adopted the old one. ADDITIVE, no `journalVersion` bump: absent is an older
+   * journal or an unstamped reversal, which a re-run cannot tell from a deploy whose save never landed.
+   */
+  reversal?:
+    | {
+        newCopy: 'deleted' | 'retained';
+        newCopyId?: string | undefined;
+        oldCopy: 'recreated' | 'readopted';
+      }
+    | undefined;
 }
 
 export interface PendingCloudControlRequest {

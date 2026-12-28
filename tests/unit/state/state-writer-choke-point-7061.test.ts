@@ -24,6 +24,7 @@ const TARGETS: ReadonlyMap<string, number> = new Map([
   ['appendRollbackJournalSegment', 2],
   ['setRollbackJournalFailedOperations', 2],
   ['rewriteRollbackJournalFailedOperations', 2],
+  ['rewriteRollbackJournalOperations', 2],
   ['putRawObject', 1],
   ['updateForStack', 2],
   ['patchEntry', 1],
@@ -95,6 +96,11 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:f35cfcec19>`]: {
     kind: 'carry',
     why: 'rewrites an operation already journaled: sets or clears ownUpdateMarked, a boolean',
+    count: 1,
+  },
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalReversalStamp#<callback:1cd62c84c2>']: {
+    kind: 'carry',
+    why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named",
     count: 1,
   },
   ['src/deployment/rollback-executor/recreate-stamp.ts#journalRecreateStamp#<callback:41c884b284>']: {
@@ -247,6 +253,7 @@ const SITES: Record<string, Site> = {
   [`${JOURNAL}#setRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#dropRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#rewriteRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  [`${JOURNAL}#rewriteRollbackJournalOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#reduceRollbackJournalToFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#popRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#markRollbackJournalSuperseded#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
@@ -325,6 +332,7 @@ const SITES: Record<string, Site> = {
   ['src/state/s3-state-backend.ts#appendRollbackJournalSegment#<ref>']: { kind: 'definition', count: 1 },
   ['src/state/s3-state-backend.ts#setRollbackJournalFailedOperations#<ref>']: { kind: 'definition', count: 1 },
   ['src/state/s3-state-backend.ts#rewriteRollbackJournalFailedOperations#<ref>']: { kind: 'definition', count: 1 },
+  ['src/state/s3-state-backend.ts#rewriteRollbackJournalOperations#<ref>']: { kind: 'definition', count: 1 },
 };
 
 function scan(extra: Record<string, string> = {}): { sites: Found[]; texts: Map<string, string> } {
