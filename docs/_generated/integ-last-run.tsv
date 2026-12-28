@@ -276,7 +276,7 @@ ec2-instance	2026-12-24T11:32:31Z	PASS	1202	verify.sh	PR #9136; rc ok, orph clea
 ec2-instance-fanout	2026-12-22T20:49:15Z	PASS	85	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 ec2-instance-volume-attachment-drift	2026-12-20T09:57:31Z	PASS	2119	verify.sh	rc ok, orph clean (#8714 844be5463)
 ec2-route-targets	2026-12-27T04:44:55Z	PASS	873	verify.sh	PR 9453 at 3d977038a
-ec2-sg-ipv6-default-egress	2026-12-22T21:57:00Z	PASS	340	verify.sh	rc ok, orph clean
+ec2-sg-ipv6-default-egress	2026-12-28T00:50:42Z	PASS	356	verify.sh	PR 9510 at 0825166b0: rc ok, orph clean
 ec2-sg-max-rules	2026-12-23T14:14:07Z	PASS	531	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 ec2-sg-separate-egress	2026-12-24T03:41:42Z	PASS	371	verify.sh	PR #9087 (#9076) at dfe0ca6fd5 us-east-1; rc ok, orph clean
 ec2-sg-source-group-name	2026-12-24T03:37:31Z	PASS	120	verify.sh	PR #9087 (#9076) at dfe0ca6fd5 us-east-1; rc ok, orph clean
@@ -774,6 +774,7 @@ update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean
 update-replace	2026-12-24T14:34:39Z	PASS	93	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
 validate-command	2026-12-24T22:01:13Z	PASS	125	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 verified-access-endpoint-policy	2026-12-20T17:57:03Z	PASS	3301	verify.sh	rc ok, orph clean; sse-dropped + policy-dropped in place (#8729)
+vpc-ipv6-block-reader	2026-12-28T00:50:42Z	PASS	214	verify.sh	PR 9510 at 0825166b0: rc ok, orph clean
 vpc-lambda	2026-12-20T14:45:39Z	PASS	341	standard	PR #8744 8071a934e us-east-1 rc ok, orph clean
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
