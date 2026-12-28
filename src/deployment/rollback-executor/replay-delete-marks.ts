@@ -8,7 +8,7 @@ import {
   ReplacementDeleteMarking,
 } from '../deploy-engine/replacement/delete-marker.js';
 import { deleteChangedNothing } from '../../provisioning/delete-started.js';
-import type { StackState } from '../../types/state.js';
+import type { ResourceState, StackState } from '../../types/state.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -81,6 +81,15 @@ export async function settleRecreated(
   return await save();
 }
 
+/** After a segment's replay returned; false when a stale name could not be saved away. */
+export async function settleRevertMarks(
+  reverts: RevertWriteMarks,
+  resources: Record<string, ResourceState>,
+  save: () => Promise<boolean>
+): Promise<boolean> {
+  return !reverts.settle(resources) || (await save());
+}
+
 /** Every replay delete of a resource a record names is sent through here. */
 export async function markedReplayDelete<T>(
   marks: ReplayDeleteMarks | undefined,
@@ -103,8 +112,8 @@ export interface RevertGate {
    * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing.
    */
   beforeRevert(logicalId: string): Promise<void>;
-  /** The step ended without `beforeRevert` letting a send through, so its keys are not unsettled. */
-  revertUnsent(logicalId: string): Promise<void>;
+  /** Before a reversal sends a delete or a create: its resource may no longer match the record. */
+  noteSending(logicalId: string): void;
 }
 
 export function revertGate(
@@ -117,8 +126,7 @@ export function revertGate(
     beforeRevert: async (logicalId) => {
       const marks = reverts();
       if (marks === undefined || !marks.has(logicalId)) return;
-      const renamed = marks.rename(logicalId);
-      if ((renamed || saved !== marks) && !(await save())) {
+      if (saved !== marks && !(await save())) {
         throw markNonRetryable(
           new CdkdError(
             safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,
@@ -129,9 +137,7 @@ export function revertGate(
       saved = marks;
       marks.noteSent(logicalId);
     },
-    revertUnsent: async (logicalId) => {
-      if (reverts()?.unsent(logicalId) === true) await save();
-    },
+    noteSending: (logicalId) => reverts()?.noteSent(logicalId),
   };
 }
 

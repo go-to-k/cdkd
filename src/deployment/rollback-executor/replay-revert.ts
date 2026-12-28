@@ -351,6 +351,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
+    ctx.noteSending?.(op.logicalId);
     const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
       inlinePolicyClaimed: readoptClaimed,
       finalSnapshotIdentifier,

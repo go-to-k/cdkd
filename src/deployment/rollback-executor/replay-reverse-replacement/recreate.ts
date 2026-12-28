@@ -111,8 +111,9 @@ export async function recreateOldResource(
       secrets,
       ctx.logOnlyNeedlesFor?.(op.logicalId),
     ]);
-    const sendDeleteNewFirst = () =>
-      withReplayDeletePrinting(s, () =>
+    const sendDeleteNewFirst = () => {
+      ctx.noteSending?.(op.logicalId);
+      return withReplayDeletePrinting(s, () =>
         deleteNewFirstRoute.provider.delete(
           op.logicalId,
           current.physicalId,
@@ -141,6 +142,7 @@ export async function recreateOldResource(
           }
         )
       );
+    };
     const deleteNewFirst = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
       deleteWithRollbackRetry(deleteNewFirstRoute.provider, sendDeleteNewFirst, op.logicalId, s)
     ).catch((error: unknown) => {
@@ -168,6 +170,7 @@ export async function recreateOldResource(
   const recreateAfterNewDeleted = async (): Promise<ResourceCreateResult> => {
     await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, replayCreateProps());
     try {
+      ctx.noteSending?.(op.logicalId);
       return await createWithRollbackRetry(
         createProvider,
         () =>
@@ -286,6 +289,7 @@ export async function recreateOldResource(
     try {
       // The outer retry covers only the SQS name cooldown; a real collision must fall through to
       // the delete-new-first fallback.
+      ctx.noteSending?.(op.logicalId);
       createResult = await createWithRollbackRetry(
         createProvider,
         () =>

@@ -469,6 +469,8 @@ async function performRollbackBody(
     },
     journaled
   );
+  // The caller's last save writes what this leaves.
+  steps?.reverts.settle(stateResources);
   const pendingOrphans = new Set(failed?.remainingFailedOps ?? []);
   const handled = new Set(orphanIndexes.filter((_, k) => !pendingOrphans.has(orphanOps[k]!)));
   for (const index of unsettled.handled) handled.add(index);

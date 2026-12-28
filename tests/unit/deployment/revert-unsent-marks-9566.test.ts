@@ -1,10 +1,10 @@
 /**
  * go-to-k/cdkd#9566: a rollback names an in-place revert's keys unsettled before it sends it. A
- * step that ended without sending anything must leave no name behind, or the next deploy sends the
- * keys again; one that sent something, or a stopped replay, must keep it. Generated over every way
- * a step can end, every replay, and whether an earlier deploy had marked the key itself.
+ * step that sent nothing, run or not, must leave no name behind, or the next deploy sends the keys
+ * again; one that sent something and did not finish must keep it, over later segments too. Generated
+ * over every way a step can end, every replay, and whether an earlier deploy had marked the key.
  *
- *   RefusedUnmarked (CdkdDestroyInterrupt.tla) -> the `unsent` endings below.
+ *   UnsentUnmarked (CdkdDestroyInterrupt.tla) -> the `unsent` endings below.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -29,9 +29,10 @@ const registry = vi.hoisted(() => ({
   validateResourceProperties: () => undefined,
   setCustomResourceResponseBucket: () => undefined,
 }));
+const said = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
-  const l: Record<string, unknown> = {};
-  for (const k of ['debug', 'info', 'warn', 'error', 'setLevel']) l[k] = vi.fn();
+  const l: Record<string, unknown> = { setLevel: vi.fn(), debug: vi.fn() };
+  for (const k of ['info', 'warn', 'error']) l[k] = (text: string) => said.push(String(text));
   l['child'] = () => l;
   return { getLogger: () => l };
 });
@@ -62,13 +63,15 @@ vi.mock('../../../src/cli/commands/state.js', async (importOriginal) => ({
   setupStateBackend: (...args: unknown[]) => setupMock(...args),
 }));
 
+import { getLogger } from '../../../src/utils/logger.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback/perform.js';
 import { rollbackStepSaves } from '../../../src/deployment/deploy-engine/execute/rollback-step-save.js';
-import { revertGate } from '../../../src/deployment/rollback-executor/replay-delete-marks.js';
-import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
-import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
+import {
+  revertNestedChildFromJournal,
+  type SettledNestedRows,
+} from '../../../src/deployment/nested-child-journal.js';
 
 const REGION = 'us-east-1';
 const TYPE = 'AWS::SNS::Topic';
@@ -94,6 +97,8 @@ interface World {
   ops: CompletedOperation[];
   failedOps?: FailedOperation[];
   orphan?: string[];
+  /** The operations of an older segment, replayed after `ops`. */
+  older?: CompletedOperation[];
 }
 const op = (logicalId: string, previousState: ResourceState, physicalId?: string) =>
   ({
@@ -120,10 +125,12 @@ const world = (
   ...(more.orphan && { orphan: more.orphan }),
 });
 
-type Expected = 'reverted' | 'unsent' | 'kept';
+type Expected = 'reverted' | 'unsent' | 'kept' | 'by-send';
 interface Ending {
   expected: Expected;
   build: () => World;
+  /** What the rollback says of U: proof that the step was reached and ended as named. */
+  says?: RegExp;
   /** What the provider answers U's update with. */
   update?: () => Promise<unknown>;
   arrange?: () => void;
@@ -150,9 +157,12 @@ const masked = (properties: Record<string, unknown>): Partial<ResourceState> => 
   noEchoLeaves: [['SecretString']],
 });
 
+const SAME_ID = { oldDeletedBeforeCreate: true, wasReplaced: true };
+
 const ENDINGS: Record<string, Ending> = {
-  reverted: { expected: 'reverted', build: () => world() },
+  reverted: { expected: 'reverted', says: /U restored successfully/, build: () => world() },
   'refused for a credential the rollback would discard': {
+    says: /Rollback failed for U \(UPDATE\): Cannot/,
     expected: 'unsent',
     build: () =>
       world(
@@ -162,11 +172,13 @@ const ENDINGS: Record<string, Ending> = {
       ),
   },
   'refused by the mask guard': {
+    says: /Cannot roll U back: .* holds the redaction mask/,
     expected: 'unsent',
     build: () =>
       world({ properties: { Tag: 'v1', Pw: '***' } }, { properties: { Tag: 'v2', Pw: '***' } }),
   },
   'held behind a replacement that was not restored': {
+    says: /Not reverting U: .* the reversal of T failed/,
     expected: 'unsent',
     build: () =>
       world({ dependencies: ['T'] }, { dependencies: ['T'] }, {
@@ -186,6 +198,7 @@ const ENDINGS: Record<string, Ending> = {
     },
   },
   'refused because no provider takes the type': {
+    says: /Rollback failed for U \(UPDATE\): no provider/,
     expected: 'unsent',
     build: () => world(),
     arrange: () => {
@@ -193,6 +206,7 @@ const ENDINGS: Record<string, Ending> = {
     },
   },
   'skipped with no recorded baseline': {
+    says: /Cannot restore U .* has no `properties` bag/,
     expected: 'unsent',
     build: () => {
       const w = world();
@@ -200,8 +214,9 @@ const ENDINGS: Record<string, Ending> = {
       return w;
     },
   },
-  'left by --orphan': { expected: 'unsent', cliOnly: true, build: () => world({}, {}, { orphan: ['U'] }) },
+  'left by --orphan': { expected: 'unsent', says: /Leaving U at its new state \(--orphan\)/, cliOnly: true, build: () => world({}, {}, { orphan: ['U'] }) },
   'refused by AWS after the send': {
+    says: /Rollback failed for U \(UPDATE\): ValidationException/,
     expected: 'kept',
     build: () => world(),
     update: async () => {
@@ -212,6 +227,7 @@ const ENDINGS: Record<string, Ending> = {
     },
   },
   'timed out after the send': {
+    says: /Rollback failed for U \(UPDATE\): socket hang up/,
     expected: 'kept',
     build: () => world(),
     update: async () => {
@@ -219,15 +235,44 @@ const ENDINGS: Record<string, Ending> = {
     },
   },
   'interrupted between the save and the send': {
-    expected: 'kept',
+    expected: 'by-send',
     interrupt: 'save',
     build: () => world(),
     update: async () => {
       throw Object.assign(new Error('interrupted'), { name: 'InterruptedError' });
     },
   },
-  'interrupted while a check before the send refused it': {
+  'a same-id replacement refused before its delete': {
+    says: /Cannot reverse the replacement of U .*\(Sub\)/,
+    expected: 'unsent',
+    build: () => {
+      const w = world({}, {}, {
+        resources: {
+          Sub: rec('sub-1', {}, { resourceType: 'AWS::SNS::Subscription', dependencies: ['U'] }),
+        },
+      });
+      Object.assign(w.ops[0]!, SAME_ID);
+      return w;
+    },
+  },
+  'a same-id replacement whose delete failed': {
+    says: /Rollback failed for U \(UPDATE\): .*socket hang up/,
     expected: 'kept',
+    build: () => {
+      const w = world();
+      Object.assign(w.ops[0]!, SAME_ID);
+      return w;
+    },
+    arrange: () => {
+      fake.provider.delete.mockImplementation(async (id: string) => {
+        if (id === 'U') uSent++;
+        throw Object.assign(new Error('socket hang up'), { name: 'TimeoutError' });
+      });
+    },
+  },
+  'interrupted while a check before the send refused it': {
+    says: /Rollback failed for U \(UPDATE\): no provider/,
+    expected: 'unsent',
     interrupt: 'check',
     build: () => world(),
   },
@@ -237,6 +282,10 @@ let saved: StackState[];
 let uSent: number;
 let onSave: ((state: StackState) => void) | undefined;
 let interrupted: boolean;
+let failSave: ((state: StackState) => boolean) | undefined;
+let popped: number;
+let refused: unknown;
+let settled: SettledNestedRows;
 
 const interruptReplay = (): void => {
   interrupted = true;
@@ -251,9 +300,9 @@ const stateOf = (stackName: string, w: World): StackState => ({
   outputs: {},
   lastModified: 1,
 });
-const segmentOf = (w: World, nestedChild: boolean) => ({
+const segmentOf = (w: World, nestedChild: boolean, timestamp = 0) => ({
   runId: 'run-1',
-  timestamp: 0,
+  timestamp,
   ...(nestedChild && { reason: 'nested-pending-parent' }),
   initialDeploy: false,
   operations: structuredClone(w.ops),
@@ -273,21 +322,30 @@ const backendOf = (stackName: string, w: World) => ({
     journalVersion: 1,
     stackName,
     region: REGION,
-    segments: [segmentOf(w, stackName.includes('~'))],
+    segments: [
+      ...(w.older ? [segmentOf({ ...w, ops: w.older }, stackName.includes('~'))] : []),
+      segmentOf(w, stackName.includes('~'), 1),
+    ],
   }),
   saveState: async (_s: string, _r: string, state: StackState) => {
+    if (failSave?.(state)) throw new Error('the state bucket is down');
     saved.push(structuredClone(state));
     onSave?.(state);
     return `e${saved.length}`;
   },
-  readOwnStateWrite: async () => ({ kind: 'foreign' }),
+  readOwnStateWrite: async () => ({ kind: 'own', etag: 'e' }),
   stackRef: (s: string, r: string) => `${s} (${r})`,
   loadCreateTokenLedger: async () => null,
   saveCreateTokenLedger: async () => undefined,
-  popRollbackJournalSegment: async () => 0,
+  popRollbackJournalSegment: async () => {
+    popped++;
+    return 0;
+  },
   setRollbackJournalFailedOperations: async () => undefined,
   deleteState: async () => undefined,
-  deleteRollbackJournal: async () => undefined,
+  deleteRollbackJournal: async () => {
+    popped++;
+  },
 });
 const locks = {
   acquireLockWithRetry: async () => true,
@@ -344,7 +402,9 @@ async function command(w: World, revertFailed: boolean): Promise<void> {
     region: REGION,
     ...(revertFailed && { revertFailed: true }),
     ...(w.orphan && { orphan: w.orphan }),
-  } as never).catch(() => undefined);
+  } as never).catch((error: unknown) => {
+    refused = error;
+  });
 }
 
 async function nested(w: World): Promise<void> {
@@ -363,9 +423,11 @@ async function nested(w: World): Promise<void> {
     logicalId: 'C',
     childStackName: 'P~C',
     region: REGION,
-    run: { runId: 'run-1', settled: new Map(), journaled: true, warnings: 0 },
-    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
-  }).catch(() => undefined);
+    run: { runId: 'run-1', settled, journaled: true, warnings: 0 },
+    logger: getLogger() as never,
+  }).catch((error: unknown) => {
+    refused = error;
+  });
 }
 
 const REPLAYS: Record<string, (w: World) => Promise<void>> = {
@@ -378,8 +440,13 @@ const REPLAYS: Record<string, (w: World) => Promise<void>> = {
 describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () => {
   beforeEach(() => {
     saved = [];
+    said.length = 0;
     uSent = 0;
     onSave = undefined;
+    failSave = undefined;
+    popped = 0;
+    refused = undefined;
+    settled = new Map();
     interrupted = false;
     fake.unroutable = false;
     fake.onRoute = undefined;
@@ -433,13 +500,21 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
           if (!fake.unroutable) expect(saved.length).toBeGreaterThan(0);
           const record = (saved.at(-1) ?? stateOf('S', w)).resources['U']!;
           const marks = record.unsettledProperties ?? [];
-          if (ending.expected === 'reverted') {
+          if (ending.says) expect(said.join('\n')).toMatch(ending.says);
+          const expected =
+            ending.expected === 'by-send' ? (uSent > 0 ? 'kept' : 'unsent') : ending.expected;
+          if (ending.expected === 'by-send') {
+            // The first save is the first revert's: only U's own, or a replay that takes no
+            // interrupt, still sends it.
+            expect(uSent).toBe(!zFirst || replay === 'a nested stack' ? 1 : 0);
+          }
+          if (expected === 'reverted') {
             expect(uSent).toBe(1);
             expect(record.properties['Tag']).toBe('v1');
           } else {
             expect(record.properties['Tag'], 'the record keeps what AWS holds').toBe('v2');
           }
-          if (ending.expected === 'unsent') {
+          if (expected === 'unsent') {
             expect(uSent, 'the ending sends nothing').toBe(0);
             // Some save named the keys first, or the case proves nothing.
             if (zFirst && !fake.unroutable) {
@@ -449,9 +524,8 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
             }
             expect(marks).toEqual(earlierMark ? ['Tag'] : []);
           }
-          if (ending.expected === 'kept') {
-            // An interrupt may stop the replay before it reaches U.
-            if (!ending.interrupt) expect(uSent).toBeGreaterThan(0);
+          if (expected === 'kept') {
+            expect(uSent).toBeGreaterThan(0);
             expect(marks).toEqual(['Tag']);
           }
         });
@@ -459,6 +533,11 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
     }
   }
 
+  const FAILED_OP_SAYS: Record<string, RegExp> = {
+    'refused by the mask guard': /failed-op U \(UPDATE\): Cannot roll U back/,
+    'refused by AWS after the send': /failed-op U \(UPDATE\): ValidationException/,
+    'timed out after the send': /failed-op U \(UPDATE\): socket hang up/,
+  };
   for (const name of [
     'refused by the mask guard',
     'refused by AWS after the send',
@@ -467,7 +546,13 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
     it(`cdkd rollback --revert-failed keeps the failed deploy's own mark: ${name}`, async () => {
       const ending = ENDINGS[name]!;
       ending.arrange?.();
-      if (ending.update) fake.provider.update.mockImplementation(ending.update);
+      fake.provider.update.mockImplementation(async (id: string, physicalId: string) => {
+        if (id === 'U') {
+          uSent++;
+          if (ending.update) return ending.update();
+        }
+        return { physicalId, wasReplaced: false, attributes: {} };
+      });
       const w = ending.build();
       const { previousState, properties: _sent, ...sent } = w.ops[0]!;
       w.resources['U'] = { ...previousState!, unsettledProperties: ['Tag'] };
@@ -475,29 +560,108 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
       w.failedOps = [failed as FailedOperation];
       w.ops = [op('Z', rec('z-1', { Tag: 'v1' }))];
       await command(w, true);
+      expect(said.join('\n')).toMatch(FAILED_OP_SAYS[name]!);
       expect(saved.length).toBeGreaterThan(0);
+      expect(uSent).toBe(ending.expected === 'kept' ? 1 : 0);
       expect(saved.at(-1)!.resources['U']?.unsettledProperties).toEqual(['Tag']);
     });
   }
 
-  it('names the keys again before a later send of a step that had sent nothing', async () => {
-    const w = world();
-    const ops = [...w.ops, op('Z', rec('z-1', { Tag: 'v1' }))];
-    const marks = new RevertWriteMarks(ops, w.resources);
-    const bodies: Array<string[] | undefined> = [];
-    const gate = revertGate(
-      () => marks,
-      async () => {
-        bodies.push(marks.overlay(w.resources)['U']?.unsettledProperties);
-        return true;
-      },
-      'S'
+  // Newest segment first. What it sent of U and did not finish stays named through the older one.
+  const lostCopy = (): World => {
+    const p = { P: rec('p-live', {}) };
+    const w = world(
+      { properties: { Tag: 'v1', Ref: 'p-lost' }, dependencies: ['P'] },
+      { properties: { Tag: 'v2', Ref: 'p-live' }, dependencies: ['P'] },
+      { resources: p }
     );
-    await gate.beforeRevert('Z');
-    await gate.revertUnsent('U');
-    await gate.beforeRevert('U');
-    await gate.revertUnsent('U');
-    expect(bodies).toEqual([['Tag'], undefined, ['Tag']]);
-    expect(marks.overlay(w.resources)['U']?.unsettledProperties).toEqual(['Tag']);
-  });
+    w.ops[0]!.properties = { Tag: 'v2', Ref: 'p-live' };
+    return w;
+  };
+  const gone = async () => {
+    throw Object.assign(new Error('the policy is gone'), { name: 'NoSuchEntityException' });
+  };
+  const NEWEST = {
+    'skipped with no recorded baseline': {
+      build: ENDINGS['skipped with no recorded baseline']!.build,
+      says: ENDINGS['skipped with no recorded baseline']!.says!,
+      left: [],
+    },
+    'sent, and skipped as refused for good': {
+      build: lostCopy,
+      update: gone,
+      says: /not reverting U: its previous configuration names a copy of P lost before/,
+      left: ['Ref', 'Tag'],
+    },
+  } as const;
+  const OLDER = ['another revert', 'a refusal for a newer reader', 'a revert of U itself'] as const;
+  for (const [replay, run] of Object.entries(REPLAYS)) {
+    if (replay === 'the automatic rollback') continue;
+    for (const [newest, first] of Object.entries(NEWEST)) {
+      for (const older of OLDER) {
+        for (const saves of ['land', 'fail once U is settled'] as const) {
+          it(`${replay}, two segments: U ${newest}, then ${older}; its saves ${saves}`, async () => {
+            const w = first.build();
+            let uCalls = 0;
+            fake.provider.update.mockImplementation(async (id: string, physicalId: string) => {
+              if (id === 'U') {
+                uSent++;
+                if (uCalls++ === 0 && 'update' in first) return first.update();
+              }
+              return { physicalId, wasReplaced: false, attributes: {} };
+            });
+            const reads = older === 'a refusal for a newer reader';
+            w.resources['X'] = rec('x-1', { Tag: 'v2' });
+            w.resources['Z'] = rec('z-1', { Tag: 'v2' }, reads ? { dependencies: ['X'] } : {});
+            w.ops.push(op('Z', rec('z-1', { Tag: 'v1' }, reads ? { dependencies: ['X'] } : {})));
+            w.older =
+              older === 'a revert of U itself'
+                ? [{ ...op('U', rec('u-1', { Tag: 'v0' })), properties: { Tag: 'v1' } }]
+                : [op('X', rec('x-1', { Tag: 'v1' }))];
+            if (reads && replay !== 'a nested stack') {
+              // A held key makes the command save once more after the refusal.
+              const k = keyProducer();
+              Object.assign(w.resources, k.resources);
+              w.older.unshift(...k.ops!);
+            }
+            if (saves !== 'land') {
+              failSave = (state) =>
+                state.resources['Z']?.properties['Tag'] === 'v1' && !state.resources['U']?.unsettledProperties?.includes('Tag');
+            }
+            await run(w);
+            expect(said.join('\n')).toMatch(first.says);
+            const last = saved.at(-1)!.resources;
+            const marksOfU = saved.map((state) => state.resources['U']!.unsettledProperties ?? []);
+            const left: readonly string[] = first.left;
+            if (saves !== 'land' && left.length === 0) {
+              // The name of a key nothing was sent for could not be saved away: not a success.
+              expect(refused).toBeDefined();
+              expect([popped, settled.size]).toEqual([0, 0]);
+              return;
+            }
+            expect(last['X']).not.toHaveProperty('unsettledProperties');
+            expect(last['X']!.properties['Tag']).toBe(older === 'another revert' ? 'v1' : 'v2');
+            if (reads) {
+              expect(refused).toBeDefined();
+              expect(settled.size).toBe(0);
+            }
+            if (replay !== 'a nested stack') expect(popped).toBe(reads ? 1 : 2);
+            if (older === 'a revert of U itself') {
+              expect(last['U']!.properties['Tag']).toBe('v0');
+              expect(uSent).toBe(1 + (left.length > 0 ? 1 : 0));
+              return;
+            }
+            expect(last['U']!.properties['Tag']).toBe('v2');
+            expect(uSent).toBe(left.length > 0 ? 1 : 0);
+            expect(marksOfU.at(-1)).toEqual(left);
+            // Once sent, no save in between drops the names.
+            if (left.length > 0) {
+              const from = marksOfU.findIndex((marks) => marks.length > 0);
+              for (const marks of marksOfU.slice(from)) expect(marks).toEqual(left);
+            }
+          });
+        }
+      }
+    }
+  }
 });
