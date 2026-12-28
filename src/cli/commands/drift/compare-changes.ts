@@ -27,6 +27,7 @@ import {
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
+import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
 import { withoutServiceAddedEntries } from '../../../provisioning/cc-service-added-entries.js';
@@ -152,7 +153,21 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       ].filter((key) => !grantKeys.includes(key))
     : [];
   const normalized = await canonicalizePrincipalUniqueIds(
-    withEmptyLists(withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)),
+    withEmptyLists(
+      withLateReadPathsHealed(
+        resource,
+        provider,
+        // `runRevert` must apply this to its desired bag as well.
+        withClusterDecidedValues(
+          resource.resourceType,
+          resource.properties,
+          comparisonBaseline,
+          aws,
+          readContext?.siblings
+        ),
+        aws
+      )
+    ),
     withEmptyLists(aws),
     resolvePrincipalUniqueId
   );
