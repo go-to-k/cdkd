@@ -223,7 +223,7 @@ if [ "${FAIL_RC}" -eq 0 ] || ! grep -qF 'cdkd-integ deliberate Gate failure' <<<
   echo "FAIL: PREMISE not met — the deploy did not fail at Gate (rc ${FAIL_RC})" >&2
   exit 1
 fi
-if ! grep -qF "Resource ${POLICY_ID} was replaced" <<<"${FAIL_TXT}"; then
+if ! grep -qF "Replacing ${POLICY_ID} (AWS::IAM::RolePolicy)" <<<"${FAIL_TXT}"; then
   echo "FAIL: PREMISE not met — no replacement line for ${POLICY_ID} (wording drift?)" >&2
   exit 1
 fi
@@ -271,7 +271,7 @@ if [ "$(reader_value)" != "c" ]; then
   exit 1
 fi
 # The warning and its sentinel: a reworded line fails on the second marker.
-WARN_LINE="${READER_ID} may still name a copy of ${POLICY_ID} that no longer exists: this rollback deleted the new one when it re-created the old one."
+WARN_LINE="${READER_ID} may still name a copy of ${POLICY_ID} that this rollback no longer keeps: it removed the new one when it re-created the old one."
 if ! grep -qF "${WARN_LINE}" <<<"${RB1_TXT}"; then
   if grep -qF "may still name a copy of ${POLICY_ID}" <<<"${RB1_TXT}"; then
     echo "FAIL: the warning for ${READER_ID} is worded differently than this fixture expects" >&2

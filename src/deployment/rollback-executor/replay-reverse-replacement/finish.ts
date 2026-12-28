@@ -406,7 +406,6 @@ export async function finishReverseReplacement(
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {
-          noteDeletedCopy(stateResources, op.logicalId, 'after');
           logger.warn(
             mask(
               safeMsg`  ⚠ Rollback: the new ${shownLogicalId(op.logicalId)} ` +
@@ -555,9 +554,14 @@ export async function finishReverseReplacement(
             gone = await finish();
             // A reader whose revert needed the re-create ran between the two steps.
             if (gone) {
-              const failed = s.readersOnNewCopy?.(true).blocking ?? [];
-              for (const id of stillNamingNewCopy(s, failed)) {
-                warnReaderOfDeletedCopy(id, stateResources, logger, ctx, stackName);
+              const readers = s.readersOnNewCopy?.(true);
+              const lost = new Set(readers?.settledLost ?? []);
+              for (const id of stillNamingNewCopy(s, [...(readers?.blocking ?? []), ...lost])) {
+                if (
+                  warnReaderOfDeletedCopy(id, stateResources, logger, ctx, stackName, lost.has(id))
+                ) {
+                  result.warnings++;
+                }
               }
             }
           }

@@ -46,7 +46,7 @@ const cases = ARMS.flatMap((arm) =>
 );
 
 const warnedFor = (warnings: readonly string[]): boolean =>
-  warnings.some((w) => w.includes('T may still name a copy of A that no longer exists'));
+  warnings.some((w) => /T may still name a copy of A (that no longer exists|that this rollback no longer keeps)/.test(w));
 
 describe('no reader left silently naming a deleted copy (#9531)', () => {
   it('covers every arm, copy kind, layout and outcome', () => {
@@ -78,19 +78,26 @@ describe('no reader left silently naming a deleted copy (#9531)', () => {
         }),
       };
       const run = await runScenario(sc);
-      const tOnNew =
-        run.state['T']?.physicalId === T_NEW && run.state['T']?.dependencies?.includes('A') === true;
+      // T's revert restores `t-before` (`t-older` from the older segment); a failed one leaves
+      // T on the failed deploy's record, which reads A.
+      const tReverted = ['t-before', 't-older'].includes(
+        String(run.state['T']?.properties?.['DisplayName'])
+      );
       const aNewGone = !run.live.has('a-new');
       if (!c.fails) {
+        expect(tReverted).toBe(true);
         expect(warnedFor(run.warnings)).toBe(false);
         return;
       }
-      if (tOnNew && aNewGone) {
+      expect(tReverted).toBe(false);
+      expect(run.state['T']?.physicalId).toBe(T_NEW);
+      expect(run.state['T']?.dependencies).toContain('A');
+      if (aNewGone) {
         // Only a reader whose own revert needed A's re-create, and only with a warning.
         expect(c.oldReadsA || c.layout === 'older').toBe(true);
         expect(warnedFor(run.warnings)).toBe(true);
         reached.warned++;
-      } else if (tOnNew) {
+      } else {
         reached.held++;
       }
     });

@@ -208,6 +208,12 @@ export interface Scenario {
   recreateCollides?: boolean;
   /** With `renamed`: no other revert names A, so its re-create and new-copy delete run as one step. */
   renamedOneStep?: boolean;
+  /** With `renamed`: RA completed after T, so the base order puts T after A's re-create. */
+  renamedReaderLast?: boolean;
+  /** T's in-place revert restores a record reading A (the `lost-copy` skip reads nothing). */
+  targetOldReadsA?: boolean;
+  /** The rollback is interrupted right after A's first re-create. */
+  interruptAfterRecreate?: boolean;
 }
 
 /**
@@ -347,14 +353,16 @@ export async function runScenario(sc: Scenario) {
     if (how !== 'delete-first') live.add('a-old');
     if (how === 'renamed' && sc.renamedOneStep !== true) {
       // A revert naming A keeps its re-create apart from its new copy's delete.
-      ops.unshift({
+      const ra: CompletedOperation = {
         logicalId: 'RA',
         changeType: 'UPDATE',
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'ra-1',
         previousState: { ...rec('ra-1', ['A']), properties: { DisplayName: 'ra-before' } },
-      });
+      };
+      if (sc.renamedReaderLast === true) ops.push(ra);
+      else ops.unshift(ra);
       state['RA'] = rec('ra-1', ['A']);
       live.add('ra-1');
     }
@@ -491,6 +499,9 @@ export async function runScenario(sc: Scenario) {
     if (sc.targetOldReadsNothing === true && ops[at]!.previousState !== undefined) {
       ops[at] = { ...ops[at]!, previousState: { ...ops[at]!.previousState!, dependencies: [] } };
     }
+    if (sc.targetOldReadsA === true && ops[at]!.previousState !== undefined) {
+      ops[at] = { ...ops[at]!, previousState: { ...ops[at]!.previousState!, dependencies: ['A'] } };
+    }
     if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
     if (sc.targetSkip === 'gone') delete state['T'];
     if (sc.targetSkip === 'lost-copy') {
@@ -622,6 +633,9 @@ export async function runScenario(sc: Scenario) {
     replayRollback(segmentOps, state, 'S', ctx, {
       ...(sc.revisionMoves !== undefined && { revisionMoves: sc.revisionMoves }),
       afterOp: settlingAfterOp(marks, save),
+      ...(sc.interruptAfterRecreate === true && {
+        isInterrupted: () => provider.create.mock.calls.some((c) => c[0] === 'A'),
+      }),
       ...cleanup,
       ...(orphanLogicalIds && { orphanLogicalIds }),
     });

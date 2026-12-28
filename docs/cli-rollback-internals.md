@@ -269,7 +269,8 @@ reader that does need it runs between the re-create and the new resource's
 delete; if that reader fails, the delete still runs, and the same warning
 names the reader. The warning also follows any reversal when a reader in an
 older journal segment fails after a newer segment's reversal deleted the new
-resource.
+resource, and an interrupted rollback that deletes the new resource before
+such a reader ran.
 
 Such a replacement counts even when the new resource got the SAME physical id
 as the old one (a fixed name): the id cannot tell the two apart, but an
