@@ -1069,6 +1069,7 @@
         "logs-loggroup-fix-forward-orphan",
         "neptune-fix-forward-orphan",
         "nested-approval-order",
+        "nested-child-first-deploy-failure",
         "nested-stack-rollback",
         "networkmanager-nat-gateway-removal",
         "noecho-parameter-masking",

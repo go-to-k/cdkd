@@ -1,3 +1,6 @@
+import { adoptUnfinishedNestedCreates } from '../../../deployment/unfinished-nested-creates.js';
+import { accountIdForReread } from '../../../deployment/intrinsic-resolver/account-drain.js';
+import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { removeStackRecord } from '../../../state/stack-record-removal.js';
 import {
   refuseUnreadableKeyJournal,
@@ -171,6 +174,13 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
     },
   });
   const entryRead = journalAtEntry;
+  await adoptForDestroy(
+    state,
+    stackName,
+    regionForState,
+    ctx,
+    'journal' in entryRead ? entryRead.journal : null
+  );
   const journaledOrphans = await loadJournaledOrphans(
     journalRewritten
       ? ctx.stateBackend
@@ -197,6 +207,44 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
   );
   const lostKeys = lostKeyRows('journal' in entryRead ? entryRead.journal : null, state);
   return lostKeys.length === 0 ? journaledOrphans : { ...journaledOrphans, lostKeys };
+}
+
+const adoptedRows = new WeakMap<StackState, readonly string[]>();
+
+/** Before the resource count: a stack whose only leftover is such a child is not empty. */
+async function adoptForDestroy(
+  state: StackState,
+  stackName: string,
+  region: string,
+  ctx: DestroyRunnerContext,
+  journal: RollbackJournal | null
+): Promise<void> {
+  const adopted = await adoptUnfinishedNestedCreates({
+    state,
+    stackName,
+    region,
+    segments: journal?.segments,
+    template: ctx.noEchoReresolver?.templateOf(stackName),
+    backend: ctx.stateBackend,
+    accountId: async () =>
+      getCurrentNestedStackContext()?.accountId ?? (await accountIdForReread(region)),
+    // The child-record pass at the end names every child it keeps.
+    warn: () => undefined,
+  });
+  if (adopted.length > 0) adoptedRows.set(state, adopted);
+}
+
+/** The re-read under the lock must hold the rows this run adopted, judged on what S3 says now. */
+export async function adoptAgainUnderLock(
+  entry: StackState,
+  current: StackState,
+  stackName: string,
+  region: string,
+  ctx: DestroyRunnerContext
+): Promise<void> {
+  if (!adoptedRows.has(entry)) return;
+  const journal = await ctx.stateBackend.loadRollbackJournal(stackName, region);
+  await adoptForDestroy(current, stackName, region, ctx, journal);
 }
 
 export interface EmptyStackFrame {

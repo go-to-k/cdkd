@@ -17,9 +17,21 @@ export function withReadOnceStateReads(backend: S3StateBackend): S3StateBackend 
     }
     return read.then((data) => (data === null ? null : structuredClone(data)));
   };
+  const journals = new Map<string, ReturnType<S3StateBackend['loadRollbackJournal']>>();
+  const loadRollbackJournal: S3StateBackend['loadRollbackJournal'] = (stackName, region) => {
+    const key = JSON.stringify([stackName, region]);
+    let read = journals.get(key);
+    if (read === undefined) {
+      read = backend.loadRollbackJournal(stackName, region);
+      journals.set(key, read);
+      read.catch(() => journals.delete(key));
+    }
+    return read.then((journal) => structuredClone(journal));
+  };
   return new Proxy(backend, {
     get(target, property) {
       if (property === 'getState') return getState;
+      if (property === 'loadRollbackJournal') return loadRollbackJournal;
       const value: unknown = Reflect.get(target, property, target);
       return typeof value === 'function'
         ? (value as (...a: unknown[]) => unknown).bind(target)

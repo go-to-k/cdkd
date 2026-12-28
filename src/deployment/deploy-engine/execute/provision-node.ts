@@ -48,6 +48,8 @@ import {
   replacementOrphanOpFor,
 } from './helpers.js';
 import { markRowOfUnsettledChild } from './unsettled-child.js';
+import { dropRowOfEmptyChild } from '../../unfinished-nested-creates.js';
+import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import type { DeployRun } from './run.js';
 import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -195,6 +197,9 @@ export async function provisionCreateUpdateNode(
     // A CREATE refused before applying with no physical id is not journaled: the resource there
     // may be another owner's.
     const refused = isRefusedBeforeApplying(provisionError, logicalId);
+    if (change.changeType === 'CREATE') {
+      await dropRowOfEmptyChild(engine, newResources, stackName, logicalId);
+    }
     const attemptedGeneration =
       change.changeType === 'UPDATE' &&
       !refused &&
@@ -202,7 +207,11 @@ export async function provisionCreateUpdateNode(
         ? engine.replacementRun.attemptedNameGeneration.get(logicalId)
         : undefined;
     const statePhysicalId = newResources[logicalId]?.physicalId ?? previousState?.physicalId;
-    if (refused && change.changeType === 'CREATE' && statePhysicalId === undefined) {
+    if (
+      refused &&
+      change.changeType === 'CREATE' &&
+      (statePhysicalId === undefined || isUnfinishedCreateRow(newResources[logicalId]))
+    ) {
       throw provisionError;
     }
     // Only the provider's mark proves the create made it; ProvisioningError.physicalId may name a

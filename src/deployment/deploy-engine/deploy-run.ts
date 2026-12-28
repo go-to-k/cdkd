@@ -40,6 +40,7 @@ export function deploy(
   this.writeOnlySecretSkipAllowed = false;
   this.journalSegmentsAtStart = undefined;
   this.writeAheadRecord = undefined;
+  this.saveRecordSoon = undefined;
   this.generatedNameGuard = undefined;
   this.signalReceiver = undefined;
   this.signalReceiverStackId = undefined;

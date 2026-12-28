@@ -1,3 +1,4 @@
+import { isUnfinishedCreateRow } from '../../state/nested-child-record.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import {
   displayLeaf,
@@ -373,6 +374,15 @@ export async function resolveGetAtt(
       .map((k) => displayMasked(resolver, outputNameLogText(resolver, k, context), context));
     const declaredText = declared.length > 0 ? declared.join(', ') : '(none)';
     const loggedLogicalId = displayMasked(resolver, logicalId, context);
+    if (isUnfinishedCreateRow(resource)) {
+      throw markNonRetryable(
+        new IntrinsicResolutionRefusalError(
+          `Cannot resolve Fn::GetAtt [${loggedLogicalId}, ${displayMasked(resolver, attributeName, context)}]: the create of ` +
+            `the nested stack ${quotedRender(loggedLogicalId, "'")} never finished, so it has no outputs yet. ` +
+            `Deploy it again first.`
+        )
+      );
+    }
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
         `Cannot resolve Fn::GetAtt [${loggedLogicalId}, ${displayMasked(resolver, attributeName, context)}]: the nested stack ` +

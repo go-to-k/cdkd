@@ -3072,8 +3072,12 @@ Two keys are never sent. A nested stack's `AWS::CloudFormation::Stack` row
 carries `cdkd:ChildRecordChanged` while the child's own record holds work the
 row does not show, so the next `cdkd deploy` runs that child: `true` after
 `cdkd state orphan --resource` or `cdkd drift --revert`, `"unsettled"` after a
-deploy or rollback left a value AWS did not take. `cdkd diff` never lists the
-key as a property change. The row
+deploy or rollback left a value AWS did not take. `"creating"` is a row whose
+own create never finished: it is saved before the child's first record, holds
+no other property, and stands for whatever the child's record holds until a
+deploy completes it (see
+[A nested stack whose create did not finish](cli-destroy-edge-cases.md#a-nested-stack-whose-create-did-not-finish)).
+`cdkd diff` never lists the key as a property change. The row
 carries `cdkd:PendingChildDeletes` while its child stack (or one below it)
 still holds a DELETE cdkd skipped, so the next `cdkd deploy` re-runs that
 child and re-attempts the delete; it disappears once the delete lands. `observedProperties` records what AWS actually has — captured

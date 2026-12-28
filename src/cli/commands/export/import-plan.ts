@@ -1,3 +1,4 @@
+import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import {
   holdsMaskLeaf,
   mentionsMask,
@@ -112,6 +113,16 @@ export async function buildImportPlan(
             `template has AWS::CloudFormation::Stack row ${quotedOrNotShown(logicalId)} but cdkd state has no ` +
             `matching nested-stack entry on parent ${quotedOrNotShown(parentStackName)}. ` +
             `Re-deploy or re-import the parent stack to refresh state.`,
+        });
+        continue;
+      }
+      if (isUnfinishedCreateRow(parentRow)) {
+        blocked.push({
+          logicalId,
+          resourceType,
+          reason:
+            `the create of this nested stack never finished, so its state may lack resources. ` +
+            `Re-run cdkd deploy to finish it, then export.`,
         });
         continue;
       }

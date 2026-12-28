@@ -133,6 +133,41 @@ plans them.
 - **A signal after the last stack was destroyed.** Nothing is left to re-run,
   so that run exits `0`.
 
+## A nested stack whose create did not finish
+
+A deploy can stop while it creates a nested stack: a resource in it fails under
+`--no-rollback`, you interrupt the deploy, or the process is killed. The parent
+then records the nested stack as not finished, and the next command treats it
+as a nested stack the parent has:
+
+| What runs next | What happens to the nested stack |
+| --- | --- |
+| `cdkd destroy`, `cdkd state destroy` | Deleted with the parent |
+| `cdkd deploy` of the same app | Continued from what it already holds |
+| `cdkd deploy` of an app without it | Deleted; `cdkd diff` lists the delete |
+| `cdkd rollback` | Left as it is; `--revert-failed` deletes it |
+| `cdkd drift` | Not checked; the report says so |
+| `cdkd export` | Refused until a deploy finishes it |
+
+`DeletionPolicy: Retain` on the nested stack keeps it in each of these cases.
+Its record stays under `<parent>~<child>`, and cdkd prints the
+`cdkd state destroy` command that deletes it. `RetainExceptOnCreate` does not
+keep it, because its create never finished.
+
+### Records an earlier cdkd version wrote
+
+An earlier version recorded such a nested stack only in the parent's rollback
+journal. `cdkd destroy` deletes it when both of these hold:
+
+- The nested stack's own journal shows that the failed run deployed it.
+- The app you pass still declares it, so its `DeletionPolicy` is known.
+
+In any other case cdkd leaves it, names it, and prints the `cdkd state destroy`
+command that deletes it. `cdkd state destroy` of the parent reads no app, so it
+always leaves it. After an earlier version was killed (`kill -9`), only the
+nested stack's own record is left: `cdkd destroy` names it, and `cdkd deploy`
+of the same app refuses to take it over.
+
 ## A damaged state record refuses the destroy
 
 cdkd refuses to destroy a stack whose state record has the wrong shape in a

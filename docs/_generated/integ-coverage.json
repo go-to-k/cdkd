@@ -10057,6 +10057,7 @@
         "multi-resource",
         "multi-stack-deps",
         "nested-approval-order",
+        "nested-child-first-deploy-failure",
         "nested-old-copy-retry",
         "nested-stack",
         "no-wait-cr-nat-egress",
@@ -10617,6 +10618,9 @@
           "l2"
         ],
         "nested-approval-order": [
+          "l2"
+        ],
+        "nested-child-first-deploy-failure": [
           "l2"
         ],
         "nested-old-copy-retry": [
@@ -11580,6 +11584,7 @@
         "multi-asset",
         "multi-resource",
         "multi-stack-deps",
+        "nested-child-first-deploy-failure",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
@@ -12086,6 +12091,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "nested-child-first-deploy-failure": [
           "l2"
         ],
         "no-wait-cr-nat-egress": [

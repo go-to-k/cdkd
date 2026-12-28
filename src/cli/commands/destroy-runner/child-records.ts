@@ -4,6 +4,7 @@ import { holdsSupersededResources } from '../../../deployment/superseded-resourc
 import { loadJournaledOrphans } from '../../../deployment/rollback-executor/journaled-orphans.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { shouldRetainResource, type ResourceState, type StackState } from '../../../types/state.js';
+import { destroyChildCommand } from '../../../deployment/retained-nested-child.js';
 import { destroyEmptyStack } from './preflight.js';
 import type { DestroyLogger, DestroyRunnerContext, DestroyRunnerResult } from './types.js';
 
@@ -92,10 +93,10 @@ async function retireOne(
   logger: DestroyLogger,
   refusalRecovery: LockRecoveryContext
 ): Promise<'retired' | 'kept' | 'not-ours'> {
-  const keptNote = (reason: string): 'kept' => {
+  const keptNote = (reason: string, remedy = ''): 'kept' => {
     logger.warn(
       safeMsg`Kept the nested-stack record ${displayStackName(childName)}: ${reason} ` +
-        `\`cdkd state show\` shows it.`
+        safeMsg`\`cdkd state show\` shows it.${remedy}`
     );
     return 'kept';
   };
@@ -112,7 +113,8 @@ async function retireOne(
   if (!holdsNothing(state)) {
     return keptNote(
       'it still records resources, rollback orphans or superseded resources (or holds a ' +
-        'container cdkd cannot read) that no row of its parent addresses.'
+        'container cdkd cannot read) that no row of its parent addresses.',
+      ` To delete what it records, run: ${destroyChildCommand(childName, region)}`
     );
   }
   const journaledOrphans = await loadJournaledOrphans(

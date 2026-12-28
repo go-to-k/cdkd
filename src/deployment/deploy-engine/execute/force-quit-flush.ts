@@ -43,6 +43,15 @@ export function inFlightOperationsAsFailed(
       ) {
         continue;
       }
+      // A nested create with no row stopped before its child: journaling it would later read as
+      // proof that this row made what a Retain policy kept in the child's record.
+      if (
+        change.changeType === 'CREATE' &&
+        change.resourceType === 'AWS::CloudFormation::Stack' &&
+        run.newResources[logicalId] === undefined
+      ) {
+        continue;
+      }
       const recorded = run.currentState.resources[logicalId];
       const previousState =
         change.changeType !== 'CREATE' && recorded !== undefined ? { ...recorded } : undefined;

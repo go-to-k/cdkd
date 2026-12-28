@@ -1,3 +1,4 @@
+import { adoptUnfinishedNestedCreates } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
@@ -386,6 +387,16 @@ export async function doDeployWithPrefetch(
       currentState,
       effectiveTemplate
     );
+    await adoptUnfinishedNestedCreates({
+      state: currentState,
+      stackName,
+      region: engine.stackRegion,
+      segments: engine.replacementRun.ccCreateSegments,
+      template,
+      backend: engine.stateBackend,
+      accountId: () => Promise.resolve(getCurrentNestedStackContext()?.accountId),
+      warn: (message) => engine.logger.warn(message),
+    });
     captureStoredNoEchoNamingValues(
       engine.secretsRun,
       engine.maskingDeps(),

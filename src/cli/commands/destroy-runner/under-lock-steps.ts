@@ -1,3 +1,4 @@
+import { adoptAgainUnderLock } from './preflight.js';
 import { refusePendingMovesOut } from '../../../state/pending-moves.js';
 import { readRefactorMarker, refuseRefactorMarker } from '../../../state/refactor-marker.js';
 import {
@@ -74,6 +75,9 @@ export async function recheckUnderLock({
       ctx.stateBackend.getState(stackName, regionForState),
       readRefactorMarker(ctx.stateBackend),
     ]);
+    if (current !== null) {
+      await adoptAgainUnderLock(state, current.state, stackName, regionForState, ctx);
+    }
     if (current === null || !holdsSameResourcesAs(state, current.state)) {
       throw new CdkdError(
         safeMsg`cdkd destroy refused stack ${stackName} (${regionForState}): its state ` +

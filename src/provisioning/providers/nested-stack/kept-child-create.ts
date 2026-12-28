@@ -22,11 +22,13 @@ export function withKeptChildGuard(
   logicalId: string,
   childStackName: string,
   replayingState: boolean,
-  op: 'create' | 'update' = 'create'
+  op: 'create' | 'update' = 'create',
+  onCreateStarted?: () => Promise<void>
 ): NestedStackProviderContext {
   if (replayingState) return ctx;
   const backend = ctx.stateBackend;
   let checked = false;
+  let started: Promise<void> | undefined;
   const getState: S3StateBackend['getState'] = async (stackName, region, options) => {
     const read = await backend.getState(stackName, region, options);
     if (!checked && stackName === childStackName && region === ctx.parentRegion) {
@@ -34,6 +36,8 @@ export function withKeptChildGuard(
       // A child deploy's save rebuilds the record without the move's mark: only the move writes it.
       refuseDetachingSource(childStackName, read?.state);
       if (op === 'create') await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state);
+      // After the refusals: a refused create leaves no row.
+      started = onCreateStarted?.();
     }
     return read;
   };
@@ -41,6 +45,13 @@ export function withKeptChildGuard(
     get(target, key) {
       if (key === 'getState') return getState;
       const value: unknown = Reflect.get(target, key, target);
+      if (key === 'saveState' && onCreateStarted !== undefined) {
+        // No child record may exist that its parent does not name. The child's save is unchanged.
+        return async (...a: unknown[]) => {
+          await started;
+          return (value as (...a: unknown[]) => unknown).apply(target, a);
+        };
+      }
       return typeof value === 'function'
         ? (value as (...a: unknown[]) => unknown).bind(target)
         : value;

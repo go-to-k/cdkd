@@ -156,6 +156,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'topic-recreate/CdkdTopicRecreate.tla',
       'traits/CdkdTraits.tla',
       'unfinished-child/CdkdUnfinishedChild.tla',
+      'unfinished-nested-create/CdkdUnfinishedNestedCreate.tla',
       'unread-removal/CdkdUnreadRemoval.tla',
       'unsent-update/CdkdUnsentUpdate.tla',
       'wiring-lifetime/CdkdWiringLifetime.tla',

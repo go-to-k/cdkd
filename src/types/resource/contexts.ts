@@ -215,6 +215,12 @@ export interface CreateContext extends SecretMaskingContext {
   typedPayloadLeaves?: readonly (readonly (string | number)[])[] | undefined;
 
   customResourceStackId?: string | undefined;
+
+  /**
+   * A nested stack calls it once its create is allowed to start: the row is recorded as unfinished.
+   * The child must not save its first record before the promise settles.
+   */
+  onNestedCreateStarted?: ((physicalId: string) => Promise<void>) | undefined;
 }
 
 export interface RefuseCreateAfterReadsContext extends CreateContext {

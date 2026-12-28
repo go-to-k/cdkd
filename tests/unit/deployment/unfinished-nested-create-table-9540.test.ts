@@ -1,0 +1,575 @@
+/**
+ * go-to-k/cdkd#9540: how a nested create ended x the next command x the cdkd that recorded it x
+ * depth, over the real engine, nested provider, destroy runner, rollback and diff.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const printed = vi.hoisted(() => [] as string[]);
+vi.mock('../../../src/utils/logger.js', () => {
+  const say = (message: unknown): void => void printed.push(String(message));
+  const l = { debug: vi.fn(), info: say, warn: say, error: say, setLevel: vi.fn(), child: () => l };
+  return { getLogger: () => l };
+});
+vi.mock('../../../src/utils/live-renderer.js', () => ({
+  getLiveRenderer: () => ({
+    start: vi.fn(),
+    stop: vi.fn(),
+    addTask: vi.fn(),
+    removeTask: vi.fn(),
+    updateTaskLabel: vi.fn(),
+    printAbove: (write: () => void) => write(),
+  }),
+}));
+vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/utils/aws-clients.js')>()),
+  getAwsClients: () => ({
+    cloudFormation: {
+      send: () =>
+        Promise.reject(
+          Object.assign(new Error('not authorized'), {
+            name: 'AccessDeniedException',
+            $metadata: { httpStatusCode: 403 },
+          })
+        ),
+    },
+    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+  }),
+}));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+const cli = vi.hoisted(() => ({ registry: undefined as unknown, setup: undefined as unknown }));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => cli.registry),
+}));
+vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
+  startRunRecorder: () => ({ record: vi.fn(), finalize: vi.fn().mockResolvedValue(undefined) }),
+}));
+vi.mock('../../../src/cli/commands/state.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/cli/commands/state.js')>()),
+  setupStateBackend: async () => cli.setup,
+}));
+
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { buildDiffTree } from '../../../src/cli/commands/diff-recursive.js';
+import { runDriftForStack } from '../../../src/cli/commands/drift/detect.js';
+import { buildImportPlan } from '../../../src/cli/commands/export/import-plan.js';
+import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
+import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
+import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
+import {
+  CHILD_RECORD_CHANGED_KEY,
+  unfinishedCreateRow,
+  withChildRecordChanged,
+} from '../../../src/state/nested-child-record.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
+import { PARENT, REGION, World } from './_nested-failure-world.js';
+
+const ENDS = ['failed', 'ctrl-c', 'force quit', 'killed', 'killed early', 'rolled back', 'rollback left some'] as const;
+type End = (typeof ENDS)[number];
+const POLICIES = [undefined, 'Retain', 'RetainExceptOnCreate'] as const;
+type Policy = (typeof POLICIES)[number];
+type Depth = 1 | 2;
+type Recorded = 'now' | 'before';
+
+const NESTED = 'AWS::CloudFormation::Stack';
+const param = (name: string, value: string, extra: object = {}) => ({
+  Type: 'AWS::SSM::Parameter',
+  Properties: { Name: name, Type: 'String', Value: value },
+  ...extra,
+});
+
+let world: World;
+beforeEach(() => {
+  world = new World();
+  cli.registry = world.registry;
+  cli.setup = world.rollbackSetup();
+  printed.length = 0;
+});
+afterEach(() => world.dispose());
+
+type App = { parent: CloudFormationTemplate; nested: Record<string, string> };
+
+function app(depth: Depth, policy: Policy, x: string): App {
+  const inner = { Resources: { A: param('/a', 'one'), X: param('/x', x, { DependsOn: 'A' }) } };
+  const row = (name: string, extra: object = {}) => ({
+    Type: NESTED,
+    Properties: { TemplateURL: `https://s3.amazonaws.com/a/${name}-${x}.json` },
+    ...extra,
+  });
+  const file =
+    depth === 1
+      ? world.file('child', inner)
+      : (world.file('grand', inner),
+        world.file('child', {
+          Resources: { Grand: row('grand', { Metadata: { 'aws:asset:path': 'grand.json' } }) },
+        }));
+  const child = row('child', { DependsOn: 'P', ...(policy && { DeletionPolicy: policy }) });
+  return {
+    parent: { Resources: { P: param('/p', 'one'), Child: child } } as unknown as CloudFormationTemplate,
+    nested: { Child: file },
+  };
+}
+const without = (): App => ({
+  parent: { Resources: { P: param('/p', 'one') } } as unknown as CloudFormationTemplate,
+  nested: {},
+});
+
+async function end(how: End, depth: Depth, policy: Policy): Promise<void> {
+  world.fault = 'refused';
+  const good = app(depth, policy, 'ok');
+  if (how === 'killed' || how === 'killed early') {
+    const leaf = depth === 1 ? 'Child' : 'Child~Grand';
+    // Early: before the record of the stack that made it names `/a`.
+    world.killAfter =
+      how === 'killed early'
+        ? (w) => w === 'aws:/a'
+        : (w) => w === `cdkd/${PARENT}~${leaf}/${REGION}/state.json` && world.aws.has('/a') && recordOf(`${PARENT}~${leaf}`)?.resources['A'] !== undefined;
+    return world.killed(() => world.deployApp(good));
+  }
+  if (how === 'ctrl-c' || how === 'force quit') {
+    world.onWrite = (w) => {
+      if (w !== 'aws:/a') return;
+      world.onWrite = undefined;
+      const before = process.listeners('SIGINT') as Array<(s: 'SIGINT') => void>;
+      for (const listener of before) if (!builtin.has(listener)) listener('SIGINT');
+      if (how === 'force quit') flush = startForceQuitFlushes().done;
+    };
+    let flush: Promise<unknown> | undefined;
+    const builtin = new Set(process.listeners('SIGINT') as Array<(s: 'SIGINT') => void>);
+    await expect(world.deployApp(good, { noRollback: true })).rejects.toThrow();
+    await flush;
+    return;
+  }
+  if (how === 'rollback left some') world.keep.add('/a');
+  await expect(
+    world.deployApp(app(depth, policy, 'bad'), { noRollback: how === 'failed' })
+  ).rejects.toThrow();
+  world.keep.clear();
+}
+
+function recordOf(stack: string): StackState | undefined {
+  const body = world.s3.body(`cdkd/${stack}/${REGION}/state.json`);
+  return body === undefined ? undefined : (JSON.parse(body) as StackState);
+}
+const records = (): string[] =>
+  [...world.s3.objects.keys()].filter((k) => k.endsWith('/state.json')).map((k) => k.split('/')[1]!).sort();
+
+/** What a cdkd before #9540 left: no row, and a failed CREATE with no id. */
+function asBefore(): void {
+  for (const [key, object] of world.s3.objects) {
+    if (key.endsWith('/state.json')) {
+      const state = JSON.parse(object.body) as StackState;
+      for (const [id, row] of Object.entries(state.resources)) {
+        if (row.properties?.[CHILD_RECORD_CHANGED_KEY] === 'creating') delete state.resources[id];
+      }
+      object.body = JSON.stringify(state);
+    } else if (key.endsWith('/rollback-journal.json')) {
+      const journal = JSON.parse(object.body) as {
+        segments: Array<{ failedOperations?: Array<Record<string, unknown>> }>;
+      };
+      for (const segment of journal.segments) {
+        for (const op of segment.failedOperations ?? []) {
+          if (op['resourceType'] === NESTED && op['changeType'] === 'CREATE') delete op['physicalId'];
+        }
+      }
+      object.body = JSON.stringify(journal);
+    }
+  }
+}
+
+/** `cdkd destroy` with the app, or `cdkd state destroy` without one. */
+async function destroy(synth: App | undefined): Promise<void> {
+  const read = await world.backend.getState(PARENT, REGION);
+  if (read === null) return;
+  const ctx = {
+    stateBackend: world.backend,
+    lockManager: world.lockManager,
+    providerRegistry: world.registry,
+    baseAwsClients: {},
+    baseRegion: REGION,
+    stateBucket: 'b',
+    skipConfirmation: true,
+    exportIndexStore: world.exportIndexStore,
+    ...(synth
+      ? {
+          noEchoReresolver: new TemplateNoEchoReresolver({
+            stackName: PARENT,
+            region: REGION,
+            template: synth.parent,
+            nestedTemplates: synth.nested,
+          }),
+        }
+      : { stateDestroy: true }),
+  };
+  const result = await withNestedStackContext(
+    {
+      stateBackend: world.backend,
+      lockManager: world.lockManager,
+      providerRegistry: world.registry,
+      parentStackName: PARENT,
+      parentRegion: REGION,
+      accountId: '123456789012',
+      awsClients: {},
+      stateBucket: 'b',
+      exportIndexStore: world.exportIndexStore,
+      destroyOptions: { skipConfirmation: true },
+    } as never,
+    () => runDestroyForStack(PARENT, read.state, ctx as never)
+  );
+  if (result.errorCount > 0 || !result.stateDeleted) throw new Error('destroy incomplete');
+}
+
+async function diffRows({ parent, nested }: App): Promise<string> {
+  const node = await buildDiffTree({
+    stackName: PARENT,
+    displayName: PARENT,
+    region: REGION,
+    template: parent,
+    nestedTemplates: nested,
+    recursive: true,
+    stateBackend: world.backend,
+    diffCalculator: new DiffCalculator(),
+    isNestedChild: false,
+  } as never);
+  return [...node.changes.values()]
+    .filter((c) => c.changeType !== 'NO_CHANGE')
+    .map((c) => `${c.changeType} ${c.logicalId}`)
+    .sort()
+    .join(', ');
+}
+
+const rollback = (flags: Record<string, unknown> = {}): Promise<void> =>
+  rollbackCommand(PARENT, { statePrefix: 'cdkd', verbose: false, force: true, ...flags } as never);
+
+const NEXT = [
+  'destroy',
+  'state destroy',
+  'deploy same',
+  'deploy without',
+  'diff same',
+  'diff without',
+  'rollback',
+  'rollback --revert-failed',
+] as const;
+type Next = (typeof NEXT)[number];
+
+interface Case {
+  recorded: Recorded;
+  depth: Depth;
+  policy: Policy;
+  next: Next;
+}
+
+/** Exit, planned rows, `/a` still in AWS, the parent's nested row, and whether the child is named. */
+interface Cell {
+  exit: 'ok' | 'fails';
+  plan?: string;
+  a: boolean;
+  row: 'none' | 'creating' | 'finished';
+  named: boolean;
+}
+
+function expected(how: End, { recorded, depth, policy, next }: Case): Cell {
+  // Killed before the child's record named `/a`: nothing knows it, as for any resource.
+  const untracked = how === 'killed early';
+  const clean = how === 'rolled back';
+  const killed = how === 'killed' || untracked;
+  const keeps = policy === 'Retain';
+  const row = recorded === 'now' && !clean ? 'creating' : 'none';
+  // Without a row: the journal and the template prove it, unless the process was killed.
+  const provable = recorded === 'before' && !killed && !clean;
+  const noParent = clean || how === 'rollback left some';
+  const kid = (verb: string): string => (noParent ? `CREATE P, ${verb} Child` : `${verb} Child`);
+  const removed = (known: boolean): Cell => {
+    const deletes = known && !keeps && !untracked;
+    return {
+      exit: 'ok',
+      a: !clean && !deletes,
+      row: 'none',
+      // Killed early, only a grandchild's create leaves a record: the child's, with its row.
+      named: !clean && !deletes && (!untracked || (known && keeps && depth === 2)),
+    };
+  };
+  switch (next) {
+    case 'destroy':
+      return removed(row === 'creating' || provable);
+    case 'state destroy':
+      return removed(row === 'creating');
+    case 'deploy without': {
+      const cell = removed(row === 'creating');
+      // A kill journals nothing, so a record from before has no evidence to name the child by.
+      return recorded === 'before' && killed ? { ...cell, named: false } : cell;
+    }
+    case 'deploy same':
+      return how === 'killed' && recorded === 'before'
+        ? { exit: 'fails', a: true, row: 'none', named: true }
+        : { exit: 'ok', a: true, row: 'finished', named: false };
+    case 'diff same': {
+      const continues = row === 'creating' || provable;
+      const plan = clean ? 'CREATE Child, CREATE P' : kid(continues ? 'UPDATE' : 'CREATE');
+      return { exit: 'ok', plan, a: !clean, row, named: false };
+    }
+    case 'diff without': {
+      const p = noParent ? 'CREATE P' : '';
+      const plan = row === 'creating' ? kid('DELETE') : p;
+      return { exit: 'ok', plan, a: !clean, row, named: provable };
+    }
+    case 'rollback':
+      return { exit: killed ? 'fails' : 'ok', a: !clean, row, named: false };
+    default: {
+      if (killed) return { exit: 'fails', a: true, row, named: false };
+      if (row === 'none') return { exit: 'fails', a: !clean, row, named: false };
+      return { exit: 'ok', a: keeps, row: 'none', named: keeps };
+    }
+  }
+}
+
+async function run(next: Next, same: App): Promise<{ exit: 'ok' | 'fails'; plan?: string }> {
+  const steps: Record<Next, () => Promise<unknown>> = {
+    destroy: () => destroy(same),
+    'state destroy': () => destroy(undefined),
+    'deploy same': () => world.deployApp(same),
+    'deploy without': () => world.deployApp(without()),
+    'diff same': () => diffRows(same),
+    'diff without': () => diffRows(without()),
+    rollback: () => rollback(),
+    'rollback --revert-failed': () => rollback({ revertFailed: true }),
+  };
+  return steps[next]().then(
+    (result) => ({ exit: 'ok' as const, ...(typeof result === 'string' && { plan: result }) }),
+    () => ({ exit: 'fails' as const })
+  );
+}
+
+function rowOf(stack: string, id: string): Cell['row'] {
+  const row = recordOf(stack)?.resources[id];
+  if (row === undefined) return 'none';
+  return row.properties[CHILD_RECORD_CHANGED_KEY] === 'creating' ? 'creating' : 'finished';
+}
+const named = (): boolean => /cdkd state destroy '?Parent~Child/.test(printed.join('\n'));
+
+describe.each(ENDS)('a nested create that ended: %s', (how) => {
+  const cells = (['now', 'before'] as const).flatMap((recorded) =>
+    ([1, 2] as const).flatMap((depth) =>
+      POLICIES.flatMap((policy) => NEXT.map((next) => ({ recorded, depth, policy, next })))
+    )
+  );
+  it.each(cells)('recorded $recorded, depth $depth, $policy, then $next', async (c) => {
+    await end(how, c.depth, c.policy);
+    world.fault = undefined;
+    if (c.recorded === 'before') asBefore();
+    printed.length = 0;
+    const same = app(c.depth, c.policy, 'ok');
+    const outcome = await run(c.next, same);
+    expect({
+      ...outcome,
+      a: world.aws.has('/a'),
+      row: rowOf(PARENT, 'Child'),
+      named: named(),
+    }).toEqual(expected(how, c));
+    if (c.next === 'destroy' || c.next === 'state destroy') {
+      expect([...world.aws.keys()].filter((k) => k !== '/a')).toEqual([]);
+      // A record is left exactly when the message names it.
+      expect(records().length > 0).toBe(named());
+    }
+    if (c.next === 'deploy same' && outcome.exit === 'ok') {
+      expect(await diffRows(same)).toBe('');
+      expect(rowOf(`${PARENT}~Child`, 'Grand')).toBe(c.depth === 2 ? 'finished' : 'none');
+      // Finished, it is an ordinary row: either policy that retains keeps it.
+      if (c.policy === undefined) {
+        await destroy(same);
+        expect([[...world.aws.keys()], records()]).toEqual([[], []]);
+      }
+    }
+  });
+});
+
+describe('what an unfinished row must not do', () => {
+  const CHILD_KEY = `cdkd/${PARENT}~Child/${REGION}/state.json`;
+
+  /** A child a Retain policy kept before #9241: its record holds `/a`, no row names it. */
+  async function keptChild(): Promise<App> {
+    const same = app(1, undefined, 'ok');
+    await world.deployApp(same);
+    const key = `cdkd/${PARENT}/${REGION}/state.json`;
+    const state = JSON.parse(world.s3.body(key)!) as StackState;
+    delete state.resources['Child'];
+    world.s3.objects.get(key)!.body = JSON.stringify(state);
+    return same;
+  }
+
+  it('a create refused over a kept child records no row, and no command deletes the child', async () => {
+    const same = await keptChild();
+    await expect(world.deployApp(same, { noRollback: true })).rejects.toThrow();
+    expect(printed.join('\n')).toContain('already holds resources');
+    expect(rowOf(PARENT, 'Child')).toBe('none');
+    await destroy(same);
+    expect([...world.aws.keys()].sort()).toEqual(['/a', '/x']);
+    expect(named()).toBe(true);
+  });
+
+  it('a failed CREATE journaled by a run that never reached the kept child proves nothing', async () => {
+    const same = await keptChild();
+    await world.backend.appendRollbackJournalSegment(PARENT, REGION, {
+      timestamp: Date.now(),
+      runId: 'another-run',
+      reason: 'no-rollback',
+      operations: [],
+      failedOperations: [{ logicalId: 'Child', changeType: 'CREATE', resourceType: NESTED }],
+    } as never);
+    expect(await diffRows(same)).toBe('CREATE Child');
+    await destroy(same);
+    expect([...world.aws.keys()].sort()).toEqual(['/a', '/x']);
+  });
+
+  it('a force quit before the child started journals no create of it', async () => {
+    const same = await keptChild();
+    let flush: Promise<unknown> | undefined;
+    const read = world.backend.getState.bind(world.backend);
+    vi.spyOn(world.backend, 'getState').mockImplementation(async (name, region, options) => {
+      if (name === `${PARENT}~Child` && flush === undefined) await (flush = startForceQuitFlushes().done);
+      return read(name, region, options);
+    });
+    await expect(world.deployApp(same, { noRollback: true })).rejects.toThrow();
+    await flush;
+    const journal = await world.backend.loadRollbackJournal(PARENT, REGION);
+    const ops = (journal?.segments ?? []).flatMap((s) => s.failedOperations ?? []);
+    expect(ops.filter((op) => op.logicalId === 'Child')).toEqual([]);
+  });
+
+  it.each([
+    ['its child fails and rolls back', 'bad', undefined],
+    ['its child fails under --no-rollback', 'bad', true],
+  ] as const)('a later run that continues it where %s keeps it unfinished', async (_n, x, noRollback) => {
+    await end('killed', 1, undefined);
+    world.fault = 'refused';
+    await expect(world.deployApp(app(1, undefined, x), { noRollback })).rejects.toThrow();
+    world.fault = undefined;
+    expect(rowOf(PARENT, 'Child')).toBe('creating');
+    expect([...world.aws.keys()].sort()).toEqual(['/a', '/p']);
+    await destroy(app(1, undefined, 'ok'));
+    expect([[...world.aws.keys()], records()]).toEqual([[], []]);
+  });
+
+  it('a later run that completed it, then rolled back for a sibling, restores it as unfinished', async () => {
+    await end('killed', 1, undefined);
+    world.fault = 'refused';
+    const same = app(1, undefined, 'ok');
+    const more = { ...same.parent.Resources, Z: param('/z', 'bad', { DependsOn: 'Child' }) };
+    const next = { ...same, parent: { Resources: more } as unknown as CloudFormationTemplate };
+    await expect(world.deployApp(next)).rejects.toThrow();
+    world.fault = undefined;
+    expect(rowOf(PARENT, 'Child')).toBe('creating');
+    expect([...world.aws.keys()].sort()).toEqual(['/a', '/p']);
+    expect(await diffRows(same)).toBe('UPDATE Child');
+    await destroy(same);
+    expect([[...world.aws.keys()], records()]).toEqual([[], []]);
+  });
+
+  it('a kill between the finished child and the parent save is finished by a deploy that changes nothing', async () => {
+    const same = app(1, undefined, 'ok');
+    world.killAfter = (w) => {
+      const child = recordOf(`${PARENT}~Child`);
+      return w === CHILD_KEY && child?.resources['X'] !== undefined;
+    };
+    await world.killed(() => world.deployApp(same));
+    expect(rowOf(PARENT, 'Child')).toBe('creating');
+    const writes = world.writes.length;
+    await world.deployApp(same);
+    expect(world.writes.length).toBe(writes);
+    expect(rowOf(PARENT, 'Child')).toBe('finished');
+    expect(await diffRows(same)).toBe('');
+  });
+
+  describe('its readers', () => {
+    const reader = (): App => {
+      const same = app(1, undefined, 'ok');
+      const R = param('/r', { 'Fn::GetAtt': ['Child', 'Outputs.O'] } as never);
+      const parent = { Resources: { ...same.parent.Resources, R } };
+      return { ...same, parent: parent as unknown as CloudFormationTemplate };
+    };
+
+    it('GetAtt of an output says the create never finished, with no guessed value', async () => {
+      await end('killed', 1, undefined);
+      const { resources } = recordOf(PARENT)!;
+      const read = new IntrinsicFunctionResolver(REGION).resolve(
+        { 'Fn::GetAtt': ['Child', 'Outputs.O'] },
+        { template: reader().parent, resources } as never
+      );
+      await expect(read).rejects.toThrow(/never finished, so it has no outputs yet/);
+    });
+
+    it('diff plans a new reader of its output instead of failing', async () => {
+      await end('killed', 1, undefined);
+      expect(await diffRows(reader())).toBe('CREATE R, UPDATE Child');
+    });
+
+    it('drift says it was not checked', async () => {
+      await end('killed', 1, undefined);
+      const report = await runDriftForStack(
+        PARENT,
+        REGION,
+        world.backend as never,
+        { shouldSkipResource: () => false, getProviderFor: () => ({ provider: {} }) } as never,
+        { readCurrentState: async () => undefined } as never,
+        (async () => undefined) as never,
+        'repair',
+        () => 'selected',
+        {} as never,
+        (async () => ({ siblings: {}, unreadableWriterStacks: [] })) as never
+      );
+      expect(report.outcomes.find((o) => o.logicalId === 'Child')?.kind).toBe('unsupported');
+      expect(report.warnings?.join()).toContain('Child: the create of this nested stack never');
+    });
+
+    it('export blocks it', async () => {
+      await end('killed', 1, undefined);
+      const plan = await buildImportPlan(
+        recordOf(PARENT)!,
+        app(1, undefined, 'ok').parent as never,
+        { send: async () => ({ ResourceIdentifierSummaries: [] }) } as never,
+        PARENT,
+        { recreateImportUnsupported: true, skipImportSupportPreflight: true }
+      );
+      expect(plan.nestedStackRows).toEqual([]);
+      const blocked = plan.blocked.find((b) => b.logicalId === 'Child');
+      expect(blocked?.reason).toContain('never finished');
+    });
+  });
+
+  it('is recorded before the child is, holds no property, and differs from any template', async () => {
+    const save = world.backend.saveState.bind(world.backend);
+    vi.spyOn(world.backend, 'saveState').mockImplementation(async (name, ...rest) => {
+      if (name === PARENT) await new Promise((resolve) => setTimeout(resolve, 30));
+      return save(name, ...rest);
+    });
+    const atFirstChildSave: string[] = [];
+    world.onWrite = (w) => void (w === CHILD_KEY && atFirstChildSave.push(rowOf(PARENT, 'Child')));
+    await end('killed', 1, undefined);
+    expect(atFirstChildSave[0]).toBe('creating');
+    // An older cdkd ignores only the mark, so it reads the missing TemplateURL as a change.
+    expect(recordOf(PARENT)!.resources['Child']!.properties).toEqual({
+      [CHILD_RECORD_CHANGED_KEY]: 'creating',
+    });
+  });
+
+  it('keeps its mark when a command or a deploy marks the row for another reason', () => {
+    const row = unfinishedCreateRow({ physicalId: 'arn:x' });
+    expect(withChildRecordChanged(row)).toBe(row);
+    expect(withChildRecordChanged(row, 'unsettled')).toBe(row);
+  });
+
+  it('a stack without a nested stack saves its state as often as before', async () => {
+    const puts: string[] = [];
+    world.onWrite = (w) => void (w.endsWith('/state.json') && puts.push(w));
+    await world.deployApp(without());
+    expect(puts.length).toBeLessThanOrEqual(3);
+    expect(world.gets.filter((k) => k.includes('~'))).toEqual([]);
+  });
+});

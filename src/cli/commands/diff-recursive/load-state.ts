@@ -4,6 +4,9 @@ import {
   readRefactorMarkerOnce,
   refactorMarkerRefusalMessage,
 } from '../../../state/refactor-marker.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { accountIdForReread } from '../../../deployment/intrinsic-resolver/account-drain.js';
+import { adoptUnfinishedNestedCreates } from '../../../deployment/unfinished-nested-creates.js';
 import type { StackState } from '../../../types/state.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
@@ -45,7 +48,8 @@ export async function loadStateOrEmpty(
   stackName: string,
   region: string,
   stateBackend: S3StateBackend,
-  refusalRecovery: LockRecoveryContext | undefined
+  refusalRecovery: LockRecoveryContext | undefined,
+  template?: PromiseLike<CloudFormationTemplate> | CloudFormationTemplate
 ): Promise<{
   state: StackState;
   unreadable: string[];
@@ -54,6 +58,9 @@ export async function loadStateOrEmpty(
   found: boolean;
 }> {
   const refactorMarker = readRefactorMarkerOnce(stateBackend);
+  const journalRead = (async () => stateBackend.loadRollbackJournal(stackName, region))().catch(
+    () => null
+  );
   const result = await stateBackend.getState(stackName, region, { readOnly: true });
   const markerRefusal = refactorMarkerRefusalMessage(
     await refactorMarker,
@@ -138,6 +145,16 @@ export async function loadStateOrEmpty(
     if (isReadableBag(result.state.outputs) && !hasReadableExportSet(result.state)) {
       logger.warn(malformedExportNamesWarning(stackName, region, refusalRecovery));
     }
+    await adoptUnfinishedNestedCreates({
+      state: result.state,
+      stackName,
+      region,
+      segments: (await journalRead)?.segments,
+      template: await template,
+      backend: stateBackend,
+      accountId: () => accountIdForReread(region),
+      warn: (message) => logger.warn(message),
+    });
     return {
       state: result.state,
       unreadable,

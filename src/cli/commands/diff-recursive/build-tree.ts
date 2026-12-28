@@ -277,7 +277,8 @@ export async function buildDiffTree(args: {
     stackName,
     region,
     stateBackend,
-    refusalRecovery
+    refusalRecovery,
+    stackTagged
   );
   const template = await stackTagged;
   const unsettledRefusal = await readUnsettledSuspects?.(stackName, region, state, template);

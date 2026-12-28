@@ -46,6 +46,9 @@ A parent that holds nothing but nested stacks prints:
 ✓ Parent (us-east-1): no drift detected here — 2 nested stacks, each checked in its own block
 ```
 
+A nested stack whose create did not finish is not checked. The report warns
+that a deploy has to finish it first, and counts it as left out.
+
 ## A nested stack whose record is missing
 
 When the parent's state lists a nested stack and the nested stack's own record

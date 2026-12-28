@@ -220,6 +220,10 @@ async function executeDeploymentBody(
       }
     });
   };
+  engine.saveRecordSoon = (logicalId: string): Promise<void> => {
+    saveStateAfterResource(logicalId);
+    return saveChain;
+  };
   // Write-ahead: update the live record first and await the save; on failure the caller must send
   // nothing.
   engine.writeAheadRecord = async (logicalId: string, record: ResourceState): Promise<void> => {
