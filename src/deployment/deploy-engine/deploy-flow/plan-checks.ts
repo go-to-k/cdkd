@@ -213,17 +213,26 @@ export async function refuseUnsafePlan(
           recordedSecretValues: new Map(),
         }),
     });
+  let credentialFindings = await findCredentialReads();
+  let crossStackReads: Awaited<ReturnType<typeof findCrossStackReads>> | undefined;
   // A reader only an unmeasured attribute brings into the plan must not refuse the deploy.
   if ([...changes.values()].some(hasUnmeasuredMove)) {
-    const credentials = await findCredentialReads();
-    leaveUnmeasuredReaders(engine, changes, [
-      ...(await customResourcesHeldSecrets(heldSecretInput)).map(({ logicalId }) => logicalId),
-      ...[...credentials.identity, ...credentials.unavailable].map(({ consumer }) => consumer),
-      ...(await findCrossStackReads()).map(({ consumer }) => consumer),
+    crossStackReads = await findCrossStackReads();
+    const held = await customResourcesHeldSecrets(heldSecretInput);
+    const left = leaveUnmeasuredReaders(engine, changes, [
+      ...held.map(({ logicalId }) => logicalId),
+      ...[
+        ...credentialFindings.identity,
+        ...credentialFindings.unavailable,
+        ...crossStackReads,
+      ].map(({ consumer }) => consumer),
     ]);
+    if (left) {
+      credentialFindings = await findCredentialReads();
+      crossStackReads = undefined;
+    }
   }
   await refuseSecretsHeldForCustomResources(heldSecretInput);
-  const credentialFindings = await findCredentialReads();
   recordUnsentCredentialUpdates(engine, stackName, credentialFindings.unsentUpdates);
   if (credentialFindings.identity.length > 0) {
     throw markNonRetryable(
@@ -241,7 +250,7 @@ export async function refuseUnsafePlan(
       )
     );
   }
-  const crossStackReads = await findCrossStackReads();
+  crossStackReads ??= await findCrossStackReads();
   if (crossStackReads.length > 0) {
     throw markNonRetryable(
       new CdkdError(renderMaskedCrossStackReads(crossStackReads), 'MASKED_CROSS_STACK_VALUE')
@@ -376,8 +385,10 @@ export async function refuseUnsafePlan(
     );
   }
 
+  // A replacement that only may happen does not make AWS take the update these two refuse.
+  const settledChanges = withoutUnmeasuredMoves(changes);
   const memberHits = findCcUpdateRefusedMembers({
-    changes,
+    changes: settledChanges,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     routesToCloudControl,
@@ -393,7 +404,7 @@ export async function refuseUnsafePlan(
   for (const hit of memberHits.resent) engine.logger.warn(ccUpdateResentMemberWarning(hit));
 
   const refusedUpdates = await findRefusedInPlaceUpdates({
-    changes,
+    changes: settledChanges,
     stateResources: currentState.resources,
     template: effectiveTemplate,
     stackRegion: engine.stackRegion,
@@ -467,12 +478,13 @@ export async function refuseUnsafePlan(
   return { deferredExports, lateExports };
 }
 
-/** Plans `readers` as they are without the moves no audit settled, and says so. */
+/** Plans `readers` as they are without the moves no audit settled, and says so. Whether it did. */
 function leaveUnmeasuredReaders(
   engine: DeployEngine,
   changes: Map<string, ResourceChange>,
   readers: readonly string[]
-): void {
+): boolean {
+  let left = false;
   const settled = withoutUnmeasuredMoves(changes);
   for (const id of new Set(readers)) {
     const change = changes.get(id);
@@ -481,10 +493,12 @@ function leaveUnmeasuredReaders(
       .filter((pc) => pc.unmeasuredMove !== undefined)
       .map((pc) => pc.path);
     changes.set(id, settled.get(id)!);
+    left = true;
     engine.logger.warn(
       safeMsg`${id}: ${from.join(', ')} may read a new value in this deploy, but cdkd does not send it: the resource also reads a secret cdkd cannot send again. If the value moved, change the resource to read that secret another way, then deploy again.`
     );
   }
+  return left;
 }
 
 export function findStatefulTemplateReplacementRefusals(input: {
@@ -628,7 +642,15 @@ async function refuseInUseExportChanges(
     resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
     replaces,
     legacyMaskedReads,
-    mayMove: (logicalId) => planned.has(logicalId) && hasUnmeasuredMove(planned.get(logicalId)!),
+    // A row of its own can read an unmeasured attribute too.
+    mayMove: (logicalId) => {
+      const change = planned.get(logicalId);
+      return (
+        change !== undefined &&
+        (hasUnmeasuredMove(change) ||
+          change.propertyChanges?.some((pc) => pc.newValueKnownAfterDeploy === true) === true)
+      );
+    },
   });
   const reversible = (plan: ReadonlyMap<string, ResourceChange>): boolean =>
     deferralIsReversible(plan, replaces, {
@@ -767,7 +789,15 @@ async function warnImportersOfMoved(
 ): Promise<void> {
   if (moved.length === 0) return;
   // The deploy is done: a scan that fails leaves the importers unknown, not the deploy failed.
-  const found = await importersOf(engine, stackName, moved).catch(() => undefined);
+  const found = await (async () => {
+    // Listed before the scan, as `refuseInUseExports` does.
+    await engine.lockManager.listRetiringExports(
+      stackName,
+      engine.stackRegion,
+      moved.map((a) => a.exportName)
+    );
+    return importersOf(engine, stackName, moved);
+  })().catch(() => undefined);
   if (found !== undefined && found.refused.length === 0 && found.unreadable.length === 0) return;
   const importers = [...new Set((found?.refused ?? []).map((c) => c.consumerStack))];
   const unknown = found === undefined || found.unreadable.length > 0;

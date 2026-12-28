@@ -40,6 +40,16 @@ const JOINED_LIST_NAMES: Readonly<Record<string, Readonly<Record<string, string>
   },
 };
 
+/** One id became several: a reader holding it may have taken that entry, not the whole list. */
+export function growsFromOneEntry(resourceType: string, attr: string, from: string, to: string) {
+  return (
+    Object.hasOwn(JOINED_LIST_NAMES, resourceType) &&
+    Object.hasOwn(JOINED_LIST_NAMES[resourceType]!, attr) &&
+    !from.includes('|') &&
+    to.includes('|')
+  );
+}
+
 /** The moves of the single entries, for a reader that took one with `Fn::Select`. */
 export function entryMoves(
   resourceType: string,

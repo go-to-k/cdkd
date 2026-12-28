@@ -76,10 +76,14 @@ async function deploy(opts: {
   published?: string;
   /** A private-type resource with an edit, and a queue whose create-only name reads it. */
   withUnmeasuredReader?: boolean;
-  /** What the gateway's `Name` reads after its update; `q1` before it. */
+  /** What the gateway's `Name` reads before its update; `q1` by default. */
+  recordedGatewayName?: string;
+  /** What it reads after the update; `q1` by default. */
   gatewayName?: string;
   /** The gateway reader's type; a queue by default. */
   readerType?: string;
+  /** The updated resource's recorded and template properties, and its recorded attributes. */
+  resource?: { recorded: object; template: object; attributes: object };
   /** The updated resource's recorded `Value`; `v1` by default. */
   recorded?: string;
   /** The exported value; an attribute of the updated resource by default. */
@@ -142,8 +146,8 @@ async function deploy(opts: {
       Cr: {
         physicalId: 'cr-1',
         resourceType: type,
-        properties: { ServiceToken: TOKEN, Ts: '1' },
-        attributes: { Value: opts.recorded ?? 'v1' },
+        properties: opts.resource?.recorded ?? { ServiceToken: TOKEN, Ts: '1' },
+        attributes: opts.resource?.attributes ?? { Value: opts.recorded ?? 'v1' },
         dependencies: [],
         provisionedBy: 'sdk',
       } as ResourceState,
@@ -154,7 +158,7 @@ async function deploy(opts: {
           physicalId: 'gw-1',
           resourceType: 'MyOrg::Net::Gateway',
           properties: { Size: '1' },
-          attributes: { Name: 'q1' },
+          attributes: { Name: opts.recordedGatewayName ?? 'q1' },
           dependencies: [],
           provisionedBy: 'sdk',
         } as ResourceState,
@@ -203,7 +207,10 @@ async function deploy(opts: {
   };
   const template = {
     Resources: {
-      Cr: { Type: type, Properties: { ServiceToken: TOKEN, Ts: '2' } },
+      Cr: {
+        Type: type,
+        Properties: opts.resource?.template ?? { ServiceToken: TOKEN, Ts: '2' },
+      },
       ...(opts.withReplacement === true && {
         Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q2' } },
       }),
@@ -277,7 +284,8 @@ async function deploy(opts: {
       getDirectDependencies: vi
         .fn()
         .mockImplementation((_dag: unknown, id: string) =>
-          id === 'Q' && opts.withUnmeasuredReader === true
+          (id === 'Q' || (id === 'Cr' && opts.resource !== undefined)) &&
+          opts.withUnmeasuredReader === true
             ? ['G']
             : id === 'Reader'
               ? ['G', 'Key']
@@ -407,7 +415,11 @@ describe('an attribute no audit settled, feeding an imported export (#9627)', ()
     const said = log.warn.mock.calls.flat().join('\n');
     expect(said).toContain(`changed the value of export ${EXPORT}`);
     expect(said).toMatch(/The old value stays in \S+ until you deploy it again/);
-    expect(run.listRetiringExports).not.toHaveBeenCalled();
+    // Before the scan, so a consumer deploying at the same time reads it.
+    expect(run.listRetiringExports.mock.calls).toEqual([['Producer', 'us-east-1', [EXPORT]]]);
+    expect(run.listRetiringExports.mock.invocationCallOrder[0]).toBeLessThan(
+      run.listStacks.mock.invocationCallOrder.at(-1)!
+    );
   });
 
   it('warns of nothing when no other stack imports the moved export', async () => {
@@ -439,6 +451,30 @@ describe('an attribute no audit settled, feeding an imported export (#9627)', ()
       published: 'q1',
     });
     expect(run.provider.update.mock.calls.map(([id]) => id)).toContain('Q');
+    expect(run.thrown).toBeInstanceOf(ExportInUseError);
+  });
+
+  it('compares an export of a property whose own change also reads such an attribute', async () => {
+    const ontap = (HAPairs: unknown, WeeklyMaintenanceStartTime: string) => ({
+      FileSystemType: 'ONTAP',
+      OntapConfiguration: { HAPairs, WeeklyMaintenanceStartTime },
+    });
+    const run = await deploy({
+      type: 'AWS::FSx::FileSystem',
+      returns: 'v1',
+      withUnmeasuredReader: true,
+      readerType: 'MyOrg::Net::Route',
+      recordedGatewayName: '1',
+      gatewayName: '2',
+      resource: {
+        recorded: ontap('1', '1:01:00'),
+        template: ontap({ 'Fn::GetAtt': ['G', 'Name'] }, '2:01:00'),
+        attributes: { OntapInterclusterIpAddresses: 'v1' },
+      },
+      exports: { 'Fn::GetAtt': ['Cr', 'OntapInterclusterIpAddresses'] },
+    });
+expect(run.updates).toEqual([]);
+    expect(run.provider.update.mock.calls.map(([id]) => id)).toContain('Cr');
     expect(run.thrown).toBeInstanceOf(ExportInUseError);
   });
 

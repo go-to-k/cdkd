@@ -274,8 +274,10 @@ export function inPlaceMoveVerdict(
     if (changed.has(attr)) return 'changed';
     if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
     if (attributeMovedByChangedProperty(type, attr, changed, valuesOf, attributesOf?.())) {
-      if (!Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, type)) return 'changed';
-      if (!MOVES_JUDGED_AFTER_UPDATE[type]!.has(attr)) return 'changed';
+      const certain = Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, type)
+        ? MOVES_JUDGED_AFTER_UPDATE[type]!
+        : {};
+      if (!Object.hasOwn(certain, attr) || certain[attr]!(valuesOf)) return 'changed';
       unmeasured = true;
       continue;
     }

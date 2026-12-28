@@ -235,11 +235,8 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     expect(changes.get('Aa')?.propertyChanges).toMatchObject([
       { path: 'ProvisioningArtifactId', inPlacePropagated: true, requiresReplacement: true },
     ]);
-    // The plan cannot tell which ids move, so the export guard compares them after the update.
-    expect(withoutUnmeasuredMoves(changes).get('Product')?.changeType ?? 'UPDATE').toBe('UPDATE');
-    expect(
-      [...withoutUnmeasuredMoves(changes).values()].filter((c) => c.changeType !== 'NO_CHANGE')
-    ).toHaveLength(1);
+    // Measured, so the export guard judges it too.
+    expect(withoutUnmeasuredMoves(changes)).toEqual(changes);
   });
 
   const PRODUCT = 'AWS::ServiceCatalog::CloudFormationProduct';
@@ -360,6 +357,48 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
       { Pr: record(n2, ids2) } as never
     );
     expect([...moves.get('Pr')]).toEqual([[ids1, ids2]]);
+  });
+
+  // Only a move the template proves may refuse the deploy up front.
+  it.each([
+    ['a renamed artifact', [a('v1', 'u')], [a('v2', 'u')], 'changed', 'changed'],
+    ['a new template', [a('v1', 'u'), a('v2', 'u')], [a('v1', 'w'), a('v2', 'u')], 'changed', 'unmeasured'],
+    ['artifacts in another order', [a('v1', 'u'), a('v2', 'u')], [a('v2', 'u'), a('v1', 'u')], 'unmeasured', 'unmeasured'],
+    ['a name only the deploy knows', [a('v1', 'u')], [a({ Ref: 'X' } as never, 'u')], 'unmeasured', 'unmeasured'],
+  ])('%s: what the plan is certain of', (_label, oldValue, newValue, ids, names) => {
+    const verdict = (attr: string) =>
+      inPlaceMoveVerdict(
+        PRODUCT,
+        new Set([attr]),
+        new Set(['ProvisioningArtifactParameters']),
+        (prop) => (prop === 'ProvisioningArtifactParameters' ? { oldValue, newValue } : undefined)
+      );
+    expect(verdict('ProvisioningArtifactIds')).toBe(ids);
+    expect(verdict('ProvisioningArtifactNames')).toBe(names);
+  });
+
+  it.each([
+    ['a rollback that brings a second artifact back', 'pa-keep1|pa-old2', 'pa-keep1', 'pa-keep1|pa-back2'],
+    ['a rollback from one artifact to two', 'pa-keep1', 'pa-keep1', 'pa-keep1|pa-back2'],
+  ])('%s never puts the whole list where one id was', (_label, before, forward, after) => {
+    const record = (ids: string) => ({
+      physicalId: 'prod-1',
+      resourceType: PRODUCT,
+      properties: {},
+      attributes: {
+        ProvisioningArtifactIds: ids,
+        ProvisioningArtifactNames: ids.includes('|') ? 'v1|v2' : 'v1',
+      },
+    });
+    const moves = new Map();
+    noteRevisionMove(
+      moves,
+      { logicalId: 'Pr', changeType: 'UPDATE', resourceType: PRODUCT, previousState: record(before) } as never,
+      { Pr: record(after) } as never,
+      new Map([['ProvisioningArtifactIds', forward]]),
+      record(forward) as never
+    );
+    expect(moves.get('Pr')?.get('pa-keep1')).toBeUndefined();
   });
 
   it('a rollback also moves a reader that kept one id of the failed deploy', () => {

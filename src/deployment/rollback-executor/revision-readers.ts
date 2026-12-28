@@ -21,7 +21,7 @@ import {
 import { importableOutputKeys } from '../../types/state.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { BARE_NUMBER, entryMoves, revisionValues } from './revision-values.js';
+import { BARE_NUMBER, entryMoves, growsFromOneEntry, revisionValues } from './revision-values.js';
 import { regeneratedSecretsSoFar } from './regenerated-scope.js';
 
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
@@ -147,9 +147,12 @@ export function noteRevisionMove(
   for (const [attr, from] of before) {
     const to = after.get(attr);
     if (to === undefined || to === from) continue;
-    pairs.set(from, to);
+    const whole = (old: string): void => {
+      if (!growsFromOneEntry(op.resourceType, attr, old, to)) pairs.set(old, to);
+    };
+    whole(from);
     const fwd = forward?.get(attr);
-    if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
+    if (fwd !== undefined && fwd !== from && fwd !== to) whole(fwd);
     const now = stateResources[op.logicalId];
     for (const record of [forwardRecord, op.previousState]) {
       for (const [old, next] of entryMoves(op.resourceType, attr, record, now)) {
@@ -320,7 +323,7 @@ export function revisionMovesOfReRecords(
     for (const [attr, old] of from) {
       const next = to.get(attr);
       if (next === undefined || next === old) continue;
-      pairs.set(old, next);
+      if (!growsFromOneEntry(record.resourceType, attr, old, next)) pairs.set(old, next);
       for (const [entry, moved] of entryMoves(record.resourceType, attr, record, identity)) {
         pairs.set(entry, moved);
       }

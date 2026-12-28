@@ -414,10 +414,10 @@ describe('the export-change guard counts an export of a moving attribute as chan
     });
 
   it.each(movedByCases)('%s', async (_name, row, prop) => {
-    // The plan cannot tell whether one of these moves, so it is compared after the update.
+    // These made-up values do not make the move certain, so it is compared after the update.
     const afterUpdate =
       Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, row.type) &&
-      MOVES_JUDGED_AFTER_UPDATE[row.type]!.has(row.attribute);
+      Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE[row.type]!, row.attribute);
     expect(await run(row, prop)).toEqual([
       afterUpdate
         ? expect.objectContaining({ exportName: EXPORT, reason: 'deferred', unmeasured: true })

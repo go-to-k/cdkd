@@ -401,7 +401,7 @@ export function previewTypeAndServiceTokenRefusals(
         .map((refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const)
     );
     const memberHits = findCcUpdateRefusedMembers({
-      changes,
+      changes: withoutUnmeasuredMoves(changes),
       stateResources,
       routesToCloudControl,
     });
@@ -570,8 +570,9 @@ export async function deployRefusalWarnings(
     }).map((refusal) => `${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   reasons.push(...statefulRefusals(changes));
   for (const reason of statefulRefusals(undecidedChanges)) options.uncertain?.add(reason);
+  const settled = withoutUnmeasuredMoves(changes);
   for (const { logicalId, property, message } of await findRefusedInPlaceUpdates({
-    changes,
+    changes: settled,
     stateResources,
     template: options.template,
     stackRegion: options.stackRegion,
@@ -587,8 +588,7 @@ export async function deployRefusalWarnings(
     reasons.push(message);
     if (undecided.property(logicalId, property)) options.uncertain?.add(message);
   }
-  // The deploy leaves such a reader as it is instead of refusing it.
-  const settled = withoutUnmeasuredMoves(changes);
+  // The deploy leaves a reader of an unmeasured attribute as it is instead of refusing it.
   const credentialFindings = await findCreateOnlyCredentialReads({
     changes: settled,
     resources: stateResources,

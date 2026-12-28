@@ -2503,9 +2503,7 @@ export const UNMEASURED_IN_PLACE_ATTRS: Readonly<Record<string, readonly string[
 };
 
 /** Settled pairs `READ_ONLY_PATHS_SNAPSHOT` lacks, or that sit under a pair above. */
-export const FIXED_ATTRS_OUTSIDE_READ_ONLY_PATHS: Readonly<
-  Record<string, readonly string[]>
-> = {
+export const FIXED_ATTRS_OUTSIDE_READ_ONLY_PATHS: Readonly<Record<string, readonly string[]>> = {
   'AWS::Amplify::Branch': ['BranchName'],
   'AWS::Amplify::Domain': [
     'AutoSubDomainCreationPatterns',

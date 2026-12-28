@@ -482,30 +482,48 @@ export function iamPathOfArn(arn: unknown): string | undefined {
   return rest.slice(0, last + 1);
 }
 
-/** Attributes whose tests say when they may move, not that they do: only the read after tells. */
-export const MOVES_JUDGED_AFTER_UPDATE: Readonly<Record<string, ReadonlySet<string>>> =
-  Object.freeze({
-    'AWS::ServiceCatalog::CloudFormationProduct': new Set([
-      'ProvisioningArtifactIds',
-      'ProvisioningArtifactNames',
-    ]),
+type ValuesOf = (prop: string) => { oldValue: unknown; newValue: unknown } | undefined;
+
+/** A product's artifacts as `members` of each, or undefined when one is not known. */
+function artifacts(value: unknown, members: readonly string[]): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.map((entry) => {
+    const bag = bagOf(entry);
+    // AWS names an unnamed artifact itself.
+    if (!bag || typeof bag['Name'] !== 'string' || containsIntrinsic(bag)) return undefined;
+    return JSON.stringify(members.map((member) => bag[member]));
   });
+  return out.includes(undefined) ? undefined : (out as string[]);
+}
 
 /** AWS matches a product's artifacts by name and template, so an edited description keeps the id. */
 function artifactsMove(oldValue: unknown, newValue: unknown): boolean {
-  const pick = (value: unknown): unknown[] | undefined => {
-    if (!Array.isArray(value)) return undefined;
-    const out = value.map((entry) => {
-      const bag = bagOf(entry);
-      // AWS names an unnamed artifact itself.
-      return bag && typeof bag['Name'] === 'string' ? [bag['Name'], bag['Info']] : undefined;
-    });
-    return out.includes(undefined) ? undefined : out;
-  };
-  const before = pick(oldValue);
-  const after = pick(newValue);
+  const [before, after] = [oldValue, newValue].map((v) => artifacts(v, ['Name', 'Info']));
   return before === undefined || after === undefined || !isDeepStrictEqual(before, after);
 }
+
+function artifactSetChanges(valuesOf: ValuesOf, members: readonly string[]): boolean {
+  const values = valuesOf('ProvisioningArtifactParameters');
+  const [before, after] = [values?.oldValue, values?.newValue].map((v) =>
+    artifacts(v, members)?.sort()
+  );
+  return before !== undefined && after !== undefined && !isDeepStrictEqual(before, after);
+}
+
+/**
+ * Attributes whose tests say when they may move, each with what makes it certain; short of that
+ * only the read after the update tells.
+ */
+export const MOVES_JUDGED_AFTER_UPDATE: Readonly<
+  Record<string, Readonly<Record<string, (valuesOf: ValuesOf) => boolean>>>
+> = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: (valuesOf: ValuesOf) =>
+      /^true$/i.test(String(valuesOf('ReplaceProvisioningArtifacts')?.newValue)) ||
+      artifactSetChanges(valuesOf, ['Name', 'Info']),
+    ProvisioningArtifactNames: (valuesOf: ValuesOf) => artifactSetChanges(valuesOf, ['Name']),
+  }),
+});
 
 /** A removed or `false` flag keeps the ids; only a value known to be false proves it. */
 function turnedOn(_oldValue: unknown, newValue: unknown): boolean {
