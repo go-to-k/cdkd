@@ -350,6 +350,8 @@ function markPlannedLeft(
 
 /** The children whose plan met a row decided at run time. */
 const CHILD_UNDECIDED = new WeakSet<RevisionMoves>();
+/** By child, its records where every such row is kept. */
+const CHILD_KEPT_VIEW = new WeakMap<RevisionMoves, Record<string, ResourceState>>();
 
 /** By child, the listed copies as its revert grows them across parent segments. */
 const CHILD_LISTED = new WeakMap<RevisionMoves, SupersededResourceRecord[]>();
@@ -472,13 +474,32 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
+      const childPlanOps = childOps.replay.map((op) =>
+        withRevisionReaderProperties(op, revisionMoves)
+      );
       const childPlan = planRollback(
-        childOps.replay.map((op) => withRevisionReaderProperties(op, revisionMoves)),
+        childPlanOps,
         view,
         new Set<string>(),
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
+      if (undecided && !CHILD_KEPT_VIEW.has(revisionMoves)) {
+        CHILD_KEPT_VIEW.set(revisionMoves, structuredClone(view));
+      }
+      const childKeptView = CHILD_KEPT_VIEW.get(revisionMoves);
+      const childKeptPlan =
+        childKeptView === undefined
+          ? undefined
+          : planRollback(
+              childPlanOps,
+              childKeptView,
+              new Set<string>(),
+              replayMovesOf(revisionMoves),
+              {
+                outputsPublished: true,
+              }
+            );
       const held = predictHolds({
         plan: childPlan,
         view,
@@ -488,7 +509,11 @@ export async function previewNestedChildRevert(
         orphanLogicalIds: new Set(),
         nested: true,
       });
-      if ([...held.values()].includes('runtime')) CHILD_UNDECIDED.add(revisionMoves);
+      if ([...held.values()].includes('runtime')) {
+        CHILD_UNDECIDED.add(revisionMoves);
+        // The branch where the row is kept, planned beside the main one from here on.
+        if (childKeptView === undefined) CHILD_KEPT_VIEW.set(revisionMoves, structuredClone(view));
+      }
       for (const item of childPlan) {
         const hold = held.get(item);
         lines.push(
@@ -498,12 +523,31 @@ export async function previewNestedChildRevert(
               : holdLabel(actionLabel(item, skipFinalSnapshot, true), hold)
           }`
         );
+        const alt = childKeptPlan?.find((other) => other.op === item.op);
+        if (alt !== undefined && alt.action !== item.action) {
+          lines.push(
+            `      or, if a row decided at run time is kept:${actionLabel(alt, skipFinalSnapshot, true).slice(1)}`
+          );
+        }
       }
       applyPlanToPreview(
         childPlan.filter((item) => !keeps(held.get(item))),
         view,
         skipFinalSnapshot
       );
+      const keptBranch = CHILD_KEPT_VIEW.get(revisionMoves);
+      if (keptBranch !== undefined) {
+        const keptOps = new Set(
+          childPlan
+            .filter((item) => keeps(held.get(item)) || held.get(item) === 'runtime')
+            .map((item) => item.op)
+        );
+        applyPlanToPreview(
+          (childKeptPlan ?? childPlan).filter((item) => !keptOps.has(item.op)),
+          keptBranch,
+          skipFinalSnapshot
+        );
+      }
       const fails =
         failedPlan.some((item) =>
           plannedFailure(item, skipFinalSnapshot, item.op.attemptedProperties)

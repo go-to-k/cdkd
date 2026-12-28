@@ -344,6 +344,44 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/delete +D\b/);
   });
 
+  it("a nested child's plan shows the kept branch of a row decided at run time too", async () => {
+    const qCleanup = {
+      ...op('Q', 'UPDATE', 'q', { previousState: { ...record('q-old', ['D'], 'old'), resourceType: 'Custom::Q' }, wasReplaced: true, oldPhysicalIdLeftForCleanup: true }),
+      resourceType: 'Custom::Q',
+    } as CompletedOperation;
+    const newer = [
+      op('D', 'UPDATE', 'd', { previousState: { ...record('d0', [], 'old'), deletionPolicy: 'Retain' }, wasReplaced: true, oldDeletedBeforeCreate: true }),
+      qCleanup,
+    ];
+    const segments = [[op('D', 'CREATE', 'd')], newer].map((operations, i) => ({
+      timestamp: i + 1,
+      runId: 'r1',
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+      operations,
+    }));
+    const shown = (
+      await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10, stackName: 'P~C', region: 'us-east-1', outputs: {}, lastModified: 0,
+              resources: { D: { ...record('d'), deletionPolicy: 'Delete' }, Q: { ...record('q'), resourceType: 'Custom::Q' } },
+              supersededResources: [listedRow('Q', { ...record('q-old', ['D']), resourceType: 'Custom::Q' })],
+            },
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(shown).toMatch(/decided at run time/);
+    expect(shown).toMatch(/delete +D\b/);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),

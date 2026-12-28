@@ -23,10 +23,11 @@ import { listedCopyReaders } from '../../../deployment/rollback-executor/listed-
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
 
-/** Rows the run lists only once a live read proves the kept copy's identity. */
-const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
+
+/** Rows the run lists only once a live read proves the kept copy's identity. */
+const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();
 
 /**
  * What the run will do with an item's copy that its readers still use, through the run's own
