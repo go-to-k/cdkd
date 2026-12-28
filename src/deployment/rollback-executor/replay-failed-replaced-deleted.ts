@@ -275,6 +275,7 @@ export async function recreateFailedReplacedDeleted(
     noEchoValueMacs: _staleMacs,
     ccReadModelOmittedKeys: _staleReadModelKeys,
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    acceptedRemovedKeys: _staleAcceptedRemovals,
     unreadKeysAtCapture: _staleUnreadKeys,
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,

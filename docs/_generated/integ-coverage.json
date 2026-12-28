@@ -11666,6 +11666,7 @@
         "redacted-delete-address",
         "ref-shape-compound-cc-ids",
         "refactor-lambda-version",
+        "refresh-observed-declared-drift",
         "rename-refactor",
         "replaced-user-of-removed-resource",
         "require-approval-broadening",
@@ -12214,6 +12215,9 @@
           "literal"
         ],
         "refactor-lambda-version": [
+          "l2"
+        ],
+        "refresh-observed-declared-drift": [
           "l2"
         ],
         "rename-refactor": [

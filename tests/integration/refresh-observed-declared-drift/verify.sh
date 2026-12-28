@@ -172,8 +172,29 @@ assert_drift "Phase 6a" 1 "Queue.DelaySeconds"
 refresh "Phase 6b"
 assert_drift "Phase 6b" 0 ""
 
-echo "==> Phase 7: destroy"
+echo "==> Phase 7: a declared property set again after --accept took its removal (#9582)"
+FN_NAME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -er '.resources.Fn.physicalId')"
+reserved() {
+  aws lambda get-function --region "${REGION}" --function-name "${FN_NAME}" \
+    --query 'Concurrency.ReservedConcurrentExecutions' --output text
+}
+aws lambda delete-function-concurrency --region "${REGION}" --function-name "${FN_NAME}"
+assert_drift "Phase 7a" 1 "Fn.ReservedConcurrentExecutions"
+node "${LOCAL_DIST}" drift "${STACK}" --accept --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+assert_drift "Phase 7b" 0 ""
+aws lambda put-function-concurrency --region "${REGION}" --function-name "${FN_NAME}" \
+  --reserved-concurrent-executions 2 >/dev/null
+assert_drift "Phase 7c" 1 "Fn.ReservedConcurrentExecutions"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+if [ "$(reserved)" != "None" ]; then
+  echo "FAIL: Phase 7d: reserved concurrency is $(reserved) after --revert (want none, as accepted)" >&2
+  exit 1
+fi
+assert_drift "Phase 7d" 0 ""
+
+echo "==> Phase 8: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "function ${FN_NAME} still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${FN_NAME}"
 assert_gone "queue still exists after destroy" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${QUEUE_URL}"
 assert_gone "log group ${LOG_GROUP} still exists after destroy" aws logs list-tags-for-resource --region "${REGION}" \
   --resource-arn "arn:aws:logs:${REGION}:$(aws sts get-caller-identity --query Account --output text):log-group:${LOG_GROUP}"
@@ -184,4 +205,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "refresh-observed-declared-drift state teardown"
-echo "[verify] PASS — state refresh-observed keeps a declared property changed outside cdkd in the baseline on the SDK and Cloud Control routes, a recorded baseline included, and still takes AWS at an undeclared one (issue #9580), all 7 phases passed"
+echo "[verify] PASS — state refresh-observed keeps a declared property changed outside cdkd in the baseline on the SDK and Cloud Control routes, a recorded baseline included, and still takes AWS at an undeclared one (issue #9580), and reports a declared property set again after --accept took its removal (issue #9582), all 8 phases passed"

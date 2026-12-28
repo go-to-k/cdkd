@@ -614,7 +614,7 @@ ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc 
 refactor-command	2026-12-23T15:22:57Z	PASS	110	verify.sh	rc ok, orph clean, #9031
 refactor-lambda-version	2026-11-30T12:59:00Z	PASS	301	verify.sh	rc ok, orph clean; #7389 permission arm
 refactor-move	2026-12-24T17:41:12Z	PASS	196	verify.sh	#9172; rc ok, orph clean
-refresh-observed-declared-drift	2026-12-28T08:52:39Z	PASS	181	verify.sh	rc ok, orph clean
+refresh-observed-declared-drift	2026-12-28T10:31:48Z	PASS	315	verify.sh	rc ok, orph clean
 remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph clean; #7208 full sweep
 removal-delete-failure-kept	2026-12-25T16:08:21Z	PASS	171	verify.sh	us-east-1, PR 9321 2cf79d47e; rc ok, orph clean
 remove-protection	2026-12-28T03:14:08Z	PASS	788	verify.sh	rc ok, orph clean
