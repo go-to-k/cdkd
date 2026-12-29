@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -8,6 +9,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as xray from 'aws-cdk-lib/aws-xray';
 
 export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
@@ -23,7 +25,13 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
       definition: 'type Query { hello: String }\nschema { query: Query }',
     });
 
+    const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+    const size = modes.find((mode) => mode.startsWith('size-'))?.slice('size-'.length) ?? 's';
     const scripts = new s3.Bucket(this, 'Scripts', {
+      metrics: [
+        { id: 'kept', prefix: 'a/' },
+        { id: 'sized', prefix: `${size}/` },
+      ],
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
@@ -48,8 +56,18 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
     });
     trigger.addDependency(job);
 
-    const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
     const color = modes.find((mode) => mode.startsWith('color-'))?.slice('color-'.length) ?? 'red';
+    // An update of these sends the changed stage variable and the changed metrics configuration only.
+    const rest = new apigateway.RestApi(this, 'Rest', {
+      cloudWatchRole: false,
+      deployOptions: { variables: { color: 'blue', size } },
+    });
+    rest.root.addMethod('GET', new apigateway.MockIntegration());
+    if (modes.includes('refused')) {
+      // AWS refuses the value, after both updates.
+      const refused = new ssm.CfnParameter(this, 'Refused', { type: 'String', value: 'b', allowedPattern: '^a$' });
+      refused.node.addDependency(rest.deploymentStage, scripts);
+    }
     // No GlueVersion, capacity or PythonVersion: only such a job is filled in by an UpdateJob.
     new glue.CfnJob(this, 'PlainJob', {
       name: `${this.stackName}-plain-job`,

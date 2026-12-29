@@ -20,7 +20,11 @@ import {
   undeclaredArchiveRulesComparedKeys,
   withoutAddedArchiveRules,
 } from '../provisioning/undeclared-archive-rules.js';
-import { withoutAddedBusStatements } from '../provisioning/event-bus-statements.js';
+import {
+  withoutAddedBusStatements,
+  withoutSiblingBusStatements,
+} from '../provisioning/event-bus-statements.js';
+import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { stripSiblingOwnedParentMembers } from '../provisioning/sibling-owned-members.js';
 import {
   isStoredExpression,
@@ -67,6 +71,59 @@ function memberListsOf(resourceType: string, declared: Bag): MemberList[] {
   return undeclaredGrantDriftKeys(resourceType, {})
     .filter((key) => !isUndeclaredGrantScalarKey(key))
     .map(grantList);
+}
+
+export interface GrantMembers {
+  /** What tells the members apart; undefined where only the member itself does. */
+  identityOf: ((member: unknown) => string | undefined) | undefined;
+}
+
+/** How to tell the members of `key` apart where this file decides which are added outside cdkd. */
+export function grantMembersOf(
+  resourceType: string,
+  declared: Bag,
+  key: string
+): GrantMembers | undefined {
+  const list = memberListsOf(resourceType, declared).find((one) => one.key === key);
+  if (list !== undefined) {
+    return { identityOf: list.identityOf };
+  }
+  const isWrittenById =
+    (resourceType === 'AWS::AccessAnalyzer::Analyzer' && key === 'ArchiveRules') ||
+    (resourceType === 'AWS::Events::EventBus' && key === 'Policy');
+  return isWrittenById ? { identityOf: undefined } : undefined;
+}
+
+/** The members of `read[key]` that other resources write, as JSON. */
+export function grantsOthersWrite(
+  record: Pick<ResourceState, 'resourceType' | 'physicalId' | 'properties'>,
+  read: Bag,
+  key: string,
+  context: ReadCurrentStateContext | undefined
+): ReadonlySet<string> {
+  const { resourceType, physicalId, properties } = record;
+  const one = { [key]: read[key] };
+  const { aws } = stripSiblingOwnedParentMembers(
+    resourceType,
+    physicalId,
+    {},
+    one,
+    properties,
+    context
+  );
+  const own = withoutSiblingBusStatements(
+    { resourceType, physicalId, properties: undefined },
+    aws,
+    context
+  );
+  const entriesOf = (value: unknown): string[] => {
+    if (Array.isArray(value)) return value.map(keyOrderFreeJson);
+    return typeof value === 'object' && value !== null
+      ? Object.values(value).flatMap(entriesOf)
+      : [];
+  };
+  const kept = new Set(entriesOf(own[key]));
+  return new Set(entriesOf(one[key]).filter((entry) => !kept.has(entry)));
 }
 
 const listAt = (bag: Bag, key: string): unknown[] => {
@@ -133,7 +190,8 @@ export function withoutOutsideMembers(
   record: Pick<ResourceState, 'resourceType' | 'physicalId' | 'properties'>,
   baseline: Bag,
   earlier: Bag,
-  context: ReadCurrentStateContext | undefined
+  context: ReadCurrentStateContext | undefined,
+  sentFrom: readonly Bag[] = []
 ): Bag {
   const { resourceType, physicalId } = record;
   const declared = record.properties ?? {};
@@ -147,9 +205,13 @@ export function withoutOutsideMembers(
     if (own === undefined || recorded === undefined) continue;
     const explained = new Set([...own, ...recorded]);
     if (direction !== undefined) {
-      // EC2 may spell a declared rule otherwise, and adds default egress where none is declared.
+      // EC2 may spell a rule just sent otherwise, and adds default egress where none is declared.
+      // The earlier baseline has the spelling of one sent before.
       const held = new Set(live.map(identityOf));
-      if (own.some((id) => !held.has(id))) continue;
+      const sentBefore = sentFrom.map((bag) => new Set(listAt(bag, key).map(identityOf)));
+      const isJustSent = (id: string): boolean =>
+        sentBefore.length === 0 || sentBefore.some((ids) => !ids.has(id));
+      if (own.some((id) => !held.has(id) && isJustSent(id))) continue;
       const group = { physicalId, groupName: baseline['GroupName'] };
       if (
         own.length === 0 &&

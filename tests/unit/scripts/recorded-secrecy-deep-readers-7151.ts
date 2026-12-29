@@ -64,6 +64,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
   },
+  'src/deployment/unsent-members.ts#isSecret#mentionsMask(value)': {
+    count: 1,
+    why: 'a hidden member is unknown: the template value stands for it, or the read, for the redaction that follows; `secretBearingKey` reads the provenance (go-to-k/cdkd#9714)',
+  },
+  'src/deployment/unsent-members.ts#isSecret#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a member spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9714)',
+  },
+  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(memberOf(bag, key))': {
+    count: 1,
+    why: 'two redacted baselines are not mixed inside a property that holds a mask in either; a wrong yes keeps the older one whole (go-to-k/cdkd#9714)',
+  },
   'src/deployment/unsent-tags.ts#isSecret#mentionsMask(valueOf(tag))': {
     count: 1,
     why: 'a hidden tag is unknown: the template value stands for it, or the read, for the redaction that follows (go-to-k/cdkd#9634)',

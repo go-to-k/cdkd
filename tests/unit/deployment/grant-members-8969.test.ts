@@ -257,7 +257,7 @@ describe('the rules of a security group', () => {
   const type = 'AWS::EC2::SecurityGroup';
   const own1 = { SecurityGroupIngress: [rule(1)] };
   it('are the same in any spelling AWS gives them', async () => {
-    const live = { SecurityGroupIngress: [rule(1, '10.0.0.0/8', { Description: 'x' }), rule(2, '10.1.0.0/16', { SourceSecurityGroupOwnerId: '1' })] };
+    const live = { SecurityGroupIngress: [rule(1), rule(2, '10.1.0.0/16', { SourceSecurityGroupOwnerId: '1' })] };
     const state = await deploy({ type, before: own1, after: { SecurityGroupIngress: [rule(1), { ...rule(2, '10.1.2.3/16'), IpProtocol: 6, FromPort: '2' }] }, earlier: own1, live });
     expect(state['R']!.observedProperties).toEqual(live);
   });
@@ -509,4 +509,40 @@ it('finds the custom resource of another stack that names a role in another case
     } as never);
   expect(refusal('AWS::IAM::Role')).toContain('Custom::Attach');
   expect(refusal('AWS::S3::Bucket')).toBeUndefined();
+});
+
+describe('a grant another resource writes, changed by the same deploy (go-to-k/cdkd#9714)', () => {
+  it('on an event bus', async () => {
+    const said = (Sid: string, Action: string): Bag => ({
+      Sid, Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::123456789012:root' }, Action,
+      Resource: 'arn:aws:events:us-east-1:123456789012:event-bus/R-one',
+    });
+    const bus = (...Statement: Bag[]): Bag => ({ Name: NAME, Policy: { Version: '2012-10-17', Statement } });
+    const S = record('AWS::Events::EventBusPolicy', {
+      EventBusName: NAME, StatementId: 'sib', Statement: said('sib', 'events:DescribeRule'),
+    }, undefined, `${NAME}|sib`);
+    const live = bus(said('own', 'events:PutRule'), said('sib', 'events:DescribeRule'));
+    const state = await deploy({
+      type: 'AWS::Events::EventBus', before: bus(said('own', 'events:PutEvents')), after: bus(said('own', 'events:PutRule')),
+      earlier: bus(said('own', 'events:PutEvents'), said('sib', 'events:PutEvents')), live, siblings: { S },
+    });
+    expect(JSON.stringify(state['R']!.observedProperties)).not.toContain('sib","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:root"},"Action":"events:PutEvents');
+    expect(await drift(state, live)).toEqual([]);
+  });
+
+  it('on a role', async () => {
+    const S = record('AWS::IAM::Policy', { PolicyName: 'sib', Roles: [NAME], PolicyDocument: inline('sib', 'new')['PolicyDocument'] }, undefined, 'sib');
+    const live = { Policies: [inline('own', 'new'), inline('sib', 'new')] };
+    const state = await deploy({
+      type: 'AWS::IAM::Role', before: { Policies: [inline('own', 'old')] }, after: { Policies: [inline('own', 'new')] },
+      earlier: { Policies: [inline('own', 'old'), inline('sib', 'old')] }, live, siblings: { S },
+    });
+    expect(await drift(state, live)).toEqual([]);
+    // One no other resource writes, accepted and edited again.
+    const alone = await deploy({
+      type: 'AWS::IAM::Role', before: { Policies: [inline('own', 'old')] }, after: { Policies: [inline('own', 'new')] },
+      earlier: { Policies: [inline('own', 'old'), inline('sib', 'old')] }, live,
+    });
+    expect(await drift(alone, live)).toEqual(['Policies']);
+  });
 });

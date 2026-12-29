@@ -5322,6 +5322,7 @@
     "--metric-name",
     "--metric-transformations",
     "--metrics",
+    "--metrics-configuration",
     "--mfa-configuration",
     "--migrate-from-cloudformation",
     "--min-capacity",
