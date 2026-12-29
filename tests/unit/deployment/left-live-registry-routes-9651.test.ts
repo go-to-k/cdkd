@@ -447,7 +447,7 @@ describe('leave-live routes write the run registry (#9651)', () => {
   });
 
   for (const names of [false, true]) {
-    it(`a failed CREATE's partial resource is ${names ? 'kept while a copy left live names its id' : 'deleted when a copy left live only depends on its logical id'}`, async () => {
+    it(`a failed CREATE's partial resource is kept while a copy left live depends on its logical id (${names ? 'naming' : 'not naming'} its id)`, async () => {
       const c: FailedOperation = {
         logicalId: 'C',
         changeType: 'CREATE',
@@ -463,7 +463,7 @@ describe('leave-live routes write the run registry (#9651)', () => {
         record: rec('l-1', { Up: names ? 'c-1' : 'other' }, { dependencies: ['C'] }),
       });
       await replayFailedOperations([c], {}, 'S', ctx, segmentCleanupOptions(true, host));
-      expect(calls.includes('delete C c-1')).toBe(!names);
+      expect(calls).not.toContain('delete C c-1');
     });
   }
 });

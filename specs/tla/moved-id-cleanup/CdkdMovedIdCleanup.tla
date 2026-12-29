@@ -116,21 +116,38 @@
    without a confirmed delete.  The registry is seeded (SeedRegistry): K is in it from the start
    and leaves only when it is deleted, so a leave-live site that forgets its note
    (RegistryComplete = FALSE, `M-forget`) still holds; `M-registry-prefix` and
-   `M-registry-x-prefix` are the unseeded polarity. *)
+   `M-registry-x-prefix` are the unseeded polarity.
+
+   The registry's relations are monotone (#9651).  READS: W is a copy no record names (a created
+   resource whose save never landed); it may read x, through a value no needle spots (wNeedle =
+   FALSE).  With UnknownReads it reads anything while live and holds x (left-live-seed.ts
+   `seedMayBeLive`, `readsUnknown`); UnknownReads = FALSE (`M-needle-prefix`) is a read only a
+   needle finds, and x goes under W.  IDENTITY: Y1 and Y2 are two copies of one logical id (two
+   API stages of one id on two APIs), Y2 reading x; Y1's confirmed delete retires only the entries
+   naming its resource (delete-gate.ts `retire`, `namesCopy`).  L reads the resource s through A,
+   while B, another logical id, names s too: B's delete of s is a delete of what L reads
+   (replay-moved-id-cleanup.ts `leftLiveCopyReaders`).  ResourceIdentity = FALSE
+   (`M-row-prefix`) matches by logical id: Y1's delete drops Y2's entry, and B's delete is not one
+   of A's. *)
 EXTENDS Naturals
 
 CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete,
-          RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed
+          RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed,
+          UnknownReads, ResourceIdentity
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
-          kQueued, intr, uLive, uDone
+          kQueued, intr, uLive, uDone, wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked,
+          sLive, bDone
 
 vars == <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
-          kQueued, intr, uLive, uDone>>
+          kQueued, intr, uLive, uDone, wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked,
+          sLive, bDone>>
 
-kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
+kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, wLive, wReadsX,
+           wNeedle, wDone, y1Done, y2Reads, y2Tracked, sLive, bDone>>
+mVars == <<wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked, sLive, bDone>>
 
 Init ==
   /\ aAt = "b" /\ bLive = TRUE
@@ -147,6 +164,10 @@ Init ==
   /\ xLive = TRUE /\ xDone = FALSE
   /\ kQueued = FALSE /\ intr = FALSE
   /\ uLive = TRUE /\ uDone = FALSE
+  \* W may exist, may read x, and a needle may or may not spot the read.
+  /\ wLive \in BOOLEAN /\ wReadsX \in BOOLEAN /\ wNeedle \in BOOLEAN /\ wDone = FALSE
+  /\ y1Done = FALSE /\ y2Reads \in BOOLEAN /\ y2Tracked = TRUE
+  /\ sLive = TRUE /\ bDone = FALSE
 
 StepN ==
   /\ ~nDone /\ ~cleaned /\ ~intr
@@ -186,6 +207,7 @@ Crash ==
   /\ kTracked' = (kTracked /\ Persist)
   /\ UNCHANGED kQueued
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone>>
+  /\ UNCHANGED mVars
 
 RevertA ==
   /\ aAt = "b" /\ ~intr /\ (nSeg = "newer" => nDone) /\ (fSeg = "newer" => fDone)
@@ -209,6 +231,7 @@ Cleanup ==
   /\ UNCHANGED <<aAt, mReads, mDone, nLive, nInState, nDone, noted, queued, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED <<kInState, kDone, xLive, xDone, uLive, uDone>>
+  /\ UNCHANGED mVars
 
 \* An interrupted pass's cleanup sends nothing: a queued K stays live, noted as left.
 CleanupInterrupted ==
@@ -219,6 +242,7 @@ CleanupInterrupted ==
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone>>
+  /\ UNCHANGED mVars
 
 Interrupt ==
   /\ ~intr /\ ~cleaned /\ ~crashed
@@ -234,6 +258,7 @@ StepK ==
      \/ kLive' = TRUE /\ kTracked' = (SeedRegistry /\ kTracked) /\ kQueued' = TRUE
   /\ kInState' = FALSE /\ kDone' = TRUE
   /\ UNCHANGED <<xLive, xDone, uLive, uDone>>
+  /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
@@ -242,6 +267,7 @@ LeaveLiveUntracked ==
   /\ ~RegistryComplete /\ ~kDone /\ ~cleaned /\ ~intr
   /\ kLive' = TRUE /\ kTracked' = (SeedRegistry /\ kTracked) /\ kInState' = FALSE /\ kDone' = TRUE
   /\ UNCHANGED <<xLive, xDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
@@ -250,9 +276,12 @@ LeaveLiveUntracked ==
 StepX ==
   /\ ~xDone /\ kDone /\ ~crashed
   /\ kQueued => (intr /\ ~QueuedRead)
-  /\ xLive' = (xLive /\ (kInState \/ (RegistryRead /\ kTracked)))
+  /\ LET wHolds == wLive /\ (UnknownReads \/ (wReadsX /\ wNeedle))
+         yHolds == y2Reads /\ y2Tracked
+     IN xLive' = (xLive /\ (kInState \/ (RegistryRead /\ (kTracked \/ wHolds \/ yHolds))))
   /\ xDone' = TRUE
   /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
@@ -264,6 +293,35 @@ StepU ==
   /\ uLive' = (uLive /\ (kInState \/ (InUpdateRead /\ (kTracked \/ kQueued))))
   /\ uDone' = TRUE
   /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, xLive, xDone>>
+  /\ UNCHANGED mVars
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+
+\* W's own delete: confirmed gone, or failed and left live (still in the registry).
+StepW ==
+  /\ ~wDone /\ wLive /\ ~intr
+  /\ wLive' \in BOOLEAN /\ wDone' = TRUE
+  /\ UNCHANGED <<wReadsX, wNeedle, y1Done, y2Reads, y2Tracked, sLive, bDone>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+
+\* Y1's confirmed delete: only an entry naming its resource leaves (ResourceIdentity).
+StepY1 ==
+  /\ ~y1Done /\ ~intr
+  /\ y1Done' = TRUE /\ y2Tracked' = (y2Tracked /\ ResourceIdentity)
+  /\ UNCHANGED <<wLive, wReadsX, wNeedle, wDone, y2Reads, sLive, bDone>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+
+\* B's delete of s, the resource A's record names too: L, tracked and reading A, holds it only
+\* when the gate reads by resource.
+StepB ==
+  /\ ~bDone /\ ~intr
+  /\ sLive' = (RegistryRead /\ ResourceIdentity) /\ bDone' = TRUE
+  /\ UNCHANGED <<wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
@@ -272,13 +330,15 @@ RemoveTracked ==
   /\ RemoveUnconfirmed /\ kLive /\ kTracked /\ ~cleaned
   /\ kTracked' = FALSE
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
 Done == cleaned /\ UNCHANGED vars
 
 Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
-        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ Done
+        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ StepW \/ StepY1
+        \/ StepB \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
         /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
         /\ WF_vars(CleanupInterrupted)
@@ -292,11 +352,16 @@ TypeOK ==
   /\ kLive \in BOOLEAN /\ kInState \in BOOLEAN /\ kTracked \in BOOLEAN /\ kDone \in BOOLEAN
   /\ xLive \in BOOLEAN /\ xDone \in BOOLEAN /\ kQueued \in BOOLEAN /\ intr \in BOOLEAN
   /\ uLive \in BOOLEAN /\ uDone \in BOOLEAN
+  /\ wLive \in BOOLEAN /\ wReadsX \in BOOLEAN /\ wNeedle \in BOOLEAN /\ wDone \in BOOLEAN
+  /\ y1Done \in BOOLEAN /\ y2Reads \in BOOLEAN /\ y2Tracked \in BOOLEAN
+  /\ sLive \in BOOLEAN /\ bDone \in BOOLEAN
 
 \* NoReaderOnDeletedId (#9470, #9515): b is never deleted while a live reader names it.
 NoReaderOnDeletedId == ~bLive => mReads # "b" /\ ~nLive /\ fAt # "b" /\ ~kLive
 \* NoDeleteUnderReader (#9651): X's new copy is never deleted while K, live, reads it.
-NoDeleteUnderReader == ~xLive => ~kLive
+NoDeleteUnderReader == ~xLive => ~kLive /\ ~(wLive /\ wReadsX) /\ ~y2Reads
+\* NoAliasDeleteUnderReader (#9651): s is never deleted under L, which reads it through A.
+NoAliasDeleteUnderReader == sLive
 \* NoInUpdateDeleteUnderReader (#9651): nor U's copy, deleted inside a provider's update().
 NoInUpdateDeleteUnderReader == ~uLive => ~kLive
 \* RegistryHolds (#9651), the class: a copy live in AWS and out of state is tracked.

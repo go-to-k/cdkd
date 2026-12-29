@@ -146,35 +146,95 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
     expect(counts).toEqual(Object.fromEntries(Object.entries(CONFIRMED).map(([p, r]) => [p, r.count])));
   });
 
-  it("every registry identity match goes through sameCopyIdentity (id and type)", () => {
-    const files = [
-      'src/deployment/rollback-executor/delete-gate.ts',
-      'src/deployment/rollback-executor/left-live-seed.ts',
-      'src/deployment/rollback-executor/left-live-new-copies.ts',
-      'src/deployment/rollback-executor/replay-moved-id-cleanup.ts',
-    ];
+  it('every registry identity match goes through namesCopy (the resource: type, id, scope)', () => {
+    // Every file that touches the registry, found by name rather than listed.
+    const touching = sources.filter(({ source }) =>
+      /\b(leftLiveReaders|LeftLiveReader|holdingEntries|noteLeftLive)\b/.test(source.text)
+    );
+    const RECEIVER = /(^|\.)(leftLiveReaders|leftLive|holding)$|^holdingEntries\(/;
+    const IDENTITY = /(^|\.)(physicalId|resourceType)$/;
+    const literal = (e: ts.Expression): boolean =>
+      ts.isStringLiteralLike(e) || ts.isTypeOfExpression(e) || e.kind === ts.SyntaxKind.UndefinedKeyword ||
+      (ts.isIdentifier(e) && e.text === 'undefined');
+    const rootOf = (e: ts.Expression): string => {
+      let x: ts.Expression = e;
+      while (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x) || ts.isNonNullExpression(x)) x = x.expression;
+      return ts.isIdentifier(x) ? x.text : '';
+    };
+    const names = (b: ts.BindingName): string[] =>
+      ts.isIdentifier(b) ? [b.text] : b.elements.flatMap((el) => (ts.isOmittedExpression(el) ? [] : names(el.name)));
     const blind: string[] = [];
-    let seen = 0;
-    for (const { path, source } of sources.filter((f) => files.includes(f.path))) {
+    let files = 0;
+    let sites = 0;
+    for (const { path, source } of touching) {
+      files++;
+      // Names bound to a registry entry: a callback's or loop's element over the registry or an
+      // array taken from it, and what is taken from that element.
+      // Keyed by the top-level function a name lives in: the same local name elsewhere is another value.
+      const top = (n: ts.Node): ts.Node => {
+        let t = n;
+        for (let p = n.parent; p !== undefined && !ts.isSourceFile(p); p = p.parent) t = p;
+        return t;
+      };
+      const scoped = (n: ts.Node, name: string): string => `${top(n).pos}:${name}`;
+      const receivers = new Set<string>();
+      const receiver = (e: ts.Expression): boolean => {
+        const text = e.getText(source).replace(/\s+/g, '');
+        if (RECEIVER.test(text) || receivers.has(scoped(e, text))) return true;
+        return ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && receiver(e.expression.expression);
+      };
+      const bound = new Set<string>();
+      const bind = (n: ts.Node): void => {
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined && receiver(n.initializer)) {
+          receivers.add(scoped(n, n.name.text));
+        }
+        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && receiver(n.expression.expression)) {
+          const fn = n.arguments[0];
+          if (fn !== undefined && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parameters[0]) {
+            for (const name of names(fn.parameters[0].name)) bound.add(scoped(n, name));
+            sites++;
+          }
+        }
+        if (ts.isForOfStatement(n) && receiver(n.expression) && ts.isVariableDeclarationList(n.initializer)) {
+          for (const d of n.initializer.declarations) for (const name of names(d.name)) bound.add(scoped(n, name));
+          sites++;
+        }
+        // An element read by index (`leftLiveReaders[i]!`) is an entry too.
+        const indexed = (e: ts.Expression): boolean =>
+          ts.isNonNullExpression(e) ? indexed(e.expression) : ts.isElementAccessExpression(e) && receiver(e.expression);
+        if (ts.isVariableDeclaration(n) && n.initializer !== undefined && indexed(n.initializer)) {
+          for (const name of names(n.name)) bound.add(scoped(n, name));
+          sites++;
+        }
+        if (ts.isVariableDeclaration(n) && n.initializer !== undefined && bound.has(scoped(n, rootOf(n.initializer)))) {
+          for (const name of names(n.name)) bound.add(scoped(n, name));
+        }
+        ts.forEachChild(n, bind);
+      };
+      bind(source);
+      bind(source);
       const visit = (n: ts.Node): void => {
         if (
           ts.isBinaryExpression(n) &&
           (n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-            n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+            n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+          !literal(n.left) &&
+          !literal(n.right)
         ) {
-          const sides = [n.left.getText(source), n.right.getText(source)];
-          if (sides.some((t) => /\.record\??\.physicalId$|\.state\.physicalId$/.test(t))) {
-            seen++;
-            if (enclosingFunction(n, source) !== 'sameCopyIdentity') {
-              blind.push(`${path}#${enclosingFunction(n, source)}: ${n.getText(source)}`);
-            }
+          const sides = [n.left, n.right];
+          const entry = sides.some((e) => bound.has(scoped(e, rootOf(e))) && IDENTITY.test(e.getText(source)));
+          const recordForm = sides.some((e) => /\.(record|state)\??\.(physicalId|resourceType)$/.test(e.getText(source)));
+          if ((entry || recordForm) && enclosingFunction(n, source) !== 'namesCopy') {
+            blind.push(`${path}#${enclosingFunction(n, source)}: ${n.getText(source)}`);
           }
         }
         ts.forEachChild(n, visit);
       };
       visit(source);
     }
-    expect(seen).toBeGreaterThanOrEqual(1);
+    expect(files).toBeGreaterThanOrEqual(6);
+    // It sees the entries it fences: callbacks and loops over the registry bind names.
+    expect(sites).toBeGreaterThanOrEqual(20);
     expect(blind).toEqual([]);
   });
 });

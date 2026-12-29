@@ -10,7 +10,7 @@ import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
 import { replayStackMask, settledReadersWhy } from './replay-scope.js';
-import { sendGatedDelete } from './delete-gate.js';
+import { confirmsRemoval, sendGatedDelete } from './delete-gate.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -335,6 +335,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       inlinePolicyClaimed: readoptClaimed,
       finalSnapshotIdentifier,
     });
+    let removed = false;
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
       const readoptDelete = await sendGatedDelete({
@@ -385,12 +386,13 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           mask,
         }
       );
+      removed = confirmsRemoval(readoptDelete);
     } catch (error) {
       await repoint?.undo(error);
       throw error;
     }
     repoint?.settle();
-    noteDeletedCopy(stateResources, op, 'readopt');
+    if (removed) noteDeletedCopy(stateResources, op, 'readopt');
   }
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);

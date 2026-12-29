@@ -48,15 +48,20 @@ function entries(read: Read): Entry[] {
     { shape: 'policy', reader: { logicalId: 'L', record: r, byPolicy: true } },
     { shape: 'attempt', reader: { logicalId: 'L', record: { ...r, dependencies: [] }, attempt: true } },
     { shape: 'saved', reader: { logicalId: 'L', record: { ...r, properties: { reads: props.Up } }, saved: true } },
+    // No record says what the copy reads: whatever its bag or dependencies hold, it reads anything.
+    { shape: 'unknown', reader: { logicalId: 'L', record: r, seeded: true, readsUnknown: true } },
   ];
 }
 
 /** What each kind holds for: `true` for an entry shape and read that must keep the target. */
 function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
+  if (shape === 'unknown') return true;
   switch (kind) {
     case 'new-copy':
     case 'readopt':
     case 'created':
+    case 'recreate-leftover':
+    case 'failed-create':
       // CloudFormation deletes under a Retain-kept reader; a failed op's own revert decides for it.
       return shape === 'unrecorded' && (read === 'depends' || read === 'both');
     case 'moved-off':
@@ -65,11 +70,6 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
       return read === 'both';
     case 'in-update-old':
       // A provider's in-update delete is CloudFormation's new-copy delete: failures only.
-      return shape === 'unrecorded' && read === 'both';
-    case 'recreate-leftover':
-    case 'failed-create':
-      // A physical id made this run: only a copy left by a failure, depending on it and holding
-      // that exact id, can read it.
       return shape === 'unrecorded' && read === 'both';
   }
 }
@@ -114,13 +114,6 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
       });
     }
   }
-
-  it('a leftover is matched by its exact id, never a longer one that contains it', () => {
-    for (const kind of ['recreate-leftover', 'failed-create'] as const) {
-      const reader: LeftLiveReader = { logicalId: 'L', record: rec('l-id', { Up: 't-id-2' }, ['T']) };
-      expect(registryHolders(target(kind), { leftLiveReaders: [reader], pending: [] }).leftLive).toEqual([]);
-    }
-  });
 
   it('a leftover is held by a copy naming it inside an ARN or path', () => {
     for (const kind of ['recreate-leftover', 'failed-create'] as const) {
@@ -251,9 +244,9 @@ describe('the registry keys every match on logical id, physical id and type (#96
 
   it("confirming one type's copy gone never lets another type's go", () => {
     const registry: DeleteRegistry = { leftLiveReaders: [copy('AWS::S3::Bucket')], pending: [] };
-    confirmGone(registry, { logicalId: 'X', physicalId: 'same-name', resourceType: 'AWS::SSM::Parameter' });
+    confirmGone(registry, { physicalId: 'same-name', resourceType: 'AWS::SSM::Parameter' });
     expect(registry.leftLiveReaders).toHaveLength(1);
-    confirmGone(registry, { logicalId: 'X', physicalId: 'same-name', resourceType: 'AWS::S3::Bucket' });
+    confirmGone(registry, { physicalId: 'same-name', resourceType: 'AWS::S3::Bucket' });
     expect(registry.leftLiveReaders).toHaveLength(0);
   });
 
@@ -268,7 +261,7 @@ describe('the registry keys every match on logical id, physical id and type (#96
     expect(holdingEntries(registry)).toHaveLength(0);
   });
 
-  it('a bare word in a recorded attribute (`String`) names nothing', () => {
+  it('a seeded copy reads what its record depends on, whatever its bag names', () => {
     const registry: DeleteRegistry = {
       leftLiveReaders: [
         { logicalId: 'T', seeded: true, record: { ...rec('t-id-1', {}), attributes: { Type: 'String' } } },
@@ -280,7 +273,7 @@ describe('the registry keys every match on logical id, physical id and type (#96
       { kind: 'new-copy', logicalId: 'T', physicalId: 't-id-1', resourceType: 'Custom::Thing' },
       registry
     );
-    expect(held.leftLive).toEqual([]);
+    expect(held.leftLive).toEqual(['L']);
   });
 
   it('a created resource no record names any more is not seeded (a later segment re-made it)', () => {

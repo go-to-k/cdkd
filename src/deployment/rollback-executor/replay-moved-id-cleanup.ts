@@ -43,7 +43,8 @@ interface MovedIdCleanup {
 /** A record the replay dropped from state while its resource stays live in AWS. */
 export interface LeftLiveReader {
   readonly logicalId: string;
-  readonly record: ResourceState;
+  /** Its copy, which names the resource; its `dependencies` are all it reads, unless `readsUnknown`. */
+  record: ResourceState;
   /**
    * A failed op's attempt AWS may hold: `record.properties` keeps only what it sent unlike its
    * previous record, whose dependencies say nothing of it. Never settled by a revert: it keeps the
@@ -64,6 +65,16 @@ export interface LeftLiveReader {
    * while no record names it, and leaves only on a confirmed delete (`delete-gate.ts`).
    */
   seeded?: true;
+  /**
+   * No record of the copy says what it reads: it may read any other logical id of the stack, so it
+   * holds every delete but its own logical id's.
+   */
+  readsUnknown?: true;
+  /**
+   * Copies made after its record was written (a record from before the deploy that made them):
+   * the record cannot name one, so it reads none of them.
+   */
+  predates?: readonly CopyRef[];
 }
 
 export type LeftLiveReaders = LeftLiveReader[];
@@ -211,27 +222,38 @@ export function noteLeftLiveCopy(
 }
 
 /**
- * The logical ids whose copy, live in AWS and recorded nowhere, depends on `targetId`: `leftLive`,
+ * The logical ids whose copy, live in AWS and recorded nowhere, reads the target copy: `leftLive`,
  * a copy this pass noted, and `queued`, a moved-off id (listed or not) the cleanup deletes last
- * unless a reader keeps it, or a new copy whose deferred delete is still undecided. A failed op's attempt and a saved read are not copies: the failed op's own
- * revert decides for it, and an attempt is never settled.
+ * unless a reader keeps it, or a new copy whose deferred delete is still undecided. A copy reads
+ * what its record's dependencies name, any logical id whose record or entry names the target's
+ * resource included; one with no record reads anything but its own logical id. A failed op's
+ * attempt and a saved read are not copies: the failed op's own revert decides for it.
  */
 export function leftLiveCopyReaders(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'> &
     Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
-  targetId: string,
-  /** The target copy's id and attributes: a seeded copy of another generation reads another one. */
-  needles: readonly string[] = []
+  target: CopyRef & { readonly logicalId: string }
 ): { leftLive: string[]; queued: string[] } {
   const entries = holdingEntries(queue);
-  const named = needles.filter((n) => typeof n === 'string' && n.trim() !== '');
-  const reads = (logicalId: string, record: ResourceState, seeded = false): boolean =>
-    logicalId !== targetId &&
-    Array.isArray(record?.dependencies) &&
-    record.dependencies.includes(targetId) &&
-    (!seeded ||
-      named.length === 0 ||
-      stringLeaves(record.properties).some((leaf) => named.some((n) => leaf.includes(n))));
+  const aliases = new Set([
+    target.logicalId,
+    ...Object.entries(queue.records ?? {})
+      .filter(([, record]) => namesCopy(record, target))
+      .map(([id]) => id),
+    ...queue.leftLiveReaders
+      .filter((r) => isCopy(r) && namesCopy(r.record, target))
+      .map((r) => r.logicalId),
+  ]);
+  const reads = (
+    logicalId: string,
+    record: ResourceState,
+    unknown = false,
+    predates: readonly CopyRef[] = []
+  ): boolean =>
+    logicalId !== target.logicalId &&
+    !namesCopy(record, target) &&
+    !predates.some((made) => namesCopy(made, target)) &&
+    (unknown || depsOf(record).some((d) => aliases.has(d)));
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
   return {
@@ -242,13 +264,14 @@ export function leftLiveCopyReaders(
           r.saved === undefined &&
           r.byPolicy === undefined &&
           r.waiting === undefined &&
-          reads(r.logicalId, r.record, r.seeded === true)
+          reads(r.logicalId, r.record, r.readsUnknown === true, r.predates)
       )
     ),
     queued: ids([
       ...queue.pending.filter((p) => reads(p.logicalId, p.sent)),
       ...entries.filter(
-        (r) => r.waiting === true && reads(r.logicalId, r.record, r.seeded === true)
+        (r) =>
+          r.waiting === true && reads(r.logicalId, r.record, r.readsUnknown === true, r.predates)
       ),
     ]),
   };
@@ -256,37 +279,33 @@ export function leftLiveCopyReaders(
 
 const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
 
-export interface CopyIdentity {
-  readonly logicalId: string;
-  readonly physicalId: string;
-  readonly resourceType: string;
+/** A copy as the registry knows it: the resource it names, its scope from `properties`. */
+export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
+  Partial<Pick<ResourceState, 'properties' | 'provisionedBy'>>;
+
+/**
+ * The one identity match of the registry: the AWS resource (type, physical id, id scope), never
+ * the logical id or the row that noted it.
+ */
+export function namesCopy(record: unknown, copy: CopyRef): boolean {
+  if (typeof record !== 'object' || record === null) return false;
+  const named = record as ResourceState;
+  if (typeof named.physicalId !== 'string' || named.physicalId === '') return false;
+  return namesSameResource(named, copy as ResourceState);
 }
 
-/** The one identity match of the registry: logical id, physical id and type. */
-export function sameCopyIdentity(
-  a: { logicalId: string; record?: Pick<ResourceState, 'physicalId' | 'resourceType'> | undefined },
-  b: CopyIdentity
-): boolean {
-  return (
-    a.logicalId === b.logicalId &&
-    typeof a.record?.physicalId === 'string' &&
-    a.record.physicalId !== '' &&
-    a.record.physicalId === b.physicalId &&
-    a.record.resourceType === b.resourceType
-  );
-}
-
-const identityOf = (r: LeftLiveReader): CopyIdentity => ({
-  logicalId: r.logicalId,
-  physicalId: r.record?.physicalId ?? '',
-  resourceType: r.record?.resourceType ?? '',
-});
+/** One note of one copy: the same logical id naming the same resource. */
 const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
-  isCopy(a) && isCopy(b) && sameCopyIdentity(a, identityOf(b));
+  isCopy(a) && isCopy(b) && a.logicalId === b.logicalId && namesCopy(a.record, b.record);
+
+const depsOf = (record: ResourceState | undefined): string[] =>
+  Array.isArray(record?.dependencies)
+    ? record.dependencies.filter((d): d is string => typeof d === 'string')
+    : [];
 
 /**
  * Adds, in place, each reader not noted yet: every queue of the run shares the array. A note of a
- * copy already there only annotates it; nothing here removes one.
+ * copy already there only widens it (annotations, reads); nothing here removes one.
  */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
@@ -296,6 +315,16 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
     const same = isCopy(reader) ? leftLive.find((r) => sameCopy(r, reader)) : undefined;
     if (same !== undefined) {
       if (reader.byPolicy === true) same.byPolicy = true;
+      if (reader.readsUnknown === true) same.readsUnknown = true;
+      const predates = (same.predates ?? []).filter((c) =>
+        (reader.predates ?? []).some((d) => namesCopy(d, c))
+      );
+      if (predates.length > 0) same.predates = predates;
+      else delete same.predates;
+      const deps = depsOf(reader.record).filter((d) => !depsOf(same.record).includes(d));
+      if (deps.length > 0) {
+        same.record = { ...same.record, dependencies: [...depsOf(same.record), ...deps] };
+      }
       if (reader.waiting === true) same.waiting = true;
       else if (reader.seeded !== true) {
         delete same.waiting;
@@ -309,16 +338,20 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
   }
 }
 
-/** Whether a record of the replay, or a listed row, names this copy now. */
+/**
+ * Whether a record of the replay, or a listed row, of the copy's own logical id names its resource
+ * now: another logical id's record of the same resource says nothing of what this copy reads.
+ */
 function recordedNow(
   queue: Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
   r: LeftLiveReader
 ): boolean {
-  const id = identityOf(r);
-  const record = queue.records?.[r.logicalId];
-  if (record !== undefined && sameCopyIdentity({ logicalId: r.logicalId, record }, id)) return true;
-  return (queue.listedCopies?.() ?? []).some((row) =>
-    sameCopyIdentity({ logicalId: row.logicalId, record: row.state }, id)
+  const records = queue.records ?? {};
+  return (
+    (Object.hasOwn(records, r.logicalId) && namesCopy(records[r.logicalId], r.record)) ||
+    (queue.listedCopies?.() ?? []).some(
+      (row) => row.logicalId === r.logicalId && namesCopy(row.state, r.record)
+    )
   );
 }
 
@@ -445,16 +478,11 @@ export function leftLiveReadsOf(
   for (const reader of leftLive) {
     // A seeded copy no site noted is saved by no evidence write; a re-run seeds it again.
     if (reader.seeded === true || reader.waiting === true) continue;
-    const named = stateResources[reader.logicalId];
-    if (
-      isCopy(reader) &&
-      named !== undefined &&
-      sameCopyIdentity({ logicalId: reader.logicalId, record: named }, identityOf(reader))
-    ) {
-      continue;
-    }
+    if (isCopy(reader) && recordedNow({ records: stateResources }, reader)) continue;
     const deps =
-      reader.attempt === undefined ? reader.record.dependencies : Object.keys(stateResources);
+      reader.attempt === undefined && reader.readsUnknown !== true
+        ? reader.record.dependencies
+        : Object.keys(stateResources);
     for (const id of Array.isArray(deps) ? deps : []) {
       if (typeof id !== 'string' || id === reader.logicalId || !Object.hasOwn(stateResources, id)) {
         continue;
@@ -506,15 +534,22 @@ export function movedIdReaders(
   ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
   if (needles.length === 0) return [];
   const readers = [
-    ...Object.entries(stateResources).map(([id, record]) => ({ id, record, any: false })),
-    ...listed.map((row) => ({ id: row.logicalId, record: row.state, any: false })),
+    ...Object.entries(stateResources).map(([id, record]) => ({
+      id,
+      record,
+      any: false,
+      unknown: false,
+    })),
+    ...listed.map((row) => ({ id: row.logicalId, record: row.state, any: false, unknown: false })),
     ...leftLive.map((left) => ({
       id: left.logicalId,
       record: left.record,
       any: left.attempt !== undefined,
+      unknown: left.readsUnknown === true,
     })),
   ].filter(
-    ({ id, record, any }) => id !== logicalId && readsMovedId(record, logicalId, needles, any)
+    ({ id, record, any, unknown }) =>
+      id !== logicalId && (unknown || readsMovedId(record, logicalId, needles, any))
   );
   return [...new Set(readers.map(({ id }) => id))].sort();
 }

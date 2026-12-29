@@ -2,6 +2,7 @@ import type { HeldCredentialReaders, ResourceState } from '../../types/state.js'
 import { safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
 import {
+  namesCopy,
   noteLeftLive,
   noteLeftLiveCopy,
   type MovedIdCleanupQueue,
@@ -41,6 +42,7 @@ export function leftLiveNewCopies(run: {
         logicalId: op.logicalId,
         physicalId: op.physicalId ?? '',
         resourceType: copyOf(op).resourceType,
+        properties: copyOf(op).properties,
       },
       run.queue
     );
@@ -69,7 +71,7 @@ export function leftLiveNewCopies(run: {
   const untrack = (op: CompletedOperation): void => {
     if (!tracked.delete(op)) return;
     for (const r of run.queue.leftLiveReaders) {
-      if (r.waiting === true && r.logicalId === op.logicalId) delete r.waiting;
+      if (r.waiting === true && namesCopy(r.record, copyOf(op))) delete r.waiting;
     }
   };
   const keepUntracked = async (

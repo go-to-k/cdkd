@@ -9,7 +9,7 @@ import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { markRethrownDeleteFailure } from '../../../provisioning/protection-refusal.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { refuseRemovingOrphanReadersCopy, replayStackMask } from '../replay-scope.js';
-import { sendGatedDelete } from '../delete-gate.js';
+import { confirmsRemoval, sendGatedDelete } from '../delete-gate.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import { reverseReplacementNewHoldsName } from '../../replacement-name-holder.js';
 import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
@@ -151,7 +151,7 @@ export async function recreateOldResource(
     );
     getStackRecords()?.ccCreateKeys?.confirmDeleted(op.logicalId, current);
     delete stateResources[op.logicalId];
-    noteDeletedCopy(stateResources, op, 'first');
+    if (confirmsRemoval(deleteNewFirst)) noteDeletedCopy(stateResources, op, 'first');
     await afterOp?.(op.logicalId);
     await deleteNewFirstRoute.provider.waitForNameReleased?.(
       op.logicalId,

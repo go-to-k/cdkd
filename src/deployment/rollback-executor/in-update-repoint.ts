@@ -114,6 +114,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       logicalId,
       physicalId: current.physicalId,
       resourceType: current.resourceType,
+      properties: current.properties,
       record: current,
       ...(copy?.attributes !== undefined && { restored: { attributes: copy.attributes } }),
     };
@@ -142,7 +143,6 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       retains
         ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
         : repoint,
-      logicalId,
       current,
       input.hooks
     ),
@@ -152,7 +152,6 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
 /** A replacement the provider finished deleted the record's copy: its entry goes. */
 function confirmingDelete(
   repoint: RevertRepoint,
-  logicalId: string,
   current: ResourceState,
   queue: MovedIdCleanupQueue
 ): RevertRepoint {
@@ -164,11 +163,7 @@ function confirmingDelete(
       result.oldPhysicalIdLeftForCleanup !== true &&
       result.physicalId !== current.physicalId
     ) {
-      confirmGone(queue, {
-        logicalId,
-        physicalId: current.physicalId,
-        resourceType: current.resourceType,
-      });
+      confirmGone(queue, current);
     }
     return result;
   };

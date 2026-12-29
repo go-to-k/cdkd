@@ -8,7 +8,7 @@ import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy } from '../replay-scope.js';
-import { isDeleteHeld, sendGatedDelete } from '../delete-gate.js';
+import { confirmsRemoval, isDeleteHeld, sendGatedDelete } from '../delete-gate.js';
 import {
   noteDeletedCopy,
   stillNamingNewCopy,
@@ -404,7 +404,7 @@ export async function finishReverseReplacement(
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
         ctx.deleteMarks?.settle(op.logicalId);
-        noteDeletedCopy(stateResources, op, 'after');
+        if (confirmsRemoval(deleteNewAfterRecreate)) noteDeletedCopy(stateResources, op, 'after');
         // A recorded superseded row settles below with a save that carries this; otherwise save it.
         if (!recordSuperseded) await afterOp?.(op.logicalId);
       } catch (deleteError) {

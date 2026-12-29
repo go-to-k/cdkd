@@ -13,8 +13,8 @@ import {
   holdingEntries,
   leftLiveCopyReaders,
   movedIdReaders,
-  sameCopyIdentity,
-  type CopyIdentity,
+  namesCopy,
+  type CopyRef,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 
@@ -37,6 +37,8 @@ export interface GatedDeleteTarget {
   readonly logicalId: string;
   readonly physicalId: string;
   readonly resourceType: string;
+  /** The copy's bag, which scopes an id some types share (`namesSameResource`); else the send's. */
+  readonly properties?: Record<string, unknown> | undefined;
   /** `moved-off`: the record that held the id, whose attributes the revert changed. */
   readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
   /** `moved-off`: the record the revert restored; an attribute it shares is no needle. */
@@ -56,33 +58,25 @@ export interface RegistryHolders {
   readonly queued: readonly string[];
 }
 
-// The id itself, or an ARN or path ending in it (a role name inside its ARN): never a longer id.
-function holdsLeaf(value: unknown, needle: string): boolean {
-  if (typeof value === 'string') {
-    return value === needle || value.endsWith(`:${needle}`) || value.endsWith(`/${needle}`);
-  }
-  if (typeof value !== 'object' || value === null) return false;
-  return Object.values(value).some((v) => holdsLeaf(v, needle));
-}
-
 /**
  * The one registry verdict of every rollback delete. A new copy or a created resource is read by
  * dependency, copies a policy kept, attempts and saved reads aside (CloudFormation deletes under a
  * Retain-kept reader; a failed op's own revert decides for it); a moved-off id, or the copy a
- * revert's in-update replacement deletes, by `movedIdReaders`; what a failed create made by a
- * dependency whose record holds its exact physical id.
+ * revert's in-update replacement deletes, by `movedIdReaders`; what a failed create made likewise
+ * by dependency.
  */
 export function registryHolders(
   target: GatedDeleteTarget,
   registry: DeleteRegistry
 ): RegistryHolders {
-  const sorted = (ids: Iterable<string>): string[] => [...new Set(ids)].sort();
   const holding = holdingEntries(registry);
   switch (target.kind) {
     case 'new-copy':
     case 'readopt':
     case 'created':
-      return leftLiveCopyReaders(registry, target.logicalId, targetNeedles(target, registry));
+    case 'recreate-leftover':
+    case 'failed-create':
+      return leftLiveCopyReaders(registry, copyOf(target));
     case 'moved-off':
     case 'in-update-old': {
       // A provider's own in-update replacement is a new copy's delete to CloudFormation: a copy a
@@ -139,77 +133,33 @@ export function registryHolders(
         ),
       };
     }
-    case 'recreate-leftover':
-    case 'failed-create': {
-      const needle = target.physicalId;
-      if (needle.trim() === '') return { leftLive: [], queued: [] };
-      const reads = (logicalId: string, record: ResourceState | undefined): boolean =>
-        logicalId !== target.logicalId &&
-        Array.isArray(record?.dependencies) &&
-        record.dependencies.includes(target.logicalId) &&
-        holdsLeaf(record.properties, needle);
-      return {
-        leftLive: sorted(
-          holding
-            .filter(
-              (r) =>
-                r.attempt === undefined &&
-                r.saved === undefined &&
-                r.byPolicy === undefined &&
-                r.waiting === undefined &&
-                reads(r.logicalId, r.record)
-            )
-            .map((r) => r.logicalId)
-        ),
-        queued: sorted([
-          ...registry.pending.filter((p) => reads(p.logicalId, p.sent)).map((p) => p.logicalId),
-          ...holding
-            .filter((r) => r.waiting === true && reads(r.logicalId, r.record))
-            .map((r) => r.logicalId),
-        ]),
-      };
-    }
   }
 }
 
-/** A recorded value that names one resource: long enough, and not a bare word (`String`). */
-export function isIdentifierLike(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 8 && /[0-9:/._-]/.test(value);
-}
+const copyOf = (target: GatedDeleteTarget): CopyRef & { logicalId: string } => ({
+  logicalId: target.logicalId,
+  physicalId: target.physicalId,
+  resourceType: target.resourceType,
+  properties: target.properties ?? {},
+});
 
-/** The target's id and every identifier its copy's records carry (attributes, an ARN). */
-function targetNeedles(target: GatedDeleteTarget, registry: DeleteRegistry): string[] {
-  const record = registry.records?.[target.logicalId];
-  const own = registry.leftLiveReaders.filter(
-    (r) => r.attempt === undefined && r.saved === undefined && sameCopyIdentity(r, target)
-  );
-  const attributes = [
-    ...Object.values(target.record?.attributes ?? {}),
-    ...own.flatMap((r) => Object.values(r.record.attributes ?? {})),
-    ...(record !== undefined && sameCopyIdentity({ logicalId: target.logicalId, record }, target)
-      ? Object.values(record.attributes ?? {})
-      : []),
-  ];
-  return [target.physicalId, ...attributes.filter(isIdentifierLike)];
-}
-
-/** The only removal from the registry: AWS no longer holds that copy (same id and type). */
-function retire(registry: DeleteRegistry, target: CopyIdentity): void {
+/** The only removal from the registry: AWS no longer holds that resource, under any logical id. */
+function retire(registry: DeleteRegistry, target: CopyRef): void {
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
-    if (r.attempt === undefined && r.saved === undefined && sameCopyIdentity(r, target)) {
+    if (r.attempt === undefined && r.saved === undefined && namesCopy(r.record, target)) {
       registry.leftLiveReaders.splice(i, 1);
     }
   }
 }
 
 /** A delete answered gone (NotFound), or a provider's own replacement deleted the old copy. */
-export function confirmGone(registry: DeleteRegistry, target: CopyIdentity): void {
+export function confirmGone(registry: DeleteRegistry, target: CopyRef): void {
   retire(registry, target);
 }
 
 /** Only a delete that removed the copy: not a skip, a hand-over, or a part left in place. */
-function confirmsRemoval(answer: DeleteAnswer): boolean {
+export function confirmsRemoval(answer: DeleteAnswer): boolean {
   if (answer === undefined) return true;
   return (
     answer.outcome === 'deleted' && answer.leftInPlace === undefined && answer.handedOver !== true
@@ -275,7 +225,8 @@ export interface GatedDeleteRequest {
  * under a reader noted since.
  */
 export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAnswer> {
-  const { target, registry, provider } = req;
+  const { registry, provider } = req;
+  const target = { ...req.target, properties: req.target.properties ?? req.properties };
   const refuseIfHeld = (): void => {
     const holders = registryHolders(target, registry);
     if (holdsAny(holders)) throw deleteHeldError(target, holders);
@@ -304,10 +255,11 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
           : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
     } catch (error) {
       // The copy the record named is gone: another resource holds the name now.
-      if (oldCopyGoneCause(error, target.resourceType) !== undefined) retire(registry, target);
+      if (oldCopyGoneCause(error, target.resourceType) !== undefined)
+        retire(registry, copyOf(target));
       throw error;
     }
-    if (confirmsRemoval(answer)) retire(registry, target);
+    if (confirmsRemoval(answer)) retire(registry, copyOf(target));
     return answer;
   };
 }

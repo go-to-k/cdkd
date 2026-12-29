@@ -1,54 +1,30 @@
 import type { ResourceState } from '../../types/state.js';
 import {
+  namesCopy,
   noteLeftLive,
-  sameCopyIdentity,
   type LeftLiveReader,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
-import { isIdentifierLike } from './delete-gate.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
-function stringLeaves(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (typeof value !== 'object' || value === null) return [];
-  return Object.values(value).flatMap(stringLeaves);
-}
+const makesCopy = (op: CompletedOperation): boolean =>
+  typeof op.physicalId === 'string' &&
+  (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op));
 
-/**
- * The logical ids a bag may read: any record whose physical id, or a recorded attribute value (an
- * ARN, a URL), appears in one of its strings. A journaled bag carries no edges of its own.
- */
-function namedDependencies(
-  properties: unknown,
-  stateResources: Record<string, ResourceState>,
-  self: string
-): string[] {
-  const leaves = stringLeaves(properties);
-  if (leaves.length === 0) return [];
-  return Object.entries(stateResources)
-    .filter(([id, record]) => {
-      if (id === self || typeof record !== 'object' || record === null) return false;
-      const names = [
-        ...(typeof record.physicalId === 'string' && record.physicalId !== ''
-          ? [record.physicalId]
-          : []),
-        ...Object.values(record.attributes ?? {}).filter(isIdentifierLike),
-      ];
-      return leaves.some((leaf) => names.some((name) => leaf === name || leaf.includes(name)));
-    })
-    .map(([id]) => id);
-}
-
-const union = (...lists: ReadonlyArray<readonly unknown[] | undefined>): string[] => [
-  ...new Set(lists.flatMap((l) => (l ?? []).filter((v): v is string => typeof v === 'string'))),
-];
+const copyOf = (
+  op: CompletedOperation
+): Pick<ResourceState, 'physicalId' | 'resourceType' | 'properties'> => ({
+  physicalId: op.physicalId ?? '',
+  resourceType: op.resourceType,
+  properties: op.properties ?? {},
+});
 
 /**
  * Every copy the journal says may be live goes in the registry before the replay acts: a
  * replacement's two copies, a created resource, a custom resource's forward id, a failed create.
- * Its reads are the widest any record of it shows. While a record names one it holds nothing; only
- * a confirmed delete removes it.
+ * A copy a record names reads that record's dependencies; one none names (its save never landed)
+ * reads anything. While a record names one it holds nothing; only a confirmed delete removes it.
  */
 export function seedMayBeLive(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'>,
@@ -56,81 +32,68 @@ export function seedMayBeLive(
   ops: { completed?: readonly CompletedOperation[]; failed?: readonly FailedOperation[] }
 ): void {
   const seeds: LeftLiveReader[] = [];
-  const seed = (logicalId: string, record: ResourceState): void => {
-    if (typeof record.physicalId !== 'string' || record.physicalId === '') return;
-    seeds.push({ logicalId, record, seeded: true });
-  };
-  const named = (
+  const completed = ops.completed ?? [];
+  // What this segment's deploy made: a copy no record from before it, nor a record it left
+  // untouched, names. Its old records were written before, so they name none of these.
+  const changed = new Set(completed.map((op) => op.logicalId));
+  const before = [
+    ...completed.flatMap((op) => (op.previousState === undefined ? [] : [op.previousState])),
+    ...Object.entries(stateResources)
+      .filter(([id]) => !changed.has(id))
+      .map(([, record]) => record),
+  ];
+  const made = completed
+    .flatMap((op) => (makesCopy(op) ? [copyOf(op)] : []))
+    .filter((copy) => !before.some((record) => namesCopy(record, copy)));
+  const seed = (
     logicalId: string,
-    physicalId: string,
-    resourceType: string
-  ): ResourceState | undefined => {
-    const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
-    return record !== undefined &&
-      sameCopyIdentity({ logicalId, record }, { logicalId, physicalId, resourceType })
-      ? record
-      : undefined;
+    record: ResourceState,
+    extra: Pick<LeftLiveReader, 'readsUnknown' | 'predates'> = {}
+  ): void => {
+    if (typeof record.physicalId !== 'string' || record.physicalId === '') return;
+    seeds.push({ logicalId, record, seeded: true, ...extra });
   };
-  for (const op of ops.completed ?? []) {
+  // The copy's own record, or none: a record of another copy says nothing of what this one reads.
+  const seedCopy = (
+    logicalId: string,
+    copy: { physicalId: string; resourceType: string; properties: Record<string, unknown> }
+  ): void => {
+    const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
+    if (record !== undefined && namesCopy(record, copy)) seed(logicalId, record);
+    else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });
+  };
+  for (const op of completed) {
     if (typeof op.physicalId !== 'string') continue;
     const prev = op.previousState;
-    const current = named(op.logicalId, op.physicalId, op.resourceType);
+    const copy = copyOf(op);
+    const record = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
     // An earlier pass's landed delete of the new copy: its fate is closed.
     const gone = op.reversal?.newCopyDeleted !== undefined;
     // A created resource another copy's record replaced went with a later segment's step; one with
     // no record at all (its save never landed) may still be live.
     const createdOpen =
-      op.changeType !== 'CREATE' ||
-      current !== undefined ||
-      !Object.hasOwn(stateResources, op.logicalId);
-    if (
-      !gone &&
-      createdOpen &&
-      (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op))
-    ) {
-      const properties = current?.properties ?? op.properties ?? {};
-      seed(op.logicalId, {
-        ...(current ?? {}),
-        physicalId: op.physicalId,
-        resourceType: current?.resourceType ?? op.resourceType,
-        properties,
-        dependencies: union(
-          current?.dependencies,
-          prev?.dependencies,
-          namedDependencies(op.properties, stateResources, op.logicalId),
-          namedDependencies(properties, stateResources, op.logicalId)
-        ),
-      });
-    }
+      op.changeType !== 'CREATE' || record === undefined || namesCopy(record, copy);
+    if (!gone && createdOpen && makesCopy(op)) seedCopy(op.logicalId, copy);
     if (
       prev !== undefined &&
       isReplacementOp(op) &&
       (op.oldResourceRetained === true || op.oldResourceMaySurvive !== undefined)
     ) {
-      seed(op.logicalId, {
-        ...prev,
-        dependencies: union(
-          prev.dependencies,
-          namedDependencies(prev.properties, stateResources, op.logicalId)
-        ),
-      });
+      seed(op.logicalId, prev, { predates: made });
     }
   }
   for (const op of ops.failed ?? []) {
     if (typeof op.physicalId !== 'string' || op.changeType === 'DELETE') continue;
-    const prev = op.previousState;
-    if (op.changeType === 'UPDATE' && prev?.physicalId === op.physicalId) continue;
-    const current = named(op.logicalId, op.physicalId, op.resourceType);
-    seed(op.logicalId, {
+    const copy = {
       physicalId: op.physicalId,
       resourceType: op.resourceType,
       properties: op.attemptedProperties ?? {},
-      dependencies: union(
-        current?.dependencies,
-        prev?.dependencies,
-        namedDependencies(op.attemptedProperties, stateResources, op.logicalId)
-      ),
-    });
+    };
+    // An in-place update's copy is the previous record's resource, which the record names.
+    if (op.changeType === 'UPDATE' && namesCopy(op.previousState, copy)) continue;
+    seedCopy(op.logicalId, copy);
   }
   noteLeftLive(queue.leftLiveReaders, seeds);
 }
