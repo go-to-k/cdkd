@@ -9,6 +9,7 @@ const { wrap } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),
 }));
+vi.mock('@aws-sdk/client-auto-scaling', (orig) => wrap(orig, 'AutoScalingClient'));
 vi.mock('@aws-sdk/client-cloudwatch-logs', (orig) => wrap(orig, 'CloudWatchLogsClient'));
 vi.mock('@aws-sdk/client-docdb', (orig) => wrap(orig, 'DocDBClient'));
 vi.mock('@aws-sdk/client-dynamodb', (orig) => wrap(orig, 'DynamoDBClient'));
@@ -23,6 +24,8 @@ vi.mock('@aws-sdk/client-kinesis', (orig) => wrap(orig, 'KinesisClient'));
 vi.mock('@aws-sdk/client-lambda', (orig) => wrap(orig, 'LambdaClient'));
 vi.mock('@aws-sdk/client-neptune', (orig) => wrap(orig, 'NeptuneClient'));
 vi.mock('@aws-sdk/client-rds', (orig) => wrap(orig, 'RDSClient'));
+vi.mock('@aws-sdk/client-s3', (orig) => wrap(orig, 'S3Client'));
+vi.mock('@aws-sdk/client-s3-control', (orig) => wrap(orig, 'S3ControlClient'));
 vi.mock('@aws-sdk/client-s3vectors', (orig) => wrap(orig, 'S3VectorsClient'));
 vi.mock('@aws-sdk/client-ssm', (orig) => wrap(orig, 'SSMClient'));
 vi.mock('@aws-sdk/client-sts', (orig) => wrap(orig, 'STSClient'));
@@ -72,7 +75,13 @@ const BUS_CASE: TypeCase = {
   createOnly: createOnlyOf('AWS::Events::EventBus'),
   exempt: {},
   targets: [],
-  bags: [{ name: 'tagged', bag: { Name: 'bus', Tags: [{ Key: 'k1', Value: 'v1' }] } }],
+  bags: [
+    { name: 'tagged', bag: { Name: 'bus', Tags: [{ Key: 'k1', Value: 'v1' }] } },
+    {
+      name: 'a policy',
+      bag: { Name: 'bus', Policy: { Version: '2012-10-17', Statement: [{ Sid: 's', Effect: 'Allow' }] } },
+    },
+  ],
 };
 
 const cases = [
@@ -122,6 +131,16 @@ const dbReads = (id: string): Record<string, OutputOverride> => ({
 const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => {
   if (/::(RDS|DocDB|Neptune)::/.test(type)) return dbReads(id);
   switch (type) {
+    case 'AWS::AutoScaling::AutoScalingGroup':
+      return {
+        DescribeAutoScalingGroupsCommand: () => ({
+          AutoScalingGroups: [
+            { AutoScalingGroupName: id, AutoScalingGroupARN: 'arn:g', Instances: [], Tags: LIST },
+          ],
+        }),
+      };
+    case 'AWS::S3Express::DirectoryBucket':
+      return { ListTagsForResourceCommand: () => ({ Tags: LIST }) };
     case 'AWS::ElastiCache::CacheCluster':
       return {
         DescribeCacheClustersCommand: () => ({
@@ -206,6 +225,10 @@ const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => 
   return {};
 };
 
+const logsOf = (input: Record<string, unknown>): unknown =>
+  (input['CloudwatchLogsExportConfiguration'] as { EnableLogTypes?: string[] } | undefined)
+    ?.EnableLogTypes;
+
 /** What a copy killed right after its creating call reads as, where the shared reads say otherwise. */
 const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, OutputOverride> => {
   // What a later write sets, so a wait for it ends.
@@ -217,7 +240,7 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
       ModifyDBClusterCommand: (input) => {
         applied = {
           ...input,
-          EnabledCloudwatchLogsExports: bag['EnableCloudwatchLogsExports'],
+          EnabledCloudwatchLogsExports: logsOf(input),
           VpcSecurityGroups: ((input['VpcSecurityGroupIds'] ?? []) as string[]).map((sg) => ({
             VpcSecurityGroupId: sg,
             Status: 'active',
@@ -251,7 +274,7 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
   if (type === 'AWS::RDS::DBInstance') {
     return {
       ModifyDBInstanceCommand: (input) => {
-        applied = { ...input, EnabledCloudwatchLogsExports: bag['EnableCloudwatchLogsExports'] };
+        applied = { ...input, EnabledCloudwatchLogsExports: logsOf(input) };
         return {};
       },
       AddRoleToDBInstanceCommand: (input) => {
@@ -419,6 +442,9 @@ const scopeOf = (
 
 const CREATING_COMMAND = /^(Create|Put|Restore)/;
 
+/** Types with a case whose `create()` writes after the creating call: a case that loses it is seen. */
+const WRITES_LATER = new Set<string>();
+
 describe('the re-create marker through every listed provider (#9625)', () => {
   it('has a case for every listed type', () => {
     const covered = new Set(cases.map((c) => c.resourceType));
@@ -472,6 +498,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
               lines.map((line) => (JSON.parse(line) as [string])[0]);
             const sent = names(inputsOfOutcome(made));
             const later = sent.slice(sent.findIndex((n) => CREATING_COMMAND.test(n)) + 1);
+            if (later.length > 0) WRITES_LATER.add(type);
             const completed = await withoutWaits(() =>
               record(() => {
                 armFor(arm as TypeCase, {});
@@ -506,7 +533,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
               line.includes(RECREATE_MARKER_TAG_KEY)
             );
             expect(removals).toHaveLength(1);
-            expect(removals[0]).toMatch(/^\["(Untag|RemoveTags)/);
+            expect(removals[0]).toMatch(/^\["(Untag|RemoveTags|DeleteTags)/);
             const settled = await record(() => {
               armFor(arm as TypeCase, bag);
               return provider.update(
@@ -526,4 +553,107 @@ describe('the re-create marker through every listed provider (#9625)', () => {
       }
     }
   }
+
+  it.each<[string, string, Bag, Record<string, OutputOverride>]>([
+    [
+      'AWS::IAM::Role',
+      'r',
+      { ManagedPolicyArns: ['arn:mine'], Policies: [{ PolicyName: 'mine', PolicyDocument: {} }] },
+      {
+        ListAttachedRolePoliciesCommand: () => ({ AttachedPolicies: [{ PolicyArn: 'arn:foreign' }] }),
+        ListRolePoliciesCommand: () => ({ PolicyNames: ['foreign'] }),
+        GetRolePolicyCommand: () => ({ PolicyName: 'foreign', PolicyDocument: '%7B%7D' }),
+      },
+    ],
+    [
+      'AWS::IAM::User',
+      'u',
+      { ManagedPolicyArns: ['arn:mine'], Groups: ['mine'] },
+      {
+        GetUserCommand: () => ({ User: { UserName: 'u', Arn: 'arn:u', UserId: 'AIDAX' } }),
+        ListAttachedUserPoliciesCommand: () => ({ AttachedPolicies: [{ PolicyArn: 'arn:foreign' }] }),
+        ListGroupsForUserCommand: () => ({ Groups: [{ GroupName: 'foreign' }] }),
+        ListUserPoliciesCommand: () => ({ PolicyNames: [] }),
+      },
+    ],
+    [
+      'AWS::IAM::ManagedPolicy',
+      'arn:aws:iam::123456789012:policy/mp',
+      { ManagedPolicyName: 'mp', PolicyDocument: {}, Roles: ['mine'] },
+      {
+        GetPolicyCommand: () => ({ Policy: { PolicyName: 'mp', DefaultVersionId: 'v1', Path: '/' } }),
+        GetPolicyVersionCommand: () => ({ PolicyVersion: { Document: '%7B%7D' } }),
+        ListEntitiesForPolicyCommand: () => ({
+          PolicyRoles: [{ RoleName: 'foreign' }],
+          PolicyUsers: [],
+          PolicyGroups: [],
+        }),
+      },
+    ],
+  ])('%s: completing a copy keeps what another owner attached', async (type, id, bag, reads) => {
+    const c = cases.find((candidate) => candidate.resourceType === type)!;
+    const done = await withoutWaits(() =>
+      record(() => {
+        armFor({ physicalId: id, arm: c.bags[0]!.arm ?? c.arm } as TypeCase, {});
+        addOutputOverrides(reads);
+        return completeMarkedCopy(scopeOf(c.provider(), type, id, bag), undefined);
+      })
+    );
+    expect(done, JSON.stringify(done)).toMatchObject({ threw: false });
+    const wrote = inputsOfOutcome(done).join('\n');
+    expect(wrote).toContain('mine');
+    expect(wrote).not.toContain('foreign');
+  });
+
+  it.each<[string, string, unknown]>([
+    ['AWS::ElastiCache::CacheCluster', 'DescribeCacheClustersCommand', { CacheClusters: [{ CacheClusterStatus: 'creating' }] }],
+    ['AWS::RDS::DBProxy', 'DescribeDBProxiesCommand', { DBProxies: [{ Status: 'creating' }] }],
+    ['AWS::RDS::DBProxyEndpoint', 'DescribeDBProxyEndpointsCommand', { DBProxyEndpoints: [{ Status: 'creating' }] }],
+    ['AWS::GameLift::GameServerGroup', 'DescribeGameServerGroupCommand', { GameServerGroup: { Status: 'ACTIVATING' } }],
+    ['AWS::SSM::Document', 'DescribeDocumentCommand', { Document: { Status: 'Creating' } }],
+    ['AWS::DocDB::DBCluster', 'DescribeDBClustersCommand', { DBClusters: [{ Status: 'creating' }] }],
+    ['AWS::DocDB::DBInstance', 'DescribeDBInstancesCommand', { DBInstances: [{ DBInstanceStatus: 'creating' }] }],
+    ['AWS::Neptune::DBCluster', 'DescribeDBClustersCommand', { DBClusters: [{ Status: 'creating' }] }],
+    ['AWS::Neptune::DBInstance', 'DescribeDBInstancesCommand', { DBInstances: [{ DBInstanceStatus: 'creating' }] }],
+    ['AWS::RDS::DBCluster', 'DescribeDBClustersCommand', { DBClusters: [{ Status: 'creating' }] }],
+    ['AWS::RDS::DBInstance', 'DescribeDBInstancesCommand', { DBInstances: [{ DBInstanceStatus: 'creating' }] }],
+    ['AWS::DynamoDB::Table', 'DescribeTableCommand', { Table: { TableStatus: 'CREATING' } }],
+    ['AWS::Kinesis::Stream', 'DescribeStreamSummaryCommand', { StreamDescriptionSummary: { StreamStatus: 'CREATING' } }],
+    ['AWS::KinesisFirehose::DeliveryStream', 'DescribeDeliveryStreamCommand', { DeliveryStreamDescription: { DeliveryStreamStatus: 'CREATING' } }],
+    ['AWS::Lambda::Function', 'GetFunctionCommand', { Configuration: { State: 'Pending' } }],
+  ])('%s: a copy AWS is still creating is refused', async (type, command, answer) => {
+    const c = cases.find((candidate) => candidate.resourceType === type)!;
+    const outcome = await withoutWaits(() =>
+      record(() => {
+        armFor({ physicalId: c.physicalId, arm: c.bags[0]!.arm ?? c.arm } as TypeCase, {});
+        addOutputOverrides({ [command]: () => answer as Record<string, unknown> });
+        return completeMarkedCopy(scopeOf(c.provider(), type, c.physicalId, c.bags[0]!.bag), undefined);
+      })
+    );
+    expect(JSON.stringify(outcome)).toContain('An earlier rollback re-created');
+    expect(inputsOfOutcome(outcome)).toEqual([]);
+  });
+
+  it('the cases above exercise a later write for each type that has one', () => {
+    expect([...WRITES_LATER].sort()).toMatchInlineSnapshot(`
+      [
+        "AWS::AutoScaling::AutoScalingGroup",
+        "AWS::DocDB::DBCluster",
+        "AWS::DynamoDB::Table",
+        "AWS::ECR::Repository",
+        "AWS::Events::EventBus",
+        "AWS::IAM::ManagedPolicy",
+        "AWS::IAM::Role",
+        "AWS::IAM::User",
+        "AWS::Kinesis::Stream",
+        "AWS::Lambda::Function",
+        "AWS::Logs::LogGroup",
+        "AWS::Neptune::DBCluster",
+        "AWS::RDS::DBCluster",
+        "AWS::RDS::DBInstance",
+        "AWS::S3Express::DirectoryBucket",
+        "AWS::S3Vectors::VectorBucket",
+      ]
+    `);
+  });
 });

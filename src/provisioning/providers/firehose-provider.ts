@@ -1,4 +1,5 @@
 import {
+  DescribeDeliveryStreamCommand,
   FirehoseClient,
   type DescribeDeliveryStreamCommandOutput,
   type DeliveryStreamDescription,
@@ -474,6 +475,14 @@ export class FirehoseProvider implements ResourceProvider {
 
   mapS3ConfigToUpdate(config: Record<string, unknown>): S3DestinationUpdate {
     return mapS3ConfigToUpdate.call(this, config);
+  }
+
+  async createPendingStatus(physicalId: string): Promise<string | undefined> {
+    const { DeliveryStreamDescription: stream } = await this.getClient().send(
+      new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
+    );
+    const status = stream?.DeliveryStreamStatus;
+    return status === 'ACTIVE' ? undefined : (status ?? 'unknown');
   }
 
   unsettledInTransition(

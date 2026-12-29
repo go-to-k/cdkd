@@ -144,8 +144,8 @@ the old name reads its tags:
 
 | The resource there | What the re-run does |
 | --- | --- |
-| Carries the journaled token | Records it and creates nothing. Declared properties AWS does not show, or shows with another value, are sent; nothing else on it is changed |
-| Carries the journaled token, but AWS is still creating it, or cdkd cannot read all of it | Refuses with `ROLLBACK_RECREATE_UNFINISHED` and keeps the journal. Re-run once the resource is ready |
+| Carries the journaled token | Records it and creates nothing. Declared properties AWS does not show, or shows with another value, are sent; an entry someone else added to a list cdkd adds to item by item, such as a role's attached policies, stays |
+| Carries the journaled token, but AWS is still creating it, reports it failed, or cdkd cannot read all of it | Refuses with `ROLLBACK_RECREATE_UNFINISHED` and keeps the journal. Re-run once the resource is ready, or delete it first if it failed |
 | Has no token, or another one | Refuses with `ROLLBACK_RECREATE_ID_HELD` and keeps the journal, when its AWS-assigned id shows it is another resource. A type without such an id sends the create, and the rollback fails with AWS's own "already exists" error |
 
 cdkd removes the tag once the journal, or a recorded AWS-assigned id, proves the
@@ -153,15 +153,19 @@ copy without it, and never records it in state. If cdkd cannot remove it, it
 prints a warning that names the tag: remove it by hand if a later
 `cdkd rollback` does not, or `cdkd drift` keeps reporting it.
 
+One thing a re-run does not redo: a DB cluster restored to a point in time, with no
+declared `BackupRetentionPeriod`, keeps its source's retention when the run was
+killed before cdkd reset it to one day.
+
 The tag is sent for these types, when cdkd creates them through its SDK
-provider: `AWS::DynamoDB::Table`, `AWS::ECR::Repository`,
+provider: `AWS::AutoScaling::AutoScalingGroup`, `AWS::DynamoDB::Table`, `AWS::ECR::Repository`,
 `AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup`,
 `AWS::Events::EventBus`, `AWS::GameLift::GameServerGroup`,
 `AWS::IAM::ManagedPolicy`, `AWS::IAM::Role`, `AWS::IAM::User`,
 `AWS::Kinesis::Stream`, `AWS::KinesisFirehose::DeliveryStream`,
 `AWS::Lambda::Function`, `AWS::Logs::LogGroup`, `AWS::RDS::DBProxy`,
-`AWS::RDS::DBProxyEndpoint`, `AWS::S3Vectors::VectorBucket`,
-`AWS::SSM::Document`, and the DB cluster, DB instance and DB subnet group types
+`AWS::RDS::DBProxyEndpoint`, `AWS::S3Express::DirectoryBucket`,
+`AWS::S3Vectors::VectorBucket`, `AWS::SSM::Document`, and the DB cluster, DB instance and DB subnet group types
 of RDS, DocumentDB and Neptune. Every other type, a resource that already has 50
 tags or its own tag under this key, and a journal written by an older cdkd are
 handled without it: if the re-run is refused, delete the copy by hand, then

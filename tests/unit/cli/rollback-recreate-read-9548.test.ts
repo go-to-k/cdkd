@@ -680,6 +680,62 @@ describe('a re-run proves a copy by the tag its re-create carried (#9625)', () =
     expect(warned()).toContain(`the re-created R keeps the tag ${MARKER}: it could not be removed: `);
   });
 
+  it.each<[string, () => void]>([
+    [
+      'the deleted copy recorded no identity',
+      () => {
+        delete (journaled()[0]!.previousState!.attributes as Bag)['RoleId'];
+      },
+    ],
+    [
+      'the saved copy has none',
+      () => {
+        const make = provider.create.getMockImplementation()!;
+        provider.create.mockImplementation(async (...args: unknown[]) => ({
+          ...(await make(...args)),
+          attributes: {},
+        }));
+      },
+    ],
+    [
+      "the forward run's own copy may be live",
+      () => {
+        delete journaled()[0]!.forwardCopyLeft;
+      },
+    ],
+  ])('with no stamp the tag stays when %s', async (_name, arrange) => {
+    install();
+    arrange();
+    failRewrites = 9;
+    await run();
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(carriesMarker()).toBe(true);
+    expect(warned()).toContain('the journal could not record the re-create');
+  });
+
+  it("removes the tag against the copy's own recorded identity, on the first run and on a re-run", async () => {
+    install();
+    await run();
+    const identityOf = (call: unknown[]): unknown =>
+      (call[5] as { recordedAttributes?: Bag }).recordedAttributes?.['RoleId'];
+    expect(provider.update.mock.calls.map(identityOf)).toEqual(['rid-new-1']);
+    restore(snapshots.find((s) => s.after === 'stamp')!);
+    provider.update.mockClear();
+    await run();
+    expect(provider.update.mock.calls.map(identityOf)).toEqual(['rid-new-1']);
+  });
+
+  it('keeps the tag out of the record when the create reports what it sent', async () => {
+    const make = provider.create.getMockImplementation()!;
+    provider.create.mockImplementation(async (logicalId: string, type: string, props: Bag) => ({
+      ...(await make(logicalId, type, props)),
+      effectiveProperties: structuredClone(props),
+    }));
+    install();
+    expect(await run()).toBeUndefined();
+    expect(JSON.stringify(world.state)).not.toContain(MARKER);
+  });
+
   it("a user's own tag under the key is sent and kept as declared", async () => {
     declared = { Tags: [{ Key: MARKER, Value: 'mine' }] };
     install();

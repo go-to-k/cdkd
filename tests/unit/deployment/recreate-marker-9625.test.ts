@@ -121,7 +121,7 @@ describe('completing a half-made copy (#9625)', () => {
     return { desired, previous, context };
   };
 
-  it('sends what AWS lacks or holds differently, never a create-only key, Code or Tags', async () => {
+  it('sends what AWS lacks or holds differently, never a create-only key, Code, Attachments or Tags', async () => {
     live = { Path: '/p/', Description: 'aws' };
     const desired = {
       RoleName: 'r',
@@ -129,6 +129,7 @@ describe('completing a half-made copy (#9625)', () => {
       Description: 'declared',
       MaxSessionDuration: 7200,
       Code: { ZipFile: 'z' },
+      Attachments: [{ Key: 'SourceUrl', Values: ['s3://b/k'] }],
       Tags: [{ Key: 'k', Value: 'v' }],
       Unset: undefined,
     };
@@ -142,6 +143,29 @@ describe('completing a half-made copy (#9625)', () => {
     expect(context.replayingState).toBe(true);
     // The provider's identity check needs the copy's own identity, not the deleted one's.
     expect(context.recordedAttributes).toMatchObject({ RoleId: 'new', Arn: 'arn:new' });
+  });
+
+  it("never names another owner's entries as the baseline, nor takes them for something missing", async () => {
+    live = { Attached: ['a', 'foreign'], Inline: [{ N: 'x', D: 1 }], Doc: { mine: 1, theirs: 2 } };
+    const desired = { Attached: ['a'], Inline: [{ N: 'x', D: 1 }, { N: 'y', D: 2 }], Doc: { mine: 3 } };
+    await completeMarkedCopy(scope(desired), 'new');
+    const { previous, context } = call();
+    expect(previous).toEqual({ Attached: ['a'], Inline: [{ N: 'x', D: 1 }] });
+    expect([...context.unsettledProperties!]).toEqual(['Doc', 'Inline']);
+    provider.update.mockClear();
+    live = { Attached: ['foreign', 'a'] };
+    await completeMarkedCopy(scope({ Attached: ['a'] }), 'new');
+    expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a copy whose status is not the one its create waits for', async () => {
+    const waiting = scope({ Lacks: 'x' }, { createPendingStatus: async () => 'incompatible-network' });
+    await expect(completeMarkedCopy(waiting, 'new')).rejects.toThrow(
+      'AWS reports it as incompatible-network'
+    );
+    expect(provider.update).not.toHaveBeenCalled();
+    await completeMarkedCopy(scope({ Lacks: 'x' }, { createPendingStatus: async () => undefined }), 'n');
+    expect(provider.update).toHaveBeenCalledTimes(1);
   });
 
   it('refuses, before anything is sent, an update that would replace the copy', async () => {

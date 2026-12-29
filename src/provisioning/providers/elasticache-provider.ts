@@ -440,6 +440,12 @@ export class ElastiCacheProvider implements ResourceProvider {
     return isNotFoundError.call(this, error, faultName);
   }
 
+  async createPendingStatus(physicalId: string, resourceType: string): Promise<string | undefined> {
+    if (resourceType !== 'AWS::ElastiCache::CacheCluster') return undefined;
+    const status = (await this.describeCacheCluster(physicalId))?.CacheClusterStatus;
+    return status === 'available' ? undefined : (status ?? 'unknown');
+  }
+
   describeCacheCluster(cacheClusterId: string) {
     return describeCacheCluster.call(this, cacheClusterId);
   }

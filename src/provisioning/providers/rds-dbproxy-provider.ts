@@ -187,6 +187,14 @@ export class RDSDBProxyProvider implements ResourceProvider {
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return D_B_PROXY_READBACK_KEYS;
   }
+  async createPendingStatus(physicalId: string): Promise<string | undefined> {
+    const { DBProxies: proxies } = await this.getClient().send(
+      new DescribeDBProxiesCommand({ DBProxyName: physicalId })
+    );
+    const status = proxies?.[0]?.Status;
+    return status === 'available' ? undefined : (status ?? 'unknown');
+  }
+
   readCurrentState(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound> {
     return readCurrentState.call(this, physicalId);
   }

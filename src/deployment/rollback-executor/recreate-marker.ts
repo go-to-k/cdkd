@@ -1,3 +1,4 @@
+import { deepEqual } from './plan/classify.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
 import { createSecretMasker } from '../secret-redaction.js';
@@ -45,6 +46,7 @@ const MAX_TAGS = 50;
  * `update()` can write too, or a half-made copy is recorded as whole: no other type may be added.
  */
 export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
+  'AWS::AutoScaling::AutoScalingGroup',
   'AWS::DocDB::DBCluster',
   'AWS::DocDB::DBInstance',
   'AWS::DocDB::DBSubnetGroup',
@@ -69,6 +71,7 @@ export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::RDS::DBProxy',
   'AWS::RDS::DBProxyEndpoint',
   'AWS::RDS::DBSubnetGroup',
+  'AWS::S3Express::DirectoryBucket',
   'AWS::S3Vectors::VectorBucket',
   'AWS::SSM::Document',
 ]);
@@ -158,8 +161,8 @@ export interface MarkedCopyScope {
 
 /**
  * An earlier run can die between the creating call and the ones after it, so a proven copy may lack
- * what the provider writes later: only what AWS does not show is sent, as additions, so nothing
- * another owner put on the copy is removed.
+ * what the provider writes later. Only that is sent, against a baseline naming no entry the template
+ * does not declare, or the provider would detach what another owner attached meanwhile.
  */
 export async function completeMarkedCopy(
   s: MarkedCopyScope,
@@ -170,8 +173,11 @@ export async function completeMarkedCopy(
   const declared = new Set(
     Object.keys(desired).filter((key) => desired[key] !== undefined && desired[key] !== null)
   );
-  const moving = await inTransition(s, declared);
-  if (moving) throw unfinishedCopyRefusal(s, 'AWS is still creating it');
+  const pending = await provider.createPendingStatus?.(physicalId, oldType);
+  if (pending !== undefined) {
+    throw unfinishedCopyRefusal(s, `AWS reports it as ${displaySafe(pending)}`);
+  }
+  if (await inTransition(s, declared)) throw unfinishedCopyRefusal(s, 'AWS is still creating it');
   const createOnly = new Set(
     (await getCreateOnlyPropertyPaths(oldType))
       .filter((path) => path.length === 1)
@@ -183,6 +189,7 @@ export async function completeMarkedCopy(
     )
   );
   let missing: string[] = [];
+  const held: Record<string, unknown> = {};
   if (names.size > 0) {
     // A recorded list item AWS lacks reads as detached by someone else, so as held: name no lists.
     const recorded = Object.fromEntries(
@@ -199,9 +206,15 @@ export async function completeMarkedCopy(
     missing = [...names]
       .filter(
         (key) =>
-          !Object.hasOwn(live, key) || sentValueUnheld(cmp, key, desired, sent, live, physicalId)
+          !Object.hasOwn(live, key) ||
+          (sentValueUnheld(cmp, key, desired, sent, live, physicalId) &&
+            !holdsEveryEntry(desired[key], live[key]))
       )
       .sort();
+    for (const key of missing) {
+      const own = declaredPart(desired[key], live[key]);
+      if (own !== undefined) held[key] = own;
+    }
   }
   const attributes = await liveAttributes(s, identity);
   let updated: Awaited<ReturnType<typeof updateWithRollbackRetry>>;
@@ -209,9 +222,8 @@ export async function completeMarkedCopy(
     s.ctx.logger.debug(
       safeMsg`  Rollback: completing ${shownLogicalId(op.logicalId)}: ${missing.map((key) => displaySafe(key)).join(', ')}`
     );
-    const previous = Object.fromEntries(
-      Object.entries(desired).filter(([key]) => !missing.includes(key))
-    );
+    const settled = Object.entries(desired).filter(([key]) => !missing.includes(key));
+    const previous = { ...Object.fromEntries(settled), ...held };
     updated = await sendUpdate(s, desired, previous, {
       recordedAttributes: attributes,
       // Without it a revert that adds a property reads as one over a removal, which some skip.
@@ -231,7 +243,27 @@ export async function completeMarkedCopy(
 }
 
 /** Never read back, and always part of the creating call: re-sending it would only redeploy it. */
-const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Code']);
+const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Attachments', 'Code']);
+
+const heldEntry = (declared: unknown, live: readonly unknown[]): boolean =>
+  live.some((entry) => deepEqual(entry, declared));
+
+function holdsEveryEntry(declared: unknown, live: unknown): boolean {
+  return (
+    Array.isArray(declared) &&
+    Array.isArray(live) &&
+    declared.every((entry) => heldEntry(entry, live))
+  );
+}
+
+/** What AWS holds of a declared value; an object is left out, since its members can be another's. */
+function declaredPart(declared: unknown, live: unknown): unknown {
+  if (live === undefined || live === null) return undefined;
+  if (Array.isArray(live)) {
+    return Array.isArray(declared) ? declared.filter((entry) => heldEntry(entry, live)) : undefined;
+  }
+  return typeof live === 'object' ? undefined : live;
+}
 
 async function inTransition(s: MarkedCopyScope, names: ReadonlySet<string>): Promise<boolean> {
   const { provider, physicalId, op, oldType, desired } = s;
@@ -318,7 +350,8 @@ function sendUpdate(
     s.isInterrupted,
     s.secrets,
     s.mask,
-    ctx.logOnlyNeedlesFor?.(op.logicalId)
+    ctx.logOnlyNeedlesFor?.(op.logicalId),
+    true
   );
 }
 
@@ -357,8 +390,8 @@ function unfinishedCopyRefusal(s: MarkedCopyScope, why: string): Error {
     new CdkdError(
       `An earlier rollback re-created ${refusalLogicalId(s.op.logicalId)} ` +
         `(${refusalResourceType(s.oldType)}) and stopped before it was recorded, and ${why}. ` +
-        `Nothing was created again and the journal is kept: wait until the resource is ready, then ` +
-        `re-run ${rerun}.`,
+        `Nothing was created again and the journal is kept: wait until the resource is ready, or ` +
+        `delete it if AWS reports it failed, then re-run ${rerun}.`,
       'ROLLBACK_RECREATE_UNFINISHED'
     )
   );
