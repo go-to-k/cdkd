@@ -832,6 +832,29 @@ describe('a replica key the record keeps as a secret', () => {
   });
 });
 
+it.each([[LOCAL], [REMOTE], [LOCAL, REMOTE]].map((holders) => [holders] as const))(
+  'a revert that completes an older baseline keeps each replica under its Region, key by reference in %s',
+  async (holders) => {
+    world = newWorld([LOCAL, REMOTE]);
+    const keyOf = (region: string, secret: string): string =>
+      (holders as string[]).includes(region) ? secret : `key-of-${region}`;
+    for (const [region, one] of Object.entries(world.regions)) {
+      Object.assign(one, { tableClass: 'STANDARD', kmsKey: keyOf(region, 'plain-secret-1') });
+      setStreamTags(region, tag('team', 'core'));
+    }
+    const replicas = [REMOTE, LOCAL].map((Region) => ({
+      ...{ Region, TableClass: 'STANDARD', ...withStreamTags([tag('team', 'core')]) },
+      SSESpecification: { KMSMasterKeyId: keyOf(Region, PW) },
+    }));
+    await deployed(replicas, 'a baseline of an older cdkd');
+    state.resources['T']!.properties!['SSESpecification'] = { SSEEnabled: true, SSEType: 'KMS' };
+    setStreamTags(REMOTE, tag('team', 'hand'));
+    expect(await code('--revert', '--yes')).toBe(0);
+    for (const one of replicas) expect(observedIn(one.Region)).toMatchObject(one);
+    expect(await code()).toBe(0);
+  }
+);
+
 describe('a member the record says nothing certain about', () => {
   const plain = [tag('team', 'core')];
   const start = async (replica: Bag, baseline: Baseline): Promise<void> => {
