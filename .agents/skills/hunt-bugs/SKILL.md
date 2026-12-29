@@ -6,12 +6,9 @@ argument-hint: "[area hint, e.g. 'custom resources' | 'UPDATE paths' | 'CFn intr
 
 # cdkd Bug Hunt
 
-Find latent cdkd bugs the way real users hit them: write a small CDK app using a
-resource / config / CFn notation **cdkd has not exercised yet**, deploy it to
-real AWS, and watch what breaks — on deploy AND destroy. Reading the source finds
-*suspected* bugs; deploying finds *real* ones. Exploratory and possibly
-expensive, acceptable only because every deployed resource is destroyed and
-verified gone ("Cleanup is non-negotiable" below).
+Exercise untested CDK configurations and CloudFormation expressions on real
+AWS. Source reading suggests bugs. Confirm them live and verify every resource
+is gone (§5).
 
 ## Core principles
 
@@ -26,9 +23,9 @@ verified gone ("Cleanup is non-negotiable" below).
    ```bash
    grep -rln "BucketDeployment\|addEventNotification\|logRetention\|AwsCustomResource\|LambdaRestApi\|NodejsFunction" tests/integration/
    ```
-4. **Parallelize, ~4-5 in flight, from ONE pre-synthesized assembly**:
-   parallel re-synths collide on the `cdk.out` lock. `npx cdk synth -q` once,
-   then `node dist/cli.js deploy <Stack> -a "$HUNT_DIR/cdk.out" ...` per stack.
+4. **Parallelize independent scenarios** (~4-5 in flight). Deploy dependent
+   stacks in dependency order. Synth each variant once before deploying (§3)
+   to avoid collisions on the `cdk.out` lock.
 
 ## Workflow
 
@@ -52,41 +49,37 @@ gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SIN
 gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
 ```
 
-Then use the area hint, else 3-5 common-but-untested patterns, from any
-resource type. Without an area hint, each run differs from the previous one in
-resource families AND in the operations its scenarios lean on. The common
-operations are deploy (create and update), destroy, `diff` and `drift`
-(especially `drift --revert`), and they come first. They are not the limit:
-any cdkd command or flag counts (list them from `node dist/cli.js --help` and
-each command's `--help`, not from memory), and when recent hunts already
-leaned on the common ones, pick one they have not used. Update and destroy are
-still tested every run (principle 2). Without an area hint, the patterns
-within one run also differ from each other in the operations they lean on and
-in resource family: one operation applied across several resources is one
-pattern's worth of coverage, not a run's. Among common patterns (principle 1),
-prefer the fragile paths, picked by each pattern's hypothesis (below) rather
-than in turn: replacement, rollback, import, cross-resource references, custom
-resources, delete ordering, switching between mutually exclusive properties.
-A pattern that only updates scalar properties of resources the integ tests
-already cover rarely finds anything. Resources with an SDK provider stay in
-scope through the fragile paths above; common resources with no SDK provider
-(they go through Cloud Control) get a share of the run too. In both, favor
-steps where CloudFormation would behave differently.
+**Plan 3-5 common, untested patterns per round.** Honor any area hint.
+Otherwise vary both resource families and operations within and across rounds
+and recent hunts. One operation across many types counts as one pattern.
+Prioritize deploy, destroy, `diff` and `drift` (especially `--revert`). List
+commands and flags from `node dist/cli.js --help` and each command's
+`--help`. If recent hunts leaned on common operations, include an unused one.
 
-**A pattern is a user scenario, not one command over some resources.** It is a
-set of resources plus a sequence of two or more cdkd operations a user would
-run in a row, besides the deploy that creates them and the destroy that
-removes them, where each step acts on the state the previous one left, with
-the failures and out-of-band changes real use brings. Two shapes, as examples
-only: an update deploy under `--no-rollback` that fails partway, then
-`cdkd rollback`; a resource orphaned, then imported back. Before scaffolding,
-write each pattern's plan: the steps, and after each one what AWS and the
-state should hold and what the command itself should print or exit with (a
-`diff` line, a refusal). A plan that reads as one command over several
-resources is too thin; extend its sequence.
+**Give one or two patterns a realistic dependency chain** where the scope
+allows. For example, replace an SQS queue feeding a Lambda function.
+Check delivery, the event source mapping, IAM grants and the DLQ. Or change
+a producer shared across stacks and verify every consumer.
+Keep focused probes for narrow hypotheses. For custom resources, test how
+cdkd sends Create, Update and Delete requests, handles a changed physical
+ID on replacement and propagates outputs to dependents. Prefer CDK-provided
+handlers or a minimal handler that isolates that behavior. Leave the
+handler's application logic out of scope.
 
-**Start each pattern from a hypothesis of where a bug may be**, not from a
-resource. Two sources that have paid off, among others:
+Cover both SDK and common Cloud Control types. Favor likely differences from
+CloudFormation in replacement, rollback, import, references, deletion order
+or switches between mutually exclusive properties. A scalar update on a
+covered type alone rarely finds anything.
+
+**Plan a sequence for each hypothesis.** Between initial deploy and final
+destroy, run at least two cdkd operations that build on each other's state,
+including realistic failures or outside edits. Compare the same operation
+under different conditions chosen for the hypothesis, such as `drift --revert`
+before and after an update, or a deploy after creation versus import.
+Before scaffolding, write down what each step should leave in AWS and state,
+and the expected output and exit code. Check what should stay unchanged too.
+
+**Start with a hypothesis.** Sources include:
 - A recent fix that covered one path, type or flag: try the other paths that
   reach the same mechanism
   (`gh pr list --state merged --search "fix in:title" --limit 50`).
@@ -95,16 +88,16 @@ resource. Two sources that have paid off, among others:
 
 ### 2. Scaffold a throwaway app
 
-`vp run build` first (the CLI runs from `dist/`). **Pick a run id before
-anything else**: concurrent hunts share one account and one state bucket, so
-every name this hunt creates carries it.
+Once before the first round, run `vp run build` for `dist/` and pick one run
+id for the whole hunt. Include it in every name to isolate concurrent hunts
+sharing the account and bucket.
 ```bash
 RUN="r$(date +%H%M)${RANDOM}"; HUNT_DIR="/tmp/cdkd-bughunt-${RUN}"; echo "$RUN"
 ```
-Shell variables may not survive between commands: write the printed id
-literally wherever `${RUN}` appears below. One CDK app under `$HUNT_DIR`, one
-stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
-(`SqsDlqReplace`, not `Body`) so step 1 of a later hunt can read it back.
+Reuse the printed id literally across shells. Use one app under `$HUNT_DIR`
+with one or more stacks per pattern. Give each stack a distinct name across
+rounds, `CdkdBughunt${RUN}<Resource><Scenario>` (e.g. `SqsDlqReplace`), so
+later hunts can tell what ran.
 `pnpm install --ignore-workspace`, then `npx cdk synth -q`. State bucket:
 `cdkd-state-$(aws sts get-caller-identity --query Account --output text)`.
 **Record every stack you are about to deploy into the bug-hunt sentinel**
@@ -166,7 +159,7 @@ with a CloudFormation A/B stack.
 
 ### 5. Destroy + verify zero orphans — non-negotiable
 
-Destroy **every** stack
+Destroy **every** stack, consumers before producers,
 (`node dist/cli.js destroy <Stack> --state-bucket <bucket> --force`), verify
 nothing leaked, then clear the sentinel:
 ```bash
@@ -183,7 +176,18 @@ doing anything else**. **Clean up only your own run id**: a `CdkdBughunt*`
 stack or resource with another id belongs to a concurrent or earlier hunt —
 report it, never destroy or delete it.
 
-### 6. On a confirmed bug: file an issue, then fix it — with a unit test
+### 6. On a confirmed bug, file and fix it
+
+Resolve discrepancies against the docs and the criteria below, including
+anything found during destroy. Finish §5 (`verify` then `clear`) every round.
+
+- **Any confirmed bug** ends the rounds. File and fix each one as below,
+  then follow §7.
+- **No confirmed bug after three rounds** ends the hunt. Report coverage
+  and results.
+- **Otherwise** repeat §§1–5 with fresh hypotheses in this session. Keep
+  the run id, prepare fresh assemblies and register the new stacks before
+  deploying.
 
 **A finding, an exposure included, is a bug only if all three hold** (policy:
 [What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):
