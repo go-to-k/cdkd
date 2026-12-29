@@ -51,7 +51,8 @@ cleanup() {
   set +eu
   if [ -n "${REVERT_WORK:-}" ]; then
     rm -f "${REVERT_WORK}/revert-ids-2b-before" "${REVERT_WORK}/revert-ids-2b-after" "${REVERT_WORK}/revert-2b.log" \
-      "${REVERT_WORK}/revert-ids-2d-before" "${REVERT_WORK}/revert-ids-2d-after" "${REVERT_WORK}/revert-2d.log"
+      "${REVERT_WORK}/revert-ids-2d-before" "${REVERT_WORK}/revert-ids-2d-after" "${REVERT_WORK}/revert-2d.log" \
+      "${REVERT_WORK}/revert-ids-2f-before" "${REVERT_WORK}/revert-ids-2f-after" "${REVERT_WORK}/revert-2f.log"
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
   state_destroy_rc=1
@@ -463,6 +464,51 @@ CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}"
 echo "    ok: drift clean after the advanced removal"
+
+echo "==> Phase 2f: a changed event category of an Insights selector is drift, and --revert restores it (#9658)"
+insights_cdkd() { # usage: insights_cdkd <deploy|drift> [flags...]
+  local verb="$1"
+  shift
+  CDKD_TEST_REMOVAL=true CDKD_TEST_INSIGHTS=true node "${LOCAL_DIST}" "${verb}" "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@"
+}
+# A selector that AWS answers without categories is printed as such.
+assert_insights() { # usage: assert_insights <description> <expected>
+  local got=""
+  for _ in $(seq 1 12); do
+    got="$(aws cloudtrail get-insight-selectors --trail-name "${TRAIL_NAME}" --region "${REGION}" --output json |
+      jq -r '[.InsightSelectors[] | "\(.InsightType)=\((.EventCategories // ["none"]) | sort | join("+"))"] | sort | join(" ")')" || return 1
+    [ "${got}" = "$2" ] && { echo "    ok: $1: ${got}"; return 0; }
+    sleep 5
+  done
+  echo "FAIL: $1: expected '$2', got '${got}'" >&2
+  exit 1
+}
+INSIGHTS="ApiCallRateInsight=Data+Management ApiErrorRateInsight=Management"
+insights_cdkd deploy --yes
+assert_insights "selectors after the deploy, the default category included" "${INSIGHTS}"
+insights_cdkd drift
+aws cloudtrail put-insight-selectors --trail-name "${TRAIL_NAME}" --region "${REGION}" \
+  --insight-selectors '[{"InsightType":"ApiCallRateInsight","EventCategories":["Management"]}]' >/dev/null
+assert_insights "selectors after the edit by hand" "ApiCallRateInsight=Management"
+DRIFT_RC=0
+insights_cdkd drift || DRIFT_RC=$?
+if [ "${DRIFT_RC}" -ne 1 ]; then
+  echo "FAIL: a changed Insights selector was not reported as drift (rc=${DRIFT_RC}, expected 1)" >&2
+  exit 1
+fi
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-2f-before" "${STACK}" Trail || exit 1
+REVERT_RC=0
+insights_cdkd drift --revert --yes > "${REVERT_WORK}/revert-2f.log" 2>&1 || REVERT_RC=$?
+cat "${REVERT_WORK}/revert-2f.log"
+revert_identity_verify "${REVERT_WORK}/revert-ids-2f-before" "${REVERT_WORK}/revert-ids-2f-after" 1 "${REVERT_WORK}/revert-2f.log" || exit 1
+if [ "${REVERT_RC}" -ne 0 ]; then
+  echo "FAIL: drift --revert exited ${REVERT_RC}, expected 0" >&2
+  exit 1
+fi
+assert_insights "selectors after --revert" "${INSIGHTS}"
+insights_cdkd drift
+echo "    ok: drift clean after the Insights --revert"
 
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

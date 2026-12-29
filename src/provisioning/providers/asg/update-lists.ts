@@ -200,8 +200,10 @@ export async function applyTagsDiff(
   const toUpsert: CfnTag[] = [];
   for (const [key, tag] of nextByKey) {
     const before = prevByKey.get(key);
-    if (JSON.stringify(before) === JSON.stringify(tag)) continue;
-    toUpsert.push(tag);
+    const flag = tag.PropagateAtLaunch ?? before?.PropagateAtLaunch;
+    if (before && before.Value === tag.Value && before.PropagateAtLaunch === flag) continue;
+    // AWS refuses a tag without it. A create sends `false` too.
+    toUpsert.push({ ...tag, PropagateAtLaunch: flag ?? false });
   }
   if (toUpsert.length > 0) {
     await this.getClient().send(
@@ -211,9 +213,7 @@ export async function applyTagsDiff(
           ResourceType: 'auto-scaling-group',
           Key: t.Key as string,
           ...(t.Value !== undefined && { Value: t.Value }),
-          ...(t.PropagateAtLaunch !== undefined && {
-            PropagateAtLaunch: t.PropagateAtLaunch,
-          }),
+          PropagateAtLaunch: t.PropagateAtLaunch,
         })),
       })
     );

@@ -3821,6 +3821,7 @@
         "access-key-cloudmap-fix-forward-orphan",
         "alb-listener-rule-update",
         "apigw-stage-props",
+        "asg-singular-notification",
         "asset-bucket-kms",
         "asset-storage-ownership",
         "cc-abandoned-create-resume",

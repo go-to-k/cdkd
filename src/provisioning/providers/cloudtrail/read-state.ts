@@ -1,3 +1,4 @@
+import { type LateReadListMember, withLateReadListMember } from '../../late-read-list-members.js';
 import type { CloudTrailProvider } from '../cloudtrail-provider.js';
 import {
   GetTrailCommand,
@@ -68,13 +69,14 @@ export async function readCurrentState(
   // round-trip.
   await readSelectorBlocks.call(this, physicalId, result);
 
-  let insightSelectors: Array<{ InsightType?: string }> = [];
+  let insightSelectors: Array<Record<string, unknown>> = [];
   try {
     const insight = await this.getClient().send(
       new GetInsightSelectorsCommand({ TrailName: physicalId })
     );
     insightSelectors = (insight.InsightSelectors ?? []).map((s) => ({
       ...(s.InsightType !== undefined && { InsightType: s.InsightType }),
+      EventCategories: s.EventCategories ?? INSIGHT_CATEGORIES.unset,
     }));
   } catch (err) {
     if (!(err instanceof InsightNotEnabledException || err instanceof TrailNotFoundException)) {
@@ -220,4 +222,23 @@ export function readResourceAbsence(
     },
     (error) => errorNamed(error, 'TrailNotFoundException')
   );
+}
+
+const INSIGHT_CATEGORIES = {
+  list: 'InsightSelectors',
+  id: 'InsightType',
+  member: 'EventCategories',
+  unset: ['Management'],
+} as const satisfies LateReadListMember;
+
+export function canonicalizeDriftPair(
+  this: CloudTrailProvider,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> = {}
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType !== 'AWS::CloudTrail::Trail') return Promise.resolve({ baseline, aws });
+  const completed = withLateReadListMember(baseline, aws, properties, INSIGHT_CATEGORIES);
+  return Promise.resolve({ baseline: completed, aws });
 }

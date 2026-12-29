@@ -543,19 +543,19 @@ describe('ASGProvider.canonicalizeDriftProperties — MetricsCollection (#4013)'
 describe('ASGProvider.canonicalizeDriftProperties — template-shaped sizes and tags (#7218)', () => {
   const provider = new ASGProvider();
   // A record deployed before observed-capture holds the template's String
-  // sizes and each tag's PropagateAtLaunch; the readback reports numbers and
-  // no PropagateAtLaunch.
+  // sizes, and can hold a tag's flag as text; the readback reports numbers and
+  // a boolean.
   const baseline = {
     MinSize: '0',
     MaxSize: '2',
     DesiredCapacity: '1',
-    Tags: [{ Key: 'Owner', PropagateAtLaunch: false, Value: 'cdkd-integ' }],
+    Tags: [{ Key: 'Owner', PropagateAtLaunch: 'false', Value: 'cdkd-integ' }],
   };
   const readback = {
     MinSize: 0,
     MaxSize: 2,
     DesiredCapacity: 1,
-    Tags: [{ Key: 'Owner', Value: 'cdkd-integ' }],
+    Tags: [{ Key: 'Owner', PropagateAtLaunch: false, Value: 'cdkd-integ' }],
   };
 
   it('compares a template-shaped record clean against the readback', () => {
@@ -570,7 +570,7 @@ describe('ASGProvider.canonicalizeDriftProperties — template-shaped sizes and 
     const a = provider.canonicalizeDriftProperties(TYPE, {
       ...readback,
       MaxSize: 3,
-      Tags: [{ Key: 'Owner', Value: 'someone-else' }],
+      Tags: [{ Key: 'Owner', PropagateAtLaunch: false, Value: 'someone-else' }],
     });
     const b = provider.canonicalizeDriftProperties(TYPE, baseline);
     const paths = calculateResourceDrift(b, a, { resourceType: TYPE }).map((d) => d.path);
