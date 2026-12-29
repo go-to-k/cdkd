@@ -14,6 +14,10 @@ import {
 import { escapeCell } from './markdown-table.ts';
 export { ModuleIndex, type SourceHost };
 import { companionFiles } from './provider-companion-files.ts';
+import { ReadMembers, memberProblems, memberRow, type MemberRow } from './drift-readback-members.ts';
+import { LEFT_OUT, UNDECIDED } from './drift-readback-members-baseline.ts';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../src/provisioning/read-only-snapshot.generated.ts';
+import { SDK_UNMODELLED_NESTED_PATHS } from '../src/provisioning/sdk-unmodelled-nested-paths.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -551,7 +555,64 @@ export function loadReport(host: SourceHost = diskHost): DriftReadbackCoverageRe
   return buildReport(rows);
 }
 
-function renderMarkdown(report: DriftReadbackCoverageReport): string {
+/** What the readback builds, for every property it names and the members below it. */
+export function loadMembers(report: DriftReadbackCoverageReport): MemberRow[] {
+  const types = report.types.filter((t) => t.hasReadback);
+  const config = ts.getParsedCommandLineOfConfigFile(join(repoRoot, 'tsconfig.json'), {}, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: (d) => {
+      throw new Error(ts.flattenDiagnosticMessageText(d.messageText, ' '));
+    },
+  })!;
+  const filesOf = (file: string): string[] => [join(repoRoot, file), ...companionFiles(join(repoRoot, file))];
+  const scan = new ReadMembers(ts.createProgram([...new Set(types.flatMap((t) => filesOf(t.file)))], config.options));
+  return types.map(({ resourceType: type, file, className, properties }) => {
+    const { propertyTypes, nestedPropertyPaths, nestedProperties } = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, `${type.replace(/::/g, '-')}.json`), 'utf8')
+    ) as Partial<Record<'propertyTypes' | 'nestedPropertyPaths' | 'nestedProperties', Record<string, string[]>>>;
+    const read = new Set(properties.filter((p) => p.status === 'read').map((p) => p.property));
+    // A path that ends in `[]` or `{}` is the item of a member that has its own path.
+    const typed = Object.keys(propertyTypes ?? {}).filter((path) => !/[\]}]$/.test(path));
+    const nested = Object.entries(nestedPropertyPaths ?? {}).flatMap(([top, below]) => below.map((path) => `${top}.${path}`));
+    const names = new Set([...read, ...typed, ...nested].map((path) => path.replace(/\[\]|\{\}/g, '')));
+    const paths = [...names].map((path) => path.split('.')).filter(([top]) => read.has(top!));
+    for (const top of Object.keys(nestedProperties ?? {})) {
+      const isEmpty = read.has(top) && !paths.some((path) => path[0] === top && path.length > 1);
+      if (isEmpty) throw new Error(`${type}: the schema capture has members below ${top}, but no path to them`);
+    }
+    const notReadable = [
+      ...(READ_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((path) => path.filter((name) => name !== '*')),
+      ...(SDK_UNMODELLED_NESTED_PATHS[type] ?? []).map((path) => path.split('.')),
+    ];
+    const [own, ...companions] = filesOf(file);
+    return memberRow(scan, { file: own!, className, companionFiles: companions, type }, paths, notReadable);
+  });
+}
+
+function renderMembers(rows: readonly MemberRow[]): string[] {
+  const sum = (count: (row: MemberRow) => number): number => rows.reduce((n, row) => n + count(row), 0);
+  const undecided = rows.flatMap((row) => Object.entries(row.undecided).map(([p, paths]) => [row.resourceType, p, paths] as const));
+  return [
+    ...['## Members below the top level', ''],
+    'A scan of what each read builds, checked against `scripts/drift-readback-members-baseline.ts`. ' +
+      'Undecided means that the scan cannot follow the code, not that the member is left out.',
+    '',
+    `- Read back: **${sum((row) => row.read)}**`,
+    `- Read-only in the schema, or not in the SDK: **${sum((row) => row.notReadable)}**`,
+    `- Undecided: **${undecided.reduce((n, [, , paths]) => n + paths.length, 0)}**`,
+    '',
+    ...['| Type | Left out | Reason |', '| --- | --- | --- |'],
+    ...Object.entries(LEFT_OUT).flatMap(([type, groups]) =>
+      groups.map(([reason, ...paths]) => `| \`${type}\` | ${paths.map((path) => `\`${path}\``).join(', ')} | ${escapeCell(reason)} |`)
+    ),
+    '',
+    ...['| Type | Property | Undecided members |', '| --- | --- | --- |'],
+    ...undecided.map(([type, property, paths]) => `| \`${type}\` | \`${property}\` | ${paths.join(', ')} |`),
+    '',
+  ];
+}
+
+function renderMarkdown(report: DriftReadbackCoverageReport, members: readonly MemberRow[]): string {
   const s = report.summary;
   const lines: string[] = [
     '---',
@@ -616,7 +677,7 @@ function renderMarkdown(report: DriftReadbackCoverageReport): string {
       `| \`${t.resourceType}\` | \`${t.className}\` | ${escapeCell(names('read'))} | ${escapeCell(names('unknown'))} |`
     );
   }
-  lines.push('');
+  lines.push('', ...renderMembers(members));
   return lines.join('\n');
 }
 
@@ -628,11 +689,13 @@ function atomicWrite(path: string, content: string): void {
 
 function main(): void {
   const report = loadReport();
+  const members = loadMembers(report);
   if (process.argv.includes('--check')) {
     const gaps = findGaps(report);
     const stale = findStaleBaselineEntries(report);
     const unresolved = findUnresolved(report);
-    if (gaps.length > 0 || stale.length > 0 || unresolved.length > 0) {
+    const problems = memberProblems(members, { left: LEFT_OUT, undecided: UNDECIDED });
+    if (gaps.length + stale.length + unresolved.length + problems.length > 0) {
       process.stderr.write(
         'drift-readback-coverage: FAIL\n' +
           (gaps.length > 0
@@ -652,6 +715,12 @@ function main(): void {
             ? 'readCurrentState() reaches this.x() calls that resolve to no member, base-class\n' +
               'member or companion function, so the code behind them is unseen:\n' +
               unresolved.map((u) => `  unresolved: ${u}\n`).join('')
+            : '') +
+          (problems.length > 0
+            ? 'Below the top level (scripts/drift-readback-members-baseline.ts): read a member that AWS returns;\n' +
+              'for one it does not return, add a row to LEFT_OUT with the reason. For an undecided one, read the\n' +
+              'code by hand, then set the count in UNDECIDED. Then run `vp run gen:drift-readback-coverage`:\n' +
+              problems.map((p) => `  ${p}\n`).join('')
             : '')
       );
       process.exit(1);
@@ -664,7 +733,7 @@ function main(): void {
   }
   mkdirSync(dirname(OUT_JSON), { recursive: true });
   atomicWrite(OUT_JSON, JSON.stringify(report, null, 2) + '\n');
-  atomicWrite(OUT_MD, renderMarkdown(report) + '\n');
+  atomicWrite(OUT_MD, renderMarkdown(report, members) + '\n');
   process.stderr.write(
     `drift-readback-coverage: wrote drift-readback-coverage.{json,md} — ${report.summary.properties} ` +
       `properties, ${report.summary.read} read, ${report.summary.unknown} declared unreadable, ` +
