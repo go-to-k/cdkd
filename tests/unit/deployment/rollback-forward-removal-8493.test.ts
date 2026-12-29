@@ -321,4 +321,16 @@ describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
     expect(withForwardRemovals(context, rec(BASE), BASE, 'cc-api')).toBe(context);
     expect(withForwardRemovals(context, rec(WITH), BASE, 'cc-api').unsettledProperties).toEqual(new Set(['X', 'Note']));
   });
+
+  it.each([
+    ['declared, in the snapshot', {}, ['X']],
+    ['no snapshot', { observedProperties: undefined }, undefined],
+    ['not in the snapshot', { observedProperties: { Y: 1 } }, undefined],
+    ['marked unsettled by the restored record', { unsettledProperties: ['X'] }, undefined],
+    ['a reference, whose value can have changed', { properties: { ...BASE, X: '{{resolve:ssm:/p}}' } }, undefined],
+  ])('names what AWS showed for a restored value: %s (#9672)', (_what, over, expected) => {
+    const restored = { ...rec({ ...BASE, X: 'arn' }), observedProperties: { X: 'id' }, ...over } as ResourceState;
+    const context = withForwardRemovals({ unsettledProperties: new Set(['X']) }, restored, { ...BASE, X: 'b' }, 'cc-api');
+    expect(context.restoredShownNames && [...context.restoredShownNames]).toEqual(expected);
+  });
 });

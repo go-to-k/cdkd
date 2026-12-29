@@ -18,6 +18,7 @@ const LEAVES: Record<string, [Bag, Bag, Bag, Bag]> = {
   'value case': [{ Action: 'EXIT' }, { Action: 'exit' }, { Action: 'RETRY' }, { Action: 'retry' }],
   'key case': [{ sourceColumn: 'd' }, { SourceColumn: 'd' }, { sourceColumn: 'e' }, { SourceColumn: 'e' }],
   'ARN for a name': [{ Queue: 'one' }, { Queue: `${ARN}one` }, { Queue: 'two' }, { Queue: `${ARN}two` }],
+  'name for an ARN': [{ Queue: `${ARN}one` }, { Queue: 'one' }, { Queue: `${ARN}two` }, { Queue: 'two' }],
   'empty list': [{ A: 'x' }, { A: 'x', C: [] }, { A: 'y' }, { A: 'y', C: [] }],
   'empty map': [{ A: 'x' }, { A: 'x', C: {} }, { A: 'y' }, { A: 'y', C: {} }],
   'empty text': [{ A: 'x' }, { A: 'x', C: '' }, { A: 'y' }, { A: 'y', C: '' }],
@@ -64,7 +65,7 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
         expect(await settles(s, '{{resolve:ssm:/p}}'), 'a stand-in read').toBe(false);
         expect(await settles(s, l, { forward: wrap({ A: '***' }) }), 'a masked attempt').toBe(false);
         // An ARN names its resource whatever an unknown attempt sent.
-        const named = spelling.startsWith('ARN');
+        const named = spelling.includes('ARN');
         expect(await settles(s, l, { forward: l }), 'an attempt spelled as AWS shows it').toBe(named);
         expect(await settles(s, l, { recorded: l }), 'a record spelled as AWS shows it').toBe(named);
         expect(await settles(s, l, { unknown: true }), 'nothing known').toBe(named);
@@ -101,6 +102,10 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     ['a label', { QueueLabel: 'one' }, { QueueLabel: `${ARN}one` }],
     ['a text that ends an ARN of another kind', { Description: 'one' }, { Description: `${ARN}one` }],
     ['an ARN below a path', { Queue: 'one' }, { Queue: `${ARN}a/one` }],
+    ['an ARN of another account', { Queue: `${ARN.replace('111122223333', '444455556666')}one` }, { Queue: 'one' }],
+    ['an ARN of another Region', { Queue: `${ARN.replace('us-east-1', 'us-west-2')}one` }, { Queue: 'one' }],
+    ['an ARN of another name as a name', { Queue: `${ARN}one` }, { Queue: 'two' }],
+    ['an ARN of another kind as a name', { Description: `${ARN}one` }, { Description: 'one' }],
     ['two equal keys that differ in case, both live', [{ a: '1' }], [{ a: '1', A: '1' }]],
     ['two keys that differ in case, both live', [{ a: '1', A: '2' }], [{ a: '1', A: '3' }]],
   ])('keeps %s', async (_what, sent, live) => {
@@ -228,6 +233,45 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
       physicalId: `${ARN.replace('queues/', 'jobTemplates/')}jt`,
     });
     expect(result.confirmedLists).toEqual(['Queue']);
+  });
+
+  const LATTICE = 'arn:aws:vpc-lattice:us-east-1:111122223333:';
+  const forwardTo = (id: string): Bag => ({ Forward: { TargetGroups: [{ TargetGroupIdentifier: id, Weight: 1 }] } });
+
+  it.each([
+    ['another value restored', 'tg-2', false],
+    ['the restored value', 'tg-1', true],
+  ])('VPC Lattice shows the id of a sent target group ARN: %s', async (_what, id, held) => {
+    const { result, sends } = await confirm({
+      type: 'AWS::VpcLattice::Rule',
+      desired: { Action: forwardTo(`${LATTICE}targetgroup/tg-1`) },
+      live: () => ({ Action: forwardTo(id) }),
+      physicalId: `${LATTICE}service/svc-1/listener/listener-1/rule/rule-1`,
+      context: { unsettledForwardValues: { Action: forwardTo(`${LATTICE}targetgroup/tg-2`) } },
+    });
+    expect(sends > 0).toBe(!held);
+    expect(result.heldNames).toEqual(held ? ['Action'] : undefined);
+  });
+
+  it.each([
+    ['as before the failed deploy', 'https://a/', {}, true],
+    ['at another value', 'https://b/', {}, false],
+    ['in another letter case', 'https://A/', {}, false],
+    ['on a deploy', 'https://a/', { replayingState: false }, false],
+    ['with a mark on the restored record', 'https://a/', { restoredShownNames: new Set() }, false],
+  ])('a rollback whose value AWS shows %s', async (_what, live, context, held) => {
+    const { result, sends } = await confirm({
+      desired: { Url: 'a' },
+      live: () => ({ Url: live }),
+      context: {
+        replayingState: true,
+        restoredShownNames: new Set(['Url']),
+        restoredObservedProperties: { Url: 'https://a/' },
+        ...context,
+      },
+    }).catch(() => ({ result: { heldNames: undefined }, sends: 1 }));
+    expect(sends > 0).toBe(!held);
+    expect(result.heldNames).toEqual(held ? ['Url'] : undefined);
   });
 
   it('sends again where AWS shows the ARN of another name', async () => {

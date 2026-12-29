@@ -542,6 +542,9 @@ function leftoversIn(
   // A deploy in between that also set it can have moved it, so its earlier value is not proven.
   const moved = (one: ForwardLeftover): boolean =>
     prior?.later.some((bag) => isSetBy(bag, one)) === true;
+  // A deploy in between dropped it, as this revert does, so AWS held this value then too.
+  const droppedBefore = (one: ForwardLeftover): boolean =>
+    one.reset === true && prior !== undefined && (moved(one) || isSetBy(prior.declared, one));
   const own = [
     ...left.map((one) =>
       bags.otherRoute === true || moved(one) ? { ...one, sendable: false } : one
@@ -552,7 +555,7 @@ function leftoversIn(
   const { provider } = refresh;
   const canonicalize = provider.canonicalizeDriftProperties?.bind(provider, record.resourceType);
   return [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
-    (left) => !isEarlierSpelling(live, left, canonicalize)
+    (left) => !isEarlierSpelling(live, left, canonicalize) && !droppedBefore(left)
   );
 }
 

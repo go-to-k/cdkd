@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import {
+  ARN_LIST_READ_AS_NAMES,
   FILLED_LIST_ELEMENTS,
   FILLED_WHEN_EMPTY,
   LOCAL_ONLY_TYPES,
@@ -736,5 +737,20 @@ describe('the measured pairs', () => {
         distribution({ Origins: [{ ...origin, OriginCustomHeaders: { Quantity: 0 } }] })
       )
     ).toBe(true);
+  });
+});
+
+describe('an ARN in a list AWS reads back as the name', () => {
+  const rows = Object.entries(ARN_LIST_READ_AS_NAMES).flatMap(([type, paths]) =>
+    paths.map(({ path, prefix }) => ({ type, path: path.join('.'), prefix }))
+  );
+  const bagAt = ([key, ...rest]: string[], value: unknown): unknown =>
+    key === undefined ? value : key === '*' ? [bagAt(rest, value)] : { [key]: bagAt(rest, value) };
+
+  it.each(rows)('$type $path', ({ type, path, prefix }) => {
+    const at = (value: string): Bag => bagAt(path.split('.'), value) as Bag;
+    const arn = `arn:aws:svc:us-east-1:111122223333:${prefix}one`;
+    expect(drifted(type, at(arn), at('one'))).toBe(false);
+    expect(drifted(type, at(arn), at('two'))).toBe(true);
   });
 });

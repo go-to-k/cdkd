@@ -32,6 +32,7 @@ const DECISIONS: Record<string, number> = {
   'src/cli/commands/destroy-runner/helpers.ts': 2,
   'src/cli/commands/destroy-runner/ledger-only-creates.ts': 1,
   'src/cli/commands/destroy-runner/run.ts': 2,
+  'src/cli/commands/destroy-runner/under-lock.ts': 1,
   'src/cli/commands/destroy-runner/unsettled-marker.ts': 2,
   'src/cli/commands/import/deployed-only.ts': 3,
   'src/deployment/cc-create-keys.ts': 1,

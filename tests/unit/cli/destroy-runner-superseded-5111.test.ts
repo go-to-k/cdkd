@@ -376,20 +376,53 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
     }
   );
 
-  it('never deletes an entry another TYPE of record names, and warns', async () => {
-    mockProviderDelete.mockResolvedValue(undefined);
-    const state = makeState(
-      { Fn: res([], { physicalId: OLD_TG, resourceType: 'AWS::Lambda::Function' }) },
-      { supersededResources: [entry] }
-    );
+  describe('an entry another TYPE of record names (go-to-k/cdkd#9676)', () => {
+    const holder = (extra: Partial<ResourceState> = {}, dependencies: string[] = []) =>
+      makeState(
+        { Pol: res(dependencies, { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy', ...extra }) },
+        { supersededResources: [entry] }
+      );
+    const sameIdWarnings = () =>
+      warnSpy.mock.calls.filter((c) =>
+        String(c[0]).includes('record of this stack has the same physical id')
+      ).length;
 
-    await runDestroyForStack('TestStack', state, makeCtx(state));
+    // With no dependency edge the entry shares the first level with its holder.
+    it.each([[[]], [['Tg']]])('is deleted after that record, depending on %j', async (deps) => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const state = holder({}, deps);
 
-    expect(mockProviderDelete.mock.calls.map((c) => c[1])).toEqual([OLD_TG]);
-    expect(mockProviderDelete.mock.calls[0]![0]).toBe('Fn');
-    expect(
-      warnSpy.mock.calls.some((c) => String(c[0]).includes('record of this stack has the same physical id'))
-    ).toBe(true);
+      const result = await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+        ['Pol', OLD_TG],
+        ['Tg', OLD_TG],
+      ]);
+      expect(sameIdWarnings()).toBe(0);
+      expect(result.deletedCount).toBe(2);
+      expect(mockDeleteState).toHaveBeenCalled();
+    });
+
+    it('is not deleted, with a warning, when that record is retained', async () => {
+      const state = holder({ deletionPolicy: 'Retain' });
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete).not.toHaveBeenCalled();
+      expect(sameIdWarnings()).toBe(1);
+    });
+
+    it('stays recorded when the delete of that record fails', async () => {
+      mockProviderDelete.mockRejectedValue(new Error('denied'));
+      const state = holder();
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.every((c) => c[0] === 'Pol')).toBe(true);
+      expect(mockDeleteState).not.toHaveBeenCalled();
+      const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
+      expect(saved.supersededResources).toEqual([entry]);
+    });
   });
 
   // go-to-k/cdkd#6463: a deferred create-first replacement of a

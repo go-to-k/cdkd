@@ -52,9 +52,9 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
-# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606).
+# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
-BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported capture-baseline/B-9606-prefix:NoOwnMoveReported"
+BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported capture-baseline/B-9606-prefix:NoOwnMoveReported capture-baseline/B-9673-prefix:NoOwnMoveReported"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
@@ -260,11 +260,11 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-own-scope-prefix:NoCopySendPastLimit"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-throttle-prefix:NoCopyLeftOverThrottle"
 # #9247: an awaited wait holds the process.
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unref-prefix:NoRunCutOff"
-# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977, #9244, #9331, #9390, #9393).
+# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977, #9244, #9331, #9390, #9393, #9676).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-kill superseded-entries/E-listed"
-CI_CONFIGS="$CI_CONFIGS superseded-entries/E-early"
+CI_CONFIGS="$CI_CONFIGS superseded-entries/E-early superseded-entries/E-destroy"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-prefix:NoForeignDelete superseded-entries/E-unrecorded:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-taken-prefix:NoEntryStuck"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped"
@@ -272,6 +272,7 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-held-prefix:ForwardCopiesTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-kill-prefix:ReadoptCopiesTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-listed-prefix:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-early-prefix:EveryCopyTracked"
+BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-destroy-prefix:DestroyLeavesNothing"
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"

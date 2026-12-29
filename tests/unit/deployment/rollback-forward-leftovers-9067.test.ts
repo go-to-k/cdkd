@@ -1255,6 +1255,67 @@ describe('unfinished deploys rolled back one after the other', () => {
     expect(prior?.snapshot).toEqual({ Days: 30 });
   });
 
+  describe('a setting an earlier failed deploy dropped (#9673)', () => {
+    const target = (Id: string, Input = Id): Bag => ({ Id, Input });
+    /** What the first deploy declares and the second drops, the rest of the template, and another value. */
+    const DROPPED: Record<string, [Bag, Bag, Bag]> = {
+      'a list entry': [{ L: [target('a'), target('b')] }, { L: [target('a')] }, { L: [target('a'), target('b', 'z')] }],
+      'a map member': [{ M: { A: '1', B: '2' } }, { M: { A: '1' } }, { M: { A: '1', B: '9' } }],
+      'a nested member': [{ M: { In: { A: '1', B: '2' } } }, { M: { In: { A: '1' } } }, { M: { In: { A: '1', B: '9' } } }],
+      'a whole property': [{ P: { X: '1' } }, {}, { P: { X: '9' } }],
+      'a scalar': [{ N: 5 }, {}, { N: 9 }],
+    };
+    const undoTwice = async (o: { own: Bag; kept: Bag; failed: Bag; live: Bag; beside?: Bag }) => {
+      const state = { [ID]: { ...base, properties: o.failed } } as Record<string, ResourceState>;
+      const snapshot = { ...o.own, ...o.beside };
+      const op = { logicalId: ID, changeType: 'UPDATE' as const, resourceType: TYPE, physicalId: 'r-1' };
+      const older = {
+        timestamp: 1,
+        runId: 'r0',
+        operations: [{ ...op, properties: o.kept, previousState: { ...base, properties: o.own, observedProperties: snapshot } }],
+      };
+      const provider = {
+        update: vi.fn(async () => ({ physicalId: 'r-1', wasReplaced: false })),
+        readCurrentState: vi.fn(async () => structuredClone(o.live)),
+      };
+      const ctx = {
+        region: 'us-east-1',
+        logger,
+        providerRegistry: { getProviderFor: () => ({ provider }) },
+        recordEvent: () => {},
+        ccCreateHistory: { state: { resources: state }, segments: [older] },
+      } as unknown as RollbackExecutorContext;
+      const undone = { ...op, properties: o.failed, oldResourceRetained: false, previousState: { ...base, properties: o.kept } };
+      expect((await replayRollback([undone], state, 'S', ctx, {})).failures).toBe(0);
+      return state[ID]!;
+    };
+    const cases = Object.entries(DROPPED).flatMap(([shape, [own, kept, other]]) =>
+      [
+        ['the same value again', own],
+        ['another value', other],
+      ].map(([what, failed]) => ({ name: `${shape}, ${what as string}`, own, kept, failed: failed as Bag }))
+    );
+
+    it.each(cases)('is not expected back: $name', async ({ own, kept, failed }) => {
+      const record = await undoTwice({ own, kept, failed, live: kept });
+      expect(record.observedProperties ?? kept).toEqual(kept);
+      expect(warnings()).not.toMatch(/left AWS at another value/);
+    });
+
+    it.each(cases)('stays in sight where AWS still holds what the failed deploy set: $name', async ({ own, kept, failed }) => {
+      if (failed === own) return;
+      await undoTwice({ own, kept, failed, live: failed });
+      expect(warnings()).toMatch(/AWS still holds what the failed deploy left/);
+    });
+
+    it('still names a setting no template declared, which the rollback reset', async () => {
+      const own = { M: { A: '1' } };
+      const record = await undoTwice({ own, kept: own, failed: { M: { A: '1', D: '7' } }, live: own, beside: { M: { A: '1', D: '5' } } });
+      expect(warnings()).toMatch(/left AWS at another value than before the failed deploy at M\.D/);
+      expect(record.observedProperties).toEqual({ M: { A: '1', D: '5' } });
+    });
+  });
+
   it('says nothing of a failed read when nothing could be left', async () => {
     await undo({ bags: [first, second], readFailsAt: 2 });
     expect(warnings()).not.toMatch(/did not check/);

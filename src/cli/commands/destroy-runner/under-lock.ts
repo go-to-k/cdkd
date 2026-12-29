@@ -32,6 +32,7 @@ import {
   type ResourceState,
   type StackState,
   type SupersededResourceRecord,
+  shouldRetainResource,
 } from '../../../types/state.js';
 import {
   destroyProducerRegions,
@@ -441,9 +442,11 @@ export async function destroyStackUnderLock({
     };
 
     const deletedKeys = new Set<string>();
+    const heldUntilEnd = new Set<SupersededResourceRecord>();
     const deleteSupersededRow = async (
       entry: SupersededResourceRecord,
-      early = false
+      early = false,
+      last = false
     ): Promise<boolean> => {
       const { logicalId } = entry;
       const { physicalId, resourceType } = entry.state;
@@ -454,8 +457,18 @@ export async function destroyStackUnderLock({
         printingBagOf(logicalId),
         orphanRecordsPrintingBag([entry], noEchoValues),
       ]);
-      const holder = supersededHolderOf(entry, state.resources);
+      const recorded = supersededHolderOf(entry, state.resources);
+      // Once this destroy deleted a record of another type (a policy named by its parent's id), the
+      // id is free.
+      const holder =
+        recorded === undefined || recorded.resourceType === resourceType
+          ? recorded
+          : supersededHolderOf(entry, remainingResources);
       if (holder !== undefined) {
+        if (holder.resourceType !== resourceType && !shouldRetainResource(holder.deletionPolicy)) {
+          if (!last) heldUntilEnd.add(entry);
+          return false;
+        }
         drop();
         if (holder.resourceType !== resourceType) {
           withPrintingSecrets(bag, () =>
@@ -611,6 +624,9 @@ export async function destroyStackUnderLock({
 
     for (const entry of slots[executionLevels.length] ?? []) {
       if (!lock.interrupted) await deleteSupersededRow(entry);
+    }
+    for (const entry of heldUntilEnd) {
+      if (!lock.interrupted) await deleteSupersededRow(entry, false, true);
     }
 
     const unreadableSuperseded = Array.isArray(state.supersededResources)

@@ -60,6 +60,7 @@ import {
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
+  withUnsentReferences,
 } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
@@ -550,8 +551,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   });
   const resolvedProps = noEcho.desired;
   refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
-  const currentProps = noEcho.onPreviousSide(
-    await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
+  const currentProps = await withUnsentReferences(
+    op.resourceType,
+    noEcho.onPreviousSide(
+      await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
+    ),
+    resolvedProps,
+    { previous: current.properties, restored: sending.properties }
   );
   // Desired side only (the other is a different generation), from the journaled record; never gate
   // on `isKnownSecretExpression`.

@@ -6,6 +6,7 @@ import type { ResourceState } from '../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { ccUnsentRemovalReaddKeys } from '../../provisioning/cc-kept-removal-revert.js';
+import { valueMentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 
 interface UnsettledContext {
@@ -43,6 +44,7 @@ export function withForwardRemovals<C extends UnsettledContext>(
   unsettledProperties?: ReadonlySet<string>;
   restoredReadModelKeys?: ReadonlySet<string>;
   attemptsKnown?: ReadonlySet<string>;
+  restoredShownNames?: ReadonlySet<string>;
 } {
   const declared = restored.properties;
   if (revertVia !== 'cc-api' || declared == null || forward == null) return context;
@@ -60,8 +62,20 @@ export function withForwardRemovals<C extends UnsettledContext>(
   // A name the restored record already marks may hold the leftover of an earlier update.
   const earlier = unsettledPropertiesOf(restored);
   const known = [...unsettled].filter((name) => !earlier.has(name) && attemptKnown(name));
-  const attempts = known.length > 0 ? { attemptsKnown: new Set(known) } : {};
-  if (removed.length === 0) return known.length > 0 ? { ...context, ...attempts } : context;
+  const shown = [...unsettled].filter(
+    (name) =>
+      !earlier.has(name) &&
+      restored.observedProperties?.[name] != null &&
+      declared[name] != null &&
+      !valueMentionsDynamicReference(declared[name])
+  );
+  const attempts = {
+    ...(known.length > 0 && { attemptsKnown: new Set(known) }),
+    ...(shown.length > 0 && { restoredShownNames: new Set(shown) }),
+  };
+  if (removed.length === 0) {
+    return known.length + shown.length > 0 ? { ...context, ...attempts } : context;
+  }
   const readKeys = snapshotReadModelKeys(restored);
   return {
     ...context,
