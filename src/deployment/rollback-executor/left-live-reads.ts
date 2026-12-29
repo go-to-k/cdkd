@@ -8,6 +8,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { leftLiveReadersOf, leftLiveReadsOf } from './replay-moved-id-cleanup.js';
+import { supersededResourcesOf } from '../superseded-resources.js';
 import type { JournalSegmentKey } from './evidence-types.js';
 import type { recreatedCopiesSaver } from './revision-readers.js';
 
@@ -25,12 +26,12 @@ interface EvidenceBackend {
 /** How `cdkd rollback` stops (a declined rewrite) when the reads did not save: `[true, reason, remedy]`. */
 export const LEFT_LIVE_UNSAVED: [true, string, string] = [
   true,
-  'it could not save to the rollback journal which resources it left in AWS that read an id a custom resource moved off (see the warning above)',
+  'it could not save to the rollback journal which resources it left in AWS and what they still read (see the warning above)',
   're-run the rollback once the state bucket accepts writes',
 ];
 
 export function leftLiveReadsUnsavedLine(errorText: string): string {
-  return safeMsg`Could not save to the rollback journal which resources this rollback left in AWS while they read an id a custom resource moved off: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run does not know them and may delete that id.`;
+  return safeMsg`Could not save to the rollback journal which resources this rollback left in AWS and what they still read: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run does not know them and may delete what they read.`;
 }
 
 /**
@@ -91,12 +92,23 @@ export function withLeftLiveReads(
   },
   declined: () => boolean,
   onUnsaved: () => void
-): EvidenceSaver & { saveReads(): Promise<boolean> } {
+): EvidenceSaver & {
+  saveReads(leaving?: boolean | ((logicalId: string) => boolean)): Promise<boolean>;
+} {
   const writer = leftLiveReadsWriter(backend, run.stackName, run.region, run.logger);
-  const saveReads = (): Promise<boolean> =>
+  const saveReads = (
+    leaving: boolean | ((logicalId: string) => boolean) = false
+  ): Promise<boolean> =>
     declined()
       ? Promise.resolve(true)
-      : writer.write(leftLiveReadsOf(leftLiveReadersOf(run.host), run.stateResources));
+      : writer.write(
+          leftLiveReadsOf(
+            leftLiveReadersOf(run.host),
+            run.stateResources,
+            supersededResourcesOf(run.host),
+            leaving
+          )
+        );
   return {
     ...evidence,
     saveReads,
@@ -108,11 +120,11 @@ export function withLeftLiveReads(
       await evidence.save();
       if (!(await saveReads())) onUnsaved();
     },
-    markLeft: async (...args) => (await saveReads()) && evidence.markLeft(...args),
+    markLeft: async (...args) => (await saveReads(true)) && evidence.markLeft(...args),
     pop: async (...args) => {
-      if (!(await saveReads())) {
+      if (!(await saveReads(true))) {
         throw new CdkdError(
-          safeMsg`The rollback of ${run.stackName} stopped before removing a journal segment: it could not save which resources it left in AWS that read an id a custom resource moved off (see the warning above). Re-run it once the state bucket accepts writes.`,
+          safeMsg`The rollback of ${run.stackName} stopped before removing a journal segment: it could not save which resources it left in AWS and what they still read (see the warning above). Re-run it once the state bucket accepts writes.`,
           'ROLLBACK_LEFT_LIVE_UNSAVED'
         );
       }

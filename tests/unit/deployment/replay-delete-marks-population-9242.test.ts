@@ -25,6 +25,10 @@ const UNMARKED_KINDS: Record<string, string> = {
 };
 const KINDS = ['new-copy', 'readopt', 'created', 'moved-off', 'recreate-leftover', 'failed-create'];
 const UPDATE_EXEMPT: Record<string, { count: number; reason: string }> = {
+  'src/deployment/rollback-executor/recreate-marker.ts': {
+    count: 1,
+    reason: 'both bags hold the same create-only values and only additions or one tag differ: nothing replaces',
+  },
   'src/deployment/rollback-executor/replay-put-back.ts': {
     count: 1,
     reason: "puts an inline policy back on the record's own values: nothing replaces",

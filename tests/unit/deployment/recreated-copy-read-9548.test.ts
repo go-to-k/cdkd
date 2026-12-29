@@ -29,6 +29,9 @@ type Live = 'gone' | 'old' | 'new' | 'other' | 'empty' | 'undefined' | 'throws' 
 type Saved = 'old' | 'new' | 'absent';
 type RecordShape = 'same' | 'other-id' | 'other-type' | 'missing';
 type Forward = 'absent' | 'none' | 'left';
+/** The live copy's re-create tag, against the token the op journals (#9625). */
+type Marker = 'no-token' | 'untagged' | 'ours' | 'foreign' | 'throws' | 'hangs';
+const TOKEN = 'token-1';
 
 const liveAnswer = (live: Live): Promise<unknown> => {
   switch (live) {
@@ -59,9 +62,17 @@ function scopeFor(c: {
   live: Live;
   forward?: Forward;
   interrupted?: boolean;
+  marker?: Marker;
 }) {
+  const marker = c.marker ?? 'no-token';
+  const readCurrentState = vi.fn((): Promise<unknown> => {
+    if (marker === 'throws') return Promise.reject(new Error('denied'));
+    if (marker === 'hangs') return new Promise(() => undefined);
+    const tag = { Key: 'cdkd:rollback-recreate', Value: marker === 'ours' ? TOKEN : 'token-2' };
+    return Promise.resolve({ Tags: marker === 'ours' || marker === 'foreign' ? [tag] : [] });
+  });
   const resourceIdentity = vi.fn(() => liveAnswer(c.live));
-  const getProvider = vi.fn(() => ({ resourceIdentity }));
+  const getProvider = vi.fn(() => ({ resourceIdentity, readCurrentState }));
   const attrs = (identity: string | undefined): Record<string, unknown> =>
     identity === undefined ? { Arn: `arn:aws:iam::role/${ID}` } : { RoleId: identity, Arn: 'a' };
   const prev: ResourceState = {
@@ -89,6 +100,7 @@ function scopeFor(c: {
     oldDeletedBeforeCreate: true,
     previousState: prev,
     ...(c.forward !== 'absent' && { forwardCopyLeft: c.forward === 'left' }),
+    ...(marker !== 'no-token' && { recreateToken: TOKEN }),
   } as FailedOperation;
   const s: RecreatedCopyScope = {
     op,
@@ -97,7 +109,7 @@ function scopeFor(c: {
     secrets: new Map(),
     isInterrupted: () => c.interrupted === true,
   };
-  return { s, resourceIdentity, getProvider };
+  return { s, resourceIdentity, getProvider, readCurrentState };
 }
 
 function oracle(c: Parameters<typeof scopeFor>[0]): RecreatedCopyVerdict {
@@ -140,10 +152,35 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
     const name = `${c.type} prev:${c.prevIdentity} saved:${c.saved} record:${c.record} live:${c.live} forward:${c.forward}`;
     it(name, async () => {
       const { s, resourceIdentity } = scopeFor(c);
-      expect(await readRecreatedCopy(s, 20)).toBe(oracle(c));
+      expect((await readRecreatedCopy(s, 20)).verdict).toBe(oracle(c));
       // No AWS read where no verdict could change the create.
       const reads = c.type === ROLE && c.prevIdentity && c.record === 'same';
       expect(resourceIdentity).toHaveBeenCalledTimes(reads ? 1 : 0);
+    });
+  }
+
+  for (const marker of ['untagged', 'ours', 'foreign', 'throws', 'hangs'] as const) {
+    it(`a re-create tag that reads ${marker} proves a copy only as ours, over every input (#9625)`, async () => {
+      const inputs = cases.map((c) => ({ ...c, marker }));
+      let marked = 0;
+      await Promise.all(
+        inputs.map(async (c) => {
+          const { s, readCurrentState } = scopeFor(c);
+          const gated = c.type === ROLE && c.record === 'same';
+          const unproven = gated && (!c.prevIdentity || oracle(c) === 'held');
+          const expected = unproven && marker === 'ours' ? 'marked' : oracle(c);
+          const read = await readRecreatedCopy(s, 20);
+          expect({ c, verdict: read.verdict }).toEqual({ c, verdict: expected });
+          // The tag is read only where nothing else decided.
+          expect({ c, reads: readCurrentState.mock.calls.length }).toEqual({ c, reads: unproven ? 1 : 0 });
+          if (expected === 'marked') {
+            marked++;
+            const live = { old: OLD, new: NEW, other: 'AROAOTHER' }[c.live as string];
+            expect({ c, identity: read.identity }).toEqual({ c, identity: live });
+          }
+        })
+      );
+      expect(marked > 0).toBe(marker === 'ours');
     });
   }
 
@@ -158,7 +195,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
       interrupted: true,
     };
     const { s, resourceIdentity } = scopeFor(c);
-    expect(await readRecreatedCopy(s, 20)).toBe('create');
+    expect((await readRecreatedCopy(s, 20)).verdict).toBe('create');
     expect(resourceIdentity).not.toHaveBeenCalled();
   });
 
@@ -190,7 +227,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
       bound = boundPrintingBags();
       return Promise.resolve(NEW);
     });
-    expect(await readRecreatedCopy(s, 20)).toBe('restored');
+    expect((await readRecreatedCopy(s, 20)).verdict).toBe('restored');
     expect(bound).toContain(s.secrets);
     expect(bound).toContain(deployBag);
   });
@@ -222,7 +259,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
       },
       secrets: new Map(),
     };
-    expect(await readRecreatedCopy(s, 20)).toBe('restored');
+    expect((await readRecreatedCopy(s, 20)).verdict).toBe('restored');
   });
 
   it('sends the create, never refusing, where the SDK create adopts an identical holder', async () => {
@@ -248,7 +285,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
           getProvider: () => ({ resourceIdentity: async () => '2026-02-02T00:00:00Z' }),
         } as never,
       };
-      expect(await readRecreatedCopy(s, 20)).toBe('create');
+      expect((await readRecreatedCopy(s, 20)).verdict).toBe('create');
     }
   });
 });

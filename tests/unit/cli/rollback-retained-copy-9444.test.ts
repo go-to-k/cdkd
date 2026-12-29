@@ -138,6 +138,7 @@ function install(
       return 1;
     }),
     saveState: vi.fn(async (..._args: unknown[]) => 'etag-2'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn(async () => {
       order.push('pop');
       return 0;

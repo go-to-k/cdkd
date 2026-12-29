@@ -6,6 +6,13 @@ import {
   pendingReplacementOfProblem,
 } from './rollback-journal-pending-replacement.js';
 import type { StackState } from './state.js';
+import { isLeftLiveReads, type LeftLiveRead } from './rollback-journal-left-live-reads.js';
+
+export {
+  mergedLeftLiveReads,
+  type LeftLiveRead,
+  type LeftLiveReaderCopy,
+} from './rollback-journal-left-live-reads.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
@@ -26,13 +33,6 @@ export type HeldCopies = Record<string, string[]>;
 
 /** By logical id, the digest of the record a rollback put back (`restoredFingerprint`). */
 export type RestoredRecords = Record<string, string>;
-
-/** `readers`, left live in AWS by this run, read `logicalId`'s record at `physicalId`. Ids only. */
-export interface LeftLiveRead {
-  logicalId: string;
-  physicalId: string;
-  readers: string[];
-}
 
 export interface JournalEvidence {
   recreatedCopies?: RestoredMoves;
@@ -329,6 +329,10 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   }
   if (o['forwardCopyLeft'] !== undefined && typeof o['forwardCopyLeft'] !== 'boolean') {
     fail('forwardCopyLeft', o['forwardCopyLeft'], 'a boolean when present');
+  }
+  const token: unknown = o['recreateToken'];
+  if (token !== undefined && !(typeof token === 'string' && token !== '')) {
+    fail('recreateToken', token, 'a non-empty string when present');
   }
   const recreated: unknown = o['recreatedPhysicalId'];
   if (recreated !== undefined && !(typeof recreated === 'string' && recreated !== '')) {
@@ -909,31 +913,6 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
  */
 export function safeMoveKey(key: string): boolean {
   return key !== '' && key !== '__proto__';
-}
-
-function isLeftLiveReads(value: unknown): value is LeftLiveRead[] {
-  const id = (v: unknown): boolean => typeof v === 'string' && v !== '';
-  return (
-    Array.isArray(value) &&
-    value.every((read: unknown) => {
-      if (typeof read !== 'object' || read === null) return false;
-      const { logicalId, physicalId, readers } = read as Record<string, unknown>;
-      return id(logicalId) && id(physicalId) && Array.isArray(readers) && readers.every(id);
-    })
-  );
-}
-
-/** One entry per (logicalId, physicalId), readers unioned and sorted. */
-export function mergedLeftLiveReads(
-  ...sources: (readonly LeftLiveRead[] | undefined)[]
-): LeftLiveRead[] {
-  const merged = new Map<string, LeftLiveRead>();
-  for (const read of sources.flatMap((source) => source ?? [])) {
-    const key = JSON.stringify([read.logicalId, read.physicalId]);
-    const readers = [...new Set([...(merged.get(key)?.readers ?? []), ...read.readers])].sort();
-    merged.set(key, { logicalId: read.logicalId, physicalId: read.physicalId, readers });
-  }
-  return [...merged.values()];
 }
 
 /** Whether two sets of held copies name the same copies, in any order. */

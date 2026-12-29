@@ -340,6 +340,8 @@ const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
   ['providers/kms/read-state.ts:md.KeySpec === \'SYMMETRIC_DEFAULT\'', 'paired with `KeySpec === undefined`: absent reads rotation, only a reported asymmetric / HMAC spec skips it'],
   ['providers/lambda-function/read-state.ts:cfg?.State !== \'Pending\'', IN_MOTION],
   ['providers/lambda-function/read-state.ts:cfg?.LastUpdateStatus !== \'InProgress\'', IN_MOTION],
+  ['providers/lambda-function/read-state.ts:published.LastUpdateStatus === \'InProgress\'', STATUS],
+  ['providers/lambda-function/read-state.ts:published.LastUpdateStatus === \'Failed\'', STATUS],
   ['providers/lambda-function/read-state.ts:cfg.PackageType !== \'Image\'', 'the excluding form: only a reported Image skips the Zip-only members; absent reads them'],
   ['providers/logs-loggroup/read-state.ts:found.logGroupClass !== \'STANDARD\'', 'chooses whether a Standard-only refusal is tolerated, not whether a member is read'],
   ['providers/logs-loggroup/read-state.ts:p.source !== \'ACCOUNT\'', 'drops account-level index policies, which no log group template declares'],

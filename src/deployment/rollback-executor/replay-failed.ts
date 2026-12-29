@@ -120,7 +120,11 @@ import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { restoredOnUpdatedId } from './replay-retry.js';
-import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import {
+  NewCopyTracker,
+  removeLeftoverMarker,
+  replayReplacedDeleted,
+} from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
@@ -197,6 +201,7 @@ export async function replayFailedOperationsUnbound(
       switch (action) {
         case 'skip-failed-noop':
           await skipFailedNoop(skipScope, op, options);
+          await removeLeftoverMarker({ ...skipScope, op, secrets, resolver, options });
           break;
         case 'skip-failed-mismatch':
           skipFailedMismatch(skipScope, op);

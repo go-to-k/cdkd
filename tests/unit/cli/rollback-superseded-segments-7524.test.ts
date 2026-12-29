@@ -155,6 +155,7 @@ function install(
       segments: structuredClone(segments),
     }),
     saveState: vi.fn().mockResolvedValue('etag-2'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     dropRollbackJournalSegments: vi.fn().mockResolvedValue(1),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),

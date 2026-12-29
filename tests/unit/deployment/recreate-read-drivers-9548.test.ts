@@ -57,7 +57,13 @@ const record = (roleId: string): ResourceState => ({
   provisionedBy: 'sdk',
 });
 
-const failedOp = (forwardCopyLeft: boolean | 'absent' = false): FailedOperation =>
+const TOKEN = 'token-1';
+const MARKED = [{ Key: 'cdkd:rollback-recreate', Value: TOKEN }];
+
+const failedOp = (
+  forwardCopyLeft: boolean | 'absent' = false,
+  token?: string
+): FailedOperation =>
   ({
     logicalId: 'R',
     changeType: 'UPDATE',
@@ -68,6 +74,7 @@ const failedOp = (forwardCopyLeft: boolean | 'absent' = false): FailedOperation 
     oldDeletedBeforeCreate: true,
     attemptedProperties: { RoleName: ID, Description: 'v2' },
     ...(forwardCopyLeft !== 'absent' && { forwardCopyLeft }),
+    ...(token !== undefined && { recreateToken: token }),
   }) as FailedOperation;
 
 /** The record's RoleId, and what AWS holds under the name. */
@@ -91,24 +98,53 @@ const worlds = [
     forward: 'absent' as const,
   },
   { name: 'a copy the record does not name', saved: OLD, live: NEW as string | undefined, creates: 0, refused: true },
+  {
+    // go-to-k/cdkd#9625: its re-create was answered and the step's save never landed.
+    name: 'a copy the record does not name, tagged with the token its op journals',
+    saved: OLD,
+    live: NEW as string | undefined,
+    creates: 0,
+    refused: false,
+    token: TOKEN,
+    tags: MARKED,
+  },
+  {
+    name: "a copy tagged with another op's token",
+    saved: OLD,
+    live: NEW as string | undefined,
+    creates: 0,
+    refused: true,
+    token: 'token-2',
+    tags: MARKED,
+  },
   { name: 'a free id', saved: OLD, live: undefined, creates: 1, refused: false },
 ] as const;
 
 let provider: ResourceProvider;
 let live: string | undefined;
+let tags: typeof MARKED = [];
 
 beforeEach(() => {
   live = undefined;
+  tags = [];
   provider = {
     create: vi.fn(async () => {
       if (live !== undefined) throw new Error('EntityAlreadyExists: Role with name my-role already exists.');
       live = 'rid-new-2';
       return { physicalId: ID, attributes: { RoleId: live } };
     }),
-    update: vi.fn(),
+    update: vi.fn(async () => {
+      tags = [];
+      return { physicalId: ID, wasReplaced: false };
+    }),
+    import: vi.fn(async () => ({ physicalId: ID, attributes: { RoleId: live } })),
     delete: vi.fn().mockResolvedValue(undefined),
     getAttribute: vi.fn(),
-    readCurrentState: vi.fn(async () => (live === undefined ? RESOURCE_NOT_FOUND : { RoleName: ID })),
+    readCurrentState: vi.fn(async () => (
+      live === undefined
+        ? RESOURCE_NOT_FOUND
+        : { RoleName: ID, AssumeRolePolicyDocument: {}, Tags: tags }
+    )),
     resourceIdentity: vi.fn(async () => live ?? RESOURCE_NOT_FOUND),
   } as unknown as ResourceProvider;
 });
@@ -141,6 +177,7 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
   for (const w of worlds) {
     it(`over ${w.name}`, async () => {
       live = w.live;
+      tags = 'tags' in w ? w.tags : [];
       const outcomes = vi.spyOn(RollbackInlinePolicyWriters.prototype, 'noteOutcome');
       const state = { R: record(w.saved) };
       const steps: RollbackStepSaves = {
@@ -163,7 +200,7 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
         state,
         'MyStack',
         previous,
-        [failedOp('forward' in w ? w.forward : false)],
+        [failedOp('forward' in w ? w.forward : false, 'token' in w ? w.token : undefined)],
         [],
         undefined,
         true,
@@ -180,6 +217,8 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
       expect(settled).toEqual([!w.refused]);
       outcomes.mockRestore();
       expect(state.R.physicalId).toBe(ID);
+      if (w.creates === 0 && !w.refused) expect(state.R.attributes?.['RoleId']).toBe(NEW);
+      if (!w.refused) expect(tags).toEqual([]);
     });
   }
 });
@@ -258,6 +297,7 @@ describe("a nested child's revert reads the old id first (#9548)", () => {
   for (const w of worlds) {
     it(`over ${w.name}`, async () => {
       live = w.live;
+      tags = 'tags' in w ? w.tags : [];
       const child = {
         state: {
           version: 10,
@@ -275,7 +315,7 @@ describe("a nested child's revert reads the old id first (#9548)", () => {
             reason: 'no-rollback-failure',
             initialDeploy: false,
             operations: [],
-            failedOperations: [failedOp('forward' in w ? w.forward : false)],
+            failedOperations: [failedOp('forward' in w ? w.forward : false, 'token' in w ? w.token : undefined)],
           } as unknown as RollbackJournalSegment,
         ],
       };
@@ -284,6 +324,10 @@ describe("a nested child's revert reads the old id first (#9548)", () => {
       expect(provider.resourceIdentity).toHaveBeenCalledTimes(1);
       expect(error instanceof Error).toBe(w.refused);
       if (!w.refused) expect(child.state).not.toHaveProperty('destroyUnsettled');
+      if (w.creates === 0 && !w.refused) {
+        expect(child.state.resources['R']!.attributes?.['RoleId']).toBe(NEW);
+        expect(tags).toEqual([]);
+      }
     });
   }
 });

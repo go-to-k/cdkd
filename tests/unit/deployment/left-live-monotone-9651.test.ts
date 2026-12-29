@@ -396,6 +396,36 @@ describe('a copy no record names reads what its op journaled (#9651)', () => {
     });
     expect(queue.leftLiveReaders).toEqual([]);
   });
+
+  it('an id a custom resource moved off is seeded while its record names a third id (#9656)', () => {
+    // A stopped pass reverted K from k-2 to k-3 and saved state before its cleanup sent k-2 a Delete.
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const cr = (id: string): ResourceState => ({
+      physicalId: id,
+      resourceType: 'Custom::Thing',
+      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', Name: id },
+      attributes: {},
+      dependencies: ['X'],
+    });
+    seedMayBeLive(queue, { K: cr('k-3') }, {
+      completed: [
+        {
+          logicalId: 'K',
+          changeType: 'UPDATE',
+          resourceType: 'Custom::Thing',
+          physicalId: 'k-2',
+          properties: cr('k-2').properties,
+          previousState: cr('k-1'),
+          wasReplaced: true,
+          oldPhysicalIdLeftForCleanup: true,
+          reads: ['X'],
+        },
+      ],
+    });
+    const registry = { ...queue, pending: [], records: { K: cr('k-3') } };
+    expect(queue.leftLiveReaders.map((r) => r.record.physicalId)).toContain('k-2');
+    expect(held('new-copy', registry, 'X', '/x-2')).toEqual(['K']);
+  });
 });
 
 describe('failed ops of one segment are no readers of each other (#9651)', () => {
@@ -544,10 +574,13 @@ describe('the registry widens on a merge, and only a proven identity narrows it 
     expect(movedIdReaders('Res', { physicalId: 'name|2', attributes: {} }, {}, [], leftLive)).toEqual(['K']);
   });
 
-  it('a copy no record names saves a read of every custom resource id for a re-run', () => {
+  it('a copy no record names saves a read of every resource id for a re-run', () => {
     const state: Record<string, ResourceState> = { Res: rec('name-2', { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' }, [], 'Custom::Thing') };
     const reads = leftLiveReadsOf([{ logicalId: 'C', readsUnknown: true, record: rec('c-1') }], state);
-    expect(reads).toEqual([{ logicalId: 'Res', physicalId: 'name-2', readers: ['C'] }]);
+    expect(reads).toEqual([
+      { logicalId: 'C', physicalId: 'c-1', readers: [], leftBy: [{ logicalId: 'C', physicalId: 'c-1', resourceType: SSM, readsUnknown: true }] },
+      { logicalId: 'Res', physicalId: 'name-2', readers: ['C'], leftBy: [{ logicalId: 'C', physicalId: 'c-1', resourceType: SSM }] },
+    ]);
   });
 });
 

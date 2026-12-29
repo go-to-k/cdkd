@@ -549,7 +549,7 @@ describe('S3TablesProvider', () => {
       const arn = 'arn:aws:s3tables:us-east-1:123:bucket/my-bucket';
       mockSend.mockResolvedValueOnce({ arn });
       const result = await provider.import!(makeInput({ knownPhysicalId: arn }));
-      expect(result).toEqual({ physicalId: arn, attributes: {} });
+      expect(result).toEqual({ physicalId: arn, attributes: { TableBucketARN: arn } });
     });
 
     it('finds TableBucket by TableBucketName property', async () => {

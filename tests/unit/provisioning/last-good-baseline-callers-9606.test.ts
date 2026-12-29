@@ -57,6 +57,8 @@ const READERS: Record<string, readonly string[] | 'existence'> = {
   'deployment/held-copy-gone.ts': 'existence',
   // Never of a record Cloud Control made.
   'deployment/read-only-attribute-healer.ts': 'existence',
+  // Reads one tag, never of a record Cloud Control made.
+  'deployment/rollback-executor/recreate-marker.ts': 'existence',
   'deployment/rollback-executor/replaced-survivor.ts': 'existence',
   'deployment/rollback-executor/replay-lost-resolvers.ts': 'existence',
   'deployment/rollback-executor/replay-observed-refresh.ts': [ROLLBACK],

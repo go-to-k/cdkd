@@ -199,6 +199,7 @@ function wire(): void {
       readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'etag-own' })),
     }),
     stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn(async () => {
       world.atPop.push(world.saved.at(-1));
       world.pops++;

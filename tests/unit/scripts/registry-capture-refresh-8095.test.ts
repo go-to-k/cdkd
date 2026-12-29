@@ -19,6 +19,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { REFRESH_CAPTURES } from '../../../scripts/refresh-registry-captures.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -136,7 +137,7 @@ describe('the refresh capture list (go-to-k/cdkd#8095)', () => {
     for (const needle of filters) {
       expect(family.filter((f) => f.includes(needle)), `filter ${needle} selects no family suite`).not.toEqual([]);
     }
-  });
+  }, CONTENDED_CASE_TIMEOUT_MS);
 
   it('names, per capture, every measure script that reads it, and the runbook names each', () => {
     const measures = readdirSync(join(REPO_ROOT, 'scripts')).filter((f) => /^measure-.*\.ts$/.test(f));

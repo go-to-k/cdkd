@@ -223,7 +223,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
-    // A copy left live untracked stays only for this run; a re-run's registry starts empty.
+    // A copy left live untracked has no record: a re-run knows it only by what the journal saved.
     const keptHolders = holders.filter((id) => readers?.settledKept?.includes(id) === true);
     const leftHolders = holders.filter(
       (id) => readers?.settledLeftLive?.includes(id) === true && !keptHolders.includes(id)

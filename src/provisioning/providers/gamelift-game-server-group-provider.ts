@@ -808,6 +808,13 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return READBACK_KEYS;
   }
 
+  async createPendingStatus(physicalId: string): Promise<string | undefined> {
+    const { GameServerGroup: group } = await this.getClient().send(
+      new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
+    );
+    return group?.Status === 'ACTIVE' ? undefined : (group?.Status ?? 'unknown');
+  }
+
   async readCurrentState(
     physicalId: string,
     _logicalId: string,

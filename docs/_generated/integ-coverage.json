@@ -15984,6 +15984,7 @@
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
+        "custom-resource-physid-replace",
         "datasync-location-role",
         "deep-getatt-chains",
         "deletion-policy-retain",
@@ -16235,6 +16236,10 @@
         ],
         "custom-resource-noecho-nested": [
           "l2",
+          "literal"
+        ],
+        "custom-resource-physid-replace": [
+          "l1",
           "literal"
         ],
         "datasync-location-role": [

@@ -1,3 +1,4 @@
+import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import {
   withDeclaredTagsWhereNeverRead,
   settleUnreadKeysAtCapture,
@@ -122,6 +123,8 @@ export interface ObservedBaselineRefresh {
   // Only `false` skips the capture.
   capture: boolean | undefined;
   recreated?: true | undefined;
+  /** The re-create's marker, which the copy still carries when it is read. */
+  recreateToken?: string | undefined;
   otherStacks?: OtherStackMembers | undefined;
   publicTokens: ReadonlySet<string>;
   /** The failed update's bag, resolved. */
@@ -212,7 +215,7 @@ export async function withRefreshedObservedBaseline(
   const unreadIn = new WeakMap<object, ReadonlySet<string>>();
   const readLive = async (): Promise<Read> => {
     readContext.unreadKeys?.clear();
-    const answer = await withCurrentResourceSecrets(refresh.secrets, () =>
+    const live = await withCurrentResourceSecrets(refresh.secrets, () =>
       refresh.inScope(() =>
         readCurrentState(
           record.physicalId,
@@ -232,6 +235,10 @@ export async function withRefreshedObservedBaseline(
         )
       )
     );
+    const answer =
+      refresh.recreateToken !== undefined && typeof live === 'object'
+        ? withoutRecreateMarkerTag(live, refresh.recreateToken, true)
+        : live;
     if (typeof answer === 'object') unreadIn.set(answer, new Set(readContext.unreadKeys));
     return answer;
   };

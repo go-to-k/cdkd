@@ -65,6 +65,7 @@ import {
 } from './lambda-function/identity.js';
 import {
   readUnsettled,
+  createPendingStatus,
   unsettledInTransition,
   readCurrentState,
   unsetReadSpellings,
@@ -479,6 +480,10 @@ export class LambdaFunctionProvider implements ResourceProvider {
     names: ReadonlySet<string>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readUnsettled.call(this, physicalId, logicalId, resourceType, names);
+  }
+
+  createPendingStatus(physicalId: string): Promise<string | undefined> {
+    return createPendingStatus.call(this, physicalId);
   }
 
   unsettledInTransition(

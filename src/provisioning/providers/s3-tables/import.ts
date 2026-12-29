@@ -42,7 +42,10 @@ export async function importTableBucket(
       await this.getClient().send(
         new GetTableBucketCommand({ tableBucketARN: input.knownPhysicalId })
       );
-      return { physicalId: input.knownPhysicalId, attributes: {} };
+      return {
+        physicalId: input.knownPhysicalId,
+        attributes: { TableBucketARN: input.knownPhysicalId },
+      };
     } catch (err) {
       if (err instanceof NotFoundException) return null;
       throw err;
@@ -65,7 +68,7 @@ export async function importTableBucket(
     for (const bucket of list.tableBuckets ?? []) {
       if (!bucket.arn) continue;
       if (bucket.name === desiredName) {
-        return { physicalId: bucket.arn, attributes: {} };
+        return { physicalId: bucket.arn, attributes: { TableBucketARN: bucket.arn } };
       }
     }
     token = list.continuationToken;

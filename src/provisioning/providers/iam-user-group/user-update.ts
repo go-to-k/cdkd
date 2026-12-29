@@ -182,7 +182,10 @@ export async function updateUser(
     }
 
     const newLoginProfile = properties['LoginProfile'] as LoginProfileBag | undefined;
-    const oldLoginProfile = previousProperties['LoginProfile'] as LoginProfileBag | undefined;
+    // A live baseline spells a missing profile `null`.
+    const oldLoginProfile = (previousProperties['LoginProfile'] ?? undefined) as
+      | LoginProfileBag
+      | undefined;
     const resetFlag =
       newLoginProfile &&
       passwordResetRequiredToSend(

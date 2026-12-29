@@ -52,11 +52,16 @@ export function failedOpsSetter(
   },
   stackName: string,
   region: string,
-  /** Runs first; `false` keeps the ops journaled (what a skipped op left live is saved there). */
-  before: () => Promise<boolean>
-): (ops: FailedOperation[]) => Promise<void> {
-  return async (ops) => {
-    if (!(await before())) throw new Error('the resources it left in AWS were not saved first');
+  /**
+   * Runs first with the logical ids whose failed ops the write may remove; `false` keeps the ops
+   * journaled (what a skipped op left live is saved there).
+   */
+  before: (leaving: (logicalId: string) => boolean) => Promise<boolean>
+): (ops: FailedOperation[], journaled?: readonly FailedOperation[]) => Promise<void> {
+  return async (ops, journaled = []) => {
+    const ids = new Set(journaled.map((op) => op.logicalId));
+    if (!(await before((id) => ids.has(id))))
+      throw new Error('the resources it left in AWS were not saved first');
     const regenerated = regeneratedSecretsSoFar();
     return regenerated.size === 0
       ? backend.setRollbackJournalFailedOperations(stackName, region, ops)
@@ -73,7 +78,8 @@ export interface FailedOpsJournal {
   writable: () => boolean;
   /** Whether the last state save landed; absent, nothing is stamped. */
   saved?: () => boolean;
-  set: (ops: FailedOperation[]) => Promise<void>;
+  /** `journaled`: the ops the segment holds now, which the write may remove. */
+  set: (ops: FailedOperation[], journaled?: readonly FailedOperation[]) => Promise<void>;
   logger: Pick<ConsoleLogger, 'warn'> & Partial<Pick<ConsoleLogger, 'debug'>>;
   stackName: string;
   region: string;
@@ -91,7 +97,7 @@ export async function stripFailedOpsJournal(
   const unchanged = remaining.length === (segment.failedOperations ?? []).length;
   if (!journal.writable() || (unchanged && !stampUnwritten(remaining))) return;
   try {
-    await journal.set(remaining);
+    await journal.set(remaining, segment.failedOperations ?? []);
     stampsWritten(remaining);
     if (remaining.length === 0) delete segment.failedOperations;
     else segment.failedOperations = remaining;

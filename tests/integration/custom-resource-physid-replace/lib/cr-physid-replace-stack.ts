@@ -2,11 +2,13 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as cr from 'aws-cdk-lib/custom-resources';
 
 /**
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
+ * covers: AWS::SSM::Parameter
  */
 export class CrPhysidReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -64,6 +66,15 @@ exports.handler = async (event) => {
         Name: process.env.ROOT + '/deleted/' + id, Value: id, Type: 'String', Overwrite: true,
       }));
       return { PhysicalResourceId: id };
+    }
+    if (event.RequestType === 'Update' && (await present('slow-keeper'))) {
+      await ssm.send(new PutParameterCommand({
+        Name: process.env.ROOT + '/pausing-keeper', Value: 'yes', Type: 'String', Overwrite: true,
+      }));
+      // Held until the script, having sent the interrupt, writes release-keeper.
+      for (let waited = 0; waited < 25000 && !(await present('release-keeper')); waited += 1000) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
     }
     await ssm.send(new PutParameterCommand({
       Name: process.env.ROOT + '/holder/' + id, Value: event.ResourceProperties.Target,
@@ -146,6 +157,9 @@ exports.handler = async (event) => {
       'interrupt-new': 7,
       'holder-base': 2,
       'holder-move': 9,
+      'leftover-base': 2,
+      'leftover-leaf': 2,
+      'leftover-keeper': 2,
     };
     const version = versions[mode ?? ''] ?? 1;
     const gateFails = [
@@ -155,6 +169,8 @@ exports.handler = async (event) => {
       'interrupt-old',
       'interrupt-new',
       'holder-move',
+      'leftover-leaf',
+      'leftover-keeper',
     ].includes(mode ?? '');
     const res = new cdk.CustomResource(this, 'Res', {
       serviceToken: provider.serviceToken,
@@ -169,6 +185,7 @@ exports.handler = async (event) => {
         Fail: gateFails ? 'yes' : 'no',
         // A second failing deploy must change Gate again to fail it again.
         ...(mode === 'interrupt-new' && { Round: '2' }),
+        ...(mode === 'leftover-keeper' && { Round: '3' }),
       },
     });
     // Reads Res's physical id, so a rollback that moves Res off an id must ask whether it is read.
@@ -201,6 +218,34 @@ exports.handler = async (event) => {
         },
       });
       gate.node.addDependency(holder);
+    }
+    if (mode === 'leftover-base' || mode === 'leftover-leaf' || mode === 'leftover-keeper') {
+      // Leaf, an SSM parameter (no custom resource), is replaced by the older failed deploy; Keeper
+      // reads it and moves its id in the newer one, with a NoEcho value so that id is never listed.
+      const leaf = new ssm.CfnParameter(this, 'Leaf', {
+        name: `${root}/leaf-${mode === 'leftover-base' ? 'a' : 'b'}`,
+        type: 'String',
+        value: 'leaf',
+      });
+      const keeper = new cdk.CustomResource(this, 'Keeper', {
+        serviceToken: provider.serviceToken,
+        resourceType: 'Custom::CdkdPhysidHolder',
+        properties: {
+          Role: 'holder',
+          Name: `${this.stackName}-keeper-${mode === 'leftover-keeper' ? 'b' : 'a'}`,
+          Target: leaf.ref,
+          Secret:
+            mode === 'leftover-keeper'
+              ? new cdk.CfnParameter(this, 'KeeperSecret', {
+                  type: 'String',
+                  noEcho: true,
+                  default: 'cdkd-integ-keeper-secret',
+                }).valueAsString
+              : 'cdkd-integ-keeper-plain',
+        },
+      });
+      gate.node.addDependency(leaf);
+      gate.node.addDependency(keeper);
     }
     if (mode === 'interrupt-new') {
       // Created by the newer failed deploy: Late reads Res's id and is left by `--orphan`; Pause,
