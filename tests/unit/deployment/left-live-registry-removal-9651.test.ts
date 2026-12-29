@@ -15,28 +15,35 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const GATE = 'src/deployment/rollback-executor/delete-gate.ts';
 
 /** Every `confirmGone` call outside the gate, by the evidence its branch reads. */
-const CONFIRMED: Record<string, { count: number; evidence: RegExp; why: string }> = {
+/**
+ * Every `confirmGone` call outside the gate, with the exact guard (whitespace collapsed) it sits
+ * under: the nearest enclosing `if` condition, or the early-exit `if` just before it.
+ */
+const CONFIRMED: Record<string, { count: number; guard: string; why: string }> = {
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': {
     count: 1,
-    evidence: /goneCause !== undefined/,
+    guard: 'goneCause !== undefined',
     why: "the moved-off id's delete answered gone",
   },
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': {
     count: 1,
-    evidence: /goneCause !== undefined/,
+    guard: 'goneCause !== undefined',
     why: "the new copy's delete answered gone",
   },
   'src/deployment/rollback-executor/replay-reverse-replacement.ts': {
     count: 1,
-    evidence: /survivor !== 'gone'/,
-    why: "the survivor read found the old copy gone",
+    guard: "if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);",
+    why: 'the survivor read found the old copy gone',
   },
   'src/deployment/rollback-executor/in-update-repoint.ts': {
     count: 1,
-    evidence: /result\.outcome !== 'partial'/,
+    guard:
+      "result?.wasReplaced === true && result.outcome !== 'partial' && result.oldRetained !== true && result.oldPhysicalIdLeftForCleanup !== true && result.physicalId !== current.physicalId",
     why: "the provider's in-update replacement finished, deleting the record's copy",
   },
 };
+/** A name the registry array is held under, a parameter alias included. */
+const REGISTRY = /(^|\.)(leftLiveReaders|leftLive)$/;
 
 const MUTATORS = new Set(['splice', 'pop', 'shift']);
 
@@ -58,24 +65,21 @@ function enclosingFunction(node: ts.Node, source: ts.SourceFile): string {
   return '<module>';
 }
 
-/**
- * The evidence `node` runs under within its function: each enclosing `if` condition, and the
- * statements before it in each enclosing block (an early `throw` or `return` guard).
- */
+const flat = (text: string): string => text.replace(/\s+/g, ' ').replace(/\( /g, '(').trim();
+
+/** The nearest guard `node` runs under: its enclosing `if` condition, or the `if` just before it. */
 function guards(node: ts.Node, source: ts.SourceFile): string {
-  const out: string[] = [];
   let child: ts.Node = node;
   for (let p = node.parent; p !== undefined && !ts.isSourceFile(p); child = p, p = p.parent) {
-    if (ts.isIfStatement(p) && child === p.thenStatement) out.push(p.expression.getText(source));
+    if (ts.isIfStatement(p) && child === p.thenStatement) return flat(p.expression.getText(source));
     if (ts.isBlock(p)) {
-      for (const st of p.statements) {
-        if (st === child) break;
-        if (ts.isIfStatement(st)) out.push(st.getText(source));
-      }
+      const before = p.statements.slice(0, p.statements.indexOf(child as ts.Statement));
+      const last = [...before].reverse().find((st) => ts.isIfStatement(st));
+      if (last !== undefined) return flat(last.getText(source));
     }
     if (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) break;
   }
-  return out.join(' && ');
+  return '';
 }
 
 describe('the left-live registry loses an entry only to a confirmed delete (#9651)', () => {
@@ -88,16 +92,16 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
   let pushes = 0;
   for (const { path, source } of sources) {
     const visit = (n: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(n) && /leftLiveReaders$/.test(n.expression.getText(source))) {
+      if (ts.isPropertyAccessExpression(n) && REGISTRY.test(n.expression.getText(source))) {
         const name = n.name.text;
         if (MUTATORS.has(name)) removals.push(`${path}#${enclosingFunction(n, source)}:${name}`);
       }
-      if (
-        ts.isBinaryExpression(n) &&
-        n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        /leftLiveReaders$/.test(n.left.getText(source))
-      ) {
-        removals.push(`${path}#${enclosingFunction(n, source)}:assign`);
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = n.left.getText(source);
+        if (REGISTRY.test(left)) removals.push(`${path}#${enclosingFunction(n, source)}:assign`);
+        if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'length' && REGISTRY.test(n.left.expression.getText(source))) {
+          removals.push(`${path}#${enclosingFunction(n, source)}:length`);
+        }
       }
       if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
         if (n.expression.text === 'noteLeftLive') pushes++;
@@ -115,7 +119,11 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
   });
 
   it("only the gate's retire takes an entry out", () => {
-    expect(removals).toEqual([`${GATE}#retire:splice`]);
+    // `leftLiveReadersOf` creates a host's array the first time, when it holds nothing yet.
+    expect(removals).toEqual([
+      `${GATE}#retire:splice`,
+      'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#leftLiveReadersOf:assign',
+    ]);
   });
 
   it('retire runs after a sent delete succeeded, or for confirmGone', () => {
@@ -132,7 +140,7 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
         continue;
       }
       counts[path]!++;
-      if (!rule.evidence.test(guard)) unguarded.push(`${path}: guard '${guard}'`);
+      if (guard !== flat(rule.guard)) unguarded.push(`${path}: guard '${guard}'`);
     }
     expect(unguarded).toEqual([]);
     expect(counts).toEqual(Object.fromEntries(Object.entries(CONFIRMED).map(([p, r]) => [p, r.count])));

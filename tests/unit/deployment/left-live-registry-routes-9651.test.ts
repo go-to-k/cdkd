@@ -315,6 +315,34 @@ describe('leave-live routes write the run registry (#9651)', () => {
     expect(calls).not.toContain('delete K k-1');
   });
 
+  it("a failed re-create's leftover a copy left live names is kept, not deleted, by the gate", async () => {
+    const w: FailedOperation = {
+      logicalId: 'W',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      provisionedBy: 'sdk',
+      physicalId: 'w-old',
+      previousState: rec('w-old', { UserName: 'u' }, { resourceType: 'AWS::IAM::AccessKey' }),
+      attemptedProperties: { UserName: 'u2' },
+      oldDeletedBeforeCreate: true,
+    };
+    create = async (logicalId, type) => {
+      throw markCreatedBeforeFailure(new Error('ThrottlingException'), logicalId, type, 'w-ok');
+    };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    leftLiveReadersOf(host).push({
+      logicalId: 'L',
+      record: rec('l-1', { Key: 'w-ok' }, { dependencies: ['W'] }),
+    });
+    const state: Record<string, ResourceState> = { W: rec('w-old', { UserName: 'u' }, { resourceType: 'AWS::IAM::AccessKey' }) };
+    await replayFailedOperations([w], state, 'S', ctx, segmentCleanupOptions(true, host)).catch(() => undefined);
+    expect(calls).toContain('create W');
+    expect(calls).not.toContain('delete W w-ok');
+    expect(leftLiveReadersOf(host)).toContainEqual(
+      expect.objectContaining({ logicalId: 'W', record: expect.objectContaining({ physicalId: 'w-ok' }) })
+    );
+  });
+
   for (const names of [false, true]) {
     it(`a failed CREATE's partial resource is ${names ? 'kept while a copy left live names its id' : 'deleted when a copy left live only depends on its logical id'}`, async () => {
       const c: FailedOperation = {

@@ -169,11 +169,21 @@ export function registryHolders(
   }
 }
 
-/** The target's id, and its attributes while the replay's record still names that copy. */
+/** The target's id and its copy's attributes: the record, the registry's own entry, or the replay's. */
 function targetNeedles(target: GatedDeleteTarget, registry: DeleteRegistry): string[] {
   const record = registry.records?.[target.logicalId];
-  const attributes =
-    record?.physicalId === target.physicalId ? Object.values(record.attributes ?? {}) : [];
+  const own = registry.leftLiveReaders.find(
+    (r) =>
+      r.attempt === undefined &&
+      r.saved === undefined &&
+      r.logicalId === target.logicalId &&
+      r.record?.physicalId === target.physicalId
+  );
+  const attributes = [
+    ...Object.values(target.record?.attributes ?? {}),
+    ...Object.values(own?.record.attributes ?? {}),
+    ...(record?.physicalId === target.physicalId ? Object.values(record.attributes ?? {}) : []),
+  ];
   return [
     target.physicalId,
     ...attributes.filter((v): v is string => typeof v === 'string' && v.length >= 3),

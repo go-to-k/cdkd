@@ -141,6 +141,25 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
     expect(of('B', 'b-id')).toEqual({ leftLive: [], queued: [] });
   });
 
+  it("a seeded reader holds a new copy it names by an attribute of the copy's own entry", () => {
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [
+        {
+          logicalId: 'T',
+          seeded: true,
+          record: { ...rec('https://sqs.example/123/t-q', {}), attributes: { Arn: 'arn:aws:sqs:us-east-1:123:t-q' } },
+        },
+        { logicalId: 'L', seeded: true, record: rec('l-id', { Queue: 'arn:aws:sqs:us-east-1:123:t-q' }, ['T']) },
+      ],
+      pending: [],
+    };
+    const held = registryHolders(
+      { kind: 'new-copy', logicalId: 'T', physicalId: 'https://sqs.example/123/t-q' },
+      registry
+    );
+    expect(held.leftLive).toEqual(['L']);
+  });
+
   it('the target itself never holds itself', () => {
     for (const kind of KINDS) {
       const self: LeftLiveReader = { logicalId: 'T', record: rec('t-id', { Up: 't-id' }, ['T']) };
