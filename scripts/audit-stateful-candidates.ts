@@ -761,6 +761,10 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) TagUpdateOnProvisionedProduct sets the update constraint for the portfolio product.',
   ],
   [
+    'AWS::ServiceCatalog::ServiceActionAssociation',
+    '(b) Associates ServiceActionId with ProvisioningArtifactId. AWS drops it with the artifact.',
+  ],
+  [
     'AWS::ServiceCatalog::StackSetConstraint',
     '(a) AccountList, RegionList, roles and StackInstanceControl declare the stack set constraint.',
   ],
@@ -2343,7 +2347,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1174;
+export const MAX_UNREVIEWED_BASELINE = 1173;
 
 export const MIN_REGISTRY_POPULATION = 1700;
 

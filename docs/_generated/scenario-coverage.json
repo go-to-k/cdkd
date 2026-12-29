@@ -4375,6 +4375,11 @@
       "scenarios": []
     },
     {
+      "name": "servicecatalog-service-action-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "servicediscovery",
       "annotated": false,
       "scenarios": []
@@ -6100,6 +6105,7 @@
     "select-out-of-bounds",
     "servicecatalog-product-stack",
     "servicecatalog-provisioned-product-tags",
+    "servicecatalog-service-action-update",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
     "ses-receipt-rule-head",

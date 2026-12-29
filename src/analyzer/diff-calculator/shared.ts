@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PropertyChange, ResourceChange } from '../../types/state.js';
 import type { ReplacementRulesRegistry, ReplacementSiblings } from '../replacement-rules.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
@@ -158,6 +159,12 @@ const STATE_MACHINE_REVISION_KEYS = new Set([
   'EncryptionConfiguration',
 ]);
 
+const PRODUCT_ARTIFACT_KEYS = new Set([
+  'ProvisioningArtifactParameters',
+  'ReplaceProvisioningArtifacts',
+  'SourceConnection',
+]);
+
 /**
  * Keep apart from the any-edit derived table: the export guard would refuse cross-stack exports on
  * unrelated updates.
@@ -165,6 +172,11 @@ const STATE_MACHINE_REVISION_KEYS = new Set([
 export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   Record<string, Readonly<Record<string, ReadonlySet<string>>>>
 > = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: PRODUCT_ARTIFACT_KEYS,
+    ProvisioningArtifactNames: new Set(['ProvisioningArtifactParameters', 'SourceConnection']),
+    ProductName: new Set(['Name']),
+  }),
   'AWS::RDS::DBCluster': Object.freeze({
     'MasterUserSecret.SecretArn': new Set(['ManageMasterUserPassword']),
     StorageThroughput: new Set(['StorageType', 'Iops', 'AllocatedStorage']),
@@ -470,6 +482,67 @@ export function iamPathOfArn(arn: unknown): string | undefined {
   return rest.slice(0, last + 1);
 }
 
+type ValuesOf = (prop: string) => { oldValue: unknown; newValue: unknown } | undefined;
+
+/** A product's artifacts as AWS tells them apart, or undefined when one is not known. */
+function artifacts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.map((entry) => {
+    const bag = bagOf(entry);
+    // AWS names an unnamed artifact itself.
+    if (!bag || typeof bag['Name'] !== 'string' || containsIntrinsic(bag)) return undefined;
+    return JSON.stringify([bag['Name'], bag['Info']]);
+  });
+  return out.includes(undefined) ? undefined : (out as string[]);
+}
+
+/** AWS matches a product's artifacts by name and template, so an edited description keeps the id. */
+function artifactsMove(oldValue: unknown, newValue: unknown): boolean {
+  const [before, after] = [oldValue, newValue].map((v) => artifacts(v));
+  return before === undefined || after === undefined || !isDeepStrictEqual(before, after);
+}
+
+/** A reader can take one entry, so an artifact that stays leaves its move open. */
+function noArtifactStays(valuesOf: ValuesOf): boolean {
+  const values = valuesOf('ProvisioningArtifactParameters');
+  const [before, after] = [values?.oldValue, values?.newValue].map((v) => artifacts(v));
+  return (
+    before !== undefined && after !== undefined && !before.some((entry) => after.includes(entry))
+  );
+}
+
+/**
+ * Attributes whose tests say when they may move, each with what makes it certain; short of that
+ * only the read after the update tells.
+ */
+export const MOVES_JUDGED_AFTER_UPDATE: Readonly<
+  Record<string, Readonly<Record<string, (valuesOf: ValuesOf) => boolean>>>
+> = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: (valuesOf: ValuesOf) =>
+      /^true$/i.test(String(valuesOf('ReplaceProvisioningArtifacts')?.newValue)) ||
+      noArtifactStays(valuesOf),
+    // A reader can take a part of a name that stays, and an old name breaks nothing.
+    ProvisioningArtifactNames: () => false,
+  }),
+});
+
+/** A removed or `false` flag keeps the ids; only a value known to be false proves it. */
+function turnedOn(_oldValue: unknown, newValue: unknown): boolean {
+  return !(newValue === undefined || newValue === null || /^false$/i.test(String(newValue)));
+}
+
+/** Attributes any in-place update moves while a property holds a value the test accepts. */
+export const IN_PLACE_UPDATE_ATTRS_MOVED_WHILE: Readonly<
+  Record<string, Readonly<Record<string, Readonly<Record<string, AttrMoveTest>>>>>
+> = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: Object.freeze({ ReplaceProvisioningArtifacts: turnedOn }),
+    // A new id can come back in another place, and the names follow the ids.
+    ProvisioningArtifactNames: Object.freeze({ ReplaceProvisioningArtifacts: turnedOn }),
+  }),
+});
+
 export type AttrMoveTest = (
   oldValue: unknown,
   newValue: unknown,
@@ -479,6 +552,15 @@ export type AttrMoveTest = (
 export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, AttrMoveTest>>>>>
 > = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: Object.freeze({
+      ProvisioningArtifactParameters: artifactsMove,
+      ReplaceProvisioningArtifacts: turnedOn,
+    }),
+    ProvisioningArtifactNames: Object.freeze({
+      ProvisioningArtifactParameters: artifactsMove,
+    }),
+  }),
   'AWS::DynamoDB::Table': Object.freeze({
     StreamArn: Object.freeze({ StreamSpecification: streamSpecificationMovesStreamArn }),
   }),
@@ -533,6 +615,15 @@ export function attributeMovedByChangedProperty(
   valuesOf?: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): boolean {
+  const whiles = Object.hasOwn(IN_PLACE_UPDATE_ATTRS_MOVED_WHILE, type)
+    ? IN_PLACE_UPDATE_ATTRS_MOVED_WHILE[type]!
+    : {};
+  if (changed.size > 0 && Object.hasOwn(whiles, attr)) {
+    for (const [prop, test] of Object.entries(whiles[attr]!)) {
+      const values = valuesOf?.(prop);
+      if (values !== undefined && test(values.oldValue, values.newValue)) return true;
+    }
+  }
   if (!Object.hasOwn(IN_PLACE_UPDATE_ATTRS_MOVED_BY, type)) return false;
   const byAttr = IN_PLACE_UPDATE_ATTRS_MOVED_BY[type]!;
   if (!Object.hasOwn(byAttr, attr)) return false;
@@ -639,11 +730,13 @@ export function raiseSyntheticRow(
   return true;
 }
 
+/** Whether it marked a row that no earlier round had. */
 export function markNewValueKnownAfterDeploy(
   change: ResourceChange,
   path: string,
   rules: ReplacementRulesRegistry
-): void {
+): boolean {
+  let marked = false;
   const replacedWhenEmptied = rules.rules.get(change.resourceType)?.replacedWhenEmptied?.has(path);
   for (const pc of change.propertyChanges ?? []) {
     if (
@@ -656,6 +749,7 @@ export function markNewValueKnownAfterDeploy(
     ) {
       continue;
     }
+    marked ||= pc.newValueKnownAfterDeploy !== true;
     pc.newValueKnownAfterDeploy = true;
     pc.newValueTemplate = change.desiredProperties?.[path];
     // The empty string may become text in this deploy, which the rule may keep in place.
@@ -663,4 +757,5 @@ export function markNewValueKnownAfterDeploy(
       pc.provisionalReplacement = true;
     }
   }
+  return marked;
 }

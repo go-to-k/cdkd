@@ -256,9 +256,13 @@ attributes this covers are `OWNER_VERSION_ATTRS` in
 `src/analyzer/diff-calculator/moved-attr-lifetime.ts`.
 
 Which read-only attributes an in-place update moves is classified, not
-guessed. Every attribute of a type with an SDK provider has a hand verdict, and
-the attributes of a Cloud-Control-only type are settled by rule or held in a
-committed baseline. The
+guessed. Every attribute the pinned spec lists for a type with an SDK provider
+has a hand verdict, and the attributes of a Cloud-Control-only type are settled
+by rule or held in a committed baseline. A baseline attribute, and any the audit
+does not list (a private registry type, an attribute newer than the pinned
+spec), counts as one that may move: its readers are promoted. The rows only it
+brings carry `unmeasuredMove`, and the strong-reference check judges the plan
+without them (issue #9627). The
 [in-place attribute coverage](_generated/in-place-attr-coverage.md) table lists
 each verdict, and CI's `audit:in-place-attr-coverage:check` fails on an
 attribute with none (issue #7001).

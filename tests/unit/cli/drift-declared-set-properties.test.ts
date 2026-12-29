@@ -61,12 +61,13 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
 }));
 
 const mockRegistryGetProvider = vi.fn<(resourceType: string) => unknown>();
+let route = 'sdk';
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
     getProvider: mockRegistryGetProvider,
     getProviderFor: (input: { resourceType: string }) => ({
       provider: mockRegistryGetProvider(input.resourceType),
-      provisionedBy: 'sdk',
+      provisionedBy: route,
     }),
     shouldSkipResource: () => false,
     setCustomResourceResponseBucket: vi.fn(),
@@ -169,6 +170,7 @@ describe('cdkd drift --revert threads declaredSetProperties to update() (go-to-k
   let exitSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    route = 'sdk';
     mockGetState.mockReset();
     mockListStacks.mockReset();
     mockRegistryGetProvider.mockReset();
@@ -239,6 +241,27 @@ describe('cdkd drift --revert threads declaredSetProperties to update() (go-to-k
     });
     const passed = JSON.stringify(context, (_key, value: unknown) => (value instanceof Set ? [...value] : value));
     for (const value of ['***', 'zz-recorded', '987654']) expect(passed).not.toContain(value);
+  });
+
+  it.each([
+    ['cc-api', undefined, true],
+    ['sdk', undefined, false],
+    ['cc-api', ['Name'], false],
+  ] as const)('%s route, unsettled %s: the recorded values are passed: %s', async (provisionedBy, unsettled, passed) => {
+    route = provisionedBy;
+    const update = vi.fn().mockResolvedValue({ physicalId: 'b-1' });
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const declares = { DeadLetterConfig: { Arn: `${DLQ}-template` } };
+    const record = { ...busRecord(declares), provisionedBy, ...(unsettled && { unsettledProperties: [...unsettled] }) };
+    mockGetState.mockResolvedValueOnce(stateWith(record as ResourceState));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'b-1', DeadLetterConfig: { Arn: DLQ } }),
+      update,
+    });
+    await runRevert();
+    expect(update).toHaveBeenCalledTimes(1);
+    const { declaredBag } = update.mock.calls[0]![5] as { declaredBag?: unknown };
+    expect(declaredBag).toEqual(passed ? { Name: 'b-1', ...declares } : undefined);
   });
 
   it('decides which members are declared as the recorded values do', () => {

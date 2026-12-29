@@ -82,6 +82,7 @@ describe('the committed audit (#7001)', () => {
     expect(report.summary.ccByRule['identifier-arn-member']).toBeGreaterThan(60);
     expect(report.summary.ccByRule['update-marker']).toBeGreaterThan(130);
     expect(report.summary.ccByRule['parent-fixed']).toBeGreaterThan(0);
+    expect(report.summary.ccByRule['create-only-reference']).toBeGreaterThan(50);
     // go-to-k/cdkd#7007 part 5.
     expect(report.summary.ccByRule['operational-status']).toBeGreaterThan(450);
     expect(report.summary.ccByRule['primary-identifier']).toBeGreaterThan(480);
@@ -363,6 +364,20 @@ describe('classifyByRule (#7001)', () => {
     expect(classifyByRule(input('AWS::X::Repository', { Name: 'yes', Config: 'maybe' }), 'Arn')).toBe(
       'own-identity'
     );
+  });
+
+  it('settles another spelling of a create-only reference, never one an in-place property also names (#9627)', () => {
+    const t = input('AWS::X::Table', { DomainIdentifier: 'yes', Config: undefined });
+    expect(classifyByRule(t, 'DomainArn')).toBe('create-only-reference');
+    expect(classifyByRule(t, 'DomainEndpoint')).toBeUndefined();
+    expect(classifyByRule(t, 'DomainVersionId')).toBe('update-marker');
+    for (const inPlace of ['DomainName', 'DomainArns']) {
+      const mixed = input('AWS::X::Table', { DomainIdentifier: 'yes', [inPlace]: undefined });
+      expect(classifyByRule(mixed, 'DomainArn'), inPlace).toBeUndefined();
+    }
+    expect(
+      classifyByRule(input('AWS::X::Table', { DomainIdentifier: undefined }), 'DomainArn')
+    ).toBeUndefined();
   });
 
   it('settles no own identity of a type with an in-place parent or foreign reference (the ARN may embed it)', () => {
@@ -694,7 +709,7 @@ describe('the #7007 rules, on real spec inputs', () => {
       'AWS::Connect::ViewVersion.ViewVersionArn': 'never',
       'AWS::DataSync::LocationFSxONTAP.FsxFilesystemArn': 'never',
       'AWS::EntityResolution::SchemaMapping.HasWorkflows': 'never',
-      'AWS::EntityResolution::SchemaMapping.SchemaArn': 'never',
+      'AWS::EntityResolution::SchemaMapping.SchemaArn': 'rule',
       'AWS::Location::Map.DataSource': 'never',
       ...Object.fromEntries(sq.map((a) => [`AWS::Timestream::ScheduledQuery.${a}`, 'never'])),
       'AWS::DataSync::LocationFSxONTAP.Protocol.SMB.ManagedSecretConfig': 'baseline',
@@ -878,7 +893,7 @@ describe('buildReport findings (#7001)', () => {
       registered: new Set(['AWS::S::Sdk']),
       classification,
       baseline,
-      specVersion: 'test',
+      specVersion: 'test', registryOnly: {}, readOnlyPaths: new Map(),
     }).findings;
 
   it('names an unclassified SDK pair and a stale classification key; a Family.* key covers members', () => {
@@ -912,7 +927,7 @@ describe('buildReport findings (#7001)', () => {
         registered: new Set(),
         classification: { 'AWS::C::Stamped': { CreatedAt: verdict } },
         baseline: {},
-        specVersion: 'test',
+        specVersion: 'test', registryOnly: {}, readOnlyPaths: new Map(),
       }).findings.unclassifiedCc;
     expect(classifyByRule(t, 'CreatedAt.Seconds')).toBe('parent-fixed');
     expect(run({ kind: 'any-update', reason: 'r' })).toEqual(['AWS::C::Stamped.CreatedAt.Seconds']);

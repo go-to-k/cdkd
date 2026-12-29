@@ -723,8 +723,9 @@ secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph
 secretsmanager-update-value-source	2026-12-26T14:57:10Z	PASS	155	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
 select-out-of-bounds	2026-12-26T13:41:31Z	PASS	50	verify.sh	rc ok, orph clean (#9402)
 serverless-api	2026-12-28T16:30:06Z	PASS	111	verify.sh	PR #9620 sha ff431c2f5 (#9612); rc=0, orph clean
-servicecatalog-product-stack	2026-12-15T13:40:06Z	PASS	115	verify.sh	us-east-1; same product and v1 artifact, distinct v2 artifact, AcceptLanguage and ReplaceProvisioningArtifacts omitted on update; product, portfolio and artifacts gone; dedicated bucket removed
+servicecatalog-product-stack	2026-12-28T23:47:37Z	PASS	206	verify.sh	us-east-1; #9627 reader arms at 92cfcc772b, rc 0, orph clean
 servicecatalog-provisioned-product-tags	2026-12-12T19:58:59Z	PASS	386	verify.sh	final sha 440ea1f03 rc 0 orph clean
+servicecatalog-service-action-update	2026-12-28T23:47:37Z	PASS	111	verify.sh	us-east-1; #9628 arms at 92cfcc772b, rc 0, orph clean
 servicediscovery	2026-12-20T14:45:39Z	PASS	436	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-12-23T01:10:12Z	PASS	125	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean

@@ -8,7 +8,6 @@ import {
   type RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
 import { type CompletedOperation, type FailedOperation } from './types.js';
-import { TAKEN_AWAY_MOVED_ATTRS } from '../../analyzer/diff-calculator/moved-attr-lifetime.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../provisioning/create-only-snapshot.generated.js';
 import {
   createOnlyChangeRequiresReplacement,
@@ -24,38 +23,10 @@ import {
 import { importableOutputKeys } from '../../types/state.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { BARE_NUMBER, entryMoves, onlyGainsEntries, revisionValues } from './revision-values.js';
 import { regeneratedSecretsSoFar } from './regenerated-scope.js';
 
-const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = TAKEN_AWAY_MOVED_ATTRS;
-
-const BARE_NUMBER = /^[0-9]+$/;
-
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
-
-function revisionValues(
-  resourceType: string,
-  record: RecordedSecrecySource | undefined
-): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!Object.hasOwn(ROLLBACK_MOVED_ATTRS, resourceType)) return out;
-  const attributes = record?.attributes;
-  if (attributes === null || typeof attributes !== 'object') return out;
-  for (const attr of ROLLBACK_MOVED_ATTRS[resourceType]!) {
-    const value = Object.hasOwn(attributes, attr)
-      ? (attributes as Record<string, unknown>)[attr]
-      : undefined;
-    // A masked or unresolved value is no token: it would rewrite every masked leaf of a reader.
-    if (
-      typeof value === 'string' &&
-      value !== '' &&
-      !BARE_NUMBER.test(value) &&
-      recordedSecrecyOf(record, { field: 'attributes', key: attr }) === 'clear'
-    ) {
-      out.set(attr, value);
-    }
-  }
-  return out;
-}
 
 function oldRevisionValues(op: CompletedOperation): string[] {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
@@ -166,7 +137,9 @@ export function noteRevisionMove(
   moves: RevisionMoves,
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
-  forward?: ReadonlyMap<string, string>
+  forward?: ReadonlyMap<string, string>,
+  /** What the failed deploy left, whose single entries a reader may still hold. */
+  forwardRecord?: ResourceState
 ): void {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return;
   const before = revisionValues(op.resourceType, op.previousState);
@@ -176,9 +149,18 @@ export function noteRevisionMove(
   for (const [attr, from] of before) {
     const to = after.get(attr);
     if (to === undefined || to === from) continue;
-    pairs.set(from, to);
+    const whole = (old: string): void => {
+      if (!onlyGainsEntries(op.resourceType, attr, old, to)) pairs.set(old, to);
+    };
+    whole(from);
     const fwd = forward?.get(attr);
-    if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
+    if (fwd !== undefined && fwd !== from && fwd !== to) whole(fwd);
+    const now = stateResources[op.logicalId];
+    for (const record of [forwardRecord, op.previousState]) {
+      for (const [old, next] of entryMoves(op.resourceType, attr, record, now)) {
+        pairs.set(old, next);
+      }
+    }
   }
   if (pairs.size > 0) moves.set(op.logicalId, pairs);
 }
@@ -342,7 +324,11 @@ export function revisionMovesOfReRecords(
     const pairs = new Map<string, string>();
     for (const [attr, old] of from) {
       const next = to.get(attr);
-      if (next !== undefined && next !== old) pairs.set(old, next);
+      if (next === undefined || next === old) continue;
+      if (!onlyGainsEntries(record.resourceType, attr, old, next)) pairs.set(old, next);
+      for (const [entry, moved] of entryMoves(record.resourceType, attr, record, identity)) {
+        pairs.set(entry, moved);
+      }
     }
     if (pairs.size > 0) moves.set(logicalId, pairs);
   }

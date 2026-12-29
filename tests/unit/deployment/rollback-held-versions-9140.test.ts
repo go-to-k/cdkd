@@ -675,6 +675,7 @@ describe('the attributes a revert keeps (#9140)', () => {
         "AWS::RAM::PermissionAssociation.PermissionVersion",
         "AWS::RDS::DBInstance.CertificateDetails",
         "AWS::RDS::DBInstance.CertificateDetails.CAIdentifier",
+        "AWS::ResilienceHubV2::TestTemplate.Version",
         "AWS::S3::Bucket.MetadataConfiguration.AnnotationTableConfiguration.TableArn",
         "AWS::S3::Bucket.MetadataConfiguration.AnnotationTableConfiguration.TableName",
         "AWS::S3::Bucket.MetadataConfiguration.Destination",
