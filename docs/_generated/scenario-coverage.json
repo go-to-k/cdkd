@@ -4098,6 +4098,11 @@
       "scenarios": []
     },
     {
+      "name": "route53-record-takeover",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "route53resolver-rule",
       "annotated": false,
       "scenarios": []
@@ -6096,6 +6101,7 @@
     "rollback-stacked-updates",
     "rollback-type-change-listed-reader",
     "rollback-type-change-same-id",
+    "route53-record-takeover",
     "route53resolver-rule",
     "s3-acl-cc-move-diff",
     "s3-analytics-inventory",

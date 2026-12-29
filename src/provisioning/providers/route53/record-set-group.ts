@@ -23,6 +23,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
+import { heldRecordSet, recordSetHolders, settleHeldRecordSet } from './record-holder.js';
 import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
@@ -337,7 +338,12 @@ async function applyRecordSetGroupUpdate(
           );
           continue;
         }
-        changes.push({ Action: 'CREATE', ResourceRecordSet: desired });
+        // A rollback writes over the record that took this name; that record's own delete comes
+        // later.
+        const takenOver =
+          context?.replayingState === true &&
+          (await recordSetHolders(this, logicalId, hostedZoneId, record)).length > 0;
+        changes.push({ Action: takenOver ? 'UPSERT' : 'CREATE', ResourceRecordSet: desired });
         continue;
       }
       const before = this.buildResourceRecordSet(recordBag(recorded));
@@ -347,6 +353,11 @@ async function applyRecordSetGroupUpdate(
     }
     for (const [key, recorded] of previousByKey) {
       if (desiredKeys.has(key)) continue;
+      const held = await heldRecordSet(this, logicalId, hostedZoneId, recorded);
+      if (held) {
+        if (held.putBack) changes.push(held.putBack);
+        continue;
+      }
       // Route 53 refuses a DELETE whose values differ from the live record, so send the live
       // record verbatim.
       const live = await this.findLiveRecordSet(hostedZoneId, recordBag(recorded));
@@ -542,6 +553,18 @@ export async function deleteRecordSetGroup(
   try {
     const deletes: Array<{ record: Record<string, unknown>; set: ResourceRecordSet }> = [];
     for (const record of records) {
+      if (
+        await settleHeldRecordSet(this, {
+          logicalId,
+          physicalId,
+          resourceType,
+          hostedZoneId,
+          record,
+          context,
+        })
+      ) {
+        continue;
+      }
       const bag = recordBag(record);
       const live = await this.findLiveRecordSet(hostedZoneId, bag);
       if (!live) {
@@ -558,6 +581,8 @@ export async function deleteRecordSetGroup(
       }
       deletes.push({ record, set: live ?? this.buildResourceRecordSet(bag) });
     }
+
+    if (deletes.length === 0) return;
 
     const send = (sets: ResourceRecordSet[]) =>
       this.getClient().send(

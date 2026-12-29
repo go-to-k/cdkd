@@ -46,6 +46,7 @@ import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { recordSetCreatePreflight } from './create-preflight.js';
+import { heldRecordSet, recordSetHolders, settleHeldRecordSet } from './record-holder.js';
 
 export async function createRecordSet(
   this: Route53Provider,
@@ -230,10 +231,14 @@ export async function updateRecordSet(
 
     // DELETE must carry the live record verbatim. With no live old record, the UPSERT alone is
     // idempotent.
-    const liveOldRecord = identityChanged
-      ? await this.findLiveRecordSet(hostedZoneId, previousProperties)
+    const heldOld = identityChanged
+      ? await heldRecordSet(this, logicalId, hostedZoneId, previousProperties)
       : undefined;
-    if (identityChanged && !liveOldRecord) {
+    const liveOldRecord =
+      identityChanged && !heldOld
+        ? await this.findLiveRecordSet(hostedZoneId, previousProperties)
+        : undefined;
+    if (identityChanged && !heldOld && !liveOldRecord) {
       this.logger.debug(
         safeMsg`Record set ${logicalId}: the previous record is not live in ${hostedZoneId}; writing the renamed record only`
       );
@@ -257,13 +262,19 @@ export async function updateRecordSet(
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
     // Under Retain a CREATE, never an UPSERT: the new name may be a record Retain kept earlier.
+    // A rollback writes over the record that took this name; that record's own delete comes later.
+    const takenOver =
+      context?.replayingState === true &&
+      identityChanged &&
+      (await recordSetHolders(this, logicalId, hostedZoneId, properties)).length > 0;
     const changes: Change[] =
-      liveOldRecord || keepOld
+      liveOldRecord || heldOld || keepOld
         ? [
             ...(keepOld || !liveOldRecord
               ? []
               : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
-            { Action: 'CREATE', ResourceRecordSet: resourceRecordSet },
+            ...(keepOld || !heldOld?.putBack ? [] : [heldOld.putBack]),
+            { Action: takenOver ? 'UPSERT' : 'CREATE', ResourceRecordSet: resourceRecordSet },
           ]
         : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
 
@@ -444,6 +455,18 @@ export async function deleteRecordSet(
 
   let changeId: string | undefined;
   try {
+    if (
+      await settleHeldRecordSet(this, {
+        logicalId,
+        physicalId,
+        resourceType,
+        hostedZoneId,
+        record: properties,
+        context,
+      })
+    ) {
+      return;
+    }
     const resourceRecordSet = this.buildResourceRecordSet(properties);
 
     const sendDelete = (recordSet: ResourceRecordSet) =>

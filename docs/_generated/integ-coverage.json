@@ -13622,6 +13622,7 @@
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
+        "route53-record-takeover",
         "sdk-unmodelled-nested-route",
         "tags-propagation",
         "throttle-wide-dag",
@@ -13658,6 +13659,9 @@
         "route53-drift-import": [
           "l2"
         ],
+        "route53-record-takeover": [
+          "l2"
+        ],
         "sdk-unmodelled-nested-route": [
           "l1",
           "literal"
@@ -13682,6 +13686,7 @@
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
+        "route53-record-takeover",
         "throttle-wide-dag"
       ],
       "signals": {
@@ -13703,6 +13708,9 @@
         "route53-drift-import": [
           "l2"
         ],
+        "route53-record-takeover": [
+          "l2"
+        ],
         "throttle-wide-dag": [
           "l2"
         ]
@@ -13713,7 +13721,8 @@
       "integs": [
         "drift-no-snapshot-spellings",
         "route53",
-        "route53-drift-import"
+        "route53-drift-import",
+        "route53-record-takeover"
       ],
       "signals": {
         "drift-no-snapshot-spellings": [
@@ -13723,6 +13732,9 @@
           "l1"
         ],
         "route53-drift-import": [
+          "l1"
+        ],
+        "route53-record-takeover": [
           "l1"
         ]
       }
@@ -15133,6 +15145,7 @@
         "rollback-stacked-renames",
         "rollback-stacked-updates",
         "route53",
+        "route53-record-takeover",
         "s3-analytics-inventory",
         "s3-event-notification",
         "s3-lifecycle",
@@ -15723,6 +15736,9 @@
           "l1"
         ],
         "route53": [
+          "l1"
+        ],
+        "route53-record-takeover": [
           "l1"
         ],
         "s3-analytics-inventory": [
