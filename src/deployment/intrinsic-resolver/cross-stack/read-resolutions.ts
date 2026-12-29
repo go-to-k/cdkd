@@ -1,4 +1,10 @@
-import type { IntrinsicLeafResolution, RecordedSecretValues } from '../../secret-redaction.js';
+import {
+  crossStackSourceKey,
+  type IntrinsicLeafResolution,
+  isSingleDynamicReferenceToken,
+  type RecordedSecretValues,
+} from '../../secret-redaction.js';
+import { noteAttributeSecretText } from '../../secret-redaction/attribute-secret-texts.js';
 
 type ReadResolution = Pick<
   IntrinsicLeafResolution,
@@ -57,4 +63,22 @@ export function crossStackReadResolutionOf(
   const seen = readResolutions.get(secrets)?.get(key);
   if (seen === undefined || seen === CONFLICTING || seen.output !== output) return undefined;
   return seen;
+}
+
+/** What the attribute `source` names was read as, where its record holds a secret's reference. */
+export function attributeReadResolutionOf(
+  secrets: RecordedSecretValues | undefined,
+  source: Record<string, unknown>,
+  output: string
+): ReadResolution | undefined {
+  const key = crossStackSourceKey(source);
+  if (key === undefined || secrets === undefined) return undefined;
+  const read = crossStackReadResolutionOf(secrets, key, output);
+  if (
+    read?.substitutions.some(({ secret }) => secret) === true &&
+    !isSingleDynamicReferenceToken(read.input)
+  ) {
+    noteAttributeSecretText(secrets, output);
+  }
+  return read;
 }

@@ -45,7 +45,7 @@ export function maskLegacyTaintedRowOutputs(
       ? state.resources[logicalId]
       : undefined;
     const attributes = record?.attributes;
-    if (attributes === undefined) continue;
+    if (attributes === undefined || record?.outputsHoldNoPlaintext === true) continue;
     const plainOutputs = Object.keys(attributes).filter(
       (key) =>
         key.startsWith(OUTPUT_PREFIX) &&
@@ -71,12 +71,32 @@ export function maskLegacyTaintedRowOutputs(
     );
     if (derived !== ALL_OUTPUTS && derived.size === 0) continue;
     const passed = Object.values(recordOf(recordOf(record?.properties)['Parameters']));
+    const isDerived = (value: unknown): boolean => {
+      const only = {
+        ...child,
+        template: { ...child.template, Outputs: { Only: { Value: value } } },
+      };
+      const found = derivedOutputsOf(
+        only as NestedTemplate,
+        mixedKeys,
+        plainParameterValues(recordOf(record?.properties)['Parameters']),
+        0
+      );
+      return found === ALL_OUTPUTS || found.size > 0;
+    };
     for (const key of plainOutputs) {
       const name = key.slice(OUTPUT_PREFIX.length);
       if (derived !== ALL_OUTPUTS && !derived.has(name)) continue;
       // The output is a parameter as recorded, its reference still in it.
       if (mentionsDynamicReference(attributes[key] as string) && passed.includes(attributes[key]))
         continue;
+      if (
+        isJudgedRow(record) &&
+        mentionsDynamicReference(attributes[key] as string) &&
+        keepsDerivedText(recordOf(recordOf(child.template.Outputs)[name])['Value'], isDerived)
+      ) {
+        continue;
+      }
       let reads = masked.get(logicalId);
       if (reads === undefined) masked.set(logicalId, (reads = new Map()));
       reads.set(key, attributes[key] as string);
@@ -91,6 +111,44 @@ export type LegacyMaskedReads = ReadonlyMap<string, ReadonlyMap<string, string>>
 
 const ALL_OUTPUTS = Symbol('all-outputs');
 type DerivedOutputs = ReadonlySet<string> | typeof ALL_OUTPUTS;
+
+/** Written by a cdkd that records a secret-derived output as its reference or `***`. */
+function isJudgedRow(record: { secretNamedAttributes?: unknown } | undefined): boolean {
+  const names = record?.secretNamedAttributes;
+  return Array.isArray(names) && names.length === 0;
+}
+
+/**
+ * Whether `value` carries every secret-derived part whole. A part cut out of one can stand in an
+ * older record as plaintext beside another part's reference.
+ */
+function keepsDerivedText(
+  value: unknown,
+  isDerived: (value: unknown) => boolean,
+  depth = 0
+): boolean {
+  if (depth > MAX_DEPTH) return false;
+  if (typeof value === 'string' || !isDerived(value)) return true;
+  const node = recordOf(value);
+  const keep = (part: unknown): boolean => keepsDerivedText(part, isDerived, depth + 1);
+  if (typeof node['Ref'] === 'string') return true;
+  const join = node['Fn::Join'];
+  if (Array.isArray(join)) {
+    return typeof join[0] === 'string' && Array.isArray(join[1]) && join[1].every(keep);
+  }
+  const sub = node['Fn::Sub'];
+  const [text, variables] = Array.isArray(sub) ? (sub as unknown[]) : [sub, {}];
+  if (typeof text !== 'string') return false;
+  return (
+    Object.values(recordOf(variables)).every(keep) &&
+    [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].every(
+      ([, name]) =>
+        !name!.includes('.') ||
+        Object.hasOwn(recordOf(variables), name!) ||
+        keep({ 'Fn::GetAtt': name })
+    )
+  );
+}
 
 const MAX_DEPTH = 32;
 

@@ -176,6 +176,12 @@ export interface ResourceState {
   secretNamedAttributes?: string[] | undefined;
 
   /**
+   * On a nested-stack row: its `Outputs.<Key>` were copied from a child record that holds every
+   * secret-derived output as its reference or `***`. Absent: they may be an older cdkd's plaintext.
+   */
+  outputsHoldNoPlaintext?: true;
+
+  /**
    * Attributes the provider declared NoEcho; source from the declaration, not from which hold
    * `***` (short and Number values evade that).
    */

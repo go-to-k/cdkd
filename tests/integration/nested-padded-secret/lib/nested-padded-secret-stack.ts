@@ -95,12 +95,16 @@ export class PaddedSecretStack extends cdk.Stack {
       parameters: { Passed: token, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
     });
     const bound = new cdk.CfnOutput(child, 'Bound', { value: child.bound });
-    const read = cdk.Fn.getAtt(
-      this.getLogicalId(child.nestedStackResource as cdk.CfnResource),
-      `Outputs.${child.getLogicalId(bound)}`
-    ).toString();
-    row(this, 'Parent', role.roleArn, { HELD: read });
+    const url = new cdk.CfnOutput(child, 'Url', { value: `db://u:${child.bound}@h` });
+    const readOf = (output: cdk.CfnOutput): string =>
+      cdk.Fn.getAtt(
+        this.getLogicalId(child.nestedStackResource as cdk.CfnResource),
+        `Outputs.${child.getLogicalId(output)}`
+      ).toString();
+    const read = readOf(bound);
+    row(this, 'Parent', role.roleArn, { HELD: read, URL: `url=${readOf(url)}` });
     new cdk.CfnOutput(this, 'ParentBound', { value: read, exportName: EXPORT_NAME });
+    new cdk.CfnOutput(this, 'ParentUrl', { value: readOf(url), exportName: `${EXPORT_NAME}-url` });
     new cdk.CfnOutput(this, 'RoleArn', { value: role.roleArn, exportName: `${EXPORT_NAME}-role` });
   }
 }
@@ -110,6 +114,7 @@ export class PaddedSecretConsumerStack extends cdk.Stack {
     super(scope, id, props);
     row(this, 'Consumer', cdk.Fn.importValue(`${EXPORT_NAME}-role`), {
       HELD: cdk.Fn.importValue(EXPORT_NAME),
+      URL: cdk.Fn.importValue(`${EXPORT_NAME}-url`),
     });
   }
 }

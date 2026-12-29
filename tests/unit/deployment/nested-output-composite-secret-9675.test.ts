@@ -1,0 +1,172 @@
+/**
+ * An output of a nested child whose text holds a secret is recorded by the parent as the text with
+ * the secret's reference, so another stack can read it. Rows an older cdkd wrote stay as they were:
+ * no update on the first deploy, no plaintext kept (#9675).
+ */
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', async () =>
+  (await import('./_held-reference-doubles.js')).loggerModule()
+);
+vi.mock('../../../src/utils/aws-clients.js', async () =>
+  (await import('./_held-reference-doubles.js')).awsClientsModule()
+);
+vi.mock('@aws-sdk/client-cloudformation', async (actual) =>
+  (await import('./_held-reference-doubles.js')).cloudFormationModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-secrets-manager', async (actual) =>
+  (await import('./_held-reference-doubles.js')).secretsManagerModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-ssm', async (actual) =>
+  (await import('./_held-reference-doubles.js')).ssmModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-kms', async (actual) =>
+  (await import('./_held-reference-doubles.js')).kmsModule(await actual<object>())
+);
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+import { aws, resetDoubles } from './_held-reference-doubles.js';
+import type { Bag } from './_held-reference-harness.js';
+import { REGION, World } from './_held-reference-world.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+
+const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
+const PLAIN = 'plain-secret-value';
+const holding = (variables: Bag): Bag => ({
+  Type: 'AWS::Lambda::Function',
+  Properties: { Environment: { Variables: variables } },
+});
+const P = { P: { Type: 'String' } };
+const OUT = { 'Fn::GetAtt': ['C', 'Outputs.Out'] };
+
+/** What the child exports, what the parent passes it, and the text every consumer must read. */
+const SHAPES: Record<string, { passed: string; out: unknown; spelled: string }> = {
+  'text around the reference': { passed: TOKEN, out: { 'Fn::Sub': 'db://u:${P}@h' }, spelled: `db://u:${TOKEN}@h` },
+  'the passed text itself': { passed: `u:${TOKEN}`, out: { Ref: 'P' }, spelled: `u:${TOKEN}` },
+  'text around a passed text': { passed: `u:${TOKEN}`, out: { 'Fn::Sub': 'db://${P}@h' }, spelled: `db://u:${TOKEN}@h` },
+  'the secret twice': { passed: `u:${TOKEN}`, out: { 'Fn::Join': ['|', [{ Ref: 'P' }, { Ref: 'P' }]] }, spelled: `u:${TOKEN}|u:${TOKEN}` },
+  'a grandchild output': { passed: `u:${TOKEN}`, out: { 'Fn::GetAtt': ['G', 'Outputs.Deep'] }, spelled: `deep-u:${TOKEN}` },
+};
+
+function templateOf(w: World, shape: string): Bag {
+  const { passed, out } = SHAPES[shape]!;
+  const grandchild = {
+    Parameters: P,
+    Resources: { H: holding({ A: 'plain' }) },
+    Outputs: { Deep: { Value: { 'Fn::Sub': 'deep-${P}' } } },
+  };
+  const child = {
+    Parameters: P,
+    Resources: { F: holding({ A: 'plain' }), G: w.nested(grandchild, { P: { Ref: 'P' } }) },
+    Outputs: { Out: { Value: out } },
+  };
+  const reader = { Parameters: P, Resources: { L: holding({ B: { Ref: 'P' } }) } };
+  return {
+    Resources: {
+      C: w.nested(child, { P: passed }),
+      K: holding({ B: OUT, Framed: { 'Fn::Sub': 'a-${C.Outputs.Out}-z' }, List: ['x', OUT] }),
+      N: w.nested(reader, { P: OUT }),
+    },
+    Outputs: { Root: { Value: OUT, Export: { Name: 'conn' } } },
+  };
+}
+
+const variablesOf = (w: World): Bag =>
+  (w.states.get('R')!.resources['K']!.properties['Environment'] as { Variables: Bag }).Variables;
+const sentTo = (w: World, id: string): Bag =>
+  (w.live.get(id)!['Environment'] as { Variables: Bag }).Variables;
+const readRoot = (w: World): Promise<unknown> =>
+  new IntrinsicFunctionResolver(REGION).resolve(
+    { 'Fn::GetStackOutput': { StackName: 'R', Region: REGION, OutputName: 'Root' } },
+    {
+      template: { Resources: {} },
+      resources: {},
+      stateBackend: w.backend,
+      stackName: 'Consumer',
+      recordedSecretValues: new Map(),
+      recordedImports: [],
+      recordedOutputReads: [],
+    } as never
+  );
+
+/** What cdkd 0.388.6 wrote for the shape: the parent's reader and its outputs hold the mask. */
+const RECORDS = readFileSync(new URL('./_nested-output-masked-records.jsonl', import.meta.url), 'utf8')
+  .trim()
+  .split('\n')
+  .map((line) => JSON.parse(line) as { shape: string; states: Bag; live: Record<string, Bag> });
+function older(shape: string): World {
+  const w = new World();
+  const { states, live } = RECORDS.find((record) => record.shape === shape)!;
+  for (const [name, state] of Object.entries(states)) w.states.set(name, state as never);
+  for (const [id, props] of Object.entries(live)) w.live.set(id, props);
+  return w;
+}
+
+beforeEach(() => {
+  resetDoubles();
+  aws.secret = { ...aws.secret, long: PLAIN };
+});
+
+describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
+  const { spelled } = SHAPES[shape]!;
+  const text = spelled.replaceAll(TOKEN, PLAIN);
+
+  it('is recorded as its reference, and another stack reads the text', async () => {
+    const w = new World();
+    const template = templateOf(w, shape);
+    expect(await w.deploy(template)).toBeUndefined();
+    for (const pass of ['first', 'unchanged', 'unchanged again']) {
+      const reads = (value: string): Bag => ({ B: value, Framed: `a-${value}-z`, List: ['x', value] });
+      expect([pass, sentTo(w, 'K')]).toEqual([pass, reads(text)]);
+      expect([pass, variablesOf(w)]).toEqual([pass, reads(spelled)]);
+      expect([pass, sentTo(w, 'L')]).toEqual([pass, { B: text }]);
+      expect([pass, w.states.get('R')!.outputs]).toEqual([pass, { Root: spelled, conn: spelled }]);
+      expect(await readRoot(w)).toBe(text);
+      expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
+      expect(await w.deploy(template)).toBeUndefined();
+      expect(w.sent).toEqual([]);
+    }
+  });
+
+  // The row of a grandchild's output holds the mask alone: nothing can supply the text.
+  it.skipIf(shape === 'a grandchild output')('is sent to nothing on the first deploys over the masked record of an older cdkd', async () => {
+    const w = older(shape);
+    const template = templateOf(w, shape);
+    expect(variablesOf(w)).toEqual({ B: '***', Framed: '***', List: ['x', '***'] });
+    for (const pass of ['first', 'second']) {
+      expect([pass, await w.deploy(template)]).toEqual([pass, undefined]);
+      expect([pass, w.sent]).toEqual([pass, []]);
+      expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
+    }
+    // The outputs are resolved by every deploy, so another stack can read them from now on.
+    expect(w.states.get('R')!.outputs).toEqual({ Root: spelled, conn: spelled });
+    expect(await readRoot(w)).toBe(text);
+  });
+
+  it('keeps no plaintext an older cdkd recorded in the row', async () => {
+    if (SHAPES[shape]!.passed === TOKEN) return;
+    const w = older(shape);
+    w.states.get('R')!.resources['C']!.attributes = { 'Outputs.Out': text };
+    const refused = (await w.deploy(templateOf(w, shape))) as Error;
+    expect((refused.cause as Error).message).toContain('holds only the redaction mask');
+    expect(w.sent).toEqual([]);
+    expect(JSON.stringify(w.states.get('R'))).not.toContain(PLAIN);
+  });
+
+  it('reaches its readers when only the text around the secret changes', async () => {
+    const w = new World();
+    expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
+    const { out } = SHAPES[shape]!;
+    SHAPES[shape]!.out = { 'Fn::Join': ['', ['new-', out]] };
+    try {
+      expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
+    } finally {
+      SHAPES[shape]!.out = out;
+    }
+    expect(sentTo(w, 'K')['B']).toBe(`new-${text}`);
+    expect(sentTo(w, 'L')['B']).toBe(`new-${text}`);
+    expect(variablesOf(w)['B']).toBe(`new-${spelled}`);
+    expect(await readRoot(w)).toBe(`new-${text}`);
+  });
+});

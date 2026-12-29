@@ -155,6 +155,9 @@ assert_live() { # usage: assert_live "<when>"
   for row in ${ROWS}; do assert_value "$1" "${row}" HELD "${BOUND_JSON}"; done
   assert_value "$1" child OWN "${PADDED_JSON}"
   assert_value "$1" child STEP '"first"'
+  # A nested output that holds text around the secret, read by its parent and by another stack.
+  assert_value "$1" parent URL "\"url=db://u:${MARKER}@h\""
+  assert_value "$1" consumer URL "\"db://u:${MARKER}@h\""
 }
 assert_state() { # usage: assert_state "<when>"
   local key
@@ -164,6 +167,12 @@ assert_state() { # usage: assert_state "<when>"
   done
   if grep -qF "${MARKER}" "${WORK}/state.json"; then
     echo "FAIL: $1: a state record holds the secret value" >&2
+    exit 1
+  fi
+  if ! jq -se 'any(.[].outputs?["cdkd-padded-secret-bound-url"]?;
+      type == "string" and startswith("db://u:{{resolve:secretsmanager:") and endswith("}}@h"))' \
+    "${WORK}/state.json" >/dev/null; then
+    echo "FAIL: $1: the parent's record does not hold its output as the text with the reference" >&2
     exit 1
   fi
   if ! jq -se '[.[] | .resources[]? | select(.resourceType == "AWS::Lambda::Function")

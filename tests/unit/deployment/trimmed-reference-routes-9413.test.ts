@@ -107,7 +107,6 @@ async function replayed(w: World, stack: string, id: string): Promise<unknown> {
   );
 }
 
-/** A record keeps no text around a secret read out of a nested stack's output: it holds the mask. */
 const isMasked = (record: { properties: unknown }): boolean =>
   JSON.stringify(record.properties).includes('***');
 
@@ -132,6 +131,13 @@ const rows = Object.keys(PADDINGS).flatMap((padding) =>
 ) as Array<[string, string, string]>;
 
 describe.each(rows)('secret padded %s, passed %s, read by %s', (padding, passed, read) => {
+  /** The text a consumer of the child's output reads, as a record spells it. */
+  // Where the bound text loses one edge of the secret only, the other edge is spelled as text.
+  const kept: Record<string, string> = { 'after text': `\t${TOKEN}`, 'before text': `${TOKEN} \r\n` };
+  const passedText = boundTo(
+    PASSED[passed]!.replace(TOKEN, (padding === 'both' && kept[passed]) || TOKEN)
+  );
+  const spelled = read === 'Ref' ? passedText : read === 'Sub' ? `x-${passedText}-y` : `x-${passedText}`;
   const setUp = async (options: Bag = {}): Promise<{ w: World; template: Bag; bound: string }> => {
     aws.secret = { ...aws.secret, long: PADDINGS[padding]! };
     const w = new World();
@@ -153,23 +159,18 @@ describe.each(rows)('secret padded %s, passed %s, read by %s', (padding, passed,
       Own: PADDINGS[padding]!,
     });
     expect(sentTo(w, 'K')['Own']).toBe(PADDINGS[padding]!);
-    // A read of the secret alone is recorded as the reference; one with text around it, as the mask.
-    const alone = bound === boundTo(PADDINGS[padding]!);
     const stored = w.states.get('R')!.resources['K']!.properties['Environment'] as { Variables: Bag };
-    expect(stored.Variables).toEqual({ B: alone ? TOKEN : '***', Own: TOKEN });
+    expect(stored.Variables).toEqual({ B: spelled, Own: TOKEN });
     expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
     await expectRoutesAgree(w);
   });
 
-  // The row keeps no text the parent passed around the secret, so its output is not read again.
-  it.skipIf(passed === 'in padded text' && read === 'Ref')('a later deploy reads the nested output as the child exports it', async () => {
+  it('a later deploy reads the nested output as the child exports it', async () => {
     const { w, template, bound } = await setUp();
     expect(await w.deploy(template)).toBeUndefined();
     expect(w.sent).toEqual([]);
     const { outputs } = w.states.get('R')!;
-    const alone = bound === boundTo(PADDINGS[padding]!);
-    expect(outputs).toEqual({ RootOut: alone ? TOKEN : '***', 'root-out': alone ? TOKEN : '***' });
-    if (bound !== boundTo(PADDINGS[padding]!)) return;
+    expect(outputs).toEqual({ RootOut: spelled, 'root-out': spelled });
     // A reader added while the child stays as it is reads the row's recorded attribute.
     const resources = template['Resources'] as Record<string, Bag>;
     const added = { Resources: { ...resources, L: holding({ B: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) } };
@@ -180,9 +181,9 @@ describe.each(rows)('secret padded %s, passed %s, read by %s', (padding, passed,
 
   it('another stack reads the output as the child exports it', async () => {
     const { w, bound } = await setUp();
-    const read = (OutputName: string): Promise<unknown> =>
+    const read = (OutputName: string, StackName = 'R~C'): Promise<unknown> =>
       new IntrinsicFunctionResolver(REGION).resolve(
-        { 'Fn::GetStackOutput': { StackName: 'R~C', Region: REGION, OutputName } },
+        { 'Fn::GetStackOutput': { StackName, Region: REGION, OutputName } },
         {
           template: { Resources: {} },
           resources: {},
@@ -195,6 +196,7 @@ describe.each(rows)('secret padded %s, passed %s, read by %s', (padding, passed,
       );
     expect(await read('Out')).toBe(bound);
     expect(await read('Own')).toBe(PADDINGS[padding]!);
+    expect(await read('RootOut', 'R')).toBe(bound);
   });
 });
 

@@ -283,14 +283,19 @@ export function acceptedCreateOnlyDropsField(
 
 export function secretNamedAttributesField(
   result: { readonly secretNamedAttributeNames?: readonly string[] | undefined },
-  previous?: Pick<ResourceState, 'secretNamedAttributes'>
-): { secretNamedAttributes?: string[] } {
+  previous?: Pick<ResourceState, 'secretNamedAttributes' | 'outputsHoldNoPlaintext'>
+): { secretNamedAttributes?: string[]; outputsHoldNoPlaintext?: true } {
   const reported = result.secretNamedAttributeNames;
+  // Only the nested-stack provider reports names, and only beside outputs it just read.
+  const placed =
+    reported !== undefined || previous?.outputsHoldNoPlaintext === true
+      ? { outputsHoldNoPlaintext: true as const }
+      : {};
   const source: unknown = reported !== undefined ? reported : previous?.secretNamedAttributes;
-  if (!Array.isArray(source)) return {};
+  if (!Array.isArray(source)) return placed;
   const names = source.filter((name): name is string => typeof name === 'string' && name !== '');
   // An empty list is recorded on purpose: it tells a judged row from one an older cdkd wrote.
   return names.length > 0 || reported !== undefined || source.length === 0
-    ? { secretNamedAttributes: names }
-    : {};
+    ? { secretNamedAttributes: names, ...placed }
+    : placed;
 }

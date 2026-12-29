@@ -30,6 +30,7 @@ import { resolveKeyUnit } from './params-conditions.js';
 import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
 import { resolveGetAtt } from './getatt.js';
+import { attributeReadResolutionOf } from './cross-stack/read-resolutions.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { givenNumberText } from './number-text.js';
 
@@ -325,6 +326,11 @@ export async function resolveSub(
               if (!refusal) {
                 twinReplacement = productLogTwin(resolver, value, context);
                 parameterSpans = wholeReferenceSpans({ 'Fn::GetAtt': varNameStr }, value);
+                record = attributeReadResolutionOf(
+                  context.recordedSecretValues,
+                  { 'Fn::GetAtt': varNameStr },
+                  replacement
+                );
               }
             } catch (getAttError) {
               if (getAttError instanceof IntrinsicResolutionRefusalError) throw getAttError;
