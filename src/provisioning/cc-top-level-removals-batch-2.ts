@@ -639,6 +639,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::SES::ConfigurationSet',
     {
       ArchivingOptions: RESET,
+      ContactListOptions: { measuredOn: '2026-12-29', evidence: '#9678', verdict: 'reset' },
       DeliveryOptions: RESET,
       ReputationOptions: RESET,
       SendingOptions: RESET,

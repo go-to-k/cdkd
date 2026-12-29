@@ -135,6 +135,7 @@ const REVIEWED: Record<string, Verdict> = {
   'AWS::CloudFormation::ModuleDefaultVersion.Arn': { notGenerated: 'references a module version' },
   'AWS::Comprehend::DocumentClassifier.ModelKmsKeyId': { notGenerated: 'references a KMS key' },
   'AWS::Comprehend::DocumentClassifier.VolumeKmsKeyId': { notGenerated: 'references a KMS key' },
+  'AWS::Connect::AnalyticsDashboard.OwnerId': { notGenerated: 'an owner label, absent when left out' },
   'AWS::CustomerProfiles::Integration.Uri': { notGenerated: 'references the integrated source' },
   'AWS::EC2::IPAMAllocation.Cidr': { notGenerated: 'a CIDR the pool allocates, no name' },
   'AWS::EC2::LocalGatewayRoute.DestinationCidrBlock': { notGenerated: 'a CIDR, no name' },
