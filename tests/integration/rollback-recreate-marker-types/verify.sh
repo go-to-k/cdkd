@@ -156,7 +156,7 @@ echo "[verify] phase 1 ok"
 #   before / after: what later_write answers on the bare copy, and on the finished one.
 killed_rollback() {
   local id="$1" type="$2" mode="$3" action="$4" name="$5" before="$6" after="$7"
-  local out rc token old_id copy
+  local out rc token old_id copy marker
   old_id=$(copy_id "${id}")
 
   echo "[verify] ${id}: a --replace deploy whose new create fails after the old one was deleted"
@@ -220,7 +220,13 @@ killed_rollback() {
   fi
   expect_eq "${id}: the re-run kept the copy" "$(copy_id "${id}")" "${copy}"
   expect_eq "${id}: the re-run made the write the kill cut off" "$(later_write "${id}")" "${after}"
-  expect_eq "${id}: the re-run removed its tag" "$(marker_of "${id}")" "absent"
+  # DynamoDB removes a tag asynchronously: a list right after can still name it.
+  for _ in $(seq 1 12); do
+    marker=$(marker_of "${id}")
+    [ "${marker}" = "absent" ] && break
+    sleep 5
+  done
+  expect_eq "${id}: the re-run removed its tag" "${marker}" "absent"
   expect_eq "${id}: state never names the tag" \
     "$(state_body | jq -r --arg key "${MARKER_KEY}" 'tostring | contains($key)')" "false"
   assert_gone "${id}: rollback-journal.json survived the re-run" \
