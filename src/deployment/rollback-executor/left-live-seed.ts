@@ -3,6 +3,7 @@ import {
   mayNameCopy,
   namesCopy,
   noteLeftLive,
+  type CopyRef,
   type LeftLiveReader,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
@@ -25,9 +26,18 @@ export const makesCopy = (op: CompletedOperation): boolean =>
   typeof op.physicalId === 'string' &&
   (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op));
 
+/**
+ * Whether a removed copy is the one this op made: an op under its old id may have made the copy
+ * holding the id now, so only a copy of its own id, its scope proven, is the op's.
+ */
+export const madeThisCopy = (op: CompletedOperation, copy: CopyRef): boolean =>
+  makesCopy(op) &&
+  op.physicalId !== op.previousState?.physicalId &&
+  namesCopy(madeCopyOf(op), copy);
+
 type Copy = Pick<ResourceState, 'physicalId' | 'resourceType' | 'properties' | 'provisionedBy'>;
 
-const copyOf = (op: CompletedOperation): Copy => ({
+export const madeCopyOf = (op: CompletedOperation): Copy => ({
   physicalId: op.physicalId ?? '',
   resourceType: op.resourceType,
   properties: op.properties ?? {},
@@ -87,9 +97,9 @@ export function seedMayBeLive(
     .filter(
       (op) =>
         op.oldDeletedBeforeCreate === true ||
-        !before.some((record) => mayNameCopy(record, copyOf(op)))
+        !before.some((record) => mayNameCopy(record, madeCopyOf(op)))
     )
-    .map(copyOf);
+    .map(madeCopyOf);
   const seed = (
     logicalId: string,
     record: ResourceState,
@@ -144,7 +154,7 @@ export function seedMayBeLive(
   for (const op of completed) {
     if (typeof op.physicalId !== 'string') continue;
     const prev = op.previousState;
-    const copy = copyOf(op);
+    const copy = madeCopyOf(op);
     const record = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;

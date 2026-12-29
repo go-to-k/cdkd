@@ -159,11 +159,18 @@ type RemovalListener = (logicalId: string, copy: CopyRef) => void;
 
 const removalListeners = new WeakMap<object, RemovalListener[]>();
 
-/** Told of every copy the run's deletes removed or found gone, by the registry's shared readers. */
-export function onCopyRemoved(registry: DeleteRegistry, listener: RemovalListener): void {
+/**
+ * Told of every copy a gated delete removed, by the registry's shared readers; returns the
+ * unsubscribe. A copy found gone under an id another resource may hold now is not told.
+ */
+export function onCopyRemoved(registry: DeleteRegistry, listener: RemovalListener): () => void {
   const listeners = removalListeners.get(registry.leftLiveReaders) ?? [];
   listeners.push(listener);
   removalListeners.set(registry.leftLiveReaders, listeners);
+  return () => {
+    const at = listeners.indexOf(listener);
+    if (at >= 0) listeners.splice(at, 1);
+  };
 }
 
 /**
@@ -176,9 +183,6 @@ function retire(
   target: CopyRef & { readonly logicalId: string },
   ownOnly = false
 ): void {
-  for (const listener of removalListeners.get(registry.leftLiveReaders) ?? []) {
-    listener(target.logicalId, target);
-  }
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
     if (r.attempt !== undefined || r.saved !== undefined) continue;
@@ -298,7 +302,12 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
       }
       throw error;
     }
-    if (confirmsRemoval(answer)) retire(registry, copyOf(target));
+    if (confirmsRemoval(answer)) {
+      retire(registry, copyOf(target));
+      for (const listener of [...(removalListeners.get(registry.leftLiveReaders) ?? [])]) {
+        listener(target.logicalId, copyOf(target));
+      }
+    }
     return answer;
   };
 }

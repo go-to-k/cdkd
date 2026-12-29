@@ -23,7 +23,10 @@ export interface ReversalStampTarget {
   backend: Pick<S3StateBackend, 'rewriteRollbackJournalOperations'>;
   stackName: string;
   region: string;
-  logger: { debug?: ((message: string) => void) | undefined };
+  logger: {
+    debug?: ((message: string) => void) | undefined;
+    warn?: ((message: string) => void) | undefined;
+  };
   writable?: () => boolean;
   /** Whether the last state save landed. */
   saved: () => boolean;
@@ -100,13 +103,14 @@ export function journalCopyDeletedStamp(
           journaled.copyDeleted !== true &&
           journaled.logicalId === op.logicalId &&
           journaled.changeType === op.changeType &&
-          journaled.physicalId === op.physicalId
+          journaled.physicalId === op.physicalId &&
+          journaled.physicalId !== journaled.previousState?.physicalId
             ? { ...journaled, copyDeleted: true }
             : journaled
       );
     } catch (error) {
-      // A re-run seeds the copy again: it holds what it read until that run deletes it.
-      target.logger.debug?.(
+      // A re-run seeds the copy again, holding what it read for that run.
+      target.logger.warn?.(
         safeMsg`Could not record in the rollback journal that the copy of ${shownLogicalId(op.logicalId)} was deleted: ${displaySafe(describeAwsFailure(error).detail)}`
       );
     }

@@ -201,7 +201,7 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: "A deferred new copy's fallback record as a reader the left-live registry holds, never saved.",
   },
-  'src/deployment/rollback-executor/left-live-seed.ts#copyOf': {
+  'src/deployment/rollback-executor/left-live-seed.ts#madeCopyOf': {
     sites: 1,
     kind: 'transient',
     why: "A completed op's copy as the left-live registry seeds it, never saved.",

@@ -114,7 +114,7 @@ import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
-import { makesCopy, seedMayBeLive } from './left-live-seed.js';
+import { madeThisCopy, seedMayBeLive } from './left-live-seed.js';
 export { replaySingle } from './replay-single.js';
 
 export async function replayRollbackUnbound(
@@ -196,17 +196,25 @@ export async function replayRollbackUnbound(
     completed: journaled,
     alongside: options.failedOperations,
   });
-  const copyStamps: Promise<void>[] = [];
-  if (options.recordCopyDeleted !== undefined) {
-    const record = options.recordCopyDeleted;
-    onCopyRemoved(movedIdCleanups, (logicalId, copy) => {
-      for (const op of journaled) {
-        if (op.logicalId !== logicalId || op.physicalId !== copy.physicalId) continue;
-        if (op.resourceType !== copy.resourceType || !makesCopy(op)) continue;
-        copyStamps.push(record(op));
-      }
-    });
-  }
+  // Written after the step's own journal writes, one at a time: a journal rewrite racing another
+  // could drop what that one wrote.
+  const copyStamps: CompletedOperation[] = [];
+  const record = options.recordCopyDeleted;
+  const unsubscribe =
+    record === undefined
+      ? undefined
+      : onCopyRemoved(movedIdCleanups, (logicalId, copy) => {
+          for (const op of journaled) {
+            if (op.logicalId === logicalId && madeThisCopy(op, copy)) copyStamps.push(op);
+          }
+        });
+  const writeCopyStamps = async (): Promise<void> => {
+    for (const op of copyStamps.splice(0)) await record?.(op);
+  };
+  const closeStamps = async (): Promise<void> => {
+    unsubscribe?.();
+    await writeCopyStamps();
+  };
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =
@@ -215,7 +223,7 @@ export async function replayRollbackUnbound(
       : async (logicalId: string): Promise<void> => {
           await options.afterOp!(logicalId);
           await stamps.flush();
-          await Promise.all(copyStamps.splice(0));
+          await writeCopyStamps();
         };
   const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -233,6 +241,7 @@ export async function replayRollbackUnbound(
     ctx.logger.info('No completed operations to roll back.');
     await runCleanups();
     await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
+    await closeStamps();
     return result;
   }
 
@@ -913,7 +922,7 @@ export async function replayRollbackUnbound(
   if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
-  await Promise.all(copyStamps.splice(0));
+  await writeCopyStamps();
 
   // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
   const listedNow = options.listedCopies?.() ?? [];
@@ -988,6 +997,7 @@ export async function replayRollbackUnbound(
     revisionMoves,
     leftNewCopies(operations, stateResources, (op) => failedOps.has(op as CompletedOperation))
   );
+  await closeStamps();
   return result;
 }
 

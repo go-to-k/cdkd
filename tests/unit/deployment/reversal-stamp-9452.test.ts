@@ -173,15 +173,15 @@ describe('journalCopyDeletedStamp (#9651)', () => {
   });
 
   it('survives a failed write, keeping the stamp in memory', async () => {
-    const debug = vi.fn();
+    const warn = vi.fn();
     const stamp = journalCopyDeletedStamp(
-      { backend: backendOver(segments(), true), stackName: STACK, region: REGION, logger: { debug } },
+      { backend: backendOver(segments(), true), stackName: STACK, region: REGION, logger: { warn } },
       () => true
     );
     const mine = op();
     await stamp(mine);
     expect(mine.copyDeleted).toBe(true);
-    expect(String(debug.mock.calls[0]?.[0])).toContain('SlowDown');
+    expect(String(warn.mock.calls[0]?.[0])).toContain('SlowDown');
   });
 
   it('the journal parser reads an absent or true copyDeleted and refuses any other value', () => {

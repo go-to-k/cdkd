@@ -103,7 +103,7 @@ const SITES: Record<string, Site> = {
     why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named",
     count: 1,
   },
-  ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:eaf4e77bba>']: {
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:79e7f71279>']: {
     kind: 'carry',
     why: 'rewrites an operation already journaled: sets copyDeleted, a literal true',
     count: 1,

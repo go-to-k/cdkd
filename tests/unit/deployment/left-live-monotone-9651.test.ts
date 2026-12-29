@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   confirmGone,
+  gatedDeleteSend,
   onCopyRemoved,
   registryHolders,
   type DeleteRegistry,
@@ -27,7 +28,7 @@ import { journaledReads } from '../../../src/deployment/deploy-engine/execute/he
 import { deleteMarkedRecreate } from '../../../src/deployment/rollback-executor/replay-reverse-replacement/failures.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { equalIdScopeHidden } from '../../../src/deployment/type-change-guard.js';
-import { seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
+import { madeThisCopy, seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
 import {
   replayFailedOperations,
   replayRollback,
@@ -1212,13 +1213,83 @@ describe('a copy a stopped pass deleted is no copy left live on the re-run (#965
     expect(seeded({ ...movedOff, copyDeleted: true }, records)).toEqual([]);
   });
 
-  it('every removal the registry confirms reaches its listeners, a refused one none', () => {
+  it('a gated delete that removed the copy tells the listeners until they unsubscribe; a gone read does not', async () => {
     const registry: DeleteRegistry = { leftLiveReaders: [], pending: [] };
     const removed: string[] = [];
-    onCopyRemoved(registry, (logicalId, copy) => removed.push(`${logicalId} ${copy.physicalId}`));
-    confirmGone(registry, 'P', { physicalId: 'p-1', resourceType: SSM, properties: {} });
+    const off = onCopyRemoved(registry, (logicalId, copy) => removed.push(`${logicalId} ${copy.physicalId}`));
+    const send = (logicalId: string, physicalId: string) =>
+      gatedDeleteSend({
+        target: { kind: 'created', logicalId, physicalId, resourceType: SSM },
+        registry,
+        provider: { delete: vi.fn(async () => undefined) } as never,
+        resourceType: SSM,
+        properties: {},
+        context: {},
+        printing: { ctx: {}, op: { logicalId }, secrets: new Map() } as never,
+        retry: { logger: { debug: vi.fn(), warn: vi.fn() } as never, isInterrupted: undefined, mask: (t: string) => t },
+      })();
+    confirmGone(registry, 'Q', { physicalId: 'q-1', resourceType: SSM, properties: {} });
+    await send('P', 'p-1');
     expect(removed).toEqual(['P p-1']);
-    confirmGone({ leftLiveReaders: [], pending: [] }, 'Q', { physicalId: 'q-1', resourceType: SSM, properties: {} });
+    off();
+    await send('R', 'r-1');
     expect(removed).toEqual(['P p-1']);
+  });
+
+  it("a removed copy is the op's only under its own new id, its scope proven", () => {
+    const stage = (api: string) => ({ physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: api, StageName: 'prod' } });
+    const created = { logicalId: 'S', changeType: 'CREATE' as const, resourceType: STAGE, physicalId: 'prod', properties: { RestApiId: 'a', StageName: 'prod' } };
+    expect(madeThisCopy(created, stage('a'))).toBe(true);
+    expect(madeThisCopy(created, stage('b'))).toBe(false);
+    const sameId = {
+      ...created,
+      changeType: 'UPDATE' as const,
+      previousState: rec('prod', { RestApiId: 'b', StageName: 'prod' }, [], STAGE),
+      oldDeletedBeforeCreate: true,
+      wasReplaced: true,
+    };
+    expect(madeThisCopy(sameId, stage('a'))).toBe(false);
+  });
+});
+
+describe('the kept line names an earlier pass only for the id its saved read names (#9651)', () => {
+  const run = async (savedTarget: string): Promise<string[]> => {
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const ctx = { region: 'us-east-1', logger, recordEvent: vi.fn() } as unknown as RollbackExecutorContext;
+    const CR = 'Custom::Thing';
+    const queue = newMovedIdCleanupQueue({
+      leftLiveReaders: [
+        { logicalId: 'N', seeded: true, record: rec('n-1', {}, ['Res', 'Other']) },
+        {
+          logicalId: 'N',
+          saved: true,
+          record: { physicalId: '', resourceType: '', properties: { reads: savedTarget === 'Res' ? 'name-2' : 'other-1' }, dependencies: [savedTarget] },
+        },
+      ],
+    });
+    queue.pending.push({
+      logicalId: 'Res',
+      sent: rec('name-2', { Name: 'name-2' }, [], CR),
+      provider: { delete: vi.fn(async () => undefined) } as never,
+      provisionedBy: 'sdk',
+      superseded: undefined,
+      secrets: {} as never,
+      mask: (t: string) => t,
+    } as never);
+    const result = { failures: 0, warnings: 0, skipped: 0, interrupted: false, orphaned: [], rolledBackCreates: [] };
+    await runMovedIdCleanups(queue, { stateResources: {}, stackName: 'S', ctx, result: result as never, afterOp: undefined, interrupted: false });
+    return logger.warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('moved off (name-2)'));
+  };
+
+  it('a saved read of this id: the earlier pass left it', async () => {
+    const lines = await run('Res');
+    expect(lines.some((l) => l.includes('an earlier, stopped pass of this rollback left N in AWS'))).toBe(true);
+    expect(lines.some((l) => l.includes('N still reads it'))).toBe(false);
+  });
+
+  it("a saved read of another id says nothing of this one's reader", async () => {
+    const lines = await run('Other');
+    expect(lines.some((l) => l.includes('N still reads it'))).toBe(true);
+    expect(lines.some((l) => l.includes('earlier, stopped pass'))).toBe(false);
   });
 });
