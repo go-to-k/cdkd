@@ -88,6 +88,14 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
   registerAllProviders: () => undefined,
 }));
 
+import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
+import {
+  EMPTY_OMITTED_PATHS,
+  FILLED_ON_READ,
+  ZERO_OMITTED_PATHS,
+} from '../../../src/analyzer/drift-aws-spellings.js';
+import { VPN_TUNNEL_DEFAULTS } from '../../../src/analyzer/drift-vpn-tunnels.js';
+import { READ_ONLY_ELEMENT_PATHS } from '../../../src/provisioning/read-only-element-paths.generated.js';
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
@@ -485,6 +493,315 @@ it.each([
     // Without one the template's spelling is stored, as for a property without a secret.
     if (hasBaseline) expect(await verdictOf(current, 'Content')).toBe('clean');
   }
+});
+
+describe('a property with a secret that AWS keeps after the template drops it (go-to-k/cdkd#9652)', () => {
+  const target = ['AWS::MWAA::Environment', 'AirflowConfigurationOptions'] as const;
+  const key = target[1];
+  const KEPT: Readonly<Record<string, unknown>> = {
+    'a map': { A: PW, M: 'x', N: { Deep: `a ${PW}` }, L: [`a ${PW}`, 'y'] },
+    'a map of keys with dots': { 'smtp.password': PW, 'core.x': 'x' },
+    'a list': [`a ${PW}`, 'x'],
+    'a list of objects': [{ Name: 'DB', Value: PW }, { Name: 'M', Value: 'x' }],
+  };
+  const dropped = (tag: string): unknown => {
+    const { Resources } = templateOf(target, undefined, tag);
+    delete (Resources.R.Properties as Bag)[key];
+    return { Resources };
+  };
+  const reportOf = async (current: UnsentSecretWorld): Promise<Record<string, Bag[]>> =>
+    ([JSON.parse(await drift(current, '--json'))].flat() as Record<string, Bag[]>[])[0]!;
+  const isOnlyMasked = async (current: UnsentSecretWorld): Promise<void> => {
+    const { drifted, notCompared } = await reportOf(current);
+    expect(drifted).toEqual([]);
+    expect(notCompared!.map(({ cause }) => cause)).toEqual(['maskedEcho']);
+    expect(exit).not.toHaveBeenCalled();
+    const record = current.state.resources['R']!;
+    expect(record.observedMaskedLeaves).toEqual([[key]]);
+    expect(shownIn(current.saved)).toEqual([]);
+  };
+  const cells = Object.keys(KEPT).flatMap((shape) =>
+    ['unchanged', 'rotated'].map((rotation) => [shape, rotation] as const)
+  );
+  it.each(cells)('%s, the secret %s: not compared, and an edit of another property is drift', async (shape, rotation) => {
+    const current = new UnsentSecretWorld(target[0]);
+    current.keepsRemoved = true;
+    expect(await current.deploy(templateOf(target, KEPT[shape], '1'))).toBeUndefined();
+    if (rotation === 'rotated') Object.assign(secret, SECOND);
+    expect(await current.deploy(dropped('2'))).toBeUndefined();
+    const held = structuredClone(current.live[key]);
+    expect(held).toBeDefined();
+    await isOnlyMasked(current);
+    for (const mode of ['--revert', '--accept']) {
+      current.live['Tags'] = [{ Key: 'k', Value: 'edited' }];
+      const { drifted } = await reportOf(current);
+      expect((drifted![0]!['changes'] as { path: string }[]).map(({ path }) => path)).toEqual(['Tags']);
+      expect(exit.mock.calls.flat()).toEqual([1]);
+      const update = vi.spyOn(current.provider, 'update');
+      await drift(current, mode, '--yes');
+      // A provider may clear a key that only the previous bag holds.
+      const bags = update.mock.calls.flatMap(([, , , next, previous]) => [next[key], previous[key]]);
+      expect(bags).toEqual(mode === '--revert' ? [held, held] : []);
+      update.mockRestore();
+      expect(current.live).toEqual({
+        [key]: held,
+        Tags: [{ Key: 'k', Value: mode === '--revert' ? '2' : 'edited' }],
+      });
+      await isOnlyMasked(current);
+    }
+    expect(await current.deploy(dropped('3'))).toBeUndefined();
+    expect(current.live[key]).toEqual(held);
+    await isOnlyMasked(current);
+  });
+
+  const LISTED: Readonly<Record<string, readonly [unknown, (live: never) => unknown[]]>> = {
+    'a list in a map': [{ Audience: [`a ${PW}`, 'x'], Issuer: 'i' }, (live: Bag) => live['Audience'] as unknown[]],
+    'a list of objects in a map': [{ L: [{ V: PW }, { V: 'x' }], M: 'x' }, (live: Bag) => live['L'] as unknown[]],
+    'a list in an item': [{ L: [{ V: [PW, 'x'] }] }, (live: { L: { V: unknown[] }[] }) => live.L[0]!.V],
+    'the property itself, a list': [[`a ${PW}`, 'x'], (live: unknown[]) => live],
+  };
+  it.each(
+    Object.keys(LISTED).flatMap((shape) => (['more', 'less'] as const).map((edit) => [shape, edit] as const))
+  )('%s with one item %s is drift, and no secret is shown or lost', async (shape, edit) => {
+    const [value, listOf] = LISTED[shape]!;
+    const current = new UnsentSecretWorld(target[0]);
+    current.keepsRemoved = true;
+    await current.deploy(templateOf(target, value, '1'));
+    await current.deploy(dropped('2'));
+    await isOnlyMasked(current);
+    const list = listOf(current.live[key] as never);
+    if (edit === 'more') list.push(structuredClone(list[1]));
+    else list.pop();
+    const edited = structuredClone(current.live[key]);
+    const { drifted } = await reportOf(current);
+    expect(drifted).toHaveLength(1);
+    expect(exit.mock.calls.flat()).toEqual([1]);
+    for (const mode of ['--revert', '--accept']) {
+      await drift(current, mode, '--yes');
+      expect(current.live[key]).toEqual(edited);
+      expect(shownIn(current.saved)).toEqual([]);
+      expect(current.state.resources['R']!.observedMaskedLeaves).toEqual([[key]]);
+    }
+    exit.mockClear();
+    expect(await current.deploy(dropped('3'))).toBeUndefined();
+    expect(current.live[key]).toEqual(edited);
+    await isOnlyMasked(current);
+  });
+
+  /** `value` at `path`, beside a secret. */
+  const beside = (path: readonly string[], value: unknown): unknown => {
+    const [head, ...rest] = path;
+    if (head === undefined) return value;
+    if (head === '*') return [beside(rest, value)];
+    return { [head]: beside(rest, value), ...(rest.length === 0 && { Zz: `a ${PW}` }) };
+  };
+  const PLACES: (readonly [string, readonly string[], unknown])[] = [
+    ...Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, rows]) =>
+      rows.flatMap(({ path, values }) => (values ?? []).map((value) => [type, path, value] as const))
+    ),
+    ...Object.entries(FILLED_ON_READ).flatMap(([type, rows]) =>
+      rows.flatMap(({ path, members }) =>
+        Object.keys(members).map((member) => [type, [...path, member], 'v'] as const)
+      )
+    ),
+    ...Object.entries(EMPTY_OMITTED_PATHS).flatMap(([type, paths]) =>
+      paths.map((path) => [type, path, {}] as const)
+    ),
+    ...Object.entries(ZERO_OMITTED_PATHS).flatMap(([type, paths]) =>
+      paths.map((path) => [type, path, 0] as const)
+    ),
+    ...[...READ_ONLY_ELEMENT_PATHS].flatMap(([type, paths]) =>
+      paths.map((path) => [type, path, 'v'] as const)
+    ),
+    ...Object.entries(VPN_TUNNEL_DEFAULTS).map(
+      ([option, value]) =>
+        ['AWS::EC2::VPNConnection', ['VpnTunnelOptionsSpecifications', '*', option], value] as const
+    ),
+  ].filter(([, path]) => path.length > 1 && path[0] !== 'Tags');
+  const keptAndDrifted = async (
+    type: string,
+    kept: string,
+    value: unknown,
+    set: (current: UnsentSecretWorld) => void = () => undefined,
+    route: 'sdk' | 'cc-api' = 'sdk'
+  ): Promise<{ verdict: string; current: UnsentSecretWorld }> => {
+    const current = new UnsentSecretWorld(type, route);
+    current.keepsRemoved = true;
+    set(current);
+    const at = [type, kept] as const;
+    await current.deploy(templateOf(at, value, '1'));
+    // The SDK route does not send every property, and records only what it sent.
+    if (route === 'sdk' && current.state.resources['R']?.properties[kept] === undefined) {
+      return await keptAndDrifted(type, kept, value, set, 'cc-api');
+    }
+    const { Resources } = templateOf(at, undefined, '2');
+    delete (Resources.R.Properties as Bag)[kept];
+    const refused = await current.deploy({ Resources });
+    // The drop of a create-only property replaces the resource, or is refused.
+    if (refused !== undefined || current.live[kept] === undefined) return { verdict: 'replaced', current };
+    expect(current.state.resources['R']!.observedMaskedLeaves).toEqual([[kept]]);
+    const { drifted, notCompared } = await reportOf(current);
+    const verdict = JSON.stringify([
+      drifted!.flatMap(({ changes }) => (changes as { path: string }[]).map(({ path }) => path)),
+      notCompared!.map(({ cause }) => cause),
+    ]);
+    return { verdict, current };
+  };
+  const UNCHANGED = '[[],["maskedEcho"]]';
+
+  it('an unchanged value is not drift where a step before the comparison drops a member', async () => {
+    const wrong: string[] = [];
+    let notCompared = 0;
+    for (const [type, path, value] of PLACES) {
+      const kept = path[0]!;
+      const { verdict } = await keptAndDrifted(type, kept, (beside(path, value) as Bag)[kept]);
+      if (verdict === UNCHANGED) notCompared++;
+      // A property the type never compares when undeclared has no cause.
+      else if (verdict !== 'replaced' && verdict !== '[[],[]]') wrong.push(`${type} ${path.join('.')}: ${verdict}`);
+    }
+    expect(notCompared).toBeGreaterThan(200);
+    expect(wrong).toEqual([]);
+  });
+
+  const withHook = (name: string, hook: unknown) => (current: UnsentSecretWorld) =>
+    void Object.assign(current.provider, { [name]: hook });
+  const without = (node: unknown): unknown =>
+    Array.isArray(node)
+      ? node.map(without)
+      : node !== null && typeof node === 'object'
+        ? Object.fromEntries(
+            Object.entries(node).flatMap(([k, v]) => (v === 'by default' ? [] : [[k, without(v)]]))
+          )
+        : node;
+  const FILLED = { P: 'by default', V: PW };
+  const STEPS: Readonly<Record<string, readonly [string, string, unknown, ((c: UnsentSecretWorld) => void)?]>> = {
+    ...Object.fromEntries(
+      [
+        ['canonicalizeDriftProperties', (_type: string, bag: Bag) => without(bag)],
+        [
+          'canonicalizeDriftPair',
+          async (_type: string, baseline: Bag, aws: Bag) => ({ baseline, aws: without(aws) }),
+        ],
+        ['spellUnsetAsBaseline', (_type: string, _baseline: Bag, aws: Bag) => without(aws)],
+      ].flatMap(([name, hook]) => [
+        [`${name as string}, a map`, [...target, { M: FILLED, ...FILLED }, withHook(name as string, hook)]],
+        [`${name as string}, a list`, [...target, [FILLED, FILLED], withHook(name as string, hook)]],
+      ])
+    ),
+    'a derived default in a list item': [
+      'AWS::ElasticLoadBalancingV2::Listener',
+      'DefaultActions',
+      [
+        {
+          Type: 'forward',
+          TargetGroupArn: 'arn:t',
+          ForwardConfig: {
+            TargetGroups: [{ TargetGroupArn: 'arn:t', Weight: 1 }],
+            TargetGroupStickinessConfig: { Enabled: false },
+          },
+          Zz: PW,
+        },
+      ],
+    ],
+    'an echo beside its source': [
+      'AWS::SecretsManager::RotationSchedule',
+      'RotationRules',
+      { ScheduleExpression: 'rate(4 days)', AutomaticallyAfterDays: 4, Duration: PW },
+    ],
+    'a map AWS keys again': [
+      'AWS::Cognito::IdentityPoolRoleAttachment',
+      'RoleMappings',
+      { a: { IdentityProvider: 'graph.facebook.com', Type: PW }, b: { IdentityProvider: 'x', Type: 'Token' } },
+    ],
+    'a security group rule': [
+      'AWS::EC2::SecurityGroup',
+      'SecurityGroupIngress',
+      [{ IpProtocol: 'ICMPV6', FromPort: -1, ToPort: -1, CidrIp: '10.0.0.0/8', Description: PW }],
+    ],
+    'list elements a service fills in': [
+      'AWS::GuardDuty::Detector',
+      'Features',
+      [
+        { Name: 'EBS_MALWARE_PROTECTION', Status: 'ENABLED' },
+        { Name: 'RDS_LOGIN_EVENTS', Status: PW },
+      ],
+    ],
+    'a policy document as text': [
+      'AWS::MWAA::Environment',
+      'PolicyDocument',
+      JSON.stringify({ Version: '2012-10-17', Statement: [{ Sid: PW, Action: ['a:B'] }] }),
+    ],
+    'a policy document': [
+      'AWS::MWAA::Environment',
+      'PolicyDocument',
+      { Version: '2012-10-17', Statement: [{ Sid: PW, Effect: 'Allow', Action: ['s3:Get'], Principal: '*' }] },
+    ],
+  };
+  it.each(Object.keys(STEPS))('%s: an unchanged value is not drift', async (step) => {
+    const [type, kept, value, set] = STEPS[step]!;
+    expect((await keptAndDrifted(type, kept, value, set)).verdict).toBe(UNCHANGED);
+  });
+
+  it('CodeBuild SecondaryArtifacts: not drift in another order, drift with one member or item more', async () => {
+    const { verdict, current } = await keptAndDrifted('AWS::CodeBuild::Project', 'SecondaryArtifacts', [
+      { ArtifactIdentifier: 'a', Name: PW, Packaging: 'NONE' },
+      { ArtifactIdentifier: 'b', Name: 'n', Packaging: 'ZIP', Path: 'p' },
+      { ArtifactIdentifier: 'c', Name: 'm' },
+    ]);
+    expect(verdict).toBe(UNCHANGED);
+    const live = current.live['SecondaryArtifacts'] as Bag[];
+    const pathsOf = async (list: Bag[]): Promise<unknown> => {
+      current.live['SecondaryArtifacts'] = list;
+      return (await reportOf(current))['drifted']!.length;
+    };
+    expect(await pathsOf([...live].reverse())).toBe(0);
+    expect(await pathsOf([{ ...live[0], Path: 'edited' }, live[1]!, live[2]!])).toBe(1);
+    expect(await pathsOf([...live, live[2]!])).toBe(1);
+    expect(await pathsOf(live.slice(1))).toBe(1);
+  });
+
+  it('a masked member covers what is below it, and no other member', async () => {
+    const current = new UnsentSecretWorld(target[0]);
+    await current.deploy(dropped('1'));
+    current.live['Echo'] = { A: { x: 'v', 'y.z': 'v' }, AB: 'v', 'A.B': 'v', C: 'edited' };
+    Object.assign(current.state.resources['R']!, {
+      observedMaskedLeaves: [['Echo', 'A']],
+      observedProperties: {
+        ...current.state.resources['R']!.observedProperties,
+        Echo: { A: { x: '***', 'y.z': '***' }, AB: '***', 'A.B': '***', C: 'c' },
+      },
+    });
+    const { drifted } = await reportOf(current);
+    const paths = (drifted![0]!['changes'] as { path: string }[]).map(({ path }) => path);
+    expect(paths.sort()).toEqual(['Echo.A.B', 'Echo.AB', 'Echo.C']);
+  });
+
+  it('a public value recorded beside a mask in a list item is still compared', async () => {
+    const current = new UnsentSecretWorld(target[0]);
+    await current.deploy(dropped('1'));
+    current.live['Echo'] = { L: [{ K: 'v', P: 'p' }] };
+    Object.assign(current.state.resources['R']!, {
+      observedMaskedLeaves: [['Echo']],
+      observedProperties: {
+        ...current.state.resources['R']!.observedProperties,
+        Echo: { L: [{ K: '***', P: 'p' }] },
+      },
+    });
+    expect((await reportOf(current))['drifted']).toHaveLength(0);
+    current.live['Echo'] = { L: [{ K: 'v', P: 'edited' }] };
+    expect((await reportOf(current))['drifted']).toHaveLength(1);
+  });
+
+  it('a public value below a masked member that changed is drift', async () => {
+    const current = new UnsentSecretWorld(target[0]);
+    await current.deploy(dropped('1'));
+    current.live['Echo'] = { A: { x: 'edited' } };
+    Object.assign(current.state.resources['R']!, {
+      observedMaskedLeaves: [['Echo', 'A']],
+      observedProperties: { ...current.state.resources['R']!.observedProperties, Echo: { A: { x: 'v' } } },
+    });
+    expect((await reportOf(current))['drifted']).toHaveLength(1);
+  });
 });
 
 describe('AWS returns the secret again under a member the template lacks', () => {
