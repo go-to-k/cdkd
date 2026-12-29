@@ -32,7 +32,10 @@ import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.
 import { sentAsReadLater } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { hasOwnKey } from '../utils/own-keys.js';
+import { tagMap } from './tag-map.js';
 import { isDeepStrictEqual } from 'node:util';
+
+export { tagMap };
 
 const TAGS = 'Tags';
 
@@ -931,22 +934,6 @@ export function setOwn(
     writable: true,
     configurable: true,
   });
-}
-
-export function tagMap(value: unknown): Map<string, unknown> | undefined {
-  if (value === undefined || value === null) return new Map();
-  if (Array.isArray(value)) {
-    const map = new Map<string, unknown>();
-    for (const entry of value) {
-      if (entry === null || typeof entry !== 'object') return undefined;
-      const { Key, Value } = entry as { Key?: unknown; Value?: unknown };
-      if (typeof Key !== 'string') return undefined;
-      map.set(Key, Value);
-    }
-    return map;
-  }
-  if (typeof value === 'object') return new Map(Object.entries(value as Record<string, unknown>));
-  return undefined;
 }
 
 /** Without the tags whose value only AWS knows. One AWS lacks was removed outside cdkd. */
