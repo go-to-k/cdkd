@@ -1,4 +1,5 @@
 import { isPlainObject } from './rules.js';
+import { listKeysOf } from './identity-keys.js';
 import { isWhollyMask, maskAtCoordinates, replaceAtCoordinates } from './noecho-leaves.js';
 import { mentionsMask } from './recorded-secrecy.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
@@ -15,13 +16,18 @@ export function withStoredReferencePositionsMasked<R extends OffTemplateEchoReco
   const observed = record.observedProperties;
   const properties = record.properties;
   if (observed === undefined || properties === undefined) return record;
-  const next = storedReferenceLeavesPutBack(observed, properties);
+  const next = storedReferenceLeavesPutBack(
+    observed,
+    properties,
+    listKeysOf(record.resourceType as string | undefined)
+  );
   return next === observed ? record : { ...record, observedProperties: next };
 }
 
 export function storedReferenceLeavesPutBack(
   observed: Record<string, unknown>,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  listKeys: readonly string[] = []
 ): Record<string, unknown> {
   const isSecretReference = secretReferenceTest();
   const restore: Array<{ coordinate: (string | number)[]; value: unknown }> = [];
@@ -76,7 +82,7 @@ export function storedReferenceLeavesPutBack(
       }
       if (!Array.isArray(live) || !Array.isArray(recorded)) return;
       const element = recorded[segment];
-      const pairing = listPairing(live, recorded, isSecretReference);
+      const pairing = listPairing(live, recorded, isSecretReference, listKeys);
       const paired = pairing?.(segment);
       if (paired !== undefined) {
         walk(live[paired], element, depth + 1, [...path, paired], ambiguous);

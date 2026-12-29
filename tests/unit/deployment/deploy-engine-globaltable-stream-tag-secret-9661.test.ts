@@ -1,5 +1,5 @@
 /**
- * A secret in the tags of a replica and of its stream, through a deploy, a failed update and a
+ * A secret in the tags of a replica and of its stream, or in a replica's key, through a deploy, a failed update and a
  * rollback: no state or journal write holds its text, and no call sends the mask or the reference.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -41,6 +41,7 @@ vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => ({
   },
 }));
 
+import { redactForState, withStoredReferencePositionsMasked } from '../../../src/deployment/secret-redaction.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -64,14 +65,17 @@ let world: World;
 const setTags = (arn: string, region: string, tags: Tag[]): void =>
   void world.regions[region]!.tags.set(arn, tags);
 /** The template lists the replicas and the tags in another order than AWS. */
-const tableOf = (secret: unknown, team: string): Bag => ({
+const tableOf = (secret: unknown, team: string, isKey: boolean): Bag => ({
   TableName: 'gt',
   BillingMode: 'PAY_PER_REQUEST',
   KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
   AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
   StreamSpecification: { StreamViewType: 'NEW_AND_OLD_IMAGES' },
   Replicas: [
-    { Region: REMOTE, Tags: [tag('team', team)] },
+    {
+      ...{ Region: REMOTE, Tags: [tag('team', team)] },
+      ...(isKey && { SSESpecification: { KMSMasterKeyId: secret } }),
+    },
     {
       Region: LOCAL,
       Tags: [tag('token', secret), tag('team', team)],
@@ -84,21 +88,27 @@ const SECRET_LEAVES = [
   ['Replicas', 1, 'ReplicaStreamSpecification', 'Tags', 0, 'Value'],
 ];
 
+const KEY_LEAF = ['Replicas', 0, 'SSESpecification', 'KMSMasterKeyId'];
+
 beforeEach(() => {
   lines.length = 0;
   world = newWorld([LOCAL, REMOTE]);
   aws.send = (region, command) => answer(world, region, command);
 });
 
-async function run(form: string, baseline: (typeof BASELINES)[number], held: string, outcome: (typeof OUTCOMES)[number]) {
+async function run(form: string, baseline: (typeof BASELINES)[number], held: string, outcome: (typeof OUTCOMES)[number], isKey = false) {
   const { recorded, desired, live } = FORMS[form]!;
   const provider = Object.assign(new DynamoDBGlobalTableProvider(), { tagsBaselineRereadDelaysMs: [0, 0] });
-  const properties = tableOf(recorded, 'red');
+  const properties = tableOf(recorded, 'red', isKey);
   const setLive = (secret: string): void => {
     const tags = [tag('team', 'red'), tag('token', live(secret))];
     setTags(tableArn(LOCAL), LOCAL, tags);
     setTags(streamArn(LOCAL), LOCAL, tags);
     setTags(tableArn(REMOTE), REMOTE, [tag('team', 'red')]);
+    if (isKey) {
+      for (const one of Object.values(world.regions)) one.tableClass = 'STANDARD';
+      world.regions[REMOTE]!.kmsKey = live(secret);
+    }
   };
   setLive(NOW);
   const read = (await provider.readCurrentState('gt', 'T', TYPE, properties)) as Bag;
@@ -116,12 +126,12 @@ async function run(form: string, baseline: (typeof BASELINES)[number], held: str
       T: {
         ...{ physicalId: 'gt', resourceType: TYPE, provisionedBy: 'sdk', properties, attributes: {}, dependencies: [] },
         ...(baseline !== 'no baseline' && { observedProperties: observed }),
-        ...(isNoEcho && { noEchoLeaves: SECRET_LEAVES }),
+        ...(isNoEcho && { noEchoLeaves: [...SECRET_LEAVES, ...(isKey ? [KEY_LEAF] : [])] }),
       },
       Other: other,
     },
   } as unknown as StackState;
-  const wanted = tableOf(desired, 'blue');
+  const wanted = tableOf(desired, 'blue', isKey);
   const change = (logicalId: string, resourceType: string, from: Bag, to: Bag, path: string): ResourceChange =>
     ({
       ...{ logicalId, resourceType, changeType: 'UPDATE', currentProperties: from, desiredProperties: to },
@@ -211,5 +221,76 @@ describe('a deploy of a table whose stream tags hold a secret', () => {
     const replica = (next.resources['T']!.observedProperties!['Replicas'] as Bag[]).find(({ Region }) => Region === LOCAL)!;
     const tags = [tag('team', 'blue'), tag('token', FORMS[form]!.recorded)];
     expect([replica['Tags'], replica['ReplicaStreamSpecification']]).toEqual([tags, { Tags: tags }]);
+  });
+
+  it.each(rows)('or the key of a replica: %s, %s, %s: %s', async (form, baseline, held, outcome) => {
+    const { stored } = await run(form, baseline, HELD[held]!, outcome, true);
+    const text = JSON.stringify([stored, lines]);
+    expect([NOW, OLD, HAND].filter((secret) => text.includes(secret))).toEqual([]);
+    const sent = world.calls.filter(({ name }) => /^(Tag|Untag|Update)/.test(name));
+    expect(sent.filter(({ input }) => /resolve:|\*\*\*/.test(JSON.stringify(input)))).toEqual([]);
+    const records = (stored as unknown[][]).flatMap((args) => {
+      const replicas = (args[2] as StackState | undefined)?.resources?.['T']?.observedProperties?.['Replicas'];
+      return replicas === undefined ? [] : [replicas as Bag[]];
+    });
+    // Without a baseline nothing vouches for the text beside a reference that AWS holds changed.
+    if (form.startsWith('text') && baseline === 'no baseline' && held !== 'as deployed' && outcome === 'deploy') {
+      expect(records.at(-1)).toEqual(['***', '***']);
+      return;
+    }
+    if (outcome === 'deploy' || baseline !== 'no baseline') expect(records.length).toBeGreaterThan(0);
+    for (const replicas of records) {
+      expect(replicas.map(({ TableClass }) => TableClass)).toEqual(['STANDARD', 'STANDARD']);
+      expect(replicas.find(({ Region }) => Region === REMOTE)!['SSESpecification']).toEqual({ KMSMasterKeyId: FORMS[form]!.recorded });
+      const local = replicas.find(({ Region }) => Region === LOCAL)!;
+      if (outcome !== 'deploy' && baseline === 'a baseline') expect(local['ReplicaStreamSpecification']).toBeDefined();
+    }
+  });
+});
+
+describe('the replicas of a global table are paired by Region', () => {
+  const source = {
+    Replicas: [
+      { Region: REMOTE, DeletionProtectionEnabled: false, SSESpecification: { KMSMasterKeyId: REF } },
+      { Region: LOCAL, SSESpecification: { KMSMasterKeyId: 'key-of-local' } },
+    ],
+  };
+  // AWS has the other order, and a member someone edited, so that nothing else pairs the items.
+  const live = {
+    Replicas: [
+      { Region: LOCAL, SSESpecification: { KMSMasterKeyId: 'key-of-local' }, TableClass: 'STANDARD' },
+      { Region: REMOTE, DeletionProtectionEnabled: true, SSESpecification: { KMSMasterKeyId: OLD }, TableClass: 'STANDARD' },
+    ],
+  };
+  const paired = structuredClone(live);
+  paired.Replicas[1]!.SSESpecification.KMSMasterKeyId = REF;
+  const secrets = new Map([[NOW, REF]]);
+  const contexts: Record<string, (resourceType: string) => unknown> = {
+    ...Object.fromEntries(
+      (['state-baseline', 'state-readback'] as const).map((provenance) => [
+        provenance,
+        (resourceType: string) => redactForState(live, { provenance, secrets: new Map(), source, resourceType }),
+      ])
+    ),
+    ...Object.fromEntries(
+      (['state-derived', 'template-sourced'] as const).map((provenance) => [
+        provenance,
+        (resourceType: string) =>
+          redactForState(live, { provenance, secrets, source, resourceType, generation: 'unproven' }),
+      ])
+    ),
+    'the stored references': (resourceType) =>
+      withStoredReferencePositionsMasked({ resourceType, properties: source, observedProperties: live }).observedProperties,
+  };
+  it.each(Object.keys(contexts))('%s', (name) => {
+    expect(contexts[name]!(TYPE)).toEqual(paired);
+    expect(contexts[name]!('AWS::SSMIncidents::ReplicationSet')).not.toEqual(paired);
+  });
+
+  it('so a copy of the secret at another place is found', () => {
+    const copied = { ...live, Echo: OLD };
+    const redact = (resourceType: string) =>
+      redactForState(copied, { provenance: 'state-baseline', secrets: new Map(), source, resourceType });
+    expect(redact(TYPE)).toEqual({ ...paired, Echo: REF });
   });
 });

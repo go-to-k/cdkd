@@ -756,6 +756,82 @@ describe('a stream tag the record keeps as a secret', () => {
   });
 });
 
+describe('a replica key the record keeps as a secret', () => {
+  const FORMS: Record<string, [declared: string, live: string]> = {
+    'a plain value': ['key-1', 'key-1'],
+    'a reference': [PW, 'plain-secret-1'],
+    'text around a reference': [`x-${PW}`, 'x-plain-secret-1'],
+    'a NoEcho parameter': ['***', 'noecho-secret-9'],
+    'a reference to a rotated secret': [PW, 'rotated-secret-0'],
+  };
+  const HOLDERS = { 'the table': [LOCAL], 'the other replica': [REMOTE], both: [LOCAL, REMOTE] };
+  const COMMANDS: Record<string, () => Promise<unknown>> = {
+    drift: () => drift(),
+    'refresh-observed': () => refreshObserved(),
+    '--accept': async () => {
+      world.regions[REMOTE]!.isProtected = true;
+      return drift('--accept', '--yes');
+    },
+  };
+  const rows = Object.keys(FORMS).flatMap((form) =>
+    (Object.keys(HOLDERS) as (keyof typeof HOLDERS)[]).flatMap((holder) =>
+      [[LOCAL, REMOTE], [REMOTE, LOCAL]].flatMap((order) =>
+        [true, false].flatMap((isDeclared) =>
+          ['a baseline', 'no baseline'].flatMap((record) =>
+            Object.keys(COMMANDS).map((command) => [form, holder, order, isDeclared, record, command] as const)
+          )
+        )
+      )
+    )
+  );
+  it.each(rows)('%s of %s, template order %s, members declared: %s, %s, %s', async (form, holder, order, isDeclared, record, command) => {
+    const [declared, live] = FORMS[form]!;
+    const holds = (region: string): boolean => HOLDERS[holder].includes(region);
+    world = newWorld([LOCAL, REMOTE]);
+    for (const [region, one] of Object.entries(world.regions)) {
+      Object.assign(one, { tableClass: 'STANDARD', kmsKey: holds(region) ? live : `key-of-${region}` });
+    }
+    const keyOf = (region: string): string => (holds(region) ? declared : `key-of-${region}`);
+    await deployed(
+      order.map((Region) => ({
+        ...{ Region, SSESpecification: { KMSMasterKeyId: keyOf(Region) } },
+        ...(isDeclared && { TableClass: 'STANDARD', DeletionProtectionEnabled: false }),
+      })),
+      'a baseline'
+    );
+    const held = state.resources['T']!;
+    held.properties!['SSESpecification'] = { SSEEnabled: true, SSEType: 'KMS' };
+    held.observedProperties = JSON.parse(JSON.stringify(held.observedProperties).replaceAll(live, declared)) as Bag;
+    if (form === 'a NoEcho parameter') {
+      held.noEchoLeaves = HOLDERS[holder].map((region) => ['Replicas', order.indexOf(region), 'SSESpecification', 'KMSMasterKeyId']) as never;
+    }
+    if (record === 'no baseline') delete held.observedProperties;
+
+    await COMMANDS[command]!();
+    const stored = state.resources['T']!.observedProperties?.['Replicas'] as Bag[] | undefined;
+    const isRotated = form.includes('rotated');
+    for (const replica of stored ?? []) {
+      const region = replica['Region'] as string;
+      expect(replica['TableClass']).toBe('STANDARD');
+      if (!isRotated) expect(replica['SSESpecification']).toEqual({ KMSMasterKeyId: keyOf(region) });
+      // An edit beside a secret is refused by --accept, so take it back.
+      world.regions[region]!.isProtected = replica['DeletionProtectionEnabled'] as boolean;
+    }
+    const codes = [await code()];
+    for (const one of Object.values(world.regions)) {
+      one.tableClass = 'STANDARD_INFREQUENT_ACCESS';
+      codes.push(await code());
+      one.tableClass = 'STANDARD';
+      one.isProtected = one.isProtected !== true;
+      codes.push(await code());
+      one.isProtected = one.isProtected !== true;
+    }
+    expect(codes).toEqual([isRotated ? 1 : 0, 1, 1, 1, 1]);
+    const text = JSON.stringify([state.resources, logged.lines]);
+    expect(['plain-secret-1', 'rotated-secret-0', 'noecho-secret-9'].filter((one) => text.includes(one))).toEqual([]);
+  });
+});
+
 describe('a member the record says nothing certain about', () => {
   const plain = [tag('team', 'core')];
   const start = async (replica: Bag, baseline: Baseline): Promise<void> => {

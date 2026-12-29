@@ -225,6 +225,7 @@ export async function captureObservedForImportedResources(
                   provenance: 'state-baseline',
                   secrets: NO_RECORDED_SECRETS,
                   source: resource.properties ?? {},
+                  resourceType: resource.resourceType,
                 }
               ),
               resource.properties ?? {}
@@ -271,6 +272,7 @@ export async function captureObservedForImportedResources(
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
@@ -312,6 +314,7 @@ export async function captureObservedForImportedResources(
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (seedsDeployed(logicalId) && !expected.compared) {
               logger.warn(

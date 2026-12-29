@@ -418,6 +418,7 @@ export async function withRefreshedObservedBaseline(
   );
   const scrubbed = scrubResourceRecord(
     {
+      resourceType: record.resourceType,
       properties: restored.properties,
       observedProperties: baselineRead,
     },

@@ -19,6 +19,9 @@ export interface RegionWorld {
   stream: string | undefined;
   /** By ARN: the table's and each stream's. */
   tags: Map<string, Tag[]>;
+  tableClass?: string;
+  isProtected?: boolean;
+  kmsKey?: string;
 }
 export interface World {
   regions: Record<string, RegionWorld>;
@@ -64,15 +67,23 @@ export async function answer(world: World, region: string, command: Command): Pr
           KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
           AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
           BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
-          DeletionProtectionEnabled: false,
+          DeletionProtectionEnabled: here.isProtected ?? false,
+          ...(here.tableClass && { TableClassSummary: { TableClass: here.tableClass } }),
+          ...(here.kmsKey && {
+            SSEDescription: { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: here.kmsKey },
+          }),
           ...(here.stream !== undefined && {
             LatestStreamArn: here.stream,
             StreamSpecification: { StreamEnabled: true, StreamViewType: 'NEW_AND_OLD_IMAGES' },
           }),
           ...(world.mode !== undefined && { [MODE]: world.mode }),
-          Replicas: Object.keys(world.regions)
-            .filter((one) => one !== region)
-            .map((RegionName) => ({ RegionName, ReplicaStatus: 'ACTIVE' })),
+          Replicas: Object.entries(world.regions)
+            .filter(([one]) => one !== region)
+            .map(([RegionName, { tableClass, kmsKey }]) => ({
+              ...{ RegionName, ReplicaStatus: 'ACTIVE' },
+              ...(tableClass && { ReplicaTableClassSummary: { TableClass: tableClass } }),
+              ...(kmsKey && { KMSMasterKeyId: kmsKey }),
+            })),
         },
       };
     case 'DescribeContinuousBackupsCommand':

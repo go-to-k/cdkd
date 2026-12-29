@@ -341,6 +341,7 @@ export async function runAccept(
               provenance: 'state-baseline',
               secrets: outcome.secrets,
               source: withDocumentsParsed(existing.properties ?? {}, newBaseline, isUntouched),
+              resourceType: existing.resourceType,
             })
         );
         for (const [key, stored] of provenDefinitionOf(existing)) {

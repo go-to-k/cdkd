@@ -51,16 +51,18 @@ export function statusCodeKeyedListAt(
     : [];
 }
 
+/** Identity keys that hold for the lists of one resource type only. */
+export function listKeysOf(resourceType: string | undefined): readonly string[] {
+  return resourceType === 'AWS::DynamoDB::GlobalTable' ? ['Region'] : [];
+}
+
 /** The keys that tell the items of this one list apart in a readback. */
 export function readbackKeysAt(
   resourceType: string | undefined,
   path: readonly (string | number)[]
 ): readonly string[] {
-  return resourceType === 'AWS::DynamoDB::GlobalTable' &&
-    path.length === 1 &&
-    path[0] === 'Replicas'
-    ? ['Region']
-    : statusCodeKeyedListAt(resourceType, path);
+  const keys = path.length === 1 && path[0] === 'Replicas' ? listKeysOf(resourceType) : [];
+  return keys.length > 0 ? keys : statusCodeKeyedListAt(resourceType, path);
 }
 
 function isUniquelyKeyedBy(items: readonly unknown[], key: string, coerceNumber = false): boolean {

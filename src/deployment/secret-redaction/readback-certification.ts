@@ -203,7 +203,8 @@ export function refuseUncertifiedReadbackPositions(
   learn?: DerivedNeedleCollector,
   // Mark mode: same shape, decided positions marked, bag values elsewhere. `learn` only collects
   // needles and changes no verdict.
-  mark?: boolean
+  mark?: boolean,
+  listKeys?: readonly string[]
 ): unknown {
   if (bag === SECRET_MASK) return mark ? POSITION_DECIDED : bag;
   // The string check on `bag` stops a container being replaced by a scalar, which fabricates a
@@ -241,7 +242,8 @@ export function refuseUncertifiedReadbackPositions(
       secrets,
       failClosed,
       learn,
-      mark
+      mark,
+      listKeys
     ) as Record<string, unknown>;
     for (const [k, v] of Object.entries(bag)) {
       if (!RENDERED_DEFINITION_KEYS.has(k)) {
@@ -255,7 +257,15 @@ export function refuseUncertifiedReadbackPositions(
         continue;
       }
       const walked = Object.hasOwn(source, k)
-        ? refuseUncertifiedReadbackPositions(v, source[k], secrets, failClosed, learn, mark)
+        ? refuseUncertifiedReadbackPositions(
+            v,
+            source[k],
+            secrets,
+            failClosed,
+            learn,
+            mark,
+            listKeys
+          )
         : v;
       // Mask secret positions before consulting the position-free literal sets: a secret can equal
       // a literal spelled elsewhere.
@@ -291,18 +301,34 @@ export function refuseUncertifiedReadbackPositions(
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [k, v] of Object.entries(bag)) {
       out[k] = Object.hasOwn(source, k)
-        ? refuseUncertifiedReadbackPositions(v, source[k], secrets, failClosed, learn, mark)
+        ? refuseUncertifiedReadbackPositions(
+            v,
+            source[k],
+            secrets,
+            failClosed,
+            learn,
+            mark,
+            listKeys
+          )
         : v;
     }
     return out;
   }
   if (Array.isArray(bag) && Array.isArray(source)) {
-    const key = identityKeyFor(bag, source);
+    const key = identityKeyFor(bag, source, listKeys);
     if (key === undefined) {
       if (!unkeyedArrayPairsByAnchors(bag, source))
         return refuseAgainstSource(bag, source, failClosed, mark);
       return bag.map((item, i) =>
-        refuseUncertifiedReadbackPositions(item, source[i], secrets, failClosed, learn, mark)
+        refuseUncertifiedReadbackPositions(
+          item,
+          source[i],
+          secrets,
+          failClosed,
+          learn,
+          mark,
+          listKeys
+        )
       );
     }
     const sourceByIdentity = new Map<string, unknown>();
@@ -322,7 +348,15 @@ export function refuseUncertifiedReadbackPositions(
         ? orphanLiterals !== undefined
           ? refuseUncertifiedSubtree(item, orphanLiterals, mark)
           : item
-        : refuseUncertifiedReadbackPositions(item, partner, secrets, failClosed, learn, mark);
+        : refuseUncertifiedReadbackPositions(
+            item,
+            partner,
+            secrets,
+            failClosed,
+            learn,
+            mark,
+            listKeys
+          );
     });
   }
   return refuseAgainstSource(bag, source, failClosed, mark);

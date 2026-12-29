@@ -422,6 +422,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                       : 'state-readback',
                   secrets: secrets,
                   source: revertBaseline,
+                  resourceType: outcome.resourceType,
                 }),
                 stateResource.properties ?? {}
               ),
