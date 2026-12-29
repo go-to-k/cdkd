@@ -144,7 +144,7 @@ the old name reads its tags:
 
 | The resource there | What the re-run does |
 | --- | --- |
-| Carries the journaled token | Records it and creates nothing. Declared properties AWS does not show, or shows with another value, are sent; an entry someone else added to a list cdkd adds to item by item, such as a role's attached policies, stays. A list AWS only takes whole, such as a database's security groups, is set to the declared one when cdkd updates the resource |
+| Carries the journaled token | Records it and creates nothing. Declared properties AWS does not show, or shows with another value, are sent; an entry someone else added to a list cdkd adds to item by item, such as a role's attached policies, stays. What AWS only takes whole, such as a database's security groups or a role's trust policy, is set to the declared one when cdkd updates the resource |
 | Carries the journaled token, but AWS is still creating it, reports it failed, or cdkd cannot read all of it | Refuses with `ROLLBACK_RECREATE_UNFINISHED` and keeps the journal. Re-run once the resource is ready, or delete it first if it failed |
 | Has no token, or another one | Refuses with `ROLLBACK_RECREATE_ID_HELD` and keeps the journal, when its AWS-assigned id shows it is another resource. A type without such an id sends the create, and the rollback fails with AWS's own "already exists" error |
 

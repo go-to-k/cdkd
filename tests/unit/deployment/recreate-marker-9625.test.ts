@@ -160,6 +160,14 @@ describe('completing a half-made copy (#9625)', () => {
     expect(provider.update).not.toHaveBeenCalled();
   });
 
+  it('shows a document that differs only by an addition as AWS holds it, so it is sent', async () => {
+    const own = { Effect: 'Allow', Action: 'sts:AssumeRole' };
+    const trust = { Statement: [own, { Effect: 'Allow', Action: 'foreign' }] };
+    live = { AssumeRolePolicyDocument: trust };
+    await completeMarkedCopy(scope({ AssumeRolePolicyDocument: { Statement: [own] } }), 'new');
+    expect(call().previous).toEqual({ AssumeRolePolicyDocument: trust });
+  });
+
   it('sends an ordered list AWS holds in another order, foreign entries or not', async () => {
     for (const layers of [
       ['b', 'a'],

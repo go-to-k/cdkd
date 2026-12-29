@@ -222,6 +222,104 @@ const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => 
   return {};
 };
 
+/** What AWS answers about a finished resource: the values its recorded attributes come from. */
+const FINISHED_READS = (type: string, id: string): Record<string, OutputOverride> => {
+  const at = new Date(0);
+  switch (type) {
+    case 'AWS::ECR::Repository': {
+      const repo = {
+        repositoryName: id,
+        repositoryArn: `arn:aws:ecr:us-east-1:1:repository/${id}`,
+        repositoryUri: `1.dkr.ecr.us-east-1.amazonaws.com/${id}`,
+        createdAt: at,
+      };
+      return {
+        CreateRepositoryCommand: () => ({ repository: repo }),
+        DescribeRepositoriesCommand: () => ({ repositories: [repo] }),
+      };
+    }
+    case 'AWS::ElastiCache::CacheCluster':
+      return {
+        DescribeCacheClustersCommand: () => ({
+          CacheClusters: [
+            {
+              CacheClusterId: id,
+              ARN: 'arn:c',
+              CacheClusterStatus: 'available',
+              CacheNodes: [{ Endpoint: { Address: 'a', Port: 1 } }],
+            },
+          ],
+        }),
+      };
+    case 'AWS::IAM::ManagedPolicy': {
+      const policy = {
+        PolicyName: 'mp',
+        Arn: id,
+        Path: '/p/',
+        PolicyId: 'ANPAX',
+        DefaultVersionId: 'v1',
+        AttachmentCount: 0,
+        PermissionsBoundaryUsageCount: 0,
+        IsAttachable: true,
+        CreateDate: at,
+        UpdateDate: at,
+      };
+      return {
+        CreatePolicyCommand: () => ({ Policy: policy }),
+        GetPolicyCommand: () => ({ Policy: policy }),
+      };
+    }
+    case 'AWS::IAM::User':
+      return { GetUserCommand: () => ({ User: { UserName: id, Arn: 'arn:u', UserId: 'AIDAX' } }) };
+    case 'AWS::Lambda::Function':
+      return {
+        GetFunctionCommand: () => ({
+          Configuration: {
+            FunctionName: id,
+            FunctionArn: 'arn:f',
+            State: 'Active',
+            LastUpdateStatus: 'Successful',
+            SnapStart: { ApplyOn: 'None', OptimizationStatus: 'Off' },
+          },
+        }),
+      };
+    case 'AWS::RDS::DBProxy':
+      return {
+        DescribeDBProxiesCommand: () => ({
+          DBProxies: [
+            { DBProxyName: id, DBProxyArn: 'arn:x', Status: 'available', Endpoint: 'e', VpcId: 'v' },
+          ],
+        }),
+      };
+    case 'AWS::RDS::DBProxyEndpoint':
+      return {
+        DescribeDBProxyEndpointsCommand: () => ({
+          DBProxyEndpoints: [
+            {
+              DBProxyEndpointName: id,
+              DBProxyEndpointArn: 'arn:e',
+              DBProxyName: 'x',
+              Status: 'available',
+              Endpoint: 'e',
+              VpcId: 'v',
+              IsDefault: false,
+              TargetRole: 'READ_WRITE',
+            },
+          ],
+        }),
+      };
+    case 'AWS::S3Tables::TableBucket':
+      return { CreateTableBucketCommand: () => ({ arn: id }) };
+    case 'AWS::S3Vectors::VectorBucket':
+      return {
+        GetVectorBucketCommand: () => ({
+          vectorBucket: { vectorBucketName: id, vectorBucketArn: 'arn:b', creationTime: at },
+        }),
+      };
+  }
+  return {};
+};
+
 const logsOf = (input: Record<string, unknown>): unknown =>
   (input['CloudwatchLogsExportConfiguration'] as { EnableLogTypes?: string[] } | undefined)
     ?.EnableLogTypes;
@@ -302,6 +400,8 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
               DBProxyEndpointArn: 'arn:e',
               DBProxyName: bag['DBProxyName'],
               TargetRole: bag['TargetRole'],
+              Endpoint: 'e',
+              VpcId: 'v',
               Status: 'available',
             },
           ],
@@ -315,7 +415,13 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
         },
         DescribeCacheClustersCommand: () => ({
           CacheClusters: [
-            { ...applied, CacheClusterId: id, ARN: 'arn:c', CacheClusterStatus: 'available' },
+            {
+              ...applied,
+              CacheClusterId: id,
+              ARN: 'arn:c',
+              CacheClusterStatus: 'available',
+              CacheNodes: [{ Endpoint: { Address: 'a', Port: 1 } }],
+            },
           ],
         }),
       };
@@ -349,6 +455,8 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
             State: 'Active',
             LastUpdateStatus: 'Successful',
             CapacityProviderConfig: bag['CapacityProviderConfig'],
+            FunctionArn: 'arn:f',
+            SnapStart: { ApplyOn: 'None', OptimizationStatus: 'Off' },
           },
           Tags: MAP,
         }),
@@ -654,6 +762,35 @@ describe('the re-create marker through every listed provider (#9625)', () => {
     expect(JSON.stringify(outcome)).toMatch(/and AWS (reports it as|is still creating it)/);
     expect(inputsOfOutcome(outcome)).toEqual([]);
   });
+
+  for (const type of RECREATE_MARKER_TYPES) {
+    it(`${type}: a completed copy records every attribute a create does`, async () => {
+      const c = cases.find((candidate) => candidate.resourceType === type)!;
+      const { bag } = c.bags[0]!;
+      const arm = { arm: c.bags[0]!.arm ?? c.arm, physicalId: c.physicalId } as TypeCase;
+      const provider = c.provider();
+      let created: Record<string, unknown> = {};
+      let completed: Record<string, unknown> = {};
+      const outcome = await withoutWaits(() =>
+        record(async () => {
+          armFor(arm, {});
+          addOutputOverrides(FINISHED_READS(type, c.physicalId));
+          const made = await provider.create('L', type, structuredClone(bag), { replayingState: true });
+          created = made.attributes ?? {};
+          addOutputOverrides(TAG_READS(type, made.physicalId));
+          addOutputOverrides(FINISHED_READS(type, made.physicalId));
+          addOutputOverrides(BARE_COPY_READS(type, made.physicalId, bag));
+          const scope = scopeOf(provider, type, made.physicalId, bag);
+          scope.prev.attributes = created;
+          completed = (await completeMarkedCopy(scope, undefined)).attributes ?? {};
+        })
+      );
+      expect(outcome).toMatchObject({ threw: false });
+      const held = (bag: Record<string, unknown>): string[] =>
+        Object.keys(bag).filter((key) => bag[key] !== undefined);
+      expect(held(created).filter((key) => !held(completed).includes(key))).toEqual([]);
+    });
+  }
 
   it('the cases above exercise a later write for each type that has one', async () => {
     const writesLater = new Set<string>();

@@ -259,7 +259,7 @@ function declaredPart(declared: unknown, live: unknown): unknown {
   }
   if (!isPlainObject(live)) return live;
   if (!isPlainObject(declared)) return undefined;
-  return Object.fromEntries(
+  const own = Object.fromEntries(
     Object.keys(declared)
       .map((key) => [
         key,
@@ -267,6 +267,8 @@ function declaredPart(declared: unknown, live: unknown): unknown {
       ])
       .filter(([, value]) => value !== undefined)
   );
+  // Only an addition differs (a trust policy's statement): shown whole, or no update would be sent.
+  return deepEqual(own, declared) ? live : own;
 }
 
 async function inTransition(s: MarkedCopyScope, names: ReadonlySet<string>): Promise<boolean> {
@@ -285,6 +287,10 @@ async function inTransition(s: MarkedCopyScope, names: ReadonlySet<string>): Pro
   );
   return moving.size > 0;
 }
+
+/** An ARN or URI ending in the physical id is the same for the copy, which has the same id. */
+const derivedFromId = (recorded: unknown, physicalId: string): string | undefined =>
+  typeof recorded === 'string' && recorded.endsWith(physicalId) ? recorded : undefined;
 
 /** The attributes the old record held, read again: the copy's can differ from the deleted one's. */
 async function liveAttributes(
@@ -309,10 +315,11 @@ async function liveAttributes(
   const attributes: Record<string, unknown> =
     found?.physicalId === physicalId ? { ...found.attributes } : {};
   for (const key of Object.keys(prev.attributes ?? {})) {
-    if (Object.hasOwn(attributes, key) || provider.getAttribute === undefined) continue;
-    const value = await provider
-      .getAttribute(physicalId, oldType, key, op.logicalId)
-      .catch(() => undefined);
+    if (Object.hasOwn(attributes, key)) continue;
+    const value =
+      (await provider
+        .getAttribute?.(physicalId, oldType, key, op.logicalId)
+        .catch(() => undefined)) ?? derivedFromId(prev.attributes?.[key], physicalId);
     if (value !== undefined && value !== null) attributes[key] = value;
   }
   const key = SURVIVOR_IDENTITY_ATTRIBUTES[oldType];
