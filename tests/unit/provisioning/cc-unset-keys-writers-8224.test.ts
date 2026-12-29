@@ -27,6 +27,10 @@ const STAMPS = [
 
 /** Every other writer of `observedProperties`, and why it leaves the list. */
 const LEAVES: Readonly<Record<string, string>> = {
+  'src/deployment/read-current-state-context.ts':
+    'a sibling record handed to a read, never saved (go-to-k/cdkd#9645)',
+  'src/deployment/cross-stack-writers.ts':
+    'a record of another stack handed to a read, never saved (go-to-k/cdkd#9645)',
   'src/deployment/rollback-executor/prior-baseline.ts':
     'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',
   'src/cli/commands/drift/accept.ts':

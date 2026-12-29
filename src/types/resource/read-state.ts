@@ -43,6 +43,7 @@ export interface ReadCurrentStateContext {
       physicalId?: string;
       properties: Record<string, unknown>;
       attributes?: Record<string, unknown>;
+      observedProperties?: Record<string, unknown>;
     }
   >;
   afterOwnWrite?: boolean;
