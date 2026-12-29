@@ -132,7 +132,9 @@ function withUnsentTagsKept(
       read: args.read,
       before,
       after: args.record.properties,
-      earlier: isKnown ? withoutUnreadAt(args.earlier, args.record, key, args.read) : undefined,
+      earlier: isKnown
+        ? withoutUnreadAt(args.earlier, args.record, key, args.read, args.reverted)
+        : undefined,
       sends: args.tagSends,
     });
     if (next !== out) kept.push(key);

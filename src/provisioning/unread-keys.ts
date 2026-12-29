@@ -200,17 +200,18 @@ export function unreadKeyOf(name: string): string {
 
 /**
  * `bag`, a baseline of `record`, as far as it shows `key`: without the list entries a capture could not
- * read, and undefined where it could not read the key at all.
+ * read, and undefined where it could not read the key at all. Without `aws`, a live read, only the
+ * notes the record holds count. `sides` are the templates on the other side of a write before that read.
  */
 export function withoutUnreadAt(
   bag: Readonly<Bag> | undefined,
   record: ResourceState,
   key: string,
-  aws: Readonly<Bag>
+  aws?: Readonly<Bag>,
+  sides: readonly (Readonly<Bag> | undefined)[] = []
 ): Readonly<Bag> | undefined {
-  const names = unreadAtCaptureOf(withFailedTagCaptureUnread(record, aws)).filter(
-    (name) => unreadKeyOf(name) === key
-  );
+  const known = aws === undefined ? record : withFailedTagCaptureUnread(record, aws, sides);
+  const names = unreadAtCaptureOf(known).filter((name) => unreadKeyOf(name) === key);
   if (bag === undefined || names.length === 0) return bag;
   const list = bag[key];
   const notes = names.map(elementNoteOf);
@@ -240,10 +241,14 @@ const TAGS_ONCE_RECORDED_EMPTY: ReadonlySet<string> = new Set([
  * A record without `unreadKeysAtCapture` may hold `Tags: []` for a failed tag read. Live tags beside
  * declared ones prove it unread; empty live tags may be an accepted removal, so they do not.
  */
-export function withFailedTagCaptureUnread(record: ResourceState, aws: Bag): ResourceState {
+export function withFailedTagCaptureUnread(
+  record: ResourceState,
+  aws: Bag,
+  sides: readonly (Bag | undefined)[] = []
+): ResourceState {
   const observed = record.observedProperties;
   if (record.resourceType === 'AWS::DynamoDB::GlobalTable') {
-    return withFailedReplicaTagCaptureUnread(record, aws);
+    return withFailedReplicaTagCaptureUnread(record, aws, sides);
   }
   if (observed === undefined || !isTagListNeverRead(observed, record, aws)) return record;
   const rest = { ...observed };
@@ -265,28 +270,48 @@ function isTagListNeverRead(baseline: Bag, record: ResourceState, aws: Bag): boo
 }
 
 /** The same for the tags of a replica, whose note leaves out the whole replica. */
-function withFailedReplicaTagCaptureUnread(record: ResourceState, aws: Bag): ResourceState {
+function withFailedReplicaTagCaptureUnread(
+  record: ResourceState,
+  aws: Bag,
+  sides: readonly (Bag | undefined)[]
+): ResourceState {
   const known = unreadAtCaptureOf(record);
-  const unread = [...replicaTagsNeverRead(record.observedProperties, record, aws).keys()]
+  const unread = [...replicaTagsNeverRead(record.observedProperties, record, aws, sides).keys()]
     .map((region) => `Replicas[Region=${region}]`)
     .filter((note) => !known.includes(note));
   return unread.length === 0 ? record : { ...record, unreadKeysAtCapture: [...known, ...unread] };
 }
 
-/** The declared tags of each replica recorded with none while AWS holds some, by Region. */
+/**
+ * The declared tags of each replica whose recorded list is empty although AWS holds a tag with a declared
+ * key, by Region. Without such a key the empty list stands: it can be an accepted removal of them all.
+ * A tag that differs in `sides` shows nothing, since the write sent it.
+ */
 function replicaTagsNeverRead(
   baseline: Bag | undefined,
   record: ResourceState,
-  aws: Bag
+  aws: Bag,
+  sides: readonly (Bag | undefined)[] = []
 ): Map<string, unknown[]> {
   const [observed, declared, live] = [baseline, record.properties, aws].map(tagsByReplica);
+  const others = sides.map(tagsByReplica);
   return new Map(
-    [...declared!].filter(
-      ([region, tags]) =>
-        tags.length > 0 && observed!.get(region)?.length === 0 && live!.get(region)?.length
-    )
+    [...declared!].filter(([region, tags]) => {
+      if (observed!.get(region)?.length !== 0) return false;
+      const unsent = tags.filter((tag) =>
+        others.every((side) => side.get(region)?.some((one) => jsonOf(one) === jsonOf(tag)))
+      );
+      const keys = new Set(unsent.map(tagKeyOf));
+      return (live!.get(region) ?? []).some((tag) => keys.has(tagKeyOf(tag)));
+    })
   );
 }
+
+const tagKeyOf = (tag: unknown): unknown => (tag as Bag | null)?.['Key'];
+const jsonOf = (tag: unknown): string => {
+  const { Key, Value } = (tag ?? {}) as Bag;
+  return JSON.stringify([Key, Value]);
+};
 
 function replicasOf(bag: Bag | undefined): Bag[] {
   const replicas = bag?.['Replicas'];

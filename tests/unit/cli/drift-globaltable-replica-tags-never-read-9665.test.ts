@@ -338,6 +338,56 @@ describe('an empty tag list that is no failed read', () => {
   });
 });
 
+/** The rule is a declared key in AWS: without one, the empty list can be a removal that was accepted. */
+describe.each([[[LOCAL!]], [[REMOTE!]], [[REMOTE!, LOCAL!]]])('at %s, an empty recorded tag list', (at) => {
+  const EXTRA = { Key: 'extra', Value: 'x' };
+  const tagsNow = (): Tags[] => at.map((region) => live[region]!);
+  const all = (tags: Tags): Tags[] => at.map(() => tags);
+  async function acceptedRemoval(): Promise<void> {
+    given([REMOTE!, LOCAL!], [], 'x');
+    for (const region of at) live[region] = [];
+    await drift('--accept', '--yes');
+    expect(at.map((region) => recordedTags()[region])).toEqual(all([]));
+    for (const region of at) live[region] = [EXTRA];
+    writes = [];
+  }
+
+  it('reports and reverts an undeclared tag after an accepted removal', async () => {
+    await acceptedRemoval();
+    expect(await drift()).toBe(1);
+    await drift('--revert', '--yes');
+    expect(tagsNow()).toEqual(all([]));
+    expect(await drift()).toBe(0);
+  });
+
+  it('accepts it', async () => {
+    await acceptedRemoval();
+    await drift('--accept', '--yes');
+    expect(await drift()).toBe(0);
+    expect(tagsNow()).toEqual(all([EXTRA]));
+  });
+
+  it('never puts the removed tags back after refresh-observed', async () => {
+    await acceptedRemoval();
+    await refreshObserved();
+    await drift('--revert', '--yes');
+    for (const tags of tagsNow()) expect(tags.map(({ Key }) => Key)).not.toContain('team');
+    expect(await drift()).toBe(0);
+  });
+
+  it.each([[[]], [[EXTRA]]])('counts as never read with one declared key left, beside %j', async (beside) => {
+    given([REMOTE!, LOCAL!], at, 'x');
+    for (const region of at) live[region] = [tagsOf('core', 'x')[1]!, ...beside];
+    const before = structuredClone(live);
+    expect(await drift()).toBe(2);
+    await drift('--revert', '--yes');
+    expect(live).toEqual(before);
+    await refreshObserved();
+    expect(at.map((region) => recordedTags()[region])).toEqual(all(tagsOf('core', 'x')));
+    expect(await drift()).toBe(1);
+  });
+});
+
 /** The next deploy, or the revert of a failed one, beside a replica whose tags were never read. */
 describe.each(['deploy', 'rollback'])('the baseline after a %s', (kind) => {
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
@@ -412,12 +462,43 @@ describe.each(['deploy', 'rollback'])('the baseline after a %s', (kind) => {
 
     // Without tags in the write, tags that are not as declared stay unread.
     const isStillUnread = sent === 'another property' && edit !== 'nothing' && where === UNREAD;
-    expect(await drift()).toBe(isStillUnread ? 2 : edit === 'nothing' ? 0 : 1);
+    // AWS then holds only the tag this write sent, as it does after an accepted removal of them all.
+    const isLikeAcceptedRemoval =
+      (sent === UNREAD || sent === 'both') && edit === 'a tag removed' && where === UNREAD;
+    const isQuiet = edit === 'nothing' || isLikeAcceptedRemoval;
+    expect(await drift()).toBe(isStillUnread ? 2 : isQuiet ? 0 : 1);
     await drift('--revert', '--yes');
-    if (isStillUnread) return;
+    if (isStillUnread || isLikeAcceptedRemoval) return;
     const declared = (recorded().properties['Replicas'] as Bag[]).find((one) => one['Region'] === edited)!;
     const byKey = (tags: Tags): Tags => [...tags].sort((a, b) => a.Key.localeCompare(b.Key));
     expect(byKey(live[edited]!)).toEqual(byKey(declared['Tags'] as Tags));
+  });
+
+  const REMOVED_AT = [[LOCAL!], [REMOTE!], [REMOTE!, LOCAL!]];
+  const afterRemoval = REMOVED_AT.flatMap((at) => REMOVED_AT.map((sent) => [at, sent] as const));
+  it.each(afterRemoval)('all tags removed and accepted, one added at %s, sent: %s', async (at, sent) => {
+    given([REMOTE!, LOCAL!], [], 'x');
+    for (const region of at) live[region] = [];
+    await drift('--accept', '--yes');
+    for (const region of at) live[region] = [{ Key: 'extra', Value: 'x' }];
+
+    await write((properties) => {
+      for (const region of sent) setToken(properties, region);
+    });
+
+    expect(await drift()).toBe(1);
+    await drift('--revert', '--yes');
+    for (const region of at) {
+      expect(live[region]).toEqual(sent.includes(region) ? [{ Key: 'token', Value: 'y' }] : []);
+    }
+  });
+
+  it('every tag key replaced on the unread replica is no drift', async () => {
+    given([REMOTE!, LOCAL!], [REMOTE!], 'x');
+    await write((properties) => {
+      (properties['Replicas'] as Bag[])[0]!['Tags'] = [{ Key: 'squad', Value: 'core' }];
+    });
+    expect(await drift()).toBe(0);
   });
 });
 
@@ -430,6 +511,8 @@ describe('cdkd rollback after drift --accept', () => {
     'a tag added': (token) => ({ team: 'core', token, extra: 'x' }),
     'a tag changed': (token) => ({ team: 'by-hand', token }),
     'a tag removed': (token) => ({ token }),
+    'all tags removed': () => ({}),
+    'all tags removed and another added': () => ({ extra: 'x' }),
   };
   const listOf = (tags: Record<string, string>): Tags =>
     Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
@@ -452,7 +535,7 @@ describe('cdkd rollback after drift --accept', () => {
   }
 
   const both = [REMOTE!, LOCAL!];
-  const rows = [[LOCAL!], [REMOTE!], both].flatMap((unread) =>
+  const rows = [[], [LOCAL!], [REMOTE!], both].flatMap((unread) =>
     [[LOCAL!], [REMOTE!], both].flatMap((sent) =>
       both.flatMap((edited) => Object.keys(ACCEPTED).map((edit) => [unread, sent, edited, edit] as const))
     )
@@ -478,14 +561,18 @@ describe('cdkd rollback after drift --accept', () => {
     const now = Object.fromEntries(
       both.map((region) => [region, Object.fromEntries(live[region]!.map((one) => [one.Key, one.Value]))])
     );
-    expect(now).toEqual({ ...expected, [edited]: ACCEPTED[edit]!('x') });
+    // The rollback sends the tag that the deploy changed, also where all were removed.
+    const left = { ...ACCEPTED[edit]!('x'), ...(sent.includes(edited) && { token: 'x' }) };
+    const isBare = Object.keys(left).length === 0;
+    expect(now).toEqual({ ...expected, [edited]: left });
     expect(await drift()).toBe(0);
     live[edited] = tagsOf('later', 'x');
-    expect(await drift()).toBe(1);
+    // An empty recorded list beside declared tags counts as never read once AWS holds tags.
+    expect(await drift()).toBe(isBare ? 2 : 1);
   });
 
   /** A deploy of `env`, beside a secret that no write changed. */
-  const secretRows = Object.keys(ACCEPTED).flatMap((edit) =>
+  const secretRows = Object.keys(ACCEPTED).slice(0, 3).flatMap((edit) =>
     [TOKEN, '***'].flatMap((token) => [true, false].map((isRead) => [edit, token, isRead] as const))
   );
   it.each(secretRows)('beside a secret, %s: %s, older tags read: %s', async (edit, token, isRead) => {
@@ -519,7 +606,11 @@ describe('cdkd rollback after drift --accept', () => {
     expect(await drift()).toBe(edit === 'a tag added' && token === TOKEN ? 2 : 0);
   });
 
-  it.each(Object.keys(ACCEPTED))('the tags of a Glue job never read, accepted: %s', async (edit) => {
+  // Any live tag shows a Glue list as never read, so there an accepted removal of all is not kept.
+  const glueRows = Object.keys(ACCEPTED)
+    .flatMap((edit) => [true, false].map((isRead) => [edit, isRead] as const))
+    .filter(([edit, isRead]) => isRead || edit !== 'all tags removed');
+  it.each(glueRows)('the tags of a Glue job, accepted: %s, older tags read: %s', async (edit, isRead) => {
     let tags = ACCEPTED[edit]!('y');
     const provider = {
       readCurrentState: async () => ({ Name: 'job', Tags: { ...tags } }),
@@ -536,7 +627,7 @@ describe('cdkd rollback after drift --accept', () => {
       resources: {
         T: {
           ...{ physicalId: 'job', resourceType: 'AWS::Glue::Job', provisionedBy: 'sdk' },
-          ...{ properties, observedProperties: { Name: 'job', Tags: [] } },
+          ...{ properties, observedProperties: { Name: 'job', Tags: isRead ? properties.Tags : [] } },
           ...{ attributes: {}, dependencies: [] },
         },
       },
@@ -548,7 +639,7 @@ describe('cdkd rollback after drift --accept', () => {
       provider
     );
 
-    expect(tags).toEqual(ACCEPTED[edit]!('x'));
+    expect(tags).toEqual({ ...ACCEPTED[edit]!('x'), token: 'x' });
     expect(await drift()).toBe(0);
     tags = { team: 'later', token: 'x' };
     expect(await drift()).toBe(1);

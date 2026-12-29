@@ -111,7 +111,9 @@ export async function installExpectedBaseline(
         read,
         before: bags,
         after: target.properties,
-        earlier: isComparable ? withoutUnreadAt(held, since, key, read) : undefined,
+        earlier: isComparable
+          ? withoutUnreadAt(held, since, key, read, [target.properties])
+          : undefined,
         sends: tagSends,
       });
       if (next === into.baseline) continue;

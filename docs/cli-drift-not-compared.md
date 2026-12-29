@@ -171,7 +171,9 @@ baseline after a deploy or an import. A property the template sets is then
 compared with the template. The exception is a Glue resource, or a replica of a
 DynamoDB global table, whose baseline from an earlier version holds no tags
 although the template sets some: its tags (for a replica, the whole replica) are
-reported with this cause. One the template does not set is reported with this
+reported with this cause. For a replica this applies while AWS still holds a tag
+whose key the template sets; otherwise the empty list counts as an accepted
+removal of all its tags. One the template does not set is reported with this
 cause until a baseline is recorded that holds it. A name such as
 `Replicas[Region=us-west-2]` means that one element of the list. Allow the permission, then
 run:

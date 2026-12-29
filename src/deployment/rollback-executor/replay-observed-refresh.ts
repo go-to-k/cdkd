@@ -850,12 +850,13 @@ async function withNewestSnapshot(
   }
   let merged: Record<string, unknown> = observed;
   if (before !== undefined) {
+    // Only the older baseline can hold tags that an older cdkd never read.
     merged = withDeclaredTagsWhereNeverRead(observed, record, now);
     const { resourceType, properties: after } = record;
     for (const key of changedTagKeys(resourceType, bags, after)) {
       if (refresh.sent?.names.has(key)) continue;
-      // What either capture could not read is unknown, not absent.
-      const newer = withoutUnreadAt(now, current!, key, before);
+      // What the newer capture could not read is unknown, not absent.
+      const newer = withoutUnreadAt(now, current!, key);
       if (newer === undefined) continue;
       merged = withNewerUnsentTags(merged, newer, { resourceType, key, before: bags, after });
     }
