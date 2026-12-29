@@ -331,13 +331,14 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --no-capture-observ
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(has("observedProperties") | not)' >/dev/null \
   || { echo "FAIL: premise (#9730): a secret rule still has a baseline" >&2; exit 1; }
-# AWS picks an order at each update and then keeps it. So declare the other order now, in the
-# template and in the record, and the next deploys have nothing to update.
+# Cloud Control returns a rule's conditions in an order of its own, which the ELB API does not
+# share. Declare the other one, in the template and in the record: nothing is left to update.
 CDKD_TEST_SECRET_HEADER_FIRST=""
 for rule in RuleD:long RuleE:short; do
   SECRET_RULE_ARN=$(rule_arn "${rule%:*}") || exit 1
-  FIRST_FIELD=$(aws elbv2 describe-rules --region "${REGION}" --rule-arns "${SECRET_RULE_ARN}" \
-    --query 'Rules[0].Conditions[0].Field' --output text) || exit 1
+  FIRST_FIELD=$(aws cloudcontrol get-resource --region "${REGION}" \
+    --type-name AWS::ElasticLoadBalancingV2::ListenerRule --identifier "${SECRET_RULE_ARN}" \
+    --query 'ResourceDescription.Properties' --output text | jq -r '.Conditions[0].Field') || exit 1
   case "${FIRST_FIELD}" in
     path-pattern) CDKD_TEST_SECRET_HEADER_FIRST="${CDKD_TEST_SECRET_HEADER_FIRST},${rule#*:}" ;;
     http-header) ;;
