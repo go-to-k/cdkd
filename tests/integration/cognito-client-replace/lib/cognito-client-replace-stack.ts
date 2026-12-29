@@ -15,6 +15,7 @@ export class CognitoClientReplaceStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     const client = users.addClient('Web', { generateSecret: !update });
+    users.addClient('Tokens', { accessTokenValidity: cdk.Duration.minutes(update ? 45 : 30) });
     const identities = new cognito.CfnIdentityPool(this, 'Identities', {
       allowUnauthenticatedIdentities: false,
       cognitoIdentityProviders: [
