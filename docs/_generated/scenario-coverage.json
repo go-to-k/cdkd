@@ -4004,6 +4004,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-recreate-marker-types",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-recreated-connection-readers",
       "annotated": false,
       "scenarios": []
@@ -6075,6 +6080,7 @@
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
+    "rollback-recreate-marker-types",
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
