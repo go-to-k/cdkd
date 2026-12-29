@@ -2,11 +2,13 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as cr from 'aws-cdk-lib/custom-resources';
 
 /**
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
+ * covers: AWS::S3::Bucket
  */
 export class CrPhysidReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -123,11 +125,18 @@ exports.handler = async (event) => {
       'failed-reader': 6,
       'interrupt-old': 7,
       'interrupt-new': 7,
+      'bucket-base': 2,
+      'bucket-move': 8,
     };
     const version = versions[mode ?? ''] ?? 1;
-    const gateFails = ['fail', 'rollback', 'orphan', 'interrupt-old', 'interrupt-new'].includes(
-      mode ?? ''
-    );
+    const gateFails = [
+      'fail',
+      'rollback',
+      'orphan',
+      'interrupt-old',
+      'interrupt-new',
+      'bucket-move',
+    ].includes(mode ?? '');
     const res = new cdk.CustomResource(this, 'Res', {
       serviceToken: provider.serviceToken,
       resourceType: 'Custom::CdkdPhysidReplace',
@@ -151,6 +160,15 @@ exports.handler = async (event) => {
     });
     gate.node.addDependency(res);
     gate.node.addDependency(reader);
+    if (mode === 'bucket-base' || mode === 'bucket-move') {
+      // Reads Res's id; renaming it replaces it, so the rollback reverses the replacement.
+      const bkt = new s3.CfnBucket(this, 'Bkt', {
+        bucketName: `cdkd-integ-crphysid-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}-${mode === 'bucket-move' ? 'b' : 'a'}`,
+        tags: [{ key: 'reads', value: res.ref }],
+      });
+      bkt.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;
+      gate.node.addDependency(bkt);
+    }
     if (mode === 'interrupt-new') {
       // Created by the newer failed deploy: Late reads Res's id and is left by `--orphan`; Pause,
       // independent of it and created after it, holds the rollback in its gated Delete; Tail, which

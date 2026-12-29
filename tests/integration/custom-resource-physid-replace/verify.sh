@@ -43,6 +43,9 @@ NAME_4="${STACK}-name-4"
 NAME_5="${STACK}-name-5"
 NAME_6="${STACK}-name-6"
 NAME_7="${STACK}-name-7"
+NAME_8="${STACK}-name-8"
+# Must match lib/cr-physid-replace-stack.ts.
+BKT_ID="Bkt"
 LATE_ID="Late"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -68,6 +71,25 @@ sweep_params() {
         *) continue ;;
       esac
       aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1
+    done
+  )
+}
+
+# The Bkt buckets of Phase 2h: the rollback leaves the new one live with an object in it.
+sweep_buckets() {
+  (
+    set +eu
+    [ -n "${BKT_PREFIX:-}" ] || exit 0
+    case "${BKT_PREFIX}" in
+      cdkd-integ-crphysid-?*) ;;
+      *)
+        echo "    WARN: teardown sweep refused a bucket scope outside this fixture: '${BKT_PREFIX}'" >&2
+        exit 0
+        ;;
+    esac
+    for bucket in "${BKT_PREFIX}-a" "${BKT_PREFIX}-b"; do
+      aws s3 rm "s3://${bucket}" --recursive --region "${REGION}" >/dev/null 2>&1
+      aws s3api delete-bucket --bucket "${bucket}" --region "${REGION}" >/dev/null 2>&1
     done
   )
 }
@@ -141,6 +163,7 @@ cleanup() {
       --yes
   fi
   sweep_stack_functions
+  sweep_buckets
   sweep_params
   sweep_stack_roles
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -163,6 +186,9 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
   exit 1
 fi
+
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+BKT_PREFIX="cdkd-integ-crphysid-${ACCOUNT_ID}-${REGION}"
 
 echo "==> Installing fixture deps"
 if [ ! -d node_modules ]; then
@@ -547,6 +573,98 @@ fi
 echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deploy; reset to ${NAME_2}"
 aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
   --overwrite --region "${REGION}" >/dev/null
+
+echo "==> Phase 2h: ${BKT_ID}, reading ${CR_ID}'s id, is created on ${NAME_2}"
+CDKD_TEST_UPDATE=bucket-base node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" != "${BKT_PREFIX}-a" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${BKT_ID} as ${BKT_PREFIX}-a" >&2
+  exit 1
+fi
+
+echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_8}); ${BKT_ID} is replaced by ${BKT_PREFIX}-b reading ${NAME_8}"
+set +e
+BM_OUT=$(CDKD_TEST_UPDATE=bucket-move node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+BM_RC=$?
+set -e
+printf '%s\n' "${BM_OUT}"
+if [ "${BM_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the deploy with Gate failing succeeded" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" != "${BKT_PREFIX}-b" ] ||
+  [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_8}" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${BKT_ID} on ${BKT_PREFIX}-b and ${CR_ID} on ${NAME_8}" >&2
+  exit 1
+fi
+# An object keeps the new bucket's Delete from completing (BucketNotEmpty).
+aws s3api put-object --bucket "${BKT_PREFIX}-b" --key keep --region "${REGION}" >/dev/null || exit 1
+echo "    OK: PREMISE — ${BKT_ID} on ${BKT_PREFIX}-b (not empty), ${CR_ID} on ${NAME_8}"
+
+echo "==> Phase 2h: cdkd rollback keeps ${NAME_8}, which the new bucket it cannot delete still reads"
+set +e
+BR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+BR_RC=$?
+set -e
+printf '%s\n' "${BR_OUT}"
+BR_TXT=$(printf '%s' "${BR_OUT}" | strip_ansi)
+if [ "${BR_RC}" -ne 0 ] && [ "${BR_RC}" -ne 2 ]; then
+  echo "FAIL: the rollback exited ${BR_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} was not reverted to ${NAME_2}" >&2
+  exit 1
+fi
+# The route under test: the reversal re-created the old bucket and could not delete the new one.
+if ! grep -qF "old ${BKT_ID} re-created, but deleting the new resource" <<<"${BR_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not leave ${BKT_PREFIX}-b behind a failed Delete" >&2
+  exit 1
+fi
+if param_present "deleted/${NAME_8}"; then
+  echo "FAIL (#9651): the rollback deleted ${NAME_8} while ${BKT_PREFIX}-b, left in AWS, still reads it" >&2
+  exit 1
+fi
+if ! param_present "res/${NAME_8}"; then
+  echo "FAIL (#9651): res/${NAME_8} is gone while ${BKT_PREFIX}-b still reads it" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_8}) is not sent a Delete" <<<"${BR_TXT}" | grep -qF "${BKT_ID} still reads it"; then
+  echo "FAIL (#9651): no kept line for ${NAME_8} names ${BKT_ID} as still reading it" >&2
+  exit 1
+fi
+echo "    OK: ${NAME_8} kept and live while ${BKT_PREFIX}-b, left in AWS, reads it"
+
+echo "==> Phase 2h: delete ${BKT_PREFIX}-b, which the rollback left untracked; a clean deploy deletes ${BKT_PREFIX}-a"
+aws s3 rm "s3://${BKT_PREFIX}-b" --recursive --region "${REGION}" >/dev/null
+aws s3api delete-bucket --bucket "${BKT_PREFIX}-b" --region "${REGION}"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_gone "${BKT_PREFIX}-a survived the clean deploy that removed ${BKT_ID}" \
+  aws s3api head-bucket --bucket "${BKT_PREFIX}-a" --region "${REGION}"
+assert_gone "${BKT_PREFIX}-b survived its manual delete" \
+  aws s3api head-bucket --bucket "${BKT_PREFIX}-b" --region "${REGION}"
+# Listed, the clean deploy deleted it; unlisted, nothing tracks it.
+if param_present "res/${NAME_8}"; then
+  echo "    NOTE: res/${NAME_8} is untracked after the clean deploy; deleting it"
+  aws ssm delete-parameter --name "${ROOT}/res/${NAME_8}" --region "${REGION}" >/dev/null
+fi
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after Phase 2h's clean deploy" >&2
+  exit 1
+fi
+echo "    OK: Phase 2h left nothing behind"
 
 echo "==> Phase 2g: two failed deploys: ${CR_ID} moves to ${NAME_7}, then ${LATE_ID} is created reading it"
 for round in interrupt-old interrupt-new; do
