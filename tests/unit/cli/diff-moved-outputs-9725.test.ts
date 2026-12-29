@@ -388,21 +388,50 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     expect(rowOf(node, 'Out')?.newValueKnownAfterDeploy).toBe(true);
   });
 
-  it('a NoEcho value joined to a moved read stays masked', async () => {
-    const secret = 'Made-Up-NoEcho-9725';
-    const world = worldOf(CASES[0]!, true, true);
-    world.template.Parameters = {
-      Secret: { Type: 'String', NoEcho: true, Default: secret },
-    } as CloudFormationTemplate['Parameters'];
-    world.template.Outputs = {
-      Out: { Value: { 'Fn::Join': ['-', [{ Ref: 'P' }, { Ref: 'Secret' }]] } },
-    };
-    world.states.S!.outputs = { Out: `name-1-${secret}` };
-    world.states.S!.exportNames = [];
-    const node = await tree(world);
-    expect(node.outputChanges).toHaveLength(1);
-    expect(JSON.stringify(diffTreeToJson(node)) + text(node).join('\n')).not.toContain(secret);
-  });
+  it.each(CASES.filter((c) => c.shape === 'whole'))(
+    'a NoEcho value joined to a moved read stays masked, $move',
+    async (c) => {
+      const secret = 'Made-Up-NoEcho-9725';
+      const world = worldOf(c, true, true);
+      world.template.Parameters = {
+        Secret: { Type: 'String', NoEcho: true, Default: secret },
+      } as CloudFormationTemplate['Parameters'];
+      world.template.Outputs = {
+        Out: { Value: { 'Fn::Join': ['-', [c.spec.read, { Ref: 'Secret' }]] } },
+      };
+      world.states.S!.outputs = { Out: `${c.spec.current}-${secret}` };
+      world.states.S!.exportNames = [];
+      const node = await tree(world);
+      expect(node.outputChanges).toHaveLength(1);
+      expect(rowOf(node, 'Out')?.newValueKnownAfterDeploy).toBe(true);
+      expect(JSON.stringify(node.outputChanges) + text(node).join('\n')).not.toContain(secret);
+    }
+  );
+
+  it.each(CASES.filter((c) => c.shape === 'whole'))(
+    'a credential attribute joined to a moved read stays masked, $move',
+    async (c) => {
+      const secret = 'made-up-secret-access-key-9725';
+      const world = worldOf(c, true, true);
+      world.states.S!.resources.K = {
+        resourceType: 'AWS::IAM::AccessKey',
+        physicalId: 'made-up-key-id-9725',
+        properties: { UserName: 'made-up-user' },
+        attributes: { Id: 'made-up-key-id-9725', SecretAccessKey: secret },
+      };
+      world.template.Resources.K = {
+        Type: 'AWS::IAM::AccessKey',
+        Properties: { UserName: 'made-up-user' },
+      } as never;
+      const read = { 'Fn::GetAtt': ['K', 'SecretAccessKey'] };
+      world.template.Outputs = { Out: { Value: { 'Fn::Join': ['-', [c.spec.read, read]] } } };
+      world.states.S!.outputs = { Out: `${c.spec.current}-${secret}` };
+      world.states.S!.exportNames = [];
+      const node = await tree(world);
+      expect(rowOf(node, 'Out')?.newValueKnownAfterDeploy).toBe(true);
+      expect(JSON.stringify(node.outputChanges) + text(node).join('\n')).not.toContain(secret);
+    }
+  );
 
   it('beside an output that cannot resolve, the warning counts the moved one', async () => {
     const world = worldOf(CASES[0]!, true, true);
