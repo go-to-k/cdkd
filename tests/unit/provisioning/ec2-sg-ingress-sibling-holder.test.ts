@@ -393,7 +393,7 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
     it.each([false, true])('waits for a group whose inline list still held the rule (still there: %s)', async (stillThere) => {
       const { records, settle } = moving();
       const group = {
-        ...ingressRecord({ SecurityGroupIngress: [EXPLICIT_RULE] }),
+        ...ingressRecord({ SecurityGroupIngress: [EXPLICIT_RULE] }, { GroupId: EXPLICIT_RULE.GroupId }),
         resourceType: 'AWS::EC2::SecurityGroup',
         physicalId: EXPLICIT_RULE.GroupId,
       } as unknown as ResourceState;
