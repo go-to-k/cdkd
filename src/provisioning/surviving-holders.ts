@@ -314,6 +314,7 @@ export async function settleSharedPolicyTarget(input: {
       );
       return 'left';
     case 'restore':
+      throwIfDeadlineExpired();
       await input.putBack(shared.document, shared.holder);
       input.logger.info(
         safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
