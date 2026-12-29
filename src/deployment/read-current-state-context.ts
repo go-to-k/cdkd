@@ -32,6 +32,7 @@ export function buildReadCurrentStateContext(
       physicalId: res.physicalId,
       properties: res.properties ?? {},
       attributes: res.attributes ?? {},
+      ...(res.observedProperties !== undefined && { observedProperties: res.observedProperties }),
     };
   }
   const own: unknown = (state.resources ?? {})[excludedLogicalId];

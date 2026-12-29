@@ -184,7 +184,9 @@ before. They refer to another resource, and that resource is changing.
 A changed nested stack or custom resource produces many `[attribute
 propagated]` lines. Every resource that reads one of its outputs, attributes
 or its physical ID is listed, because only the deploy learns the new values.
-The deploy skips each one whose value did not move.
+The deploy skips each one whose value did not move. The same holds for an
+attribute cdkd has no record of being fixed, such as any attribute of a private
+registry type.
 
 ### `[via CC API: ...]`: routing
 

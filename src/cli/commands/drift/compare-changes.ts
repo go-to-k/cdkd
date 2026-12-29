@@ -26,7 +26,9 @@ import {
   readOnlyUncomparedDriftPaths,
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
+import { keysReportedOnCluster } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
+import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
 import { withoutServiceAddedEntries } from '../../../provisioning/cc-service-added-entries.js';
@@ -78,6 +80,8 @@ export interface ComputeDriftChangesArgs {
   writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
   againstTemplate?: boolean;
+  /** The resources of the record's own stack, without those of other stacks. */
+  ownStackResources?: Readonly<Record<string, ResourceState>>;
 }
 
 export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promise<PropertyDrift[]> {
@@ -152,7 +156,21 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       ].filter((key) => !grantKeys.includes(key))
     : [];
   const normalized = await canonicalizePrincipalUniqueIds(
-    withEmptyLists(withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)),
+    withEmptyLists(
+      withLateReadPathsHealed(
+        resource,
+        provider,
+        // `runRevert` must apply this to its desired bag as well.
+        withClusterDecidedValues(
+          resource.resourceType,
+          resource.properties,
+          comparisonBaseline,
+          aws,
+          readContext?.siblings
+        ),
+        aws
+      )
+    ),
     withEmptyLists(aws),
     resolvePrincipalUniqueId
   );
@@ -320,6 +338,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       readContext?.siblings
     ),
     ...undeclaredGrantIgnorePaths(grantBaseline, paired.aws, grantKeys),
+    ...keysReportedOnCluster(resource, aws, args.ownStackResources),
   ];
   const preFixIgnorePaths = preFixBaselineUncomparedDriftKeys(
     resource.resourceType,

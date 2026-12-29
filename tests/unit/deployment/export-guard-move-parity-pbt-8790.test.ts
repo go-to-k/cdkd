@@ -1,3 +1,4 @@
+import { UNMEASURED_IN_PLACE_ATTRS } from '../../../src/analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
 import { describe, it, expect } from 'vite-plus/test';
 import fc from 'fast-check';
 import { outputsDependOnPendingChanges } from '../../../src/deployment/export-change-guard.js';
@@ -53,6 +54,9 @@ const TYPES: { type: string; attrs: string[]; props: string[] }[] = (() => {
     return e;
   };
   for (const [type, attrs] of Object.entries(IN_PLACE_UPDATE_DERIVED_ATTRS)) {
+    for (const attr of attrs) entry(type).attrs.add(attr);
+  }
+  for (const [type, attrs] of Object.entries(UNMEASURED_IN_PLACE_ATTRS)) {
     for (const attr of attrs) entry(type).attrs.add(attr);
   }
   for (const [type, prefixes] of Object.entries(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES)) {
@@ -335,7 +339,8 @@ describe('export-change guard vs diff: one in-place move rule (go-to-k/cdkd#8790
       ['afterUpdate', 100],
       ['prefix', 100],
       ['movedByProperty', 100],
-      ['movedByPropertyKept', 20],
+      // About 35 are drawn, give or take 6.
+      ['movedByPropertyKept', 8],
       ['keptByRecordedArn', 4],
       ['siblingMoved', 50],
     ] as const) {

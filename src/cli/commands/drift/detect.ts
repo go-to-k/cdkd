@@ -451,6 +451,7 @@ export async function runDriftForStack(
             ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
             ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
             ...(notComparedPolicyArns && { notComparedPolicyArns }),
+            ownStackResources: state.resources,
           });
         } catch (err) {
           // Cloud Control can signal a missing READ handler by throwing instead of returning

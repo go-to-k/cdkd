@@ -158,10 +158,37 @@ expect_eq "phase 3: Neptune DbClusterResourceId kept" "$(jq -r '.DbClusterResour
 expect_eq "phase 3: DocumentDB security groups kept" "$(groups_of "${DOCDB_2}")" "$(groups_of "${DOCDB_1}")"
 expect_eq "phase 3: Neptune security groups kept" "$(groups_of "${NEPTUNE_2}")" "$(groups_of "${NEPTUNE_1}")"
 
-echo "==> Phase 3a: no drift on the clusters, nothing left to deploy"
-DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
-expect_eq "phase 3a: clusters without drift" "$(jq -r '[.[].clean[] | select(.type | endswith("::DBCluster")) | .type] | sort | join(",")' <<<"${DRIFT_JSON}")" "AWS::DocDB::DBCluster,AWS::Neptune::DBCluster"
+echo "==> Phase 3a: no drift, on the clusters or on their instances, nothing left to deploy (issue #9645)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 CDKD_TEST_UPGRADED=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
+
+echo "==> Phase 3b: a parameter group attached by hand is reported, and --revert puts the new engine's back (issue #9645)"
+STATE_3="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+WRITER_ID="$(jq -r '.resources.GraphWriter.physicalId' <<<"${STATE_3}")"
+BY_HAND="$(jq -r '.resources.GraphByHand.physicalId' <<<"${STATE_3}")"
+writer_group() { # prints "<group> <instance status>"
+  aws neptune describe-db-instances --region "${REGION}" --db-instance-identifier "${WRITER_ID}" \
+    --query 'DBInstances[0].[DBParameterGroups[0].DBParameterGroupName,DBInstanceStatus]' --output text | tr '\t' ' '
+}
+wait_writer_group() {
+  local now=""
+  for _ in $(seq 1 40); do
+    now="$(writer_group)"
+    [ "${now}" = "$1 available" ] && return 0
+    sleep 15
+  done
+  echo "FAIL: phase 3b: the Neptune writer is '${now}', want '$1 available'" >&2
+  exit 1
+}
+aws neptune modify-db-instance --region "${REGION}" --db-instance-identifier "${WRITER_ID}" \
+  --db-parameter-group-name "${BY_HAND}" --apply-immediately >/dev/null
+wait_writer_group "${BY_HAND}"
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
+expect_eq "phase 3b: drift on the writer" "$(jq -c '[.[].drifted[] | .logicalId as $l | .changes[] | [$l, .path, .stateValue, .awsValue]]' <<<"${DRIFT_JSON}")" "[[\"GraphWriter\",\"DBParameterGroupName\",\"default.neptune1.5\",\"${BY_HAND}\"]]"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+wait_writer_group "default.neptune1.5"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: phase 3b: the writer is back on default.neptune1.5, and drift is clean"
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

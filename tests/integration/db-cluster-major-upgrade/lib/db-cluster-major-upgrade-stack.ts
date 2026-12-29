@@ -81,6 +81,14 @@ export class DbClusterMajorUpgradeStack extends cdk.Stack {
     });
     writer.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
+    // Attached to the writer outside cdkd in phase 3b.
+    const byHand = new neptune.CfnDBParameterGroup(this, 'GraphByHand', {
+      family: 'neptune1.5',
+      description: 'cdkd integ db-cluster-major-upgrade, attached by hand',
+      parameters: {},
+    });
+    writer.addDependency(byHand);
+
     if (failing) {
       const refused = new sqs.CfnQueue(this, 'Refused', { messageRetentionPeriod: 5 });
       refused.node.addDependency(documentCluster, graph, writer);
