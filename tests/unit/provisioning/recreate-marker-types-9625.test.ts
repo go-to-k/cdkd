@@ -108,10 +108,10 @@ const cases = [
 const LIST = [{ Key: RECREATE_MARKER_TAG_KEY, Value: TOKEN }];
 const MAP = { [RECREATE_MARKER_TAG_KEY]: TOKEN };
 const DB_TAGS = { ListTagsForResourceCommand: () => ({ TagList: LIST }) };
-const dbReads = (id: string): Record<string, OutputOverride> => ({
+const dbReads = (id: string, bag: Bag = {}): Record<string, OutputOverride> => ({
   ...DB_TAGS,
   DescribeDBClustersCommand: () => ({
-    DBClusters: [{ DBClusterIdentifier: id, DBClusterArn: 'arn:c', Status: 'available', Engine: 'e' }],
+    DBClusters: [{ ...CLUSTER_ENDPOINTS, AssociatedRoles: ((bag['AssociatedRoles'] ?? []) as Bag[]).map((role) => ({ ...role, Status: 'ACTIVE' })), DBClusterIdentifier: id, DBClusterArn: 'arn:c', Status: 'available', Engine: 'e' }],
   }),
   DescribeDBInstancesCommand: () => ({
     DBInstances: [
@@ -223,7 +223,7 @@ const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => 
 };
 
 /** What AWS answers about a finished resource: the values its recorded attributes come from. */
-const FINISHED_READS = (type: string, id: string): Record<string, OutputOverride> => {
+const FINISHED_READS = (type: string, id: string, bag: Bag): Record<string, OutputOverride> => {
   const at = new Date(0);
   switch (type) {
     case 'AWS::ECR::Repository': {
@@ -283,6 +283,10 @@ const FINISHED_READS = (type: string, id: string): Record<string, OutputOverride
           },
         }),
       };
+    case 'AWS::DocDB::DBCluster':
+    case 'AWS::Neptune::DBCluster':
+    case 'AWS::RDS::DBCluster':
+      return dbReads(id, bag);
     case 'AWS::RDS::DBProxy':
       return {
         DescribeDBProxiesCommand: () => ({
@@ -318,6 +322,13 @@ const FINISHED_READS = (type: string, id: string): Record<string, OutputOverride
       };
   }
   return {};
+};
+
+/** What a finished cluster reports, for the attributes create records. */
+const CLUSTER_ENDPOINTS = {
+  Endpoint: 'writer.example',
+  ReaderEndpoint: 'reader.example',
+  DbClusterResourceId: 'cluster-X',
 };
 
 const logsOf = (input: Record<string, unknown>): unknown =>
@@ -357,6 +368,7 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
             ...applied,
             AssociatedRoles: roles,
             HttpEndpointEnabled: http,
+            ...CLUSTER_ENDPOINTS,
             DBClusterIdentifier: id,
             DBClusterArn: 'arn:c',
             Status: 'available',
@@ -746,6 +758,9 @@ describe('the re-create marker through every listed provider (#9625)', () => {
     ['AWS::Lambda::Function', 'GetFunctionCommand', { Configuration: { State: 'Pending' } }],
     ['AWS::Lambda::Function', 'GetFunctionCommand', { Configuration: { State: 'Failed' } }],
     ['AWS::Lambda::Function', 'GetFunctionConfigurationCommand', { State: 'Failed' }],
+    ['AWS::Lambda::Function', 'GetFunctionConfigurationCommand', { State: 'Deactivating' }],
+    ['AWS::Lambda::Function', 'GetFunctionConfigurationCommand', { State: 'Active', LastUpdateStatus: 'InProgress' }],
+    ['AWS::Lambda::Function', 'GetFunctionConfigurationCommand', { State: 'Active', LastUpdateStatus: 'Failed' }],
   ])('%s: a copy AWS is still creating is refused', async (type, command, answer) => {
     const c = cases.find((candidate) => candidate.resourceType === type)!;
     const outcome = await withoutWaits(() =>
@@ -775,12 +790,12 @@ describe('the re-create marker through every listed provider (#9625)', () => {
       const outcome = await withoutWaits(() =>
         record(async () => {
           armFor(arm, {});
-          addOutputOverrides(FINISHED_READS(type, c.physicalId));
+          addOutputOverrides(FINISHED_READS(type, c.physicalId, bag));
           const made = await provider.create('L', type, structuredClone(bag), { replayingState: true });
           created = made.attributes ?? {};
           physicalId = made.physicalId;
           addOutputOverrides(TAG_READS(type, made.physicalId));
-          addOutputOverrides(FINISHED_READS(type, made.physicalId));
+          addOutputOverrides(FINISHED_READS(type, made.physicalId, bag));
           addOutputOverrides(BARE_COPY_READS(type, made.physicalId, bag));
           const scope = scopeOf(provider, type, made.physicalId, bag);
           // Bare, as an import can leave it: what only import() can answer must come from there.
@@ -788,9 +803,11 @@ describe('the re-create marker through every listed provider (#9625)', () => {
           completed = (await completeMarkedCopy(scope, undefined)).attributes ?? {};
         })
       );
-      expect(outcome).toMatchObject({ threw: false });
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ threw: false });
       const held = (bag: Record<string, unknown>): string[] =>
         Object.keys(bag).filter((key) => bag[key] !== undefined);
+      // An SSM document has none; for any other type an empty bag would compare nothing.
+      expect(held(created).length > 0).toBe(type !== 'AWS::SSM::Document');
       const lost: string[] = [];
       for (const key of held(created).filter((name) => !held(completed).includes(name))) {
         // One `getAttribute` serves is read when a reference needs it.
