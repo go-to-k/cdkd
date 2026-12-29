@@ -111,7 +111,7 @@ describe('CloudTrailProvider.readCurrentState', () => {
       EventSelectors: [{ ReadWriteType: 'All', IncludeManagementEvents: true }],
       // Always-emitted since issue #2762: a basic-selector trail has none.
       AdvancedEventSelectors: [],
-      InsightSelectors: [{ InsightType: 'ApiCallRateInsight' }],
+      InsightSelectors: [{ InsightType: 'ApiCallRateInsight', EventCategories: ['Management'] }],
       Tags: [],
       AggregationConfigurations: [{ EventCategory: 'Data', Templates: ['API_ACTIVITY'] }],
     });

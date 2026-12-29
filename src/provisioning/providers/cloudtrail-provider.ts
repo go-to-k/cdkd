@@ -22,6 +22,7 @@ import { update } from './cloudtrail/update.js';
 import { deleteImpl } from './cloudtrail/delete.js';
 import { applyTagDiff } from './cloudtrail/tags.js';
 import {
+  canonicalizeDriftPair,
   readCurrentState,
   importImpl,
   readLiveForRecord,
@@ -183,6 +184,15 @@ export class CloudTrailProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | undefined> {
     return readLiveForRecord.call(this, physicalId, resourceType);
+  }
+
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
   getDriftUnorderedPaths(resourceType: string): string[] {

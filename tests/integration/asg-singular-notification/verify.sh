@@ -96,8 +96,79 @@ assert_settled() {
     fail "$1: the group is unsettled or left Cloud Control"
 }
 
-echo "==> Create the group and move it to Cloud Control"
+drift() { # usage: drift [flags...]
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" \
+    --region "${REGION}" "$@"
+}
+live_tag() { # usage: live_tag <key>: "<value> <PropagateAtLaunch>", empty without the tag
+  aws autoscaling describe-tags --region "${REGION}" --output json \
+    --filters "Name=auto-scaling-group,Values=${GROUP}" "Name=key,Values=$1" |
+    jq -r '.Tags[] | "\(.Value) \(.PropagateAtLaunch)"'
+}
+set_tag() { # usage: set_tag <key> <value> <PropagateAtLaunch>
+  aws autoscaling create-or-update-tags --region "${REGION}" \
+    --tags "ResourceId=${GROUP},ResourceType=auto-scaling-group,Key=$1,Value=$2,PropagateAtLaunch=$3"
+}
+wait_tag() { # usage: wait_tag <key> <expected live_tag> <what>
+  local got
+  for _ in $(seq 1 12); do
+    got="$(live_tag "$1")" || return 1
+    [ "${got}" = "$2" ] && return 0
+    sleep 5
+  done
+  fail "$3: expected the tag $1 to be '$2', got '${got}'"
+}
+drift_code() { # usage: drift_code <expected exit> <what> [flags...]
+  local want="$1" what="$2" out rc=0
+  shift 2
+  out="$(drift "$@" 2>&1)" || rc=$?
+  [ "${rc}" = "${want}" ] || fail "${what}: drift $* exited ${rc}, expected ${want}: ${out}"
+}
+reverted_tag() { # usage: reverted_tag <what>: the edit is drift, and a revert puts the tags back
+  drift_code 1 "$1"
+  drift_code 0 "$1" --revert --yes
+  wait_tag team "core true" "$1, reverted"
+  wait_tag other "kept false" "$1, reverted"
+  drift_code 0 "$1, after the revert"
+}
+# Auto Scaling refuses a tag without PropagateAtLaunch, and a switch of it alone is an edit too (#9658).
+tag_edits() { # usage: tag_edits <route> [older]: `older` the baseline is stripped, and again after each revert
+  local older="${2:-}"
+  GROUP="$(resource_state Asg | jq -er '.physicalId')"
+  wait_tag team "core true" "$1, as deployed"
+  drift_code 0 "$1, as deployed"
+  set_tag team hand true
+  wait_tag team "hand true" "$1, value edited"
+  reverted_tag "$1, value edited"
+  # The revert completed the recorded tags.
+  strip_baseline "${older}"
+  aws autoscaling delete-tags --region "${REGION}" \
+    --tags "ResourceId=${GROUP},ResourceType=auto-scaling-group,Key=team"
+  wait_tag team "" "$1, tag deleted"
+  reverted_tag "$1, tag deleted"
+  strip_baseline "${older}"
+  set_tag team core false
+  wait_tag team "core false" "$1, PropagateAtLaunch switched"
+  reverted_tag "$1, PropagateAtLaunch switched"
+}
+# What an older cdkd recorded: the tags without the member.
+strip_baseline() { # usage: strip_baseline <older or nothing>
+  [ "$1" = older ] || return 0
+  local state
+  state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
+  jq -e '.resources.Asg.observedProperties.Tags | all(has("PropagateAtLaunch"))' <<<"${state}" >/dev/null ||
+    fail "the baseline has a tag without PropagateAtLaunch"
+  jq -c '.resources.Asg.observedProperties.Tags |= map(del(.PropagateAtLaunch))' <<<"${state}" |
+    aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --content-type application/json
+}
+
+echo "==> Create the group, and put back edits of its tags"
 deploy none
+tag_edits "SDK route"
+strip_baseline older
+tag_edits "SDK route, older baseline" older
+
+echo "==> Move the group to Cloud Control"
 deploy none --recreate-via-cc-api Asg
 aws cloudcontrol get-resource --type-name AWS::AutoScaling::AutoScalingGroup --region "${REGION}" \
   --identifier "$(resource_state Asg | jq -er '.physicalId')" --query ResourceDescription.Properties --output text |
@@ -106,6 +177,7 @@ GROUP="$(resource_state Asg | jq -er '.physicalId')"
 ONE="$(resource_state TopicOne | jq -er '.physicalId')"
 TWO="$(resource_state TopicTwo | jq -er '.physicalId')"
 assert_topic "" "create"
+tag_edits "Cloud Control route"
 
 echo "==> A failed update adds the notification, then the template goes back"
 failed_deploy one
@@ -162,4 +234,4 @@ assert_gone "topic still exists" aws sns get-topic-attributes --topic-arn "${ONE
 assert_gone "topic still exists" aws sns get-topic-attributes --topic-arn "${TWO}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
-echo "[verify] PASS — NotificationConfiguration removed and changed after a failed update"
+echo "[verify] PASS — NotificationConfiguration removed and changed after a failed update, tag edits reverted"

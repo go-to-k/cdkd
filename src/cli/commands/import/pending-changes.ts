@@ -14,6 +14,7 @@ import { tagsHeld } from '../../../deployment/unsettled-convergence.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { coerceCfnBoolean } from '../../../provisioning/config-shape.js';
 import { unreadKeyOf } from '../../../provisioning/unread-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import {
@@ -152,6 +153,18 @@ function topLevelKeyOf(path: string, properties: Record<string, unknown>): strin
   return typeof head === 'string' && hasOwnKey(properties, head) ? head : undefined;
 }
 
+/** The true/false members of a declared tag that AWS holds otherwise, as AWS holds them. */
+function liveTagFlags(declared: unknown, live: unknown): object {
+  return Object.fromEntries(
+    Object.entries(live ?? {}).filter(
+      ([member, value]) =>
+        typeof value === 'boolean' &&
+        hasOwnKey(declared as object, member) &&
+        coerceCfnBoolean((declared as Record<string, unknown>)[member]) !== value
+    )
+  );
+}
+
 function mergedTags(declared: unknown, live: unknown): unknown {
   if (tagMap(declared) === undefined) return 'shape';
   if (tagsHeld(declared, live)) return undefined;
@@ -162,7 +175,12 @@ function mergedTags(declared: unknown, live: unknown): unknown {
     for (const entry of declared) {
       const { Key } = (entry ?? {}) as { Key?: unknown };
       if (typeof Key !== 'string') return 'shape';
-      if (liveMap.has(Key)) out.push({ ...(entry as object), Value: liveMap.get(Key) });
+      if (liveMap.has(Key)) {
+        const held = (Array.isArray(live) ? (live as unknown[]) : []).find(
+          (tag) => (tag as { Key?: unknown }).Key === Key
+        );
+        out.push({ ...(entry as object), ...liveTagFlags(entry, held), Value: liveMap.get(Key) });
+      }
     }
     return out;
   }
