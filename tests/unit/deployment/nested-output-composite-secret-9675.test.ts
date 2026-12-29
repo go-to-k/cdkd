@@ -255,6 +255,52 @@ describe('a nested output holding a piece cut out of the secret', () => {
   });
 });
 
+describe('an output of the parent', () => {
+  const stackOf = (w: World, passed: string, out: string, root: unknown, own: Bag = { A: 'plain' }): Bag => {
+    const child = {
+      Parameters: P,
+      Resources: { F: holding({ A: 'plain' }) },
+      Outputs: { Out: { Value: { 'Fn::Sub': out } } },
+    };
+    return {
+      Resources: { C: w.nested(child, { P: passed }), K: holding(own) },
+      Outputs: { Root: { Value: root } },
+    };
+  };
+
+  it('spells an output read inside the text of Fn::Sub', async () => {
+    const w = new World();
+    const template = stackOf(w, TOKEN, 'db://${P}@h', { 'Fn::Sub': 'a-${C.Outputs.Out}-z' });
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R')!.outputs).toEqual({ Root: `a-db://${TOKEN}@h-z` });
+    expect(await readRoot(w)).toBe(`a-db://${PLAIN}@h-z`);
+  });
+
+  it('keeps a text that names a resource through deploys that leave the nested stack unchanged', async () => {
+    const w = new World();
+    const at = (own?: Bag): Bag => stackOf(w, `u:${TOKEN}`, 'db://${P}@${F}', OUT, own);
+    expect(await w.deploy(at())).toBeUndefined();
+    const { outputs } = w.states.get('R')!;
+    expect(outputs!['Root']).toMatch(/^db:\/\/u:\{\{resolve:[^{}]*\}\}@.+/);
+    expect(await w.deploy(at())).toBeUndefined();
+    expect(w.states.get('R')!.outputs).toEqual(outputs);
+    expect(await w.deploy(at({ A: 'plain', B: OUT }))).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe((outputs!['Root'] as string).replace(TOKEN, PLAIN));
+    expect(w.states.get('R')!.outputs).toEqual(outputs);
+  });
+
+  it('stays masked where the recorded row holds a text the nested stack does not give', async () => {
+    const w = new World();
+    const template = stackOf(w, TOKEN, 'db://${P}@h', OUT);
+    expect(await w.deploy(template)).toBeUndefined();
+    const row = w.states.get('R')!.resources['C']!;
+    delete row.wholeReferenceOutputs;
+    row.attributes = { ...row.attributes, 'Outputs.Out': `db://${TOKEN}|cutPiece@h` };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R')!.outputs).toEqual({ Root: '***' });
+  });
+});
+
 describe('an output read through two nested stacks', () => {
   it.each([
     ['the innermost stack', (added: string) => ({ deep: `${added}${'${P}'}`, out: '${G.Outputs.Deep}' })],

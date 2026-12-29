@@ -95,6 +95,8 @@ describe('spellsWholeReferences', () => {
     ['a custom resource', { 'Fn::Sub': '${X}|${Custom.Any}' }, `u:${T}|${PIECE}`],
     ['another stack', { 'Fn::Join': ['|', [X, { 'Fn::ImportValue': 'n' }]] }, `u:${T}|${PIECE}`],
     ['another stack, picked from', { 'Fn::Join': ['|', [X, { 'Fn::Select': [0, [{ 'Fn::ImportValue': 'n' }]] }]] }, `u:${T}|${PIECE}`],
+    ['an output of another stack, picked from', { 'Fn::Join': ['|', [X, { 'Fn::Select': [0, [{ 'Fn::GetStackOutput': { StackName: 's', OutputName: 'o' } }]] }]] }, `u:${T}|${PIECE}`],
+    ['another text before a gap', { 'Fn::Sub': 'a${X}${B}' }, `b u:${T}bucket`],
     ['a NoEcho parameter', { 'Fn::Sub': '${X}|${Hidden}' }, `u:${T}|n`],
     ['a credential AWS minted', { 'Fn::Sub': '${X}|${B.SecretAccessKey}' }, `u:${T}|${PIECE}`],
     ['an output of a product', { 'Fn::Sub': '${X}|${B.Outputs.Any}' }, `u:${T}|${PIECE}`],
@@ -112,6 +114,11 @@ describe('spellsWholeReferences', () => {
     expect(judge(X, `u:${T}`, { record: {} })).toBe(false);
     expect(judge(X, `u:${T}`, { record: { secretNamedAttributes: ['Outputs.Out'] } })).toBe(false);
     expect(judge(X, `u:${T}`, { record: { secretNamedAttributes: ['Outputs.Other'] } })).toBe(true);
+  });
+
+  it('refuses an SSM parameter whose name holds a secret', () => {
+    const parameters = { ...PARAMETERS, Ami: T };
+    expect(judge({ 'Fn::Sub': '${X}|${Ami}' }, `u:${T}|${PIECE}`, { parameters })).toBe(false);
   });
 
   it('refuses a masked parameter', () => {
