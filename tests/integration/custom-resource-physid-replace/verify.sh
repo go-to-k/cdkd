@@ -43,9 +43,11 @@ NAME_4="${STACK}-name-4"
 NAME_5="${STACK}-name-5"
 NAME_6="${STACK}-name-6"
 NAME_7="${STACK}-name-7"
-NAME_8="${STACK}-name-8"
+NAME_9="${STACK}-name-9"
 # Must match lib/cr-physid-replace-stack.ts.
-BKT_ID="Bkt"
+HOLDER_ID="Holder"
+HOLDER_2="${STACK}-holder-2"
+HOLDER_9="${STACK}-holder-9"
 LATE_ID="Late"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -71,25 +73,6 @@ sweep_params() {
         *) continue ;;
       esac
       aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1
-    done
-  )
-}
-
-# The Bkt buckets of Phase 2h: the rollback leaves the new one live with an object in it.
-sweep_buckets() {
-  (
-    set +eu
-    [ -n "${BKT_PREFIX:-}" ] || exit 0
-    case "${BKT_PREFIX}" in
-      cdkd-integ-crphysid-?*) ;;
-      *)
-        echo "    WARN: teardown sweep refused a bucket scope outside this fixture: '${BKT_PREFIX}'" >&2
-        exit 0
-        ;;
-    esac
-    for bucket in "${BKT_PREFIX}-a" "${BKT_PREFIX}-b"; do
-      aws s3 rm "s3://${bucket}" --recursive --region "${REGION}" >/dev/null 2>&1
-      aws s3api delete-bucket --bucket "${bucket}" --region "${REGION}" >/dev/null 2>&1
     done
   )
 }
@@ -163,7 +146,6 @@ cleanup() {
       --yes
   fi
   sweep_stack_functions
-  sweep_buckets
   sweep_params
   sweep_stack_roles
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -186,9 +168,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
   exit 1
 fi
-
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-BKT_PREFIX="cdkd-integ-crphysid-${ACCOUNT_ID}-${REGION}"
 
 echo "==> Installing fixture deps"
 if [ ! -d node_modules ]; then
@@ -574,107 +553,95 @@ echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deplo
 aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
   --overwrite --region "${REGION}" >/dev/null
 
-echo "==> Phase 2h: ${BKT_ID}, reading ${CR_ID}'s id, is created on ${NAME_2}"
-CDKD_TEST_UPDATE=bucket-base node "${LOCAL_DIST}" deploy "${STACK}" \
+echo "==> Phase 2h: ${HOLDER_ID}, a NoEcho custom resource reading ${CR_ID}'s id, is created as ${HOLDER_2}"
+CDKD_TEST_UPDATE=holder-base node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
-if [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" != "${BKT_PREFIX}-a" ]; then
-  echo "FAIL: PREMISE not met — state does not record ${BKT_ID} as ${BKT_PREFIX}-a" >&2
+if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${HOLDER_ID} as ${HOLDER_2} with a NoEcho leaf" >&2
   exit 1
 fi
 
-echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_8}); ${BKT_ID} is replaced by ${BKT_PREFIX}-b reading ${NAME_8}"
+echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_9}); ${HOLDER_ID} moves to ${HOLDER_9}, reading ${NAME_9}"
 set +e
-BM_OUT=$(CDKD_TEST_UPDATE=bucket-move node "${LOCAL_DIST}" deploy "${STACK}" \
+HM_OUT=$(CDKD_TEST_UPDATE=holder-move node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --no-rollback \
-  --force-stateful-recreation \
   --yes 2>&1)
-BM_RC=$?
+HM_RC=$?
 set -e
-printf '%s\n' "${BM_OUT}"
-if [ "${BM_RC}" -eq 0 ]; then
+printf '%s\n' "${HM_OUT}"
+if [ "${HM_RC}" -eq 0 ]; then
   echo "FAIL: PREMISE not met — the deploy with Gate failing succeeded" >&2
   exit 1
 fi
-if [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" != "${BKT_PREFIX}-b" ] ||
-  [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_8}" ]; then
-  echo "FAIL: PREMISE not met — state does not record ${BKT_ID} on ${BKT_PREFIX}-b and ${CR_ID} on ${NAME_8}" >&2
+if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_9}" ] ||
+  [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_9}" ] ||
+  [ "$(param_value "holder/${HOLDER_9}")" != "${NAME_9}" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_ID} is not on ${HOLDER_9} reading ${NAME_9}" >&2
   exit 1
 fi
-# The deploy defers the old bucket's delete to its cleanup pass, which a failed deploy never runs.
-if [ "$(state_json | jq -r --arg b "${BKT_PREFIX}-a" '[(.supersededResources // [])[] | select(.state.physicalId == $b)] | length')" != "1" ]; then
-  echo "FAIL: PREMISE not met — state does not list ${BKT_PREFIX}-a for the deferred delete" >&2
-  exit 1
-fi
-# Gone before the rollback: the reversal re-creates the old bucket instead of re-adopting it.
-aws s3api delete-bucket --bucket "${BKT_PREFIX}-a" --region "${REGION}"
-assert_gone "${BKT_PREFIX}-a survived its out-of-band delete" \
-  aws s3api head-bucket --bucket "${BKT_PREFIX}-a" --region "${REGION}"
-# An object keeps the new bucket's Delete from completing (BucketNotEmpty).
-aws s3api put-object --bucket "${BKT_PREFIX}-b" --key keep --region "${REGION}" >/dev/null || exit 1
-echo "    OK: PREMISE — ${BKT_ID} on ${BKT_PREFIX}-b (not empty), ${BKT_PREFIX}-a gone, ${CR_ID} on ${NAME_8}"
+# The rollback's Delete of the id Holder moves off fails, so the id stays live.
+aws ssm put-parameter --name "${ROOT}/block-holder-delete" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+echo "    OK: PREMISE — ${HOLDER_ID} on ${HOLDER_9} (Delete blocked), ${CR_ID} on ${NAME_9}"
 
-echo "==> Phase 2h: cdkd rollback keeps ${NAME_8}, which the new bucket it cannot delete still reads"
+echo "==> Phase 2h: cdkd rollback keeps ${NAME_9}, which ${HOLDER_9}, left live with no record, still reads"
 set +e
-BR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+HR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --force 2>&1)
-BR_RC=$?
+HR_RC=$?
 set -e
-printf '%s\n' "${BR_OUT}"
-BR_TXT=$(printf '%s' "${BR_OUT}" | strip_ansi)
-if [ "${BR_RC}" -ne 0 ] && [ "${BR_RC}" -ne 2 ]; then
-  echo "FAIL: the rollback exited ${BR_RC}, expected 0 or 2" >&2
+printf '%s\n' "${HR_OUT}"
+HR_TXT=$(printf '%s' "${HR_OUT}" | strip_ansi)
+aws ssm delete-parameter --name "${ROOT}/block-holder-delete" --region "${REGION}" >/dev/null
+if [ "${HR_RC}" -ne 0 ] && [ "${HR_RC}" -ne 2 ]; then
+  echo "FAIL: the rollback exited ${HR_RC}, expected 0 or 2" >&2
   exit 1
 fi
-if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ]; then
-  echo "FAIL: PREMISE not met — ${CR_ID} was not reverted to ${NAME_2}" >&2
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} and ${HOLDER_ID} were not reverted to ${NAME_2} and ${HOLDER_2}" >&2
   exit 1
 fi
-# The route under test: the reversal re-created the old bucket and could not delete the new one.
-if ! grep -qF "old ${BKT_ID} re-created, but deleting the new resource" <<<"${BR_TXT}"; then
-  echo "FAIL: PREMISE not met — the rollback did not leave ${BKT_PREFIX}-b behind a failed Delete" >&2
+# The route under test: the moved-off id's Delete failed, and no entry lists it.
+if ! grep -qF "deleting the physical id it moved off (${HOLDER_9}) failed" <<<"${HR_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not leave ${HOLDER_9} behind a failed Delete" >&2
   exit 1
 fi
-# Unlisted: no entry records the new bucket, so only the run's left-live registry knows it.
-if [ "$(state_json | jq -r --arg b "${BKT_PREFIX}-b" '[(.supersededResources // [])[] | select(.state.physicalId == $b)] | length')" != "0" ] ||
-  [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" != "${BKT_PREFIX}-a" ]; then
-  echo "FAIL: PREMISE not met — ${BKT_PREFIX}-b is listed, or state does not record the re-created ${BKT_PREFIX}-a" >&2
+if [ "$(state_json | jq -r --arg h "${HOLDER_9}" '[(.supersededResources // [])[] | select(.state.physicalId == $h)] | length')" != "0" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_9} is listed in supersededResources" >&2
   exit 1
 fi
-if param_present "deleted/${NAME_8}"; then
-  echo "FAIL (#9651): the rollback deleted ${NAME_8} while ${BKT_PREFIX}-b, left in AWS, still reads it" >&2
+if param_present "deleted/${NAME_9}"; then
+  echo "FAIL (#9651): the rollback deleted ${NAME_9} while ${HOLDER_9}, left live, still reads it" >&2
   exit 1
 fi
-if ! param_present "res/${NAME_8}"; then
-  echo "FAIL (#9651): res/${NAME_8} is gone while ${BKT_PREFIX}-b still reads it" >&2
+if ! param_present "res/${NAME_9}"; then
+  echo "FAIL (#9651): res/${NAME_9} is gone while ${HOLDER_9} still reads it" >&2
   exit 1
 fi
-if ! grep -F "moved off (${NAME_8}) is not sent a Delete" <<<"${BR_TXT}" | grep -qF "${BKT_ID} still reads it"; then
-  echo "FAIL (#9651): no kept line for ${NAME_8} names ${BKT_ID} as still reading it" >&2
+if ! grep -F "moved off (${NAME_9}) is not sent a Delete" <<<"${HR_TXT}" | grep -qF "${HOLDER_ID} still reads it"; then
+  echo "FAIL (#9651): no kept line for ${NAME_9} names ${HOLDER_ID} as still reading it" >&2
   exit 1
 fi
-echo "    OK: ${NAME_8} kept and live while ${BKT_PREFIX}-b, left in AWS, reads it"
+echo "    OK: ${NAME_9} kept and live while ${HOLDER_9}, left live with no record, reads it"
 
-echo "==> Phase 2h: delete ${BKT_PREFIX}-b, which the rollback left untracked; a clean deploy deletes ${BKT_PREFIX}-a"
-aws s3 rm "s3://${BKT_PREFIX}-b" --recursive --region "${REGION}" >/dev/null
-aws s3api delete-bucket --bucket "${BKT_PREFIX}-b" --region "${REGION}"
+echo "==> Phase 2h: delete what the rollback left untracked; a clean deploy removes ${HOLDER_ID}"
+aws ssm delete-parameter --name "${ROOT}/holder/${HOLDER_9}" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/res/${NAME_9}" --region "${REGION}" >/dev/null
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
-assert_gone "${BKT_PREFIX}-a survived the clean deploy that removed ${BKT_ID}" \
-  aws s3api head-bucket --bucket "${BKT_PREFIX}-a" --region "${REGION}"
-assert_gone "${BKT_PREFIX}-b survived its manual delete" \
-  aws s3api head-bucket --bucket "${BKT_PREFIX}-b" --region "${REGION}"
-# Listed, the clean deploy deleted it; unlisted, nothing tracks it.
-if param_present "res/${NAME_8}"; then
-  echo "    NOTE: res/${NAME_8} is untracked after the clean deploy; deleting it"
-  aws ssm delete-parameter --name "${ROOT}/res/${NAME_8}" --region "${REGION}" >/dev/null
+if ! param_present "deleted/${HOLDER_2}"; then
+  echo "FAIL: the clean deploy never sent ${HOLDER_2} its Delete" >&2
+  exit 1
 fi
 if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
   echo "FAIL: state still lists superseded resources after Phase 2h's clean deploy" >&2

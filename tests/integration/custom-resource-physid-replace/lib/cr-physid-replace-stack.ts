@@ -2,13 +2,11 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
-import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as cr from 'aws-cdk-lib/custom-resources';
 
 /**
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
- * covers: AWS::S3::Bucket
  */
 export class CrPhysidReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -52,6 +50,27 @@ exports.handler = async (event) => {
     return { PhysicalResourceId: 'pause' };
   }
   if (event.ResourceProperties.Role === 'tail') return { PhysicalResourceId: 'tail' };
+  if (event.ResourceProperties.Role === 'holder') {
+    // Its id moves with Name; its Delete fails while block-holder-delete is set.
+    const id = event.RequestType === 'Delete' ? event.PhysicalResourceId : event.ResourceProperties.Name;
+    if (event.RequestType === 'Delete') {
+      if (await present('block-holder-delete')) throw new Error('cdkd-integ deliberate Holder delete failure');
+      try {
+        await ssm.send(new DeleteParameterCommand({ Name: process.env.ROOT + '/holder/' + id }));
+      } catch (err) {
+        if (err.name !== 'ParameterNotFound') throw err;
+      }
+      await ssm.send(new PutParameterCommand({
+        Name: process.env.ROOT + '/deleted/' + id, Value: id, Type: 'String', Overwrite: true,
+      }));
+      return { PhysicalResourceId: id };
+    }
+    await ssm.send(new PutParameterCommand({
+      Name: process.env.ROOT + '/holder/' + id, Value: event.ResourceProperties.Target,
+      Type: 'String', Overwrite: true,
+    }));
+    return { PhysicalResourceId: id };
+  }
   if (event.ResourceProperties.Role === 'reader') {
     const slot = event.ResourceProperties.Slot || 'reader';
     const at = process.env.ROOT + '/' + slot;
@@ -125,8 +144,8 @@ exports.handler = async (event) => {
       'failed-reader': 6,
       'interrupt-old': 7,
       'interrupt-new': 7,
-      'bucket-base': 2,
-      'bucket-move': 8,
+      'holder-base': 2,
+      'holder-move': 9,
     };
     const version = versions[mode ?? ''] ?? 1;
     const gateFails = [
@@ -135,7 +154,7 @@ exports.handler = async (event) => {
       'orphan',
       'interrupt-old',
       'interrupt-new',
-      'bucket-move',
+      'holder-move',
     ].includes(mode ?? '');
     const res = new cdk.CustomResource(this, 'Res', {
       serviceToken: provider.serviceToken,
@@ -160,14 +179,25 @@ exports.handler = async (event) => {
     });
     gate.node.addDependency(res);
     gate.node.addDependency(reader);
-    if (mode === 'bucket-base' || mode === 'bucket-move') {
-      // Reads Res's id; renaming it replaces it, so the rollback reverses the replacement.
-      const bkt = new s3.CfnBucket(this, 'Bkt', {
-        bucketName: `cdkd-integ-crphysid-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}-${mode === 'bucket-move' ? 'b' : 'a'}`,
-        tags: [{ key: 'reads', value: res.ref }],
+    if (mode === 'holder-base' || mode === 'holder-move') {
+      // A NoEcho value keeps its moved-off id unlisted: no entry can carry the value its Delete
+      // needs, so only the run's left-live registry knows the id is still live.
+      const secret = new cdk.CfnParameter(this, 'HolderSecret', {
+        type: 'String',
+        noEcho: true,
+        default: 'cdkd-integ-holder-secret',
       });
-      bkt.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;
-      gate.node.addDependency(bkt);
+      const holder = new cdk.CustomResource(this, 'Holder', {
+        serviceToken: provider.serviceToken,
+        resourceType: 'Custom::CdkdPhysidHolder',
+        properties: {
+          Role: 'holder',
+          Name: `${this.stackName}-holder-${version}`,
+          Target: res.ref,
+          Secret: secret.valueAsString,
+        },
+      });
+      gate.node.addDependency(holder);
     }
     if (mode === 'interrupt-new') {
       // Created by the newer failed deploy: Late reads Res's id and is left by `--orphan`; Pause,
