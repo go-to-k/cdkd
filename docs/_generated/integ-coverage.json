@@ -1405,6 +1405,7 @@
         "list-parameters",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "nested-padded-secret",
         "nested-retained-child",
         "nested-stack",
         "nested-stack-3level",
@@ -1472,6 +1473,9 @@
           "literal"
         ],
         "local-invoke-nested-stack-from-state": [
+          "literal"
+        ],
+        "nested-padded-secret": [
           "literal"
         ],
         "nested-retained-child": [
@@ -10272,6 +10276,7 @@
         "nested-approval-order",
         "nested-child-first-deploy-failure",
         "nested-old-copy-retry",
+        "nested-padded-secret",
         "nested-stack",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
@@ -10844,6 +10849,9 @@
           "l2"
         ],
         "nested-old-copy-retry": [
+          "l2"
+        ],
+        "nested-padded-secret": [
           "l2"
         ],
         "nested-stack": [
@@ -11842,6 +11850,7 @@
         "multi-resource",
         "multi-stack-deps",
         "nested-child-first-deploy-failure",
+        "nested-padded-secret",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
@@ -12364,6 +12373,10 @@
         ],
         "nested-child-first-deploy-failure": [
           "l2"
+        ],
+        "nested-padded-secret": [
+          "l1",
+          "literal"
         ],
         "no-wait-cr-nat-egress": [
           "l2"
@@ -15949,6 +15962,7 @@
         "cc-removal-end-states",
         "diff-superseded-old-copy",
         "migrate-from-cfn",
+        "nested-padded-secret",
         "rendered-definition-secrets",
         "ssm-document-replace",
         "wide-independent"
@@ -15968,6 +15982,10 @@
         ],
         "migrate-from-cfn": [
           "l1"
+        ],
+        "nested-padded-secret": [
+          "l1",
+          "literal"
         ],
         "rendered-definition-secrets": [
           "l1",
@@ -16085,6 +16103,7 @@
         "neptune-cluster-port",
         "nested-approval-order",
         "nested-child-first-deploy-failure",
+        "nested-padded-secret",
         "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
@@ -16511,6 +16530,9 @@
         ],
         "nested-child-first-deploy-failure": [
           "l2"
+        ],
+        "nested-padded-secret": [
+          "l1"
         ],
         "nested-stack": [
           "l2"

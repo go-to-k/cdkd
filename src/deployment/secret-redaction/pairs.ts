@@ -45,6 +45,7 @@ export function mergePairTables(from: RecordedSecretValues, to: RecordedSecretVa
   for (const [plaintext, expression] of trimmedAliasesOf.get(from) ?? []) {
     recordTrimmedAlias(to, plaintext, expression);
   }
+  carryPaddedPlaintexts(from, to);
   const pairs = resolvedPairsOf.get(from);
   if (pairs === undefined) return;
   for (const [expression, plaintext] of pairs) {
@@ -59,6 +60,9 @@ export function sharePairTable(view: RecordedSecretValues, pass: RecordedSecretV
   let aliases = trimmedAliasesOf.get(pass);
   if (aliases === undefined) trimmedAliasesOf.set(pass, (aliases = new Map()));
   trimmedAliasesOf.set(view, aliases);
+  let padded = paddedPlaintextsOf.get(pass);
+  if (padded === undefined) paddedPlaintextsOf.set(pass, (padded = new Map()));
+  paddedPlaintextsOf.set(view, padded);
 }
 
 export function resolvedPlaintextOf(
@@ -92,6 +96,40 @@ export function isTrimmedAlias(
   return (
     resolved !== undefined && resolved !== plaintext && boundParameterText(resolved) === plaintext
   );
+}
+
+/** Token to its untrimmed plaintexts. In memory only: never persist, log or use as a needle. */
+const paddedPlaintextsOf = new WeakMap<RecordedSecretValues, Map<string, Set<string>>>();
+
+export function recordPaddedPlaintext(
+  secrets: RecordedSecretValues,
+  token: string,
+  plaintext: string
+): void {
+  let table = paddedPlaintextsOf.get(secrets);
+  if (table === undefined) paddedPlaintextsOf.set(secrets, (table = new Map()));
+  let texts = table.get(token);
+  if (texts === undefined) table.set(token, (texts = new Set()));
+  texts.add(plaintext);
+}
+
+export function paddedPlaintextsIn(
+  secrets: RecordedSecretValues | undefined
+): ReadonlyMap<string, ReadonlySet<string>> | undefined {
+  const table = secrets === undefined ? undefined : paddedPlaintextsOf.get(secrets);
+  return table === undefined || table.size === 0 ? undefined : table;
+}
+
+export function carryPaddedPlaintexts(
+  from: RecordedSecretValues,
+  to: RecordedSecretValues,
+  tokens?: Iterable<string>
+): void {
+  const table = paddedPlaintextsIn(from);
+  if (table === undefined || from === to) return;
+  for (const token of tokens ?? [...table.keys()]) {
+    for (const plaintext of table.get(token) ?? []) recordPaddedPlaintext(to, token, plaintext);
+  }
 }
 
 export function resolvedExpressionsOf(secrets: RecordedSecretValues): string[] {

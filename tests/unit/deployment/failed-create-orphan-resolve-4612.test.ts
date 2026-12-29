@@ -80,7 +80,7 @@ describe('the orphan delete re-resolves the redacted attempted bag (go-to-k/cdkd
       Queues: ['q1', 'q2'],
       PolicyDocument: { Statement: [{ Sid: 'RESOLVED-SECRET' }] },
     });
-    expect(resolveReplayProps).toHaveBeenCalledWith(op().attemptedProperties, expect.anything(), expect.anything(), expect.anything(), 'Failed');
+    expect(resolveReplayProps).toHaveBeenCalledWith(op().attemptedProperties, expect.anything(), expect.anything(), expect.anything(), 'Failed', { referenceProvenance: undefined });
   });
 });
 

@@ -247,7 +247,8 @@ export async function updateRecordSet(
   // never collide.
   const keepOld = renamed && context?.retainOldOnReplace === true;
   try {
-    if (renamed) await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
+    if (renamed && !keepOld) await context?.beforeReplace?.('delete-first');
+    else if (keepOld) await context?.beforeReplace?.('create-first');
   } catch (error) {
     throw beforeAnyWrite(logicalId, error);
   }

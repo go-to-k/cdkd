@@ -204,6 +204,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         logicalId: outcome.logicalId,
         consumerRegion: report.region,
         record: stateResource,
+        observed: stateResource.observedProperties !== undefined,
         producerRegions: revertProducerRegions,
       }
     );

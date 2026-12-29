@@ -294,6 +294,23 @@ describe('the IAM deletes thread the recorded regions (go-to-k/cdkd#4879)', () =
   });
 });
 
+describe('the IAM deletes thread the recorded trims', () => {
+  it.each([
+    ['AWS::IAM::Policy', new IAMPolicyProvider(), { PolicyName: 'pol', PolicyDocument: {}, Roles: [REF] }],
+    ['AWS::IAM::UserToGroupAddition', new IAMUserGroupProvider(), { GroupName: 'grp', Users: [REF] }],
+  ] as const)('%s', async (type, provider, properties) => {
+    const recordedTrims = new Map([[REF, 'both' as const]]);
+    await provider.delete('P', 'pol', type, { ...properties }, {
+      expectedRegion: 'us-east-1',
+      resolveSecretDerivedPrincipals: { importedProducerRegions: [], recordedTrims },
+    } as never);
+    expect(primaryResolve.mock.calls[0]).toEqual([
+      REF,
+      expect.objectContaining({ referenceTrims: recordedTrims }),
+    ]);
+  });
+});
+
 /**
  * go-to-k/cdkd#4887: a nested child destroyed on its own does not know the
  * regions its parent reads from (`complete: false`). A region-less token its
