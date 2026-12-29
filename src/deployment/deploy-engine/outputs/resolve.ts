@@ -148,7 +148,8 @@ export async function resolveOutputs(
             ...context,
             redactedAttributeReads: ownReads,
             provenanceSink,
-            outputValue: output.Value,
+            // A nested stack's parent reads its outputs, and compares its own readers through the mask.
+            ...(deps.options.parentStackInfo === undefined && { outputValue: output.Value }),
           }),
           storedOutputs?.[outputKey],
           versionSources,

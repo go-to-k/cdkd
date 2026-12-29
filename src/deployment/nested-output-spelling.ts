@@ -166,17 +166,21 @@ function partsOf(node: unknown, scope: Scope): Parts | undefined {
     const [delimiter, items] = argument as unknown[];
     if (typeof delimiter !== 'string' || !Array.isArray(items)) return undefined;
     return joined(
-      items.flatMap((item, i) => [...(i === 0 ? [] : [[delimiter] as Parts]), partsOf(item, scope)])
+      items.flatMap((item, i) => [
+        ...(i === 0 ? [] : [[delimiter] as Parts]),
+        partsOf(item, scope),
+      ]),
+      scope
     );
   }
   if (key === 'Fn::Sub') return subParts(argument, scope);
   return readsNoSecret(record, scope) ? [GAP] : undefined;
 }
 
-function joined(all: ReadonlyArray<Parts | undefined>): Parts | undefined {
+function joined(all: ReadonlyArray<Parts | undefined>, scope: Scope): Parts | undefined {
   const out: Array<string | typeof GAP> = [];
   for (const parts of all) {
-    if (parts === undefined) return undefined;
+    if (parts === undefined || (scope.budget.left -= parts.length) < 0) return undefined;
     for (const part of parts) out.push(part);
   }
   return out;
@@ -197,7 +201,7 @@ function subParts(argument: unknown, scope: Scope): Parts | undefined {
     else all.push(name.includes('.') ? attributeParts(name, scope) : refParts(name, scope));
   }
   all.push([text.slice(cursor)]);
-  return joined(all);
+  return joined(all, scope);
 }
 
 function refParts(name: string, scope: Scope): Parts | undefined {

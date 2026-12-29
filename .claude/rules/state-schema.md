@@ -95,7 +95,7 @@ interface ResourceState {
 
 Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent: the pre-#4451 comparison.
 
-`secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per write; absent = unknown.
+`secretNamedAttributes` (#3869): attribute KEYS, read by `secretNameNeedlesOf` and to keep an output out of `wholeReferenceOutputs`; rewritten per write; absent = unknown.
 
 ## `exportNames` (v9+)
 

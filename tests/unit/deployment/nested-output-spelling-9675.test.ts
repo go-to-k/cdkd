@@ -23,6 +23,7 @@ const TEMPLATE = {
     X: { Type: 'String' },
     Plain: { Type: 'String' },
     Given: { Type: 'String', Default: 'dflt' },
+    Empty: { Type: 'String', Default: '' },
     Hidden: { Type: 'String', NoEcho: true },
     List: { Type: 'CommaDelimitedList' },
     Ami: { Type: 'AWS::SSM::Parameter::Value<String>' },
@@ -164,6 +165,12 @@ describe('spellsWholeReferences', () => {
     const parameters = { X: `u:${T}|${PIECE}` };
     const given = { X: { 'Fn::Sub': `u:${T}|\${AWS::Region}` } };
     expect(judge(X, parameters.X, { parameters, given, written: false })).toBe(false);
+  });
+
+  it('gives up on an empty parameter repeated too often', () => {
+    const empty = '${Empty}'.repeat(3000);
+    const value = { 'Fn::Sub': [`\${X}${'${V}'.repeat(3000)}`, { V: { 'Fn::Sub': empty } }] };
+    expect(judge(value, `u:${T}`)).toBe(false);
   });
 
   it('gives up on a text that doubles at every step', () => {

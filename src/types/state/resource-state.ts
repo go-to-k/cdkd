@@ -170,8 +170,8 @@ export interface ResourceState {
   noEchoExactEchoLeaves?: string[][] | undefined;
 
   /**
-   * Nested-stack attribute keys (never values) holding a secret-derived child name; used only to
-   * mask logs.
+   * Nested-stack attribute keys (never values) holding a secret-derived child name: masks
+   * logs, and keeps the output out of `wholeReferenceOutputs`.
    */
   secretNamedAttributes?: string[] | undefined;
 
