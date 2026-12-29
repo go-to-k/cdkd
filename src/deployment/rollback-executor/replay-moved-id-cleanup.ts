@@ -534,6 +534,8 @@ export async function runMovedIdCleanups(
     result: RollbackReplayResult;
     afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
     interrupted: boolean;
+    /** Leave queued an id only copies whose deferred delete is undecided read: decided after. */
+    deferWaiting?: boolean;
   }
 ): Promise<void> {
   const { stateResources, stackName, ctx, result, afterOp } = scope;
@@ -541,6 +543,7 @@ export async function runMovedIdCleanups(
   // Undecided entries stay queued, so every delete's gate sees them.
   const entries = dependentsFirst(queue.pending.splice(0));
   queue.pending.push(...entries);
+  const deferred: MovedIdCleanup[] = [];
   for (const entry of entries) {
     queue.pending.splice(queue.pending.indexOf(entry), 1);
     const { logicalId, sent, mask, superseded } = entry;
@@ -610,6 +613,20 @@ export async function runMovedIdCleanups(
     }
     const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
     const readers = movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders);
+    if (
+      readers.length > 0 &&
+      scope.deferWaiting === true &&
+      movedIdReaders(
+        logicalId,
+        sent,
+        stateResources,
+        listed,
+        queue.leftLiveReaders.filter((r) => r.waiting === undefined)
+      ).length === 0
+    ) {
+      deferred.push(entry);
+      continue;
+    }
     if (readers.length > 0) {
       const among = (keep: (r: LeftLiveReader) => boolean): string[] =>
         movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders.filter(keep));
@@ -732,4 +749,5 @@ export async function runMovedIdCleanups(
       await settle();
     }
   }
+  queue.pending.push(...deferred);
 }

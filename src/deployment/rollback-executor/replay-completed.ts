@@ -197,7 +197,7 @@ export async function replayRollbackUnbound(
           await options.afterOp!(logicalId);
           await stamps.flush();
         };
-  const runCleanups = (): Promise<void> =>
+  const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
       stateResources,
       stackName,
@@ -205,6 +205,7 @@ export async function replayRollbackUnbound(
       result,
       afterOp,
       interrupted: result.interrupted || options.isInterrupted?.() === true,
+      deferWaiting,
     });
 
   const sweepOnly = operations.length === 0 && (options.reversalUpstreams?.length ?? 0) > 0;
@@ -886,8 +887,10 @@ export async function replayRollbackUnbound(
   }
   pendingNewDeletes.clear();
 
-  await runCleanups();
+  // An id only waiting copies read is decided once they are.
+  await runCleanups(true);
   await leftLive.settle();
+  if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
 

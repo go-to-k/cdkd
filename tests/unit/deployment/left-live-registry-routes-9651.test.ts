@@ -184,6 +184,36 @@ describe('leave-live routes write the run registry (#9651)', () => {
     expect(calls).not.toContain('delete X x-new');
   });
 
+  it("a completed-op revert answering partial leaves its old copy noted, which holds a new copy it reads", async () => {
+    const f: CompletedOperation = {
+      logicalId: 'F',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'f-1',
+      properties: { Value: 'x-new' },
+      // Reverted in place; the provider replaces inside update() and could not delete f-1.
+      previousState: rec('f-1', { Value: 'x-old' }, { dependencies: ['X'] }),
+      previousResourceType: SSM,
+      oldResourceRetained: false,
+    };
+    update = async (logicalId, physicalId) =>
+      logicalId === 'F'
+        ? { physicalId: 'f-2', wasReplaced: true, outcome: 'partial' as const, reason: 'old copy not deleted' }
+        : { physicalId, wasReplaced: false };
+    const state: Record<string, ResourceState> = {
+      F: rec('f-1', { Value: 'x-new' }, { dependencies: ['X'] }),
+      X: rec('x-new', { Type: 'String', Value: 'b' }),
+    };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    await replayRollback([f], state, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(leftLiveReadersOf(host)).toContainEqual(
+      expect.objectContaining({ logicalId: 'F', record: expect.objectContaining({ physicalId: 'f-1' }) })
+    );
+    await replayRollback([xOp()], state, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(calls).not.toContain('delete X x-new');
+  });
+
   it("a failed-op re-create's leftover of a non-key type is noted, and holds a new copy it reads", async () => {
     const w: FailedOperation = {
       logicalId: 'W',

@@ -50,8 +50,11 @@ export interface RegistryHolders {
   readonly queued: readonly string[];
 }
 
+// The id itself, or an ARN or path ending in it (a role name inside its ARN): never a longer id.
 function holdsLeaf(value: unknown, needle: string): boolean {
-  if (typeof value === 'string') return value === needle;
+  if (typeof value === 'string') {
+    return value === needle || value.endsWith(`:${needle}`) || value.endsWith(`/${needle}`);
+  }
   if (typeof value !== 'object' || value === null) return false;
   return Object.values(value).some((v) => holdsLeaf(v, needle));
 }

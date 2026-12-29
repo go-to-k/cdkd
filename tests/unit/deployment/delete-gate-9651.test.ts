@@ -116,6 +116,15 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
     }
   });
 
+  it('a leftover is held by a copy naming it inside an ARN or path', () => {
+    for (const kind of ['recreate-leftover', 'failed-create'] as const) {
+      for (const leaf of ['arn:aws:iam::123456789012:role/t-id', 'arn:aws:sqs:us-east-1:123456789012:t-id']) {
+        const reader: LeftLiveReader = { logicalId: 'L', record: rec('l-id', { Up: leaf }, ['T']) };
+        expect(registryHolders(target(kind), { leftLiveReaders: [reader], pending: [] }).leftLive).toEqual(['L']);
+      }
+    }
+  });
+
   it("two failed creates whose attempts name each other's ids never hold each other", () => {
     const attempt = (id: string, names: string): LeftLiveReader => ({
       logicalId: id,
