@@ -2,6 +2,11 @@ import type { ResourceState, SupersededResourceRecord } from '../../types/state.
 import type { FailedOperation } from './types.js';
 import { provesCopy, type CopyRef } from './registry-identity.js';
 import type { LeftLiveReader, LeftLiveReaders } from './replay-moved-id-cleanup.js';
+import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+
+// A moved id reaches AWS only in a value the attempt sent: a dependency counts only for a masked bag.
+const maskedAttempt = (left: LeftLiveReader): boolean =>
+  left.revertOf !== undefined && holdsMaskLeaf(left.revertOf.attemptedProperties);
 
 export const isCopy = (r: LeftLiveReader): boolean =>
   r.attempt === undefined && r.saved === undefined;
@@ -149,7 +154,7 @@ export function movedIdReaders(
             movedCopy !== undefined && (left.namesNone ?? []).some((c) => provesCopy(c, movedCopy))
           ) &&
           (left.readsUnknown === true ||
-            ((isCopy(left) || left.failed === true || left.revertOf !== undefined) &&
+            ((isCopy(left) || left.failed === true || maskedAttempt(left)) &&
               dependsOnIt(left.record))),
       })),
   ].filter(

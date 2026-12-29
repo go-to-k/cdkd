@@ -50,7 +50,14 @@ const failedOp = (o: Op): FailedOperation =>
   }) as unknown as FailedOperation;
 
 /** The oracle, from the ops alone: which failed UPDATEs may still read `target`. */
-function expected(ops: readonly Op[], landed: ReadonlySet<string>, target: string): string[] {
+function expected(
+  ops: readonly Op[],
+  landed: ReadonlySet<string>,
+  target: string,
+  kind: GatedDeleteKind
+): string[] {
+  // A moved id reaches AWS only in a sent value: the journaled reads count only when unknown.
+  const moved = kind === 'moved-off' || kind === 'in-update-old';
   return [
     ...new Set(
       ops
@@ -61,7 +68,7 @@ function expected(ops: readonly Op[], landed: ReadonlySet<string>, target: strin
             (o.held !== 'none' || ops.some((p) => p.logicalId === o.logicalId && p.held === 'run')) &&
             o.logicalId !== target &&
             !landed.has(o.logicalId) &&
-            (o.reads === undefined || o.reads.includes(target) || o.spells === target)
+            (o.reads === undefined || (!moved && o.reads.includes(target)) || o.spells === target)
         )
         .map((o) => o.logicalId)
     ),
@@ -92,10 +99,45 @@ describe('a failed update holds what its attempt may read until its revert lands
             { kind, logicalId: target, physicalId: idOf(target), resourceType: SSM, properties: { Value: 'v' } },
             registry
           );
-          expect(holders.attempting).toEqual(expected(ops, landed, target));
+          expect(holders.attempting).toEqual(expected(ops, landed, target, kind));
         }
       ),
       { numRuns: 500 }
     );
   });
+});
+
+describe('a moved id is held only by what the attempt sent', () => {
+  // Gate depends on Holder (DependsOn) and sends nothing naming Holder's moved-off id.
+  const gate = (attemptedProperties: Record<string, unknown>, held: Record<string, unknown>): FailedOperation =>
+    ({
+      logicalId: 'Gate',
+      changeType: 'UPDATE',
+      resourceType: 'Custom::Gate',
+      provisionedBy: 'sdk',
+      physicalId: 'gate-1',
+      previousState: { physicalId: 'gate-1', resourceType: 'Custom::Gate', properties: { Fail: 'no' }, attributes: {}, dependencies: ['Holder'] },
+      attemptedProperties,
+      reads: ['Holder'],
+      ...held,
+    }) as unknown as FailedOperation;
+  const holders = (op: FailedOperation, kind: GatedDeleteKind) => {
+    const options = segmentCleanupOptions(true, {}, undefined, { failedOperations: [op] });
+    return registryHolders(
+      { kind, logicalId: 'Holder', physicalId: 'holder-9', resourceType: 'Custom::Holder', properties: {} },
+      { leftLiveReaders: options.leftLiveReaders, pending: [] }
+    ).attempting;
+  };
+  for (const held of [{ acceptedWrite: true }, { ownUpdateMarked: true }, { pendingCloudControlRequest: { requestToken: 'r' } }]) {
+    for (const kind of ['moved-off', 'in-update-old'] as const) {
+      it(`${kind}, ${Object.keys(held)[0]}: a dependency alone does not hold it; a spelled or masked value does`, () => {
+        expect(holders(gate({ Fail: 'yes' }, held), kind)).toEqual([]);
+        expect(holders(gate({ Fail: 'yes', Note: 'holder-9' }, held), kind)).toEqual(['Gate']);
+        expect(holders(gate({ Fail: 'yes', Secret: '***' }, held), kind)).toEqual(['Gate']);
+      });
+    }
+    it(`created, ${Object.keys(held)[0]}: the journaled dependency still holds it`, () => {
+      expect(holders(gate({ Fail: 'yes' }, held), 'created')).toEqual(['Gate']);
+    });
+  }
 });
