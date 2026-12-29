@@ -85,10 +85,13 @@ naming it: the rollback tracks each copy the journal says may exist (a
 replacement's copies, a created resource, a custom resource's moved-off id, a
 failed create) and each leftover of a create it sends, and lets one go only
 once AWS confirms it deleted, so a copy whose delete failed, was held or is
-still waiting stays tracked. A copy is the AWS resource it names (type,
-physical id and, for a type whose id is shared, its scope, such as an API
-Gateway stage's API): two copies of one logical ID stay apart, and a delete of
-a resource lets go every copy naming it. A tracked copy reads what its own
+still waiting stays tracked. A copy is a logical ID's physical ID of a type;
+for a type whose ID is shared, its recorded scope (such as an API Gateway
+stage's API) only tells two copies apart. A confirmed delete lets go that
+logical ID's copy, and another logical ID's copy of the same resource only when
+both record the same readable scope. A copy whose scope is recorded masked is
+never let go by a record or a delete: the rollback keeps what it reads, warning
+that it still uses it. A tracked copy reads what its own
 record depends on, or, when its record never landed, the template dependencies
 the journal saved with its operation; no copy of a deploy reads one a failed
 operation of that same deploy made. A copy from a journal an

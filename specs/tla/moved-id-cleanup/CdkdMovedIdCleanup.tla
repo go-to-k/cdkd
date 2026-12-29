@@ -132,12 +132,14 @@
    reading X's copy z; L reads s through A while B names s too; W, made by a failed op with no
    record, may read z; V is another failed op's copy.  Witnesses: `M-needle-prefix`
    (NoRegistryDeleteUnderReader), `M-row-prefix` (NoRegistryDeleteUnderReader), `M-peer-prefix`
-   (NoPeerDeadlock). *)
+   (NoPeerDeadlock); Z1 and Z2 are two notes of one copy of Z, the second reading Q's copy q, merged by
+   RegMerge (replay-moved-id-cleanup.ts `noteLeftLive`): MonotoneMerge = FALSE (`M-merge-prefix`)
+   keeps only the first note's reads (NoRegistryDeleteUnderReader). *)
 EXTENDS Naturals
 
 CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete,
           RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed,
-          UnknownReads, ResourceIdentity, PeerProvenance
+          UnknownReads, ResourceIdentity, PeerProvenance, MonotoneMerge
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
@@ -156,13 +158,21 @@ Entries(y2) ==
   { Entry("Y1", "Y", "r1", {}, FALSE, FALSE),
     Entry("Y2", "Y", "r2", IF y2 THEN {"X"} ELSE {}, FALSE, FALSE),
     Entry("L", "L", "l", {"A"}, FALSE, FALSE), Entry("W", "W", "w", {}, TRUE, TRUE),
-    Entry("V", "V", "v", {}, TRUE, TRUE) }
+    Entry("V", "V", "v", {}, TRUE, TRUE),
+    Entry("Z1", "Z", "zr", {}, FALSE, FALSE), Entry("Z2", "Z", "zr", {"Q"}, FALSE, FALSE) }
+\* Two notes of Z's one copy merged (noteLeftLive): MonotoneMerge keeps both notes' reads.
+Merged == Entry("Z", "Z", "zr", IF MonotoneMerge THEN {"Q"} ELSE {}, FALSE, FALSE)
 \* Each logical id's state record, by the resource it names.
 Records == [X |-> "z", A |-> "s", B |-> "s"]
+\* In the order the witnesses need (Y1 before X, W and V before X, B, Q last): the order of the
+\* replay is not what this machine checks, the relations are.
 Targets ==
-  { [lid |-> "X", res |-> "z", failed |-> FALSE], [lid |-> "Y", res |-> "r1", failed |-> FALSE],
-    [lid |-> "B", res |-> "s", failed |-> FALSE], [lid |-> "W", res |-> "w", failed |-> TRUE],
-    [lid |-> "V", res |-> "v", failed |-> TRUE] }
+  { [lid |-> "Y", res |-> "r1", failed |-> FALSE, ord |-> 1],
+    [lid |-> "W", res |-> "w", failed |-> TRUE, ord |-> 2],
+    [lid |-> "V", res |-> "v", failed |-> TRUE, ord |-> 3],
+    [lid |-> "X", res |-> "z", failed |-> FALSE, ord |-> 4],
+    [lid |-> "B", res |-> "s", failed |-> FALSE, ord |-> 5],
+    [lid |-> "Q", res |-> "q", failed |-> FALSE, ord |-> 6] }
 Match(e, t) == IF ResourceIdentity THEN e.res = t.res ELSE e.lid = t.lid
 Aliases(t) == {t.lid} \cup (IF ResourceIdentity
                              THEN {l \in DOMAIN Records : Records[l] = t.res} ELSE {})
@@ -177,6 +187,7 @@ TruthReads(e, r) ==
   \/ e.name = "Y2" /\ r = "z" /\ y2ReadsZ
   \/ e.name = "L" /\ r = "s"
   \/ e.name = "W" /\ r = "z" /\ wReadsZ
+  \/ e.name = "Z2" /\ r = "q"
 
 Init ==
   /\ aAt = "b" /\ bLive = TRUE
@@ -194,7 +205,7 @@ Init ==
   /\ kQueued = FALSE /\ intr = FALSE
   /\ uLive = TRUE /\ uDone = FALSE
   /\ y2ReadsZ \in BOOLEAN
-  /\ live = {"z", "r1", "r2", "s", "l", "w", "v"} /\ reg = Entries(y2ReadsZ) /\ regDone = {}
+  /\ live = {"z", "r1", "r2", "s", "l", "w", "v", "zr", "q"} /\ reg = Entries(y2ReadsZ) /\ regDone = {}
   /\ heldBy = {} /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
 
 StepN ==
@@ -323,12 +334,24 @@ StepU ==
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
+\* Two notes of one copy (the same logical id, id and type) become one entry.
+RegMerge ==
+  /\ cleaned
+  /\ \E a \in reg, b \in reg :
+       /\ a.name = "Z1" /\ b.name = "Z2"
+       /\ reg' = (reg \ {a, b}) \cup {Merged}
+  /\ UNCHANGED <<live, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+
 \* The second machine, once the cleanup is over: a delete the gate sends or holds.  A sent one
 \* lands (retiring every entry it matches) or fails (nothing leaves).
 RegDelete ==
   /\ cleaned
   /\ \E t \in Targets :
        /\ t \notin regDone
+       /\ \A u \in Targets : u.ord < t.ord => u \in regDone
        /\ regDone' = regDone \cup {t}
        /\ LET holders == {e \in reg : e.res \in live /\ Reads(e, t)}
           IN IF holders # {}
@@ -354,7 +377,7 @@ RemoveTracked ==
 Done == cleaned /\ regDone = Targets /\ UNCHANGED vars
 
 Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
-        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ RegDelete \/ Done
+        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ RegDelete \/ RegMerge \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
         /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
         /\ WF_vars(CleanupInterrupted)
@@ -368,8 +391,8 @@ TypeOK ==
   /\ kLive \in BOOLEAN /\ kInState \in BOOLEAN /\ kTracked \in BOOLEAN /\ kDone \in BOOLEAN
   /\ xLive \in BOOLEAN /\ xDone \in BOOLEAN /\ kQueued \in BOOLEAN /\ intr \in BOOLEAN
   /\ uLive \in BOOLEAN /\ uDone \in BOOLEAN
-  /\ live \subseteq {"z", "r1", "r2", "s", "l", "w", "v"}
-  /\ reg \subseteq Entries(TRUE) \cup Entries(FALSE) /\ y2ReadsZ \in BOOLEAN
+  /\ live \subseteq {"z", "r1", "r2", "s", "l", "w", "v", "zr", "q"}
+  /\ reg \subseteq Entries(TRUE) \cup Entries(FALSE) \cup {Merged} /\ y2ReadsZ \in BOOLEAN
   /\ regDone \subseteq Targets /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
 
 \* NoReaderOnDeletedId (#9470, #9515): b is never deleted while a live reader names it.
@@ -378,7 +401,7 @@ NoReaderOnDeletedId == ~bLive => mReads # "b" /\ ~nLive /\ fAt # "b" /\ ~kLive
 NoDeleteUnderReader == ~xLive => ~kLive
 \* NoRegistryDeleteUnderReader (#9651): no resource goes while a live copy reads it.
 NoRegistryDeleteUnderReader ==
-  \A r \in {"z", "s"} :
+  \A r \in {"z", "s", "q"} :
     r \notin live => \A e \in Entries(y2ReadsZ) : ~(e.res \in live /\ TruthReads(e, r))
 \* NoPeerDeadlock (#9651): two failed ops' copies never hold each other's delete.
 NoPeerDeadlock == ~(<<"W", "V">> \in heldBy /\ <<"V", "W">> \in heldBy)
