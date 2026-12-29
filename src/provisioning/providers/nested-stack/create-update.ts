@@ -24,7 +24,6 @@ import { recordWithChildLeftovers } from './shared.js';
 import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { LockManager } from '../../../state/lock-manager.js';
-import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { readsParameterStore } from '../../../utils/parameter-types.js';
 import { withKeptChildGuard } from './kept-child-create.js';
 
@@ -221,10 +220,11 @@ function planReadsTooEarly(
   nestedTemplates: Record<string, string>,
   changesAlongside: boolean
 ): boolean {
-  if (valueMentionsDynamicReference([template.Conditions, template.Parameters])) return true;
-  const fromParameterStore = Object.values(template.Parameters ?? {}).some(({ Type }) =>
-    readsParameterStore(Type)
-  );
+  // `{{` alone: a function can assemble a reference from pieces.
+  if (JSON.stringify([template.Conditions, template.Parameters])?.includes('{{')) return true;
+  const fromParameterStore =
+    JSON.stringify(template).includes('{{resolve:ssm:') ||
+    Object.values(template.Parameters ?? {}).some(({ Type }) => readsParameterStore(Type));
   if (changesAlongside && fromParameterStore) return true;
   return Object.values(nestedTemplates).some((path) => {
     const below = this.readChildTemplate(path, ctx.assetRedirect);

@@ -38,6 +38,7 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => ({
 }));
 
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import { passedSecretMacEntriesFor } from '../../../src/deployment/deploy-engine/noecho-macs.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import { PARENT, REGION, World } from './_nested-failure-world.js';
@@ -322,6 +323,64 @@ describe('an in-use export read from an updating nested stack', () => {
         ),
     },
     {
+      name: 'a nested stack assembling a dynamic reference in a condition',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              ...(n === 2 && {
+                Conditions: {
+                  C: {
+                    'Fn::Equals': [
+                      { 'Fn::Join': ['', ['{{res', 'olve:ssm-secure:/secret:1}}']] },
+                      'x',
+                    ],
+                  },
+                },
+              }),
+              Resources: { A: param('/a', `v${n}`) },
+              Outputs: { Out: { Value: A_REF } },
+            }),
+          },
+          output('Kid', 'Out')
+        ),
+    },
+    {
+      name: 'a nested resource named by a parameter the deploy writes',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              Resources: { A: param('/a', `v${n}`), B: bus('{{resolve:ssm:/current}}') },
+              Outputs: { Out: { Value: { Ref: 'B' } } },
+            }),
+          },
+          output('Kid', 'Out'),
+          { Current: param('/current', `w${n}`) }
+        ),
+    },
+    {
+      name: 'an attribute no audit says stays',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              Resources: {
+                F: {
+                  Type: 'AWS::ServiceCatalog::Portfolio',
+                  Properties: { Name: '/f', DisplayName: `d${n}`, ProviderName: 'p' },
+                },
+              },
+              Outputs: { Out: { Value: { 'Fn::GetAtt': ['F', 'PortfolioName'] } } },
+            }),
+          },
+          output('Kid', 'Out')
+        ),
+    },
+    {
       name: 'a nested stack passed a dynamic reference',
       moves: true,
       at: (n) =>
@@ -407,6 +466,23 @@ describe('an in-use export read from an updating nested stack', () => {
     acquire.mockClear();
     await world.deployApp(cases[0]!.at(2), { dryRun: true });
     expect(acquire.mock.calls.map((call: unknown[]) => call[0])).toEqual([PARENT]);
+  });
+
+  it.each([true, false])('asks for the MAC key with createKey: %s', async (createKey) => {
+    const macs = vi.fn(async () => undefined);
+    const noEchoRun = {
+      passedSecretMacEntries: new Map(),
+      passedSecretParameters: new Set(['P']),
+      noEchoMacs: { macs },
+    };
+    await passedSecretMacEntriesFor(
+      { noEchoRun } as never,
+      'Kid',
+      { passedSecretBinding: async () => ({ fingerprint: 'f', parameters: ['P'] }) } as never,
+      { Parameters: 'f' },
+      createKey
+    );
+    expect(macs.mock.calls).toEqual([[{ createKey }]]);
   });
 
   it('keeps the refusal when the nested record is ahead of the parent', async () => {

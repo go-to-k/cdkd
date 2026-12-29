@@ -662,7 +662,8 @@ async function refuseInUseExportChanges(
     parameterValues,
     conditions,
     currentState,
-    changes: planned,
+    planned,
+    changes,
     replaces,
     diffResolverContext,
   });

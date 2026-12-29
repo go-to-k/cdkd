@@ -42,6 +42,8 @@ export interface AffectedExport {
   reason: 'removed' | 'changed' | 'deferred';
   /** Deferred only because no audit says whether the value moves: no ground for a refusal. */
   unmeasured?: true;
+  /** With `unmeasured`: a nested stack's own plan says every value read stays. */
+  planned?: true;
   /** The deploy cannot be fully rolled back once the value is known, so only warn. */
   warnOnly?: true;
   value?: unknown;
@@ -161,7 +163,8 @@ export async function findAffectedExports({
       affected.push({
         exportName,
         reason: 'deferred',
-        ...(verdict === 'unmeasured' && { unmeasured: true }),
+        ...((verdict === 'unmeasured' || verdict === 'planned') && { unmeasured: true }),
+        ...(verdict === 'planned' && { planned: true }),
         value: output.Value,
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
       });
@@ -183,8 +186,9 @@ async function valueMayChange(
   compared: { equal: boolean },
   mayMove: (logicalId: string) => boolean,
   nestedOutputsStay: NestedOutputsStay | undefined
-): Promise<'changed' | 'deferred' | 'unmeasured' | 'unchanged'> {
+): Promise<'changed' | 'deferred' | 'unmeasured' | 'planned' | 'unchanged'> {
   let unmeasured = false;
+  let planned = false;
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
   const legacyPlaintexts: string[] = [];
@@ -241,17 +245,19 @@ async function valueMayChange(
     );
     if (verdict === 'changed') {
       if ((await nestedOutputsStay?.(logicalId, reads)) !== true) return 'changed';
-      // Only a plan: compare the value after the update too.
-      unmeasured = true;
+      planned = true;
     }
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
     if (verdict === 'unmeasured') unmeasured = true;
   }
   unmeasured ||= [...referencedLogicalIds({ Value: read })].some(mayMove);
   // Nothing may be claimed about a value the later comparison cannot see.
-  const settled = (): 'deferred' | 'unmeasured' | 'unchanged' => {
+  const settled = (): 'deferred' | 'unmeasured' | 'planned' | 'unchanged' => {
     if (readsUpdatedCustomResource) return 'deferred';
-    return unmeasured && !mentionsMask(publishedValue) ? 'unmeasured' : 'unchanged';
+    if (mentionsMask(publishedValue)) return 'unchanged';
+    if (unmeasured) return 'unmeasured';
+    // Only a plan: the value is compared after the update too.
+    return planned ? 'planned' : 'unchanged';
   };
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it

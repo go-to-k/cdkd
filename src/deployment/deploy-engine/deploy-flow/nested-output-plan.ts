@@ -8,7 +8,6 @@ import {
   computedGetAttOwners,
   extractGetAttRefs,
 } from '../../../analyzer/diff-calculator/in-place-promotion.js';
-import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
 import { referencedLogicalIds } from '../../../analyzer/skipped-outputs.js';
 import {
   mentionsMask,
@@ -77,7 +76,8 @@ export function nestedOutputPlans(
     parameterValues,
     conditions,
     currentState,
-    changes: planned,
+    planned,
+    changes,
     replaces,
     diffResolverContext,
   }: {
@@ -86,12 +86,13 @@ export function nestedOutputPlans(
     parameterValues: Record<string, unknown>;
     conditions: Record<string, boolean>;
     currentState: StackState;
+    planned: ReadonlyMap<string, ResourceChange>;
+    /** `planned` without the updates only an unmeasured attribute brings in. */
     changes: ReadonlyMap<string, ResourceChange>;
     replaces: (logicalId: string) => boolean;
     diffResolverContext: ResolverContext;
   }
 ): NestedOutputsStay {
-  const changes = withoutUnmeasuredMoves(planned);
   const plans = new Map<string, Promise<ReadonlyMap<string, unknown> | undefined>>();
   const replacedAtAll = mayReplace(engine, planned, replaces);
 
@@ -120,7 +121,8 @@ export function nestedOutputPlans(
       stackName,
       template,
       parameterValues,
-      conditions
+      conditions,
+      { planOnly: true }
     );
     if ((context.redactedAttributeReads?.length ?? 0) > 0 || mentionsMask(resolvedProps)) {
       return undefined;
@@ -223,6 +225,7 @@ export async function stayingOutputs(
       ...(currentState.resources && { resources: currentState.resources }),
     },
   });
-  const moved = new Set(affected.filter((a) => a.unmeasured !== true).map((a) => a.exportName));
+  // One that only might move counts too: the parent could not undo the update that moved it.
+  const moved = new Set(affected.filter((a) => a.planned !== true).map((a) => a.exportName));
   return new Map(Object.entries(published).filter(([key]) => !moved.has(key)));
 }
