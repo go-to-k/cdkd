@@ -327,7 +327,12 @@ expect_secret_rules_compared() { # usage: expect_secret_rules_compared <label>
 }
 expect_secret_rules_compared "the baseline of the create"
 export CDKD_TEST_SECRET_RULE_PRIORITY=45
-# AWS keeps the order it chose while the conditions say the same, so declare the other one.
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --no-capture-observed-state \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(has("observedProperties") | not)' >/dev/null \
+  || { echo "FAIL: premise (#9730): a secret rule still has a baseline" >&2; exit 1; }
+# AWS picks an order at each update and then keeps it. So declare the other order now, in the
+# template and in the record, and the next deploys have nothing to update.
 CDKD_TEST_SECRET_HEADER_FIRST=""
 for rule in RuleD:long RuleE:short; do
   SECRET_RULE_ARN=$(rule_arn "${rule%:*}") || exit 1
@@ -338,12 +343,10 @@ for rule in RuleD:long RuleE:short; do
     http-header) ;;
     *) echo "FAIL: ${rule%:*}'s first condition reads '${FIRST_FIELD}'" >&2; exit 1 ;;
   esac
+  rewrite_state --arg arn "${SECRET_RULE_ARN}" --arg last "${FIRST_FIELD}" '
+    (.resources[] | select(.physicalId == $arn) | .properties.Conditions) |= sort_by(.Field == $last)' || exit 1
 done
 export CDKD_TEST_SECRET_HEADER_FIRST
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --no-capture-observed-state \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(has("observedProperties") | not)' >/dev/null \
-  || { echo "FAIL: premise (#9730): a secret rule still has a baseline" >&2; exit 1; }
 # Without the secret, this read may not store text the template lacks; the next deploy settles it.
 deploy_phase true
 state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]].observedProperties.Conditions]
