@@ -1,4 +1,4 @@
-import { isCustomResource } from '../provisioning/provider-registry.js';
+import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { scalarText } from '../provisioning/comparable-scalars.js';
 import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling.js';
 import { throwIfDeadlineExpired } from './resource-deadline.js';
@@ -28,7 +28,7 @@ function idIsWholeIdentity({ physicalId, resourceType, provisionedBy }: DeletedR
   return (
     physicalId !== '' &&
     provisionedBy !== 'cc-api' &&
-    !isCustomResource(resourceType) &&
+    !isCustomResourceType(resourceType) &&
     !ID_NOT_WHOLE_TYPES.has(resourceType) &&
     !PROVIDER_SETTLED_SHARED_TYPES.has(resourceType)
   );
