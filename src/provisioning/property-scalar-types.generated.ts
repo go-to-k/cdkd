@@ -6103,7 +6103,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ['AWS::SDB::Domain', '{"Description":"s","Id":"s"}'],
   [
     'AWS::SES::ConfigurationSet',
-    '{"ArchivingOptions":{"ArchiveArn":"s"},"DeliveryOptions":{"MaxDeliverySeconds":"n","SendingPoolName":"s","TlsPolicy":"s"},"Name":"s","ReputationOptions":{"ReputationMetricsEnabled":"b"},"SendingOptions":{"SendingEnabled":"b"},"SuppressionOptions":{"SuppressedReasons":{"[]":"s"},"ValidationOptions":{"ConditionThreshold":{"ConditionThresholdEnabled":"s","OverallConfidenceThreshold":{"ConfidenceVerdictThreshold":"s"}}}},"Tags":{"[]":{"Key":"s","Value":"s"}},"TrackingOptions":{"CustomRedirectDomain":"s","HttpsPolicy":"s","MessageThreading":{"ReplyRuleSetArn":"s","ReplyToDisplayName":"s","ReplyToLocalPartPrefix":"s","Status":"s"}},"VdmOptions":{"DashboardOptions":{"EngagementMetrics":"s"},"GuardianOptions":{"OptimizedSharedDelivery":"s"}}}',
+    '{"ArchivingOptions":{"ArchiveArn":"s"},"ContactListOptions":{"ListManagementOptions":{"ContactListName":"s","TopicName":"s"}},"DeliveryOptions":{"MaxDeliverySeconds":"n","SendingPoolName":"s","TlsPolicy":"s"},"Name":"s","ReputationOptions":{"ReputationMetricsEnabled":"b"},"SendingOptions":{"SendingEnabled":"b"},"SuppressionOptions":{"SuppressedReasons":{"[]":"s"},"ValidationOptions":{"ConditionThreshold":{"ConditionThresholdEnabled":"s","OverallConfidenceThreshold":{"ConfidenceVerdictThreshold":"s"}}}},"Tags":{"[]":{"Key":"s","Value":"s"}},"TrackingOptions":{"CustomRedirectDomain":"s","HttpsPolicy":"s","MessageThreading":{"ReplyRuleSetArn":"s","ReplyToDisplayName":"s","ReplyToLocalPartPrefix":"s","Status":"s"}},"VdmOptions":{"DashboardOptions":{"EngagementMetrics":"s"},"GuardianOptions":{"OptimizedSharedDelivery":"s"}}}',
   ],
   [
     'AWS::SES::ConfigurationSetEventDestination',
@@ -6111,7 +6111,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::SES::ContactList',
-    '{"ContactListName":"s","Description":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Topics":{"[]":{"DefaultSubscriptionStatus":"s","Description":"s","DisplayName":"s","TopicName":"s"}}}',
+    '{"AttributesSchema":{"{}":"s"},"ContactListName":"s","Description":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Topics":{"[]":{"DefaultSubscriptionStatus":"s","Description":"s","DisplayName":"s","SubscriptionManagement":"s","TopicName":"s"}}}',
   ],
   [
     'AWS::SES::CustomVerificationEmailTemplate',

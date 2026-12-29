@@ -151,7 +151,7 @@ export const HANDLER_TIMEOUT_MINUTES: ReadonlyMap<
   ['AWS::ODB::CloudVmCluster', { create: 2160, delete: 2160 }],
   ['AWS::ODB::OdbNetwork', { create: 2160, delete: 2160 }],
   ['AWS::OpenSearchService::Domain', { update: 2160 }],
-  ['AWS::PCS::Cluster', { create: 130, update: 130, delete: 130 }],
+  ['AWS::PCS::Cluster', { create: 220, update: 265, delete: 130 }],
   ['AWS::PCS::ComputeNodeGroup', { create: 160, update: 160, delete: 160 }],
   ['AWS::PCS::Queue', { create: 160, update: 160, delete: 160 }],
   ['AWS::Personalize::Campaign', { delete: 360 }],

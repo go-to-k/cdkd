@@ -164,6 +164,9 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
 
 import { createStateCommand } from '../../../src/cli/commands/state.js';
 import { getCurrentStackInstanceId } from '../../../src/provisioning/resource-name.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+guardReadRetryDelays.sleep = async () => {};
 
 function captureStdout(): { output: string[]; restore: () => void } {
   const output: string[] = [];
@@ -501,6 +504,39 @@ describe('cdkd state refresh-observed', () => {
     const savedState = mockSaveState.mock.calls[0]?.[2] as StackState;
     expect(savedState.resources['WithReader']?.observedProperties).toEqual({ BucketName: 'a' });
     expect(savedState.resources['NoReader']?.observedProperties).toBeUndefined();
+  });
+
+  it('retries a throttled read, and saves nothing the throttled attempt noted', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Good: makeResource({ physicalId: 'g', properties: { BucketName: 'g' } }),
+      })
+    );
+    let calls = 0;
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async (
+        _id: string,
+        _logicalId: string,
+        _type: string,
+        _properties: unknown,
+        context: ReadCurrentStateContext
+      ) => {
+        if (++calls === 1) {
+          context.unreadKeys?.add('BucketName');
+          throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+        }
+        return { BucketName: 'g' };
+      },
+    });
+
+    const { error } = await runRefresh(['TestStack']);
+
+    expect(error).toBeUndefined();
+    expect(calls).toBe(2);
+    const saved = (mockSaveState.mock.calls[0]?.[2] as StackState).resources['Good'];
+    expect(saved?.observedProperties).toEqual({ BucketName: 'g' });
+    expect(saved?.unreadKeysAtCapture).toBeUndefined();
   });
 
   it('does not abort when one resource\'s readCurrentState throws (per-resource error swallowed)', async () => {

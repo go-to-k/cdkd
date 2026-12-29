@@ -1,4 +1,8 @@
-import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
   settleUnreadKeysAtCapture,
@@ -262,7 +266,7 @@ export async function refreshObservedForStack(
       withStackScope(nameScopeOf(stackName, stackInstanceId, state), () =>
         withJournaledBaselines(
           state,
-          () => stateBackend.loadRollbackJournal(stackName, region),
+          () => loadJournalRetryingThrottles(stateBackend, stackName, region),
           run
         )
       );
@@ -299,17 +303,29 @@ export async function refreshObservedForStack(
             return;
           }
           try {
-            const { unreadAtCapture: _replaced, ...readContext } = buildReadCurrentStateContext(
-              state,
+            const contextOf = (): ReadCurrentStateContext => {
+              const { unreadAtCapture: _replaced, ...context } = buildReadCurrentStateContext(
+                state,
+                logicalId,
+                otherStacks.siblings
+              );
+              return context;
+            };
+            // Rebuilt per attempt: a read notes in it what it could not read.
+            let readContext!: ReadCurrentStateContext;
+            const readback = await withGuardReadRetry(
+              () => {
+                readContext = contextOf();
+                return provider.readCurrentState!(
+                  resource.physicalId,
+                  logicalId,
+                  resource.resourceType,
+                  resource.properties ?? {},
+                  readContext
+                );
+              },
               logicalId,
-              otherStacks.siblings
-            );
-            const readback = await provider.readCurrentState(
-              resource.physicalId,
-              logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              readContext
+              { silent: true }
             );
             if (readback === undefined) {
               unsupported++;

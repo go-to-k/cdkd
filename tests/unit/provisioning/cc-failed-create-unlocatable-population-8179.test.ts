@@ -26,6 +26,15 @@ const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {
     'measured 2026-12-22 (#8891): creates PutScoringConfiguration refused (weights not adding up to ' +
     '100, Good below Fair) each failed with the account id in the FAILED event, and no configuration ' +
     'existed afterwards',
+  'AWS::Connect::AnalyticsDashboard':
+    'measured 2026-12-29 (#9678): a duplicate name (AlreadyExists) failed with no identifier in the ' +
+    'FAILED event and made no dashboard. Only a caller denied connect:DescribeAnalyticsDashboard left ' +
+    'one behind, and the AccessDenied message names its ARN',
+  'AWS::Connect::AnalyticsWidget':
+    'measured 2026-12-29 (#9678): a duplicate name (AlreadyExists) and an invalid Presentation ' +
+    '(InvalidRequest) each failed with no identifier in the FAILED event and made no widget. Only a ' +
+    'caller denied connect:DescribeAnalyticsWidget left one behind, and the AccessDenied message ' +
+    'names its ARN',
 };
 
 function unlocatablePopulation(): string[] {

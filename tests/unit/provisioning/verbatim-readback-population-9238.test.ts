@@ -85,6 +85,14 @@ const HANDED_OVER: Record<string, { members: string[]; why: string }> = {
     ],
     why: 'rule statements a caller sets',
   },
+  'iam-instance-profile-provider.ts#Tags': {
+    members: ['Key', 'Value'],
+    why: "only cdkd's own rollback marker, and only for the rollback read that names it",
+  },
+  'iam-instance-profile-provider.ts#Tags via recreateMarkerTags': {
+    members: ['Key', 'Value'],
+    why: "only cdkd's own rollback marker, and only for the rollback read that names it",
+  },
 };
 
 /** Why none of the members reach the result unnamed, and the objects it holds for. */
