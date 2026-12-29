@@ -560,39 +560,44 @@ echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deplo
 aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
   --overwrite --region "${REGION}" >/dev/null
 
-echo "==> Phase 2i: --no-rollback redeploy creates AttemptTarget; ${READER_ID}'s update writes its name, then fails"
 ATTEMPT_ID=AttemptTarget
 ATTEMPT_NAME="${ROOT}/attempt-target"
-aws ssm put-parameter --name "${ROOT}/fail-reader-after" --value yes --type String \
-  --overwrite --region "${REGION}" >/dev/null
-set +e
-AT_OUT=$(CDKD_TEST_UPDATE=attempt-created node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" \
-  --no-rollback \
-  --yes 2>&1)
-AT_RC=$?
-set -e
-printf '%s\n' "${AT_OUT}"
-AT_TXT=$(printf '%s' "${AT_OUT}" | strip_ansi)
-aws ssm delete-parameter --name "${ROOT}/fail-reader-after" --region "${REGION}" >/dev/null
-if [ "${AT_RC}" -eq 0 ]; then
-  echo "FAIL: PREMISE not met — the deploy with ${READER_ID} failing succeeded" >&2
-  exit 1
-fi
-if ! grep -qF "cdkd-integ deliberate Reader failure after its write" <<<"${AT_TXT}"; then
-  echo "FAIL: PREMISE not met — ${READER_ID}'s update did not fail after its write" >&2
-  exit 1
-fi
-if [ "$(param_value reader)" != "${ATTEMPT_NAME}" ]; then
-  echo "FAIL: PREMISE not met — ${READER_ID} does not name ${ATTEMPT_NAME} after its failed update" >&2
-  exit 1
-fi
-if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources[$id].physicalId')" != "${ATTEMPT_NAME}" ]; then
-  echo "FAIL: PREMISE not met — state does not record ${ATTEMPT_ID} as ${ATTEMPT_NAME}" >&2
-  exit 1
-fi
-echo "    OK: PREMISE — ${ATTEMPT_ID} created; ${READER_ID} names it in AWS after its failed update"
+# A --no-rollback redeploy creates AttemptTarget; Reader's update writes its name, then fails.
+attempt_fail() {
+  aws ssm put-parameter --name "${ROOT}/fail-reader-after" --value yes --type String \
+    --overwrite --region "${REGION}" >/dev/null
+  set +e
+  AT_OUT=$(CDKD_TEST_UPDATE=attempt-created node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --no-rollback \
+    --yes 2>&1)
+  AT_RC=$?
+  set -e
+  printf '%s\n' "${AT_OUT}"
+  AT_TXT=$(printf '%s' "${AT_OUT}" | strip_ansi)
+  aws ssm delete-parameter --name "${ROOT}/fail-reader-after" --region "${REGION}" >/dev/null
+  if [ "${AT_RC}" -eq 0 ]; then
+    echo "FAIL: PREMISE not met — the deploy with ${READER_ID} failing succeeded" >&2
+    exit 1
+  fi
+  if ! grep -qF "cdkd-integ deliberate Reader failure after its write" <<<"${AT_TXT}"; then
+    echo "FAIL: PREMISE not met — ${READER_ID}'s update did not fail after its write" >&2
+    exit 1
+  fi
+  if [ "$(param_value reader)" != "${ATTEMPT_NAME}" ]; then
+    echo "FAIL: PREMISE not met — ${READER_ID} does not name ${ATTEMPT_NAME} after its failed update" >&2
+    exit 1
+  fi
+  if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources[$id].physicalId')" != "${ATTEMPT_NAME}" ]; then
+    echo "FAIL: PREMISE not met — state does not record ${ATTEMPT_ID} as ${ATTEMPT_NAME}" >&2
+    exit 1
+  fi
+  echo "    OK: PREMISE — ${ATTEMPT_ID} created; ${READER_ID} names it in AWS after its failed update"
+}
+
+echo "==> Phase 2i: --no-rollback redeploy creates AttemptTarget; ${READER_ID}'s update writes its name, then fails"
+attempt_fail
 
 echo "==> Phase 2i: cdkd rollback without --revert-failed keeps ${ATTEMPT_ID}, which the unreverted ${READER_ID} names"
 set +e
@@ -622,6 +627,24 @@ if ! param_present attempt-target; then
   exit 1
 fi
 echo "    OK: ${ATTEMPT_ID} kept and live while ${READER_ID}'s failed update names it"
+
+# Without --revert-failed the journal goes with Reader's failed op, so only a deploy is left.
+echo "==> Phase 2i: a clean deploy converges the stack the rollback left; ${ATTEMPT_ID} leaves the template"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources | has($id)')" != "false" ]; then
+  echo "FAIL: state still records ${ATTEMPT_ID} after the clean deploy" >&2
+  exit 1
+fi
+# Reader's record kept its old configuration, so the clean deploy sends it nothing.
+echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deploy; reset to ${NAME_2}"
+aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
+  --overwrite --region "${REGION}" >/dev/null
+
+echo "==> Phase 2i: the same failed deploy again, for a rollback that passes --revert-failed"
+attempt_fail
 
 echo "==> Phase 2i: cdkd rollback --revert-failed reverts ${READER_ID}, then deletes ${ATTEMPT_ID}"
 set +e
