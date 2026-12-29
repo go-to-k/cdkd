@@ -18,8 +18,7 @@ export interface PendingNewCopy {
   keepUnlisted: (reason: string, remedy: string) => Promise<void>;
 }
 
-const UNLISTED_REMEDY =
-  'It is no longer tracked by cdkd; delete it manually once nothing uses it';
+const UNLISTED_REMEDY = 'It is no longer tracked by cdkd; delete it manually once nothing uses it';
 
 /**
  * A replay's new-copy deletes against the copies it left live and records nowhere: one a moved-off

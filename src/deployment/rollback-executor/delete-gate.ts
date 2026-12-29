@@ -117,9 +117,7 @@ export function registryHolders(
             .map((r) => r.logicalId)
         ),
         queued: sorted(
-          registry.pending
-            .filter((p) => reads(p.logicalId, p.sent))
-            .map((p) => p.logicalId)
+          registry.pending.filter((p) => reads(p.logicalId, p.sent)).map((p) => p.logicalId)
         ),
       };
     }

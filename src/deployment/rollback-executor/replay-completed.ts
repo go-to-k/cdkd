@@ -256,10 +256,7 @@ export async function replayRollbackUnbound(
       .filter((op) => revertRegeneratesSecret(op, stateResources))
       .map((op) => [op.logicalId, regeneratedSecretAddresses(op)] as const)
   );
-  const pendingNewDeletes = new Map<
-    CompletedOperation,
-    PendingNewCopy
-  >();
+  const pendingNewDeletes = new Map<CompletedOperation, PendingNewCopy>();
   const recreatedAhead = new Set<CompletedOperation>();
   const failedOps = new Set<CompletedOperation>();
   // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
