@@ -26,7 +26,7 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { redactRollbackRecord } from './replay-secrets.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
-import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   requireRestorableBaseline,
@@ -225,7 +225,11 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
-    const keptHolders = holders.filter((id) => readers?.settledKept?.includes(id) === true);
+    const keptHolders = holders.filter(
+      (id) =>
+        readers?.settledKept?.includes(id) === true ||
+        readers?.settledLeftLive?.includes(id) === true
+    );
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -271,7 +275,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     );
     if (!verifiable) {
       // Unlisted, the kept copy reads what no record shows.
-      s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
+      noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
       survivorReason =
         `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
         `${UNVERIFIED_COPY_REMEDY}.`;
@@ -279,7 +283,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     s.moves?.noteKnown?.(current.physicalId);
-    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);

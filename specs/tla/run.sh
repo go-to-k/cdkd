@@ -79,6 +79,8 @@ CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
 # moved-id-cleanup: the attempt and re-run routes (#9515).
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attempt-prefix:NoReaderOnDeletedId moved-id-cleanup/M-persist-prefix:NoReaderOnDeletedId"
+# moved-id-cleanup: a copy the replay leaves live and records nowhere (#9651).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-registry-prefix:NoReaderOnDeletedId moved-id-cleanup/M-registry-x-prefix:NoDeleteUnderReader"
 # retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
 CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"

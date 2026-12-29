@@ -15,6 +15,8 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { keepRetainedAccessKeys, keptKeyWriterBound } from '../../stack-access-keys.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import type { ResourceState } from '../../../types/state.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
 
 export interface MarkedRecreateScope {
   op: ReplayOpScope['op'];
@@ -31,6 +33,7 @@ export interface MarkedRecreateScope {
   secrets: ReplayOpScope['secrets'];
   /** The run's moves: a made id left in AWS is no later re-create's (#9435). */
   noteKnown?: (physicalId: string) => void;
+  movedIdCleanups?: MovedIdCleanupQueue | undefined;
 }
 
 /**
@@ -85,8 +88,15 @@ export async function deleteMarkedRecreate(
   ) {
     return false;
   }
+  const made: ResourceState = {
+    physicalId: madeId,
+    resourceType: s.oldType,
+    properties: s.properties ?? {},
+    dependencies: s.op.previousState?.dependencies ?? [],
+  };
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
     s.noteKnown?.(madeId);
+    noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made);
     const key = s.oldType === 'AWS::IAM::AccessKey' && keptKeyWriterBound();
     try {
       await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId);
@@ -148,6 +158,7 @@ export async function deleteMarkedRecreate(
     nameTaken = isMarkedNameTaken(deleteError);
   }
   if (failure === undefined) return true;
+  noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made);
   s.logger.warn(
     safeMsg`  Rollback: could not delete ${id}, which the failed re-create of ${shown} made before ` +
       safeMsg`failing (${s.mask(failure)})${protectionNote}; no record holds it` +

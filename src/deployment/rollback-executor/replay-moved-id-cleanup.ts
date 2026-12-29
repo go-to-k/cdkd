@@ -181,6 +181,51 @@ function readsMovedId(
   return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
 }
 
+/**
+ * The one write of a copy this replay leaves live in AWS while neither state nor
+ * `supersededResources` records it: the cleanup and the new-copy checks see it only here.
+ */
+export function noteLeftLiveCopy(
+  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'> | undefined,
+  logicalId: string,
+  record: ResourceState
+): void {
+  if (queue !== undefined) noteLeftLive(queue.leftLiveReaders, [{ logicalId, record }]);
+}
+
+/**
+ * The logical ids whose copy, live in AWS and recorded nowhere, may read `targetId`'s copy
+ * `copyId`: `leftLive`, a copy the registry holds for good, and `queued`, an unlisted moved-off
+ * id the cleanup deletes last unless a reader keeps it. A dependency alone counts; an attempt,
+ * whose dependencies are unrecorded, counts on any leaf naming `copyId`.
+ */
+export function leftLiveCopyReaders(
+  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'>,
+  targetId: string,
+  copyId: string | undefined
+): { leftLive: string[]; queued: string[] } {
+  const reads = (logicalId: string, record: unknown, attempt: boolean): boolean => {
+    if (logicalId === targetId || typeof record !== 'object' || record === null) return false;
+    const { dependencies, properties } = record as Partial<ResourceState>;
+    if (!attempt) return Array.isArray(dependencies) && dependencies.includes(targetId);
+    return (
+      typeof copyId === 'string' &&
+      copyId.trim() !== '' &&
+      stringLeaves(properties).some((leaf) => leaf.includes(copyId))
+    );
+  };
+  const ids = (found: Array<{ logicalId: string }>): string[] =>
+    [...new Set(found.map(({ logicalId }) => logicalId))].sort();
+  return {
+    leftLive: ids(
+      queue.leftLiveReaders.filter((r) => reads(r.logicalId, r.record, r.attempt === true))
+    ),
+    queued: ids(
+      queue.pending.filter((p) => p.superseded === undefined && reads(p.logicalId, p.sent, false))
+    ),
+  };
+}
+
 /** Adds, in place, each reader not noted yet: every queue of the run shares the array. */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
@@ -408,7 +453,7 @@ export async function queueMovedIdCleanup(
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
   const policy = sent.updateReplacePolicy;
   if (policy === 'Retain') {
-    queue.leftLiveReaders.push({ logicalId, record: sent });
+    noteLeftLiveCopy(queue, logicalId, sent);
     await keepRetainedAccessKeys(sent.resourceType, logicalId, sent.physicalId);
     scope.ctx.logger.info(
       mask(
@@ -419,7 +464,7 @@ export async function queueMovedIdCleanup(
     return;
   }
   if (policy === 'Snapshot' && scope.ctx.skipFinalSnapshot !== true) {
-    queue.leftLiveReaders.push({ logicalId, record: sent });
+    noteLeftLiveCopy(queue, logicalId, sent);
     scope.ctx.logger.warn(
       mask(
         `  ⚠ Rollback: ${safe(logicalId)} has UpdateReplacePolicy: Snapshot, which a custom ` +
@@ -478,6 +523,7 @@ export async function runMovedIdCleanups(
     const { logicalId, sent, mask, superseded } = entry;
     const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
     const untracked = (why: string): void => {
+      noteLeftLiveCopy(queue, logicalId, sent);
       ctx.recordEvent?.({
         eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
         stackName,

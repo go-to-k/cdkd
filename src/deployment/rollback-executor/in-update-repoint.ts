@@ -16,7 +16,7 @@ import { replacementMarkerUnsaved } from '../deploy-engine/replacement/delete-ma
 import { canRecordSuperseded } from '../superseded-resources.js';
 import { keptCopyIdentity } from './replaced-survivor.js';
 import { replayReplaceHooks } from './replay-delete-marks.js';
-import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { RollbackExecutorContext } from './types.js';
 import { redactRollbackRecord } from './replay-secrets.js';
@@ -122,7 +122,9 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
         beforeOldDelete: (copy: ReplacementCopy) => repoint.beforeOldDelete(copy),
       }),
     },
-    repoint: retains ? keepingRetained(repoint, logicalId, current, () => createdFirst) : repoint,
+    repoint: retains
+      ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
+      : repoint,
   };
 }
 
@@ -141,7 +143,8 @@ function keepingRetained(
   repoint: InUpdateRepoint,
   logicalId: string,
   current: ResourceState,
-  createdFirst: () => boolean
+  createdFirst: () => boolean,
+  queue: MovedIdCleanupQueue | undefined
 ): RevertRepoint {
   // A delete-first replacement already deleted the record's resource: nothing is kept.
   const kept = async (result: RevertResult): Promise<RevertResult> => {
@@ -157,6 +160,7 @@ function keepingRetained(
     }
     await keepRetainedAccessKeys(current.resourceType, logicalId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(logicalId, current);
+    noteLeftLiveCopy(queue, logicalId, current);
     return {
       ...result,
       outcome: 'partial',

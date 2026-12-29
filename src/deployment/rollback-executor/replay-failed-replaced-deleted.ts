@@ -71,7 +71,13 @@ export interface ReplacedDeletedScope {
   resolver: ReplayResolvers;
   options: Pick<
     ReplayFailedOperationsOptions,
-    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves' | 'listedCopies' | 'recordRecreate'
+    | 'forDestroy'
+    | 'isInterrupted'
+    | 'afterOp'
+    | 'revisionMoves'
+    | 'listedCopies'
+    | 'recordRecreate'
+    | 'movedIdCleanups'
   >;
   /**
    * NewCopyVerdict: `none` = no orphan, or deleted/gone; `pending` = delete failed or kept for a
@@ -278,6 +284,7 @@ export async function recreateFailedReplacedDeleted(
         isInterrupted: s.options.isInterrupted,
         ctx,
         secrets,
+        movedIdCleanups: s.options.movedIdCleanups,
       });
     }
     throw createError;

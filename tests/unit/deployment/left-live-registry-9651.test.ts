@@ -1,0 +1,383 @@
+/**
+ * go-to-k/cdkd#9651: a copy the rollback leaves live in AWS and records nowhere (not in state, not
+ * listed in `supersededResources`) still reads what it read. Every such copy is noted in the run's
+ * left-live registry, which the moved-id cleanup and the new-copy delete checks both read.
+ *
+ * NoDeleteUnderReader / RegistryComplete (CdkdMovedIdCleanup.tla, `K`) -> every row.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  replayRollback,
+  type CompletedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import {
+  leftLiveCopyReaders,
+  segmentCleanupOptions,
+} from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import {
+  settledReadersWhy,
+  type NewCopyReaders,
+} from '../../../src/deployment/rollback-executor/replay-scope.js';
+import { reversalVerdict } from '../../../src/deployment/rollback-executor/plan/new-copy-readers.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+import type { ResourceUpdateResult } from '../../../src/types/resource.js';
+
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const CR = 'Custom::Thing';
+const S3 = 'AWS::S3::Bucket';
+const SSM = 'AWS::SSM::Parameter';
+const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:handler';
+
+const printed = { warn: [] as string[] };
+const logger = {
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn((m: unknown) => printed.warn.push(String(m))),
+  error: vi.fn(),
+  setLevel: vi.fn(),
+  child: () => logger,
+} as unknown as RollbackExecutorContext['logger'];
+
+function record(
+  physicalId: string,
+  properties: Record<string, unknown>,
+  extra: Partial<ResourceState> = {}
+): ResourceState {
+  return {
+    physicalId,
+    resourceType: CR,
+    properties,
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
+    ...extra,
+  };
+}
+
+/** A custom resource whose failed deploy moved its id from `from` to `to`. */
+function moved(
+  logicalId: string,
+  from: string,
+  to: string,
+  props: (id: string) => Record<string, unknown>,
+  extra: Partial<ResourceState> = {}
+): { op: CompletedOperation; current: ResourceState } {
+  const current = record(to, props(to), extra);
+  return {
+    current,
+    op: {
+      logicalId,
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: to,
+      properties: props(to),
+      previousState: record(from, props(from), { ...extra, properties: props(from) }),
+      previousResourceType: CR,
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: false,
+      wasReplaced: true,
+      oldPhysicalIdLeftForCleanup: true,
+    },
+  };
+}
+
+/** A replacement of `logicalId` from `old` to `fresh` (create-first). */
+function replaced(
+  logicalId: string,
+  type: string,
+  old: ResourceState,
+  current: ResourceState
+): CompletedOperation {
+  return {
+    logicalId,
+    changeType: 'UPDATE',
+    resourceType: type,
+    provisionedBy: 'sdk',
+    physicalId: current.physicalId,
+    properties: current.properties,
+    previousState: old,
+    previousResourceType: type,
+    oldResourceRetained: false,
+    oldDeletedBeforeCreate: false,
+    wasReplaced: true,
+  };
+}
+
+const res = moved('Res', 'name-1', 'name-2', (id) => ({ ServiceToken: TOKEN, Name: id }));
+
+describe('a copy the rollback leaves live is a reader of what it reads (#9651)', () => {
+  let calls: string[];
+  let failDelete: Set<string>;
+  let reverted: Map<string, string>;
+  let ctx: RollbackExecutorContext;
+
+  beforeEach(() => {
+    calls = [];
+    printed.warn.length = 0;
+    failDelete = new Set();
+    reverted = new Map([['Res', 'name-1']]);
+    const provider = {
+      create: vi.fn(async (logicalId: string) => {
+        calls.push(`create ${logicalId}`);
+        return { physicalId: `${logicalId.toLowerCase()}-old`, attributes: {} };
+      }),
+      update: vi.fn(async (logicalId: string, physicalId: string): Promise<ResourceUpdateResult> => {
+        calls.push(`update ${logicalId} ${physicalId}`);
+        const back = reverted.get(logicalId);
+        if (back === undefined) return { physicalId, wasReplaced: false };
+        return { physicalId: back, wasReplaced: true, oldPhysicalIdLeftForCleanup: true };
+      }),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => {
+        calls.push(`delete ${logicalId} ${physicalId}`);
+        if (failDelete.has(`${logicalId} ${physicalId}`)) {
+          throw Object.assign(new Error('BucketNotEmpty: The bucket you tried to delete is not empty'), {
+            name: 'BucketNotEmpty',
+          });
+        }
+        return undefined;
+      }),
+    };
+    ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+  });
+
+  const host = (): Pick<StackState, 'supersededResources'> => ({});
+  const keptFor = (id: string, who: string): boolean =>
+    printed.warn.some((l) => l.includes(`moved off (${id}) is not sent a Delete`) && l.includes(who));
+
+  /** A bucket replaced in the failed deploy whose new copy logs to Res's forward id. */
+  function loggingBucket(): { op: CompletedOperation; current: ResourceState } {
+    const old = record('bkt-old', { LoggingConfiguration: { DestinationBucketName: 'name-1' } }, {
+      resourceType: S3,
+      dependencies: ['Res'],
+    });
+    const current = record(
+      'bkt-new',
+      { LoggingConfiguration: { DestinationBucketName: 'name-2' } },
+      { resourceType: S3, dependencies: ['Res'] }
+    );
+    return { op: replaced('Bkt', S3, old, current), current };
+  }
+
+  it("a reversal's new bucket whose delete fails, unverifiable and so unlisted, keeps the id it reads", async () => {
+    const bkt = loggingBucket();
+    failDelete.add('Bkt bkt-new');
+    const state = { Res: { ...res.current }, Bkt: { ...bkt.current } };
+    await replayRollback([res.op, bkt.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(state.Res.physicalId).toBe('name-1');
+    expect(calls).toContain('delete Bkt bkt-new');
+    expect(calls).not.toContain('delete Res name-2');
+    expect(keptFor('name-2', 'Bkt')).toBe(true);
+  });
+
+  it("a reversal's new bucket kept unlisted for an --orphan reader keeps the id it reads", async () => {
+    const bkt = loggingBucket();
+    const orphan: CompletedOperation = {
+      logicalId: 'O',
+      changeType: 'CREATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: '/app/o',
+      properties: { Type: 'String', Value: 'bkt-new' },
+    };
+    const state: Record<string, ResourceState> = {
+      Res: { ...res.current },
+      Bkt: { ...bkt.current },
+      O: record('/app/o', { Type: 'String', Value: 'bkt-new' }, { resourceType: SSM, dependencies: ['Bkt'] }),
+    };
+    await replayRollback([res.op, bkt.op, orphan], state, 'S', ctx, {
+      ...segmentCleanupOptions(true, host()),
+      orphanLogicalIds: new Set(['O']),
+    });
+    expect(calls).not.toContain('delete Bkt bkt-new');
+    expect(calls).not.toContain('delete Res name-2');
+    expect(keptFor('name-2', 'Bkt')).toBe(true);
+  });
+
+  it("a moved-off id whose own delete fails, unlisted, keeps the id it reads", async () => {
+    reverted.set('R2', 'r2-1');
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'name-2' : 'name-1' }), {
+      dependencies: ['Res'],
+      noEchoLeaves: [['Secret']],
+    });
+    failDelete.add('R2 r2-2');
+    const state = { Res: { ...res.current }, R2: { ...r2.current } };
+    await replayRollback([res.op, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).toContain('delete R2 r2-2');
+    expect(calls).not.toContain('delete Res name-2');
+    expect(keptFor('name-2', 'R2')).toBe(true);
+  });
+
+  it('a moved-off id kept unlisted for its own reader keeps the id it reads', async () => {
+    reverted.set('R2', 'r2-1');
+    reverted.set('R3', 'r3-1');
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'name-2' : 'name-1' }), {
+      dependencies: ['Res'],
+      noEchoLeaves: [['Secret']],
+    });
+    // R3's moved-off copy, Retain-kept, reads R2's.
+    const r3 = moved('R3', 'r3-1', 'r3-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r3-2' ? 'r2-2' : 'r2-1' }), {
+      dependencies: ['R2'],
+      updateReplacePolicy: 'Retain',
+    });
+    const state = { Res: { ...res.current }, R2: { ...r2.current }, R3: { ...r3.current } };
+    await replayRollback([res.op, r2.op, r3.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete R2 r2-2');
+    expect(calls).not.toContain('delete Res name-2');
+    expect(keptFor('name-2', 'R2')).toBe(true);
+  });
+
+  it("a Retain-kept moved-off copy keeps a replacement's new copy it reads", async () => {
+    reverted.set('R2', 'r2-1');
+    const x = replaced(
+      'X',
+      SSM,
+      record('x-old', { Type: 'String', Value: 'a' }, { resourceType: SSM }),
+      record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM })
+    );
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+      dependencies: ['X'],
+      updateReplacePolicy: 'Retain',
+    });
+    const state: Record<string, ResourceState> = {
+      X: record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM }),
+      R2: { ...r2.current },
+    };
+    await replayRollback([x, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete R2 r2-2');
+    expect(calls).not.toContain('delete X x-new');
+  });
+
+  it('a DeletionPolicy: Retain create holds a delete-first reversal of the new copy it reads', async () => {
+    const x: CompletedOperation = {
+      ...replaced(
+        'X',
+        SSM,
+        record('x-old', { Type: 'String', Value: 'a' }, { resourceType: SSM }),
+        record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM })
+      ),
+      oldDeletedBeforeCreate: true,
+    };
+    const created: CompletedOperation = {
+      logicalId: 'L',
+      changeType: 'CREATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: '/app/l',
+      properties: { Type: 'String', Value: 'x-new' },
+    };
+    const state: Record<string, ResourceState> = {
+      X: record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM }),
+      L: record('/app/l', { Type: 'String', Value: 'x-new' }, {
+        resourceType: SSM,
+        dependencies: ['X'],
+        deletionPolicy: 'Retain',
+      }),
+    };
+    await replayRollback([x, created], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete L /app/l');
+    expect(calls).not.toContain('delete X x-new');
+    expect(state.X.physicalId).toBe('x-new');
+    expect(
+      printed.warn.some((l) => l.includes('L, whose copy this rollback leaves in AWS without tracking it'))
+    ).toBe(true);
+  });
+
+  it("an unlisted moved-off copy a left-live copy keeps holds a replacement's new copy it reads", async () => {
+    reverted.set('R', 'r-1');
+    reverted.set('R2', 'r2-1');
+    const x = replaced(
+      'X',
+      SSM,
+      record('x-old', { Type: 'String', Value: 'a' }, { resourceType: SSM }),
+      record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM })
+    );
+    // NoEcho R, unlisted, reads X's new copy; R2's Retain-kept copy reads R's forward id.
+    const r = moved('R', 'r-1', 'r-fwd', (id) => ({ ServiceToken: TOKEN, Up: id === 'r-fwd' ? 'x-new' : 'x-old' }), {
+      dependencies: ['X'],
+      noEchoLeaves: [['Secret']],
+    });
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'r-fwd' : 'r-1' }), {
+      dependencies: ['R'],
+      updateReplacePolicy: 'Retain',
+    });
+    const state: Record<string, ResourceState> = {
+      X: record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM }),
+      R: { ...r.current },
+      R2: { ...r2.current },
+    };
+    await replayRollback([x, r.op, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete R r-fwd');
+    expect(calls).not.toContain('delete X x-new');
+  });
+
+  it('nothing left live reads the id: the cleanup still deletes it', async () => {
+    const bkt = loggingBucket();
+    const state = { Res: { ...res.current }, Bkt: { ...bkt.current } };
+    await replayRollback([res.op, bkt.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).toContain('delete Bkt bkt-new');
+    expect(calls).toContain('delete Res name-2');
+  });
+});
+
+describe('a left-live reader in the new-copy verdicts (#9651)', () => {
+  const copy = record('x-new', { Type: 'String', Value: 'b' }, { resourceType: SSM });
+  const readers = (extra: Partial<NewCopyReaders>): NewCopyReaders => ({
+    blocking: [],
+    settled: ['L'],
+    recordSuperseded: () => undefined,
+    ...extra,
+  });
+
+  it('keeps a create-first reversal’s new copy listed', () => {
+    expect(reversalVerdict(readers({ settledLeftLive: ['L'] }), copy, false)).toEqual({
+      kind: 'proceed',
+      keptListed: true,
+    });
+  });
+
+  it('holds a delete-first reversal for good: no re-run frees a copy left in AWS', () => {
+    expect(reversalVerdict(readers({ settledLeftLive: ['L'] }), copy, true)).toEqual({
+      kind: 'held',
+      holders: ['L'],
+    });
+  });
+
+  it('names why it holds', () => {
+    expect(settledReadersWhy(readers({ settledLeftLive: ['L'] }))).toBe(
+      'whose copy this rollback leaves in AWS without tracking it'
+    );
+  });
+
+  it('counts a left-live copy only through its dependency, or an attempt naming the copy', () => {
+    const queue = {
+      pending: [],
+      leftLiveReaders: [
+        { logicalId: 'L', record: record('l', {}, { dependencies: ['X'] }) },
+        { logicalId: 'Other', record: record('o', { Up: 'x-new' }) },
+        { logicalId: 'A', attempt: true as const, record: record('a', { Up: 'x-new' }) },
+        { logicalId: 'X', record: record('x', {}, { dependencies: ['X'] }) },
+      ],
+    };
+    expect(leftLiveCopyReaders(queue, 'X', 'x-new')).toEqual({ leftLive: ['A', 'L'], queued: [] });
+    expect(leftLiveCopyReaders(queue, 'X', 'x-other').leftLive).toEqual(['L']);
+  });
+});

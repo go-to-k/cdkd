@@ -78,6 +78,7 @@ export function reversalVerdict(
       ...(readers.settledHeldKeys ?? []),
       ...(readers.settledListed ?? []),
       ...(readers.settledKept ?? []),
+      ...(readers.settledLeftLive ?? []),
       ...(readers.failedCopies ?? []),
       ...lost,
     ]),
@@ -88,6 +89,7 @@ export function reversalVerdict(
   const lasting = new Set([
     ...(readers.settledListed ?? []),
     ...(readers.settledKept ?? []),
+    ...(readers.settledLeftLive ?? []),
     ...lost,
   ]);
   const transient = new Set([

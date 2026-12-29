@@ -31,6 +31,7 @@ import { noteRetainedResource } from '../../provisioning/providers/create-token-
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import { markedReplayDelete } from './replay-delete-marks.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { noteLeftLiveCopy } from './replay-moved-id-cleanup.js';
 
 /** Each id under its own type: the record may hold another type than the op created. */
 async function keepLetGo(
@@ -63,7 +64,7 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     await keepLetGo(op, record);
     if (record) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     s.moves?.noteKnown?.(record?.physicalId ?? '');
-    if (record) s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record });
+    if (record) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record);
     delete stateResources[op.logicalId];
     if (record) noteRolledBackCreate(s, op, record);
     logger.info(`  Rollback: Orphaning created resource ${safe(op.logicalId)} (--orphan)`);
@@ -106,7 +107,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
     result.orphaned.push(orphaned);
     // Must precede `afterOp`, which saves state.
     onOrphan?.(orphaned);
-    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record });
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record);
   }
   delete stateResources[op.logicalId];
   noteRolledBackCreate(s, op, record);

@@ -143,7 +143,8 @@ where CloudFormation sends the old one.
   fails warns and is retried by the next `cdkd deploy`. Nor is it sent while
   another resource still reads the id or an attribute the revert changed (one
   whose revert failed, or that `--orphan` or a `Retain` policy left in AWS, a
-  replacement's new copy the rollback kept, a failed update AWS may have taken
+  replacement's new copy the rollback kept or could not delete, another moved-off id the rollback
+  could not delete, a failed update AWS may have taken
   (for the whole rollback, even once it is reverted), in this stack or a nested one,
   and also when a rollback stopped midway is run again): the rollback warns
   and keeps the id in state, and the next `cdkd deploy` sends the `Delete`. When the id cannot be kept in state, the warning says it

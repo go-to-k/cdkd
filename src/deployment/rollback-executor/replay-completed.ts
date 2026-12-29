@@ -15,6 +15,7 @@ import {
   settledReadersWhy,
 } from './replay-scope.js';
 import {
+  leftLiveCopyReaders,
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
   type LeftLiveReaders,
@@ -343,8 +344,13 @@ export async function replayRollbackUnbound(
         ...heldKeysOf(target),
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
+        ...leftLiveOf(target).leftLive,
       ]),
     ].sort();
+  }
+  function leftLiveOf(target: CompletedOperation): ReturnType<typeof leftLiveCopyReaders> {
+    const copyId = newCopies.get(target.logicalId)?.physicalId ?? target.physicalId;
+    return leftLiveCopyReaders(movedIdCleanups, target.logicalId, copyId);
   }
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
@@ -356,7 +362,12 @@ export async function replayRollbackUnbound(
     const rows = onlyQueued
       ? listed.filter((row) => queued.some((p) => namesSameResource(p.sent, row.state)))
       : listed;
-    return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
+    return [
+      ...new Set([
+        ...listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords),
+        ...leftLiveOf(target).queued,
+      ]),
+    ].sort();
   }
   /** Resources this replay kept in state on the failed deploy's copy: what they read stays too. */
   function keptCreatesOf(target: CompletedOperation): string[] {
@@ -392,6 +403,7 @@ export async function replayRollbackUnbound(
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
       settledKept: keptCreatesOf(target),
+      settledLeftLive: leftLiveOf(target).leftLive,
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
@@ -827,6 +839,7 @@ export async function replayRollbackUnbound(
           ...(readers.settledHeldKeys ?? []),
           ...(readers.settledListed ?? []),
           ...(readers.settledKept ?? []),
+          ...(readers.settledLeftLive ?? []),
         ];
         await pending.keep(
           orphaned.length > 0

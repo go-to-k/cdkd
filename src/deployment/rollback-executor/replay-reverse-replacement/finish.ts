@@ -60,6 +60,7 @@ import {
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { embeddedFailureText } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
+import { noteLeftLiveCopy } from '../replay-moved-id-cleanup.js';
 
 export async function finishReverseReplacement(
   s: ReplayOpScope,
@@ -265,7 +266,7 @@ export async function finishReverseReplacement(
   if (retained) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     s.moves?.noteKnown?.(current.physicalId);
-    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
   }
   const deferral =
     s.deferral !== undefined &&
@@ -420,6 +421,7 @@ export async function finishReverseReplacement(
           );
           result.warnings++;
         } else {
+          if (!recordSuperseded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
           logger.warn(
             mask(
               `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
@@ -482,13 +484,11 @@ export async function finishReverseReplacement(
     });
     return survivorReason === undefined;
   };
-  const keptRemedyPlain = recordSuperseded
-    ? supersededKeptRemedy('not-sent')
-    : UNVERIFIED_COPY_REMEDY;
   let entryRecorded = recordSuperseded;
   const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
     noteNewCopyKept(op);
     s.moves?.noteKnown?.(current.physicalId);
+    if (!entryRecorded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
     if (held !== undefined) {
       superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
       // A changed hold is persisted before anything else runs.
@@ -497,7 +497,9 @@ export async function finishReverseReplacement(
     const keptRemedy =
       entryRecorded && superseded.heldForCredentialReaders !== undefined
         ? heldCopyRemedy(current, superseded.heldForCredentialReaders)
-        : keptRemedyPlain;
+        : recordSuperseded
+          ? supersededKeptRemedy('not-sent')
+          : UNVERIFIED_COPY_REMEDY;
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
@@ -612,6 +614,7 @@ export async function finishReverseReplacement(
       ...(leftInUse?.settledHeldKeys ?? []),
       ...(leftInUse?.settledListed ?? []),
       ...(leftInUse?.settledKept ?? []),
+      ...(leftInUse?.settledLeftLive ?? []),
       ...(leftInUse?.failedCopies ?? []),
       ...leftOnIt,
     ]),

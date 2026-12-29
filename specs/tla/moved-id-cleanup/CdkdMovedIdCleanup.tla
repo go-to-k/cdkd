@@ -8,7 +8,10 @@
    cleanup checked only that no record held b as its physical id, so it
    deleted b while a reader whose revert failed, or that `--orphan` left on
    it, still named b.  #9515: it also missed F's attempt, and a re-run after
-   an interrupt had lost what the interrupted run left live.
+   an interrupt had lost what the interrupted run left live.  #9651: K, a copy
+   the replay itself leaves live while neither state nor a listed row records
+   it, reads b and X's new copy x; the cleanup and X's new-copy delete saw
+   only what was recorded, so both deleted under K.
 
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
@@ -16,6 +19,8 @@
      src/deployment/rollback-executor/replay-orphan-delete.ts
      src/deployment/rollback-executor/left-live-reads.ts
      src/deployment/rollback-executor.ts
+     src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
 
    The fix (replay-moved-id-cleanup.ts `runMovedIdCleanups`, through
    `movedIdReaders`): before the Delete, a record in state, a listed copy, or a
@@ -37,6 +42,21 @@
    its pop (left-live-reads.ts `withLeftLiveReads`), so a re-run after an
    interrupt still knows it: Persist.
 
+   TRUTH and VISIBILITY are separate for K: kLive is what AWS holds, kTracked
+   what the run's left-live registry (replay-moved-id-cleanup.ts
+   `noteLeftLiveCopy`, keyed by the superseded host) holds.  Decisions read
+   only kTracked; NoReaderOnDeletedId and NoDeleteUnderReader judge kLive.
+   Every leave-live site writes the registry (RegistryComplete): a reversal's
+   new copy kept or whose delete failed unlisted (finish.ts), a moved-off id
+   kept or failed unlisted (`runMovedIdCleanups`), a failed re-create's
+   leftover, a Retain-kept re-point.  X's new-copy check reads it through
+   `leftLiveCopyReaders` (replay-completed.ts `newCopyReaders`).  With
+   RegistryComplete = FALSE, LeaveLiveUntracked is the environment's move:
+   the copy stays in AWS and nothing records it.  The class invariant is
+   RegistryHolds: a live copy out of state is tracked.  K's read of x after
+   an interrupt and re-run is outside this model: only reads of a custom
+   resource's id are saved on the journal.
+
    History (Init): A is at b, and a is live (the forward deploy left it for its
    own cleanup).  M names b and is in state.  N names b and is in state, its
    op in A's segment or a newer one (nSeg).  F's record names a; its AWS
@@ -54,6 +74,10 @@
               segment's, and N's step, are not.
      RevertA  A's revert answers a; b is queued for the cleanup.
      Cleanup  after every op of A's segment: delete b, or keep it for a reader.
+     StepK    K's step: deleted, or left live (tracked, or untracked when the
+              registry is incomplete); dropped from state either way.
+     StepX    X's reversal, after K's step: deletes its new copy x unless a
+              tracked reader names it.
 
    Witnesses: ReaderCheck = FALSE (`M-prefix`), main before #9470: b is deleted
    under M; LeftLive = FALSE (`M-left-prefix`): N, dropped from state, is not
@@ -61,16 +85,19 @@
    segment, is not seen by A's; AttemptReaders = FALSE (`M-attempt-prefix`),
    main before #9515: F's attempt is not seen; Persist = FALSE
    (`M-persist-prefix`), main before #9515: the re-run forgets N and a newer
-   segment's F. *)
+   segment's F; RegistryComplete = FALSE (`M-registry-prefix`), main before
+   #9651: K is left live untracked, and b or x is deleted under it. *)
 EXTENDS Naturals
 
-CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist
+CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
-          fAt, fDone, fNoted, fSeg, crashed
+          fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone
 
 vars == <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
-          fAt, fDone, fNoted, fSeg, crashed>>
+          fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone>>
+
+kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone>>
 
 Init ==
   /\ aAt = "b" /\ bLive = TRUE
@@ -82,6 +109,8 @@ Init ==
   /\ fAt \in {"a", "b"} /\ fDone = FALSE /\ fNoted = (AttemptReaders /\ fAt = "b")
   /\ fSeg \in {"same", "newer"}
   /\ crashed = FALSE
+  /\ kLive = TRUE /\ kInState = TRUE /\ kTracked = FALSE /\ kDone = FALSE
+  /\ xLive = TRUE /\ xDone = FALSE
 
 StepN ==
   /\ ~nDone /\ ~cleaned
@@ -89,6 +118,7 @@ StepN ==
      \/ nLive' = TRUE /\ noted' = (LeftLive /\ (nSeg = "same" \/ AcrossSegments))
   /\ nInState' = FALSE /\ nDone' = TRUE
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, queued, cleaned, nSeg, fAt, fDone, fNoted, fSeg, crashed>>
+  /\ UNCHANGED kVars
 
 StepF ==
   /\ ~fDone /\ ~cleaned
@@ -97,12 +127,14 @@ StepF ==
   /\ fDone' = TRUE
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fSeg, crashed>>
+  /\ UNCHANGED kVars
 
 StepM ==
   /\ ~mDone /\ (nSeg = "newer" => nDone) /\ (fSeg = "newer" => fDone)
   /\ mReads' \in {"a", "b"} /\ mDone' = TRUE
   /\ UNCHANGED <<aAt, bLive, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed>>
+  /\ UNCHANGED kVars
 
 Crash ==
   /\ ~crashed /\ aAt = "b"
@@ -113,26 +145,58 @@ Crash ==
                ELSE fNoted /\ (Persist \/ fSeg = "same")
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, queued, cleaned, nSeg,
                  fAt, fDone, fSeg>>
+  \* K reads b, a custom resource's id: its note is saved like N's.
+  /\ kTracked' = (kTracked /\ Persist)
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone>>
 
 RevertA ==
   /\ aAt = "b" /\ (nSeg = "newer" => nDone) /\ (fSeg = "newer" => fDone)
   /\ aAt' = "a" /\ queued' = TRUE
   /\ UNCHANGED <<bLive, mReads, mDone, nLive, nInState, nDone, noted, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed>>
+  /\ UNCHANGED kVars
 
 Cleanup ==
-  /\ queued /\ ~cleaned /\ mDone /\ nDone /\ fDone
-  /\ LET read == mReads = "b" \/ nInState \/ noted \/ fNoted
+  /\ queued /\ ~cleaned /\ mDone /\ nDone /\ fDone /\ kDone
+  /\ LET read == mReads = "b" \/ nInState \/ noted \/ fNoted \/ kInState \/ kTracked
      IN bLive' = (bLive /\ ReaderCheck /\ read)
   /\ cleaned' = TRUE
   /\ UNCHANGED <<aAt, mReads, mDone, nLive, nInState, nDone, noted, queued, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed>>
+  /\ UNCHANGED kVars
+
+StepK ==
+  /\ ~kDone /\ ~cleaned
+  /\ \/ kLive' = FALSE /\ kTracked' = FALSE
+     \/ kLive' = TRUE /\ kTracked' = TRUE
+  /\ kInState' = FALSE /\ kDone' = TRUE
+  /\ UNCHANGED <<xLive, xDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed>>
+
+\* The environment's move: a leave-live site that writes no registry entry.
+LeaveLiveUntracked ==
+  /\ ~RegistryComplete /\ ~kDone /\ ~cleaned
+  /\ kLive' = TRUE /\ kTracked' = FALSE /\ kInState' = FALSE /\ kDone' = TRUE
+  /\ UNCHANGED <<xLive, xDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed>>
+
+\* Within one pass: a re-run's read of x is not saved (see the header).
+StepX ==
+  /\ ~xDone /\ kDone /\ ~crashed
+  /\ xLive' = (xLive /\ (kInState \/ kTracked))
+  /\ xDone' = TRUE
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed>>
 
 Done == cleaned /\ UNCHANGED vars
 
-Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ Done
+Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
+        \/ StepX \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
-        /\ WF_vars(RevertA) /\ WF_vars(Cleanup)
+        /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
 
 TypeOK ==
   /\ aAt \in {"a", "b"} /\ bLive \in BOOLEAN /\ mReads \in {"a", "b"} /\ mDone \in BOOLEAN
@@ -140,10 +204,16 @@ TypeOK ==
   /\ queued \in BOOLEAN /\ cleaned \in BOOLEAN /\ nSeg \in {"same", "newer"}
   /\ fAt \in {"a", "b"} /\ fDone \in BOOLEAN /\ fNoted \in BOOLEAN /\ fSeg \in {"same", "newer"}
   /\ crashed \in BOOLEAN
+  /\ kLive \in BOOLEAN /\ kInState \in BOOLEAN /\ kTracked \in BOOLEAN /\ kDone \in BOOLEAN
+  /\ xLive \in BOOLEAN /\ xDone \in BOOLEAN
 
 \* NoReaderOnDeletedId (#9470, #9515): b is never deleted while a live reader names it.
-NoReaderOnDeletedId == ~bLive => mReads # "b" /\ ~nLive /\ fAt # "b"
+NoReaderOnDeletedId == ~bLive => mReads # "b" /\ ~nLive /\ fAt # "b" /\ ~kLive
+\* NoDeleteUnderReader (#9651): X's new copy is never deleted while K, live, reads it.
+NoDeleteUnderReader == ~xLive => ~kLive
+\* RegistryHolds (#9651), the class: a copy live in AWS and out of state is tracked.
+RegistryHolds == kLive /\ ~kInState /\ ~crashed => kTracked
 \* NoNeedlessKeep: once nothing reads b and no failed attempt is noted, the cleanup deletes it.
-NoNeedlessKeep == cleaned /\ mReads = "a" /\ ~nLive /\ fAt = "a" /\ ~fNoted => ~bLive
+NoNeedlessKeep == cleaned /\ mReads = "a" /\ ~nLive /\ fAt = "a" /\ ~fNoted /\ ~kLive => ~bLive
 Converges == <>cleaned
 =============================================================================

@@ -460,6 +460,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     ctx,
     secrets,
     noteKnown: (id) => s.moves?.noteKnown?.(id),
+    movedIdCleanups: s.movedIdCleanups,
   };
   const scope: ReverseReplacementScope = {
     current,

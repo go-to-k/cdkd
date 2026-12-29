@@ -196,6 +196,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'sent',
     why: 'The values the rollback update just sent.',
   },
+  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts#deleteMarkedRecreate': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed re-create's leftover as a reader the left-live registry holds, never saved.",
+  },
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts#finishReverseReplacement': {
     sites: 1,
     kind: 'sent',
