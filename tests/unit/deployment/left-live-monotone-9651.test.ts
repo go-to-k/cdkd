@@ -789,7 +789,8 @@ describe('round 9: the cleanup reads aliases, and empty bags prove nothing (#965
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
     const ctx = { region: 'us-east-1', logger, recordEvent: vi.fn() } as unknown as RollbackExecutorContext;
     const queue = newMovedIdCleanupQueue({ leftLiveReaders: [{ logicalId: 'L', record: rec('l-1', {}, ['A']) }] });
-    const sent = rec('name-2', { Name: 'name-2' }, [], 'Custom::Thing');
+    // A type whose id is the resource's own: a custom resource's id is its handler's, never an alias.
+    const sent = rec('name-2', { Name: 'name-2' });
     queue.records = { A: { ...sent } };
     queue.pending.push({
       logicalId: 'Res',
@@ -1042,15 +1043,16 @@ describe('across logical ids only a proven scope counts (#9651)', () => {
 });
 
 describe("a custom resource's id is its handler's (#9651)", () => {
-  it('one function spelled with an alias is one handler: its resource of the same id is an alias', () => {
+  it("one handler's custom resource of the same id under another logical id is no alias either", () => {
     const registry: DeleteRegistry = {
       leftLiveReaders: [{ logicalId: 'C', record: rec('c-1', {}, ['B']) }],
       pending: [],
       records: { B: rec('same', { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h:live' }, [], 'Custom::Thing') },
     };
     const target = { kind: 'created' as const, logicalId: 'A', physicalId: 'same', resourceType: 'Custom::Thing', properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' } };
-    expect(registryHolders(target, registry).leftLive).toEqual(['C']);
+    expect(registryHolders(target, registry).leftLive).toEqual([]);
   });
+
 
   it('another handler\'s custom resource of the same id is no alias of the target', () => {
     const registry: DeleteRegistry = {

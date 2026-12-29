@@ -253,6 +253,9 @@ export function aliasesOf(
     Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
   target: CopyRef & { readonly logicalId: string }
 ): Set<string> {
+  // A custom resource's id is its handler's to mint, per logical id as it likes: another logical
+  // id answering the same one is no evidence it is the same resource.
+  if (isCustomResourceType(target.resourceType)) return new Set([target.logicalId]);
   return new Set([
     target.logicalId,
     ...Object.entries(queue.records ?? {})
