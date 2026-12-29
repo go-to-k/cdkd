@@ -1,4 +1,3 @@
-import { settleRevertedAttempt } from '../../rollback-executor/delete-gate.js';
 import type { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -199,17 +198,7 @@ export async function revertUnsettledFailedUpdates(
       ready.push(candidate);
       return;
     }
-    // The abandoned call returned failed and marked nothing: AWS holds no attempt of it.
-    if (verdict === 'none') {
-      if (options.cleanup?.leftLiveReaders !== undefined) {
-        settleRevertedAttempt(
-          { leftLiveReaders: options.cleanup.leftLiveReaders },
-          candidate.op,
-          true
-        );
-      }
-      return;
-    }
+    if (verdict === 'none') return;
     if (verdict === 'interrupted') {
       out.interrupted = true;
       return;
@@ -274,6 +263,9 @@ export async function revertUnsettledFailedUpdates(
       return;
     }
     out.handled.push(index);
+    for (const r of options.cleanup?.leftLiveReaders ?? []) {
+      if (r.revertOf !== undefined && r.logicalId === op.logicalId) r.leavesJournal = true;
+    }
     hooks.onReverted(op.logicalId, marks.names);
   });
   return out;

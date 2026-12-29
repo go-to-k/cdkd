@@ -64,6 +64,8 @@ export interface LeftLiveReader {
   readonly revertOf?: FailedOperation;
   /** Its revert runs later in this run, after the steps it waits on (`attemptHolds`). */
   scheduled?: true;
+  /** Its op leaves the journal unreverted (a partial automatic revert): every save keeps its reads. */
+  leavesJournal?: true;
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
   /** A saved read by a copy a failure left (`leftBy`), which `record` names: it holds a new copy. */
@@ -523,9 +525,9 @@ export function leftLiveReadsOf(
     // confirmed delete in this run would leave its read behind in the journal.
     const saveSeed = typeof seeded === 'function' ? seeded(reader.logicalId) : seeded;
     if (reader.waiting === true || (reader.seeded === true && !saveSeed)) continue;
-    // An unreverted attempt is saved at every save: a pass may drop its op from the journal
-    // unreverted (a partial revert). Its landed revert releases the saved read on a re-run.
+    // Saved once its op leaves the journal unreverted; a landed revert on a re-run releases it.
     if (reader.revertOf !== undefined) {
+      if (!saveSeed && reader.leavesJournal !== true) continue;
       out.push(...failureCopyReads(attemptCopy(reader, copies), copies));
       continue;
     }

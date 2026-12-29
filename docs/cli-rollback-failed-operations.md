@@ -186,7 +186,7 @@ cdkd deletes the resource only when it can show two things:
    made. cdkd compares it with an identity the failed deploy recorded, such as
    a stream's ARN and creation time or a table's `TableId`.
 
-Even then, `cdkd rollback` keeps the resource while a failed update the run
+Even then, a rollback keeps the resource while a failed update the run
 does not revert may still read it: one whose write AWS may hold, and whose
 recorded reads, or sent values, name the resource. The warning names that
 update as one "whose failed update this rollback has not reverted". Run

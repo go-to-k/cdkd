@@ -1027,6 +1027,21 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(box.value).toBe(true);
   });
 
+  it("a nested child's plan leaves what an unreverted failed update reads to the run, which replays it", async () => {
+    const x = {
+      logicalId: 'X', changeType: 'UPDATE', resourceType: (record('x') as { resourceType: string }).resourceType,
+      physicalId: 'x', previousState: record('x', [], 'old'), attemptedProperties: { Value: 't' }, acceptedWrite: true, reads: ['T'],
+    };
+    const backend = byName({
+      'P~C': {
+        resources: { T: record('t'), X: record('x', [], 'old') },
+        segments: [{ timestamp: 1, runId: 'r1', operations: [op('T', 'CREATE', 't')], failedOperations: [x], reason: 'no-rollback-failure', initialDeploy: false }],
+      },
+    }) as never;
+    const shown = (await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    expect(shown).not.toMatch(/keep +T\b/);
+  });
+
   it("a nested child's write in a newer parent run leaves its readers to the run in an older one", async () => {
     const X = op('X', 'UPDATE', 'x', { previousState: record('x', [], 'old') });
     const segment = (runId: string, timestamp: number, operations: CompletedOperation[]) => ({ timestamp, runId, operations, failedOperations: [], reason: 'no-rollback-failure', initialDeploy: false });

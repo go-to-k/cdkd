@@ -143,8 +143,6 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
 
   it("an attempt's reads leave only where its revert landed whole (#9667)", () => {
     expect(releases).toEqual([
-      // The abandoned call returned failed and marked nothing: AWS took no attempt.
-      { path: 'src/deployment/deploy-engine/rollback/unsettled-revert.ts', guard: 'true' },
       { path: 'src/deployment/rollback-executor/replay-failed.ts', guard: 'revertLanded' },
     ]);
     expect(landedAs).toEqual(["(landed || action === 'skip-failed-noop') && !pending.has(op)"]);

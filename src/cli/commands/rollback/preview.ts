@@ -622,6 +622,8 @@ export async function previewNestedChildRevert(
         ),
         journalOps: segments.flatMap((segment) => segment.operations),
         failedOps: segments[s]!.failedOperations ?? [],
+        // A child's revert replays its failed ops whatever the flags.
+        revertFailed: true,
         orphanLogicalIds: new Set(),
         nested: true,
         wrote: childWrote,

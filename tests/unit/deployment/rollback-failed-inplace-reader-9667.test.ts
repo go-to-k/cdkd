@@ -16,6 +16,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   leftLiveReadersOf,
+  leftLiveReadsOf,
   segmentCleanupOptions,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { registryHolders, type GatedDeleteKind } from '../../../src/deployment/rollback-executor/delete-gate.js';
@@ -190,6 +191,25 @@ describe('a failed UPDATE holds what its attempt reads until its revert lands (#
     expect(calls).toContain('create T');
     // Kept as the reversal's verdict, not as a delete the gate refused.
     expect(warned.filter((l) => l.includes('did not send the Delete'))).toEqual([]);
+  });
+
+  it("saves an unreverted attempt's reads only once its op leaves the journal", () => {
+    const cleanup = segmentCleanupOptions(true, host, undefined, { failedOperations: [failedX()] });
+    const saved = () => leftLiveReadsOf(cleanup.leftLiveReaders, state).filter((r) => r.logicalId === 'T');
+    expect(saved()).toEqual([]);
+    for (const r of cleanup.leftLiveReaders) if (r.revertOf !== undefined) r.leavesJournal = true;
+    expect(saved()).toEqual([expect.objectContaining({ logicalId: 'T', physicalId: 't-1' })]);
+  });
+
+  it('keeps an unknown-reads note of an op beside a known-reads note of the same op', () => {
+    const cleanup = segmentCleanupOptions(true, host, undefined, {
+      failedOperations: [failedX({ reads: [] }), failedX({ reads: undefined })],
+    });
+    const holders = registryHolders(
+      { kind: 'created', logicalId: 'U', physicalId: 'u-1', resourceType: SSM, properties: {} },
+      { leftLiveReaders: cleanup.leftLiveReaders, pending: [] }
+    );
+    expect(holders.attempting).toEqual(['X']);
   });
 
   it('deletes it once the revert lands, holding nothing', async () => {

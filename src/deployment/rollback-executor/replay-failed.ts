@@ -980,7 +980,7 @@ export async function replayFailedOperationsUnbound(
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
     const revertLanded = (landed || action === 'skip-failed-noop') && !pending.has(op);
-    settleRevertedAttempt(options.movedIdCleanups, op, revertLanded);
+    settleRevertedAttempt(options.movedIdCleanups, op, revertLanded, landed);
     newCopies.noteOutcome(op, action, result.skipped > skippedBefore);
     inlinePolicyWriters.noteOutcome(
       op,
