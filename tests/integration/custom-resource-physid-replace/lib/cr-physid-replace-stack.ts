@@ -153,6 +153,7 @@ exports.handler = async (event) => {
       rollback: 4,
       orphan: 5,
       'failed-reader': 6,
+      'attempt-created': 2,
       'interrupt-old': 7,
       'interrupt-new': 7,
       'holder-base': 2,
@@ -188,11 +189,21 @@ exports.handler = async (event) => {
         ...(mode === 'leftover-keeper' && { Round: '3' }),
       },
     });
+    // Created by the deploy whose failed Reader update names it: the rollback must not delete it
+    // while that update stays unreverted.
+    const attempt =
+      mode === 'attempt-created'
+        ? new ssm.CfnParameter(this, 'AttemptTarget', {
+            name: `${root}/attempt-target`,
+            type: 'String',
+            value: 'attempt',
+          })
+        : undefined;
     // Reads Res's physical id, so a rollback that moves Res off an id must ask whether it is read.
     const reader = new cdk.CustomResource(this, 'Reader', {
       serviceToken: provider.serviceToken,
       resourceType: 'Custom::CdkdPhysidReader',
-      properties: { Role: 'reader', Target: res.ref },
+      properties: { Role: 'reader', Target: attempt?.ref ?? res.ref },
     });
     gate.node.addDependency(res);
     gate.node.addDependency(reader);

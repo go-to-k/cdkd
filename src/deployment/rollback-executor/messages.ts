@@ -102,6 +102,9 @@ function recordRollbackDeleteGuards(
 
 export const SKIP_FINAL_SNAPSHOT_FLAG = '--skip-final-snapshot';
 
+/** A holder whose failed update this rollback has not reverted (or not yet): it may use the copy. */
+export const ATTEMPTING = 'whose failed update this rollback has not reverted';
+
 /**
  * Replays state, not template: create refusals only warn. A provider with a create pre-flight
  * refusal must not re-create inside update().

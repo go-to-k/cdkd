@@ -48,6 +48,7 @@ import {
   leftLiveReadsOf,
   segmentCleanupOptions,
 } from '../../rollback-executor/replay-moved-id-cleanup.js';
+import { journaledCopiesOf } from '../../rollback-executor/attempt-reads.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
@@ -206,6 +207,10 @@ async function performRollbackBody(
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState, {
     failedOperations,
+    journaled: journaledCopiesOf([
+      ...(deps.ccCreateSegments?.() ?? []),
+      { operations: completedOperations, failedOperations },
+    ]),
     mayHold: (logicalId) =>
       unsettledRevert !== undefined &&
       (unsettledRevert.stillRunning(logicalId) !== undefined ||

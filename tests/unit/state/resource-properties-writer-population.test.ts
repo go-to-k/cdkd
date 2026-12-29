@@ -211,6 +211,16 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: "A failed op's copy as the left-live registry seeds it, never saved.",
   },
+  'src/deployment/rollback-executor/attempt-reads.ts#attemptReadsReader': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed update's sent leaves as the registry entry its reads hold by, never saved.",
+  },
+  'src/deployment/rollback-executor/attempt-reads.ts#attemptCopy': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed update's attempt as the copy whose reads the journal saves; only the reads are saved.",
+  },
   'src/deployment/rollback-executor/delete-gate.ts#copyOf': {
     sites: 1,
     kind: 'transient',

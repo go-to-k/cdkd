@@ -40,6 +40,7 @@ import {
   noteSavedReads,
   segmentCleanupOptions,
 } from './rollback-executor/replay-moved-id-cleanup.js';
+import { journaledCopiesOf } from './rollback-executor/attempt-reads.js';
 import { splitImportedOps, type RollbackJournalSegment } from '../types/rollback-journal.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
@@ -785,7 +786,7 @@ async function revertNestedChildScoped(args: {
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,
                       base,
-                      segment
+                      { ...segment, journaled: journaledCopiesOf(journal?.segments ?? []) }
                     ),
                   };
                   const below =
