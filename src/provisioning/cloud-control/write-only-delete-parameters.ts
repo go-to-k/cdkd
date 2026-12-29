@@ -241,6 +241,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     'read when an update deletes the action group; the agent delete is its top-level row'
   ),
   notOnDelete('AWS::Cognito::UserPoolUser', 'ForceAliasCreation'),
+  notOnDelete(
+    'AWS::DSQL::Cluster',
+    'Source',
+    'the create-only cluster to copy from; DeleteCluster takes the identifier only'
+  ),
   notOnDelete('AWS::EC2::CapacityReservationFleet', 'NoRemoveEndDate'),
   notOnDelete('AWS::EC2::CapacityReservationFleet', 'RemoveEndDate'),
   notOnDelete('AWS::EC2::TransitGatewayVpcAttachment', 'RemoveSubnetIds'),

@@ -508,6 +508,50 @@ describe('DeployEngine - a child stored inside a parent recreated under the same
     });
   });
 
+  it('an intent definition is re-created with its domain, recording the new CreatedAt', async () => {
+    const DOMAIN_TYPE = 'AWS::CustomerProfiles::Domain';
+    const DEFINITION_TYPE = 'AWS::CustomerProfiles::IntentDefinition';
+    const id = 'my-domain|DEFAULT';
+    const props = {
+      IntentDomain: 'DEFAULT',
+      Intents: [{ PriceSensitivityConfig: { Enabled: true } }],
+    };
+    stateBackend.getState.mockResolvedValue({
+      state: {
+        ...priorState(),
+        resources: {
+          Domain: record('my-domain', DOMAIN_TYPE, { DomainName: 'my-domain' }),
+          Definition: {
+            ...record(id, DEFINITION_TYPE, { DomainName: 'my-domain', ...props }, ['Domain']),
+            attributes: { CreatedAt: 'old' },
+          },
+        },
+      },
+      etag: 'etag-old',
+    });
+    const created = (logicalId: string) =>
+      Promise.resolve(
+        logicalId === 'Domain'
+          ? { physicalId: 'my-domain', attributes: {} }
+          : { physicalId: id, attributes: { CreatedAt: 'new' } }
+      );
+    for (const p of [sdk, cc]) p.create.mockImplementation(created);
+    await makeEngine('Domain', { forceStatefulRecreation: true }).deploy(STACK, {
+      Resources: {
+        Domain: { Type: DOMAIN_TYPE, Properties: { DomainName: 'my-domain' } },
+        Definition: { Type: DEFINITION_TYPE, Properties: { DomainName: { Ref: 'Domain' }, ...props } },
+      },
+    });
+
+    const calls = (fn: 'create' | 'delete', logicalId: string) =>
+      [sdk, cc].flatMap((p) => callsFor(p[fn], logicalId));
+    expect(calls('create', 'Domain')).toHaveLength(1);
+    expect(calls('create', 'Definition')).toHaveLength(1);
+    expect(calls('delete', 'Definition')).toHaveLength(0);
+    expect(saved('Definition')?.physicalId).toBe(id);
+    expect(saved('Definition')?.attributes?.['CreatedAt']).toBe('new');
+  });
+
   it('a permission the same deploy RE-POINTS from a surviving function to the recreated one takes the ordinary replacement, deleting its old statement', async () => {
     const state = priorState();
     state.resources['FnB'] = record('fn-b', FN_TYPE, { FunctionName: 'fn-b' });

@@ -343,6 +343,7 @@ cdkd takes it from the recorded properties.
 | API Gateway (REST) | `AWS::ApiGateway::Method`, `AWS::ApiGateway::Resource`, `AWS::ApiGateway::Deployment`, `AWS::ApiGateway::Stage`, `AWS::ApiGateway::Authorizer`, `AWS::ApiGateway::Model`, `AWS::ApiGateway::RequestValidator` |
 | API Gateway (HTTP) | `AWS::ApiGatewayV2::Integration`, `AWS::ApiGatewayV2::Route`, `AWS::ApiGatewayV2::Stage`, `AWS::ApiGatewayV2::Authorizer` |
 | Cognito | `AWS::Cognito::UserPoolClient`, `AWS::Cognito::UserPoolDomain` |
+| Customer Profiles | `AWS::CustomerProfiles::IntentDefinition` |
 | EC2 | `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPCCidrBlock`, `AWS::EC2::Route`, `AWS::EC2::EIP` |
 | Lake Formation | `AWS::LakeFormation::DataLakeSettings` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::Permission` |
