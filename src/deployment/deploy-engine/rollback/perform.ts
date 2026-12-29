@@ -49,6 +49,11 @@ import {
   segmentCleanupOptions,
 } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { journaledCopiesOf } from '../../rollback-executor/attempt-reads.js';
+import { olderSegmentRestores } from '../../rollback-executor/replay-moved-id-readopt.js';
+import {
+  isSegmentSupersededBySuccess,
+  supersededJournalSegmentsOf,
+} from '../../../types/state/superseded-journal-segments.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
@@ -169,6 +174,7 @@ async function performRollbackBody(
     onRolledBackCreate: (create: RolledBackCreate) => stepCreates.push(create),
     onOrphan: (record: StackOrphanRecord) => stepOrphans.push(record),
   };
+  const stamp = supersededJournalSegmentsOf(previousState);
   const ctx = {
     ...rollbackExecutorContext(deps, previousState, stackName, [
       supersededHost,
@@ -176,6 +182,11 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
+    restoredByOlderSegment: (copy: ResourceState) =>
+      olderSegmentRestores(
+        (deps.ccCreateSegments?.() ?? []).filter((s) => !isSegmentSupersededBySuccess(stamp, s)),
+        copy
+      ),
     ...(hooks && { deleteMarks: hooks.deleteMarks, ...hooks.revertGate }),
     ccCreateHistory: {
       state: previousState,

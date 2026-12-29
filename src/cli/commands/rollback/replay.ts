@@ -1,4 +1,5 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
+import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
@@ -474,6 +475,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       recordEvent: (e) => eventRecorder.record(maskEventTextWithBoundBags(e)),
       finalSnapshotClients,
       skipFinalSnapshot: options.skipFinalSnapshot === true,
+      // The last segment is the one replaying; each is popped once done.
+      restoredByOlderSegment: (copy) => olderSegmentRestores(journal.segments.slice(0, -1), copy),
       ...(options.removeProtection === true && { removeProtection: true }),
       removeProtectionCommand: 'rollback',
       otherStacks: new OtherStackMembers({

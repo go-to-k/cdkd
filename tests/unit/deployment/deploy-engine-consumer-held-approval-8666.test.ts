@@ -60,6 +60,7 @@ describe('--require-approval and an old copy a consumer outside the run uses (#8
   const getState = vi.fn();
   const listStacks = vi.fn();
   const reachedUpdate = vi.fn();
+  const loadRollbackJournal = vi.fn();
 
   function makeEngine(changed: boolean, approval: Record<string, unknown> = {}) {
     const provider = { create: vi.fn(), update: reachedUpdate, delete: del, getAttribute: vi.fn() };
@@ -68,7 +69,7 @@ describe('--require-approval and an old copy a consumer outside the run uses (#8
         getState,
         saveState,
         listStacks,
-        loadRollbackJournal: vi.fn().mockResolvedValue(null),
+        loadRollbackJournal,
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
         warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -76,6 +77,7 @@ describe('--require-approval and an old copy a consumer outside the run uses (#8
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue([]),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {
@@ -161,6 +163,7 @@ describe('--require-approval and an old copy a consumer outside the run uses (#8
     del.mockReset().mockResolvedValue(undefined);
     saveState.mockReset().mockResolvedValue('etag-new');
     reachedUpdate.mockReset().mockRejectedValue(new Error(REACHED));
+    loadRollbackJournal.mockReset().mockResolvedValue(null);
     const state: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
       region: 'us-east-1',
@@ -196,6 +199,55 @@ describe('--require-approval and an old copy a consumer outside the run uses (#8
     );
     expect(approveDeployment).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a copy kept for a consumer', OLD],
+    ['a stale entry a live record holds', NEW],
+  ])('no-change path: a refused output change leaves an earlier failed deploy to roll back: %s (#9713)', async (_n, listed) => {
+    arrange(OLD);
+    const load = getState.getMockImplementation()!;
+    getState.mockImplementation(async (name: string) => {
+      const loaded = await load(name);
+      if (name === STACK_NAME) {
+        loaded.state.outputs = { Dropped: 'x' };
+        loaded.state.supersededResources[0].state = record(listed);
+      }
+      return loaded;
+    });
+    loadRollbackJournal.mockResolvedValue({
+      journalVersion: 1,
+      stackName: STACK_NAME,
+      region: 'us-east-1',
+      segments: [
+        {
+          timestamp: 1000,
+          runId: 'run-failed',
+          reason: 'no-rollback-failure',
+          operations: [
+            {
+              logicalId: 'Other',
+              changeType: 'UPDATE',
+              resourceType: 'Custom::Tenant',
+              physicalId: 't-2',
+              properties: {},
+              previousState: { ...record('t-1'), resourceType: 'Custom::Tenant' },
+              wasReplaced: true,
+              oldPhysicalIdLeftForCleanup: true,
+            },
+          ],
+        },
+      ],
+    });
+    const approveDeployment = vi.fn(async () => false);
+    await expect(
+      makeEngine(false, { requireApproval: 'any-change', approveDeployment }).deploy(
+        STACK_NAME,
+        template
+      )
+    ).rejects.toThrow(/was not approved/);
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    expect(saveState).not.toHaveBeenCalled();
   });
 
   it('no-change path: asks when no consumer names it', async () => {

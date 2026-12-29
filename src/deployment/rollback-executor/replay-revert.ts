@@ -28,7 +28,13 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { redactRollbackRecord } from './replay-secrets.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
+import { nothingToRevert, templatePoliciesDiffer, withPreviousPolicies } from './plan/classify.js';
 import { noteLeftLiveCopy, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import {
+  movedOffIdAlreadyDeleted,
+  movedOffIdWasReused,
+  replayMovedIdReadopt,
+} from './replay-moved-id-readopt.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   requireRestorableBaseline,
@@ -478,6 +484,20 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   if (rollbackCannotAddress(current, op.resourceType, op.provisionedBy, current.physicalId)) {
     skipUnaddressableReplay(s, logger, op, 'restore');
     return;
+  }
+  if (movedIdLeftForCleanup(op)) {
+    if (!movedOffIdAlreadyDeleted(s, previousState) && !movedOffIdWasReused(s, previousState)) {
+      await replayMovedIdReadopt(s, current);
+      return;
+    }
+    if (nothingToRevert(op, current)) {
+      if (templatePoliciesDiffer(current, previousState)) {
+        stateResources[op.logicalId] = withPreviousPolicies(current, previousState);
+        await afterOp?.(op.logicalId);
+      }
+      logger.debug(safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} already reverted, skipping`);
+      return;
+    }
   }
   const { provider, provisionedBy: revertVia } = ctx.providerRegistry.getProviderFor({
     resourceType: op.resourceType,

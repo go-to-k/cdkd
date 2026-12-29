@@ -43,12 +43,14 @@ NAME_4="${STACK}-name-4"
 NAME_5="${STACK}-name-5"
 NAME_6="${STACK}-name-6"
 NAME_7="${STACK}-name-7"
+NAME_8="${STACK}-name-8"
 NAME_9="${STACK}-name-9"
 # Must match lib/cr-physid-replace-stack.ts.
 HOLDER_ID="Holder"
 HOLDER_2="${STACK}-holder-2"
 HOLDER_9="${STACK}-holder-9"
 LATE_ID="Late"
+MINTED_ID="Minted"
 LEAF_ID="Leaf"
 KEEPER_ID="Keeper"
 LEAF_A="${ROOT}/leaf-a"
@@ -229,6 +231,23 @@ if [ "$(param_value reader)" != "${NAME_1}" ]; then
 fi
 echo "    OK: PREMISE — res/${NAME_1} written, ${CR_ID} records ${NAME_1}, ${READER_ID} names it"
 
+minted_recorded() {
+  state_json | jq -r --arg id "${MINTED_ID}" '.resources[$id].physicalId'
+}
+minted_live() {
+  aws ssm get-parameters-by-path --path "${ROOT}/minted" --region "${REGION}" \
+    --query 'sort(Parameters[].Name)' --output text
+}
+MINTED_1=$(minted_recorded)
+if [ "$(minted_live)" != "${ROOT}/minted/${MINTED_1}" ]; then
+  echo "FAIL: PREMISE not met — ${MINTED_ID} records '${MINTED_1}', but the handler made '$(minted_live)'" >&2
+  exit 1
+fi
+# What a user keeps in the object the handler made: a re-made one holds 'empty'.
+aws ssm put-parameter --name "${ROOT}/minted/${MINTED_1}" --value user-data --type String \
+  --overwrite --region "${REGION}" >/dev/null
+echo "    OK: PREMISE — ${MINTED_ID} records ${MINTED_1}, now holding user data"
+
 echo "==> Phase 2: redeploy (Name = ${NAME_2}) — the Update answers a new physical id"
 set +e
 UPDATE_OUT=$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -308,8 +327,8 @@ if ! param_present "updated/${NAME_2}"; then
   exit 1
 fi
 UPDATED_FROM=$(param_value "updated/${NAME_2}")
-if [ "${UPDATED_FROM}" != "${NAME_4}" ]; then
-  echo "FAIL (#6120): the rollback did not send ${NAME_4} an Update back to ${NAME_2} (updated/${NAME_2} names '${UPDATED_FROM}', expected ${NAME_4})" >&2
+if [ "${UPDATED_FROM}" != "${NAME_1}" ]; then
+  echo "FAIL (#9713): the rollback sent an Update that answered ${NAME_2} (updated/${NAME_2} names '${UPDATED_FROM}', expected Phase 2's ${NAME_1})" >&2
   exit 1
 fi
 STATE_2B=$(state_json)
@@ -342,7 +361,27 @@ if [ "${PENDING_2B}" != "0" ]; then
   echo "FAIL (#6120): state still lists ${PENDING_2B} superseded resource(s) after the rollback's cleanup" >&2
   exit 1
 fi
-echo "    OK: the rollback Updated ${NAME_4} back to ${NAME_2}, then deleted ${NAME_4}; state records ${NAME_2}, nothing pending"
+echo "    OK: the rollback went back to ${NAME_2} with no Update, then deleted ${NAME_4}; state records ${NAME_2}, nothing pending"
+if ! grep -qF "Resource ${MINTED_ID} was replaced: ${MINTED_1} -> minted-" <<<"${ROLLBACK_TXT}"; then
+  echo "FAIL: PREMISE not met — the forward Update did not move ${MINTED_ID} off ${MINTED_1}" >&2
+  exit 1
+fi
+assert_minted_kept() { # usage: assert_minted_kept "<when>"
+  if [ "$(minted_recorded)" != "${MINTED_1}" ]; then
+    echo "FAIL (#9713): ${MINTED_ID} records '$(minted_recorded)' after $1, expected ${MINTED_1}" >&2
+    exit 1
+  fi
+  if [ "$(minted_live)" != "${ROOT}/minted/${MINTED_1}" ]; then
+    echo "FAIL (#9713): after $1 the handler's objects are '$(minted_live)', expected only ${ROOT}/minted/${MINTED_1}" >&2
+    exit 1
+  fi
+  if [ "$(param_value "minted/${MINTED_1}")" != "user-data" ]; then
+    echo "FAIL (#9713): ${MINTED_1} lost its user data after $1" >&2
+    exit 1
+  fi
+}
+assert_minted_kept "the automatic rollback"
+echo "    OK: ${MINTED_ID} is back on ${MINTED_1} with its user data; the object the failed deploy made is gone"
 READER_2B=$(param_value reader)
 if [ "${READER_2B}" != "${NAME_2}" ]; then
   echo "FAIL: ${READER_ID} names '${READER_2B}' after the automatic rollback, expected ${NAME_2}" >&2
@@ -468,6 +507,8 @@ if [ "${PENDING_2E}" != "0" ]; then
   exit 1
 fi
 echo "    OK: ${READER_ID} back on ${NAME_2}; ${NAME_5} deleted; nothing pending"
+assert_minted_kept "the next clean deploy"
+echo "    OK: the clean deploy left ${MINTED_1} and its user data alone"
 
 echo "==> Phase 2f: --no-rollback redeploy (Name = ${NAME_6}); ${READER_ID}'s update writes ${NAME_6}, then fails"
 aws ssm put-parameter --name "${ROOT}/fail-reader-after" --value yes --type String \
@@ -809,7 +850,7 @@ if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" 
 fi
 echo "    OK: PREMISE — ${LEAF_ID} on ${LEAF_B}, ${KEEPER_ID} on ${KEEPER_B}, two segments"
 
-echo "==> Phase 2i: cdkd rollback, interrupted while it reverts ${KEEPER_ID}, leaves ${KEEPER_B} live with no record"
+echo "==> Phase 2i: cdkd rollback, interrupted once ${KEEPER_ID} is back on its old id, leaves ${KEEPER_B} live with no record"
 aws ssm put-parameter --name "${ROOT}/slow-keeper" --value yes --type String \
   --overwrite --region "${REGION}" >/dev/null
 gone_probe aws ssm get-parameter --name "${ROOT}/release-keeper" --region "${REGION}" || {
@@ -827,14 +868,15 @@ waited=0
 until param_present pausing-keeper; do
   if ! kill -0 "${INT_PID}" 2>/dev/null || [ "${waited}" -ge 180 ]; then
     cat "${INT_LOG}"
-    echo "FAIL: PREMISE not met — the rollback never reached ${KEEPER_ID}'s slow revert" >&2
+    echo "FAIL: PREMISE not met — the rollback never reached Anchor's slow revert" >&2
     exit 1
   fi
   sleep 2
   waited=$((waited + 2))
 done
-# Keeper's revert is held until release-keeper exists: the interrupt is in before it returns, so
-# the cleanup sends the id it moves off nothing, and the older segment is not replayed.
+# Anchor's revert, which follows Keeper's, is held until release-keeper exists: the interrupt is in
+# before it returns, so the cleanup sends the id Keeper left nothing, and the older segment is not
+# replayed.
 kill -TERM "${INT_PID}" 2>/dev/null || true
 sleep 2
 aws ssm put-parameter --name "${ROOT}/release-keeper" --value yes --type String \
@@ -919,6 +961,55 @@ assert_gone "${LEAF_A} outlived the clean deploy" aws ssm get-parameter --name "
 assert_gone "${LEAF_B} outlived the clean deploy" aws ssm get-parameter --name "${LEAF_B}" --region "${REGION}"
 echo "    OK: Phase 2i left nothing behind"
 
+echo "==> Phase 2j: two failed deploys: ${CR_ID} moves to ${NAME_8}, then answers ${NAME_2} again"
+for reuse in reuse-away reuse-back; do
+  set +e
+  REUSE_OUT=$(CDKD_TEST_UPDATE="${reuse}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+  REUSE_RC=$?
+  set -e
+  echo "${REUSE_OUT}"
+  if [ "${REUSE_RC}" -eq 0 ]; then
+    echo "FAIL: PREMISE not met — the ${reuse} deploy succeeded, but Gate must fail it" >&2
+    exit 1
+  fi
+done
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ] ||
+  [ "$(param_value "updated/${NAME_2}")" != "${NAME_8}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} did not move to ${NAME_8} and back to ${NAME_2}" >&2
+  exit 1
+fi
+aws ssm put-parameter --name "${ROOT}/res/${NAME_2}" --value user-data --type String \
+  --overwrite --region "${REGION}" >/dev/null
+
+if [ "$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq -r '.segments | length')" != "2" ]; then
+  echo "FAIL: PREMISE not met — the journal does not hold two segments" >&2
+  exit 1
+fi
+
+echo "==> Phase 2j: cdkd rollback keeps ${NAME_2}, which the older segment goes back to"
+# Gate's failed update may read the ids, which holds their deletes until it is reverted.
+REUSE_RB=$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1) || {
+  echo "${REUSE_RB}"
+  echo "FAIL: the rollback of the two failed deploys failed" >&2
+  exit 1
+}
+echo "${REUSE_RB}"
+if param_present "deleted/${NAME_2}" || [ "$(param_value "res/${NAME_2}")" != "user-data" ]; then
+  echo "FAIL (#9713): the rollback deleted ${NAME_2}, the object it went back to" >&2
+  exit 1
+fi
+if ! param_present "deleted/${NAME_8}" || param_present "res/${NAME_8}"; then
+  echo "FAIL (#9713): ${NAME_8}, which the first failed deploy made, was not sent its Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '[.resources[$id].physicalId, (.supersededResources // [] | length)] | join(" ")')" != "${NAME_2} 0" ]; then
+  echo "FAIL (#9713): state does not record ${NAME_2} alone after the rollback" >&2
+  exit 1
+fi
+echo "    OK: ${CR_ID} is back on ${NAME_2} with its user data; ${NAME_8} is deleted; nothing pending"
+
 echo "==> Phase 2g: two failed deploys: ${CR_ID} moves to ${NAME_7}, then ${LATE_ID} is created reading it"
 for round in interrupt-old interrupt-new; do
   set +e
@@ -953,12 +1044,14 @@ gone_probe aws ssm get-parameter --name "${ROOT}/release-pause" --region "${REGI
   echo "FAIL: PREMISE not met — ${ROOT}/release-pause exists before the interrupt" >&2
   exit 1
 }
+# Gate's failed update may read Pause and Tail, which holds their deletes until it is reverted.
 INT_LOG=$(mktemp)
 INT_PID=""
 node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --orphan "${LATE_ID}" \
+  --revert-failed \
   --force >"${INT_LOG}" 2>&1 &
 INT_PID=$!
 waited=0
@@ -1025,6 +1118,7 @@ RR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --orphan "${LATE_ID}" \
+  --revert-failed \
   --force 2>&1)
 RR_RC=$?
 set -e
@@ -1148,7 +1242,7 @@ if ! param_present "deleted/${NAME_3}"; then
   echo "FAIL: ${NAME_3} did not get its Delete from the destroy" >&2
   exit 1
 fi
-for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}"; do
+for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}" "${NAME_8}"; do
   assert_gone "res/${name} still exists after the clean destroy (orphan)" \
     aws ssm get-parameter --name "${ROOT}/res/${name}" --region "${REGION}"
 done
@@ -1175,11 +1269,11 @@ echo "    OK: every id got its Delete; functions, roles, parameters and the stat
 trap - EXIT INT TERM
 sweep_params
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}"; do
+for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}" "${NAME_8}"; do
   assert_gone "marker ${ROOT}/deleted/${name} survived the sweep" \
     aws ssm get-parameter --name "${ROOT}/deleted/${name}" --region "${REGION}"
 done
-for name in "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}"; do
+for name in "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}" "${NAME_8}"; do
   assert_gone "marker ${ROOT}/updated/${name} survived the sweep" \
     aws ssm get-parameter --name "${ROOT}/updated/${name}" --region "${REGION}"
 done
@@ -1193,4 +1287,4 @@ if [ -n "${LEFT_GROUPS}" ]; then
 fi
 
 echo ""
-echo "[verify] PASS — custom-resource-physid-replace (#6117: the old physical id gets a Delete with the old properties after the Update; a failed deploy keeps it for destroy, which deletes it first; #6120: the automatic rollback Updates the new id back and deletes it; #9470: cdkd rollback keeps the id it moved off while an --orphan reader names it; #9515: also for a failed update it left, and on a re-run after an interrupt)"
+echo "[verify] PASS — custom-resource-physid-replace (#6117: the old physical id gets a Delete with the old properties after the Update; a failed deploy keeps it for destroy, which deletes it first; #9713: a rollback goes back to the old object without calling the handler, deletes the new one, and keeps an id an older failed deploy goes back to; #9470: cdkd rollback keeps the id it moved off while an --orphan reader names it; #9515: also for a failed update it left, and on a re-run after an interrupt)"

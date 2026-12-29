@@ -89,6 +89,8 @@ export class ReplacementRunState {
   updateWasReplaced = new Map<string, boolean>();
 
   oldIdLeftForCleanup = new Set<string>();
+  /** Of `oldIdLeftForCleanup`: those whose old id was sent its `Delete`. */
+  oldIdDeleteSent = new Set<string>();
 
   inPlaceCreateOnlyPaths = new Map<string, ReadonlyArray<readonly string[]> | 'all'>();
 

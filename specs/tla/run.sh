@@ -245,6 +245,9 @@ BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-i
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
+# moved-id-revert/CdkdMovedIdRevert.tla (#9713).
+CI_CONFIGS="$CI_CONFIGS moved-id-revert/V"
+BUG_CONFIGS="$BUG_CONFIGS moved-id-revert/V-prefix:CommittedStays moved-id-revert/V-hold-prefix:RecordLive moved-id-revert/V-stamp-prefix:RecordLive"
 # ecs-protection/CdkdEcsProtection.tla (#9123).
 CI_CONFIGS="$CI_CONFIGS ecs-protection/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-owner:NoStrippedProtection ecs-protection/E-task:NoKilledTask"
@@ -425,6 +428,7 @@ module_for() {
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     destroy-interrupt) echo CdkdDestroyInterrupt.tla ;;
     nested-detach) echo CdkdNestedDetach.tla ;;
+    moved-id-revert) echo CdkdMovedIdRevert.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
