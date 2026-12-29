@@ -33,6 +33,8 @@ export interface RollbackStepSaves {
   save(progress: RollbackProgress): Promise<boolean>;
   /** Never throws; runs before each save, so a re-run knows the copies this rollback re-created. */
   saveRecreatedCopies?(progress: RollbackProgress): Promise<void>;
+  /** Without a segment, what the last step left live declines the final save. */
+  flushReads?(progress: RollbackProgress): Promise<void>;
   /** What it left live did not reach the journal: no save may drop the records of it. */
   readsUnsaved?(): boolean;
   /** The reads its segment holds: a settle replacing that segment carries them on. */
@@ -82,7 +84,10 @@ export function rollbackStepHooks(
     },
     saved: () => landed,
     flushEvidence: async () => {
-      const flush = chain.then(() => steps.saveRecreatedCopies?.(progress));
+      const flush = chain.then(async () => {
+        await steps.saveRecreatedCopies?.(progress);
+        await steps.flushReads?.(progress);
+      });
       chain = flush.catch(() => undefined);
       await chain;
     },
