@@ -77,7 +77,7 @@ export interface ResourceState {
 
   /**
    * Changed or added keys whose read right after the write did not show the sent value; read via
-   * `sentUnshownKeysOf`. `drift --revert` refuses one and marks it unsettled. Key names only.
+   * `sentUnshownKeysOf`. Revert refuses a key still unconfirmed by the saved read. Key names only.
    */
   sentUnshownKeys?: string[];
 

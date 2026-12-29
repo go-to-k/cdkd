@@ -4036,8 +4036,10 @@ if ! jq -e --arg lid "${RO_LID}" \
   echo "      (the deploy-time capture is expected to have written one; without it this phase cannot prove freshness)" >&2
   exit 1
 fi
+# Under a key the template does not declare: refresh-observed keeps the recorded
+# value of a declared property AWS holds differently.
 jq --arg lid "${RO_LID}" \
-  '.resources[$lid].observedProperties.Environment.Variables.SSM_VALUE = "STALE-SENTINEL"' \
+  '.resources[$lid].observedProperties.CdkdStaleSentinel = "STALE-SENTINEL"' \
   "${RO_STAMP_BEFORE}" > "${RO_STAMP_AFTER}"
 if ! grep -q 'STALE-SENTINEL' "${RO_STAMP_AFTER}"; then
   echo "FAIL: the sentinel stamp produced no sentinel — jq path expression is wrong" >&2
@@ -4063,6 +4065,8 @@ RO_OBSERVED=$(printf '%s' "${RO_STATE}" \
   | jq -c '.state.resources | to_entries[]
              | select(.value.resourceType=="AWS::Lambda::Function")
              | .value.observedProperties.Environment.Variables' | head -1)
+RO_SENTINEL=$(printf '%s' "${RO_STATE}" \
+  | jq -r --arg lid "${RO_LID}" '.state.resources[$lid].observedProperties.CdkdStaleSentinel // empty')
 # A missing / null observed bag would make every assertion below vacuously
 # pass, so the run FAILS instead: `LambdaFunctionProvider.readCurrentState`
 # reports `Environment.Variables`, and if that ever stops being true this arm
@@ -4081,7 +4085,7 @@ RO_PASSWORD_STAGED=$(printf '%s' "${RO_OBSERVED}" | jq -r '.SECRET_PASSWORD_STAG
 refresh_fail=0
 # The staleness guard's payoff: the sentinel is only gone if this command
 # actually re-read AWS and rewrote the bag.
-if grep -q 'STALE-SENTINEL' <<< "${RO_OBSERVED}"; then
+if [ -n "${RO_SENTINEL}" ]; then
   echo "FAIL: refresh-observed did not rewrite observedProperties — the staleness sentinel survived" >&2
   echo "      (every redaction assertion below would have passed on the deploy-time bag)" >&2
   refresh_fail=1
@@ -4356,9 +4360,10 @@ fi
 # WHICH ARMS DISCRIMINATE. On `origin/main` before this fix, PUBLIC_URL takes the
 # expression and SSM_VALUE takes its parameter's expression too (the refused
 # leaf LEARNED a needle from the public value and the scan propagated it). Both
-# arms below assert the opposite, so both are red there. The observed side of
-# both keys is STAMPED with a sentinel first, so a refresh that wrote nothing
-# cannot pass them by leaving the earlier resolved values in place. DB_URL is
+# arms below assert the opposite, so both are red there. The observed side is
+# STAMPED with a sentinel first, at PUBLIC_URL and at a key the template does not
+# declare (SSM_VALUE would keep a recorded value that AWS holds differently), so
+# a refresh that wrote nothing cannot pass by leaving earlier values in place. DB_URL is
 # the NEGATIVE CONTROL in the same run: a SecureString mixed leaf, asked about
 # the same way, must still take its expression — the proof must never admit a
 # `SecureString`.
@@ -4388,7 +4393,7 @@ fi
 jq --arg lid "${F3_LID}" --arg expr "${EXPECTED_PUBLIC_URL_EXPR}" --arg s "${F3_SENTINEL}" \
   '.resources[$lid].properties.Environment.Variables.PUBLIC_URL = $expr
    | .resources[$lid].observedProperties.Environment.Variables.PUBLIC_URL = $s
-   | .resources[$lid].observedProperties.Environment.Variables.SSM_VALUE = $s' \
+   | .resources[$lid].observedProperties.CdkdStaleSentinel = $s' \
   "${F3_BEFORE}" > "${F3_STAMPED}"
 if ! grep -qF "${EXPECTED_PUBLIC_URL_EXPR}" "${F3_STAMPED}" \
    || [ "$(grep -oF "${F3_SENTINEL}" "${F3_STAMPED}" | wc -l | tr -d ' ')" != "2" ]; then
