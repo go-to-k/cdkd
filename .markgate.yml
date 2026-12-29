@@ -583,6 +583,7 @@ gates:
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # shared-create/CdkdSharedCreate.tla (#9709).
       - "src/deployment/same-id-holder.ts"
+      - "src/deployment/stack-tree-records.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
       - "src/deployment/same-content-versions.ts"
       # ledger-entry/CdkdLedgerEntry.tla (#9145).

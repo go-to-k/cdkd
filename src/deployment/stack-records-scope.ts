@@ -3,6 +3,9 @@ import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 export interface StackRecordsView {
+  readonly stackName?: string;
+  /** A rollback: the stacks end with the records they started from. */
+  readonly replaying?: true;
   readonly ccCreateKeys?: CcCreateKeys;
   /** Only the current create-first call may match this unsettled holder. */
   readonly replacing?: readonly [string, ResourceState];
@@ -235,12 +238,14 @@ export function deployStackRecordsView(
   pendingObservedKeyDropped?: (logicalId: string, key: string) => void,
   deletedBeforeCreate?: ReadonlySet<string>,
   history?: CcCreateHistory,
-  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1]
+  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1],
+  stackName?: string
 ): StackRecordsView {
   const settled = (): Array<[string, ResourceState]> =>
     Object.entries(records).filter(([lid]) => !unsettled(lid));
   const ccCreateKeys = new CcCreateKeys(records, deletedBeforeCreate, history, before);
   return {
+    ...(stackName !== undefined && { stackName }),
     ccCreateKeys,
     ...(inFlight && { inFlight, waiting: new Map<string, string>() }),
     ...(writtenFresh && { writtenFreshThisRun: writtenFresh }),
@@ -271,7 +276,10 @@ export function deployStackRecordsView(
 }
 
 export function destroyStackRecordsView(records: Record<string, ResourceState>): StackRecordsView {
+  // Bound around the delete of a nested stack: a rollback destroys the one it had created.
+  const replaying = getStackRecords()?.replaying;
   return {
+    ...(replaying === true && { replaying }),
     runKey: records,
     live: () => Object.entries(records),
     survivors: () =>
@@ -317,6 +325,7 @@ export function replayStackRecordsView(
     kept
   );
   return {
+    replaying: true,
     ccCreateKeys,
     runKey: records,
     recordMovedId: movedIdWriter(records, ccCreateKeys),

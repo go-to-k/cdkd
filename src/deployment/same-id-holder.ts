@@ -14,7 +14,9 @@ import {
   awaitInFlightSibling,
   getStackRecords,
   type InFlightWrite,
+  withStackRecords,
 } from './stack-records-scope.js';
+import { treeRecordsFor } from './stack-tree-records.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 
 interface DeletedCopy {
@@ -126,6 +128,8 @@ export function leavingSharedIds(
         properties: copy.properties ?? properties,
         provisionedBy: copy.provisionedBy,
       };
+      const records = await treeRecordsFor(resourceType);
+      throwIfDeadlineExpired();
       const view = getStackRecords();
       const waitedFor = new Set<string>();
       // Look again after each wait: another may have started. No await after the last look.
@@ -134,9 +138,13 @@ export function leavingSharedIds(
         await awaitInFlightSibling(view!, logicalId, sibling);
         throwIfDeadlineExpired();
       }
-      const holder = survivorNamingSameResource(logicalId, deleted);
+      const holder = withStackRecords(records, () =>
+        survivorNamingSameResource(logicalId, deleted)
+      );
       if (holder === undefined) {
-        return provider.delete(logicalId, physicalId, resourceType, properties, context);
+        return withStackRecords(records, () =>
+          provider.delete(logicalId, physicalId, resourceType, properties, context)
+        );
       }
       getLogger().info(
         safeMsg`${logicalId} (${resourceType}): ${holder} of this stack names the same resource, so it was left in place`

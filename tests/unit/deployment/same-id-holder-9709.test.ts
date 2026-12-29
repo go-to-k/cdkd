@@ -22,6 +22,7 @@ import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   ID_NOT_WHOLE_TYPES,
   PROVIDER_SETTLED_SHARED_TYPES,
+  SAME_ID_ON_CREATE_TYPES,
 } from '../../../src/deployment/shared-id-types.js';
 import { EQUAL_ID_HOOK_TYPES } from '../../../src/deployment/type-change-guard.js';
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
@@ -194,6 +195,10 @@ describe('a delete leaves the object another surviving record names', () => {
       .filter(([, r]) => r.guard?.kind === 'holder-check' || r.guard?.kind === 'recorded')
       .map(([type]) => type);
     expect([...PROVIDER_SETTLED_SHARED_TYPES].sort()).toEqual(own.sort());
+    const engine = Object.entries(HELD_KEY_CREATES)
+      .filter(([, r]) => r.verdict === 'adopts-same-id' && r.guard?.kind === 'engine')
+      .map(([type]) => type);
+    expect([...SAME_ID_ON_CREATE_TYPES].sort()).toEqual(engine.sort());
   });
 });
 

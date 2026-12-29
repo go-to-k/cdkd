@@ -3723,6 +3723,7 @@
         "identical-create-rename",
         "import-migrate-vpc",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "tags-propagation"
       ],
       "signals": {
@@ -3758,6 +3759,9 @@
         "migrate-from-cfn": [
           "l1"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "tags-propagation": [
           "l1"
         ]
@@ -3772,7 +3776,8 @@
         "ec2-vpc",
         "getatt-vpc-managed-policy",
         "identical-create-rename",
-        "migrate-from-cfn"
+        "migrate-from-cfn",
+        "nested-stack-move-holder"
       ],
       "signals": {
         "declared-default-in-place": [
@@ -3798,6 +3803,9 @@
         "migrate-from-cfn": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ]
       }
     },
@@ -4455,6 +4463,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
@@ -4790,6 +4799,9 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
@@ -5557,6 +5569,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
         "nlb-eip-destroy",
@@ -5982,6 +5995,9 @@
         "neptune-restore": [
           "l2"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
@@ -6278,6 +6294,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
@@ -6596,6 +6613,9 @@
         "neptune-restore": [
           "l2"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
@@ -6880,6 +6900,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
         "nlb-eip-destroy",
@@ -7385,6 +7406,9 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
@@ -9786,7 +9810,8 @@
         "iam-user-group-fix-forward-orphan",
         "identical-create-rename",
         "import-attribute-readback-misc",
-        "infra-security"
+        "infra-security",
+        "nested-stack-move-holder"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-2": [
@@ -9837,6 +9862,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ]
       }
     },
@@ -11146,6 +11174,7 @@
         "import-attribute-readback-misc",
         "import-heal-prefix-record",
         "infra-security",
+        "nested-stack-move-holder",
         "rollback-type-change-same-id",
         "schema-v18-to-v19-migration"
       ],
@@ -11223,6 +11252,9 @@
         "infra-security": [
           "l2"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "rollback-type-change-same-id": [
           "l2",
           "literal"
@@ -11243,7 +11275,8 @@
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
         "identical-create-rename",
-        "infra-security"
+        "infra-security",
+        "nested-stack-move-holder"
       ],
       "signals": {
         "drift-verbatim-readback": [
@@ -11272,6 +11305,9 @@
         ],
         "infra-security": [
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ]
       }
     },
@@ -14623,6 +14659,7 @@
         "migrate-from-cfn",
         "monitoring",
         "nested-stack-3level",
+        "nested-stack-move-holder",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "orphan-replaced-resource",
@@ -14843,6 +14880,9 @@
         ],
         "nested-stack-3level": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-named-producer": [
           "l1",
@@ -15196,6 +15236,7 @@
         "nested-cleanup-at-root",
         "nested-required-preflight",
         "nested-retained-child",
+        "nested-stack-move-holder",
         "nested-stack-rollback",
         "noecho-named-producer",
         "noecho-parameter-masking",
@@ -15667,6 +15708,9 @@
         "nested-retained-child": [
           "l1"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "nested-stack-rollback": [
           "l1"
         ],
@@ -15972,6 +16016,7 @@
         "import-migrate-removed-resource",
         "local-aws-emulator",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "replaced-queue-topic-failed-rollback",
         "require-approval-broadening",
         "rollback-lost-copy-settle",
@@ -16009,6 +16054,9 @@
         "migrate-from-cfn": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "replaced-queue-topic-failed-rollback": [
           "literal"

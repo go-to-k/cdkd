@@ -542,6 +542,7 @@ nested-retained-child	2026-12-28T18:00:42Z	PASS	219	verify.sh	PR 9644: rc ok, or
 nested-stack	2026-12-29T16:43:13Z	PASS	76	verify.sh	PR 9699 at b54647b20d: us-west-2, rc ok, orph clean
 nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
+nested-stack-move-holder	2026-12-29T20:16:29Z	PASS	245	verify.sh	new fixture (#9720): rc ok, destroy 0 errors, 0 orphans
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-29T16:28:03Z	PASS	469	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
 nested-stack-secret	2026-12-29T16:24:13Z	PASS	239	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean

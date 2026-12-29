@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from 'vite-plus/test';
+import {
+  NestedCleanupQueue,
+  withNestedCleanupQueue,
+} from '../../../src/deployment/nested-cleanup-scope.js';
+import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
+import {
+  deployStackRecordsView,
+  destroyStackRecordsView,
+  replayStackRecordsView,
+  type StackRecordsView,
+  withStackRecords,
+} from '../../../src/deployment/stack-records-scope.js';
+import {
+  withNestedStackContext,
+  type NestedStackProviderContext,
+} from '../../../src/provisioning/nested-stack-context.js';
+import { membersHeldBySurvivors } from '../../../src/provisioning/surviving-holders.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const ENTRY = 'AWS::EC2::NetworkAclEntry';
+const ASSOCIATION = 'AWS::EC2::SubnetRouteTableAssociation';
+const ROW = 'AWS::CloudFormation::Stack';
+type Bag = Record<string, ResourceState>;
+
+const record = (resourceType: string, physicalId: string, properties = {}): ResourceState =>
+  ({ resourceType, physicalId, properties, attributes: {}, dependencies: [] }) as ResourceState;
+const row = (name: string): ResourceState => record(ROW, `arn:cdkd:${name}`);
+
+interface Tree {
+  /** What S3 holds, by stack. */
+  readonly saved: Record<string, Bag>;
+  readonly views?: Record<string, StackRecordsView>;
+  /** Without a deploy around it, as `cdkd rollback` and `cdkd destroy` run. */
+  readonly noDeploy?: true;
+}
+
+/** Deletes `type` / `id` from `stack` and answers whether AWS was asked, and which states were read. */
+async function deleteFrom(
+  tree: Tree,
+  stack: string,
+  view: StackRecordsView,
+  type: string,
+  id: string,
+  seen?: () => void
+): Promise<{ sent: boolean; read: string[] }> {
+  const read: string[] = [];
+  const getState = vi.fn((name: string) => {
+    read.push(name);
+    const resources = tree.saved[name];
+    return Promise.resolve(resources === undefined ? null : { state: { resources }, etag: 'e' });
+  });
+  const remove = vi.fn(() => {
+    seen?.();
+    return Promise.resolve();
+  });
+  const provider = { delete: remove } as unknown as ResourceProvider;
+  const context = {
+    parentStackName: stack,
+    parentRegion: 'us-east-1',
+    stateBackend: { getState },
+  } as unknown as NestedStackProviderContext;
+  const queue = new NestedCleanupQueue();
+  for (const [name, bound] of Object.entries(tree.views ?? {})) queue.tree.views.set(name, bound);
+  const run = (): Promise<unknown> =>
+    withNestedStackContext(context, () =>
+      withStackRecords(view, () => leavingSharedIds(provider, {}).delete('Moved', id, type, {}))
+    );
+  await (tree.noDeploy ? run() : withNestedCleanupQueue(queue, run));
+  return { sent: remove.mock.calls.length > 0, read };
+}
+
+const deploying = (after: Bag, before: Bag): StackRecordsView =>
+  deployStackRecordsView(
+    after,
+    before,
+    new Set(Object.keys(before).filter((lid) => !Object.hasOwn(after, lid)))
+  );
+
+describe('an object two stacks of one nested tree name (#9720)', () => {
+  for (const [type, id] of [
+    [ENTRY, 'acl-1|100|false'],
+    [ASSOCIATION, 'rtbassoc-1'],
+  ] as const) {
+    const moved = { Moved: record(type, id) };
+    const parentBefore = { C: row('P~C'), ...moved };
+
+    describe(type, () => {
+      it('is left when it moved into a nested stack', async () => {
+        const parent = deploying({ C: row('P~C') }, parentBefore);
+        const views = { P: parent, 'P~C': deploying(moved, {}) };
+        const result = await deleteFrom({ saved: {}, views }, 'P', parent, type, id);
+        expect(result).toEqual({ sent: false, read: [] });
+      });
+
+      it('is left when it moved out of a nested stack', async () => {
+        const child = deploying({}, moved);
+        const views = { P: deploying(parentBefore, { C: row('P~C') }), 'P~C': child };
+        const result = await deleteFrom({ saved: {}, views }, 'P~C', child, type, id);
+        expect(result).toEqual({ sent: false, read: [] });
+      });
+
+      it('is left when it moved between two nested stacks, at any depth', async () => {
+        const from = deploying({}, moved);
+        const views = {
+          P: deploying({ C: row('P~C'), D: row('P~D') }, {}),
+          'P~C': from,
+          'P~D': deploying({ G: row('P~D~G') }, {}),
+          'P~D~G': deploying(moved, {}),
+        };
+        const result = await deleteFrom({ saved: {}, views }, 'P~C', from, type, id);
+        expect(result.sent).toBe(false);
+      });
+
+      it('is left when an interrupted deploy had already put it into a nested stack', async () => {
+        const parent = deploying({ C: row('P~C') }, parentBefore);
+        const tree = { saved: { 'P~C': moved }, views: { P: parent } };
+        const result = await deleteFrom(tree, 'P', parent, type, id);
+        expect(result).toEqual({ sent: false, read: ['P~C'] });
+      });
+
+      it('is left when its nested stack is destroyed by the deploy that moved it out', async () => {
+        const views = { P: deploying(moved, { C: row('P~C') }) };
+        const gone = destroyStackRecordsView(moved);
+        const result = await deleteFrom({ saved: {}, views }, 'P~C', gone, type, id);
+        expect(result.sent).toBe(false);
+      });
+
+      it('is deleted when no other stack names it', async () => {
+        const parent = deploying({ C: row('P~C') }, parentBefore);
+        const other = { Moved: record(type, `${id}-other`) };
+        const views = { P: parent, 'P~C': deploying(other, {}) };
+        const result = await deleteFrom({ saved: {}, views }, 'P', parent, type, id);
+        expect(result.sent).toBe(true);
+      });
+
+      it('is deleted when the only other stack naming it goes away in the same deploy', async () => {
+        const parent = deploying({}, parentBefore);
+        const tree = { saved: { 'P~C': moved }, views: { P: parent } };
+        const result = await deleteFrom(tree, 'P', parent, type, id);
+        expect(result).toEqual({ sent: true, read: [] });
+      });
+
+      it('is deleted when both stacks remove it', async () => {
+        const parent = deploying({ C: row('P~C') }, parentBefore);
+        const views = { P: parent, 'P~C': deploying({}, moved) };
+        const result = await deleteFrom({ saved: {}, views }, 'P', parent, type, id);
+        expect(result.sent).toBe(true);
+      });
+
+      it.each([[true], [false]])(
+        'is left by a rollback of the create that took it over (inside the deploy: %s)',
+        async (inside) => {
+          const down = replayStackRecordsView({ ...moved });
+          const up = replayStackRecordsView({ ...parentBefore });
+          const downTree: Tree = inside
+            ? { saved: {}, views: { P: deploying({ C: row('P~C') }, parentBefore), 'P~C': deploying(moved, {}) } }
+            : { saved: { P: parentBefore, 'P~C': moved }, noDeploy: true as const };
+          expect((await deleteFrom(downTree, 'P~C', down, type, id)).sent).toBe(false);
+          const upTree: Tree = inside
+            ? { saved: {}, views: { P: deploying(parentBefore, { C: row('P~C') }), 'P~C': deploying({}, moved) } }
+            : { saved: { P: parentBefore, 'P~C': moved }, noDeploy: true as const };
+          expect((await deleteFrom(upTree, 'P', up, type, id)).sent).toBe(false);
+        }
+      );
+    });
+  }
+
+  it('is left when a rollback destroys the nested stack it had moved into', async () => {
+    const moved = { Moved: record(ENTRY, 'acl-1|100|false') };
+    const parent = deploying({ C: row('P~C') }, moved);
+    const gone = withStackRecords(replayStackRecordsView({ C: row('P~C') }), () => destroyStackRecordsView(moved));
+    const inside = await deleteFrom({ saved: {}, views: { P: parent } }, 'P~C', gone, ENTRY, 'acl-1|100|false');
+    expect(inside.sent).toBe(false);
+    const saved = { P: { C: row('P~C'), ...moved } };
+    const alone = await deleteFrom({ saved, noDeploy: true }, 'P~C', gone, ENTRY, 'acl-1|100|false');
+    expect(alone.sent).toBe(false);
+  });
+
+  it('reaches the holder check of a type whose provider settles it', async () => {
+    const TYPE = 'AWS::IAM::UserToGroupAddition';
+    const bag = { Moved: record(TYPE, 'x', { GroupName: 'g', Users: ['u'] }) };
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), ...bag });
+    const views = { P: parent, 'P~C': deploying(bag, {}) };
+    let held: string[] = [];
+    await deleteFrom({ saved: {}, views }, 'P', parent, TYPE, 'x', () => {
+      held = [...membersHeldBySurvivors(TYPE, 'Moved', (r) => r.properties!['Users'] as string[])].flat();
+    });
+    expect(held).toEqual(['u', 'P~C/Moved']);
+  });
+
+  it('reads nothing for another type, a stack without nested stacks, or a plain destroy', async () => {
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record('AWS::SQS::Queue', 'q') });
+    const topic = await deleteFrom({ saved: {}, views: { P: parent } }, 'P', parent, 'AWS::SQS::Queue', 'q');
+    expect(topic).toEqual({ sent: true, read: [] });
+    const flat = deploying({}, { Moved: record(ENTRY, 'a') });
+    expect(await deleteFrom({ saved: {}, views: { P: flat } }, 'P', flat, ENTRY, 'a')).toEqual({ sent: true, read: [] });
+    const whole = destroyStackRecordsView({ C: row('P~C'), Moved: record(ENTRY, 'a') });
+    expect(await deleteFrom({ saved: {}, noDeploy: true }, 'P', whole, ENTRY, 'a')).toEqual({ sent: true, read: [] });
+  });
+
+  it('sends nothing while the state of a nested stack cannot be read', async () => {
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record(ENTRY, 'a') });
+    const saved = new Proxy({}, { get: () => { throw new Error('unreadable'); } });
+    await expect(deleteFrom({ saved, views: { P: parent } }, 'P', parent, ENTRY, 'a')).rejects.toThrow('unreadable');
+  });
+});

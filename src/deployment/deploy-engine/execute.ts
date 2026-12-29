@@ -269,8 +269,10 @@ async function executeDeploymentBody(
       resumes: engine.resumedCreates,
     },
     (logicalId, key, detached) =>
-      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
+      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached),
+    stackName
   );
+  getNestedCleanupQueue()?.tree.views.set(stackName, engine.stackRecordsView);
   engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;

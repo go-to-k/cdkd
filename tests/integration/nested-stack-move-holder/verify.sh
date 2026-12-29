@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+
+STACK="CdkdNestedMoveHolderExample"
+REGION="${AWS_REGION:-us-east-1}"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+Q=(--region "${REGION}" --output text)
+
+words() { tr '\t' '\n' | sed '/^$/d;/^None$/d' | sort | paste -sd' ' -; }
+by_name() { # usage: by_name <describe verb> <query> <suffix>
+  aws ec2 "$1" "${Q[@]}" --filters "Name=tag:Name,Values=${STACK}-$3" --query "$2"
+}
+live() {
+  echo "associations: $(aws ec2 describe-route-tables "${Q[@]}" --route-table-ids "${TABLE}" \
+    --query 'length(RouteTables[0].Associations)')"
+  echo "entries: $(aws ec2 describe-network-acls "${Q[@]}" --network-acl-ids "${ACL}" \
+    --query 'NetworkAcls[0].Entries[?RuleNumber<`32767`].CidrBlock' | words)"
+  echo "members: $(aws iam get-group --group-name "${STACK}-group" --output text --query 'Users[].UserName' | words)"
+  echo "queue policy: $(aws sqs get-queue-attributes "${Q[@]}" --queue-url "${QUEUE}" --attribute-names Policy \
+    --query 'Attributes.Policy' | node -e '
+const text = require("fs").readFileSync(0, "utf8").trim();
+console.log(text === "None" ? "none" : JSON.parse(text).Statement.map((s) => s.Sid).join(" "));')"
+}
+holder() { # prints the stacks whose state records the moved objects, one per object
+  local name key out
+  for name in "${STACK}" "${STACK}~One" "${STACK}~Two"; do
+    key="$(state_key "${name}")" || return 1
+    [ -n "${key}" ] || continue
+    out="$(aws s3 cp "s3://${STATE_BUCKET}/${key}" - --region "${REGION}")" || return 1
+    node -e '
+const s = JSON.parse(process.argv[2]);
+for (const id of Object.keys(s.resources)) {
+  if (/^(Association|Entry|Member|QueuePolicy)/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
+}' "${name#"${STACK}"}" "${out}"
+  done | sort | paste -sd' ' -
+}
+state_key() { # usage: state_key <record name>; CDK appends hashes to a nested stack's logical id
+  aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --region "${REGION}" --prefix "cdkd/$1" \
+    --query 'Contents[].Key' --output text | tr '\t' '\n' \
+    | grep -E "^cdkd/${1}(NestedStack[A-Za-z0-9]*)?/${REGION}/state\.json$" || true
+}
+assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
+  local got want at
+  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\nmembers: %s-user\nqueue policy: moved' "${STACK}")"
+  got="$(live)"
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: $1: AWS does not hold what the template declares" >&2
+    diff <(echo "${want}") <(echo "${got}") >&2 || true
+    exit 1
+  fi
+  at="$(holder)"
+  want="$2/Association $2/Entry $2/Member $2/QueuePolicy"
+  if [ "${at}" != "${want}" ]; then
+    echo "FAIL: $1: state records '${at}', expected '${want}'" >&2
+    exit 1
+  fi
+  echo "    $1: AWS holds all four objects, recorded once in '${STACK}$2'"
+}
+deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
+  local place="$1"
+  shift
+  CDKD_TEST_PLACE="${place}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]
+  local rc=0
+  CDKD_TEST_UPDATE=fail deploy "$@" || rc=$?
+  if [ "${rc}" -eq 0 ]; then
+    echo "FAIL: the deploy with the refused queue succeeded" >&2
+    exit 1
+  fi
+}
+
+cleanup() {
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  local x v
+  if [ -x "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  fi
+  v="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
+  aws iam remove-user-from-group --group-name "${STACK}-group" --user-name "${STACK}-user" >/dev/null 2>&1
+  aws iam delete-user --user-name "${STACK}-user" >/dev/null 2>&1
+  aws iam delete-group --group-name "${STACK}-group" >/dev/null 2>&1
+  aws sqs delete-queue --region "${REGION}" --queue-url "https://sqs.${REGION}.amazonaws.com/${v}/${STACK}-queue" >/dev/null 2>&1
+  for x in One Two; do
+    aws sns delete-topic --region "${REGION}" --topic-arn "arn:aws:sns:${REGION}:${v}:${STACK}-${x}" >/dev/null 2>&1
+  done
+  v="$(by_name describe-vpcs 'Vpcs[0].VpcId' vpc 2>/dev/null)"
+  if [ -n "${v}" ] && [ "${v}" != "None" ]; then
+    for x in $(aws ec2 describe-subnets "${Q[@]}" --filters "Name=vpc-id,Values=${v}" --query 'Subnets[].SubnetId' 2>/dev/null); do
+      aws ec2 delete-subnet --subnet-id "${x}" --region "${REGION}" >/dev/null 2>&1
+    done
+    for x in $(aws ec2 describe-route-tables "${Q[@]}" --filters "Name=vpc-id,Values=${v}" --query 'RouteTables[?!(Associations[?Main])].RouteTableId' 2>/dev/null); do
+      aws ec2 delete-route-table --route-table-id "${x}" --region "${REGION}" >/dev/null 2>&1
+    done
+    for x in $(aws ec2 describe-network-acls "${Q[@]}" --filters "Name=vpc-id,Values=${v}" --query 'NetworkAcls[?!IsDefault].NetworkAclId' 2>/dev/null); do
+      aws ec2 delete-network-acl --network-acl-id "${x}" --region "${REGION}" >/dev/null 2>&1
+    done
+    aws ec2 delete-vpc --vpc-id "${v}" --region "${REGION}" >/dev/null 2>&1
+  fi
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+: "${STATE_BUCKET:?STATE_BUCKET must be set}"
+[ -x "${LOCAL_DIST}" ] || { echo "FAIL: build cdkd first (vp run build)" >&2; exit 1; }
+cleanup
+set -eu
+[ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
+
+echo "==> Phase 1: the parent declares the four objects"
+deploy parent
+TABLE="$(by_name describe-route-tables 'RouteTables[0].RouteTableId' table)"
+ACL="$(by_name describe-network-acls 'NetworkAcls[0].NetworkAclId' acl)"
+VPC="$(by_name describe-vpcs 'Vpcs[0].VpcId' vpc)"
+QUEUE="$(aws sqs get-queue-url "${Q[@]}" --queue-name "${STACK}-queue" --query QueueUrl)"
+assert_live "phase 1" ""
+
+echo "==> Phase 2: they move into a nested stack"
+deploy One
+assert_live "phase 2" "~One"
+
+echo "==> Phase 3: they move back, a later resource fails, and the deploy rolls back"
+deploy_fails parent
+assert_live "phase 3" "~One"
+
+echo "==> Phase 4: they move to the other nested stack"
+deploy Two
+assert_live "phase 4" "~Two"
+
+echo "==> Phase 5: they move back as both nested stacks go away"
+CDKD_TEST_UPDATE=flat deploy parent
+assert_live "phase 5" ""
+
+echo "==> Phase 6: they move into a new nested stack, whose deploy fails and rolls back"
+deploy_fails One
+assert_live "phase 6" ""
+
+echo "==> Phase 7: the same deploy stops half-way (--no-rollback), and the next one finishes it"
+deploy_fails One --no-rollback
+deploy One
+assert_live "phase 7" "~One"
+
+echo "==> Phase 8: destroy"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for name in "${STACK}" "${STACK}~One" "${STACK}~Two"; do
+  key="$(state_key "${name}")"
+  if [ -n "${key}" ]; then
+    echo "FAIL: ${key} is left after destroy" >&2
+    exit 1
+  fi
+done
+assert_gone "the VPC is left" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
+assert_gone "the group is left" aws iam get-group --group-name "${STACK}-group"
+assert_gone "the user is left" aws iam get-user --user-name "${STACK}-user"
+assert_gone "the queue is left" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-queue"
+
+trap - EXIT INT TERM
+echo "[verify] PASS — objects that move between a stack and its nested stacks (#9720), all 8 phases passed"

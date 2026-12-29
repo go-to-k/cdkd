@@ -24,6 +24,16 @@ export const PROVIDER_SETTLED_SHARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::SQS::QueuePolicy',
 ]);
 
+/** A create AWS answers with the existing identical object, whose delete the engine checks. */
+export const SAME_ID_ON_CREATE_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::Route',
+  'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::Glue::Job',
+  'AWS::Glue::Trigger',
+  'AWS::Logs::Delivery',
+]);
+
 /** Records with an equal id can name two resources: the id omits `SetIdentifier`. */
 export const ID_NOT_WHOLE_TYPES: ReadonlySet<string> = new Set([
   'AWS::Route53::RecordSet',
