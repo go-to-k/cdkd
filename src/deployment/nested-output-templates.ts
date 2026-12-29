@@ -8,6 +8,7 @@ import {
 } from '../utils/nested-template-cycle.js';
 import { getCurrentNestedStackContext } from '../provisioning/nested-stack-context.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
+import type { OwnStack } from './nested-output-spelling.js';
 import type { ChildTemplateLoader, NestedTemplate } from './masked-property-fingerprints.js';
 
 export function childTemplateLoader(
@@ -55,10 +56,21 @@ function childIndex(template: unknown, templatePath: string): Record<string, str
 
 const loaders = new WeakMap<object, ChildTemplateLoader | undefined>();
 
-/** The template of a nested stack of the stack being deployed, read once per deploy. */
-export function currentChildTemplate(logicalId: string): NestedTemplate | undefined {
+/** The stack being deployed, its nested templates read when needed and once per deploy. */
+export function ownStackOf(
+  template: CloudFormationTemplate,
+  inherited: OwnStack['inherited'],
+  parameters: OwnStack['parameters']
+): OwnStack {
   const templates = getCurrentNestedStackContext()?.nestedTemplates;
-  if (templates === undefined) return undefined;
-  if (!loaders.has(templates)) loaders.set(templates, childTemplateLoader(templates));
-  return loaders.get(templates)?.(logicalId);
+  if (templates !== undefined && !loaders.has(templates)) {
+    loaders.set(templates, childTemplateLoader(templates));
+  }
+  const loader = templates === undefined ? undefined : loaders.get(templates);
+  return {
+    template,
+    childTemplate: (logicalId) => loader?.(logicalId),
+    inherited,
+    parameters,
+  };
 }

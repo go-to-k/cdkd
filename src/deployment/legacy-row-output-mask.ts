@@ -20,7 +20,7 @@ import {
   mixesDynamicReference,
   templateMixesDynamicReference,
 } from '../cli/commands/diff-recursive/passed-secret-display.js';
-import { type OwnParameters, spellsWholeReferences } from './nested-output-spelling.js';
+import { type OwnStack, spellsWholeReferences } from './nested-output-spelling.js';
 import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 
 const OUTPUT_PREFIX = 'Outputs.';
@@ -36,7 +36,7 @@ export function maskLegacyTaintedRowOutputs(
   childTemplate: ChildTemplateLoader | undefined = childTemplateLoader(
     getCurrentNestedStackContext()?.nestedTemplates
   ),
-  own: OwnParameters = { inherited: undefined, values: undefined }
+  own?: OwnStack
 ): LegacyMaskedReads {
   const masked = new Map<string, Map<string, string>>();
   const rows = (template.Resources ?? {}) as Record<string, unknown>;
@@ -80,15 +80,14 @@ export function maskLegacyTaintedRowOutputs(
       if (mentionsDynamicReference(attributes[key] as string) && passed.includes(attributes[key]))
         continue;
       if (
+        own !== undefined &&
         mentionsDynamicReference(attributes[key] as string) &&
         spellsWholeReferences(
+          own,
           {
             logicalId,
             record: record!,
-            template,
-            child,
             parameters: recordOf(record?.properties)['Parameters'],
-            own,
           },
           key,
           attributes[key] as string

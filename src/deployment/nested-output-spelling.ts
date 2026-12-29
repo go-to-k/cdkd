@@ -1,112 +1,144 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { boundParameterText } from '../utils/parameter-types.js';
-import type { NestedTemplate } from './masked-property-fingerprints/input-walk.js';
+import type {
+  ChildTemplateLoader,
+  NestedTemplate,
+} from './masked-property-fingerprints/input-walk.js';
 import {
   inheritedParameterExpression,
+  isSameGenerationBag,
   isSingleDynamicReferenceToken,
   type RecordedSecretValues,
   redactForState,
 } from './secret-redaction.js';
-import { readsNoEchoSource } from './secret-redaction/noecho-leaves.js';
+import { cutParametersInScope } from './secret-redaction/cut-parameter-scope.js';
+import { cutSecretParameters } from './secret-redaction/nested-stack/parameter-tables.js';
+import { isWrittenFromDeployedTemplate } from './masked-property-fingerprints.js';
 import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 import { holdsMaskLeaf, mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from './secret-redaction/secret-attribute-keys.js';
 import { NESTED_STACK_RESOURCE_TYPE } from './rollback-executor/types.js';
 
 const OUTPUT_PREFIX = 'Outputs.';
+const CREDENTIAL_ATTRIBUTE = /secret|password|token|credential|api_?key/i;
 const MAX_DEPTH = 32;
+const MAX_PARTS = 10_000;
 
 /** Text no secret can reach: a resource's own name or attribute, a value picked from plain ones. */
 const GAP = Symbol('gap');
 type Parts = ReadonlyArray<string | typeof GAP>;
 
 interface Scope {
-  readonly entry: NestedTemplate;
+  readonly entry: Pick<NestedTemplate, 'template' | 'childTemplate'>;
   /** `undefined`: the text cannot be told, so nothing that reads it can. */
   readonly passed: (name: string) => Parts | undefined;
   readonly names: ReadonlySet<string>;
   readonly depth: number;
+  readonly budget: { left: number };
 }
 
-/** What this stack was itself passed: a text its parent could not spell can hold a cut piece. */
-export interface OwnParameters {
+/** The stack being deployed: its template, and what its own parent passed it. */
+export interface OwnStack {
+  readonly template: CloudFormationTemplate;
+  readonly childTemplate: ChildTemplateLoader;
   readonly inherited: RecordedSecretValues | undefined;
-  readonly values: Readonly<Record<string, unknown>> | undefined;
+  readonly parameters: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface NestedRow {
+  readonly logicalId: string;
+  readonly record: ResourceState;
+  /** The recorded `Parameters`, each secret as its reference. */
+  readonly parameters: unknown;
 }
 
 /**
- * Whether a nested stack's recorded output is the child's `Value` over the recorded parameters,
+ * Whether a nested stack's recorded output is the child's `Value` over what the row passes it,
  * each secret as its whole reference. False for a piece cut out of a secret and for the plaintext
  * an older cdkd recorded, both of which can stand beside another part's reference.
  */
 export function spellsWholeReferences(
-  row: {
-    readonly logicalId: string;
-    readonly record: Pick<ResourceState, 'secretNamedAttributes' | 'wholeReferenceOutputs'>;
-    readonly template: CloudFormationTemplate;
-    readonly child: NestedTemplate | undefined;
-    /** The recorded `Parameters`, each secret as its reference. */
-    readonly parameters: unknown;
-    readonly own: OwnParameters;
-  },
+  own: OwnStack,
+  row: NestedRow,
   attribute: string,
   text: string
 ): boolean {
-  const { record, child } = row;
+  const { record, logicalId } = row;
   if (record.wholeReferenceOutputs?.includes(attribute)) return true;
   const named: unknown = record.secretNamedAttributes;
   if (!Array.isArray(named) || named.includes(attribute)) return false;
-  if (child === undefined || !attribute.startsWith(OUTPUT_PREFIX)) return false;
-  const passed = recordOf(row.parameters);
-  const given = recordOf(row.template.Resources?.[row.logicalId]?.Properties)['Parameters'];
-  const sources = nestedRowParametersByName(given);
-  const unspelled = unspelledParameters(row.own);
-  const scope: Scope = {
-    entry: child,
-    names: new Set(Object.keys(passed)),
-    passed: (name) =>
-      unspelled.size > 0 && readsNoEchoSource(sources?.[name] ?? given, { parameters: unspelled })
-        ? undefined
-        : recordedText(passed[name]),
-    depth: 0,
-  };
-  const parts = outputParts(attribute.slice(OUTPUT_PREFIX.length), scope);
-  return parts !== undefined && matches(parts, text);
+  if (!attribute.startsWith(OUTPUT_PREFIX)) return false;
+  const recorded = recordOf(row.parameters);
+  // Another template may have made a text this run did not write: guess no part of it.
+  const told = (parts: Parts | undefined): parts is Parts =>
+    parts !== undefined && (!parts.includes(GAP) || writtenThisRun(record));
+  const parts = attributeParts(`${logicalId}.${attribute}`, ownScope(own), (name, passed) => {
+    const value = boundText(recorded[name]);
+    return value !== undefined && told(passed) && matches(trimmed(passed), value)
+      ? [value]
+      : undefined;
+  });
+  return told(parts) && matches(parts, text);
+}
+
+/** Whether a value of this stack holds no piece of a secret beside what it reads. */
+export function carriesWholeSecrets(own: OwnStack, value: unknown): boolean {
+  return partsOf(value, ownScope(own)) !== undefined;
 }
 
 /** The outputs of a nested stack's saved row that hold text around a secret's whole reference. */
-export function wholeReferenceOutputsOf(
-  row: Omit<Parameters<typeof spellsWholeReferences>[0], 'record'>,
-  record: ResourceState
-): string[] {
-  return Object.entries(record.attributes ?? {}).flatMap(([attribute, text]) =>
+export function wholeReferenceOutputsOf(own: () => OwnStack, row: NestedRow): string[] {
+  return Object.entries(row.record.attributes ?? {}).flatMap(([attribute, text]) =>
     typeof text === 'string' &&
     mentionsDynamicReference(text) &&
     !isSingleDynamicReferenceToken(text) &&
-    spellsWholeReferences({ ...row, record }, attribute, text)
+    spellsWholeReferences(own(), row, attribute, text)
       ? [attribute]
       : []
   );
 }
 
-function unspelledParameters({ inherited, values }: OwnParameters): ReadonlySet<string> {
-  const names = new Set<string>();
-  if (inherited === undefined) return names;
-  for (const [name, value] of Object.entries(values ?? {})) {
-    if (typeof value !== 'string') continue;
-    const holds = redactForState(value, { provenance: 'value-scan', secrets: inherited }) !== value;
-    if (holds && inheritedParameterExpression(inherited, name, value) === undefined) {
-      names.add(name);
-    }
+export function writtenThisRun(record: ResourceState): boolean {
+  return isSameGenerationBag(record.properties) || isWrittenFromDeployedTemplate(record.properties);
+}
+
+function ownScope(own: OwnStack): Scope {
+  const given = own.parameters ?? {};
+  return {
+    entry: { template: own.template, childTemplate: own.childTemplate },
+    names: new Set(Object.keys(given)),
+    passed: (name) => ownParameterParts(own.inherited, name, given[name]),
+    depth: 0,
+    budget: { left: MAX_PARTS },
+  };
+}
+
+/** A text this stack's parent could not spell can hold a cut piece. */
+function ownParameterParts(
+  inherited: RecordedSecretValues | undefined,
+  name: string,
+  value: unknown
+): Parts | undefined {
+  if (inherited === undefined || typeof value !== 'string') return recordedText(value);
+  const spelled = inheritedParameterExpression(inherited, name, value);
+  if (spelled !== undefined) return recordedText(spelled);
+  if (cutParametersInScope().has(name) || cutSecretParameters.get(inherited)?.has(name)) {
+    return undefined;
   }
-  return names;
+  const holds = redactForState(value, { provenance: 'value-scan', secrets: inherited }) !== value;
+  return holds ? undefined : recordedText(value);
+}
+
+function boundText(value: unknown): string | undefined {
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value !== 'string' || holdsMaskLeaf(value)) return undefined;
+  return boundParameterText(value);
 }
 
 function recordedText(value: unknown): Parts | undefined {
-  if (typeof value === 'number' || typeof value === 'boolean') return [String(value)];
-  if (typeof value !== 'string' || holdsMaskLeaf(value)) return undefined;
-  return [boundParameterText(value)];
+  const text = boundText(value);
+  return text === undefined ? undefined : [text];
 }
 
 function outputParts(name: string, scope: Scope): Parts | undefined {
@@ -116,7 +148,7 @@ function outputParts(name: string, scope: Scope): Parts | undefined {
 }
 
 function partsOf(node: unknown, scope: Scope): Parts | undefined {
-  if (scope.depth > MAX_DEPTH) return undefined;
+  if (scope.depth > MAX_DEPTH || scope.budget.left-- <= 0) return undefined;
   if (typeof node === 'string') return [node];
   if (typeof node === 'number' || typeof node === 'boolean') return [String(node)];
   const record = recordOf(node);
@@ -145,7 +177,7 @@ function joined(all: ReadonlyArray<Parts | undefined>): Parts | undefined {
   const out: Array<string | typeof GAP> = [];
   for (const parts of all) {
     if (parts === undefined) return undefined;
-    out.push(...parts);
+    for (const part of parts) out.push(part);
   }
   return out;
 }
@@ -180,7 +212,11 @@ function refParts(name: string, scope: Scope): Parts | undefined {
   return parts !== undefined && isPlain(parts) ? [GAP] : undefined;
 }
 
-function attributeParts(path: string, scope: Scope): Parts | undefined {
+function attributeParts(
+  path: string,
+  scope: Scope,
+  bound: (name: string, passed: Parts | undefined) => Parts | undefined = (_name, passed) => passed
+): Parts | undefined {
   const dot = path.indexOf('.');
   const id = path.slice(0, dot);
   const attribute = path.slice(dot + 1);
@@ -197,10 +233,13 @@ function attributeParts(path: string, scope: Scope): Parts | undefined {
     return outputParts(attribute.slice(OUTPUT_PREFIX.length), {
       entry: child,
       names: new Set(Object.keys(passed)),
-      passed: (name) => partsOf(passed[name], scope),
+      passed: (name) => bound(name, partsOf(passed[name], scope)),
       depth: scope.depth + 1,
+      budget: scope.budget,
     });
   }
+  // A credential AWS minted, or an output of a product, which can echo what it was sent.
+  if (CREDENTIAL_ATTRIBUTE.test(attribute) || attribute.startsWith(OUTPUT_PREFIX)) return undefined;
   // An attribute that answers a property answers its text.
   const property = attribute.split('.')[0]!;
   return Object.hasOwn(properties, property) ? partsOf(properties[property], scope) : [GAP];
@@ -225,8 +264,17 @@ function readsNoSecret(node: unknown, scope: Scope, depth = 0): boolean {
 }
 
 /** A parameter keeps a secret's edge whitespace beside the reference, or drops it. */
-export const withoutReferencePadding = (text: string): string =>
+const withoutReferencePadding = (text: string): string =>
   text.replace(/\s*(\{\{resolve:[^{}]*\}\})\s*/g, '$1');
+
+/** A parameter is bound without its edge whitespace. */
+function trimmed(parts: Parts): Parts {
+  const out = [...parts];
+  if (typeof out[0] === 'string') out[0] = out[0].trimStart();
+  const last = out.length - 1;
+  if (typeof out[last] === 'string') out[last] = out[last].trimEnd();
+  return out;
+}
 
 function matches(parts: Parts, recorded: string): boolean {
   const text = withoutReferencePadding(recorded);

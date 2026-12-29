@@ -1,26 +1,24 @@
-import { currentChildTemplate } from '../../nested-output-templates.js';
-import { spellsWholeReferences, withoutReferencePadding } from '../../nested-output-spelling.js';
+import { ownStackOf } from '../../nested-output-templates.js';
+import { carriesWholeSecrets, spellsWholeReferences } from '../../nested-output-spelling.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import {
   crossStackSourceKey,
   isSingleDynamicReferenceToken,
   redactForState,
 } from '../../secret-redaction.js';
-import { noteUnmovedOutputText } from '../../secret-redaction/attribute-secret-texts.js';
-import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import type { ResolverContext } from '../context.js';
 import { crossStackReadResolutionOf, type ReadResolution } from './read-resolutions.js';
 
 /**
- * How the text around a secret in a nested stack's output was read, for the leaf that holds it.
- * `undefined` keeps that leaf the mask: the record may hold more of the secret than its reference,
- * or this run replaced a text it cannot compare, which an older mask could hide a change of.
+ * How the text around a secret in a nested stack's output was read, for the output of this stack
+ * that holds it: another stack can read only what that output spells. `undefined` keeps the mask.
  */
 export function nestedOutputReadOf(
   context: ResolverContext,
   source: Record<string, unknown>,
   output: string
 ): ReadResolution | undefined {
+  if (context.outputValue === undefined) return undefined;
   const secrets = context.recordedSecretValues;
   const key = secrets === undefined ? undefined : crossStackSourceKey(source);
   if (secrets === undefined || key === undefined) return undefined;
@@ -48,24 +46,14 @@ export function nestedOutputReadOf(
           source: templateRow ?? {},
           generation: 'same-generation',
         });
-  const whole = spellsWholeReferences(
-    {
-      logicalId,
-      record: row,
-      template: context.template,
-      child: currentChildTemplate(logicalId),
-      parameters: recorded?.['Parameters'],
-      own: { inherited: context.inheritedSecrets, values: context.parameters },
-    },
-    attribute,
-    read.input
-  );
-  if (!whole) return undefined;
-  const prior = context.priorAttributeText?.(logicalId, attribute);
-  if (prior !== undefined) {
-    if (typeof prior !== 'string' || !mentionsDynamicReference(prior)) return undefined;
-    if (withoutReferencePadding(prior) !== withoutReferencePadding(read.input)) return read;
-  }
-  noteUnmovedOutputText(secrets, read.input);
-  return read;
+  const own = ownStackOf(context.template, context.inheritedSecrets, context.parameters);
+  const placed =
+    carriesWholeSecrets(own, context.outputValue) &&
+    spellsWholeReferences(
+      own,
+      { logicalId, record: row, parameters: recorded?.['Parameters'] },
+      attribute,
+      read.input
+    );
+  return placed ? read : undefined;
 }

@@ -1,6 +1,5 @@
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
-import { asMaskedByOlderRecord } from '../../secret-redaction/attribute-secret-texts.js';
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { type DeployEngine } from '../../deploy-engine.js';
@@ -101,18 +100,14 @@ export async function compareWithRecord(
     comparisonCoordinates,
     movedMasked,
   } = resolved;
-  const desiredForSkipCheck = asMaskedByOlderRecord(
-    maskAtCoordinates(
-      redactForState(resolvedProps, {
-        provenance: 'template-derived',
-        secrets: updateSecrets,
-        source: desiredProps,
-        generation: 'same-generation',
-      }),
-      comparisonCoordinates
-    ),
-    storedProps,
-    updateSecrets
+  const desiredForSkipCheck = maskAtCoordinates(
+    redactForState(resolvedProps, {
+      provenance: 'template-derived',
+      secrets: updateSecrets,
+      source: desiredProps,
+      generation: 'same-generation',
+    }),
+    comparisonCoordinates
   );
   // Repair legacy physical-id copies stored in `{{resolve:` form before anything compares or sends
   // them, else they read as moved and can force a replacement.

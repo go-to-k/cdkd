@@ -107,6 +107,7 @@ async function replayed(w: World, stack: string, id: string): Promise<unknown> {
   );
 }
 
+/** A resource's record keeps no text around a secret read out of a nested stack's output. */
 const isMasked = (record: { properties: unknown }): boolean =>
   JSON.stringify(record.properties).includes('***');
 
@@ -131,12 +132,12 @@ const rows = Object.keys(PADDINGS).flatMap((padding) =>
 ) as Array<[string, string, string]>;
 
 describe.each(rows)('secret padded %s, passed %s, read by %s', (padding, passed, read) => {
-  /** The text a consumer of the child's output reads, as a record spells it. */
   // Where the bound text loses one edge of the secret only, the other edge is spelled as text.
   const kept: Record<string, string> = { 'after text': `\t${TOKEN}`, 'before text': `${TOKEN} \r\n` };
   const passedText = boundTo(
     PASSED[passed]!.replace(TOKEN, (padding === 'both' && kept[passed]) || TOKEN)
   );
+  /** The text a consumer of the child's output reads, as the stack's output spells it. */
   const spelled = read === 'Ref' ? passedText : read === 'Sub' ? `x-${passedText}-y` : `x-${passedText}`;
   const setUp = async (options: Bag = {}): Promise<{ w: World; template: Bag; bound: string }> => {
     aws.secret = { ...aws.secret, long: PADDINGS[padding]! };
@@ -159,8 +160,10 @@ describe.each(rows)('secret padded %s, passed %s, read by %s', (padding, passed,
       Own: PADDINGS[padding]!,
     });
     expect(sentTo(w, 'K')['Own']).toBe(PADDINGS[padding]!);
+    // A read of the secret alone is recorded as the reference; one with text around it, as the mask.
+    const alone = bound === boundTo(PADDINGS[padding]!);
     const stored = w.states.get('R')!.resources['K']!.properties['Environment'] as { Variables: Bag };
-    expect(stored.Variables).toEqual({ B: spelled, Own: TOKEN });
+    expect(stored.Variables).toEqual({ B: alone ? TOKEN : '***', Own: TOKEN });
     expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
     await expectRoutesAgree(w);
   });

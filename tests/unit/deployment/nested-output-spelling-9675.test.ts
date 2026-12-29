@@ -1,6 +1,7 @@
 /** Which recorded outputs of a nested stack hold each secret as its whole reference (#9675). */
 import { describe, expect, it } from 'vite-plus/test';
 import type { NestedTemplate } from '../../../src/deployment/masked-property-fingerprints/input-walk.js';
+import { markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
 import { spellsWholeReferences } from '../../../src/deployment/nested-output-spelling.js';
 
 const T = '{{resolve:secretsmanager:app:SecretString:pw::}}';
@@ -37,21 +38,30 @@ const PARAMETERS = { X: `u:${T}`, Plain: 'pub', Hidden: 'n', List: 'a,b', Ami: '
 const judge = (
   value: unknown,
   text: string,
-  { record = { secretNamedAttributes: [] }, parameters = PARAMETERS as object, own = {}, given = {} } = {} as {
+  { record = { secretNamedAttributes: [] }, parameters = PARAMETERS as object, own = {}, given = parameters, written = true } = {} as {
     record?: { secretNamedAttributes?: string[]; wholeReferenceOutputs?: string[] };
     parameters?: object;
     own?: object;
     given?: object;
+    written?: boolean;
   }
 ): boolean =>
   spellsWholeReferences(
     {
+      template: {
+        Parameters: { Own: { Type: 'String' }, Clear: { Type: 'String' } },
+        Resources: { Row: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: given } } },
+      } as never,
+      childTemplate: () =>
+        nested({ ...TEMPLATE, Outputs: { Out: { Value: value } } }, (id) => (id === 'G' ? GRANDCHILD : undefined)),
+      inherited: undefined,
+      parameters: undefined,
+      ...own,
+    },
+    {
       logicalId: 'Row',
-      record,
-      template: { Resources: { Row: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: given } } } } as never,
-      child: nested({ ...TEMPLATE, Outputs: { Out: { Value: value } } }, (id) => (id === 'G' ? GRANDCHILD : undefined)),
+      record: { properties: written ? markSameGenerationBag({}) : {}, ...record } as never,
       parameters,
-      own: { inherited: undefined, values: undefined, ...own },
     },
     'Outputs.Out',
     text
@@ -84,6 +94,8 @@ describe('spellsWholeReferences', () => {
     ['another stack', { 'Fn::Join': ['|', [X, { 'Fn::ImportValue': 'n' }]] }, `u:${T}|${PIECE}`],
     ['another stack, picked from', { 'Fn::Join': ['|', [X, { 'Fn::Select': [0, [{ 'Fn::ImportValue': 'n' }]] }]] }, `u:${T}|${PIECE}`],
     ['a NoEcho parameter', { 'Fn::Sub': '${X}|${Hidden}' }, `u:${T}|n`],
+    ['a credential AWS minted', { 'Fn::Sub': '${X}|${B.SecretAccessKey}' }, `u:${T}|${PIECE}`],
+    ['an output of a product', { 'Fn::Sub': '${X}|${B.Outputs.Any}' }, `u:${T}|${PIECE}`],
     ['a list', { 'Fn::Sub': '${X}|${List}' }, `u:${T}|a,b`],
     ['an unknown name', { 'Fn::Sub': '${X}|${Gone.Arn}' }, `u:${T}|gone`],
     ['a delimiter that is not text', { 'Fn::Join': [X, [X, 'a']] }, `u:${T}u:${T}a`],
@@ -111,9 +123,34 @@ describe('spellsWholeReferences', () => {
   });
 
   it('refuses a parameter this stack was passed as a text its parent could not spell', () => {
-    const own = { inherited: new Map([['plain-secret', T]]), values: { Own: 'pie-plain-secret', Clear: 'pub' } };
-    expect(judge(X, `u:${T}`, { own, given: { X: { Ref: 'Own' } } })).toBe(false);
-    expect(judge(X, `u:${T}`, { own, given: { X: { 'Fn::Sub': '${Own}' } } })).toBe(false);
-    expect(judge(X, `u:${T}`, { own, given: { X: { Ref: 'Clear' } } })).toBe(true);
+    const own = { inherited: new Map([['plain-secret', T]]), parameters: { Own: 'pie-plain-secret', Clear: `pub` } };
+    const judged = (X: unknown, bound: string): boolean =>
+      judge({ 'Fn::Sub': '${X}|${Plain}' }, `${bound}|${T}`, { own, given: { X, Plain: T }, parameters: { X: bound, Plain: T } });
+    expect(judged({ Ref: 'Own' }, 'pie-plain-secret')).toBe(false);
+    expect(judged({ 'Fn::Sub': '${Own}' }, 'pie-plain-secret')).toBe(false);
+    expect(judged({ Ref: 'Clear' }, 'pub')).toBe(true);
+  });
+
+  it('refuses a piece the row passes, whatever its record holds', () => {
+    const bound = `${T}|${PIECE}`;
+    const given = { X: { 'Fn::Join': ['|', [T, { 'Fn::Select': [1, { 'Fn::Split': ['-', T] }] }]] } };
+    expect(judge(X, bound, { parameters: { X: bound }, given })).toBe(false);
+    expect(judge(X, bound, { parameters: { X: bound }, given: { X: T } })).toBe(false);
+  });
+
+  it('guesses no text of a row another run wrote', () => {
+    const value = { 'Fn::Sub': '${X}|${B}' };
+    expect(judge(value, `u:${T}|bucket`)).toBe(true);
+    expect(judge(value, `u:${T}|${PIECE}`, { written: false })).toBe(false);
+    expect(judge(X, `u:${T}`, { written: false })).toBe(true);
+    const parameters = { X: `u:${T}|${PIECE}` };
+    const given = { X: { 'Fn::Sub': `u:${T}|\${AWS::Region}` } };
+    expect(judge(X, parameters.X, { parameters, given, written: false })).toBe(false);
+  });
+
+  it('gives up on a text that doubles at every step', () => {
+    let value: unknown = X;
+    for (let i = 0; i < 20; i++) value = { 'Fn::Sub': ['${V}${V}', { V: value }] };
+    expect(judge(value, `u:${T}`)).toBe(false);
   });
 });

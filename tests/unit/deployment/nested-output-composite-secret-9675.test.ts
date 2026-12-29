@@ -1,6 +1,6 @@
 /**
- * An output of a nested child whose text holds a secret is recorded by the parent as the text with
- * the secret's reference, so another stack can read it. Rows an older cdkd wrote stay as they were:
+ * An output of the parent that forwards a nested child's text around a secret is recorded as the
+ * text with the secret's reference, so another stack can read it. Rows an older cdkd wrote stay as they were:
  * no update on the first deploy, no plaintext kept (#9675).
  */
 import { readFileSync } from 'node:fs';
@@ -39,6 +39,8 @@ const holding = (variables: Bag): Bag => ({
 });
 const P = { P: { Type: 'String' } };
 const OUT = { 'Fn::GetAtt': ['C', 'Outputs.Out'] };
+
+const MASKED = { B: '***', Framed: '***', List: ['x', '***'] };
 
 /** What the child exports, what the parent passes it, and the text every consumer must read. */
 const SHAPES: Record<string, { passed: string; out: unknown; spelled: string }> = {
@@ -103,6 +105,19 @@ function older(shape: string): World {
   return w;
 }
 
+/** The template with `added` before the child's output. */
+function prefixed(w: World, shape: string, added: string): Bag {
+  const { out } = SHAPES[shape]!;
+  SHAPES[shape]!.out = { 'Fn::Join': ['', [added, out]] };
+  try {
+    return templateOf(w, shape);
+  } finally {
+    SHAPES[shape]!.out = out;
+  }
+}
+const deployWith = (w: World, shape: string, added: string): Promise<unknown> =>
+  w.deploy(prefixed(w, shape, added));
+
 beforeEach(() => {
   resetDoubles();
   aws.secret = { ...aws.secret, long: PLAIN };
@@ -119,7 +134,7 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
     for (const pass of ['first', 'unchanged', 'unchanged again']) {
       const reads = (value: string): Bag => ({ B: value, Framed: `a-${value}-z`, List: ['x', value] });
       expect([pass, sentTo(w, 'K')]).toEqual([pass, reads(text)]);
-      expect([pass, variablesOf(w)]).toEqual([pass, reads(spelled)]);
+      expect([pass, variablesOf(w)]).toEqual([pass, MASKED]);
       expect([pass, sentTo(w, 'L')]).toEqual([pass, { B: text }]);
       expect([pass, w.states.get('R')!.outputs]).toEqual([pass, { Root: spelled, conn: spelled }]);
       expect(await readRoot(w)).toBe(text);
@@ -133,7 +148,7 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
   it.skipIf(shape === 'a grandchild output')('is sent to nothing on the first deploys over the masked record of an older cdkd', async () => {
     const w = older(shape);
     const template = templateOf(w, shape);
-    expect(variablesOf(w)).toEqual({ B: '***', Framed: '***', List: ['x', '***'] });
+    expect(variablesOf(w)).toEqual(MASKED);
     for (const pass of ['first', 'second']) {
       expect([pass, await w.deploy(template)]).toEqual([pass, undefined]);
       expect([pass, w.sent]).toEqual([pass, []]);
@@ -157,20 +172,11 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
   it.each([
     ['a fresh record', false],
     ...(shape === 'a grandchild output' ? [] : [['the masked record of an older cdkd', true] as const]),
-  ] as const)('reaches its readers when only the text around the secret changes, over %s', async (_from, old) => {
+  ] as const)('is exported as it is now when only the text around the secret changes, over %s', async (_from, old) => {
     const w = old ? older(shape) : new World();
     if (!old) expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
-    const { out } = SHAPES[shape]!;
     for (const added of ['new-', 'newer-']) {
-      SHAPES[shape]!.out = { 'Fn::Join': ['', [added, out]] };
-      try {
-        expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
-      } finally {
-        SHAPES[shape]!.out = out;
-      }
-      expect(sentTo(w, 'K')['B']).toBe(`${added}${text}`);
-      expect(sentTo(w, 'L')['B']).toBe(`${added}${text}`);
-      expect(variablesOf(w)['B']).toBe(`${added}${spelled}`);
+      expect(await deployWith(w, shape, added)).toBeUndefined();
       expect(await readRoot(w)).toBe(`${added}${text}`);
       expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
     }
@@ -178,28 +184,16 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
 });
 
 describe("an older cdkd's row that holds the output as the mask", () => {
-  it('refuses an unchanged deploy, then follows the output, spelled once there is a text to compare', async () => {
+  it('refuses an unchanged deploy, then exports the output once the nested stack is updated', async () => {
     const shape = 'a grandchild output';
     const w = older(shape);
     const refused = (await w.deploy(templateOf(w, shape))) as Error;
     expect((refused.cause as Error).message).toContain('holds only the redaction mask');
-    const { out, spelled } = SHAPES[shape]!;
-    const text = spelled.replaceAll(TOKEN, PLAIN);
-    const deployWith = async (added: string): Promise<void> => {
-      SHAPES[shape]!.out = { 'Fn::Join': ['', [added, out]] };
-      try {
-        expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
-      } finally {
-        SHAPES[shape]!.out = out;
-      }
-    };
-    await deployWith('new-');
+    const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
+    expect(await deployWith(w, shape, 'new-')).toBeUndefined();
     expect(sentTo(w, 'K')['B']).toBe(`new-${text}`);
-    expect(variablesOf(w)['B']).toBe('***');
-    await deployWith('newer-');
-    expect(sentTo(w, 'K')['B']).toBe(`newer-${text}`);
-    expect(variablesOf(w)['B']).toBe(`newer-${spelled}`);
-    expect(await readRoot(w)).toBe(`newer-${text}`);
+    expect(variablesOf(w)).toEqual(MASKED);
+    expect(await readRoot(w)).toBe(`new-${text}`);
   });
 
   it.each(Object.keys(SHAPES))('sends the readers of %s no other text when another part of the nested stack changes', async (shape) => {
@@ -213,7 +207,7 @@ describe("an older cdkd's row that holds the output as the mask", () => {
         ? [{ op: 'update', id: 'K', props: { Environment: { Variables: reads } } }]
         : []
     );
-    expect(variablesOf(w)).toEqual({ B: '***', Framed: '***', List: ['x', '***'] });
+    expect(variablesOf(w)).toEqual(MASKED);
     expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
   });
 });
@@ -224,10 +218,7 @@ describe('a deploy that fails before it changes the nested stack', () => {
     const w = new World();
     const template = templateOf(w, shape);
     expect(await w.deploy(template)).toBeUndefined();
-    const { out } = SHAPES[shape]!;
-    SHAPES[shape]!.out = { 'Fn::Join': ['', ['new-', out]] };
-    const changed = templateOf(w, shape) as { Resources: Record<string, Bag> };
-    SHAPES[shape]!.out = out;
+    const changed = prefixed(w, shape, 'new-') as { Resources: Record<string, Bag> };
     changed.Resources['Broken'] = holding({ B: { 'Fn::GetAtt': ['Gone', 'Arn'] } });
     changed.Resources['C']!['DependsOn'] = ['Broken'];
     expect(await w.deploy(changed)).toBeInstanceOf(Error);
@@ -246,14 +237,15 @@ describe('a nested output holding a piece cut out of the secret', () => {
   const inSub = { 'Fn::Sub': ['${P}|${C}', { C: cutOf(ref) }] };
   const parentCut = { 'Fn::Join': ['', [cutOf(TOKEN), ':', TOKEN]] };
 
-  it.each<[string, unknown, unknown, boolean]>([
+  it.each<[string, unknown, unknown, boolean, boolean?]>([
     ['beside the whole one', TOKEN, both(ref), false],
     ['beside the whole one, in Fn::Sub', TOKEN, inSub, false],
     ['out of a text around it', `u:${TOKEN}`, both(ref), false],
     ['by the parent', parentCut, { 'Fn::Sub': 'x${P}' }, false],
     ['by a grandchild', TOKEN, { 'Fn::GetAtt': ['G', 'Outputs.Deep'] }, false],
     ['by the stack above the parent', parentCut, { 'Fn::Sub': 'x${P}' }, true],
-  ])('%s is not copied to its readers', async (_label, passed, out, deeper) => {
+    ['by the parent, beside the output it reads', TOKEN, { 'Fn::Sub': 'x${P}' }, false, true],
+  ])('%s is not copied to its readers', async (_label, passed, out, deeper, beside) => {
     aws.secret = { ...aws.secret, long: `plainFirst-${PIECE}-plainLast` };
     const w = new World();
     const grandchild = {
@@ -268,7 +260,7 @@ describe('a nested output holding a piece cut out of the secret', () => {
     };
     const parent = (given: unknown): Bag => ({
       Resources: { C: w.nested(child, { P: given }), K: holding({ B: OUT }) },
-      Outputs: { Root: { Value: OUT } },
+      Outputs: { Root: { Value: beside ? { 'Fn::Join': ['|', [OUT, cutOf(TOKEN)]] } : OUT } },
     });
     const template = deeper
       ? { Resources: { M: w.nested({ Parameters: P, ...parent(ref) }, { P: passed }) } }
@@ -278,7 +270,46 @@ describe('a nested output holding a piece cut out of the secret', () => {
       const readers = w.states.get(deeper ? 'R~M' : 'R')!;
       expect(readers.resources['K']!.properties).toEqual({ Environment: { Variables: { B: '***' } } });
       expect(readers.outputs).toEqual({ Root: '***' });
-      expect(readers.resources['C']!.wholeReferenceOutputs).toBeUndefined();
+      expect(readers.resources['C']!.wholeReferenceOutputs).toEqual(beside ? ['Outputs.Out'] : undefined);
+    }
+  });
+});
+
+describe('a piece cut out of a secret in the nested stack that reads a grandchild', () => {
+  const PIECE = 'cutPiece';
+  const ref = { Ref: 'P' };
+  const cut = { 'Fn::Select': [1, { 'Fn::Split': ['-', ref] }] };
+  const deep = { 'Fn::GetAtt': ['G', 'Outputs.Deep'] };
+
+  it.each<[string, unknown, unknown]>([
+    ['passed to the grandchild in Fn::Join', { 'Fn::Join': ['|', [ref, cut]] }, deep],
+    ['passed to the grandchild in Fn::Sub', { 'Fn::Sub': ['${P}|${C}', { C: cut }] }, deep],
+    ['beside the output it reads', ref, { 'Fn::Join': ['|', [deep, cut]] }],
+    ['beside the output it reads, in Fn::Sub', ref, { 'Fn::Sub': ['${G.Outputs.Deep}|${C}', { C: cut }] }],
+  ])('%s reaches no other record', async (_label, given, out) => {
+    aws.secret = { ...aws.secret, long: `plainFirst-${PIECE}-plainLast` };
+    for (const passed of [TOKEN, `u:${TOKEN}`]) {
+      const w = new World();
+      const grandchild = {
+        Parameters: P,
+        Resources: { H: holding({ A: 'plain' }) },
+        Outputs: { Deep: { Value: { 'Fn::Sub': 'x-${P}' } } },
+      };
+      const child = {
+        Parameters: P,
+        Resources: { G: w.nested(grandchild, { P: given }), K2: holding({ B: deep }) },
+        Outputs: { Out: { Value: out } },
+      };
+      const template = {
+        Resources: { C: w.nested(child, { P: passed }), K: holding({ B: OUT }) },
+        Outputs: { Root: { Value: OUT } },
+      };
+      expect(await w.deploy(template)).toBeUndefined();
+      await w.deploy(template);
+      expect(JSON.stringify(w.states.get('R'))).not.toContain(PIECE);
+      const { outputs, resources } = w.states.get('R~C')!;
+      expect(JSON.stringify([outputs, resources['K2']])).not.toContain(PIECE);
+      expect(resources['G']!.wholeReferenceOutputs?.length ?? 0).toBe(given === ref ? 1 : 0);
     }
   });
 });

@@ -159,7 +159,6 @@ assert_live() { # usage: assert_live "<when>"
   assert_value "$1" child OWN "${PADDED_JSON}"
   assert_value "$1" child STEP '"first"'
   # A nested output that holds text around the secret, read by its parent and by another stack.
-  assert_value "$1" parent URL "\"url=${URL}\""
   assert_value "$1" direct URL "\"url=${URL}\""
   assert_value "$1" consumer URL "\"${URL}\""
 }

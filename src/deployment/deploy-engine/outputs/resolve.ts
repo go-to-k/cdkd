@@ -148,6 +148,7 @@ export async function resolveOutputs(
             ...context,
             redactedAttributeReads: ownReads,
             provenanceSink,
+            outputValue: output.Value,
           }),
           storedOutputs?.[outputKey],
           versionSources,

@@ -39,8 +39,8 @@ import {
   type ResourceState,
   stackInstanceIdCarriedFrom,
 } from '../../types/state.js';
-import { currentChildTemplate } from '../nested-output-templates.js';
-import { wholeReferenceOutputsOf } from '../nested-output-spelling.js';
+import { ownStackOf } from '../nested-output-templates.js';
+import { wholeReferenceOutputsOf, writtenThisRun } from '../nested-output-spelling.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../rollback-executor/types.js';
 import { constructPathOf, withConstructPath } from '../../analyzer/destructive-changes.js';
 import { injectiveKey } from '../../state/record-keys.js';
@@ -174,7 +174,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     // A previous-generation record must not get `{{resolve:...}}` source leaves over the value AWS
     // still holds.
     const previousGeneration =
-      this.secretsRun.previousGenerationIds.has(logicalId) && !isThisDeploysWrite(record);
+      this.secretsRun.previousGenerationIds.has(logicalId) && !writtenThisRun(record);
     // Merge healed attributes BEFORE the scrub so they pass through it.
     const healed = this.attributeHealer.withHealedAttributes(logicalId, record);
     const scrubbed = scrubResourceRecord(
@@ -240,15 +240,15 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       );
     }
     if (template !== undefined && noEchoScrubbed.resourceType === NESTED_STACK_RESOURCE_TYPE) {
+      const { properties } = noEchoScrubbed;
       const whole = wholeReferenceOutputsOf(
+        () => ownStackOf(template, this.options.inheritedSecrets, this.options.parameters),
         {
           logicalId,
-          template,
-          child: currentChildTemplate(logicalId),
-          parameters: noEchoScrubbed.properties['Parameters'],
-          own: { inherited: this.options.inheritedSecrets, values: this.options.parameters },
-        },
-        noEchoScrubbed
+          // The saved copy lost the mark of what this run wrote.
+          record: { ...noEchoScrubbed, properties: record.properties },
+          parameters: properties['Parameters'],
+        }
       );
       if (whole.length > 0) noEchoScrubbed.wholeReferenceOutputs = whole;
       else delete noEchoScrubbed.wholeReferenceOutputs;
@@ -312,7 +312,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
                 undefined,
                 {
                   ...sameGenerationClaimsOf(entry.state),
-                  ...(!isThisDeploysWrite(entry.state) && {
+                  ...(!writtenThisRun(entry.state) && {
                     propertiesPreviousGeneration: true,
                   }),
                 }
@@ -586,10 +586,6 @@ export function withParentInfo(this: DeployEngine, state: StackState): StackStat
     parentLogicalId,
     parentRegion,
   };
-}
-
-function isThisDeploysWrite(record: ResourceState): boolean {
-  return isSameGenerationBag(record.properties) || isWrittenFromDeployedTemplate(record.properties);
 }
 
 function sameGenerationClaimsOf(record: ResourceState): ScrubGenerationClaims {

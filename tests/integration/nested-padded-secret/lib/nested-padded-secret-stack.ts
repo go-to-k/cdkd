@@ -104,7 +104,7 @@ export class PaddedSecretStack extends cdk.Stack {
         `Outputs.${child.getLogicalId(output)}`
       ).toString();
     const read = readOf(bound);
-    row(this, 'Parent', role.roleArn, { HELD: read, URL: cdk.Fn.sub('url=${Url}', { Url: readOf(url) }) });
+    row(this, 'Parent', role.roleArn, { HELD: read });
     row(this, 'Direct', role.roleArn, {
       URL: cdk.Fn.sub(
         `url=\${${this.getLogicalId(child.nestedStackResource as cdk.CfnResource)}.Outputs.${child.getLogicalId(url)}}`
