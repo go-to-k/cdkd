@@ -359,6 +359,26 @@ it('a removal looks again once its turn comes: a sibling may have started while 
   expect(order).toEqual(['settled', 'removed']);
 });
 
+it('a removal waits for a sibling whose recorded members are masked', async () => {
+  const type = 'AWS::SNS::TopicPolicy';
+  const masked = { physicalId: 't', resourceType: type, properties: { Topics: ['***'] }, attributes: {}, dependencies: [] };
+  let settle!: (ok: boolean) => void;
+  const inFlight: InFlightWrite[] = [
+    { logicalId: 'B', resourceType: type, properties: () => undefined, settled: new Promise((r) => (settle = r)) },
+  ];
+  const view = { live: () => [], survivors: () => [], recorded: () => [['B', masked]], inFlight: () => inFlight, waiting: new Map() } as unknown as StackRecordsView;
+  const remove = vi.fn(async () => undefined);
+  await withStackRecords(view, async () => {
+    const removal = inRemovalTurn(type, 'A', 't', (bag) => bag['Topics'] as string[], remove);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(remove).not.toHaveBeenCalled();
+    inFlight.length = 0;
+    settle(true);
+    await removal;
+  });
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
 it('a write AWS refused no longer counts as sent; one whose answer was lost does', async () => {
   const view = { live: () => [], survivors: () => [], waiting: new Map() } as unknown as StackRecordsView;
   await withStackRecords(view, async () => {

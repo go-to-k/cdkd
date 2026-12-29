@@ -72,8 +72,10 @@ export async function inRemovalTurn(
 ): Promise<void> {
   const view = getStackRecords();
   const waitedFor = new Set<string>();
-  const names = (bag: Record<string, unknown> | undefined): boolean =>
-    members(scalarText(bag ?? {}) as Record<string, unknown>).includes(member);
+  const mayName = (bag: Record<string, unknown> | undefined): boolean => {
+    const listed = members(scalarText(bag ?? {}) as Record<string, unknown>);
+    return listed.includes(member) || listed.some(holdsUnresolvedValue);
+  };
   const unsentHolder = (): InFlightWrite | undefined => {
     const recorded = new Map(view?.recorded?.() ?? []);
     return [...(view?.inFlight?.() ?? [])].find((sibling) => {
@@ -83,8 +85,8 @@ export async function inRemovalTurn(
         sibling.resourceType === resourceType &&
         !waitedFor.has(sibling.logicalId) &&
         old?.resourceType === resourceType &&
-        names(old.properties) &&
-        (sibling.properties() === undefined || names(sibling.properties())) &&
+        mayName(old.properties) &&
+        (sibling.properties() === undefined || mayName(sibling.properties())) &&
         !memberWrittenBy(resourceType, member, sibling.logicalId)
       );
     });

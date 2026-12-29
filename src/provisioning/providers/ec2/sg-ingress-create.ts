@@ -260,9 +260,7 @@ export async function ruleOfMovingRecord(
   if (view?.previous === undefined) return undefined;
   const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
   const holders = [...view.previous()].filter(
-    (entry) =>
-      isIngressRecord(entry[1]) &&
-      stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
+    (entry) => stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
   );
   const holder = holders[0]?.[0];
   if (holder === undefined) return undefined;
@@ -292,9 +290,6 @@ export async function ruleOfMovingRecord(
   );
   return 'taken';
 }
-
-const isIngressRecord = (record: { resourceType: string }): boolean =>
-  record.resourceType === 'AWS::EC2::SecurityGroupIngress';
 
 /**
  * Adopt a duplicate rule only on this stack's own record evidence, else destroy could revoke

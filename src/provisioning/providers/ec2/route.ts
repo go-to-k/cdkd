@@ -255,9 +255,10 @@ export async function refuseForeignRoute(
 ): Promise<void> {
   const routeTableId = properties['RouteTableId'];
   const { declared } = narrowRouteDestinations(properties);
-  // The create's own pre-flight answers for any other count.
+  // The create's own pre-flight answers for any other count, and for a separator in the id.
   const destination = declared.length === 1 ? properties[declared[0]!] : undefined;
   if (typeof routeTableId !== 'string' || typeof destination !== 'string') return;
+  if (routeTableId.includes('|') || destination.includes('|')) return;
   const view = getStackRecords();
   // Nothing outside this deploy can have put a route in a table it has just made.
   for (const [id, record] of view?.live() ?? []) {
