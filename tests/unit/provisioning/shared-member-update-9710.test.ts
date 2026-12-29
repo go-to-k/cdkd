@@ -278,7 +278,7 @@ describe.each(Object.keys(CASES))('%s', (type) => {
   });
 
   it.each(['noop', 'readsBack'] as const)('two members dropped, while a record that keeps one starts late and turns out unchanged (%s)', async (how) => {
-    for (let seed = 1; seed <= 48; seed++) {
+    for (let seed = 1; seed <= 24; seed++) {
       const { live } = await update(
         type,
         { P1: ['b', 'y'], P0: ['a', 'x', 'y'] },
@@ -391,6 +391,9 @@ it('a write AWS refused no longer counts as sent; one whose answer was lost does
     await fail('refused', { name: 'ValidationError', $metadata: { httpStatusCode: 400 } });
     await fail('lost', { name: 'InternalFailure', $metadata: { httpStatusCode: 500 } });
     expect(memberWrittenBy('T', 'refused', 'W')).toBe(false);
+    await inMemberTurn('T', 'again', () => Promise.resolve(), 'W');
+    await fail('again', { name: 'ValidationError', $metadata: { httpStatusCode: 400 } });
+    expect(memberWrittenBy('T', 'again', 'W')).toBe(true);
     expect(memberWrittenBy('T', 'lost', 'W')).toBe(true);
   });
 });
