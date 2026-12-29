@@ -57,7 +57,8 @@ describe('the members a read can return', () => {
       "const o = await send(); const key = (['Rules', 'Other'] as const)[o.Rules ? 0 : 1]; const out: Record<string, unknown> = {}; switch (key) { case 'Rules': out[key] = [{ Name: 'n', Tags: [{ Key: 'k' }] }]; break; case 'Other': out[key] = [{ Prefix: 'p' }]; break; } return out;",
       'Rules.Prefix',
     ],
-    ['the rest of an SDK member', 'const o = await send(); return { Rules: o.Rules?.map(({ Prefix: _p, ...rest }) => ({ ...rest })) };', ''],
+    ['the rest of an SDK member', 'const o = await send(); return { Rules: o.Rules?.map(({ Prefix: _p, ...rest }) => ({ ...rest })) };', 'Rules.Prefix'],
+    ['the rest as the mapper of Array.from', 'const o = await send(); return { Rules: Array.from(o.Rules ?? [], ({ Tags: _t, ...rest }) => rest) };', 'Rules.Tags'],
     ['a member with parts, left out once', 'const o = await send(); return { Rules: o.Rules?.map((r) => ({ Name: r.Name, Prefix: r.Prefix })) };', 'Rules.Tags'],
     [
       'a member written later',

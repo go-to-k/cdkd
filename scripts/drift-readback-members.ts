@@ -2,7 +2,8 @@
  * Which members a provider's `readCurrentState` can put into the bag it returns, below the top
  * level. An abstract run of the read: an object it builds gives its keys, an SDK answer gives the
  * members of its type, and what the run cannot follow is `opaque`, never "left out". It does not see
- * a read that runs only under a condition, a `delete` on a copy, or what `canonicalizeDrift*` drops.
+ * a read that runs only under a condition, a `delete` on a copy, a typed list that is never filled, a
+ * member lost when its holder is assigned again, or what `canonicalizeDrift*` drops.
  */
 import ts from 'typescript-v6';
 import { branchReach, endsClause, isResourceTypeOperand } from './gen-update-path-coverage.ts';
@@ -544,8 +545,13 @@ export class ReadMembers {
       return union(item ?? this.byType(d.name), fallback);
     }
     if (d.dotDotDotToken) {
-      const rest = union(from);
-      for (const one of pattern.elements) rest.members.delete((one.propertyName ?? one.name).getText());
+      const rest = { ...union(from), types: new Set<ts.Type>() };
+      for (const type of from.types) {
+        const props = this.checker.getPropertiesOfType(type);
+        if (props.length === 0) rest.types.add(type);
+        for (const { name } of props) rest.members.set(name, this.member(from, name)!);
+      }
+      for (const one of pattern.elements) rest.members.delete((one.propertyName ?? one.name).getText().replace(/^['"]|['"]$/g, ''));
       return rest;
     }
     const name = (d.propertyName ?? d.name).getText().replace(/^['"]|['"]$/g, '');
