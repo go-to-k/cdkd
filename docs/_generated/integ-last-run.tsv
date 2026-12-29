@@ -70,7 +70,7 @@ cc-cognito-removals	2026-12-24T17:56:47Z	PASS	1289	verify.sh	us-east-1, PR #9157
 cc-datasync-object-storage-subdirectory	2026-12-23T03:59:54Z	PASS	807	verify.sh	PR 8974 at ece43d6a; rc ok, orph clean; own bucket
 cc-declared-read-only-create	2026-12-23T22:46:00Z	PASS	262	verify.sh	PR 9062 at 157d21810f, eu-west-3 (refusing Region); rc ok, orph clean
 cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-east-1 rc ok, orph clean
-cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orph clean, host released (#8714 844be5463)
+cc-ec2-dedicated-host-destroy	2026-12-29T16:04:20Z	PASS	280	verify.sh	rc ok, orph clean, host released (#9694)
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-23T09:34:32Z	PASS	746	verify.sh	rc ok, orph clean
 cc-exclusive-filled-member	2026-12-26T18:25:00Z	PASS	224	verify.sh	PR 9430; rc ok, orph clean
@@ -613,7 +613,7 @@ redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean
 redshift-cluster-getatt	2026-12-23T16:51:30Z	PASS	863	verify.sh	PR 9012
 redshift-serverless-snapshot-copy	2026-12-23T14:12:39Z	PASS	436	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 redshift-serverless-system-tables	2026-12-23T14:41:44Z	PASS	165	verify.sh	PR 9015 at eed6400d5c: rc ok, orph clean
-ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
+ref-shape-compound-cc-ids	2026-12-29T16:25:40Z	PASS	225	verify.sh	rc ok, orph clean, destroy after the window was deleted by hand (#9694)
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 refactor-command	2026-12-23T15:22:57Z	PASS	110	verify.sh	rc ok, orph clean, #9031
 refactor-lambda-version	2026-11-30T12:59:00Z	PASS	301	verify.sh	rc ok, orph clean; #7389 permission arm

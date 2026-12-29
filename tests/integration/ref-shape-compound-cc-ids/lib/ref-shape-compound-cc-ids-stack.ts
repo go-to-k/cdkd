@@ -75,6 +75,16 @@ export class RefShapeCompoundCcIdsStack extends cdk.Stack {
       resourceType: 'INSTANCE',
       targets: [{ key: 'tag:bughunt', values: ['ref-shape'] }],
     });
+    // Without a role, Systems Manager tries to create its service-linked role and refuses the task
+    // where the account already has it.
+    const taskRole = new iam.CfnRole(this, 'TaskRole', {
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: { Service: 'ssm.amazonaws.com' }, Action: 'sts:AssumeRole' },
+        ],
+      },
+    });
     const task = new ssm.CfnMaintenanceWindowTask(this, 'WindowTask', {
       windowId: window.ref,
       taskArn: 'AWS-RunShellScript',
@@ -82,6 +92,7 @@ export class RefShapeCompoundCcIdsStack extends cdk.Stack {
       priority: 1,
       maxConcurrency: '1',
       maxErrors: '1',
+      serviceRoleArn: taskRole.attrArn,
       targets: [{ key: 'WindowTargetIds', values: [target.ref] }],
     });
 
