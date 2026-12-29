@@ -25,7 +25,7 @@ import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   mayOpenDynamicReference,
-  mentionsDynamicReferenceTo,
+  valueMentionsDynamicReferenceTo,
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import { readsParameterStore } from '../../../utils/parameter-types.js';
@@ -226,7 +226,7 @@ function planReadsTooEarly(
 ): boolean {
   if (mayOpenDynamicReference([template.Conditions, template.Parameters])) return true;
   const fromParameterStore =
-    mentionsDynamicReferenceTo(JSON.stringify(template), 'ssm') ||
+    valueMentionsDynamicReferenceTo(template, 'ssm') ||
     Object.values(template.Parameters ?? {}).some(({ Type }) => readsParameterStore(Type));
   if (changesAlongside && fromParameterStore) return true;
   return Object.values(nestedTemplates).some((path) => {

@@ -55,6 +55,10 @@ export function mentionsDynamicReferenceTo(text: string, service: string): boole
   return text.includes(`${DYNAMIC_REFERENCE_OPENER}${service}:`);
 }
 
+export function valueMentionsDynamicReferenceTo(value: unknown, service: string): boolean {
+  return mentionsDynamicReferenceTo(JSON.stringify(value) ?? '', service);
+}
+
 export function opensDynamicReferenceTo(text: string, service: string): boolean {
   return text.startsWith(`${DYNAMIC_REFERENCE_OPENER}${service}:`);
 }
