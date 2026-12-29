@@ -15,7 +15,10 @@ import {
   isSupersededHeldBySameType,
   supersededResourcesOf,
 } from '../deployment/superseded-resources.js';
-import { replacesDeleteFirst } from '../deployment/delete-first-replacement-types.js';
+import {
+  deletesFirstOnCollision,
+  replacesDeleteFirst,
+} from '../deployment/delete-first-replacement-types.js';
 import { keptKeyOwnerTest } from '../deployment/rollback-executor/credential-hold.js';
 import {
   plannedEarlyDeleteNote,
@@ -71,7 +74,9 @@ export function findDestructiveChanges(
     const constructPath = constructPathOf(template, change.logicalId) ?? recorded;
     const earlyDelete =
       impact === 'WILL_REPLACE' ||
-      (impact === 'MAY_REPLACE' && replacesDeleteFirst(resourceType, change.resourceType))
+      (impact === 'MAY_REPLACE' &&
+        (replacesDeleteFirst(resourceType, change.resourceType) ||
+          deletesFirstOnCollision(resourceType, change.resourceType)))
         ? plannedEarlyDelete(change, resourceType, template, recreateTargets)
         : undefined;
     found.push({
@@ -203,6 +208,9 @@ function plannedEarlyDelete(
   }
   if (replacesDeleteFirst(oldType, change.resourceType)) {
     return keepsOld ? undefined : 'before-create';
+  }
+  if (deletesFirstOnCollision(oldType, change.resourceType)) {
+    return keepsOld ? undefined : 'on-collision';
   }
   if (change.providerReplacement === undefined || oldType !== change.resourceType) return undefined;
   if (change.updateUnsupported !== undefined) {

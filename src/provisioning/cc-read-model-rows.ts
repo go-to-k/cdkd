@@ -122,6 +122,76 @@ function withoutInherited(via: string, maps: readonly string[]): CcReadModelRow[
   };
 }
 
+const TWIN_DEFINITIONS = [
+  'CompositeComponentTypes',
+  'ExtendsFrom',
+  'Functions',
+  'IsSingleton',
+  'PropertyDefinitions',
+  'PropertyGroups',
+];
+
+const isReadBackFill = (value: unknown): boolean =>
+  value === false ||
+  value === null ||
+  (Array.isArray(value) && value.length === 0) ||
+  (isPlainObject(value) && Object.values(value).every(isReadBackFill));
+
+/** Whether `held` is `declared` plus only the empty members and `false` AWS reads back. */
+function isDeclaredPlusFill(held: unknown, declared: unknown): boolean {
+  if (Array.isArray(held) && Array.isArray(declared)) {
+    return (
+      held.length === declared.length &&
+      held.every((entry, i) => isDeclaredPlusFill(entry, declared[i]))
+    );
+  }
+  if (isPlainObject(held) && isPlainObject(declared)) {
+    return (
+      Object.keys(declared).every((key) => Object.hasOwn(held, key)) &&
+      Object.entries(held).every(([key, value]) =>
+        Object.hasOwn(declared, key)
+          ? isDeclaredPlusFill(value, declared[key])
+          : isReadBackFill(value)
+      )
+    );
+  }
+  return isDeepStrictEqual(held, declared);
+}
+
+const changesOnlyTags = (patch: readonly JsonPatchOp[], desired: Readonly<Json>): boolean =>
+  patch.every((op) => {
+    const key = parsePointer(op.path)?.[0] ?? '';
+    // cdkd's own removal of an empty read-back member may ride along.
+    const cleanup = op.op === 'remove' && TWIN_DEFINITIONS.includes(key) && !isSet(desired[key]);
+    return key === 'Tags' || cleanup;
+  });
+
+/**
+ * Any difference from the template's definitions makes the handler update them, which AWS refuses
+ * while the type is in use. A definition changed outside the template is left as it is.
+ */
+function definitionsAsDeclared(before: CcReadModelRow['apply']): CcReadModelRow['apply'] {
+  return (input) => {
+    const patch = before(input);
+    const { desired, live } = input;
+    if (!changesOnlyTags(input.patch, desired)) return patch;
+    const sent = appliedModel({ ...live }, patch);
+    if (sent === undefined) return patch;
+    const respelled = TWIN_DEFINITIONS.flatMap((key): JsonPatchOp[] => {
+      const held = sent[key];
+      if (held === undefined) return [];
+      const path = toPointer([key]);
+      if (!isSet(desired[key])) return isReadBackFill(held) ? [{ op: 'remove', path }] : [];
+      if (isDeepStrictEqual(held, desired[key]) || !isDeclaredPlusFill(held, desired[key])) {
+        return [];
+      }
+      return [{ op: 'replace', path, value: structuredClone(desired[key]) }];
+    });
+    const whole = new Set(respelled.map((op) => op.path.slice(1)));
+    return [...patch.filter((op) => !whole.has(parsePointer(op.path)?.[0] ?? '')), ...respelled];
+  };
+}
+
 /** A VPC endpoint target is read back under GatewayId too, a second target beside a new one. */
 function routeTargetAlias(): CcReadModelRow['apply'] {
   const alias = 'GatewayId';
@@ -316,16 +386,20 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     'AWS::IoTTwinMaker::ComponentType',
     {
       evidence:
-        '"Child component type cannot override parent property definition type", or, with only the property definitions left out, "propertyDefinitions do not contain propertyName" for an inherited group; without any inherited entry the update applies',
-      purpose: 'leave out the definitions the component inherits',
-      needsModel: ({ desired, previous }) =>
-        extended(desired, 'ExtendsFrom') || extended(previous, 'ExtendsFrom'),
-      apply: withoutInherited('ExtendsFrom', [
-        'CompositeComponentTypes',
-        'Functions',
-        'PropertyDefinitions',
-        'PropertyGroups',
-      ]),
+        '"Child component type cannot override parent property definition type", or, with only the property definitions left out, "propertyDefinitions do not contain propertyName" for an inherited group; without any inherited entry the update applies. A tag change of a type an entity uses: "Cannot update the component type ... since it is attached to entities"; with every definition as the template has it the tags change',
+      purpose: 'send the definitions as the template declares them',
+      needsModel: ({ patch, desired, previous }) =>
+        extended(desired, 'ExtendsFrom') ||
+        extended(previous, 'ExtendsFrom') ||
+        changesOnlyTags(patch, desired),
+      apply: definitionsAsDeclared(
+        withoutInherited('ExtendsFrom', [
+          'CompositeComponentTypes',
+          'Functions',
+          'PropertyDefinitions',
+          'PropertyGroups',
+        ])
+      ),
     },
   ],
 ]);

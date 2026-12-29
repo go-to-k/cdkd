@@ -14,6 +14,7 @@
      src/deployment/deploy-engine/update-in-place/replace-fallback.ts
      src/deployment/deploy-engine/replacement/create-first.ts
      src/deployment/deploy-engine/update-replace/create-first.ts
+     src/deployment/delete-first-replacement-types.ts
 
    Moves is replacementGeneratedNameMoves. The old name is the current
    generated one, the one the create asks for (a stack without an instance
@@ -31,27 +32,35 @@
    `slot` is a value only one copy may hold besides the name (a Glue workflow's
    one start trigger); SeesSlot is the planner keeping delete-first for it.
 
-   Not modelled: a Glue type created through Cloud Control on a stack without
+   "none" is a type whose id and template hold no name, which CloudFormation
+   replaces delete-first (#9704): a transit gateway route, a CIDR reservation.
+   Its create comes first; when the old copy's slot refuses it,
+   ReadsStrategy is cdkd deleting the old one then, as the type's registry
+   schema states. Without it cdkd could not show who held the slot and failed.
+
+   Not modelled: another resource holding the slot of a "none" type. The old
+   copy is then deleted for nothing, as CloudFormation does, and the rollback
+   creates it again. Nor a Glue type created through Cloud Control on a stack without
    an instance id. AWS picks the name there, and cdkd deletes first. Nor a
    reader or a slot beside an old name that may be the next one, or a slot
    whose next name another resource holds: no order works there. *)
 
-CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName, SeesSlot
+CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName, SeesSlot, ReadsStrategy
 VARIABLES held, taken, inUse, slot, phase, old, new
 vars == <<held, taken, inUse, slot, phase, old, new>>
 
 Next_ == "next"
-Names == {"current", Next_, "endsInNext", "catalogThenNext", "imported"}
+Names == {"current", Next_, "endsInNext", "catalogThenNext", "imported", "none"}
 
 Init ==
   /\ held \in Names
   /\ taken \in BOOLEAN
   \* Nobody else can hold the old resource's own name.
-  /\ taken => held # Next_
+  /\ taken => held \notin {Next_, "none"}
   /\ inUse \in BOOLEAN
   /\ slot \in BOOLEAN
   /\ ~(inUse /\ slot)
-  /\ (inUse \/ slot) => held \in {"current", "imported"}
+  /\ (inUse \/ slot) => held \in {"current", "imported", "none"}
   /\ slot => ~taken
   /\ phase = "plan"
   /\ old = TRUE
@@ -59,7 +68,7 @@ Init ==
 
 LooksHeld(whole) ==
   held = Next_ \/ (~whole /\ held \in {"endsInNext", "catalogThenNext"})
-Moves == SeesNested /\ ~LooksHeld(OrderReadsWholeName) /\ ~(SeesSlot /\ slot)
+Moves == held = "none" \/ (SeesNested /\ ~LooksHeld(OrderReadsWholeName) /\ ~(SeesSlot /\ slot))
 
 Plan ==
   /\ phase = "plan"
@@ -79,7 +88,8 @@ Create ==
   /\ phase \in {"createFirst", "createAfterDelete"}
   /\ new' = ~Refused
   /\ phase' = IF ~Refused THEN IF old THEN "cleanup" ELSE "done"
-              ELSE IF old /\ LooksHeld(HolderReadsWholeName) THEN "deleteFirst"
+              ELSE IF old /\ (LooksHeld(HolderReadsWholeName) \/ (ReadsStrategy /\ held = "none"))
+                   THEN "deleteFirst"
               ELSE "failed"
   /\ UNCHANGED <<held, taken, inUse, slot, old>>
 

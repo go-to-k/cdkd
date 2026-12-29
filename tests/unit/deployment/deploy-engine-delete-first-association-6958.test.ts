@@ -103,6 +103,8 @@ interface Shape {
   moved: string;
   /** Whether the create replaces the holder's current link instead of refusing. */
   createReplaces?: boolean;
+  /** AWS's refusal of a second copy; `Resource.AlreadyAssociated` when absent. */
+  refusal?: string;
 }
 
 const SHAPES: Record<string, Shape> = {
@@ -110,6 +112,15 @@ const SHAPES: Record<string, Shape> = {
   association: { type: RT_ASSOCIATION, holder: 'SubnetId', moved: 'RouteTableId' },
   acl: { type: ACL_ASSOCIATION, holder: 'SubnetId', moved: 'NetworkAclId', createReplaces: true },
   // go-to-k/cdkd#6990: an Elastic IP moved to a replaced instance.
+  // go-to-k/cdkd#9704: only the registry's replacementStrategy names it.
+  reservation: {
+    type: 'AWS::EC2::SubnetCidrReservation',
+    holder: 'SubnetId',
+    moved: 'ReservationType',
+    refusal: 'AlreadyExists',
+  },
+  // Its schema states no strategy.
+  other: { type: 'AWS::EC2::VPCEndpoint', holder: 'VpcId', moved: 'ServiceName', refusal: 'AlreadyExists' },
   eip: { type: EIP_ASSOCIATION, holder: 'AllocationId', moved: 'InstanceId' },
 };
 
@@ -162,6 +173,12 @@ describe('a gateway attachment or a route table association is replaced delete-f
             if (holder === undefined) throw foreignHolderRefusal('foreign association', _type, _logicalId);
             live.delete(otherId);
             continue;
+          }
+          if (shape.refusal !== undefined) {
+            const refused = new Error(`${shape.refusal}: the resource already exists`);
+            refused.name = shape.refusal;
+            Object.assign(refused, { $metadata: { httpStatusCode: 400 } });
+            throw refused;
           }
           const error = new Error(
             `Resource.AlreadyAssociated: ${String(props[shape.holder])} is already associated`
@@ -335,11 +352,64 @@ describe('a gateway attachment or a route table association is replaced delete-f
       );
       expect(
         printed.info.some((l) =>
-          l.includes(`${shape.type} allows one link at a time — deleting old Link (link-a) before creating its replacement`)
+          l.includes(`${shape.type} allows one copy at a time — deleting old Link (link-a) before creating its replacement`)
         )
       ).toBe(true);
     }
   );
+
+  describe('a type whose schema states delete_then_create (go-to-k/cdkd#9704)', () => {
+    const use = (name: string): void => {
+      shape = SHAPES[name]!;
+      live = new Map([['link-a', { [shape.holder]: 'h-1', [shape.moved]: 'a' }]]);
+    };
+
+    it('is created first, and deleted first once that collides', async () => {
+      use('reservation');
+      const result = await deploy();
+      expect(order).toEqual(['create link-b', 'delete link-a', 'create link-b', 'update route-1']);
+      expect([...live.keys()]).toEqual(['link-b']);
+      expect(linkOp(result.completedOperations)).toMatchObject({ oldDeletedBeforeCreate: true });
+      expect(printed.info.join('\n')).toContain(
+        'CloudFormation replaces AWS::EC2::SubnetCidrReservation delete-first'
+      );
+    });
+
+    it('keeps the old copy until the new one is up when both can exist', async () => {
+      use('reservation');
+      live = new Map([['link-a', { SubnetId: 'elsewhere', ReservationType: 'a' }]]);
+      const result = await deploy();
+      expect(order[0]).toBe('create link-b');
+      expect(linkOp(result.completedOperations)?.oldDeletedBeforeCreate).not.toBe(true);
+      expect([...live.keys()]).toEqual(['link-b']);
+    });
+
+    it('keeps the old copy when the create fails for another reason', async () => {
+      use('reservation');
+      refuseCreates = 1;
+      await expect(deploy()).rejects.toThrow();
+      expect(order).toEqual(['create link-b refused']);
+      expect([...live.keys()]).toEqual(['link-a']);
+    });
+
+    it('rolls back to the old copy when a later resource fails', async () => {
+      use('reservation');
+      routeFails = true;
+      await expect(deploy({ engine: makeEngine({ noRollback: false }) })).rejects.toThrow();
+      expect([...live.keys()]).toEqual(['link-a-2']);
+      expect(saved.at(-1)!.resources['Link']!.physicalId).toBe('link-a-2');
+    });
+
+    it.each([
+      ['UpdateReplacePolicy: Retain', 'reservation', { updateReplacePolicy: 'Retain' }],
+      ['a type that states no strategy', 'other', {}],
+    ] as const)('deletes nothing on a collision under %s', async (_name, name, opts) => {
+      use(name);
+      await expect(deploy(opts)).rejects.toThrow();
+      expect(order).toEqual(['create link-b']);
+      expect([...live.keys()]).toEqual(['link-a']);
+    });
+  });
 
   it('a subnet network ACL association keeps the create-first order, which AWS accepts', async () => {
     shape = SHAPES['acl']!;

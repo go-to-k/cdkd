@@ -70,6 +70,14 @@ instance_state() { # $1 = instance id
   aws ec2 describe-instances --instance-ids "$1" --region "${REGION}" \
     --query 'Reservations[0].Instances[0].State.Name' --output text || return 1
 }
+reservation() { # $1 = subnet id -> its CIDR reservations as "<subnet>|<id> <type>"
+  aws ec2 get-subnet-cidr-reservations --subnet-id "$1" --region "${REGION}" --output json \
+    | jq -r '[(.SubnetIpv4CidrReservations // [])[] | "\(.SubnetId)|\(.SubnetCidrReservationId) \(.ReservationType)"] | join(",")' || return 1
+}
+vpc_profile() { # $1 = VPC id -> the Route 53 profiles associated with it
+  aws route53profiles list-profile-associations --resource-id "$1" --region "${REGION}" \
+    --query "join(' ', ProfileAssociations[?Status=='COMPLETE'].ProfileId)" --output text || return 1
+}
 expect_eq() { # $1 = what, $2 = got, $3 = want
   if [ "$2" != "$3" ]; then
     echo "FAIL: $1 is '$2', expected '$3'" >&2
@@ -165,6 +173,11 @@ expect_eq "the Elastic IP's instance" "$(eip_instance "${EIP_ALLOC}")" "${INST_O
 expect_eq "Igw's attached VPCs" "$(igw_vpcs "${IGW}")" "${VPC_A}"
 expect_eq "IgwC's attached VPCs" "$(igw_vpcs "${IGW_C}")" "${VPC_C}"
 expect_eq "the subnet's route table" "$(subnet_route_table "${SUBNET}")" "${RT_A}"
+RESV_ID_1="$(physical_id Resv)"
+PROFILE_A="$(output ProfileAId)"
+PROFILE_B="$(output ProfileBId)"
+expect_eq "the subnet's reservation" "$(reservation "${SUBNET}")" "${RESV_ID_1} prefix"
+expect_eq "VpcA's profile" "$(vpc_profile "${VPC_A}")" "${PROFILE_A}"
 expect_eq "Net's gateway's attached VPCs" "$(igw_vpcs "${NET_IGW}")" "${NET_VPC_OLD}"
 expect_eq "Net's CIDR" "$(vpc_cidr "${NET_VPC_OLD}")" "10.62.0.0/16"
 expect_eq "Net's default route" "$(default_route_state "${NET_SUBNET_OLD}")" "active"
@@ -189,6 +202,11 @@ for id in Att RtAssoc; do
     exit 1
   fi
 done
+if ! grep -q "Resv will be replaced — if AWS refuses a second copy beside the old resource" <<<"${diff_txt}"; then
+  echo "FAIL: Resv's replacement line does not say a collision deletes the old one first (issue #9704)" >&2
+  echo "${diff_txt}" >&2
+  exit 1
+fi
 if [ "${diff_rc}" -ne 1 ]; then
   echo "FAIL: diff --fail-on=destructive exited ${diff_rc}, expected 1" >&2
   echo "${diff_txt}" >&2
@@ -201,6 +219,13 @@ CDKD_TEST_UPDATE=move node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 expect_eq "Igw's attached VPCs after the move" "$(igw_vpcs "${IGW}")" "${VPC_B}"
 expect_eq "the subnet's route table after the move" "$(subnet_route_table "${SUBNET}")" "${RT_B}"
+RESV_ID_2="$(physical_id Resv)"
+expect_eq "the subnet's reservation after the move (issue #9704)" "$(reservation "${SUBNET}")" "${RESV_ID_2} explicit"
+if [ "${RESV_ID_2}" = "${RESV_ID_1}" ]; then
+  echo "FAIL: Resv's record was not replaced (${RESV_ID_1})" >&2
+  exit 1
+fi
+expect_eq "VpcA's profile after the move (issue #9704)" "$(vpc_profile "${VPC_A}")" "${PROFILE_B}"
 ATT_ID_2="$(physical_id Att)"
 ASSOC_ID_2="$(physical_id RtAssoc)"
 if [ -z "${ATT_ID_2}" ] || [ "${ATT_ID_2}" = "${ATT_ID_1}" ]; then
@@ -260,7 +285,7 @@ eip_out=$(CDKD_TEST_UPDATE=move,cidr,eip node "${LOCAL_DIST}" deploy "${STACK}" 
   echo "${eip_out}" >&2
   exit 1
 }
-if ! grep -q "allows one link at a time — deleting old EipAssoc" <<<"${eip_out}"; then
+if ! grep -q "allows one copy at a time — deleting old EipAssoc" <<<"${eip_out}"; then
   echo "FAIL: the eip deploy did not replace EipAssoc delete-first" >&2
   echo "${eip_out}" >&2
   exit 1
@@ -298,7 +323,7 @@ if [ "${fail_rc}" -eq 0 ]; then
   echo "${fail_out}" >&2
   exit 1
 fi
-if ! grep -q "allows one link at a time — deleting old Att" <<<"${fail_out}"; then
+if ! grep -q "allows one copy at a time — deleting old Att" <<<"${fail_out}"; then
   echo "FAIL: the failatt deploy did not replace Att delete-first" >&2
   echo "${fail_out}" >&2
   exit 1
@@ -319,7 +344,7 @@ if [ "${fail_rc}" -eq 0 ]; then
   echo "${fail_out}" >&2
   exit 1
 fi
-if ! grep -q "allows one link at a time — deleting old RtAssoc" <<<"${fail_out}"; then
+if ! grep -q "allows one copy at a time — deleting old RtAssoc" <<<"${fail_out}"; then
   echo "FAIL: the failassoc deploy did not replace RtAssoc delete-first" >&2
   echo "${fail_out}" >&2
   exit 1
@@ -331,6 +356,12 @@ if [ "${ASSOC_ID_3}" = "${ASSOC_ID_2}" ]; then
   echo "FAIL: state's RtAssoc still names the association the deploy deleted (${ASSOC_ID_2})" >&2
   exit 1
 fi
+if ! grep -q "deleting old Resv" <<<"${fail_out}"; then
+  echo "FAIL: the failassoc deploy did not replace Resv, so its rollback was not exercised" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+expect_eq "the subnet's reservation after the rollback" "$(reservation "${SUBNET}")" "$(physical_id Resv) explicit"
 echo "    the refused association was rolled back: the subnet is on ${RT_B} again (${ASSOC_ID_3})"
 
 echo "==> Phase 6b: deploy failassoc --no-rollback, then cdkd rollback (go-to-k/cdkd#7339)"
@@ -344,7 +375,7 @@ if [ "${fail_rc}" -eq 0 ]; then
   echo "${fail_out}" >&2
   exit 1
 fi
-if ! grep -q "allows one link at a time — deleting old RtAssoc" <<<"${fail_out}"; then
+if ! grep -q "allows one copy at a time — deleting old RtAssoc" <<<"${fail_out}"; then
   echo "FAIL: the failassoc --no-rollback deploy did not replace RtAssoc delete-first" >&2
   echo "${fail_out}" >&2
   exit 1
@@ -390,8 +421,8 @@ if [ "$(jq -r 'if type == "array" and length > 0 then "yes" else "no" end' <<<"$
   echo "FAIL: cdkd drift --json produced no stack report: ${drift_out}" >&2
   exit 1
 fi
-drifted=$(jq '[.[].drifted[] | select(.logicalId == "Att" or .logicalId == "RtAssoc" or .logicalId == "EipAssoc")] | length' <<<"${drift_out}")
-expect_eq "drifted Att / RtAssoc / EipAssoc after the rollbacks" "${drifted}" "0"
+drifted=$(jq '[.[].drifted[] | select(.logicalId == "Att" or .logicalId == "RtAssoc" or .logicalId == "EipAssoc" or .logicalId == "Resv" or .logicalId == "ProfileAssoc")] | length' <<<"${drift_out}")
+expect_eq "drifted links after the rollbacks" "${drifted}" "0"
 echo "    no changes, no drift"
 
 echo "==> Phase 8: destroy"
@@ -403,6 +434,10 @@ done
 for gw in "${IGW}" "${IGW_C}" "${NET_IGW}"; do
   assert_gone "internet gateway ${gw} still exists after destroy" \
     aws ec2 describe-internet-gateways --internet-gateway-ids "${gw}" --region "${REGION}"
+done
+for profile in "${PROFILE_A}" "${PROFILE_B}"; do
+  assert_gone "Route 53 profile ${profile} still exists after destroy" \
+    aws route53profiles get-profile --profile-id "${profile}" --region "${REGION}"
 done
 assert_gone "Elastic IP ${EIP_ALLOC} still exists after destroy" \
   aws ec2 describe-addresses --allocation-ids "${EIP_ALLOC}" --region "${REGION}"

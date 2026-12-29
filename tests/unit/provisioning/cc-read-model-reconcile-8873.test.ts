@@ -562,6 +562,110 @@ describe('measured rows act on the first send', () => {
     });
   });
 
+  describe('TwinMaker tags of a component type an entity uses', () => {
+    const type = 'AWS::IoTTwinMaker::ComponentType';
+    const tag: JsonPatchOp = { op: 'add', path: '/Tags', value: { a: '2' } };
+    const flags = {
+      IsExternalId: false,
+      IsStoredExternally: false,
+      IsTimeSeries: false,
+      IsRequiredInEntity: false,
+      Configurations: {},
+    };
+    const text = { DataType: { Type: 'STRING' } };
+    const textRead = { ...flags, DataType: { Type: 'STRING', AllowedValues: [] } };
+    const listed = {
+      DataType: { Type: 'LIST', NestedType: { Type: 'INTEGER' } },
+      DefaultValue: { ListValue: [{ IntegerValue: 1 }] },
+    };
+    const listedRead = {
+      ...flags,
+      DataType: {
+        Type: 'LIST',
+        AllowedValues: [],
+        NestedType: { Type: 'INTEGER', AllowedValues: [] },
+      },
+      DefaultValue: { ListValue: [{ IntegerValue: 1, ListValue: [], MapValue: {} }], MapValue: {} },
+    };
+    const groups = { g: { GroupType: 'TABULAR', PropertyNames: ['p'] } };
+    const desired = { PropertyDefinitions: { p: text, q: listed }, PropertyGroups: groups };
+    const live = {
+      ExtendsFrom: [],
+      PropertyGroups: groups,
+      Functions: {},
+      PropertyDefinitions: { p: textRead, q: listedRead },
+      CompositeComponentTypes: {},
+      IsSingleton: false,
+    };
+    const emptied = ['CompositeComponentTypes', 'ExtendsFrom', 'Functions', 'IsSingleton'].map(
+      (key): JsonPatchOp => ({ op: 'remove', path: `/${key}` })
+    );
+    const declared: JsonPatchOp = {
+      op: 'replace',
+      path: '/PropertyDefinitions',
+      value: desired.PropertyDefinitions,
+    };
+
+    it.each([
+      ['on its own', [tag]],
+      ['beside cdkd\'s removal of an empty member', [tag, { op: 'remove', path: '/ExtendsFrom' }]],
+    ])('go out with the definitions as declared, %s', async (_label, patch) => {
+      const { sent } = await drive({ type, live, desired, patch: patch as JsonPatchOp[] });
+      expect(sent[0]).toHaveLength(emptied.length + 2);
+      expect(sent[0]).toEqual(expect.arrayContaining([tag, ...emptied, declared]));
+    });
+
+    it('of a child leave the inherited definitions out as well', async () => {
+      const own = { ExtendsFrom: ['parent'], PropertyDefinitions: { own: text } };
+      const { sent } = await drive({
+        type,
+        live: {
+          ...live,
+          ExtendsFrom: ['parent'],
+          PropertyDefinitions: { p: textRead, own: textRead },
+        },
+        desired: own,
+        patch: [tag],
+      });
+      expect(sent[0]).toHaveLength(6);
+      expect(sent[0]).toEqual(
+        expect.arrayContaining([
+          tag,
+          { op: 'remove', path: '/Functions' },
+          { op: 'remove', path: '/PropertyGroups' },
+          { op: 'remove', path: '/CompositeComponentTypes' },
+          { op: 'remove', path: '/IsSingleton' },
+          { op: 'replace', path: '/PropertyDefinitions', value: own.PropertyDefinitions },
+        ])
+      );
+    });
+
+    it('keep a definition changed outside the template', async () => {
+      const outside = {
+        ...live,
+        IsSingleton: true,
+        PropertyDefinitions: { p: textRead, q: { ...listedRead, IsTimeSeries: true } },
+      };
+      const { sent } = await drive({ type, live: outside, desired, patch: [tag] });
+      expect(sent).toEqual([[tag, ...emptied.slice(0, 3)]]);
+    });
+
+    it.each([
+      ['a definition', { op: 'add', path: '/PropertyDefinitions/r', value: text }],
+      ['the description', DESCRIBE],
+    ])('stay as they are when the update changes %s', async (_label, op) => {
+      const change = op as JsonPatchOp;
+      const { sent } = await drive({ type, live, desired, patch: [tag, change] });
+      expect(sent).toEqual([[tag, change]]);
+    });
+
+    it('are not changed without the live model', async () => {
+      const { sent, outcome } = await drive({ type, live: undefined, desired, patch: [tag] });
+      expect(sent).toEqual([]);
+      expect((outcome as Error).message).toContain('send the definitions as the template declares');
+    });
+  });
+
   it('EC2 route: the GatewayId alias of a VPC endpoint goes with a new target', async () => {
     const type = 'AWS::EC2::Route';
     const moved: JsonPatchOp[] = [

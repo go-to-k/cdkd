@@ -68,6 +68,7 @@ import {
 } from './getatt/secrecy.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
+import { asAttributeText } from './getatt/text-attributes.js';
 import { liveWritableAttribute } from './getatt/writable-live.js';
 
 export {
@@ -312,7 +313,7 @@ export async function resolveGetAtt(
           nestedSourceKey
         );
       }
-      return await reresolveRecordedReferences(
+      const reresolved = await reresolveRecordedReferences(
         resolver,
         notedFlatValue,
         logicalId,
@@ -320,6 +321,7 @@ export async function resolveGetAtt(
         `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
         crossStackSourceKey({ 'Fn::GetAtt': getAtt })
       );
+      return asAttributeText(resource.resourceType, attributeName, reresolved);
     }
 
     if (attributeName.includes('.')) {
@@ -396,7 +398,9 @@ export async function resolveGetAtt(
   }
 
   const live = await liveWritableAttribute(resolver, resource, logicalId, attributeName, context);
-  if (live !== undefined) return live.value;
+  if (live !== undefined) {
+    return asAttributeText(resource.resourceType, attributeName, live.value);
+  }
 
   const value = await constructWithStaleRecordHeal(
     resolver,
@@ -410,7 +414,7 @@ export async function resolveGetAtt(
   resolver.logger.debug(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
-  return value;
+  return asAttributeText(resource.resourceType, attributeName, value);
 }
 
 /**
