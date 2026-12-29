@@ -4036,8 +4036,10 @@ if ! jq -e --arg lid "${RO_LID}" \
   echo "      (the deploy-time capture is expected to have written one; without it this phase cannot prove freshness)" >&2
   exit 1
 fi
+# Under a key the template does not declare: refresh-observed keeps the recorded
+# value of a declared property AWS holds differently.
 jq --arg lid "${RO_LID}" \
-  '.resources[$lid].observedProperties.Environment.Variables.SSM_VALUE = "STALE-SENTINEL"' \
+  '.resources[$lid].observedProperties.CdkdStaleSentinel = "STALE-SENTINEL"' \
   "${RO_STAMP_BEFORE}" > "${RO_STAMP_AFTER}"
 if ! grep -q 'STALE-SENTINEL' "${RO_STAMP_AFTER}"; then
   echo "FAIL: the sentinel stamp produced no sentinel — jq path expression is wrong" >&2
@@ -4063,6 +4065,8 @@ RO_OBSERVED=$(printf '%s' "${RO_STATE}" \
   | jq -c '.state.resources | to_entries[]
              | select(.value.resourceType=="AWS::Lambda::Function")
              | .value.observedProperties.Environment.Variables' | head -1)
+RO_SENTINEL=$(printf '%s' "${RO_STATE}" \
+  | jq -r --arg lid "${RO_LID}" '.state.resources[$lid].observedProperties.CdkdStaleSentinel // empty')
 # A missing / null observed bag would make every assertion below vacuously
 # pass, so the run FAILS instead: `LambdaFunctionProvider.readCurrentState`
 # reports `Environment.Variables`, and if that ever stops being true this arm
@@ -4081,7 +4085,7 @@ RO_PASSWORD_STAGED=$(printf '%s' "${RO_OBSERVED}" | jq -r '.SECRET_PASSWORD_STAG
 refresh_fail=0
 # The staleness guard's payoff: the sentinel is only gone if this command
 # actually re-read AWS and rewrote the bag.
-if grep -q 'STALE-SENTINEL' <<< "${RO_OBSERVED}"; then
+if [ -n "${RO_SENTINEL}" ]; then
   echo "FAIL: refresh-observed did not rewrite observedProperties — the staleness sentinel survived" >&2
   echo "      (every redaction assertion below would have passed on the deploy-time bag)" >&2
   refresh_fail=1
