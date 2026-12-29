@@ -206,6 +206,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: "A completed op's copy as the left-live registry seeds it, never saved.",
   },
+  'src/deployment/rollback-executor/left-live-seed.ts#seedCopy': {
+    sites: 1,
+    kind: 'transient',
+    why: "A copy whose own record's scope is unproven, as the left-live registry seeds it, never saved.",
+  },
   'src/deployment/rollback-executor/left-live-seed.ts#failedCopyOf': {
     sites: 1,
     kind: 'transient',

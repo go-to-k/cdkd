@@ -61,6 +61,26 @@ export function equalIdNamesDifferentResources(input: {
   return oldDb !== newDb;
 }
 
+/** Whether the value scoping an equal-id type's id is recorded but unreadable (masked). */
+export function equalIdScopeHidden(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  const scope =
+    resourceType === 'AWS::Lambda::Permission'
+      ? properties?.['FunctionName']
+      : resourceType === 'AWS::EC2::SecurityGroupIngress'
+        ? ingressRuleSourceKey(properties)
+        : resourceType === 'AWS::Scheduler::Schedule'
+          ? properties?.['GroupName']
+          : resourceType === 'AWS::Glue::Table'
+            ? properties?.['DatabaseName']
+            : STAGE_PARENT_KEYS[resourceType] !== undefined
+              ? properties?.[STAGE_PARENT_KEYS[resourceType]!]
+              : undefined;
+  return typeof scope === 'string' && !isUsableIdentityValue(scope);
+}
+
 /**
  * The opposite polarity of `equalIdNamesDifferentResources`: true only when the id's scope is
  * known on both sides and agrees, so an unreadable or masked scope never proves one resource.
@@ -91,7 +111,9 @@ export function equalIdScopesAgree(input: {
     return agree(ingressRuleSourceKey(a), ingressRuleSourceKey(b));
   }
   if (type === 'AWS::Scheduler::Schedule') {
+    // An empty bag may be a fallback that knows nothing: only a bag read from AWS defaults.
     if (a === undefined || b === undefined) return false;
+    if (Object.keys(a).length === 0 || Object.keys(b).length === 0) return false;
     const group = (props: Record<string, unknown>): unknown => props['GroupName'] ?? 'default';
     return agree(group(a), group(b));
   }

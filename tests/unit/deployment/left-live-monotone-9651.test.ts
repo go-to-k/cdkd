@@ -23,6 +23,7 @@ import {
   type LeftLiveReader,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { journaledReads } from '../../../src/deployment/deploy-engine/execute/helpers.js';
+import { equalIdScopesAgree } from '../../../src/deployment/type-change-guard.js';
 import { seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
 import {
   replayFailedOperations,
@@ -32,6 +33,8 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   leftLiveReadersOf,
+  newMovedIdCleanupQueue,
+  runMovedIdCleanups,
   segmentCleanupOptions,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import type { ReversalFact } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
@@ -727,5 +730,105 @@ describe('round 8: provenance and identity edges (#9651)', () => {
     const registry = { leftLiveReaders: leftLiveReadersOf(host), pending: [] };
     expect(registry.leftLiveReaders.map((r) => r.logicalId)).toContain('C');
     expect(registryHolders({ kind: 'failed-create', logicalId: 'A', physicalId: 'a-1', resourceType: SSM }, registry).leftLive).toEqual([]);
+  });
+});
+
+describe('round 9: a copy whose reads are unknown is never recorded (#9651)', () => {
+  it('an older journal\'s failed delete-first copy under its dead record still holds', () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const state = { A: rec('a-same', {}, ['Q']), T: rec('t-1') };
+    seedMayBeLive(queue, state, {
+      failed: [
+        {
+          logicalId: 'A',
+          changeType: 'UPDATE',
+          resourceType: SSM,
+          provisionedBy: 'sdk',
+          physicalId: 'a-same',
+          previousState: rec('a-same', {}, ['Q']),
+          oldDeletedBeforeCreate: true,
+          attemptedProperties: {},
+        },
+      ],
+    });
+    expect(held('created', { ...queue, pending: [], records: state }, 'T', 't-1')).toEqual(['A']);
+  });
+});
+
+describe('round 9: unproven scopes stay apart (#9651)', () => {
+  const stage = (api: string, deps: string[] = []): ResourceState =>
+    rec('prod', { RestApiId: api, StageName: 'prod' }, deps, STAGE);
+
+  it("a masked copy seeded beside a known stage keeps its own scope, so the known one's delete leaves it", () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const state = { S: stage('api-1', ['T']) };
+    seedMayBeLive(queue, state, {
+      completed: [{ logicalId: 'S', changeType: 'CREATE', resourceType: STAGE, physicalId: 'prod', properties: { RestApiId: '***', StageName: 'prod' }, reads: ['T'] }],
+    });
+    confirmGone(queue as DeleteRegistry & { pending: [] }, stage('api-1'));
+    expect(queue.leftLiveReaders).toHaveLength(1);
+  });
+
+  it('two empty schedule bags prove no group', () => {
+    const input = (a: Record<string, unknown>, b: Record<string, unknown>) => ({
+      resourceType: 'AWS::Scheduler::Schedule',
+      physicalId: 's',
+      oldProperties: a,
+      newProperties: b,
+    });
+    expect(equalIdScopesAgree(input({}, {}))).toBe(false);
+    expect(equalIdScopesAgree(input({ ScheduleExpression: 'rate(1 day)' }, { ScheduleExpression: 'x' }))).toBe(true);
+  });
+
+  it('a second note of an identical masked copy widens it rather than being dropped', () => {
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [{ logicalId: 'S', seeded: true, record: stage('***', ['T']) }]);
+    noteLeftLive(leftLive, [{ logicalId: 'S', seeded: true, readsUnknown: true, record: stage('***', ['T']) }]);
+    expect(leftLive).toHaveLength(1);
+    expect(leftLive[0]!.readsUnknown).toBe(true);
+  });
+});
+
+describe('round 9: the cleanup reads aliases, and empty bags prove nothing (#9651)', () => {
+  it('the cleanup keeps a moved-off id a copy left live reads through another logical id', async () => {
+    const del = vi.fn(async () => undefined);
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const ctx = { region: 'us-east-1', logger, recordEvent: vi.fn() } as unknown as RollbackExecutorContext;
+    const queue = newMovedIdCleanupQueue({ leftLiveReaders: [{ logicalId: 'L', record: rec('l-1', {}, ['A']) }] });
+    const sent = rec('name-2', { Name: 'name-2' }, [], 'Custom::Thing');
+    queue.records = { A: { ...sent } };
+    queue.pending.push({
+      logicalId: 'Res',
+      sent,
+      provider: { delete: del } as never,
+      provisionedBy: 'sdk',
+      superseded: undefined,
+      secrets: {} as never,
+      mask: (t: string) => t,
+    } as never);
+    const result = { failures: 0, warnings: 0, skipped: 0, interrupted: false, orphaned: [], rolledBackCreates: [] };
+    await runMovedIdCleanups(queue, { stateResources: {}, stackName: 'S', ctx, result: result as never, afterOp: undefined, interrupted: false });
+    expect(del).not.toHaveBeenCalled();
+    // The cleanup's own check names the reader, before the gate would refuse the send.
+    expect(logger.warn.mock.calls.map((c) => String(c[0])).some((l) => l.includes('L still reads it'))).toBe(true);
+  });
+
+  it('two empty bags of an equal-id type never merge or retire each other', () => {
+    const empty = (deps: string[]): ResourceState => rec('prod', {}, deps, STAGE);
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [
+      { logicalId: 'S', record: empty(['A']) },
+      { logicalId: 'S', record: empty(['B']) },
+    ]);
+    expect(leftLive).toHaveLength(2);
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, empty([]));
+    expect(leftLive).toHaveLength(2);
+  });
+
+  it('a stage with a masked description but a readable API is still its own record', () => {
+    const bag = { RestApiId: 'api-1', StageName: 'prod', Description: '***' };
+    const leftLive: LeftLiveReader[] = [{ logicalId: 'S', record: rec('prod', bag, ['T'], STAGE) }];
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, rec('prod', bag, [], STAGE));
+    expect(leftLive).toEqual([]);
   });
 });

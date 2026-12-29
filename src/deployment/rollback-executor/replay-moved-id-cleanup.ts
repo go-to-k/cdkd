@@ -91,8 +91,8 @@ export interface MovedIdCleanupQueue {
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
   /**
-   * When this run began. A row listed earlier holds an id this run moved off only by naming it:
-   * its record predates the copy. Absent: every listed row holds by dependency too.
+   * When this run began: a row listed earlier holds an id this run moved off only by naming it,
+   * as before the registry. Absent: every listed row holds by dependency too.
    */
   readonly listedSince?: number | undefined;
 }
@@ -163,6 +163,7 @@ export function segmentCleanupOptions(
   supersededNaming: (state: ResourceState) => SupersededResourceRecord[];
   listedCopies: () => SupersededResourceRecord[];
   leftLiveReaders: LeftLiveReaders;
+  listedSince: number | undefined;
   movedIdCleanups?: MovedIdCleanupQueue;
 } {
   const leftLiveReaders = leftLiveReadersOf(host);
@@ -199,6 +200,7 @@ export function segmentCleanupOptions(
         ...hooks,
         listedCopies,
         leftLiveReaders,
+        listedSince: runStartOf(host),
         movedIdCleanups: newMovedIdCleanupQueue({
           ...hooks,
           listedCopies,
@@ -206,7 +208,7 @@ export function segmentCleanupOptions(
           listedSince: runStartOf(host),
         }),
       }
-    : { ...hooks, listedCopies, leftLiveReaders };
+    : { ...hooks, listedCopies, leftLiveReaders, listedSince: runStartOf(host) };
 }
 
 function stringLeaves(value: unknown): string[] {
@@ -354,7 +356,13 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
       }
       continue;
     }
-    if (seen.has(key(reader))) continue;
+    if (seen.has(key(reader))) {
+      // The same note again, or a copy no identity proves (a masked bag): widen, never drop.
+      const twin = leftLive.find((r) => key(r) === key(reader));
+      if (twin !== undefined && reader.readsUnknown === true) twin.readsUnknown = true;
+      if (twin !== undefined && reader.byPolicy === undefined) delete twin.byPolicy;
+      continue;
+    }
     seen.add(key(reader));
     leftLive.push(reader);
   }
@@ -372,6 +380,7 @@ function recordedNow(
   // The record must carry the copy's reads too: a record of the copy it replaced under the same
   // name (a delete-first replacement) says nothing of what the new one reads.
   const covers = (record: ResourceState | undefined): boolean =>
+    r.readsUnknown !== true &&
     record !== undefined &&
     namesCopy(record, r.record) &&
     depsOf(r.record).every((d) => depsOf(record).includes(d));

@@ -111,9 +111,13 @@ export function seedMayBeLive(
     if (record !== undefined && !oldRecord && namesCopy(record, copy)) seed(logicalId, record);
     // Its own logical id's record of that id and type, not proven this copy's: it may be either.
     else if (record !== undefined && mayNameCopy(record, copy)) {
-      const widened = known
-        ? { ...record, dependencies: [...new Set([...depsOf(record), ...journaled])] }
-        : record;
+      // Its own bag keeps its scope (the record's would prove it the record's resource); with no
+      // bag of its own, the record's is all that is known of it.
+      const widened = {
+        ...copy,
+        properties: Object.keys(copy.properties).length > 0 ? copy.properties : record.properties,
+        dependencies: [...new Set([...depsOf(record), ...(known ? journaled : [])])],
+      };
       seed(logicalId, widened, oldRecord && !known ? { readsUnknown: true } : {});
     } else if (known) seed(logicalId, { ...copy, dependencies: [...journaled] });
     else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });

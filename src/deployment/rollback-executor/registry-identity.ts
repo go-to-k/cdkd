@@ -1,7 +1,10 @@
 import type { ResourceState } from '../../types/state.js';
 import { namesSameResource } from '../superseded-resources.js';
-import { EQUAL_ID_HOOK_TYPES, equalIdScopesAgree } from '../type-change-guard.js';
-import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import {
+  EQUAL_ID_HOOK_TYPES,
+  equalIdScopeHidden,
+  equalIdScopesAgree,
+} from '../type-change-guard.js';
 
 /** A copy as the registry knows it: the resource it names, its scope from `properties`. */
 export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
@@ -20,8 +23,8 @@ const sameBag = (a: ResourceState, b: CopyRef): boolean =>
     (EQUAL_ID_HOOK_TYPES.has(a.resourceType) || a.resourceType === 'AWS::Glue::Connection') &&
     Object.keys(a.properties ?? {}).length === 0
   ) &&
-  // A masked leaf hides which scope it was: two masked bags prove nothing either.
-  !mentionsMask(a.properties) &&
+  // A masked scope hides which resource it was: two such bags prove nothing either.
+  !equalIdScopeHidden(a.resourceType, a.properties) &&
   JSON.stringify(a.properties ?? {}) === JSON.stringify(b.properties ?? {});
 
 export function mayNameCopy(record: unknown, copy: CopyRef): boolean {
