@@ -1040,3 +1040,16 @@ describe('across logical ids only a proven scope counts (#9651)', () => {
     expect(registryHolders(target('legacy'), { leftLiveReaders: leftLive, pending: [] }).leftLive).toEqual(['L']);
   });
 });
+
+describe("a custom resource's id is its handler's (#9651)", () => {
+  const cr = (token: string, deps: string[] = []): ResourceState =>
+    rec('same', { ServiceToken: token }, deps, 'Custom::Thing');
+
+  it('another logical id\'s custom resource of the same id still reads the target, and is not let go', () => {
+    const registry: DeleteRegistry = { leftLiveReaders: [{ logicalId: 'R2', record: cr('arn:aws:lambda:us-east-1:123456789012:function:b', ['R1']) }], pending: [] };
+    const target = { kind: 'new-copy' as const, logicalId: 'R1', physicalId: 'same', resourceType: 'Custom::Thing', properties: cr('arn:aws:lambda:us-east-1:123456789012:function:a').properties };
+    expect(registryHolders(target, registry).leftLive).toEqual(['R2']);
+    confirmGone(registry, 'R1', cr('arn:aws:lambda:us-east-1:123456789012:function:a'));
+    expect(registry.leftLiveReaders).toHaveLength(1);
+  });
+});

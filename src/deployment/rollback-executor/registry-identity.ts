@@ -6,6 +6,7 @@ import {
   equalIdScopesProven,
 } from '../type-change-guard.js';
 import { namesSameResource } from '../superseded-resources.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 
 /** A copy as the registry knows it: the resource it names, its scope from `properties`. */
 export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
@@ -59,6 +60,8 @@ export function namesCopy(record: unknown, copy: CopyRef): boolean {
 
 export function provesCopy(record: unknown, copy: CopyRef): boolean {
   return (
+    // A custom resource's id is its handler's: two handlers may answer the same one.
+    !isCustomResourceType(copy.resourceType) &&
     namesCopy(record, copy) &&
     equalIdScopesProven(copy.resourceType, (record as ResourceState).properties, copy.properties) &&
     (copy.resourceType !== 'AWS::Glue::Connection' ||
