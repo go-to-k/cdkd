@@ -33,6 +33,11 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => ({
   getAwsClients: () => ({
     cloudFormation: { send: () => Promise.reject(new Error('DescribeType unavailable')) },
     ssm,
+    ec2: {
+      send: async () => ({
+        Reservations: [{ Instances: [{ InstanceId: '/i', PublicIpAddress: '198.51.100.1' }] }],
+      }),
+    },
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
   }),
 }));
@@ -359,6 +364,25 @@ describe('an in-use export read from an updating nested stack', () => {
           },
           output('Kid', 'Out'),
           { Current: param('/current', `w${n}`) }
+        ),
+    },
+    {
+      name: 'an instance address an added Elastic IP takes over',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              Resources: {
+                I: { Type: 'AWS::EC2::Instance', Properties: { Name: '/i', Value: 'x' } },
+                ...(n === 2 && {
+                  E: { Type: 'AWS::EC2::EIP', Properties: { Name: '/e', InstanceId: { Ref: 'I' } } },
+                }),
+              },
+              Outputs: { Out: { Value: { 'Fn::GetAtt': ['I', 'PublicIp'] } } },
+            }),
+          },
+          output('Kid', 'Out')
         ),
     },
     {

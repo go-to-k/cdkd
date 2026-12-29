@@ -8,6 +8,7 @@ import {
   computedGetAttOwners,
   extractGetAttRefs,
 } from '../../../analyzer/diff-calculator/in-place-promotion.js';
+import { siblingMovedOwners } from '../../../analyzer/diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from '../../../analyzer/skipped-outputs.js';
 import {
   mentionsMask,
@@ -38,13 +39,23 @@ interface NestedOutputPlanner {
 }
 
 /**
- * `replaces`, plus every replacement the plan leaves to the deploy: nothing refuses one of those
+ * `replaces`, plus the resources whose values another resource's change moves (an Elastic IP its
+ * instance's address) and every replacement the plan leaves to the deploy: nothing refuses one of those
  * for a value read across a nested stack's boundary.
  */
 export function mayReplace(
   engine: DeployEngine,
-  planned: ReadonlyMap<string, ResourceChange>,
-  replaces: (logicalId: string) => boolean
+  {
+    planned,
+    replaces,
+    template,
+    currentState,
+  }: {
+    planned: ReadonlyMap<string, ResourceChange>;
+    replaces: (logicalId: string) => boolean;
+    template: CloudFormationTemplate;
+    currentState: StackState;
+  }
 ): (logicalId: string) => boolean {
   // An update AWS refuses becomes a replacement under these, and takes what depends on it along.
   const anyMayBeReplaced =
@@ -52,10 +63,18 @@ export function mayReplace(
     [...planned.values()].some(
       (change) => change.changeType === 'UPDATE' && change.resourceType !== NESTED_STACK_TYPE
     );
+  const movedBySibling = new Set(
+    siblingMovedOwners(
+      template,
+      currentState,
+      new Set([...planned].filter(([, c]) => c.changeType !== 'NO_CHANGE').map(([id]) => id))
+    )
+  );
   return (logicalId) => {
     const change = planned.get(logicalId);
     return (
       anyMayBeReplaced ||
+      movedBySibling.has(logicalId) ||
       (change?.changeType === 'UPDATE' && hasNoUpdateHandler(change.resourceType)) ||
       replaces(logicalId) ||
       change?.providerReplacement !== undefined ||
@@ -94,7 +113,11 @@ export function nestedOutputPlans(
   }
 ): NestedOutputsStay {
   const plans = new Map<string, Promise<ReadonlyMap<string, unknown> | undefined>>();
-  const replacedAtAll = mayReplace(engine, planned, replaces);
+  let replacedAtAll: ((logicalId: string) => boolean) | undefined;
+  const mayMoveAway = (logicalId: string): boolean =>
+    (replacedAtAll ??= mayReplace(engine, { planned, replaces, template, currentState }))(
+      logicalId
+    );
 
   const plan = async (logicalId: string): Promise<ReadonlyMap<string, unknown> | undefined> => {
     const change = changes.get(logicalId);
@@ -141,7 +164,7 @@ export function nestedOutputPlans(
     const attributeReads = extractGetAttRefs(read);
     const computed = new Set(computedGetAttOwners(read));
     for (const logicalId of referencedLogicalIds({ Value: read })) {
-      if (replacedAtAll(logicalId)) return false;
+      if (mayMoveAway(logicalId)) return false;
       const change = planned.get(logicalId);
       if (change === undefined || change.changeType === 'NO_CHANGE') continue;
       const reads = attributeReads.get(logicalId);
