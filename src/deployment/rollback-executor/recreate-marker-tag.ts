@@ -1,7 +1,8 @@
 export const RECREATE_MARKER_TAG_KEY = 'cdkd:rollback-recreate';
 
-export function isRecreateMarkerTag(tag: unknown): boolean {
-  return (tag as { Key?: unknown } | null)?.Key === RECREATE_MARKER_TAG_KEY;
+export function isRecreateMarkerTag(tag: unknown, token: string): boolean {
+  const { Key, Value } = (tag ?? {}) as { Key?: unknown; Value?: unknown };
+  return Key === RECREATE_MARKER_TAG_KEY && Value === token;
 }
 
 /**
@@ -10,11 +11,12 @@ export function isRecreateMarkerTag(tag: unknown): boolean {
  */
 export function withoutRecreateMarkerTag(
   bag: Record<string, unknown>,
+  token: string,
   keepsEmpty: boolean
 ): Record<string, unknown> {
   const tags = bag['Tags'];
-  if (!Array.isArray(tags) || !tags.some(isRecreateMarkerTag)) return bag;
+  if (!Array.isArray(tags) || !tags.some((tag) => isRecreateMarkerTag(tag, token))) return bag;
   const { Tags: _marked, ...rest } = bag;
-  const kept = tags.filter((tag) => !isRecreateMarkerTag(tag));
+  const kept = tags.filter((tag) => !isRecreateMarkerTag(tag, token));
   return kept.length > 0 || keepsEmpty ? { ...rest, Tags: kept } : rest;
 }

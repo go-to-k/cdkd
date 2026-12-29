@@ -89,10 +89,15 @@ const TYPE = 'AWS::IAM::Role';
 const ID = 'my-role';
 const OLD_ROLE_ID = 'rid-old';
 
+/** A type cdkd records no AWS identity for: only the tag or the stamp can prove its copy. */
+const NO_IDENTITY_TYPE = 'AWS::Kinesis::Stream';
+let recordedType = TYPE;
+let declared: Record<string, unknown> = {};
+
 const rec = (roleId: string) => ({
   physicalId: ID,
-  resourceType: TYPE,
-  properties: { RoleName: ID, AssumeRolePolicyDocument: {}, Description: 'v1' },
+  resourceType: recordedType,
+  properties: { RoleName: ID, AssumeRolePolicyDocument: {}, Description: 'v1', ...declared },
   attributes: { RoleId: roleId, Arn: `arn:aws:iam::111111111111:role/${ID}` },
   dependencies: [],
   provisionedBy: 'sdk' as const,
@@ -105,7 +110,7 @@ let journalsToken = false;
 const deleteFirstOp = (): FailedOperation => ({
   logicalId: 'R',
   changeType: 'UPDATE',
-  resourceType: TYPE,
+  resourceType: recordedType,
   provisionedBy: 'sdk',
   physicalId: ID,
   previousState: rec(OLD_ROLE_ID),
@@ -284,6 +289,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   failRewrites = 0;
   journalsToken = false;
+  recordedType = TYPE;
+  declared = {};
   provider.create.mockImplementation(async (logicalId: string, _type: string, props: Bag) => {
     if (world.live !== undefined) {
       world.collisions++;
@@ -603,6 +610,85 @@ describe('a re-run proves a copy by the tag its re-create carried (#9625)', () =
     );
     expect(await run()).toBeUndefined();
     expect(world.segments).toEqual([]);
-    expect(warned()).toContain(`could not remove the tag ${MARKER} from the re-created R`);
+    expect(warned()).toContain(`the re-created R keeps the tag ${MARKER}: it could not be removed: `);
+  });
+
+  for (const stampFailures of [0, 1, 2]) {
+    it(`a type with no recorded identity converges from any write too (${stampFailures} stamp write failures)`, async () => {
+      recordedType = NO_IDENTITY_TYPE;
+      provider.resourceIdentity.mockResolvedValue(undefined);
+      install();
+      failRewrites = stampFailures;
+      await run();
+      expect(provider.create).toHaveBeenCalledTimes(1);
+      // With no stamp and no identity the tag is the only proof left, so it stays, and is named.
+      const stampedAtAll = snapshots.some((s) => s.after === 'stamp');
+      expect(carriesMarker()).toBe(!stampedAtAll);
+      expect(warned().includes(`keeps the tag ${MARKER}`)).toBe(!stampedAtAll);
+      const points = snapshots.slice(snapshots.findIndex((s) => s.after === 'create'));
+      for (const point of points) {
+        restore(point);
+        if (world.segments.length === 0) continue;
+        failRewrites = 0;
+        provider.create.mockClear();
+        const error = await run();
+        expect({ after: point.after, error }).toEqual({ after: point.after, error: undefined });
+        expect(provider.create).not.toHaveBeenCalled();
+        expect({
+          after: point.after,
+          description: world.description,
+          segments: world.segments,
+          tagged: carriesMarker(),
+          inState: JSON.stringify(world.state).includes(MARKER),
+        }).toEqual({
+          after: point.after,
+          description: 'v1',
+          segments: [],
+          tagged: false,
+          inState: false,
+        });
+      }
+    });
+  }
+
+  it("never creates again over a leftover tag that is another op's", async () => {
+    install();
+    await run();
+    restore(snapshots.find((s) => s.after === 'stamp')!);
+    world.tags = [{ Key: MARKER, Value: 'token-2' }];
+    provider.create.mockClear();
+    provider.update.mockClear();
+    expect(await run()).toBeUndefined();
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(world.tags).toEqual([{ Key: MARKER, Value: 'token-2' }]);
+  });
+
+  it('a restored copy whose secret is gone keeps the tag, and only warns', async () => {
+    install();
+    await run();
+    const stamped = snapshots.find((s) => s.after === 'stamp')!;
+    for (const op of journaledAt(stamped)) {
+      op.previousState!.properties['Description'] = '{{resolve:secretsmanager:gone:SecretString:k}}';
+    }
+    restore(stamped);
+    vi.mocked(logger['warn'] as () => void).mockClear();
+    provider.update.mockClear();
+    expect(await run()).toBeUndefined();
+    expect(world.segments).toEqual([]);
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(warned()).toContain(`the re-created R keeps the tag ${MARKER}: it could not be removed: `);
+  });
+
+  it("a user's own tag under the key is sent and kept as declared", async () => {
+    declared = { Tags: [{ Key: MARKER, Value: 'mine' }] };
+    install();
+    expect(await run()).toBeUndefined();
+    expect(provider.create.mock.calls[0]![2]).toMatchObject({ Tags: [{ Key: MARKER, Value: 'mine' }] });
+    expect(world.tags).toEqual([{ Key: MARKER, Value: 'mine' }]);
+    expect(world.state.resources['R']?.properties['Tags']).toEqual([{ Key: MARKER, Value: 'mine' }]);
+    expect(world.state.resources['R']?.observedProperties?.['Tags']).toEqual([
+      { Key: MARKER, Value: 'mine' },
+    ]);
   });
 });

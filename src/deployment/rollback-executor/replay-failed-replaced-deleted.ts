@@ -58,17 +58,22 @@ import {
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
-import { readMarker, readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
+import {
+  copyIdentityOf,
+  readMarker,
+  readRecreatedCopy,
+  recreatedCopyHeldRefusal,
+} from './recreated-copy-read.js';
 import {
   completeMarkedCopy,
   recreateMarkerOf,
   refusedForItsMarker,
   removeRecreateMarker,
+  warnMarkerLeft,
   withRecreateMarker,
   type MarkedCopyScope,
 } from './recreate-marker.js';
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
-import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
 
@@ -183,28 +188,52 @@ export async function removeLeftoverMarker(
   if (token === undefined || record?.physicalId !== op.physicalId) return;
   if (record.resourceType !== oldType || s.options.isInterrupted?.() === true) return;
   if (!(await readMarker(s, oldType, op.physicalId, token))) return;
-  const properties =
-    (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
-  const desired = await convertReplayedScalars(oldType, properties, [
-    secrets,
-    ctx.logOnlyNeedlesFor?.(op.logicalId),
-  ]);
-  await removeRecreateMarker(
-    {
-      op,
-      oldType,
-      physicalId: op.physicalId,
-      provider: ctx.providerRegistry.getProvider(oldType),
-      desired,
-      prev,
-      stackName: s.stackName,
+  try {
+    const properties =
+      (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ??
+      {};
+    const desired = await convertReplayedScalars(oldType, properties, [
       secrets,
-      ctx,
+      ctx.logOnlyNeedlesFor?.(op.logicalId),
+    ]);
+    const provider = ctx.providerRegistry.getProvider(oldType);
+    const physicalId = op.physicalId;
+    const inOriginalPrefix = replayPrefixScope(
+      {
+        resourceType: oldType,
+        properties,
+        logicalId: op.logicalId,
+        physicalId,
+        via: prev.provisionedBy ?? 'sdk',
+        nameGeneration: nameGenerationOf(prev, op.logicalId),
+      },
+      ctx.logger,
       mask,
-      isInterrupted: s.options.isInterrupted,
-    },
-    token
-  );
+      false
+    );
+    await inOriginalPrefix(() =>
+      removeRecreateMarker(
+        {
+          op,
+          oldType,
+          physicalId,
+          provider,
+          desired,
+          prev,
+          stackName: s.stackName,
+          secrets,
+          ctx,
+          mask,
+          isInterrupted: s.options.isInterrupted,
+        },
+        token,
+        record.attributes
+      )
+    );
+  } catch (error) {
+    // The resource is restored: its leftover tag must not fail the op.
+    warnMarkerLeft(s, error);
+  }
 }
 
 export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?: string): void {
@@ -406,10 +435,12 @@ export async function recreateFailedReplacedDeleted(
     observedCaptureMissed: _staleCaptureMissed,
     ...prevRecord
   } = prev;
-  const restoredProperties = withoutRecreateMarkerTag(
-    recordedPropertiesAfterReplayCreate(prevRecord, createResult) ?? prev.properties,
-    Object.hasOwn(prev.properties, 'Tags')
-  );
+  const sentProperties =
+    recordedPropertiesAfterReplayCreate(prevRecord, createResult) ?? prev.properties;
+  const restoredProperties =
+    token === undefined || markedProps === undefined
+      ? sentProperties
+      : withoutRecreateMarkerTag(sentProperties, token, Object.hasOwn(prev.properties, 'Tags'));
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(
       redactRollbackRecord(
@@ -459,6 +490,7 @@ export async function recreateFailedReplacedDeleted(
         otherStacks: ctx.otherStacks,
         publicTokens: new Set([ctx.region, s.stackName]),
         recreated: true,
+        recreateToken: markedProps === undefined ? undefined : token,
       }
     );
   }
@@ -498,19 +530,24 @@ export async function recreateFailedReplacedDeleted(
       noteRecreatedRecord(ctx.deleteMarks, op.logicalId, { op, result: s.result });
     }
   }
-  // The tag stays while it can be the copy's only proof: no stamp in the journal, and no saved
-  // identity a re-run would recognise.
-  const provenWithoutTag =
-    s.options.recordRecreate === undefined ||
-    !sameId ||
-    stamped === true ||
-    (op.recreatedPhysicalId === createResult.physicalId &&
-      op.forwardCopyLeft === false &&
-      recordedIdentityId(oldType, {
-        recordedAttributes: stateResources[op.logicalId]?.attributes,
-      }) !== undefined);
-  if (token !== undefined && markedProps !== undefined && provenWithoutTag) {
-    await inOriginalPrefix(() => removeRecreateMarker(markedScope(createResult.physicalId), token));
+  if (token !== undefined && markedProps !== undefined) {
+    const scope = markedScope(createResult.physicalId);
+    const attributes = stateResources[op.logicalId]?.attributes;
+    // The tag stays while it can be the copy's only proof: no stamp in the journal, and no pair of
+    // identities, the deleted copy's and the saved one, for a re-run to tell the copies apart.
+    const provenWithoutTag =
+      s.options.recordRecreate === undefined ||
+      !sameId ||
+      stamped === true ||
+      (op.recreatedPhysicalId === createResult.physicalId &&
+        op.forwardCopyLeft === false &&
+        copyIdentityOf(oldType, prev.attributes) !== undefined &&
+        copyIdentityOf(oldType, attributes) !== undefined);
+    if (provenWithoutTag) {
+      await inOriginalPrefix(() => removeRecreateMarker(scope, token, attributes));
+    } else {
+      warnMarkerLeft(s);
+    }
   }
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',

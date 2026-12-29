@@ -437,6 +437,7 @@ if [ "${ROLE_ID_6}" = "${ROLE_ID_5}" ]; then
 fi
 expect_eq "phase 3e premise: the journal has no stamp" "$(journal_stamp)" "absent"
 expect_eq "phase 3e premise: state records no copy of Role" "$(state_field .attributes.RoleId)" "null"
+expect_eq "phase 3e premise: state records no physical id of Role" "$(state_field .physicalId)" "null"
 expect_eq "phase 3e premise: the kill came before the role's inline policy" "$(role_policies)" ""
 expect_eq "phase 3e: the re-created copy carries the journaled token" "$(role_marker)" "${TOKEN_3E}"
 # The killed run cannot release its lock.
@@ -476,7 +477,8 @@ if grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role)" <<<"${rg3_plain}"; 
   echo "[verify] FAIL: phase 3e: the re-run sent a second create (#9625)" >&2
   exit 1
 fi
-expect_eq "phase 3e: Role kept the copy the killed rollback made" "$(role_field RoleId)" "${ROLE_ID_6}"
+expect_eq "phase 3e: Role kept the copy the killed rollback made" \
+  "$(assert_baseline_role "phase 3e: after the re-run" "${ROLE_ID_5}")" "${ROLE_ID_6}"
 expect_eq "phase 3e: the re-run wrote the inline policy the kill cut off" "$(role_policies)" "${PROBE_POLICY}"
 expect_eq "phase 3e: the re-run removed its tag" "$(role_marker)" "absent"
 expect_eq "phase 3e: state RoleId after the re-run" "$(state_field .attributes.RoleId)" "${ROLE_ID_6}"

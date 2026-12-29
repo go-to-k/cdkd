@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import {
+  completeMarkedCopy,
+  recreateMarkerOf,
+  refusedForItsMarker,
+  removeRecreateMarker,
+  withRecreateMarker,
+  type MarkedCopyScope,
+} from '../../../src/deployment/rollback-executor/recreate-marker.js';
+import {
+  RECREATE_MARKER_TAG_KEY,
+  withoutRecreateMarkerTag,
+} from '../../../src/deployment/rollback-executor/recreate-marker-tag.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { UpdateContext } from '../../../src/types/resource.js';
+
+vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../src/provisioning/create-only-properties.js')
+  >()),
+  getCreateOnlyPropertyPaths: async () => [['RoleName'], ['Nested', 'Leaf']],
+}));
+
+const TYPE = 'AWS::IAM::Role';
+const KEY = RECREATE_MARKER_TAG_KEY;
+type Bag = Record<string, unknown>;
+
+const provider = {
+  create: vi.fn(),
+  update: vi.fn(),
+  delete: vi.fn(),
+  readCurrentState: vi.fn(),
+  import: vi.fn(),
+  getAttribute: vi.fn(),
+};
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+let live: Bag;
+
+const scope = (desired: Bag, over: Bag = {}): MarkedCopyScope =>
+  ({
+    op: { logicalId: 'R', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'r' },
+    oldType: TYPE,
+    physicalId: 'r',
+    provider: { ...provider, ...over },
+    desired,
+    prev: {
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: desired,
+      attributes: { RoleId: 'old', Arn: 'arn:old', Extra: 'x' },
+      dependencies: [],
+    },
+    stackName: 'S',
+    secrets: new Map(),
+    ctx: { region: 'us-east-1', logger },
+    mask: (text: string) => text,
+  }) as unknown as MarkedCopyScope;
+
+beforeEach(() => {
+  live = {};
+  provider.readCurrentState.mockImplementation(async () => live);
+  provider.import.mockImplementation(async () => ({
+    physicalId: 'r',
+    attributes: { Arn: 'arn:new' },
+  }));
+  provider.getAttribute.mockImplementation(async (_id: string, _t: string, key: string) =>
+    key === 'Extra' ? 'live-extra' : undefined
+  );
+  provider.update.mockImplementation(async () => ({ physicalId: 'r', wasReplaced: false }));
+});
+
+describe('which re-creates carry the marker (#9625)', () => {
+  const op = { recreateToken: 't', oldDeletedBeforeCreate: true } as const;
+
+  it('only a delete-first op with a token, of a listed type, on the SDK route', () => {
+    expect(recreateMarkerOf(op, TYPE, 'sdk')).toBe('t');
+    expect(recreateMarkerOf(op, TYPE, undefined)).toBe('t');
+    expect(recreateMarkerOf(op, TYPE, 'cc-api')).toBeUndefined();
+    expect(recreateMarkerOf(op, 'AWS::SQS::Queue', 'sdk')).toBeUndefined();
+    expect(recreateMarkerOf({ recreateToken: 't' }, TYPE, 'sdk')).toBeUndefined();
+    expect(recreateMarkerOf({ ...op, recreateToken: '' }, TYPE, 'sdk')).toBeUndefined();
+    expect(recreateMarkerOf({ oldDeletedBeforeCreate: true }, TYPE, 'sdk')).toBeUndefined();
+  });
+
+  it('adds one tag, unless the list is full, unreadable or already holds the key', () => {
+    const tags = (n: number): Bag[] =>
+      Array.from({ length: n }, (_, i) => ({ Key: `k${i}`, Value: 'v' }));
+    expect(withRecreateMarker({ A: 1 }, 't')).toEqual({ A: 1, Tags: [{ Key: KEY, Value: 't' }] });
+    expect(withRecreateMarker({ Tags: tags(49) }, 't')!['Tags']).toHaveLength(50);
+    expect(withRecreateMarker({ Tags: tags(50) }, 't')).toBeUndefined();
+    expect(withRecreateMarker({ Tags: { k: 'v' } }, 't')).toBeUndefined();
+    expect(withRecreateMarker({ Tags: [{ Key: KEY, Value: 'mine' }] }, 't')).toBeUndefined();
+  });
+
+  it("strips only this op's own token", () => {
+    const own = { Key: KEY, Value: 't' };
+    const other = { Key: KEY, Value: 'mine' };
+    expect(withoutRecreateMarkerTag({ Tags: [own] }, 't', true)).toEqual({ Tags: [] });
+    expect(withoutRecreateMarkerTag({ Tags: [own] }, 't', false)).toEqual({});
+    expect(withoutRecreateMarkerTag({ Tags: [other] }, 't', false)).toEqual({ Tags: [other] });
+  });
+});
+
+describe('a create refused for its marker (#9625)', () => {
+  const wrapped = (cause: Error): Error => new ProvisioningError('x', TYPE, 'R', 'r', cause);
+  const named = (name: string): Error => Object.assign(new Error('x'), { name });
+
+  it('is one AWS denied, or refused over its tags, that made nothing', () => {
+    expect(refusedForItsMarker(wrapped(named('AccessDenied')), 'R', TYPE)).toBe(true);
+    expect(refusedForItsMarker(wrapped(named('InvalidTagParameterException')), 'R', TYPE)).toBe(true);
+    expect(refusedForItsMarker(wrapped(named('MalformedPolicyDocument')), 'R', TYPE)).toBe(false);
+    const made = markCreatedBeforeFailure(wrapped(named('AccessDenied')), 'R', TYPE, 'r');
+    expect(refusedForItsMarker(made, 'R', TYPE)).toBe(false);
+  });
+});
+
+describe('completing a half-made copy (#9625)', () => {
+  const call = (): { desired: Bag; previous: Bag; context: UpdateContext } => {
+    const [, , , desired, previous, context] = provider.update.mock.calls[0]!;
+    return { desired, previous, context };
+  };
+
+  it('sends what AWS lacks or holds differently, never a create-only key, Code or Tags', async () => {
+    live = { Path: '/p/', Description: 'aws' };
+    const desired = {
+      RoleName: 'r',
+      Path: '/p/',
+      Description: 'declared',
+      MaxSessionDuration: 7200,
+      Code: { ZipFile: 'z' },
+      Tags: [{ Key: 'k', Value: 'v' }],
+      Unset: undefined,
+    };
+    await completeMarkedCopy(scope(desired), 'new');
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const { previous, context } = call();
+    // The baseline of a name being completed is what AWS holds.
+    const { MaxSessionDuration: _lacking, ...held } = desired;
+    expect(previous).toEqual({ ...held, Description: 'aws' });
+    expect([...context.unsettledProperties!]).toEqual(['Description', 'MaxSessionDuration']);
+    expect(context.replayingState).toBe(true);
+    // The provider's identity check needs the copy's own identity, not the deleted one's.
+    expect(context.recordedAttributes).toMatchObject({ RoleId: 'new', Arn: 'arn:new' });
+  });
+
+  it('refuses, before anything is sent, an update that would replace the copy', async () => {
+    provider.update.mockImplementation(async (...args: unknown[]) => {
+      await (args[5] as UpdateContext).beforeReplace!('create-first');
+      return { physicalId: 'other', wasReplaced: true };
+    });
+    await expect(completeMarkedCopy(scope({ Lacks: 'x' }), 'new')).rejects.toThrow(
+      'its update would replace it'
+    );
+    expect(provider.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a copy its update moved, one still being created, and one it cannot read', async () => {
+    provider.update.mockResolvedValueOnce({ physicalId: 'other', wasReplaced: true });
+    await expect(completeMarkedCopy(scope({ Lacks: 'x' }), 'new')).rejects.toThrow('another id');
+    provider.update.mockClear();
+    for (const reader of ['unsettledInTransition', 'ownUpdateInTransition']) {
+      const moving = scope({ Lacks: 'x' }, { [reader]: async () => new Set(['Lacks']) });
+      await expect(completeMarkedCopy(moving, 'new')).rejects.toThrow('AWS is still creating it');
+    }
+    provider.readCurrentState.mockResolvedValue(undefined);
+    await expect(completeMarkedCopy(scope({ Lacks: 'x' }), 'new')).rejects.toThrow(
+      'could not read all of it'
+    );
+    expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  it("records the copy's own attributes, and what the update reports it sent", async () => {
+    provider.update.mockResolvedValue({
+      physicalId: 'r',
+      wasReplaced: false,
+      attributes: { Arn: 'arn:updated' },
+      effectiveProperties: { Lacks: 'narrowed' },
+    });
+    expect(await completeMarkedCopy(scope({ Lacks: 'x' }), 'new')).toEqual({
+      physicalId: 'r',
+      attributes: { Arn: 'arn:updated', Extra: 'live-extra', RoleId: 'new' },
+      effectiveProperties: { Lacks: 'narrowed' },
+    });
+  });
+
+  it('removes the tag as an update that cannot replace, and warns when it would', async () => {
+    provider.update.mockImplementation(async (...args: unknown[]) => {
+      await (args[5] as UpdateContext).beforeReplace!('create-first');
+      return { physicalId: 'other', wasReplaced: true };
+    });
+    await removeRecreateMarker(scope({ A: 1 }), 't', { RoleId: 'new' });
+    const { desired, previous, context } = call();
+    expect(desired).toEqual({ A: 1 });
+    expect(previous).toEqual({ A: 1, Tags: [{ Key: KEY, Value: 't' }] });
+    expect(context.recordedAttributes).toEqual({ RoleId: 'new' });
+    expect(logger.warn.mock.calls.flat().join('\n')).toContain(`keeps the tag ${KEY}`);
+  });
+});

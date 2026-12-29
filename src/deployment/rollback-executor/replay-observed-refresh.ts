@@ -122,6 +122,8 @@ export interface ObservedBaselineRefresh {
   // Only `false` skips the capture.
   capture: boolean | undefined;
   recreated?: true | undefined;
+  /** The re-create's marker, which the copy still carries when it is read. */
+  recreateToken?: string | undefined;
   otherStacks?: OtherStackMembers | undefined;
   publicTokens: ReadonlySet<string>;
   /** The failed update's bag, resolved. */
@@ -228,8 +230,8 @@ export async function withRefreshedObservedBaseline(
       )
     );
     const answer =
-      refresh.recreated === true && typeof live === 'object'
-        ? withoutRecreateMarkerTag(live, true)
+      refresh.recreateToken !== undefined && typeof live === 'object'
+        ? withoutRecreateMarkerTag(live, refresh.recreateToken, true)
         : live;
     if (typeof answer === 'object') unreadIn.set(answer, new Set(readContext.unreadKeys));
     return answer;

@@ -68,9 +68,7 @@ export async function readRecreatedCopy(
     return { verdict: 'create' };
   }
   const token = recreateMarkerOf(op, oldType, prev.provisionedBy);
-  const old = Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, oldType)
-    ? recordedIdentityId(oldType, { recordedAttributes: prev.attributes })?.value
-    : undefined;
+  const old = copyIdentityOf(oldType, prev.attributes);
   if ((old === undefined && token === undefined) || s.isInterrupted?.() === true) {
     return { verdict: 'create' };
   }
@@ -81,7 +79,7 @@ export async function readRecreatedCopy(
       : undefined;
     return { verdict: 'marked', identity };
   }
-  const saved = recordedIdentityId(oldType, { recordedAttributes: record.attributes })?.value;
+  const saved = copyIdentityOf(oldType, record.attributes);
   const live = await readLiveIdentity(s, oldType, id, timeoutMs);
   if (live === undefined || isSameIdentityValue(old, live)) return { verdict: 'create' };
   // Only a journal saying the failed create left no copy here lets the record's identity, which
@@ -95,6 +93,16 @@ export async function readRecreatedCopy(
   // A create adopting an identical holder behaves as before: it takes this copy or refuses another.
   const adopts = replacementCreateAdoptsName(oldType, prev.provisionedBy);
   return { verdict: adopts ? 'create' : 'held', identity: live };
+}
+
+/** The recorded identity a re-run tells one copy at an id from another by; most types have none. */
+export function copyIdentityOf(
+  resourceType: string,
+  recordedAttributes: Record<string, unknown> | undefined
+): string | undefined {
+  return Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, resourceType)
+    ? recordedIdentityId(resourceType, { recordedAttributes })?.value
+    : undefined;
 }
 
 /** Whether the copy at `physicalId` still carries `token`; an unanswered read says no. */

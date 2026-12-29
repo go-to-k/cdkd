@@ -206,7 +206,10 @@
    "noMarker" is main before #9625 (no tag: a kill between a re-create under the
    old id and its save makes every re-run refuse the rollback's own copy);
    "adoptAny" takes any copy at the old id for the rollback's own; "untagFirst"
-   may remove the tag before the step's save. A create AWS refuses for its tag
+   may remove the tag before the step's save. "noIdentity" is "fixed" over a
+   type whose record carries no AWS-minted identity, so only the stamp or the
+   tag proves a copy; "untagSaved" removes that type's tag once the step's save
+   landed, whether or not the stamp did. A create AWS refuses for its tag
    is sent again without it, and a type with no tag in its create call never has
    one: both behave as "noMarker" and are not modelled in "fixed".
    Op = "cliRev" is Op = "cli" with resource 1 a completed reversal
@@ -516,7 +519,9 @@ Done ==
 \* Modes with the read before an unstamped re-create under the old id (#9548).
 ReadsFirst == Mode \notin {"none", "noStamp", "noRead"}
 \* Modes whose re-create carries the journaled token (#9625).
-Tags == Mode \in {"fixed", "untagFirst"}
+Tags == Mode \in {"fixed", "untagFirst", "noIdentity", "untagSaved"}
+\* Modes over a type cdkd records no AWS identity for: a saved record cannot tell its copy apart.
+NoIdentity == Mode \in {"noIdentity", "untagSaved"}
 
 cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, made, rvStamp, tagged>>
 cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, rvStamp, tagged>>
@@ -525,7 +530,7 @@ cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcom
 \* or, with the read, AWS holding the copy whose identity the saved record names.
 Restored(r) ==
   IF r \in Same
-    THEN r \in jStamp \/ (ReadsFirst /\ saved[r] /\ aws[r] \in {"live", "deleting"})
+    THEN r \in jStamp \/ (ReadsFirst /\ ~NoIdentity /\ saved[r] /\ aws[r] \in {"live", "deleting"})
     ELSE saved[r]
 \* The record names a copy the rollback re-created.
 RecNamesCopy(r) == IF r \in Same THEN done[r] ELSE saved[r]
@@ -578,7 +583,7 @@ CAdopt(r) ==
 
 CUntag(r) ==
   /\ phase = "cliRun" /\ r \in tagged
-  /\ Restored(r) \/ Mode = "untagFirst"
+  /\ Restored(r) \/ Mode = "untagFirst" \/ (Mode = "untagSaved" /\ saved[r])
   /\ tagged' = tagged \ {r}
   /\ UNCHANGED <<marked, suspect, phase, aws, done, saved, journaled, segment, noted, runs, failedRun,
                  stamp, sinceAfter, jStamp, rvStamp, rec, inFlight, notGone, copy, recNew, val, recVal,
@@ -586,7 +591,9 @@ CUntag(r) ==
 
 CSave(r) ==
   /\ phase = "cliRun"
-  /\ r \in journaled /\ (done[r] \/ (Mode = "adoptAny" /\ r \in made)) /\ ~saved[r]
+  /\ r \in journaled /\ (done[r] \/ (Mode = "adoptAny" /\ r \in made))
+  \* A copy only the tag proved is saved and stamped again.
+  /\ ~saved[r] \/ (NoIdentity /\ r \in made /\ ~Restored(r))
   \* Under its old id the record already names the copy: only this run's create has a step to save.
   /\ r \in Same => r \in made
   /\ saved' = [saved EXCEPT ![r] = TRUE]
@@ -620,7 +627,7 @@ CStrip ==
   /\ journaled' = (journaled \cap Reversed) \cup
                    CASE Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread",
                                   "noRevStamp", "noRead", "forwardRead",
-                                  "noMarker", "adoptAny", "untagFirst"}
+                                  "noMarker", "adoptAny", "untagFirst", "noIdentity", "untagSaved"}
                         -> {r \in journaled : r \in noted}
                      [] Mode = "noStamp" -> {r \in journaled : r \in noted /\ r \notin Same}
                      [] OTHER -> {}

@@ -144,22 +144,30 @@ the old name reads its tags:
 
 | The resource there | What the re-run does |
 | --- | --- |
-| Carries the journaled token | Records it and creates nothing. Properties the killed run had not set yet are set; nothing else on it is changed |
-| Has no token, or another one | Refuses with `ROLLBACK_RECREATE_ID_HELD` and keeps the journal, when its AWS-assigned id shows it is another resource. A type without such an id sends the create, which AWS refuses |
+| Carries the journaled token | Records it and creates nothing. Declared properties AWS does not show, or shows with another value, are sent; nothing else on it is changed |
+| Carries the journaled token, but AWS is still creating it, or cdkd cannot read all of it | Refuses with `ROLLBACK_RECREATE_UNFINISHED` and keeps the journal. Re-run once the resource is ready |
+| Has no token, or another one | Refuses with `ROLLBACK_RECREATE_ID_HELD` and keeps the journal, when its AWS-assigned id shows it is another resource. A type without such an id sends the create, and the rollback fails with AWS's own "already exists" error |
 
-cdkd removes the tag once state and the journal hold the copy, and never records
-it in state. If the removal fails, cdkd prints a warning and the tag stays:
-remove it by hand, or `cdkd drift` keeps reporting it.
+cdkd removes the tag once the journal, or a recorded AWS-assigned id, proves the
+copy without it, and never records it in state. If cdkd cannot remove it, it
+prints a warning that names the tag: remove it by hand if a later
+`cdkd rollback` does not, or `cdkd drift` keeps reporting it.
 
-The tag is sent for these types, when cdkd creates them through its SDK provider:
-`AWS::IAM::Role`, `AWS::IAM::User`, `AWS::DynamoDB::Table`,
-`AWS::Lambda::Function`, `AWS::Logs::LogGroup`, `AWS::Kinesis::Stream`,
-`AWS::ECR::Repository`, `AWS::Events::EventBus`, and the DB cluster, DB instance
-and DB subnet group types of RDS, DocumentDB and Neptune. Other types, a resource
-that already has 50 tags, and a journal written by an older cdkd are handled
-without it: delete the copy by hand, then re-run `cdkd rollback`. When AWS denies
-the tagged create (a role without the service's tagging permission), cdkd sends
-it once more without the tag.
+The tag is sent for these types, when cdkd creates them through its SDK
+provider: `AWS::DynamoDB::Table`, `AWS::ECR::Repository`,
+`AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup`,
+`AWS::Events::EventBus`, `AWS::GameLift::GameServerGroup`,
+`AWS::IAM::ManagedPolicy`, `AWS::IAM::Role`, `AWS::IAM::User`,
+`AWS::Kinesis::Stream`, `AWS::KinesisFirehose::DeliveryStream`,
+`AWS::Lambda::Function`, `AWS::Logs::LogGroup`, `AWS::RDS::DBProxy`,
+`AWS::RDS::DBProxyEndpoint`, `AWS::S3Vectors::VectorBucket`,
+`AWS::SSM::Document`, and the DB cluster, DB instance and DB subnet group types
+of RDS, DocumentDB and Neptune. Every other type, a resource that already has 50
+tags or its own tag under this key, and a journal written by an older cdkd are
+handled without it: if the re-run is refused, delete the copy by hand, then
+re-run `cdkd rollback`. When AWS denies
+the tagged create (a role without the service's tagging permission) or refuses it
+over its tags, cdkd sends it once more without the tag.
 
 ## Reversing a replacement
 

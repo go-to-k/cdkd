@@ -14,12 +14,17 @@ vi.mock('@aws-sdk/client-docdb', (orig) => wrap(orig, 'DocDBClient'));
 vi.mock('@aws-sdk/client-dynamodb', (orig) => wrap(orig, 'DynamoDBClient'));
 vi.mock('@aws-sdk/client-ec2', (orig) => wrap(orig, 'EC2Client'));
 vi.mock('@aws-sdk/client-ecr', (orig) => wrap(orig, 'ECRClient'));
+vi.mock('@aws-sdk/client-elasticache', (orig) => wrap(orig, 'ElastiCacheClient'));
 vi.mock('@aws-sdk/client-eventbridge', (orig) => wrap(orig, 'EventBridgeClient'));
+vi.mock('@aws-sdk/client-firehose', (orig) => wrap(orig, 'FirehoseClient'));
+vi.mock('@aws-sdk/client-gamelift', (orig) => wrap(orig, 'GameLiftClient'));
 vi.mock('@aws-sdk/client-iam', (orig) => wrap(orig, 'IAMClient'));
 vi.mock('@aws-sdk/client-kinesis', (orig) => wrap(orig, 'KinesisClient'));
 vi.mock('@aws-sdk/client-lambda', (orig) => wrap(orig, 'LambdaClient'));
 vi.mock('@aws-sdk/client-neptune', (orig) => wrap(orig, 'NeptuneClient'));
 vi.mock('@aws-sdk/client-rds', (orig) => wrap(orig, 'RDSClient'));
+vi.mock('@aws-sdk/client-s3vectors', (orig) => wrap(orig, 'S3VectorsClient'));
+vi.mock('@aws-sdk/client-ssm', (orig) => wrap(orig, 'SSMClient'));
 vi.mock('@aws-sdk/client-sts', (orig) => wrap(orig, 'STSClient'));
 
 import {
@@ -33,20 +38,30 @@ import {
   type TypeCase,
 } from './sdk-wire-harness.js';
 import { CASES_2 } from './sdk-wire-cases-2.js';
+import { CASES_3 } from './sdk-wire-cases-3.js';
 import { CASES_4 } from './sdk-wire-cases-4.js';
+import { CASES_5 } from './sdk-wire-cases-5.js';
+import { CASES_10 } from './sdk-wire-cases-10.js';
+import { CASES_12 } from './sdk-wire-cases-12.js';
 import { CASES_15 } from './sdk-wire-cases-15.js';
 import { CASES_16 } from './sdk-wire-cases-16.js';
 import { CASES_18 } from './sdk-wire-cases-18.js';
 import { CASES_19 } from './sdk-wire-cases-19.js';
+import { CASES_GAMELIFT } from './sdk-wire-cases-gamelift.js';
+import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
 import { LAMBDA_CASES } from './sdk-wire-cases-7-lambda.js';
 import { CASES_IAM_SECRETS } from './sdk-wire-cases-iam-secrets.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
 import {
   carriesRecreateMarker,
+  completeMarkedCopy,
   RECREATE_MARKER_TYPES,
   withRecreateMarker,
+  type MarkedCopyScope,
 } from '../../../src/deployment/rollback-executor/recreate-marker.js';
 import { RECREATE_MARKER_TAG_KEY } from '../../../src/deployment/rollback-executor/recreate-marker-tag.js';
+import { NoSuchEntityException } from '@aws-sdk/client-iam';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const TOKEN = '0b7c2f1e-token';
 
@@ -62,7 +77,13 @@ const BUS_CASE: TypeCase = {
 
 const cases = [
   ...CASES_2,
+  ...CASES_3,
   ...CASES_4,
+  ...CASES_5,
+  ...CASES_10,
+  ...CASES_12,
+  ...CASES_GAMELIFT,
+  ...CASES_SSM_DOCUMENT,
   ...CASES_15,
   ...CASES_16,
   ...CASES_18,
@@ -85,6 +106,14 @@ const dbReads = (id: string): Record<string, OutputOverride> => ({
       { DBInstanceIdentifier: id, DBInstanceArn: 'arn:i', DBInstanceStatus: 'available', Engine: 'e' },
     ],
   }),
+  DescribeDBProxiesCommand: () => ({
+    DBProxies: [{ DBProxyName: id, DBProxyArn: 'arn:x', Status: 'available' }],
+  }),
+  DescribeDBProxyEndpointsCommand: () => ({
+    DBProxyEndpoints: [
+      { DBProxyEndpointName: id, DBProxyEndpointArn: 'arn:e', DBProxyName: 'x', Status: 'available' },
+    ],
+  }),
   DescribeDBSubnetGroupsCommand: () => ({
     DBSubnetGroups: [{ DBSubnetGroupName: id, DBSubnetGroupArn: 'arn:g', Subnets: [] }],
   }),
@@ -93,6 +122,60 @@ const dbReads = (id: string): Record<string, OutputOverride> => ({
 const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => {
   if (/::(RDS|DocDB|Neptune)::/.test(type)) return dbReads(id);
   switch (type) {
+    case 'AWS::ElastiCache::CacheCluster':
+      return {
+        DescribeCacheClustersCommand: () => ({
+          CacheClusters: [{ CacheClusterId: id, ARN: 'arn:c', CacheClusterStatus: 'available' }],
+        }),
+        ...DB_TAGS,
+      };
+    case 'AWS::ElastiCache::SubnetGroup':
+      return {
+        DescribeCacheSubnetGroupsCommand: () => ({
+          CacheSubnetGroups: [{ CacheSubnetGroupName: id, ARN: 'arn:g', Subnets: [] }],
+        }),
+        ...DB_TAGS,
+      };
+    case 'AWS::GameLift::GameServerGroup':
+      return {
+        DescribeGameServerGroupCommand: () => ({
+          GameServerGroup: { GameServerGroupArn: id, GameServerGroupName: 'g', Status: 'ACTIVE' },
+        }),
+        ListTagsForResourceCommand: () => ({ Tags: LIST }),
+      };
+    case 'AWS::KinesisFirehose::DeliveryStream':
+      return {
+        DescribeDeliveryStreamCommand: () => ({
+          DeliveryStreamDescription: {
+            DeliveryStreamName: id,
+            DeliveryStreamARN: 'arn:s',
+            DeliveryStreamStatus: 'ACTIVE',
+            VersionId: '1',
+            Destinations: [{ DestinationId: 'd-1' }],
+          },
+        }),
+        ListTagsForDeliveryStreamCommand: () => ({ Tags: LIST, HasMoreTags: false }),
+      };
+    case 'AWS::S3Vectors::VectorBucket':
+      return {
+        GetVectorBucketCommand: () => ({
+          vectorBucket: { vectorBucketName: id, vectorBucketArn: 'arn:b' },
+        }),
+        ListTagsForResourceCommand: () => ({ tags: MAP }),
+      };
+    case 'AWS::SSM::Document':
+      return {
+        DescribeDocumentCommand: () => ({ Document: { Name: id, Status: 'Active', Tags: LIST } }),
+        GetDocumentCommand: () => ({ Name: id, Content: '{}' }),
+        ListTagsForResourceCommand: () => ({ TagList: LIST }),
+      };
+    case 'AWS::IAM::ManagedPolicy':
+      return {
+        GetPolicyCommand: () => ({
+          Policy: { PolicyName: 'mp', Arn: id, Path: '/p/', PolicyId: 'ANPAX' },
+        }),
+        ListPolicyTagsCommand: () => ({ Tags: LIST, IsTruncated: false }),
+      };
     case 'AWS::IAM::Role':
       return { ListRoleTagsCommand: () => ({ Tags: LIST, IsTruncated: false }) };
     case 'AWS::IAM::User':
@@ -102,7 +185,7 @@ const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => 
     case 'AWS::Kinesis::Stream':
       return { ListTagsForStreamCommand: () => ({ Tags: LIST, HasMoreTags: false }) };
     case 'AWS::Lambda::Function':
-      return { GetFunctionCommand: () => ({ Configuration: { FunctionName: id }, Tags: MAP }) };
+      return { GetFunctionCommand: () => ({ Configuration: { FunctionName: id, State: 'Active', LastUpdateStatus: 'Successful' }, Tags: MAP }) };
     case 'AWS::Logs::LogGroup':
       return {
         DescribeLogGroupsCommand: () => ({
@@ -122,6 +205,217 @@ const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => 
   }
   return {};
 };
+
+/** What a copy killed right after its creating call reads as, where the shared reads say otherwise. */
+const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, OutputOverride> => {
+  // What a later write sets, so a wait for it ends.
+  let applied: Record<string, unknown> = {};
+  const roles: Record<string, unknown>[] = [];
+  let http = false;
+  if (/::DBCluster$/.test(type)) {
+    return {
+      ModifyDBClusterCommand: (input) => {
+        applied = {
+          ...input,
+          EnabledCloudwatchLogsExports: bag['EnableCloudwatchLogsExports'],
+          VpcSecurityGroups: ((input['VpcSecurityGroupIds'] ?? []) as string[]).map((sg) => ({
+            VpcSecurityGroupId: sg,
+            Status: 'active',
+          })),
+        };
+        return {};
+      },
+      EnableHttpEndpointCommand: () => {
+        http = true;
+        return { HttpEndpointEnabled: true };
+      },
+      AddRoleToDBClusterCommand: (input) => {
+        roles.push({ ...input, Status: 'ACTIVE' });
+        return {};
+      },
+      DescribeDBClustersCommand: () => ({
+        DBClusters: [
+          {
+            ...applied,
+            AssociatedRoles: roles,
+            HttpEndpointEnabled: http,
+            DBClusterIdentifier: id,
+            DBClusterArn: 'arn:c',
+            Status: 'available',
+            Engine: bag['Engine'],
+          },
+        ],
+      }),
+    };
+  }
+  if (type === 'AWS::RDS::DBInstance') {
+    return {
+      ModifyDBInstanceCommand: (input) => {
+        applied = { ...input, EnabledCloudwatchLogsExports: bag['EnableCloudwatchLogsExports'] };
+        return {};
+      },
+      AddRoleToDBInstanceCommand: (input) => {
+        roles.push({ ...input, Status: 'ACTIVE' });
+        return {};
+      },
+      DescribeDBInstancesCommand: () => ({
+        DBInstances: [
+          {
+            ...applied,
+            AssociatedRoles: roles,
+            DBInstanceIdentifier: id,
+            DBInstanceArn: 'arn:i',
+            DBInstanceStatus: 'available',
+            Engine: bag['Engine'],
+          },
+        ],
+      }),
+    };
+  }
+  switch (type) {
+    case 'AWS::RDS::DBProxyEndpoint':
+      return {
+        DescribeDBProxyEndpointsCommand: () => ({
+          DBProxyEndpoints: [
+            {
+              DBProxyEndpointName: id,
+              DBProxyEndpointArn: 'arn:e',
+              DBProxyName: bag['DBProxyName'],
+              TargetRole: bag['TargetRole'],
+              Status: 'available',
+            },
+          ],
+        }),
+      };
+    case 'AWS::ElastiCache::CacheCluster':
+      return {
+        ModifyCacheClusterCommand: (input) => {
+          applied = input;
+          return {};
+        },
+        DescribeCacheClustersCommand: () => ({
+          CacheClusters: [
+            { ...applied, CacheClusterId: id, ARN: 'arn:c', CacheClusterStatus: 'available' },
+          ],
+        }),
+      };
+    case 'AWS::KinesisFirehose::DeliveryStream':
+      return {
+        StartDeliveryStreamEncryptionCommand: (input) => {
+          applied = {
+            DeliveryStreamEncryptionConfiguration: {
+              ...(input['DeliveryStreamEncryptionConfigurationInput'] as object),
+              Status: 'ENABLED',
+            },
+          };
+          return {};
+        },
+        DescribeDeliveryStreamCommand: () => ({
+          DeliveryStreamDescription: {
+            ...applied,
+            DeliveryStreamName: id,
+            DeliveryStreamARN: 'arn:s',
+            DeliveryStreamStatus: 'ACTIVE',
+            VersionId: '1',
+            Destinations: [{ DestinationId: 'd-1' }],
+          },
+        }),
+      };
+    case 'AWS::Lambda::Function':
+      return {
+        GetFunctionCommand: () => ({
+          Configuration: {
+            FunctionName: id,
+            State: 'Active',
+            LastUpdateStatus: 'Successful',
+            CapacityProviderConfig: bag['CapacityProviderConfig'],
+          },
+          Tags: MAP,
+        }),
+      };
+    case 'AWS::GameLift::GameServerGroup':
+      return {
+        DescribeGameServerGroupCommand: () => ({
+          GameServerGroup: {
+            GameServerGroupArn: id,
+            GameServerGroupName: bag['GameServerGroupName'],
+            Status: 'ACTIVE',
+          },
+        }),
+      };
+    case 'AWS::Logs::LogGroup':
+      return {
+        DescribeLogGroupsCommand: () => ({
+          logGroups: [
+            {
+              logGroupName: id,
+              arn: `arn:aws:logs:us-east-1:123456789012:log-group:${id}:*`,
+              logGroupClass: bag['LogGroupClass'] ?? 'STANDARD',
+            },
+          ],
+        }),
+      };
+    case 'AWS::IAM::User':
+      return {
+        GetLoginProfileCommand: () => {
+          throw new NoSuchEntityException({ message: 'none', $metadata: {} });
+        },
+      };
+  }
+  return {};
+};
+
+/**
+ * Later writes of nothing the template declares: a bare log group's own default, and the retention a
+ * restore resets when none is declared (a copy killed before it keeps its source's).
+ */
+const DECLARES_NOTHING = (command: string, bag: Bag): boolean =>
+  (command === 'PutBearerTokenAuthenticationCommand' &&
+    bag['BearerTokenAuthenticationEnabled'] === false) ||
+  (command === 'ModifyDBClusterCommand' &&
+    Object.keys(bag).every((key) =>
+      /^(Engine|Tags|RestoreToTime|UseLatestRestorableTime|SourceD[Bb]Cluster\w+)$/.test(key)
+    ));
+
+/**
+ * Provider waits poll on real intervals. The clock moves on every reading, so a wait whose sleep is a
+ * no-op ends at its deadline instead of spinning.
+ */
+async function withoutWaits<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+  try {
+    let settled = false;
+    const work = run().finally(() => (settled = true));
+    work.catch(() => undefined);
+    for (let i = 0; i < 2000 && !settled; i++) await vi.advanceTimersByTimeAsync(5000);
+    return await work;
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+}
+
+const quiet = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
+const scopeOf = (
+  provider: ResourceProvider,
+  oldType: string,
+  physicalId: string,
+  desired: Bag
+): MarkedCopyScope =>
+  ({
+    op: { logicalId: 'L', resourceType: oldType, changeType: 'UPDATE', physicalId },
+    oldType,
+    physicalId,
+    provider,
+    desired: structuredClone(desired),
+    prev: { physicalId, resourceType: oldType, properties: desired, attributes: {}, dependencies: [] },
+    stackName: 'S',
+    secrets: new Map(),
+    ctx: { region: 'us-east-1', logger: quiet },
+    mask: (text: string) => text,
+  }) as unknown as MarkedCopyScope;
 
 const CREATING_COMMAND = /^(Create|Put|Restore)/;
 
@@ -166,6 +460,31 @@ describe('the re-create marker through every listed provider (#9625)', () => {
             expect(sent).toContain(TOKEN);
             // Nothing is written before the copy exists under its proof.
             expect(inputs[0]).toBe(creating);
+          });
+
+          it(`${name}: a copy killed right after its create gets every later write`, async () => {
+            const provider = c.provider();
+            const made = await record(() => {
+              armFor(arm as TypeCase, {});
+              return provider.create('L', type, structuredClone(bag), { replayingState: true });
+            });
+            const names = (lines: readonly string[]): string[] =>
+              lines.map((line) => (JSON.parse(line) as [string])[0]);
+            const sent = names(inputsOfOutcome(made));
+            const later = sent.slice(sent.findIndex((n) => CREATING_COMMAND.test(n)) + 1);
+            const completed = await withoutWaits(() =>
+              record(() => {
+                armFor(arm as TypeCase, {});
+                addOutputOverrides(TAG_READS(type, c.physicalId));
+                addOutputOverrides(BARE_COPY_READS(type, c.physicalId, bag));
+                return completeMarkedCopy(scopeOf(provider, type, c.physicalId, bag), undefined);
+              })
+            );
+            expect(completed, JSON.stringify(completed)).toMatchObject({ threw: false });
+            const wrote = names(inputsOfOutcome(completed));
+            expect(later.filter((n) => !wrote.includes(n) && !DECLARES_NOTHING(n, bag))).toEqual([]);
+            // Never a second copy.
+            expect(wrote).not.toContain(sent.find((n) => CREATING_COMMAND.test(n)));
           });
 
           it(`${name}: removing the marker writes only that tag`, async () => {

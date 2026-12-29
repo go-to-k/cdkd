@@ -7,12 +7,16 @@ import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { isAccessDeniedError } from '../../provisioning/name-lookup.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
-import type { ResourceCreateResult, ResourceProvider } from '../../types/resource.js';
+import type {
+  ResourceCreateResult,
+  ResourceProvider,
+  UpdateContext,
+} from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../recorded-identity-attributes.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
-import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
+import { MAX_CAUSE_CHAIN_DEPTH, markNonRetryable } from '../retryable-errors/marks.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import {
   readLive,
@@ -37,7 +41,8 @@ const MAX_TAGS = 50;
 /**
  * Types whose SDK provider sends `Tags` ({Key, Value} list) inside the call that creates the
  * resource, refuses a taken name, and reads the tags back. A tag written by a later call would leave
- * a window in which the copy is unproven, so such a type must not be added.
+ * a window in which the copy is unproven, and what `create()` writes later must be something its
+ * `update()` can write too, or a half-made copy is recorded as whole: no other type may be added.
  */
 export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBCluster',
@@ -45,10 +50,15 @@ export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBSubnetGroup',
   'AWS::DynamoDB::Table',
   'AWS::ECR::Repository',
+  'AWS::ElastiCache::CacheCluster',
+  'AWS::ElastiCache::SubnetGroup',
   'AWS::Events::EventBus',
+  'AWS::GameLift::GameServerGroup',
+  'AWS::IAM::ManagedPolicy',
   'AWS::IAM::Role',
   'AWS::IAM::User',
   'AWS::Kinesis::Stream',
+  'AWS::KinesisFirehose::DeliveryStream',
   'AWS::Lambda::Function',
   'AWS::Logs::LogGroup',
   'AWS::Neptune::DBCluster',
@@ -56,7 +66,11 @@ export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::Neptune::DBSubnetGroup',
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
+  'AWS::RDS::DBProxy',
+  'AWS::RDS::DBProxyEndpoint',
   'AWS::RDS::DBSubnetGroup',
+  'AWS::S3Vectors::VectorBucket',
+  'AWS::SSM::Document',
 ]);
 
 /** The token a re-create of `op` carries, where its type and route can carry one. */
@@ -75,13 +89,16 @@ export function recreateMarkerOf(
     : undefined;
 }
 
-/** `undefined` where the tag does not fit: the create is then sent unmarked, as before. */
+/** `undefined` where the tag does not fit or is the user's own: the create is then sent unmarked. */
 export function withRecreateMarker(
   properties: Record<string, unknown>,
   token: string
 ): Record<string, unknown> | undefined {
   const tags = properties['Tags'] ?? [];
   if (!Array.isArray(tags) || tags.length >= MAX_TAGS) return undefined;
+  if (tags.some((tag) => (tag as { Key?: unknown } | null)?.Key === RECREATE_MARKER_TAG_KEY)) {
+    return undefined;
+  }
   return { ...properties, Tags: [...tags, { Key: RECREATE_MARKER_TAG_KEY, Value: token }] };
 }
 
@@ -103,10 +120,7 @@ export async function carriesRecreateMarker(
     typeof live === 'object' && live !== null
       ? (live as Record<string, unknown>)['Tags']
       : undefined;
-  return (
-    Array.isArray(tags) &&
-    tags.some((tag) => isRecreateMarkerTag(tag) && (tag as { Value?: unknown }).Value === token)
-  );
+  return Array.isArray(tags) && tags.some((tag) => isRecreateMarkerTag(tag, token));
 }
 
 /** A caller allowed to create but not to tag must still get the resource back, only unproven. */
@@ -170,8 +184,12 @@ export async function completeMarkedCopy(
   );
   let missing: string[] = [];
   if (names.size > 0) {
+    // A recorded list item AWS lacks reads as detached by someone else, so as held: name no lists.
+    const recorded = Object.fromEntries(
+      Object.entries(desired).filter(([, value]) => !Array.isArray(value))
+    );
     const live = await withCurrentResourceSecrets(s.secrets, () =>
-      readLive({ ...target, recordedProperties: desired, desired }, names)
+      readLive({ ...target, recordedProperties: recorded, desired }, names)
     );
     if (live === undefined || live === 'unreadable') {
       throw unfinishedCopyRefusal(s, 'cdkd could not read all of it');
@@ -185,6 +203,7 @@ export async function completeMarkedCopy(
       )
       .sort();
   }
+  const attributes = await liveAttributes(s, identity);
   let updated: Awaited<ReturnType<typeof updateWithRollbackRetry>>;
   if (missing.length > 0) {
     s.ctx.logger.debug(
@@ -193,14 +212,18 @@ export async function completeMarkedCopy(
     const previous = Object.fromEntries(
       Object.entries(desired).filter(([key]) => !missing.includes(key))
     );
-    updated = await sendUpdate(s, desired, previous);
+    updated = await sendUpdate(s, desired, previous, {
+      recordedAttributes: attributes,
+      // Without it a revert that adds a property reads as one over a removal, which some skip.
+      unsettledProperties: new Set(missing),
+    });
     if (updated !== undefined && updated.physicalId !== physicalId) {
       throw unfinishedCopyRefusal(s, 'completing it moved it to another id');
     }
   }
   return {
     physicalId,
-    attributes: { ...(await liveAttributes(s, identity)), ...updated?.attributes },
+    attributes: { ...attributes, ...updated?.attributes },
     ...(updated?.effectiveProperties !== undefined && {
       effectiveProperties: updated.effectiveProperties,
     }),
@@ -264,7 +287,8 @@ async function liveAttributes(
 function sendUpdate(
   s: MarkedCopyScope,
   desired: Record<string, unknown>,
-  previous: Record<string, unknown>
+  previous: Record<string, unknown>,
+  context: Pick<UpdateContext, 'recordedAttributes' | 'unsettledProperties'>
 ): ReturnType<typeof updateWithRollbackRetry> {
   const { op, ctx } = s;
   return updateWithRollbackRetry(
@@ -280,6 +304,13 @@ function sendUpdate(
         expectedRegion: ctx.region,
         replayingState: true,
         ...restoredObservedContext(s.prev),
+        ...context,
+        // A provider that derives another name than the copy's would replace the restored resource.
+        beforeReplace: async () => {
+          throw markNonRetryable(
+            unfinishedCopyRefusal(s, 'its update would replace it, which this step must never do')
+          );
+        },
       },
     ],
     op.logicalId,
@@ -292,16 +323,32 @@ function sendUpdate(
 }
 
 /** Best effort: the record and the journal already prove the copy, so a tag left behind is harmless. */
-export async function removeRecreateMarker(s: MarkedCopyScope, token: string): Promise<void> {
+export async function removeRecreateMarker(
+  s: MarkedCopyScope,
+  token: string,
+  recordedAttributes: Record<string, unknown> | undefined
+): Promise<void> {
   const marked = withRecreateMarker(s.desired, token);
   if (marked === undefined) return;
   try {
-    await sendUpdate(s, s.desired, marked);
+    await sendUpdate(s, s.desired, marked, { recordedAttributes });
   } catch (error) {
-    s.ctx.logger.warn(
-      safeMsg`  Rollback: could not remove the tag ${RECREATE_MARKER_TAG_KEY} from the re-created ${shownLogicalId(s.op.logicalId)}: ${displaySafe(s.mask(describeAwsFailure(error).detail))}. The resource is restored; remove the tag by hand if you do not want it.`
-    );
+    warnMarkerLeft(s, error);
   }
+}
+
+/** Without `error`, the tag stays on purpose: nothing else proves the copy. */
+export function warnMarkerLeft(
+  s: Pick<MarkedCopyScope, 'op' | 'mask'> & { ctx: Pick<RollbackExecutorContext, 'logger'> },
+  error?: unknown
+): void {
+  const why =
+    error === undefined
+      ? 'the journal could not record the re-create, and the tag still proves it'
+      : `it could not be removed: ${displaySafe(s.mask(describeAwsFailure(error).detail))}`;
+  s.ctx.logger.warn(
+    safeMsg`  Rollback: the re-created ${shownLogicalId(s.op.logicalId)} keeps the tag ${RECREATE_MARKER_TAG_KEY}: ${why}. The resource is restored; remove the tag by hand if a later cdkd rollback does not.`
+  );
 }
 
 function unfinishedCopyRefusal(s: MarkedCopyScope, why: string): Error {
