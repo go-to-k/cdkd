@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import {
   NestedCleanupQueue,
   withNestedCleanupQueue,
@@ -262,29 +262,100 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
     }
   );
 
-  it('is left when the nested stack that holds it was kept and moved to a name of its own', async () => {
-    const kept = new FakeDetachBackend();
-    kept.put(childRecord('P~C', { ...TABLE, G: NESTED_ROW }));
-    kept.put(childRecord('P~C~G', { Moved: record(ENTRY, 'a') }));
-    const own = { G: row('P~C~G'), Moved: record(ENTRY, 'a') };
-    const remove = vi.fn(async () => undefined);
-    const provider = { delete: remove } as unknown as ResourceProvider;
-    const context = {
-      parentStackName: 'P~C',
-      parentRegion: REGION,
-      stateBackend: kept,
-    } as unknown as NestedStackProviderContext;
-    await withNestedStackContext(context, () =>
-      withNestedCleanupQueue(new NestedCleanupQueue(), async () => {
-        await detachKeptNestedChild(kept as unknown as S3StateBackend, NO_EXPORTS, 'P~C', 'G', REGION);
+  describe('a nested stack kept under a name of its own', () => {
+    const HELD = { Moved: record(ENTRY, 'a') };
+    let kept: FakeDetachBackend;
+    let sent: string[];
+    beforeEach(() => {
+      kept = new FakeDetachBackend();
+      sent = [];
+      kept.put(childRecord('P~C', { ...TABLE, G: NESTED_ROW }));
+      kept.put(childRecord('P~C~G', HELD));
+    });
+    const keep = (parent: string, id: string) =>
+      detachKeptNestedChild(kept as unknown as S3StateBackend, NO_EXPORTS, parent, id, REGION);
+    const remove = (stack: string, view: StackRecordsView) =>
+      withStackRecords({ ...view, stackName: stack }, () =>
+        leavingSharedIds(
+          { delete: async () => void sent.push(stack) } as unknown as ResourceProvider,
+          {}
+        ).delete('Moved', 'a', ENTRY, {})
+      );
+    const inDeploy = (run: () => Promise<unknown>) =>
+      withNestedStackContext(
+        { parentStackName: 'P', parentRegion: REGION, stateBackend: kept } as unknown as NestedStackProviderContext,
+        () => withNestedCleanupQueue(new NestedCleanupQueue(), run)
+      );
+    const child = (): StackRecordsView => ({
+      ...deploying({ G: row('P~C~G') }, { G: row('P~C~G'), ...HELD }),
+      destroying: true,
+    });
+    const parent = (): StackRecordsView => deploying({}, { C: row('P~C'), ...HELD });
+
+    it('still holds the object against the stack it was kept from', async () => {
+      await inDeploy(async () => {
+        await keep('P~C', 'G');
         expect(kept.read('P~C~G', REGION)).toBeUndefined();
-        await withStackRecords(
-          { ...deploying({ G: own.G }, own), stackName: 'P~C', destroying: true },
-          () => leavingSharedIds(provider, {}).delete('Moved', 'a', ENTRY, {})
-        );
-      })
+        await remove('P~C', child());
+      });
+      expect(sent).toEqual([]);
+    });
+
+    it('still holds it against the root, which removes the stack between them', async () => {
+      await inDeploy(async () => {
+        await keep('P~C', 'G');
+        await remove('P', parent());
+      });
+      expect(sent).toEqual([]);
+    });
+
+    it('still holds it when the move ends while its old record is read', async () => {
+      await inDeploy(async () => {
+        const getState = kept.getState.bind(kept);
+        let moved = false;
+        kept.getState = (async (name: string, region: string) => {
+          if (name === 'P~C~G' && !moved) {
+            moved = true;
+            await keep('P~C', 'G');
+          }
+          return getState(name, region);
+        }) as typeof kept.getState;
+        await remove('P~C', child());
+        expect(moved).toBe(true);
+      });
+      expect(sent).toEqual([]);
+    });
+
+    it('still holds it while the move has deleted the old record and not finished', async () => {
+      await inDeploy(async () => {
+        const deleteState = kept.deleteState.bind(kept);
+        kept.deleteState = (async (...args: Parameters<typeof deleteState>) => {
+          await deleteState(...args);
+          await remove('P~C', child());
+          sent.push('asked');
+        }) as typeof kept.deleteState;
+        await keep('P~C', 'G');
+      });
+      expect(sent).toEqual(['asked']);
+    });
+
+    it.each([['P~C~G'], ['P~C']])(
+      'still holds it when a run finishes a move stopped after it deleted %s',
+      async (last) => {
+        const deleteState = kept.deleteState.bind(kept);
+        kept.deleteState = (async (...args: Parameters<typeof deleteState>) => {
+          await deleteState(...args);
+          if (args[0] === last) throw new Error('killed');
+        }) as typeof kept.deleteState;
+        await expect(keep('P', 'C')).rejects.toThrow('killed');
+        kept.deleteState = deleteState;
+        await inDeploy(async () => {
+          await keep('P', 'C');
+          await remove('P', parent());
+        });
+        expect(sent).toEqual([]);
+      }
     );
-    expect(remove).not.toHaveBeenCalled();
   });
 
   it('sends nothing once its deadline passed while a state was read', async () => {
