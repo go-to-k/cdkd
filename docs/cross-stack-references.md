@@ -142,6 +142,16 @@ Cannot deploy stack 'ProducerStack' (us-east-1): this deploy would change or rem
   - ConsumerStack (us-east-1): imports export 'ProducerStack:ExportsOutputFnGetAttQueueArn', which this deploy would change
 ```
 
+An export that reads an output of a nested stack the deploy updates is judged by
+that nested stack's own plan: an edit inside it that leaves the output's value
+alone goes through. It is still refused when cdkd cannot tell before the deploy,
+which is the case when the nested stack is passed a value the same deploy
+creates or changes or a `{{resolve:...}}` reference, when the output reads a custom
+resource the nested stack updates, or when state holds the output only as a mask
+or as such a reference. Deploy the importing stacks in the same run then. If the
+value does change although the plan kept it, the deploy warns, naming the export
+and the importing stacks.
+
 An export that reads a custom resource the deploy updates in place is checked
 after that update instead, as CloudFormation checks it: only the handler knows
 what it returns. This applies only when the deploy deletes and replaces nothing

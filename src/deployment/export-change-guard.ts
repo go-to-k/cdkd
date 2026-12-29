@@ -66,6 +66,9 @@ export interface LateExportWatch {
   replacedLate: boolean;
 }
 
+/** Whether an updating nested stack keeps the values of the `Outputs.` attributes in `reads`. */
+export type NestedOutputsStay = (logicalId: string, reads: ReadonlySet<string>) => Promise<boolean>;
+
 // Never resolve a `{{resolve:...}}` here: this check must not issue a lookup or read a secret.
 export async function findAffectedExports({
   template,
@@ -77,6 +80,7 @@ export async function findAffectedExports({
   legacyMaskedReads,
   unmoved,
   mayMove = () => false,
+  nestedOutputsStay,
 }: {
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
@@ -88,6 +92,7 @@ export async function findAffectedExports({
   legacyMaskedReads?: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   /** Resources whose update only an unmeasured attribute brings into the plan. */
   mayMove?: (logicalId: string) => boolean;
+  nestedOutputsStay?: NestedOutputsStay | undefined;
   /** Filled with every export not reported as `changed` or `removed`. */
   unmoved?: UnmovedExport[];
 }): Promise<AffectedExport[]> {
@@ -135,7 +140,8 @@ export async function findAffectedExports({
       currentState.resources,
       respelledRefs,
       compared,
-      mayMove
+      mayMove,
+      nestedOutputsStay
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -175,7 +181,8 @@ async function valueMayChange(
   resources: StackState['resources'] | undefined,
   respelledRefs: Array<readonly [string, string]>,
   compared: { equal: boolean },
-  mayMove: (logicalId: string) => boolean
+  mayMove: (logicalId: string) => boolean,
+  nestedOutputsStay: NestedOutputsStay | undefined
 ): Promise<'changed' | 'deferred' | 'unmeasured' | 'unchanged'> {
   let unmeasured = false;
   let touchesChangedResource = false;
@@ -232,7 +239,11 @@ async function valueMayChange(
       conditions,
       resources?.[logicalId]?.attributes
     );
-    if (verdict === 'changed') return 'changed';
+    if (verdict === 'changed') {
+      if ((await nestedOutputsStay?.(logicalId, reads)) !== true) return 'changed';
+      // Only a plan: compare the value after the update too.
+      unmeasured = true;
+    }
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
     if (verdict === 'unmeasured') unmeasured = true;
   }
@@ -400,7 +411,7 @@ export async function findChangedDeferredExports(
   return changed;
 }
 
-function inPlaceUpdateMayMove(
+export function inPlaceUpdateMayMove(
   change: ResourceChange,
   reads: ReadonlySet<string>,
   changes: ReadonlyMap<string, ResourceChange>,

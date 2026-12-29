@@ -1,0 +1,179 @@
+import type { DeployEngine } from '../../deploy-engine.js';
+import type { ResourceChange, StackState } from '../../../types/state.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
+import type { ResolverContext } from '../../intrinsic-resolver/context.js';
+import {
+  computedGetAttOwners,
+  extractGetAttRefs,
+} from '../../../analyzer/diff-calculator/in-place-promotion.js';
+import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
+import { referencedLogicalIds } from '../../../analyzer/skipped-outputs.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
+import {
+  findAffectedExports,
+  inPlaceUpdateMayMove,
+  type NestedOutputsStay,
+} from '../../export-change-guard.js';
+import { resolveUpdateInputs } from '../update/resolve-inputs.js';
+import { withLogMuted } from '../../../utils/log-mute.js';
+
+const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
+const OUTPUT_READ_PREFIX = 'Outputs.';
+
+/** `NestedStackProvider`'s, absent from every other provider. */
+interface NestedOutputPlanner {
+  planOutputs(
+    logicalId: string,
+    properties: Record<string, unknown>
+  ): Promise<ReadonlySet<string> | undefined>;
+}
+
+/**
+ * Whether the outputs read from an updating nested stack keep their values, by the nested stack's
+ * own plan. Any doubt answers no.
+ */
+export function nestedOutputPlans(
+  engine: DeployEngine,
+  {
+    stackName,
+    template,
+    parameterValues,
+    conditions,
+    currentState,
+    changes: planned,
+    replaces,
+    diffResolverContext,
+  }: {
+    stackName: string;
+    template: CloudFormationTemplate;
+    parameterValues: Record<string, unknown>;
+    conditions: Record<string, boolean>;
+    currentState: StackState;
+    changes: ReadonlyMap<string, ResourceChange>;
+    replaces: (logicalId: string) => boolean;
+    diffResolverContext: ResolverContext;
+  }
+): NestedOutputsStay {
+  const changes = withoutUnmeasuredMoves(planned);
+  const plans = new Map<string, Promise<ReadonlySet<string> | undefined>>();
+
+  const plan = async (logicalId: string): Promise<ReadonlySet<string> | undefined> => {
+    const change = changes.get(logicalId);
+    const provider = engine.providerRegistry.getProvider(
+      NESTED_STACK_TYPE
+    ) as unknown as Partial<NestedOutputPlanner>;
+    if (change?.desiredProperties === undefined || typeof provider.planOutputs !== 'function') {
+      return undefined;
+    }
+    const passed = change.desiredProperties;
+    if (!(await readsStay(passed))) return undefined;
+    // Resolving a reference would read a secret, which no plan does.
+    if (
+      valueMentionsDynamicReference(passed) ||
+      valueMentionsDynamicReference(await engine.resolver.resolve(passed, diffResolverContext))
+    ) {
+      return undefined;
+    }
+    const { resolvedProps, context, updateSecrets } = await resolveUpdateInputs(
+      engine,
+      logicalId,
+      change,
+      currentState.resources,
+      stackName,
+      template,
+      parameterValues,
+      conditions
+    );
+    if ((context.redactedAttributeReads?.length ?? 0) > 0 || mentionsMask(resolvedProps)) {
+      return undefined;
+    }
+    return withCurrentResourceSecrets(updateSecrets, () =>
+      provider.planOutputs!(logicalId, resolvedProps)
+    );
+  };
+
+  /** Whether everything `value` reads is already what the deploy will pass. */
+  const readsStay = async (value: unknown): Promise<boolean> => {
+    const read = takenFnIfArms(value, conditions);
+    const attributeReads = extractGetAttRefs(read);
+    const computed = new Set(computedGetAttOwners(read));
+    for (const logicalId of referencedLogicalIds({ Value: read })) {
+      if (replaces(logicalId)) return false;
+      const change = planned.get(logicalId);
+      if (change === undefined || change.changeType === 'NO_CHANGE') continue;
+      const reads = attributeReads.get(logicalId);
+      if (change.changeType !== 'UPDATE' || reads === undefined || computed.has(logicalId)) {
+        return false;
+      }
+      if (await stay(logicalId, reads)) continue;
+      const verdict = inPlaceUpdateMayMove(
+        change,
+        reads,
+        planned,
+        replaces,
+        conditions,
+        currentState.resources[logicalId]?.attributes
+      );
+      if (verdict !== 'unchanged') return false;
+    }
+    return true;
+  };
+
+  const stay: NestedOutputsStay = async (logicalId, reads) => {
+    const change = changes.get(logicalId);
+    if (change?.changeType !== 'UPDATE' || change.resourceType !== NESTED_STACK_TYPE) return false;
+    if (![...reads].every((read) => read.startsWith(OUTPUT_READ_PREFIX))) return false;
+    let found = plans.get(logicalId);
+    if (found === undefined) {
+      // A plan that fails proves nothing; the refusal it would have lifted stands.
+      found = withLogMuted(() => plan(logicalId)).catch(() => undefined);
+      plans.set(logicalId, found);
+    }
+    const staying = await found;
+    return (
+      staying !== undefined &&
+      [...reads].every((read) => staying.has(read.slice(OUTPUT_READ_PREFIX.length)))
+    );
+  };
+  return stay;
+}
+
+/** The outputs of this stack whose published values the plan keeps. */
+export async function stayingOutputs(
+  input: Omit<Parameters<typeof findAffectedExports>[0], 'unmoved'>
+): Promise<ReadonlySet<string>> {
+  const { template, currentState } = input;
+  // A masked or reference value cannot be compared, so nothing says it stays.
+  const outputs = Object.fromEntries(
+    Object.entries(template.Outputs ?? {}).filter(
+      ([key, output]) =>
+        Object.hasOwn(currentState.outputs, key) &&
+        !mentionsMask(currentState.outputs[key]) &&
+        !valueMentionsDynamicReference([output, currentState.outputs[key]])
+    )
+  );
+  const published = Object.fromEntries(
+    Object.keys(outputs).map((key) => [key, currentState.outputs[key]])
+  );
+  const affected = await findAffectedExports({
+    ...input,
+    template: {
+      ...template,
+      // Without its export name, so an export sharing another output's name is not taken for it.
+      Outputs: Object.fromEntries(
+        Object.entries(outputs).map(([key, { Export: _export, ...output }]) => [key, output])
+      ),
+    },
+    currentState: {
+      outputs: published,
+      ...(currentState.resources && { resources: currentState.resources }),
+    },
+  });
+  const moved = new Set(affected.filter((a) => a.unmeasured !== true).map((a) => a.exportName));
+  return new Set(Object.keys(published).filter((key) => !moved.has(key)));
+}

@@ -1,0 +1,340 @@
+/**
+ * A producer whose export reads a nested stack's output, while a stack outside the run imports it:
+ * an update of the nested stack is refused only when the value moves, as CloudFormation refuses it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const printed = vi.hoisted(() => [] as string[]);
+vi.mock('../../../src/utils/logger.js', () => {
+  const say = (message: unknown): void => void printed.push(String(message));
+  const l = { debug: vi.fn(), info: say, warn: say, error: say, setLevel: vi.fn(), child: () => l };
+  return { getLogger: () => l };
+});
+vi.mock('../../../src/utils/live-renderer.js', () => ({
+  getLiveRenderer: () => ({
+    start: vi.fn(),
+    stop: vi.fn(),
+    addTask: vi.fn(),
+    removeTask: vi.fn(),
+    updateTaskLabel: vi.fn(),
+    printAbove: (write: () => void) => write(),
+  }),
+}));
+const ssm = vi.hoisted(() => ({
+  send: vi.fn(async () => ({ Parameter: { Value: 'looked-up', Type: 'SecureString' } })),
+}));
+vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/utils/aws-clients.js')>()),
+  getAwsClients: () => ({
+    cloudFormation: { send: () => Promise.reject(new Error('DescribeType unavailable')) },
+    ssm,
+    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+  }),
+}));
+
+import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { PARENT, REGION, World } from './_nested-failure-world.js';
+
+const EXPORT = 'Parent:Value';
+
+let world: World;
+beforeEach(() => {
+  world = new World();
+  Object.assign(world.lockManager, { listRetiringExports: vi.fn(async () => undefined) });
+  printed.length = 0;
+  ssm.send.mockClear();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  world.dispose();
+});
+
+const param = (name: string, value: unknown) => ({
+  Type: 'AWS::SSM::Parameter',
+  Properties: { Name: name, Type: 'String', Value: value },
+});
+const text = { Type: 'String' };
+const output = (logicalId: string, key: string) => ({ 'Fn::GetAtt': [logicalId, `Outputs.${key}`] });
+
+let files = 0;
+/** A nested stack row; its URL moves with its template, as CDK's does. */
+function row(template: object, parameters?: Record<string, unknown>) {
+  const body = JSON.stringify(template);
+  const hash = [...body].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16);
+  const path = world.file(`t${++files}`, template);
+  return {
+    path,
+    resource: {
+      Type: 'AWS::CloudFormation::Stack',
+      Metadata: { 'aws:asset:path': path.split('/').at(-1)! },
+      Properties: {
+        TemplateURL: `https://s3.amazonaws.com/a/${hash}.json`,
+        ...(parameters && { Parameters: parameters }),
+      },
+    },
+  };
+}
+type Row = ReturnType<typeof row>;
+
+function app(
+  children: Record<string, Row>,
+  value: unknown,
+  extra: Record<string, unknown> = {},
+  parameters?: Record<string, unknown>
+) {
+  return {
+    parent: {
+      ...(parameters && { Parameters: parameters }),
+      Resources: {
+        ...extra,
+        ...Object.fromEntries(Object.entries(children).map(([id, child]) => [id, child.resource])),
+      },
+      Outputs: { Value: { Value: value, Export: { Name: EXPORT } } },
+    } as unknown as CloudFormationTemplate,
+    nested: Object.fromEntries(Object.entries(children).map(([id, child]) => [id, child.path])),
+  };
+}
+type App = ReturnType<typeof app>;
+
+async function importedBy(stack: string): Promise<void> {
+  await world.backend.saveState(stack, REGION, {
+    version: STATE_SCHEMA_VERSION_CURRENT,
+    region: REGION,
+    stackName: stack,
+    resources: {},
+    outputs: {},
+    imports: [{ sourceStack: PARENT, sourceRegion: REGION, exportName: EXPORT }],
+    lastModified: 0,
+  } as never);
+}
+
+const snapshot = () => JSON.stringify([...world.s3.objects.entries()].map(([k, v]) => [k, String((v as { body?: unknown }).body ?? JSON.stringify(v))]));
+
+/** Deploys `before`, records an importer, and deploys `after`. */
+async function update(before: App, after: App, options: Record<string, unknown> = {}) {
+  await world.deployApp(before, options);
+  await importedBy('Consumer');
+  world.writes.length = 0;
+  const stored = snapshot();
+  const error = await world.deployApp(after, options).then(
+    () => undefined,
+    (thrown: unknown) => thrown as { code?: string }
+  );
+  return { code: error?.code, error, untouched: snapshot() === stored };
+}
+
+/** `A` holds the edited value; the output reads what `out` says. */
+const child = (value: string, out: unknown, extra: Record<string, unknown> = {}, name = '/a') => ({
+  Resources: { A: param(name, value) },
+  Outputs: { Out: { Value: out } },
+  ...extra,
+});
+const A_REF = { Ref: 'A' };
+
+describe('an in-use export read from an updating nested stack', () => {
+  const cases: Array<{ name: string; moves: boolean; at: (step: 1 | 2) => App }> = [
+    {
+      name: 'an output an edit beside it leaves alone',
+      moves: false,
+      at: (n) => app({ Kid: row(child(`v${n}`, A_REF)) }, output('Kid', 'Out')),
+    },
+    {
+      name: 'an output that is the edited value',
+      moves: true,
+      at: (n) => app({ Kid: row(child(`v${n}`, `v${n}`)) }, output('Kid', 'Out')),
+    },
+    {
+      name: 'an output naming a resource the update replaces',
+      moves: true,
+      at: (n) => app({ Kid: row(child('v', A_REF, {}, `/a${n}`)) }, output('Kid', 'Out')),
+    },
+    {
+      name: 'an output the update removes',
+      moves: true,
+      at: (n) => {
+        const kid = child(`v${n}`, A_REF) as { Outputs?: unknown };
+        if (n === 2) kid.Outputs = { Other: { Value: 'x' } };
+        return app({ Kid: row(kid) }, output('Kid', 'Out'));
+      },
+    },
+    {
+      name: 'a value joining a staying output with a parent literal',
+      moves: false,
+      at: (n) =>
+        app(
+          { Kid: row(child(`v${n}`, A_REF)) },
+          { 'Fn::Join': ['-', ['x', output('Kid', 'Out')]] }
+        ),
+    },
+    {
+      name: 'a value joining a staying output with an edited parent literal',
+      moves: true,
+      at: (n) =>
+        app(
+          { Kid: row(child(`v${n}`, A_REF)) },
+          { 'Fn::Join': ['-', [`x${n}`, output('Kid', 'Out')]] }
+        ),
+    },
+    {
+      name: 'an edited parameter the output does not read',
+      moves: false,
+      at: (n) =>
+        app(
+          {
+            Kid: row(
+              { Parameters: { V: text }, Resources: { A: param('/a', { Ref: 'V' }) }, Outputs: { Out: { Value: A_REF } } },
+              { V: `v${n}` }
+            ),
+          },
+          output('Kid', 'Out')
+        ),
+    },
+    {
+      name: 'an edited parameter the output reads',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row(
+              { Parameters: { V: text }, Resources: { A: param('/a', 'v') }, Outputs: { Out: { Value: { Ref: 'V' } } } },
+              { V: `v${n}` }
+            ),
+          },
+          output('Kid', 'Out')
+        ),
+    },
+    ...[false, true].map((moves) => ({
+      name: `an output of a stack nested two levels down that ${moves ? 'moves' : 'stays'}`,
+      moves,
+      at: (n: 1 | 2) => {
+        const grand = row(child(`v${n}`, moves ? `v${n}` : A_REF));
+        return app(
+          { Kid: row({ Resources: { Grand: grand.resource }, Outputs: { Out: { Value: output('Grand', 'Out') } } }) },
+          output('Kid', 'Out')
+        );
+      },
+    })),
+    ...[false, true].map((moves) => ({
+      name: `an output built from a sibling nested stack's output that ${moves ? 'moves' : 'stays'}`,
+      moves,
+      at: (n: 1 | 2) =>
+        app(
+          {
+            First: row(child(`v${n}`, moves ? `v${n}` : A_REF)),
+            Second: row(
+              { Parameters: { P: text }, Resources: { B: param('/b', `w${n}`) }, Outputs: { Out: { Value: { Ref: 'P' } } } },
+              { P: output('First', 'Out') }
+            ),
+          },
+          output('Second', 'Out')
+        ),
+    })),
+    {
+      name: 'a nested stack passed a resource the deploy creates',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row(
+              { Parameters: { V: text }, Resources: { A: param('/a', { Ref: 'V' }) }, Outputs: { Out: { Value: A_REF } } },
+              { V: n === 1 ? 'none' : { Ref: 'New' } }
+            ),
+          },
+          output('Kid', 'Out'),
+          n === 1 ? {} : { New: param('/new', 'x') }
+        ),
+    },
+    {
+      name: 'a nested stack passed a dynamic reference',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row(
+              { Parameters: { V: text }, Resources: { A: param('/a', `v${n}`) }, Outputs: { Out: { Value: A_REF } } },
+              n === 1 ? { V: 'x' } : { V: '{{resolve:ssm-secure:/secret:1}}' }
+            ),
+          },
+          output('Kid', 'Out')
+        ),
+    },
+  ];
+
+  it.each(cases)('$name: refused when the value moves ($moves)', async ({ moves, at }) => {
+    const done = await update(at(1), at(2));
+    if (moves) {
+      expect(done.code).toBe('EXPORT_IN_USE');
+      expect(done.untouched).toBe(true);
+      expect(world.writes).toEqual([]);
+      expect(ssm.send).not.toHaveBeenCalled();
+    } else {
+      expect(done.error).toBeUndefined();
+      expect(world.writes.length).toBeGreaterThan(0);
+      expect(printed.join('\n')).not.toContain('The old value stays in');
+    }
+  });
+
+  it('deploys with a NoEcho value passed to the nested stack, and prints it nowhere', async () => {
+    const at = (n: number): App =>
+      app(
+        {
+          Kid: row(
+            {
+              Parameters: { Secret: { Type: 'String', NoEcho: true } },
+              Resources: { A: param('/a', { Ref: 'Secret' }), B: param('/b', `v${n}`) },
+              Outputs: { Out: { Value: A_REF } },
+            },
+            { Secret: { Ref: 'Password' } }
+          ),
+        },
+        output('Kid', 'Out'),
+        {},
+        { Password: { Type: 'String', NoEcho: true } }
+      );
+    const done = await update(at(1), at(2), { parameters: { Password: 'hunter2-value' } });
+    expect(done.error).toBeUndefined();
+    expect(world.writes).toEqual(['/b=v2']);
+    expect(printed.join('\n')).not.toContain('hunter2-value');
+    expect(snapshot()).not.toContain('hunter2-value');
+  });
+
+  it('plans no nested stack when nothing imports the export', async () => {
+    const plan = vi.spyOn(NestedStackProvider.prototype, 'planOutputs');
+    const [first] = cases;
+    await world.deployApp(first!.at(1));
+    await world.deployApp(first!.at(2));
+    expect(plan).not.toHaveBeenCalled();
+    await importedBy('Consumer');
+    await world.deployApp(app({ Kid: row(child('v3', A_REF)) }, output('Kid', 'Out')));
+    expect(plan).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the refusal when the nested plan fails', async () => {
+    vi.spyOn(NestedStackProvider.prototype, 'planOutputs').mockRejectedValue(new Error('no plan'));
+    const done = await update(cases[0]!.at(1), cases[0]!.at(2));
+    expect(done.code).toBe('EXPORT_IN_USE');
+    expect(done.untouched).toBe(true);
+  });
+
+  it('names the importer when the value moves although the plan kept it', async () => {
+    vi.spyOn(NestedStackProvider.prototype, 'planOutputs').mockResolvedValue(new Set(['Out']));
+    const done = await update(cases[1]!.at(1), cases[1]!.at(2));
+    expect(done.error).toBeUndefined();
+    expect(printed.join('\n')).toContain('The old value stays in Consumer');
+  });
+
+  it.each([0, 1])('gives --dry-run the verdict of the deploy and writes nothing (case %i)', async (i) => {
+    const { at, moves } = cases[i]!;
+    await world.deployApp(at(1));
+    await importedBy('Consumer');
+    world.writes.length = 0;
+    const stored = snapshot();
+    const run = world.deployApp(at(2), { dryRun: true });
+    if (moves) await expect(run).rejects.toMatchObject({ code: 'EXPORT_IN_USE' });
+    else await run;
+    expect(snapshot()).toBe(stored);
+    expect(world.writes).toEqual([]);
+  });
+});

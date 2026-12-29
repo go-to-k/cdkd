@@ -60,6 +60,9 @@ SPROD="CdkdExportInUseSubProd"
 SCONS="CdkdExportInUseSubCons"
 UPROD="CdkdExportInUseUnordProd"
 UCONS="CdkdExportInUseUnordCons"
+NPROD="CdkdExportInUseNestProd"
+NCONS="CdkdExportInUseNestCons"
+P_NEST_URL="/cdkd-integ/export-in-use/nested-producer-url"
 QS1="cdkd-integ-export-in-use-sub1"
 QS2="cdkd-integ-export-in-use-sub2"
 QU1="cdkd-integ-export-in-use-unord1"
@@ -72,14 +75,17 @@ cleanup() {
   set +eu
   echo ""
   echo "==> Cleanup (errors during this block are tolerated)"
-  for s in "${CONS}" "${ECONS}" "${CRCONS}" "${LATECONS}" "${SCONS}" "${UCONS}" "${PROD}" "${EPROD}" "${CRPROD}" "${LATEPROD}" "${SPROD}" "${UPROD}"; do
+  for s in "${CONS}" "${ECONS}" "${CRCONS}" "${LATECONS}" "${SCONS}" "${UCONS}" "${NCONS}" "${NPROD}" "${PROD}" "${EPROD}" "${CRPROD}" "${LATEPROD}" "${SPROD}" "${UPROD}"; do
     ${CDKD} destroy "${s}" --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1
   done
   for q in "${Q1}" "${Q2}" "${QL1}" "${QL2}" "${QS1}" "${QS2}" "${QU1}" "${QU2}"; do
     url=$(aws sqs get-queue-url --queue-name "${q}" --region "${AWS_REGION}" --query QueueUrl --output text 2>/dev/null)
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
-  for p in "${P_ARN}" "${P_URL}" "${P_NESTED}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
+  for url in $(aws sqs list-queues --queue-name-prefix "${NPROD}" --region "${AWS_REGION}" --query 'QueueUrls[]' --output text 2>/dev/null | grep -v '^None$'); do
+    aws sqs delete-queue --queue-url "${url}" --region "${AWS_REGION}" >/dev/null 2>&1
+  done
+  for p in "${P_ARN}" "${P_URL}" "${P_NESTED}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}" "${P_NEST_URL}"; do
     aws ssm delete-parameter --name "${p}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
   for lg in ${CR_LOG_GROUPS}; do
@@ -154,6 +160,22 @@ expect_eq "consumer's custom resource value" "$(param "${P_CR}")" "v1"
 expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn "${QL1}")"
 expect_eq "consumer's computed-export queue ARN" "$(param "${P_SUB}")" "$(queue_arn "${QS1}")"
 expect_eq "unordered consumer's queue ARN" "$(param "${P_UNORD}")" "$(queue_arn "${QU1}")"
+
+echo "==> Step 1a: an edit inside a nested stack leaves the exported URL alone, so it deploys (go-to-k/cdkd#9690)"
+NEST_URL=$(param "${P_NEST_URL}")
+visibility() {
+  aws sqs get-queue-attributes --queue-url "${NEST_URL}" --region "${AWS_REGION}" \
+    --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text
+}
+expect_eq "nested queue's visibility timeout after step 1" "$(visibility)" "30"
+CDKD_TEST_NESTED_VISIBILITY=60 ${CDKD} deploy "${NPROD}" --exclusively --dry-run --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+expect_eq "nested queue's visibility timeout after the dry run" "$(visibility)" "30"
+CDKD_TEST_NESTED_VISIBILITY=60 ${CDKD} deploy "${NPROD}" --exclusively --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+expect_eq "nested queue's visibility timeout after the edit" "$(visibility)" "60"
+expect_eq "consumer's nested queue URL after the edit" "$(param "${P_NEST_URL}")" "${NEST_URL}"
+# Another queue behind the same export name: the value moves, so nothing may be touched.
+CDKD_TEST_NESTED_VISIBILITY=60 expect_refusal "${NPROD}" "${NCONS}" change
+expect_eq "nested queue's visibility timeout after the refusal" "$(visibility)" "60"
 
 echo "==> Step 1b: the custom-resource producer alone, same value, deploys (go-to-k/cdkd#6865)"
 ${CDKD} deploy "${CRPROD}" --exclusively --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
@@ -322,6 +344,13 @@ expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn 
 queue_url "${QL2}" >/dev/null
 assert_gone "${QL1} survived its replacement" aws sqs get-queue-url --queue-name "${QL1}" --region "${AWS_REGION}"
 expect_eq "embrace consumer's value" "$(param "${P_EMBRACE}")" "inlined"
+NEST_URL2=$(param "${P_NEST_URL}")
+if [ "${NEST_URL2}" = "${NEST_URL}" ]; then
+  echo "FAIL: the nested producer's consumer kept the replaced queue's URL" >&2
+  exit 1
+fi
+aws sqs get-queue-attributes --queue-url "${NEST_URL2}" --region "${AWS_REGION}" --attribute-names QueueArn >/dev/null
+assert_gone "${NEST_URL} survived its removal" aws sqs get-queue-attributes --queue-url "${NEST_URL}" --region "${AWS_REGION}" --attribute-names QueueArn
 # go-to-k/cdkd#9250: ordered by the computed Export.Name alone, the consumer read the new ARN.
 expect_eq "consumer's computed-export queue ARN" "$(param "${P_SUB}")" "$(queue_arn "${QS2}")"
 assert_gone "${QS1} survived its replacement" aws sqs get-queue-url --queue-name "${QS1}" --region "${AWS_REGION}"
@@ -331,15 +360,16 @@ echo "==> Step 5: destroy --all"
 # Nothing orders the unordered pair for destroy either: its consumer goes first.
 ${CDKD} destroy "${UCONS}" --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 CDKD_TEST_UPDATE=true ${CDKD} destroy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
-for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}" "${LATEPROD}" "${LATECONS}" "${SPROD}" "${SCONS}" "${UPROD}" "${UCONS}"; do
+for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}" "${LATEPROD}" "${LATECONS}" "${SPROD}" "${SCONS}" "${UPROD}" "${UCONS}" "${NPROD}" "${NPROD}~Inside" "${NCONS}"; do
   assert_gone "state of ${s} survived destroy" aws s3api head-object --bucket "${STATE_BUCKET}" \
     --key "cdkd/${s}/${AWS_REGION}/state.json"
 done
 assert_gone "${Q2} survived destroy" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
 assert_gone "${QL2} survived destroy" aws sqs get-queue-url --queue-name "${QL2}" --region "${AWS_REGION}"
 assert_gone "${QS2} survived destroy" aws sqs get-queue-url --queue-name "${QS2}" --region "${AWS_REGION}"
+assert_gone "${NEST_URL2} survived destroy" aws sqs get-queue-attributes --queue-url "${NEST_URL2}" --region "${AWS_REGION}" --attribute-names QueueArn
 assert_gone "${QU1} survived destroy" aws sqs get-queue-url --queue-name "${QU1}" --region "${AWS_REGION}"
-for p in "${P_ARN}" "${P_URL}" "${P_NESTED}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
+for p in "${P_ARN}" "${P_URL}" "${P_NESTED}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}" "${P_NEST_URL}"; do
   assert_gone "parameter ${p} survived destroy" aws ssm get-parameter --name "${p}" --region "${AWS_REGION}"
 done
 assert_gone "role ${R_NAMED2} survived destroy" aws iam get-role --role-name "${R_NAMED2}"

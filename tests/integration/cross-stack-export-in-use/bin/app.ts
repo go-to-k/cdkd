@@ -10,6 +10,8 @@ import {
   LateProducerStack,
   NamedExportProducerStack,
   NamedImportConsumerStack,
+  NestedProducerConsumerStack,
+  NestedProducerStack,
   ProducerStack,
 } from '../lib/stacks.ts';
 
@@ -66,3 +68,14 @@ new NamedImportConsumerStack(app, 'CdkdExportInUseUnordCons', {
     'Fn::Select': [0, { 'Fn::Split': [',', 'CdkdExportInUseUnordProd-QueueArn,unused'] }],
   }),
 });
+
+// go-to-k/cdkd#9690: an export that reads a nested stack's output.
+const nestedProducer = new NestedProducerStack(app, 'CdkdExportInUseNestProd', {
+  env,
+  visibility: Number(process.env.CDKD_TEST_NESTED_VISIBILITY ?? '30'),
+  renamed: updated,
+});
+new NestedProducerConsumerStack(app, 'CdkdExportInUseNestCons', {
+  env,
+  exportName: 'CdkdExportInUseNestProd-Url',
+}).addDependency(nestedProducer);

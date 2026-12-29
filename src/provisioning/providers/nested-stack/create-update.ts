@@ -209,6 +209,39 @@ export async function update(
   };
 }
 
+/** The outputs an update to `properties` leaves at their published values. Changes nothing. */
+export async function planOutputs(
+  this: NestedStackProvider,
+  logicalId: string,
+  properties: Record<string, unknown>
+): Promise<ReadonlySet<string> | undefined> {
+  const ctx = this.requireContext();
+  this.requireDeployContext(ctx, 'update');
+  const childTemplatePath = ctx.nestedTemplates![logicalId];
+  if (!childTemplatePath) return undefined;
+  this.refuseMalformedNestedTemplateTree(ctx, logicalId, childTemplatePath);
+  const { template, grandchildTemplates } = this.readChildTemplate(
+    childTemplatePath,
+    ctx.assetRedirect
+  );
+  let staying: ReadonlySet<string> | undefined;
+  await this.runChildDeploy(
+    // The slot reports what a deploy left behind, and this one runs nothing.
+    { ...ctx, childUnaddressed: undefined },
+    logicalId,
+    this.deriveChildStackName(ctx.parentStackName, logicalId),
+    ctx.parentRegion,
+    template,
+    this.extractParameters(properties),
+    grandchildTemplates,
+    properties['Tags'],
+    (planned) => {
+      staying = planned;
+    }
+  );
+  return staying;
+}
+
 /**
  * A missing run id is refused, never guessed: it could replay another run's changes over a live
  * child.
