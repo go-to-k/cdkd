@@ -105,11 +105,9 @@ console.log(" " + Object.keys(s.resources).filter((id) => /^[PR](Assoc|Delivery|
     echo "FAIL: $1: state records '${got}', expected '${want}'" >&2; exit 1
   fi
 }
-deploy() { # usage: deploy <P|R> <letters> [mode] [flags...]
-  local p="$1" l="$2" m="${3:-}"
-  shift; shift; [ $# -eq 0 ] || shift
-  CDKD_TEST_ID="${p}" CDKD_TEST_LIST="${l}" CDKD_TEST_UPDATE="${m}" node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+deploy() { # usage: [CDKD_TEST_UPDATE=<mode>] deploy <P|R> <letters>
+  CDKD_TEST_ID="$1" CDKD_TEST_LIST="$2" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
 
 cleanup() {
@@ -206,7 +204,7 @@ assert_state_prefix "phase 2" R abc
 echo "==> Phase 3: rename back beside a failing queue (expect failure + rollback)"
 LOG="$(mktemp)"
 rc=0
-deploy P abc fail >"${LOG}" 2>&1 || rc=$?
+CDKD_TEST_UPDATE=fail deploy P abc >"${LOG}" 2>&1 || rc=$?
 cat "${LOG}"
 [ "${rc}" -ne 0 ] || { echo "FAIL: phase 3: the deploy with the failing queue succeeded" >&2; exit 1; }
 grep -q 'FailingQueue' "${LOG}" || { echo "FAIL: phase 3: did not reach the queue" >&2; exit 1; }
@@ -230,7 +228,7 @@ echo "==> Phase 7: a route made outside the stack is refused, and stays"
 aws ec2 create-route --region "${REGION}" --route-table-id "${TABLE}" --destination-cidr-block 172.31.0.0/16 \
   --gateway-id "${IGW}" >/dev/null
 rc=0
-deploy R cbd outside >"${LOG}" 2>&1 || rc=$?
+CDKD_TEST_UPDATE=outside deploy R cbd >"${LOG}" 2>&1 || rc=$?
 cat "${LOG}"
 [ "${rc}" -ne 0 ] || { echo "FAIL: phase 7: the deploy adopted a route it did not make" >&2; exit 1; }
 grep -q 'a route to 172.31.0.0/16 in route table .* already exists' "${LOG}" \
