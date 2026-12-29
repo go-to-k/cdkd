@@ -1,6 +1,7 @@
 import type { ResourceState } from '../../types/state.js';
 import {
   mayNameCopy,
+  namesCopy,
   noteLeftLive,
   type LeftLiveReader,
   type MovedIdCleanupQueue,
@@ -10,6 +11,12 @@ import type { CompletedOperation, FailedOperation } from './types.js';
 
 const depsOf = (record: ResourceState): string[] =>
   Array.isArray(record.dependencies) ? record.dependencies : [];
+
+// A delete-first replacement under the old id: the logical id's record may be the dead copy's.
+const deadUnder = (
+  op: Pick<CompletedOperation, 'oldDeletedBeforeCreate' | 'previousState'>,
+  copy: Copy
+): boolean => op.oldDeletedBeforeCreate === true && mayNameCopy(op.previousState, copy);
 
 const isReadList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string' && id !== '');
@@ -100,18 +107,22 @@ export function seedMayBeLive(
       ...(namesNone.length > 0 && { namesNone }),
     });
   };
-  // A copy is its logical id's id and type: that logical id's record of it is its record, and what
-  // its op journaled only adds to it. `oldRecord`: the record may be the copy a delete-first
-  // replacement deleted under the same id, so with nothing journaled its reads are unknown.
+  // A copy is its logical id's id and type: that logical id's record of it is its record.
+  // `oldRecord`: the record may be the copy a delete-first replacement deleted under the same id,
+  // so what the op journaled adds to it, and with nothing journaled its reads are unknown.
   const seedCopy = (logicalId: string, copy: Copy, journaled: unknown, oldRecord = false): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     const known = isReadList(journaled);
     if (record !== undefined && mayNameCopy(record, copy)) {
-      const extra = known ? journaled.filter((id) => !depsOf(record).includes(id)) : [];
+      // Only a record that may be the dead copy says less than the op: otherwise it is the copy's
+      // own record, and what a failed attempt sent is its attempt's (`attemptReader`).
+      const extra =
+        oldRecord && known ? journaled.filter((id) => !depsOf(record).includes(id)) : [];
       seed(
         logicalId,
         extra.length === 0 ? record : { ...record, dependencies: [...depsOf(record), ...extra] },
-        oldRecord && !known ? { readsUnknown: true } : {}
+        // Not proven its record's copy (or maybe the dead one), with nothing journaled: unknown.
+        (oldRecord || !namesCopy(record, copy)) && !known ? { readsUnknown: true } : {}
       );
     } else if (known) seed(logicalId, { ...copy, dependencies: [...journaled] });
     else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });
@@ -133,7 +144,9 @@ export function seedMayBeLive(
       (record === undefined
         ? op.changeType === 'CREATE'
         : mayNameCopy(record, copy) || (prev !== undefined && mayNameCopy(record, prev)));
-    if (!gone && open && makesCopy(op)) seedCopy(op.logicalId, copy, op.reads);
+    if (!gone && open && makesCopy(op)) {
+      seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy));
+    }
     if (
       prev !== undefined &&
       isReplacementOp(op) &&
@@ -147,7 +160,7 @@ export function seedMayBeLive(
     const copy = failedCopyOf(op);
     // A delete-first replacement the journal proves left no copy under the id made nothing.
     if (op.oldDeletedBeforeCreate === true && op.forwardCopyLeft === false) continue;
-    seedCopy(op.logicalId, copy, op.reads, op.oldDeletedBeforeCreate === true);
+    seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy));
   }
   noteLeftLive(queue.leftLiveReaders, seeds);
 }

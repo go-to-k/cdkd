@@ -26,8 +26,9 @@ const scopeless = (copy: CopyRef): boolean =>
  * two copies apart, never proves them one.
  * - `mayNameCopy`: the same id and type, scopes not proven different. It merges two notes of one
  *   logical id, and adds readers.
- * - `namesCopy`: that, with no scope masked on either side. Under the same logical id it is the
- *   copy (it lets the entry go, or counts it recorded); a masked scope keeps holding.
+ * - `namesCopy`: that, with no scope masked or missing on either side. Under the same logical id
+ *   it is the copy (it lets the entry go, counts it recorded, or marks it kept by a policy); a
+ *   masked or missing scope keeps holding.
  * - `provesCopy`: under another logical id, only readable, equal scopes prove the same resource
  *   (it lets that entry go too, or stops it reading its own resource).
  */
@@ -42,6 +43,9 @@ export function mayNameCopy(record: unknown, copy: CopyRef): boolean {
 export function namesCopy(record: unknown, copy: CopyRef): boolean {
   return (
     mayNameCopy(record, copy) &&
+    // An empty bag proves nothing: it may be a fallback for any scope.
+    !scopeless(record as ResourceState) &&
+    !scopeless(copy) &&
     !equalIdScopeHidden(
       (record as ResourceState).resourceType,
       (record as ResourceState).properties

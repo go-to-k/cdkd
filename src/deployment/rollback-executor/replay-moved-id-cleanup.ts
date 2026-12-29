@@ -342,7 +342,11 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
     if (same !== undefined) {
       // A policy keeps a copy the journal only supposed live, never one a failure already left live:
       // the policy's own leave-live note (a partial answer) follows it, so it is not cleared.
-      if (reader.byPolicy === true && (same.seeded === true || same.byPolicy === true)) {
+      if (
+        reader.byPolicy === true &&
+        (same.seeded === true || same.byPolicy === true) &&
+        namesCopy(same.record, reader.record)
+      ) {
         same.byPolicy = true;
       }
       if (reader.readsUnknown === true) same.readsUnknown = true;

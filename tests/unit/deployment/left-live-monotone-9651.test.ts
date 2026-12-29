@@ -861,15 +861,19 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
     }
   });
 
-  it('a failed same-name stage UPDATE over a masked API still reads what it journaled', () => {
+  it("a failed in-place stage UPDATE is its record's copy: its attempt's reads are its own revert's", () => {
     const prev = stage('***', ['Old']);
     const state = { S: prev };
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
     seedMayBeLive(queue, state, {
       failed: [{ logicalId: 'S', changeType: 'UPDATE', resourceType: STAGE, provisionedBy: 'sdk', physicalId: 'prod', previousState: prev, attemptedProperties: { RestApiId: '***', StageName: 'prod' }, reads: ['New'] }],
     });
-    expect(held('created', { ...queue, pending: [], records: state }, 'New', 'new-1')).toEqual(['S']);
+    const registry = { ...queue, pending: [], records: state };
+    expect(held('created', registry, 'New', 'new-1')).toEqual([]);
+    // Its masked API never proves the record its own, so it keeps what the record reads.
+    expect(held('created', registry, 'Old', 'old-1')).toEqual(['S']);
   });
+
 
   it("a completed delete-first replacement under the same id beside the dead record still reads what it journaled", () => {
     const dead = rec('x', {}, ['Old']);
@@ -938,4 +942,54 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
   });
   }
 
+});
+
+describe('round 11: an empty bag proves nothing, and an in-place copy is its record (#9651)', () => {
+  const stage = (api: string | undefined, deps: string[] = []): ResourceState =>
+    rec('prod', { StageName: 'prod', ...(api !== undefined && { RestApiId: api }) }, deps, STAGE);
+
+  it("a delete answered for an empty bag never lets go a copy whose scope is recorded", () => {
+    const leftLive: LeftLiveReader[] = [{ logicalId: 'S', seeded: true, record: stage('api-a', ['DA']) }];
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, 'S', { physicalId: 'prod', resourceType: STAGE, properties: {} });
+    expect(leftLive).toHaveLength(1);
+  });
+
+  it('a policy note of an empty bag does not make a scoped seeded copy a policy copy', () => {
+    const leftLive: LeftLiveReader[] = [{ logicalId: 'S', seeded: true, record: stage('api-a', ['DA']) }];
+    noteLeftLive(leftLive, [{ logicalId: 'S', record: rec('prod', {}, [], STAGE), byPolicy: true }]);
+    expect(held('created', { leftLiveReaders: leftLive, pending: [] }, 'DA', 'da-1')).toEqual(['S']);
+  });
+
+  it('a failed in-place UPDATE wired to a created resource lets the rollback delete it', async () => {
+    const calls: string[] = [];
+    const provider = {
+      update: vi.fn(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false })),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => void calls.push(`delete ${logicalId} ${physicalId}`)),
+      readCurrentState: vi.fn(async (physicalId: string) => ({ physicalId })),
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    const state: Record<string, ResourceState> = { X: rec('x-1', { Value: 'a' }), Z: rec('z-1') };
+    const opts = segmentCleanupOptions(true, {});
+    await replayFailedOperations(
+      [{ logicalId: 'X', changeType: 'UPDATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: 'x-1', previousState: rec('x-1', { Value: 'a' }), attemptedProperties: { Value: 'z-1' }, acceptedWrite: true, reads: ['Z'] }],
+      state,
+      'S',
+      ctx,
+      { ...opts, revertFailed: true } as never
+    ).catch(() => undefined);
+    await replayRollback(
+      [{ logicalId: 'Z', changeType: 'CREATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: 'z-1', properties: {}, reads: [] }],
+      state,
+      'S',
+      ctx,
+      opts
+    );
+    expect(calls).toContain('delete Z z-1');
+  });
 });
