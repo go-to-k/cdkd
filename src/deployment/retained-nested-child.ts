@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { importableOutputKeys, isReadableBag, type StackState } from '../types/state.js';
 import { getCurrentNestedStackContext } from '../provisioning/nested-stack-context.js';
-import { getNestedCleanupQueue } from './nested-cleanup-scope.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { moveRetainedEntries } from './retained-readoption.js';
 import { CdkdError } from '../utils/error-handler.js';
@@ -372,8 +371,6 @@ export async function detachKeptNestedChild(
       entry.targetEtag !== undefined ? { expectedEtag: entry.targetEtag } : { mustNotExist: true }
     );
   }
-  const keptAs = getNestedCleanupQueue()?.tree.keptAs;
-  for (const entry of entries) keptAs?.set(entry.source, entry.target);
   // Every source is marked before the first `removing` mark: from then on a Delete removal of a
   // source refuses instead of leaving a copy a later re-run would complete.
   for (const entry of entries) {

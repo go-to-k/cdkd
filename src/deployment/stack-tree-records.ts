@@ -50,7 +50,7 @@ async function otherStacksRecords(): Promise<Records> {
     let read = saved.get(stack);
     if (read === undefined) {
       read = context.stateBackend
-        .getState(tree?.keptAs.get(stack) ?? stack, context.parentRegion)
+        .getState(stack, context.parentRegion)
         .then((found) => Object.entries(found?.state.resources ?? {}))
         // Its text names the other stack, whose id can spell a not-found code.
         .catch((error: unknown) => {
