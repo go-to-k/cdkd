@@ -2,6 +2,7 @@
  * Lifecycle reads are eventually consistent and flap old/new for seconds after a write; a stale
  * baseline makes `drift --revert` restore old rules.
  */
+import { takeOncePerCapture } from '../../taken-write-notes.js';
 import { memberReadFailure, reReadUntilSettled } from '../../settle-after-own-write.js';
 import {
   deepSameValue,
@@ -38,10 +39,12 @@ export function recordLifecycleWrite(
 }
 
 export function takeLifecycleWrite(client: object, bucket: string): LifecycleWrite | undefined {
-  const writes = lifecycleWrites.get(client);
-  const noted = writes?.get(bucket);
-  writes?.delete(bucket);
-  return noted?.write;
+  return takeOncePerCapture('lifecycle', 'AWS::S3::Bucket', bucket, () => {
+    const writes = lifecycleWrites.get(client);
+    const noted = writes?.get(bucket);
+    writes?.delete(bucket);
+    return noted?.write;
+  });
 }
 
 export function clearLifecycleWritesOf(provider: { s3Client: object }): void {

@@ -58,25 +58,17 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
     "cdkd diff's read-only attribute heal; a failed read leaves the preview as it was",
   "src/deployment/read-only-attribute-healer.ts#readRecordProperties#readCurrentState":
     "a writable Fn::GetAtt's live value (go-to-k/cdkd#8722); a failed read serves nothing and the resolver refuses as before",
-  "src/deployment/deploy-engine/observed-capture.ts#kickOffObservedCapture#readCurrentState":
-    "drift baseline capture after a write; a failed read captures nothing",
   "src/deployment/deploy-engine/observed-capture.ts#kickOffMaskedBaselineRecapture#readCurrentState":
     "a masked baseline's re-capture; a failed read keeps the recorded baseline",
-  "src/deployment/rollback-executor/replay-observed-refresh.ts#withRefreshedObservedBaseline#readCurrentState":
-    "a revert's baseline refresh; a failed read keeps the recorded baseline",
-  "src/cli/commands/state/refresh-observed-stack.ts#refreshObservedForStack#readCurrentState":
-    "`cdkd state refresh-observed`; a failed read is reported per resource",
-  "src/cli/commands/import/observed-capture.ts#captureObservedForImportedResources#readCurrentState":
-    "`cdkd import`'s baseline capture; a failed read captures nothing",
   "src/deployment/deleted-outside-cdkd.ts#failedUpdateResourceIsGone#readCurrentState":
     "a failed read answers \"not gone\", which keeps the record (the safe side)",
   "src/deployment/unsettled-convergence.ts#isGone#readCurrentState":
     "a failed read answers \"not gone\": the wait goes on, and the refusal keeps its other wording",
   // Detection and the operation itself, not a guard in front of a write.
-  "src/cli/commands/drift/detect.ts#runDriftForStack#readCurrentState":
-    "`cdkd drift` detection: a failed read is reported for that resource and the run exits non-zero",
   "src/cli/commands/import/import-one.ts#importOne#import":
-    "`cdkd import` IS the read; its failure is the command error, not a refusal",
+    "`cdkd import`'s lookup: retried through `boundedReadRetry`; its failure is the row's error, not a refusal",
+  "src/cli/commands/drift/detect.ts#runDriftForStack#readCurrentState":
+    "`cdkd drift` detection: retried through `boundedReadRetry`",
   // Reads that already retry a throttle by other means.
   "src/deployment/deploy-engine/create.ts#refuseTakenCreateName#import":
     "inside engine.withRetry, whose default schedule retries a throttle",

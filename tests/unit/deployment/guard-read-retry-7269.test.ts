@@ -19,7 +19,9 @@ vi.mock('../../../src/utils/logger.js', () => {
   logger['getLevel'] = () => 'debug';
   return { getLogger: () => logger };
 });
+import { markNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
 import {
+  boundedReadRetry,
   GUARD_READ_MAX_THROTTLE_RETRIES,
   guardReadRetryDelays,
   withGuardReadRetry,
@@ -50,6 +52,14 @@ describe('withGuardReadRetry (#7269)', () => {
   });
   afterEach(() => {
     delete guardReadRetryDelays.sleep;
+  });
+
+  it('a remembered throttle marked non-retryable does not spend the bound of the reads after it', async () => {
+    const retry = boundedReadRetry(1);
+    const remembered = markNonRetryable(new Error('journal', { cause: throttle() }));
+    await expect(retry(async () => Promise.reject(remembered), 'A')).rejects.toBe(remembered);
+    const read = vi.fn(async () => 'answer').mockRejectedValueOnce(throttle());
+    await expect(retry(read, 'B')).resolves.toBe('answer');
   });
 
   it('makes exactly one call when nothing is throttled', async () => {

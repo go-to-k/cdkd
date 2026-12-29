@@ -8,6 +8,12 @@
  * Drives the REAL `replayRollback` / `replayFailedOperations` with a stub
  * provider.
  */
+import { withRetry } from '../../../src/deployment/retry.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+import {
+  recordOwnWriteRemoval,
+  takeOwnWriteRemovals,
+} from '../../../src/provisioning/own-write-removals.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -45,6 +51,8 @@ const V1 = {
 };
 /** What the readback of the re-created record answers. */
 const LIVE = { ...V1, TTL: 300 };
+
+guardReadRetryDelays.sleep = async () => {};
 
 const debugs: string[] = [];
 const logger = {
@@ -167,6 +175,27 @@ describe.each([true, false])(
       expect((s.create.mock.calls[0] as unknown[])[2]).toMatchObject({ Comment: SECRET });
       expect(record?.observedProperties).toEqual({ ...LIVE, Comment: SECRET_EXPR });
       expect(JSON.stringify(record)).not.toContain(SECRET);
+    });
+
+    it('retries a throttled readback, seeing the notes of its own write again', async () => {
+      const real = await vi.importActual<typeof import('../../../src/deployment/retry.js')>(
+        '../../../src/deployment/retry.js'
+      );
+      vi.mocked(withRetry).mockImplementation(real.withRetry);
+      recordOwnWriteRemoval(RECORD, 'Z1|www-recreated', 'Members', 'own');
+      const seen: unknown[] = [];
+      const readCurrentState = vi.fn(async (id: string, _l, _t, _p, context) => {
+        seen.push([...(takeOwnWriteRemovals(RECORD, id)?.get('Members') ?? [])]);
+        if (seen.length === 1) {
+          context.unreadKeys.add('TTL');
+          throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+        }
+        return LIVE;
+      });
+      const record = await reverse(deletedFirst, stub(readCurrentState));
+      expect(seen).toEqual([['own'], ['own']]);
+      expect(record?.observedProperties).toEqual(LIVE);
+      expect(record?.unreadKeysAtCapture).toBeUndefined();
     });
 
     it('a failed readback keeps no baseline, never the deleted copy one, and the rollback succeeds', async () => {
