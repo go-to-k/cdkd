@@ -286,16 +286,19 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
     const moving = (opts: { waiting?: Map<string, string>; previous?: Record<string, unknown> } = {}) => {
       let settle!: (ok: boolean) => void;
       const live: Record<string, ResourceState> = {};
+      let open = true;
       const settled = new Promise<boolean>((resolve) => {
-        settle = resolve;
+        settle = (ok) => {
+          open = false;
+          resolve(ok);
+        };
       });
       const records: StackRecordsView = {
         live: () => Object.entries(live),
         survivors: () => Object.entries(live),
         previous: () => Object.entries({ ExplicitRule: ingressRecord(opts.previous ?? EXPLICIT_RULE) }),
-        inFlight: () => [
-          { logicalId: 'ExplicitRule', resourceType: TYPE, properties: () => ({ ...MOVED }), settled },
-        ],
+        inFlight: () =>
+          open ? [{ logicalId: 'ExplicitRule', resourceType: TYPE, properties: () => ({ ...MOVED }), settled }] : [],
         waiting: opts.waiting ?? new Map<string, string>(),
       };
       return { records, settle, live };
@@ -327,6 +330,40 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
         .filter((c) => c.constructor.name === 'UpdateSecurityGroupRuleDescriptionsIngressCommand');
       expect(described).toHaveLength(1);
       expect(JSON.stringify(described[0]!.input)).toContain('from proxy:{IndirectPort}');
+    });
+
+    it('sends the create once more for each of two records that settle one after the other', async () => {
+      const first = moving();
+      const second = moving();
+      const both = {
+        ...first.records,
+        previous: () => Object.entries({ ExplicitRule: ingressRecord(EXPLICIT_RULE), Late: ingressRecord(EXPLICIT_RULE) }),
+        inFlight: () => [
+          ...first.records.inFlight!(),
+          ...(authorizes() < 2 ? [] : [...second.records.inFlight!()].map((write) => ({ ...write, logicalId: 'Late' }))),
+        ],
+      };
+      const creating = withStackRecords(both, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      const waitsFor = async (lid: string): Promise<void> => {
+        for (let i = 0; i < 100 && both.waiting!.get('ProxyRule') !== lid; i++) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        expect(both.waiting!.get('ProxyRule')).toBe(lid);
+      };
+      await waitsFor('ExplicitRule');
+      first.settle(true);
+      await waitsFor('Late');
+      second.settle(true);
+      await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(3);
+    });
+
+    it('refuses to take it over from a waiting record that recorded no rule id', async () => {
+      const { records } = moving({ waiting: new Map([['ExplicitRule', 'ProxyRule']]) });
+      const unknown = { ...records, previous: () => Object.entries({ ExplicitRule: ingressRecord(EXPLICIT_RULE, {}) }) };
+      await expect(
+        withStackRecords(unknown, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).rejects.toThrow(/already exists/);
     });
 
     it('sends the create again when that record revoked the rule before the lookup', async () => {
@@ -397,11 +434,11 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
         resourceType: 'AWS::EC2::SecurityGroup',
         physicalId: EXPLICIT_RULE.GroupId,
       } as unknown as ResourceState;
-      const [write] = [...records.inFlight!()];
       const both = {
         ...records,
         previous: () => Object.entries({ Group: group }),
-        inFlight: () => [{ ...write!, logicalId: 'Group', resourceType: group.resourceType }],
+        inFlight: () =>
+          [...records.inFlight!()].map((write) => ({ ...write, logicalId: 'Group', resourceType: group.resourceType })),
       };
       const creating = withStackRecords(both, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
       for (let i = 0; i < 100 && !both.waiting!.has('ProxyRule'); i++) {
@@ -438,6 +475,10 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
     it('refuses when that record failed to move', async () => {
       const { records, settle } = moving();
       const creating = withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      for (let i = 0; i < 100 && !records.waiting!.has('ProxyRule'); i++) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      expect(records.waiting!.get('ProxyRule')).toBe('ExplicitRule');
       settle(false);
       await expect(creating).rejects.toThrow(/already exists on security group/);
     });

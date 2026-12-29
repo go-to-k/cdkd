@@ -146,7 +146,7 @@ export async function createSecurityGroupIngress(
       const moved = replayingState
         ? undefined
         : await this.ruleOfMovingRecord(logicalId, groupId, desired, existingRuleId, afterSibling);
-      if (moved === 'released' && !afterSibling) {
+      if (moved === 'released') {
         return this.createSecurityGroupIngress(
           logicalId,
           resourceType,
@@ -159,7 +159,7 @@ export async function createSecurityGroupIngress(
           true
         );
       }
-      if (moved === undefined || (moved === 'released' && existingRuleId === undefined)) {
+      if (moved === undefined) {
         await this.resolveDuplicateIngress({
           logicalId,
           resourceType,
@@ -261,12 +261,7 @@ export async function ruleOfMovingRecord(
   if (view?.previous === undefined) return undefined;
   const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
   const holders = [...view.previous()].filter(
-    // Once it has settled, a rule still there may be another owner's: only the recorded id tells.
-    (entry) =>
-      (!lookedUpAfterSettled ||
-        (existingRuleId !== undefined &&
-          recordedSgRuleId(entry[1].attributes) === existingRuleId)) &&
-      stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
+    (entry) => stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
   );
   const holder = holders[0]?.[0];
   if (holder === undefined) return undefined;
@@ -275,15 +270,22 @@ export async function ruleOfMovingRecord(
   const held = new Set(holders.map(([lid]) => lid));
   const moving = [...(view.inFlight?.() ?? [])].filter(({ logicalId: lid }) => held.has(lid));
   // Any of them may revoke the rule when it moves off it; one that has moved may have done so
-  // after AWS read the rule.
+  // after AWS read the rule. Later passes end: each needs another one to settle.
   let released =
-    existingRuleId === undefined || (!lookedUpAfterSettled && moving.length < held.size);
+    !lookedUpAfterSettled && (existingRuleId === undefined || moving.length < held.size);
   for (const sibling of moving) {
     const settled = await awaitInFlightSibling(view, logicalId, sibling);
     if (settled === false) return undefined;
     if (settled === true) released = true;
   }
   if (released) return 'released';
+  // The rule may be another owner's by now: only the recorded id tells.
+  if (
+    existingRuleId === undefined ||
+    !holders.some(([, { attributes }]) => recordedSgRuleId(attributes) === existingRuleId)
+  ) {
+    return undefined;
+  }
   const wanted = descriptionKey(desired['Description']);
   if (holders.some(([, record]) => descriptionKey(record.properties?.['Description']) !== wanted)) {
     await updateSgRuleDescription(this.ec2Client, groupId, 'ingress', {
