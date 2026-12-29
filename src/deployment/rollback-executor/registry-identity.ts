@@ -7,6 +7,7 @@ import {
 } from '../type-change-guard.js';
 import { namesSameResource } from '../superseded-resources.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
+import { isUsableIdentityValue } from '../recorded-identity-attributes.js';
 
 /** A copy as the registry knows it: the resource it names, its scope from `properties`. */
 export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
@@ -41,8 +42,17 @@ export function mayNameCopy(record: unknown, copy: CopyRef): boolean {
   if (record.physicalId !== copy.physicalId || record.resourceType !== copy.resourceType) {
     return false;
   }
+  if (otherHandlers(record, copy)) return false;
   return scopeless(record) || scopeless(copy) || namesSameResource(record, copy as ResourceState);
 }
+
+// A custom resource's id is its handler's: two readable, different service tokens are two.
+const otherHandlers = (record: ResourceState, copy: CopyRef): boolean => {
+  if (!isCustomResourceType(copy.resourceType)) return false;
+  const a = record.properties?.['ServiceToken'];
+  const b = copy.properties?.['ServiceToken'];
+  return isUsableIdentityValue(a) && isUsableIdentityValue(b) && a !== b;
+};
 
 export function namesCopy(record: unknown, copy: CopyRef): boolean {
   return (

@@ -1042,6 +1042,16 @@ describe('across logical ids only a proven scope counts (#9651)', () => {
 });
 
 describe("a custom resource's id is its handler's (#9651)", () => {
+  it('another handler\'s custom resource of the same id is no alias of the target', () => {
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [{ logicalId: 'C', record: rec('c-1', {}, ['B']) }],
+      pending: [],
+      records: { B: rec('same', { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:b' }, [], 'Custom::Thing') },
+    };
+    const target = { kind: 'created' as const, logicalId: 'A', physicalId: 'same', resourceType: 'Custom::Thing', properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:a' } };
+    expect(registryHolders(target, registry).leftLive).toEqual([]);
+  });
+
   const cr = (token: string, deps: string[] = []): ResourceState =>
     rec('same', { ServiceToken: token }, deps, 'Custom::Thing');
 
