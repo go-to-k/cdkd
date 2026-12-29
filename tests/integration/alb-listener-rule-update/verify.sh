@@ -333,14 +333,14 @@ state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(h
   || { echo "FAIL: premise (#9730): a secret rule still has a baseline" >&2; exit 1; }
 # Without the secret, this read may not store text the template lacks; the next deploy settles it.
 deploy_phase true
-state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]]
-  | all([.properties.Conditions[].Field] == ([.observedProperties.Conditions[].Field] | reverse))' >/dev/null \
-  || { echo "FAIL: premise (#9730): AWS returns the conditions in the template's order" >&2; exit 1; }
 state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]].observedProperties.Conditions]
   | all(tostring | contains("***") and contains("{{resolve:secretsmanager:"))' >/dev/null \
   || { echo "FAIL: premise (#9730): the read with no secret in hand left no mask beside the reference" >&2; exit 1; }
 deploy_phase true
 expect_secret_rules_compared "a baseline read with no secret in hand, after the next deploy"
+state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]]
+  | all([.properties.Conditions[].Field] == ([.observedProperties.Conditions[].Field] | reverse))' >/dev/null \
+  || { echo "FAIL: premise (#9730): AWS returns the conditions in the template's order" >&2; exit 1; }
 # The two shapes earlier versions recorded.
 rewrite_state --argjson ids "${SECRET_RULES}" 'reduce $ids[] as $id (.; .resources[$id].observedProperties.Conditions
   |= map(if .Field == "http-header" then .HttpHeaderConfig.Values = ["***"] else .Values = ["***"] end))' || exit 1
