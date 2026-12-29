@@ -146,7 +146,7 @@ codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_
 codecommit	2026-12-23T06:29:38Z	PASS	195	verify.sh	PR 8984 at 4d89617d; rc ok, orph clean; own bucket
 codedeploy-lambda-deployment-group	2026-12-25T06:43:34Z	PASS	1489	verify.sh	rc ok, orph clean; Phase 2b drift after deployment (#9282)
 cognito	2026-12-28T08:35:24Z	PASS	330	verify.sh	PR #9577; rc ok, orph clean
-cognito-client-replace	2026-12-28T02:09:15Z	PASS	282	verify.sh	PR #9542; rc ok, orph clean
+cognito-client-replace	2026-12-29T19:01:16Z	PASS	372	verify.sh	rc ok, orph clean
 cognito-custom-attribute-add	2026-12-25T07:33:30Z	PASS	361	verify.sh	PR 9292 at 9f3aba7ef4; rc ok, orph clean
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
