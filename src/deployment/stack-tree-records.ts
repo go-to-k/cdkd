@@ -1,7 +1,8 @@
 import { getCurrentNestedStackContext } from '../provisioning/nested-stack-context.js';
+import { markNotGone } from '../provisioning/not-gone.js';
 import type { ResourceState } from '../types/state.js';
 import { getNestedCleanupQueue, type Records } from './nested-cleanup-scope.js';
-import { PROVIDER_SETTLED_SHARED_TYPES, SAME_ID_ON_CREATE_TYPES } from './shared-id-types.js';
+import { TREE_SHARED_TYPES } from './shared-id-types.js';
 import { getStackRecords, type StackRecordsView } from './stack-records-scope.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -50,7 +51,11 @@ async function otherStacksRecords(): Promise<Records> {
     if (read === undefined) {
       read = context.stateBackend
         .getState(stack, context.parentRegion)
-        .then((found) => Object.entries(found?.state.resources ?? {}));
+        .then((found) => Object.entries(found?.state.resources ?? {}))
+        // Its text names the other stack, whose id can spell a not-found code.
+        .catch((error: unknown) => {
+          throw markNotGone(error);
+        });
       saved.set(stack, read);
       read.catch(() => saved.delete(stack));
     }
@@ -70,19 +75,14 @@ async function otherStacksRecords(): Promise<Records> {
     const view = stack === self ? own : views.get(stack);
     await Promise.all(nestedStacksOf(stack, records, view).map(walk));
   };
-  await Promise.all([self.split('~')[0]!, ...views.keys()].map(walk));
+  await Promise.all([self.split('~')[0]!, self, ...views.keys()].map(walk));
   return out;
 }
 
 /** This stack's records, whose survivors also count the other stacks of its nested tree. */
 export async function treeRecordsFor(resourceType: string): Promise<StackRecordsView | undefined> {
   const own = getStackRecords();
-  if (
-    own === undefined ||
-    !(SAME_ID_ON_CREATE_TYPES.has(resourceType) || PROVIDER_SETTLED_SHARED_TYPES.has(resourceType))
-  ) {
-    return own;
-  }
+  if (own === undefined || !TREE_SHARED_TYPES.has(resourceType)) return own;
   const others = await otherStacksRecords();
   if (others.length === 0) return own;
   const views = getNestedCleanupQueue()?.tree.views;

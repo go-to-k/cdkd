@@ -12,6 +12,11 @@ import { comparableBag, scalarText } from './comparable-scalars.js';
 import { inMemberTurn, memberWrittenBy } from './member-turn.js';
 import { sgCidrKey } from './sg-rule-identity.js';
 
+/** Another stack of the nested tree is named in the id itself (`P~C/X`). */
+export function holderShown(holder: string): string {
+  return holder.includes('/') ? holder : `${holder} of this stack`;
+}
+
 /** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
 export function comparableId(resourceType: string, physicalId: string): string {
   if (resourceType !== 'AWS::EC2::Route') return physicalId;
@@ -219,18 +224,18 @@ export async function settleSharedSlot(input: {
       return 'delete';
     case 'leave':
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, so it was left in place`
+        safeMsg`${label} ${logicalId}: ${holderShown(slot.holder)} names the same ${label}, so it was left in place`
       );
       return 'left';
     case 'restore':
       await input.putBack(slot.properties);
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, so it was put back to what ${slot.holder} declares`
+        safeMsg`${label} ${logicalId}: ${holderShown(slot.holder)} names the same ${label}, so it was put back to what ${slot.holder} declares`
       );
       return 'restored';
     case 'conflict':
       input.logger.warn(
-        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
+        safeMsg`${label} ${logicalId}: ${holderShown(slot.holder)} names the same ${label}, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
       );
       return 'conflict';
   }
@@ -310,19 +315,19 @@ export async function settleSharedPolicyTarget(input: {
       return 'clear';
     case 'leave':
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was left in place`
+        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${holderShown(shared.holder)}, so its policy was left in place`
       );
       return 'left';
     case 'restore':
       throwIfDeadlineExpired();
       await input.putBack(shared.document, shared.holder);
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
+        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${holderShown(shared.holder)}, so its policy was put back to the one ${shared.holder} declares`
       );
       return 'restored';
     case 'conflict':
       input.logger.warn(
-        safeMsg`${label} ${logicalId}: ${noun} ${target} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the ${noun} was left as it is: set it to what this stack declares by hand` +
+        safeMsg`${label} ${logicalId}: ${noun} ${target} was also written by ${holderShown(shared.holder)}, whose recorded document is redacted or differs from another holder's, so the ${noun} was left as it is: set it to what this stack declares by hand` +
           (input.remedy === undefined
             ? ''
             : safeMsg`, then drop this record with ${input.remedy}`) +

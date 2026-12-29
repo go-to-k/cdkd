@@ -30,7 +30,9 @@
    Limits (not modelled): two creates waiting on each other (a delete that
    cannot wait goes on); a key only an outside resource holds;
    a stack that did not run in this deploy (its saved state is read); a
-   delete-first replacement, whose delete runs beside another stack's creates. *)
+   delete-first replacement, whose delete runs beside another stack's creates;
+   a rollback, which counts the records the other stacks go back to; types
+   whose provider settles the object (shared-id-types.ts). *)
 CONSTANTS Asks, Waits, Tree, Stacks, Keys, News, Olds
 
 VARIABLES want, old, at, phase, gone, live

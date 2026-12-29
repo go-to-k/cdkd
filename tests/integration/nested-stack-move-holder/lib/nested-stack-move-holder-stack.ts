@@ -6,7 +6,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * `CDKD_TEST_PLACE` is the stack that declares the four objects: `parent`, or the nested stack
+ * `CDKD_TEST_PLACE` is the stack that declares the five objects: `parent`, or the nested stack
  * `One` or `Two`. `CDKD_TEST_UPDATE=fail` adds a resource that fails after them, `flat` drops both
  * nested stacks.
  */
@@ -32,6 +32,11 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
       vpcId: vpc.ref,
       tags: [{ key: 'Name', value: `${id}-acl` }],
     });
+    const options = new ec2.CfnDHCPOptions(this, 'Options', {
+      domainName: 'moved.internal',
+      domainNameServers: ['AmazonProvidedDNS'],
+      tags: [{ key: 'Name', value: `${id}-options` }],
+    });
     const group = new iam.CfnGroup(this, 'Group', { groupName: `${id}-group` });
     const user = new iam.CfnUser(this, 'User', { userName: `${id}-user` });
     const queue = new sqs.CfnQueue(this, 'Queue', { queueName: `${id}-queue` });
@@ -56,6 +61,10 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
         protocol: -1,
         ruleAction: 'allow',
         cidrBlock: '10.0.0.0/8',
+      }),
+      new ec2.CfnVPCDHCPOptionsAssociation(home, 'Dhcp', {
+        vpcId: vpc.ref,
+        dhcpOptionsId: options.ref,
       }),
       new iam.CfnUserToGroupAddition(home, 'Member', {
         groupName: group.ref,

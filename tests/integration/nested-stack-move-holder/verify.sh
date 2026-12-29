@@ -40,6 +40,9 @@ live() {
     --query 'length(RouteTables[0].Associations)')"
   echo "entries: $(aws ec2 describe-network-acls "${Q[@]}" --network-acl-ids "${ACL}" \
     --query 'NetworkAcls[0].Entries[?RuleNumber<`32767`].CidrBlock' | words)"
+  echo "dhcp: $(aws ec2 describe-dhcp-options "${Q[@]}" --dhcp-options-ids "$(aws ec2 describe-vpcs "${Q[@]}" \
+    --vpc-ids "${VPC}" --query 'Vpcs[0].DhcpOptionsId')" \
+    --query "DhcpOptions[0].DhcpConfigurations[?Key=='domain-name'].Values[0].Value")"
   echo "members: $(aws iam get-group --group-name "${STACK}-group" --output text --query 'Users[].UserName' | words)"
   echo "queue policy: $(aws sqs get-queue-attributes "${Q[@]}" --queue-url "${QUEUE}" --attribute-names Policy \
     --query 'Attributes.Policy' | node -e '
@@ -55,7 +58,7 @@ holder() { # prints the stacks whose state records the moved objects, one per ob
     node -e '
 const s = JSON.parse(process.argv[2]);
 for (const id of Object.keys(s.resources)) {
-  if (/^(Association|Entry|Member|QueuePolicy)/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
+  if (/^(Association|Dhcp|Entry|Member|QueuePolicy)/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
 }' "${name#"${STACK}"}" "${out}"
   done | sort | paste -sd' ' -
 }
@@ -66,7 +69,7 @@ state_key() { # usage: state_key <record name>; CDK appends hashes to a nested s
 }
 assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
   local got want at
-  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\nmembers: %s-user\nqueue policy: moved' "${STACK}")"
+  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\ndhcp: moved.internal\nmembers: %s-user\nqueue policy: moved' "${STACK}")"
   got="$(live)"
   if [ "${got}" != "${want}" ]; then
     echo "FAIL: $1: AWS does not hold what the template declares" >&2
@@ -74,12 +77,12 @@ assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
     exit 1
   fi
   at="$(holder)"
-  want="$2/Association $2/Entry $2/Member $2/QueuePolicy"
+  want="$2/Association $2/Dhcp $2/Entry $2/Member $2/QueuePolicy"
   if [ "${at}" != "${want}" ]; then
     echo "FAIL: $1: state records '${at}', expected '${want}'" >&2
     exit 1
   fi
-  echo "    $1: AWS holds all four objects, recorded once in '${STACK}$2'"
+  echo "    $1: AWS holds all five objects, recorded once in '${STACK}$2'"
 }
 deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
   local place="$1"
@@ -124,6 +127,10 @@ cleanup() {
     done
     aws ec2 delete-vpc --vpc-id "${v}" --region "${REGION}" >/dev/null 2>&1
   fi
+  v="$(by_name describe-dhcp-options 'DhcpOptions[0].DhcpOptionsId' options 2>/dev/null)"
+  if [ -n "${v}" ] && [ "${v}" != "None" ]; then
+    aws ec2 delete-dhcp-options --dhcp-options-id "${v}" --region "${REGION}" >/dev/null 2>&1
+  fi
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -135,7 +142,7 @@ cleanup
 set -eu
 [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
 
-echo "==> Phase 1: the parent declares the four objects"
+echo "==> Phase 1: the parent declares the five objects"
 deploy parent
 TABLE="$(by_name describe-route-tables 'RouteTables[0].RouteTableId' table)"
 ACL="$(by_name describe-network-acls 'NetworkAcls[0].NetworkAclId' acl)"

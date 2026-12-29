@@ -6,11 +6,12 @@ is deleted. That delete must leave the object
 ([#9720](https://github.com/go-to-k/cdkd/issues/9720)).
 
 `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::NetworkAclEntry`,
-`AWS::IAM::UserToGroupAddition` and `AWS::SQS::QueuePolicy` move together.
+`AWS::EC2::VPCDHCPOptionsAssociation`, `AWS::IAM::UserToGroupAddition` and
+`AWS::SQS::QueuePolicy` move together.
 
 ## What it verifies
 
-After every phase AWS holds all four objects, and one stack records them.
+After every phase AWS holds all five objects, and one stack records them.
 
 1. The parent declares them, beside two nested stacks.
 2. They move into the first nested stack.

@@ -34,6 +34,22 @@ export const SAME_ID_ON_CREATE_TYPES: ReadonlySet<string> = new Set([
   'AWS::Logs::Delivery',
 ]);
 
+/**
+ * A parent's one slot on Cloud Control, whose delete asks the surviving records there. In step with
+ * `PARENT_SLOT_TYPES`, which holds SDK clients.
+ */
+const PARENT_SLOT_TYPE_NAMES = [
+  'AWS::EC2::VPCDHCPOptionsAssociation',
+  'AWS::WAFv2::WebACLAssociation',
+];
+
+/** Types whose object another stack of the nested tree can name as well. */
+export const TREE_SHARED_TYPES: ReadonlySet<string> = new Set([
+  ...PROVIDER_SETTLED_SHARED_TYPES,
+  ...SAME_ID_ON_CREATE_TYPES,
+  ...PARENT_SLOT_TYPE_NAMES,
+]);
+
 /** Records with an equal id can name two resources: the id omits `SetIdentifier`. */
 export const ID_NOT_WHOLE_TYPES: ReadonlySet<string> = new Set([
   'AWS::Route53::RecordSet',

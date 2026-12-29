@@ -13,7 +13,11 @@ import {
 } from '../../state-orphan-remedy.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { markDeleteStarted } from '../../delete-started.js';
-import { memberHeldElsewhere, membersHeldBySurvivors } from '../../surviving-holders.js';
+import {
+  holderShown,
+  memberHeldElsewhere,
+  membersHeldBySurvivors,
+} from '../../surviving-holders.js';
 import { inMemberTurn } from '../../member-turn.js';
 import { diffPrincipalNames, readPrincipalLists } from '../../iam-policy-targets.js';
 import {
@@ -447,7 +451,7 @@ export async function deleteUserToGroupAddition(
     if (holder !== undefined) {
       this.logger.info(
         mask(
-          safeMsg`UserToGroupAddition ${logicalId}: ${holder} of this stack also adds ${user} to ${groupName}, so the membership was left in place`
+          safeMsg`UserToGroupAddition ${logicalId}: ${holderShown(holder)} also adds ${user} to ${groupName}, so the membership was left in place`
         )
       );
     }

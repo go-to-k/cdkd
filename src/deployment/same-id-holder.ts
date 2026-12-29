@@ -3,7 +3,7 @@ import { scalarText } from '../provisioning/comparable-scalars.js';
 import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling.js';
 import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
-import { comparableId } from '../provisioning/surviving-holders.js';
+import { comparableId, holderShown } from '../provisioning/surviving-holders.js';
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { getLogger } from '../utils/logger.js';
@@ -147,7 +147,7 @@ export function leavingSharedIds(
         );
       }
       getLogger().info(
-        safeMsg`${logicalId} (${resourceType}): ${holder} of this stack names the same resource, so it was left in place`
+        safeMsg`${logicalId} (${resourceType}): ${holderShown(holder)} names the same resource, so it was left in place`
       );
       context?.onNothingRemoved?.();
       return { outcome: 'deleted', handedOver: true, stillRecorded: true };

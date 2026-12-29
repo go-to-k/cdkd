@@ -3,6 +3,7 @@ import {
   NestedCleanupQueue,
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
+import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
 import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   deployStackRecordsView,
@@ -16,7 +17,8 @@ import {
   withNestedStackContext,
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
-import { membersHeldBySurvivors } from '../../../src/provisioning/surviving-holders.js';
+import { PARENT_SLOT_TYPES } from '../../../src/provisioning/cloud-control/parent-slot.js';
+import { membersHeldBySurvivors, survivingHolderOfPhysicalId } from '../../../src/provisioning/surviving-holders.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -44,13 +46,14 @@ async function deleteFrom(
   view: StackRecordsView,
   type: string,
   id: string,
-  seen?: () => void
+  seen?: () => void,
+  provisionedBy?: 'cc-api'
 ): Promise<{ sent: boolean; read: string[] }> {
   const read: string[] = [];
-  const getState = vi.fn((name: string) => {
+  const getState = vi.fn(async (name: string) => {
     read.push(name);
     const resources = tree.saved[name];
-    return Promise.resolve(resources === undefined ? null : { state: { resources }, etag: 'e' });
+    return resources === undefined ? null : { state: { resources }, etag: 'e' };
   });
   const remove = vi.fn(() => {
     seen?.();
@@ -66,7 +69,7 @@ async function deleteFrom(
   for (const [name, bound] of Object.entries(tree.views ?? {})) queue.tree.views.set(name, bound);
   const run = (): Promise<unknown> =>
     withNestedStackContext(context, () =>
-      withStackRecords(view, () => leavingSharedIds(provider, {}).delete('Moved', id, type, {}))
+      withStackRecords(view, () => leavingSharedIds(provider, { ...(provisionedBy && { provisionedBy }) }).delete('Moved', id, type, {}))
     );
   await (tree.noDeploy ? run() : withNestedCleanupQueue(queue, run));
   return { sent: remove.mock.calls.length > 0, read };
@@ -201,10 +204,33 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
     expect(await deleteFrom({ saved: {}, noDeploy: true }, 'P', whole, ENTRY, 'a')).toEqual({ sent: true, read: [] });
   });
 
+  it("counts every one-slot-per-parent type of Cloud Control, and its delete asks the records", async () => {
+    for (const type of Object.keys(PARENT_SLOT_TYPES)) {
+      const moved = { Moved: { ...record(type, 'value|parent'), provisionedBy: 'cc-api' as const } };
+      const parent = deploying({ C: row('P~C') }, { C: row('P~C'), ...moved });
+      let holder: string | undefined;
+      await deleteFrom({ saved: {}, views: { P: parent, 'P~C': deploying(moved, {}) } }, 'P', parent, type, 'value|parent', () => {
+        holder = survivingHolderOfPhysicalId(type, 'Moved', 'value|parent', (r) => r.provisionedBy === 'cc-api')?.[0];
+      }, 'cc-api');
+      expect(holder, type).toBe('P~C/Moved');
+    }
+  });
+
   it('sends nothing while the state of a nested stack cannot be read', async () => {
     const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record(ENTRY, 'a') });
-    const saved = new Proxy({}, { get: () => { throw new Error('unreadable'); } });
-    await expect(deleteFrom({ saved, views: { P: parent } }, 'P', parent, ENTRY, 'a')).rejects.toThrow('unreadable');
+    const saved = new Proxy({}, { get: () => { throw new Error("Failed to get state for stack 'P~NotFoundExceptionAlarms': SlowDown"); } });
+    const failed = deleteFrom({ saved, views: { P: parent } }, 'P', parent, ENTRY, 'a');
+    const error: unknown = await failed.then(() => undefined, (e: unknown) => e);
+    expect(String(error)).toContain('SlowDown');
+    expect(isAlreadyDeletedFailure(error, String(error), ['Moved', 'a'])).toBe(false);
+  });
+
+  it('counts a nested stack that a removed nested stack retains', async () => {
+    const moved = { Moved: record(ENTRY, 'a') };
+    const gone = destroyStackRecordsView({ ...moved, G: { ...row('P~C~G'), deletionPolicy: 'Retain' } });
+    const views = { P: deploying({}, { C: row('P~C') }) };
+    const result = await deleteFrom({ saved: { 'P~C~G': moved }, views }, 'P~C', gone, ENTRY, 'a');
+    expect(result).toEqual({ sent: false, read: ['P~C~G'] });
   });
 
   it('finds the holder below a nested stack that is still being updated', async () => {
