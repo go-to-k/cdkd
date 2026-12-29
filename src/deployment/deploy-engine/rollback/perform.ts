@@ -54,7 +54,10 @@ import { handlerChanges } from '../../rollback-executor/failed-after-completed.j
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import { journalRecreateStamp } from '../../rollback-executor/recreate-stamp.js';
-import { journalReversalStamp } from '../../rollback-executor/reversal-stamp.js';
+import {
+  journalCopyDeletedStamp,
+  journalReversalStamp,
+} from '../../rollback-executor/reversal-stamp.js';
 import type { RollbackDeps } from './deps.js';
 import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
@@ -243,6 +246,18 @@ async function performRollbackBody(
             region: deps.stackRegion,
             logger: deps.logger,
             saved: hooks.saved,
+          },
+          (segment) => segment.runId === runId && segment.reason === 'auto-rollback-started'
+        )
+      : undefined;
+  const recordCopyDeleted =
+    journaled && runId !== undefined
+      ? journalCopyDeletedStamp(
+          {
+            backend: deps.stateBackend,
+            stackName,
+            region: deps.stackRegion,
+            logger: deps.logger,
           },
           (segment) => segment.runId === runId && segment.reason === 'auto-rollback-started'
         )
@@ -436,6 +451,7 @@ async function performRollbackBody(
             isInterrupted: () => deps.userInterrupted(),
             revisionMoves,
             recordReversal,
+            recordCopyDeleted,
             reversalUpstreams: failedFirst?.movedUpstreams ?? [],
             heldReaders: heldFromSweep(lateAll, failedOperations, stateResources),
             ...(lateAll.length > 0 && {

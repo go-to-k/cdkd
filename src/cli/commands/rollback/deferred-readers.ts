@@ -32,7 +32,9 @@ import {
   type RecreateStampTarget,
 } from '../../../deployment/rollback-executor/recreate-stamp.js';
 import {
+  journalCopyDeletedStamp,
   journalReversalStamp,
+  type RecordCopyDeleted,
   type RecordReversal,
   type ReversalStampTarget,
 } from '../../../deployment/rollback-executor/reversal-stamp.js';
@@ -104,12 +106,17 @@ export async function stripFailedOpsJournal(
 export function journalStamps(
   journal: FailedOpsJournal,
   backend: RecreateStampTarget['backend'] & ReversalStampTarget['backend']
-): { recordRecreate: RecordRecreate; recordReversal: RecordReversal } {
+): {
+  recordRecreate: RecordRecreate;
+  recordReversal: RecordReversal;
+  recordCopyDeleted: RecordCopyDeleted;
+} {
   const target = { ...journal, backend, saved: journal.saved ?? (() => false) };
   const ours = sameJournalSegment(journal.segment);
   return {
     recordRecreate: journalRecreateStamp(target, ours),
     recordReversal: journalReversalStamp(target, ours),
+    recordCopyDeleted: journalCopyDeletedStamp(target, ours),
   };
 }
 

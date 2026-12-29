@@ -29,6 +29,11 @@ export interface CompletedOperation {
   physicalId?: string | undefined;
   properties?: Record<string, unknown> | undefined;
   /**
+   * The logical ids the op's new copy may read: its template dependencies at this deploy. ADDITIVE,
+   * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
+   */
+  reads?: readonly string[] | undefined;
+  /**
    * Set on EVERY completed UPDATE, true only for deliberate Retain; absent means an older journal
    * (fall back to previousState's policy).
    */
@@ -51,6 +56,11 @@ export interface CompletedOperation {
   wasReplaced?: boolean | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
+  /**
+   * A rollback's delete of the copy this op made (`physicalId`) removed it or found it gone, so a
+   * re-run seeds no copy left live for it. ADDITIVE, no `journalVersion` bump: absent says nothing.
+   */
+  copyDeleted?: true | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
   /**
    * true: the old resource was deleted before the new create, so reversal deletes the new one
@@ -114,6 +124,11 @@ export interface FailedOperation {
   provisionedBy?: 'sdk' | 'cc-api' | undefined;
   previousState?: ResourceState | undefined;
   physicalId?: string | undefined;
+  /**
+   * The logical ids the op's new copy may read: its template dependencies at this deploy. ADDITIVE,
+   * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
+   */
+  reads?: readonly string[] | undefined;
   /**
    * true: orphan proven created by the failed CREATE; false: may be owned by later activity, never
    * delete; absent: older journal, skip.

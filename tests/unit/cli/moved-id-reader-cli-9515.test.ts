@@ -125,6 +125,7 @@ const N_CREATE = {
   provisionedBy: 'sdk',
   physicalId: '/app/n',
   properties: { Value: 'name-2' },
+  reads: ['Res'],
 };
 
 const segment = (timestamp: number, extra: Partial<RollbackJournalSegment>): RollbackJournalSegment =>
@@ -165,6 +166,11 @@ function install(resources: StackState['resources'], segments: RollbackJournalSe
         if (evidence.leftLiveReads !== undefined) {
           target.leftLiveReads = mergedLeftLiveReads(target.leftLiveReads, evidence.leftLiveReads);
         }
+      }
+    ),
+    rewriteRollbackJournalOperations: vi.fn(
+      async (_s: string, _r: string, edit: (op: never, segment: RollbackJournalSegment) => never) => {
+        for (const seg of journal.segments) seg.operations = seg.operations.map((op) => edit(op as never, seg));
       }
     ),
     popRollbackJournalSegment: vi.fn(async () => {
@@ -268,8 +274,8 @@ describe('cdkd rollback feeds every reader route to the moved-id cleanup (#9515)
         segment(2, {
           operations: [
             structuredClone(N_CREATE),
-            { ...structuredClone(N_CREATE), logicalId: 'P', physicalId: '/app/p' },
-            { ...structuredClone(N_CREATE), logicalId: 'Q', physicalId: '/app/q' },
+            { ...structuredClone(N_CREATE), logicalId: 'P', physicalId: '/app/p', properties: { Value: 'p' }, reads: [] },
+            { ...structuredClone(N_CREATE), logicalId: 'Q', physicalId: '/app/q', properties: { Value: 'q' }, reads: [] },
           ] as never,
         }),
       ]
@@ -283,9 +289,9 @@ describe('cdkd rollback feeds every reader route to the moved-id cleanup (#9515)
     await rollback({ orphan: ['N'] });
     expect(state.resources['Res']?.physicalId).toBe('name-1');
     expect(deleted()).toBe(false);
+    // N's op is still journaled, with the reads its create journaled: N is named as a reader,
+    // and the line promises no "nothing to do".
     expect(keptFor('N')).toBe(true);
-    // Only the journal knew N this time: the line says so, and promises no "nothing to do".
-    expect(printed.warn.some((l) => l.includes('an earlier, stopped pass of this rollback left N in AWS, which may still read it'))).toBe(true);
     expect(printed.warn.some((l) => l.includes('no action is needed'))).toBe(false);
   });
 
@@ -313,6 +319,46 @@ describe('cdkd rollback feeds every reader route to the moved-id cleanup (#9515)
     // Only the journal knew N this time: the line says so, and promises no "nothing to do".
     expect(printed.warn.some((l) => l.includes('an earlier, stopped pass of this rollback left N in AWS, which may still read it'))).toBe(true);
     expect(printed.warn.some((l) => l.includes('no action is needed'))).toBe(false);
+  });
+
+  it('on a re-run, holds nothing for a created copy the stopped pass deleted, and names the --orphan reader it left (#9651)', async () => {
+    install(
+      {
+        ...resources(),
+        T: rec('/app/t', SSM, { Value: 't' }),
+        N: rec('/app/n', SSM, { Value: 'name-2' }, ['Res']),
+        P: rec('/app/p', SSM, { Value: 'p' }, ['T']),
+      },
+      [
+        segment(1, { operations: [structuredClone(RES_OP)] as never }),
+        segment(2, {
+          operations: [
+            { ...structuredClone(N_CREATE), logicalId: 'T', physicalId: '/app/t', properties: { Value: 't' }, reads: [] },
+            structuredClone(N_CREATE),
+            { ...structuredClone(N_CREATE), logicalId: 'P', physicalId: '/app/p', properties: { Value: 'p' }, reads: ['T'] },
+          ] as never,
+        }),
+      ]
+    );
+    interruptOn = 'P';
+    await rollback({ orphan: ['N'] });
+    expect(calls).toEqual(['delete P /app/p']);
+    expect(state.resources['P']).toBeUndefined();
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1, 2]);
+    interruptOn = undefined;
+    printed.warn.length = 0;
+    await rollback({ orphan: ['N'] });
+    expect(calls).toContain('delete T /app/t');
+    expect(state.resources['T']).toBeUndefined();
+    expect(printed.warn.some((l) => l.includes('keeping created T'))).toBe(false);
+    expect(state.resources['Res']?.physicalId).toBe('name-1');
+    expect(deleted()).toBe(false);
+    expect(
+      printed.warn.some((l) =>
+        l.includes('an earlier, stopped pass of this rollback left N in AWS, which may still read it')
+      )
+    ).toBe(true);
+    expect(printed.warn.some((l) => l.includes('N still reads it'))).toBe(false);
   });
 
   it('saves no state that drops a left-live reader whose read the journal did not take, and a re-run keeps the id', async () => {

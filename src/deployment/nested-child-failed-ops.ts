@@ -27,7 +27,9 @@ import {
   type RecreateStampTarget,
 } from './rollback-executor/recreate-stamp.js';
 import {
+  journalCopyDeletedStamp,
   journalReversalStamp,
+  type RecordCopyDeleted,
   type RecordReversal,
   type ReversalStampTarget,
 } from './rollback-executor/reversal-stamp.js';
@@ -116,13 +118,18 @@ export function childJournalStamps(
   target: RecreateStampTarget & ReversalStampTarget,
   segment: RollbackJournalSegment,
   entries: NestedChildFailedOps['entries']
-): { recordRecreate: RecordRecreate; recordReversal: RecordReversal } {
+): {
+  recordRecreate: RecordRecreate;
+  recordReversal: RecordReversal;
+  recordCopyDeleted: RecordCopyDeleted;
+} {
   const ours = sameJournalSegment(segment);
   return {
     recordRecreate: journalRecreateStamp(target, ours, (op) =>
       entries.get(op)?.push(JSON.stringify(op))
     ),
     recordReversal: journalReversalStamp(target, ours),
+    recordCopyDeleted: journalCopyDeletedStamp(target, ours),
   };
 }
 

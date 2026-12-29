@@ -43,6 +43,11 @@ NAME_4="${STACK}-name-4"
 NAME_5="${STACK}-name-5"
 NAME_6="${STACK}-name-6"
 NAME_7="${STACK}-name-7"
+NAME_9="${STACK}-name-9"
+# Must match lib/cr-physid-replace-stack.ts.
+HOLDER_ID="Holder"
+HOLDER_2="${STACK}-holder-2"
+HOLDER_9="${STACK}-holder-9"
 LATE_ID="Late"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -547,6 +552,103 @@ fi
 echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deploy; reset to ${NAME_2}"
 aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
   --overwrite --region "${REGION}" >/dev/null
+
+echo "==> Phase 2h: ${HOLDER_ID}, a custom resource reading ${CR_ID}'s id, is created as ${HOLDER_2}"
+CDKD_TEST_UPDATE=holder-base node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" != "0" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${HOLDER_ID} as ${HOLDER_2} without a NoEcho leaf" >&2
+  exit 1
+fi
+
+echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_9}); ${HOLDER_ID} moves to ${HOLDER_9} with a NoEcho Secret, reading ${NAME_9}"
+set +e
+HM_OUT=$(CDKD_TEST_UPDATE=holder-move node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+HM_RC=$?
+set -e
+printf '%s\n' "${HM_OUT}"
+if [ "${HM_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the deploy with Gate failing succeeded" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_9}" ] ||
+  [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_9}" ] ||
+  [ "$(param_value "holder/${HOLDER_9}")" != "${NAME_9}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_ID} is not on ${HOLDER_9} reading ${NAME_9} with a NoEcho leaf" >&2
+  exit 1
+fi
+# The rollback's Delete of the id Holder moves off fails, so the id stays live.
+aws ssm put-parameter --name "${ROOT}/block-holder-delete" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+echo "    OK: PREMISE — ${HOLDER_ID} on ${HOLDER_9} (Delete blocked), ${CR_ID} on ${NAME_9}"
+
+echo "==> Phase 2h: cdkd rollback keeps ${NAME_9}, which ${HOLDER_9}, left live with no record, still reads"
+set +e
+HR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+HR_RC=$?
+set -e
+printf '%s\n' "${HR_OUT}"
+HR_TXT=$(printf '%s' "${HR_OUT}" | strip_ansi)
+aws ssm delete-parameter --name "${ROOT}/block-holder-delete" --region "${REGION}" >/dev/null
+if [ "${HR_RC}" -ne 0 ] && [ "${HR_RC}" -ne 2 ]; then
+  echo "FAIL: the rollback exited ${HR_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} and ${HOLDER_ID} were not reverted to ${NAME_2} and ${HOLDER_2}" >&2
+  exit 1
+fi
+# The route under test: the moved-off id's Delete failed, and no entry lists it.
+if ! grep -qF "deleting the physical id it moved off (${HOLDER_9}) failed" <<<"${HR_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not leave ${HOLDER_9} behind a failed Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg h "${HOLDER_9}" '[(.supersededResources // [])[] | select(.state.physicalId == $h)] | length')" != "0" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_9} is listed in supersededResources" >&2
+  exit 1
+fi
+if param_present "deleted/${NAME_9}"; then
+  echo "FAIL (#9651): the rollback deleted ${NAME_9} while ${HOLDER_9}, left live, still reads it" >&2
+  exit 1
+fi
+if ! param_present "res/${NAME_9}"; then
+  echo "FAIL (#9651): res/${NAME_9} is gone while ${HOLDER_9} still reads it" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_9}) is not sent a Delete" <<<"${HR_TXT}" | grep -qF "${HOLDER_ID} still reads it"; then
+  echo "FAIL (#9651): no kept line for ${NAME_9} names ${HOLDER_ID} as still reading it" >&2
+  exit 1
+fi
+echo "    OK: ${NAME_9} kept and live while ${HOLDER_9}, left live with no record, reads it"
+
+echo "==> Phase 2h: delete what the rollback left untracked; a clean deploy removes ${HOLDER_ID}"
+aws ssm delete-parameter --name "${ROOT}/holder/${HOLDER_9}" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/res/${NAME_9}" --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if ! param_present "deleted/${HOLDER_2}"; then
+  echo "FAIL: the clean deploy never sent ${HOLDER_2} its Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after Phase 2h's clean deploy" >&2
+  exit 1
+fi
+echo "    OK: Phase 2h left nothing behind"
 
 echo "==> Phase 2g: two failed deploys: ${CR_ID} moves to ${NAME_7}, then ${LATE_ID} is created reading it"
 for round in interrupt-old interrupt-new; do

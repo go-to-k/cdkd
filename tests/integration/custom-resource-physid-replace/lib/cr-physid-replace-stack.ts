@@ -50,6 +50,27 @@ exports.handler = async (event) => {
     return { PhysicalResourceId: 'pause' };
   }
   if (event.ResourceProperties.Role === 'tail') return { PhysicalResourceId: 'tail' };
+  if (event.ResourceProperties.Role === 'holder') {
+    // Its id moves with Name; its Delete fails while block-holder-delete is set.
+    const id = event.RequestType === 'Delete' ? event.PhysicalResourceId : event.ResourceProperties.Name;
+    if (event.RequestType === 'Delete') {
+      if (await present('block-holder-delete')) throw new Error('cdkd-integ deliberate Holder delete failure');
+      try {
+        await ssm.send(new DeleteParameterCommand({ Name: process.env.ROOT + '/holder/' + id }));
+      } catch (err) {
+        if (err.name !== 'ParameterNotFound') throw err;
+      }
+      await ssm.send(new PutParameterCommand({
+        Name: process.env.ROOT + '/deleted/' + id, Value: id, Type: 'String', Overwrite: true,
+      }));
+      return { PhysicalResourceId: id };
+    }
+    await ssm.send(new PutParameterCommand({
+      Name: process.env.ROOT + '/holder/' + id, Value: event.ResourceProperties.Target,
+      Type: 'String', Overwrite: true,
+    }));
+    return { PhysicalResourceId: id };
+  }
   if (event.ResourceProperties.Role === 'reader') {
     const slot = event.ResourceProperties.Slot || 'reader';
     const at = process.env.ROOT + '/' + slot;
@@ -123,11 +144,18 @@ exports.handler = async (event) => {
       'failed-reader': 6,
       'interrupt-old': 7,
       'interrupt-new': 7,
+      'holder-base': 2,
+      'holder-move': 9,
     };
     const version = versions[mode ?? ''] ?? 1;
-    const gateFails = ['fail', 'rollback', 'orphan', 'interrupt-old', 'interrupt-new'].includes(
-      mode ?? ''
-    );
+    const gateFails = [
+      'fail',
+      'rollback',
+      'orphan',
+      'interrupt-old',
+      'interrupt-new',
+      'holder-move',
+    ].includes(mode ?? '');
     const res = new cdk.CustomResource(this, 'Res', {
       serviceToken: provider.serviceToken,
       resourceType: 'Custom::CdkdPhysidReplace',
@@ -151,6 +179,29 @@ exports.handler = async (event) => {
     });
     gate.node.addDependency(res);
     gate.node.addDependency(reader);
+    if (mode === 'holder-base' || mode === 'holder-move') {
+      // NoEcho on the moved-to copy only keeps the id the revert moves off unlisted (no entry can
+      // carry the value its Delete needs); the reverted baseline holds no mask, so it is sent.
+      const secret =
+        mode === 'holder-move'
+          ? new cdk.CfnParameter(this, 'HolderSecret', {
+              type: 'String',
+              noEcho: true,
+              default: 'cdkd-integ-holder-secret',
+            }).valueAsString
+          : 'cdkd-integ-holder-plain';
+      const holder = new cdk.CustomResource(this, 'Holder', {
+        serviceToken: provider.serviceToken,
+        resourceType: 'Custom::CdkdPhysidHolder',
+        properties: {
+          Role: 'holder',
+          Name: `${this.stackName}-holder-${version}`,
+          Target: res.ref,
+          Secret: secret,
+        },
+      });
+      gate.node.addDependency(holder);
+    }
     if (mode === 'interrupt-new') {
       // Created by the newer failed deploy: Late reads Res's id and is left by `--orphan`; Pause,
       // independent of it and created after it, holds the rollback in its gated Delete; Tail, which

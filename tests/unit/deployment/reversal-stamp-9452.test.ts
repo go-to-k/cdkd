@@ -5,7 +5,10 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
-import { journalReversalStamp } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
+import {
+  journalCopyDeletedStamp,
+  journalReversalStamp,
+} from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 import {
   parseRollbackJournal,
   type RollbackJournalSegment,
@@ -150,5 +153,48 @@ describe('rewriteRollbackJournalOperations (#9452)', () => {
     expect(same.put).not.toHaveBeenCalled();
     const none = backend(null);
     expect(await rewriteRollbackJournalOperations.call(none.self as never, STACK, REGION, (o) => o)).toBe(0);
+  });
+});
+
+describe('journalCopyDeletedStamp (#9651)', () => {
+  it('stamps only the op of its segment that made that copy, in memory too, with no save landed', async () => {
+    const held = segments();
+    const stamp = journalCopyDeletedStamp(
+      { backend: backendOver(held), stackName: STACK, region: REGION, logger: {} },
+      (segment) => (segment as unknown as { runId: string }).runId === 'b'
+    );
+    const mine = op();
+    await stamp(mine);
+    expect(mine.copyDeleted).toBe(true);
+    expect(held.map((s) => s.operations.map((o) => o.copyDeleted === true))).toEqual([
+      [false],
+      [true, false, false],
+    ]);
+  });
+
+  it('survives a failed write, keeping the stamp in memory', async () => {
+    const warn = vi.fn();
+    const stamp = journalCopyDeletedStamp(
+      { backend: backendOver(segments(), true), stackName: STACK, region: REGION, logger: { warn } },
+      () => true
+    );
+    const mine = op();
+    await stamp(mine);
+    expect(mine.copyDeleted).toBe(true);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('SlowDown');
+  });
+
+  it('the journal parser reads an absent or true copyDeleted and refuses any other value', () => {
+    const journal = (stamp: unknown) =>
+      JSON.stringify({
+        journalVersion: 1,
+        stackName: STACK,
+        region: REGION,
+        segments: [{ timestamp: 1, operations: [{ ...op(), ...(stamp !== undefined && { copyDeleted: stamp }) }] }],
+      });
+    for (const ok of [undefined, true]) expect(() => parseRollbackJournal(journal(ok), STACK)).not.toThrow();
+    for (const bad of [false, 'yes', null, 1]) {
+      expect(() => parseRollbackJournal(journal(bad), STACK)).toThrow(/copyDeleted/);
+    }
   });
 });

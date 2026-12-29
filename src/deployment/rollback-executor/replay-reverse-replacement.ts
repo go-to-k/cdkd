@@ -1,3 +1,4 @@
+import { confirmGone } from './delete-gate.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -271,10 +272,11 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
     getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
+    confirmGone(s.movedIdCleanups, op.logicalId, prev);
     // Save now: a re-create that AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
     const settled = { logicalId: op.logicalId, supersededAt: 0, state };
-    if (s.movedIdCleanups?.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
+    if (s.movedIdCleanups.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
     unconfirmedFoundGone = op.oldResourceMaySurvive === 'unconfirmed';
     logger.info(
       safeMsg`  Rollback: the old resource of ${safe(op.logicalId)} (${mask(String(displayPhysicalId(prev.resourceType, prev.physicalId)))}) is gone — re-creating it`
@@ -460,6 +462,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     ctx,
     secrets,
     noteKnown: (id) => s.moves?.noteKnown?.(id),
+    movedIdCleanups: s.movedIdCleanups,
   };
   const scope: ReverseReplacementScope = {
     current,

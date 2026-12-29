@@ -5,6 +5,7 @@ import { replayRollbackUnbound } from './rollback-executor/replay-completed.js';
 import { replayFailedOperationsUnbound } from './rollback-executor/replay-failed.js';
 import {
   newMovedIdCleanupQueue,
+  type MovedIdCleanupQueue,
   runMovedIdCleanups,
 } from './rollback-executor/replay-moved-id-cleanup.js';
 import {
@@ -13,6 +14,7 @@ import {
   recreateLostResolvers,
 } from './rollback-executor/replay-lost-resolvers.js';
 import type { FailedOpReplayResult } from './rollback-executor/types.js';
+import type { ReplayFailedOperationsOptions } from './rollback-executor/replay-failed-checks.js';
 import { withProducerRegions } from './producer-regions-scope.js';
 import { replayStackRecordsView, withStackRecords } from './stack-records-scope.js';
 
@@ -71,10 +73,23 @@ export {
   type ReplaySecretRegionVerdict,
 } from './secret-region-classification.js';
 
+/** A replay that throws still writes the copy-deleted stamps it collected. */
 export async function replayRollback(
   ...args: Parameters<typeof replayRollbackUnbound>
 ): ReturnType<typeof replayRollbackUnbound> {
-  return await withRegeneratedSecrets(() =>
+  const closing: Array<() => Promise<void>> = [];
+  try {
+    return await replayRollbackBound(args, closing);
+  } finally {
+    for (const close of closing) await close();
+  }
+}
+
+function replayRollbackBound(
+  args: Parameters<typeof replayRollbackUnbound>,
+  closing: Array<() => Promise<void>>
+): ReturnType<typeof replayRollbackUnbound> {
+  return withRegeneratedSecrets(() =>
     withProducerRegions(
       () => replayProducerRegionEvidence(args[3]),
       () =>
@@ -85,15 +100,23 @@ export async function replayRollback(
           }),
           () =>
             withReplayedBaselines(args[0], args[1], args[3].ccCreateHistory, () =>
-              replayRollbackUnbound(...args)
+              replayRollbackUnbound(args[0], args[1], args[2], args[3], args[4], closing)
             )
         )
     )
   );
 }
 
+type FailedUnboundArgs = Parameters<typeof replayFailedOperationsUnbound>;
+
 export async function replayFailedOperations(
-  ...args: Parameters<typeof replayFailedOperationsUnbound>
+  ...args: [
+    FailedUnboundArgs[0],
+    FailedUnboundArgs[1],
+    FailedUnboundArgs[2],
+    FailedUnboundArgs[3],
+    options?: ReplayFailedOperationsOptions,
+  ]
 ): ReturnType<typeof replayFailedOperationsUnbound> {
   return await withRegeneratedSecrets(() =>
     withProducerRegions(
@@ -104,7 +127,10 @@ export async function replayFailedOperations(
             replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
             async () => {
               const [ops, stateResources, stackName, ctx, options = {}] = args;
-              const settleSchemas = async (result: FailedOpReplayResult): Promise<void> => {
+              const settleSchemas = async (
+                result: FailedOpReplayResult,
+                queue: MovedIdCleanupQueue
+              ): Promise<void> => {
                 const left = new Set([...result.remainingFailedOps, ...(result.skippedOps ?? [])]);
                 const revertedSchemas = ops.filter((op) => isSchemaUpdate(op) && !left.has(op));
                 const leave = options.leaveResolvers ?? new Set<string>();
@@ -126,15 +152,25 @@ export async function replayFailedOperations(
                   stackName,
                   ctx,
                   result,
-                  options,
+                  options: { ...options, movedIdCleanups: queue },
                 });
                 if (!settled) result.remainingFailedOps.push(...revertedSchemas);
               };
-              if (options.movedIdCleanups !== undefined) {
-                const result = await replayFailedOperationsUnbound(...args);
-                await settleSchemas(result);
+              const shared = options.movedIdCleanups;
+              if (shared !== undefined) {
+                const result = await replayFailedOperationsUnbound(
+                  ops,
+                  stateResources,
+                  stackName,
+                  ctx,
+                  {
+                    ...options,
+                    movedIdCleanups: shared,
+                  }
+                );
+                await settleSchemas(result, shared);
                 if (result.interrupted) {
-                  await runMovedIdCleanups(options.movedIdCleanups, {
+                  await runMovedIdCleanups(shared, {
                     stateResources,
                     stackName,
                     ctx,
@@ -159,7 +195,7 @@ export async function replayFailedOperations(
                   movedIdCleanups,
                 }
               );
-              await settleSchemas(result);
+              await settleSchemas(result, movedIdCleanups);
               await runMovedIdCleanups(movedIdCleanups, {
                 stateResources,
                 stackName,

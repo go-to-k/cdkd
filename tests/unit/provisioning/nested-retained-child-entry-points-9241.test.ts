@@ -3,6 +3,7 @@
  * child records to a stack of their own BEFORE the row leaves the parent's resources, and leaves
  * every other type's records alone. Driven per entry point over the row shapes.
  */
+import { newMovedIdCleanupQueue } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { provisionDelete } from '../../../src/deployment/deploy-engine/delete.js';
 import { deleteStackResource } from '../../../src/cli/commands/destroy-runner/delete-resource.js';
@@ -113,6 +114,7 @@ function scopeOf(resources: Record<string, ResourceState>, logicalId: string) {
     result: { orphaned: [], rolledBackCreates: [] },
     logger: logger(),
     mask: (t: string) => t,
+    movedIdCleanups: newMovedIdCleanupQueue({}),
   };
 }
 

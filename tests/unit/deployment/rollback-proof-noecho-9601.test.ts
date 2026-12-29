@@ -225,7 +225,8 @@ describe('the automatic rollback digests the record it saves (go-to-k/cdkd#9601)
     await expect(engine.deploy(STACK, template)).rejects.toThrow(/Fail/);
 
     const append = journal.find(([name]) => name === 'appendRollbackJournalSegment')!;
-    expect(JSON.stringify(append[3])).not.toContain('"Fn"');
+    // Nothing of Fn's is journaled; another op's `reads` may name the logical id.
+    expect(JSON.stringify(append[3], (key, value) => (key === 'reads' ? undefined : value))).not.toContain('"Fn"');
     const saved = (append[5] as () => Record<string, ResourceState>)();
     expect(saved['Fn']!.physicalId).toBe('fn-old');
     expect(JSON.stringify(saved)).not.toContain(SECRET);

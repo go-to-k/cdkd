@@ -1,3 +1,4 @@
+import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
@@ -30,7 +31,8 @@ import {
 } from './replay-failed-checks.js';
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
-import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
+import { confirmGone, gatedDeleteSend } from './delete-gate.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
@@ -44,7 +46,6 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
-import { markedReplayDelete } from './replay-delete-marks.js';
 import { refuseHeldBehindFailedOp } from './unrestored-replacements.js';
 import { replayInUpdateRepoint } from './in-update-repoint.js';
 import type { RollbackExecutorContext, FailedOperation, FailedOpReplayResult } from './types.js';
@@ -92,7 +93,11 @@ import {
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
-import { noteRetainedCreate, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import {
+  noteRetainedCreate,
+  queueMovedIdCleanup,
+  type MovedIdCleanupQueue,
+} from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
@@ -113,7 +118,7 @@ import { withForwardRemovals } from './forward-removals.js';
 import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside-cdkd.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
+import { restoredOnUpdatedId } from './replay-retry.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
@@ -125,8 +130,10 @@ export async function replayFailedOperationsUnbound(
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
-  options: ReplayFailedOperationsOptions = {}
+  options: ReplayFailedOperationsOptions & { movedIdCleanups: MovedIdCleanupQueue }
 ): Promise<FailedOpReplayResult> {
+  options.movedIdCleanups.records = stateResources;
+  seedMayBeLive(options.movedIdCleanups, stateResources, { failed: journaled });
   // Replayed last to first. A secret whose revert generates a new value goes before its readers.
   const failedOps = [
     ...journaled.filter((op) => !regeneratesOnRevert(op)),
@@ -291,7 +298,7 @@ export async function replayFailedOperationsUnbound(
             op.physicalId
           );
           noteKnownCopy(options.revisionMoves, op.physicalId);
-          noteRetainedCreate(options.movedIdCleanups?.leftLiveReaders, op, failedCreateRecord);
+          noteRetainedCreate(options.movedIdCleanups.leftLiveReaders, op, failedCreateRecord);
           const orphanRecord = failedCreateRecord ?? keptKey;
           if (orphanRecord) {
             const orphaned = {
@@ -385,6 +392,7 @@ export async function replayFailedOperationsUnbound(
               break;
             }
             if (verdict === 'gone') {
+              confirmGone(options.movedIdCleanups, op.logicalId, failedCopyOf(op));
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`
               );
@@ -477,62 +485,55 @@ export async function replayFailedOperationsUnbound(
             [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
             failedCreateRecord
           );
-          const deleteFailedCreate = (): ReturnType<typeof provider.delete> =>
-            withReplayDeletePrinting({ ctx, op, secrets }, () =>
-              provider.delete(
-                op.logicalId,
-                op.physicalId!,
-                op.resourceType,
-                failedCreateDeleteProps,
-                {
-                  expectedRegion: ctx.region,
-                  maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
-                  stackHoldersStillAttached: true,
-                  ...(removeProtection && { removeProtection: true }),
-                  ...(failedCreateClaimed && { inlinePolicyClaimed: failedCreateClaimed }),
-                  ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-                  ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-                  deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
-                  ...(failedCreateRecord === undefined &&
-                    stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
-                  recordedAttributes: failedCreateRecord?.attributes,
-                  recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
-                  recordedNoEchoLeaves: nonEmptyOrUndefined([
-                    ...maskedLeafCoordinatesOf(op.attemptedProperties ?? {}),
-                    ...(failedCreateRecord?.noEchoLeaves ?? []),
-                  ]),
-                  recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
-                  recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
-                  ...owedDeleteContext(failedCreateRecord),
-                  ...(op.physicalIdRecoveredFromError === true && {
-                    failedCreateOrphan: true,
-                    ...(op.resourceType === 'AWS::DynamoDB::Table' &&
-                      op.createdResourceIdentity && {
-                        failedCreateTableId: op.createdResourceIdentity,
-                      }),
-                    resolveAttemptedProperties: () =>
-                      resolveReplayProps(
-                        op.attemptedProperties,
-                        resolver,
-                        secrets,
-                        ctx,
-                        op.logicalId
-                      ),
-                    ...(ctx.writtenThisRun !== undefined && { writtenThisRun: ctx.writtenThisRun }),
+          const sendFailedCreateDelete = gatedDeleteSend({
+            target: {
+              kind: 'failed-create',
+              logicalId: op.logicalId,
+              physicalId: op.physicalId!,
+              resourceType: op.resourceType,
+              properties: op.attemptedProperties ?? {},
+              provisionedBy: op.provisionedBy,
+            },
+            registry: options.movedIdCleanups,
+            provider,
+            resourceType: op.resourceType,
+            properties: failedCreateDeleteProps,
+            context: {
+              expectedRegion: ctx.region,
+              maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
+              stackHoldersStillAttached: true,
+              ...(removeProtection && { removeProtection: true }),
+              ...(failedCreateClaimed && { inlinePolicyClaimed: failedCreateClaimed }),
+              ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+              ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+              deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+              ...(failedCreateRecord === undefined &&
+                stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
+              recordedAttributes: failedCreateRecord?.attributes,
+              recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
+              recordedNoEchoLeaves: nonEmptyOrUndefined([
+                ...maskedLeafCoordinatesOf(op.attemptedProperties ?? {}),
+                ...(failedCreateRecord?.noEchoLeaves ?? []),
+              ]),
+              recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
+              recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
+              ...owedDeleteContext(failedCreateRecord),
+              ...(op.physicalIdRecoveredFromError === true && {
+                failedCreateOrphan: true,
+                ...(op.resourceType === 'AWS::DynamoDB::Table' &&
+                  op.createdResourceIdentity && {
+                    failedCreateTableId: op.createdResourceIdentity,
                   }),
-                  maskSecrets: mask,
-                }
-              )
-            );
-          const sendFailedCreateDelete = (): ReturnType<typeof provider.delete> =>
-            markedReplayDelete(failedCreateRecord && ctx.deleteMarks, op.logicalId, () =>
-              deleteWithRollbackRetry(provider, deleteFailedCreate, op.logicalId, {
-                logger,
-                isInterrupted: options.isInterrupted,
-                mask,
-                removeProtection,
-              })
-            );
+                resolveAttemptedProperties: () =>
+                  resolveReplayProps(op.attemptedProperties, resolver, secrets, ctx, op.logicalId),
+                ...(ctx.writtenThisRun !== undefined && { writtenThisRun: ctx.writtenThisRun }),
+              }),
+              maskSecrets: mask,
+            },
+            printing: { ctx, op, secrets },
+            retry: { logger, isInterrupted: options.isInterrupted, mask, removeProtection },
+            marks: { marks: failedCreateRecord && ctx.deleteMarks },
+          });
           const failedCreateDelete = await (options.ownDeadline === true
             ? withOwnDeleteDeadline(
                 {

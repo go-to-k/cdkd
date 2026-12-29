@@ -76,6 +76,36 @@ command if `cdkd drift` reports it.
 | Deleted the resource | Cannot restore it; warns and moves on |
 | Not touched the resource | Leaves it alone |
 
+Every delete the rollback sends, including the one a provider sends inside
+its own update when the revert replaces the resource there (an IAM role or
+managed policy, an ACM certificate, an API Gateway resource, an EC2 route, an
+SNS subscription, an ingress rule, a Route 53 record), is checked just before
+it is sent against every copy that may still be live in AWS with no record
+naming it: the rollback tracks each copy the journal says may exist (a
+replacement's copies, a created resource, a custom resource's moved-off id, a
+failed create) and each leftover of a create it sends, and lets one go only
+once AWS confirms it deleted, so a copy whose delete failed, was held or is
+still waiting stays tracked. The journal records each confirmed delete, so a
+re-run after a stopped pass does not track that copy again. A copy is a logical ID's physical ID of a type;
+for a type whose ID is shared, its recorded scope (such as an API Gateway
+stage's API) only tells two copies apart. A confirmed delete lets go that
+logical ID's copy, and another logical ID's copy of the same resource only when
+both record the same readable scope. A copy whose scope is recorded masked, or not
+recorded at all, is never let go by a record or a delete: the rollback keeps what it reads, warning
+that it still uses it. A tracked copy reads what its own
+record depends on, or, when its record never landed, the template dependencies
+the journal saved with its operation; no copy of a deploy reads one a failed
+operation of that same deploy made. A copy from a journal an
+older cdkd wrote, with neither, is taken to read every other resource of the
+stack until it is gone. It is also checked against the
+moved-off ids the rollback has not yet decided. When one of
+them still reads what would be deleted, the delete is not sent: the rollback
+keeps that resource and warns, naming the reader. A copy only a `Retain` or
+`Snapshot` policy left (every note of it is the policy's) does not hold a
+replacement's new copy or a created resource, as in CloudFormation; the
+in-update `UpdateReplacePolicy: Retain` keep, which also reports its copy left
+live, does hold them.
+
 When the rollback does not restore a replaced resource (its reversal failed or
 was refused, a copy the rollback keeps still reads its new one, or `--orphan`
 names it), a

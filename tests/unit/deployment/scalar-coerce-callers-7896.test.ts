@@ -107,6 +107,8 @@ function providerCallsIn(file: string, text: string): number {
   return calls;
 }
 
+const GATE_FILE = 'deployment/rollback-executor/delete-gate.ts';
+
 describe('every bag sent to a provider is converted through the one helper (go-to-k/cdkd#7896)', () => {
   it('coerceSchemaScalars has no caller but the helper and the template pre-flight', () => {
     const callers = files
@@ -311,7 +313,27 @@ describe('every bag sent to a provider is converted through the one helper (go-t
         unconverted.push(`${file}:${line + 1}`);
       };
       const visit = (node: ts.Node): void => {
-        if (
+        const gatedArg =
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          (node.expression.text === 'sendGatedDelete' || node.expression.text === 'gatedDeleteSend') &&
+          file !== GATE_FILE
+            ? node.arguments[0]
+            : undefined;
+        if (gatedArg !== undefined) {
+          // The gate sends the bag its caller hands it as `properties`.
+          seen++;
+          const bag =
+            ts.isObjectLiteralExpression(gatedArg) &&
+            gatedArg.properties.find((p) => p.name?.getText() === 'properties');
+          if (!(bag && ts.isPropertyAssignment(bag) && converted(bag.initializer))) refuse(node);
+        } else if (
+          ts.isCallExpression(node) &&
+          isDeleteAccess(node.expression) &&
+          file === GATE_FILE
+        ) {
+          // Counted at each gated send above.
+        } else if (
           ts.isCallExpression(node) &&
           isDeleteAccess(node.expression) &&
           (node.arguments.length >= 3 || node.arguments.some((arg) => ts.isSpreadElement(arg)))
