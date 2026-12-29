@@ -32,7 +32,6 @@ import {
   type ResourceState,
   type StackState,
   type SupersededResourceRecord,
-  shouldRetainResource,
 } from '../../../types/state.js';
 import {
   destroyProducerRegions,
@@ -55,6 +54,7 @@ import {
   isSupersededResourceRecord,
   supersededHeldByOtherTypeWarning,
   supersededHolderOf,
+  supersededWaitsFor,
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
@@ -442,11 +442,9 @@ export async function destroyStackUnderLock({
     };
 
     const deletedKeys = new Set<string>();
-    const heldUntilEnd = new Set<SupersededResourceRecord>();
     const deleteSupersededRow = async (
       entry: SupersededResourceRecord,
-      early = false,
-      last = false
+      early = false
     ): Promise<boolean> => {
       const { logicalId } = entry;
       const { physicalId, resourceType } = entry.state;
@@ -465,9 +463,12 @@ export async function destroyStackUnderLock({
           ? recorded
           : supersededHolderOf(entry, remainingResources);
       if (holder !== undefined) {
-        if (holder.resourceType !== resourceType && !shouldRetainResource(holder.deletionPolicy)) {
-          if (!last) heldUntilEnd.add(entry);
-          return false;
+        // Its slot follows those records' deletes; one that failed keeps the entry.
+        if (
+          holder.resourceType !== resourceType &&
+          supersededWaitsFor(entry, remainingResources).length > 0
+        ) {
+          return early;
         }
         drop();
         if (holder.resourceType !== resourceType) {
@@ -622,18 +623,10 @@ export async function destroyStackUnderLock({
       graph,
       executionLevels,
       supersededSlots: slots,
-      deleteResource: async (logicalId) => {
-        await withPrintingSecrets(printingBagOf(logicalId), () =>
+      deleteResource: (logicalId) =>
+        withPrintingSecrets(printingBagOf(logicalId), () =>
           deleteStackResource(resourceFrame, logicalId, stackRegion)
-        );
-        // The handler of a custom resource goes once nothing in the state needs it.
-        for (const entry of heldUntilEnd) {
-          if (lock.interrupted || !isCustomResourceType(entry.state.resourceType)) continue;
-          if (supersededHolderOf(entry, remainingResources) !== undefined) continue;
-          heldUntilEnd.delete(entry);
-          await deleteSupersededRow(entry);
-        }
-      },
+        ),
       deleteSupersededRow: async (entry) => {
         if (!lock.interrupted) await deleteSupersededRow(entry);
       },
@@ -642,9 +635,6 @@ export async function destroyStackUnderLock({
 
     for (const entry of slots[executionLevels.length] ?? []) {
       if (!lock.interrupted) await deleteSupersededRow(entry);
-    }
-    for (const entry of heldUntilEnd) {
-      if (!lock.interrupted) await deleteSupersededRow(entry, false, true);
     }
 
     const unreadableSuperseded = Array.isArray(state.supersededResources)

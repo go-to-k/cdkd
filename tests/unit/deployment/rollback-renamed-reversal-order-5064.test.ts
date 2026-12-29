@@ -17,7 +17,8 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import type { ResourceState } from '../../../src/types/state.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   renamedReverseReplacement,
   revertReferences,
@@ -579,6 +580,28 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     expect(state['B']!.physicalId).toBe('y');
     expect(m.warns.some((w) => w.includes('now holds its physical id'))).toBe(true);
     expect(result.warnings).toBe(1);
+  });
+
+  it.each([
+    ['stays listed until that record is gone', {}, ['y']],
+    ['is given up when that record is retained', { deletionPolicy: 'Retain' as const }, []],
+  ])('a new copy whose id a record of another type names %s', async (_what, extra, expected) => {
+    const m = plainModel();
+    const state: Record<string, ResourceState> = {
+      A: record('y', TOPIC, { TopicName: 'y' }, []),
+      E: record('q-E', QUEUE, { V: 2 }, ['A']),
+      Pol: { ...record('y', 'AWS::SNS::TopicPolicy', {}, []), ...extra },
+    };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    await replayRollback(
+      [topicOp('A', 'x', 'y'), inPlaceOp('E', ['A'])],
+      state,
+      'App',
+      m.ctx,
+      segmentCleanupOptions(true, host)
+    );
+    expect(m.calls).toEqual(['create A', 'update E']);
+    expect((host.supersededResources ?? []).map((row) => row.state.physicalId)).toEqual(expected);
   });
 
   it('an op its old record names reverts first, wherever it completed (#7556)', async () => {

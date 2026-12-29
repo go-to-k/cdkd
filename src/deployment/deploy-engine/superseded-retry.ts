@@ -2,7 +2,6 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
-import { shouldRetainResource } from '../../types/state/helpers.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { green } from '../../utils/colors.js';
@@ -22,6 +21,7 @@ import {
   supersededDependentsFirst,
   supersededHeldByOtherTypeWarning,
   supersededHolderOf,
+  supersededWaitsFor,
   supersededWaitsForOtherTypeNote,
 } from '../superseded-resources.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
@@ -73,11 +73,7 @@ export function carriedSupersededRetrier(
       orphanRecordsPrintingBag([entry]),
     ]);
     const holder = supersededHolderOf(entry, resources);
-    if (
-      holder !== undefined &&
-      holder.resourceType !== resourceType &&
-      !shouldRetainResource(holder.deletionPolicy)
-    ) {
+    if (holder !== undefined && supersededWaitsFor(entry, resources).length > 0) {
       withPrintingSecrets(bag, () =>
         engine.logger.warn(
           safeMsg`  ⚠ ${supersededWaitsForOtherTypeNote(entry, holder.resourceType)}`

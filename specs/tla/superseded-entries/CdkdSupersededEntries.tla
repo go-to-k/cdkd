@@ -83,8 +83,8 @@
 
    go-to-k/cdkd#9390: with ListedReader, the failed deploys also create H (a custom
    resource's handler), which every copy they make records a dependency on. The rollback
-   deletes H after the newer copy's delete (plan/replay-order.ts) unless an unheld
-   listed copy still reads it (HDelete, rollback-executor/listed-copy-readers.ts); the
+   deletes H after the newer copy's delete (plan/replay-order.ts) unless a copy that
+   stays listed still reads it (HDelete, rollback-executor/listed-copy-readers.ts); the
    next deploy cannot delete a listed copy whose H is gone and drops its entry
    (custom-resource/delete.ts), leaving the copy untracked. Before the fix
    (KeepListedReaders replaced) the reader checks read records and failed ops only.

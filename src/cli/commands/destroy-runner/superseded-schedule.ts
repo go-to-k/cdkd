@@ -10,6 +10,7 @@ import {
   supersededDeleteDependencies,
   supersededDependentsFirst,
   supersededResourcesOf,
+  supersededWaitsFor,
 } from '../../../deployment/superseded-resources.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { StackState, SupersededResourceRecord } from '../../../types/state.js';
@@ -73,7 +74,10 @@ export function scheduleSupersededDeletes(
   for (const row of rows) {
     const own = resources[row.logicalId];
     const dependents = new Set(order.dagBuilder.getDirectDependents(order.graph, row.logicalId));
-    const before = new Set<string>();
+    // An id another type's record names is free only once that record is deleted.
+    const before = new Set<string>(
+      supersededWaitsFor(row, resources).filter((id) => retained.has(id))
+    );
     const after = new Set<string>();
     bounds.set(row, { before, after });
     const deps: unknown = row.state.dependencies;

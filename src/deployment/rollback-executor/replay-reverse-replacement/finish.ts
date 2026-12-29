@@ -57,6 +57,7 @@ import {
   canRecordSuperseded,
   supersededHolderOf,
   supersededKeptRemedy,
+  supersededWaitsFor,
 } from '../../superseded-resources.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { embeddedFailureText } from './failures.js';
@@ -565,7 +566,9 @@ export async function finishReverseReplacement(
                   `deleted because a record of this stack now holds its physical id.`
               ),
             });
-            gone = true;
+            // Listed under a record of another type, it waits for that record to go.
+            gone = !recordSuperseded || supersededWaitsFor(superseded, stateResources).length === 0;
+            if (!gone) await afterOp?.(op.logicalId);
           } else {
             gone = await finish();
             // A reader whose revert needed the re-create ran between the two steps.

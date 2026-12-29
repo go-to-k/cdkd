@@ -433,7 +433,11 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
 
     it('of a custom resource is deleted right after that record, before the handler', async () => {
       mockProviderDelete.mockResolvedValue(undefined);
-      const old = { ...entry, logicalId: 'A', state: { ...entry.state, resourceType: 'Custom::A' } };
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: { ...entry.state, resourceType: 'Custom::A', dependencies: ['Handler'] },
+      };
       const state = makeState(
         {
           Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
@@ -445,6 +449,31 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       await runDestroyForStack('TestStack', state, makeCtx(state));
 
       expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'Handler']);
+    });
+
+    it.each(['Custom::B', 'AWS::Test::Policy'])('goes before what it depends on, which nothing ties to the %s record', async (type) => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: {
+          ...entry.state,
+          resourceType: type === 'Custom::B' ? 'Custom::A' : entry.state.resourceType,
+          dependencies: ['HandlerA'],
+        },
+      };
+      const state = makeState(
+        {
+          Base: res([], { physicalId: 'base', resourceType: 'AWS::Test::Base' }),
+          B: res(['Base'], { physicalId: OLD_TG, resourceType: type }),
+          HandlerA: res(['Base'], { physicalId: 'fn-a', resourceType: 'AWS::Lambda::Function' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'HandlerA', 'Base']);
     });
 
     it.each([true, false])('stays recorded while a resource that needs its logical id could not be deleted, the policy still there: %s', async (policy) => {

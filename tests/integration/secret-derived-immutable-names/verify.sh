@@ -1921,6 +1921,10 @@ if [ "${KEPT_IDS}" != "SecretRollbackQueue" ]; then
   echo "FAIL: the state after the rollback records '${KEPT_IDS}', expected only SecretRollbackQueue" >&2
   exit 1
 fi
+if ! aws sqs get-queue-url --region "${REGION}" --queue-name "${RB_QUEUE_NAME}" >/dev/null; then
+  echo "FAIL: queue ${RB_QUEUE_NAME} is gone after the rollback that kept it in state" >&2
+  exit 1
+fi
 set +e
 node "${LOCAL_DIST}" destroy "${ORPHAN_STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --force --verbose > "${ORPHAN_LOG}" 2>&1
@@ -1932,6 +1936,11 @@ if [ "${ORPHAN_DESTROY_RC}" -ne 0 ]; then
   exit 1
 fi
 assert_rollback_queue_deleted "destroy after the rollback"
+if grep -qF -- "${REPO_NAME}" "${ORPHAN_LOG}"; then
+  HIT_LINES="$(grep -nF -- "${REPO_NAME}" "${ORPHAN_LOG}" | cut -d: -f1 | paste -sd ' ' -)"
+  echo "FAIL: the destroy log names the secret-derived repository name in plaintext on log line(s) ${HIT_LINES} (go-to-k/cdkd#3869)" >&2
+  exit 1
+fi
 assert_gone "${ORPHAN_STATE_KEY} still exists after the destroy that follows the rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${ORPHAN_STATE_KEY}"
 if ! aws ecr describe-repositories --region "${REGION}" --repository-names "${REPO_NAME}" >/dev/null; then

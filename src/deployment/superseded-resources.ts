@@ -23,6 +23,7 @@ import {
 } from './journaled-holder.js';
 import type { ResourceDeleteResult, ResourceProvider } from '../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../types/state.js';
+import { shouldRetainResource } from '../types/state/helpers.js';
 import { reportDeleteGuards } from './delete-guard-scope.js';
 import { convertDeleteBag } from './scalar-coerce.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
@@ -203,6 +204,38 @@ export function supersededHolderOf(
     )
     .map(([, record]) => record);
   return holders.find((record) => record.resourceType === entry.state.resourceType) ?? holders[0];
+}
+
+/**
+ * The records of another type an entry waits for: its copy stays tracked until they are gone. Empty
+ * when nothing holds it, or when it is given up (a same-type or a retained record holds its id).
+ */
+export function supersededWaitsFor(
+  entry: SupersededResourceRecord,
+  resources: Record<string, ResourceState>
+): string[] {
+  const holder = supersededHolderOf(entry, resources);
+  if (holder === undefined || holder.resourceType === entry.state.resourceType) return [];
+  const others = Object.entries(resources).filter(
+    ([logicalId, record]) =>
+      isRecord(record) &&
+      logicalId !== entry.logicalId &&
+      record.physicalId === entry.state.physicalId
+  );
+  return others.some(([, record]) => shouldRetainResource(record.deletionPolicy))
+    ? []
+    : others.map(([logicalId]) => logicalId);
+}
+
+/** Whether the entry's copy stays listed: nothing holds its id, or it waits for the holder to go. */
+export function supersededStaysListed(
+  entry: SupersededResourceRecord,
+  resources: Record<string, ResourceState>
+): boolean {
+  return (
+    supersededHolderOf(entry, resources) === undefined ||
+    supersededWaitsFor(entry, resources).length > 0
+  );
 }
 
 export function isSupersededHeldBySameType(
