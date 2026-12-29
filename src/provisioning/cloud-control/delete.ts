@@ -221,7 +221,7 @@ export async function deleteInIdLogScope(
     }
     if (survivor !== undefined) {
       this.logger.info(
-        safeMsg`  ${logicalId}: ${survivor.holder} of this stack declares the same egress rule, so it was left in place`
+        safeMsg`  ${logicalId}: ${holderShown(survivor.holder)} declares the same egress rule, so it was left in place`
       );
       return;
     }

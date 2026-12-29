@@ -145,7 +145,7 @@ export async function revokeMatchingLiveRule(
   const keeper = survivingRecordOfRuleId(getStackRecords()?.survivors(), logicalId, liveId);
   if (keeper !== undefined) {
     this.logger.info(
-      safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale, and the live rule ${liveId} matching its record is held by ${keeper} of this stack, so it was left in place`
+      safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale, and the live rule ${liveId} matching its record is held by ${holderShown(keeper)}, so it was left in place`
     );
     context?.onNothingRemoved?.();
     return;
