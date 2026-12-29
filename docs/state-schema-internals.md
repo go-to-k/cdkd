@@ -305,7 +305,9 @@ a rollback also saves on it which resources it left in AWS while they read a
 custom resource's id (`leftLiveReads`: logical ids and that physical id only),
 and, for each copy a failure (not a policy) left, every copy of the logical ids
 it reads (`leftBy`: that copy's logical id, physical id and type, and for a custom resource or a type whose id is shared only the property that tells two copies apart and its route; on the copy's own entry, the logical ids it reads), added to what
-the segment holds; removing it carries them onto the older one, so a re-run keeps
+the segment holds. Before a segment is removed, it also saves those of a copy the
+rollback knows only because that segment says it may exist, unless a record or a
+listed row names it. Removing it carries them onto the older one, so a re-run keeps
 that id, and a delete those copies read (#9515, #9656, additive). A segment whose reads cannot be saved
 is not removed. `cdkd import` writes the
 journal too: before its state write, it records each resource it adopts, as its

@@ -76,8 +76,9 @@
    copy a failure left are saved now (replay-moved-id-cleanup.ts `leftLiveReadsOf`,
    read back by `savedReaders` and held by `leftLiveCopyReaders` and the gate's
    in-update arm): SaveCopyReads.  A copy only seeded (a moved-off id whose cleanup a kill
-   skipped, CrashQueued) is saved by the pop that takes its segment (left-live-reads.ts
-   `withLeftLiveReads`), or a second kill right after (PopKCrash) loses it: SaveSeededReads.
+   skipped, CrashQueued) is saved by the pop, markLeft or failed-op strip that takes the journal
+   entry seeding it (left-live-reads.ts `withLeftLiveReads`, deferred-readers.ts
+   `failedOpsSetter`), or a second kill right after (PopKCrash) loses it: SaveSeededReads.
 
    History (Init): A is at b, and a is live (the forward deploy left it for its
    own cleanup).  M names b and is in state.  N names b and is in state, its

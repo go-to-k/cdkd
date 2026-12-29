@@ -14,6 +14,7 @@ import {
   type GatedDeleteKind,
 } from '../../../src/deployment/rollback-executor/delete-gate.js';
 import { withLeftLiveReads } from '../../../src/deployment/rollback-executor/left-live-reads.js';
+import { failedOpsSetter } from '../../../src/cli/commands/rollback/deferred-readers.js';
 import {
   leftLiveReadersOf,
   leftLiveReadsOf,
@@ -291,6 +292,17 @@ describe('a seeded copy is saved before its segment leaves the journal (#9656)',
     const { saver, backend } = saverFor(seededHost(false));
     expect(await saver.markLeft([] as never, {} as never, {})).toBe(true);
     expect(backend.addRollbackJournalEvidence).toHaveBeenCalledWith('S', 'us-east-1', { leftLiveReads: savedB }, { timestamp: 1 });
+  });
+
+  it("a failed-op strip saves the seeded copies of the ops' logical ids it may remove, and no other", async () => {
+    const host = seededHost(false);
+    leftLiveReadersOf(host).push({ logicalId: 'C', record: rec('c-2', BUCKET, ['X']), seeded: true });
+    const { saver, backend } = saverFor(host);
+    const setOps = vi.fn(async () => undefined);
+    const set = failedOpsSetter({ setRollbackJournalFailedOperations: setOps }, 'S', 'us-east-1', saver.saveReads);
+    await set([], [{ logicalId: 'B' } as never]);
+    expect(backend.addRollbackJournalEvidence).toHaveBeenCalledWith('S', 'us-east-1', { leftLiveReads: savedB }, { timestamp: 1 });
+    expect(setOps).toHaveBeenCalledTimes(1);
   });
 
   it('a step save does not: the segment still seeds it, and a later delete would leave its read', async () => {

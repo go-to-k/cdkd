@@ -177,6 +177,7 @@ function install(resources: Record<string, unknown>): void {
       ],
     }),
     saveState: vi.fn().mockResolvedValue('etag-2'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),

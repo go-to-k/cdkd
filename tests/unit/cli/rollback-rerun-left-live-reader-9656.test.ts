@@ -177,6 +177,7 @@ function install(resources: StackState['resources'], segments: RollbackJournalSe
     setRollbackJournalFailedOperations: vi.fn(async (_s: string, _r: string, ops: never[]) => {
       alive();
       journal.segments.at(-1)!.failedOperations = ops;
+      after('strip');
     }),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn(async () => {
@@ -199,8 +200,9 @@ function install(resources: StackState['resources'], segments: RollbackJournalSe
   });
 }
 
-async function rollback(): Promise<void> {
+async function rollback(extra: Record<string, unknown> = {}): Promise<void> {
   await rollbackCommand(STACK, {
+    ...extra,
     yes: true,
     stateBucket: 'b',
     region: REGION,
@@ -339,7 +341,9 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
     expect(journal.segments.map((seg) => seg.timestamp)).toEqual([1]);
     expect(calls).not.toContain('delete K k-2');
     await rerun();
+    expect(calls).toContain('create X');
     expect(calls).not.toContain('delete X /x-2');
+    expect(keptFor('K')).toBe(true);
   });
 
   it('deletes it on a re-run once the stopped pass deleted the id K moved off', async () => {
@@ -385,6 +389,38 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
     expect(calls).toContain('create X');
     expect(calls).not.toContain('delete X /x-2');
     expect(keptFor('B')).toBe(true);
+  });
+
+  it('keeps it when a pass is killed right after stripping a failed CREATE whose copy it left live', async () => {
+    install(
+      { X: rec('/x-2', SSM, { Name: '/x-2' }) },
+      [
+        segment(1, { operations: [replaced('X', SSM, '/x-1', '/x-2')] as never }),
+        segment(2, {
+          operations: [],
+          supersededLogicalIds: ['K'],
+          failedOperations: [
+            {
+              logicalId: 'K',
+              changeType: 'CREATE',
+              resourceType: TOPIC,
+              provisionedBy: 'sdk',
+              physicalId: 'k-1',
+              physicalIdRecoveredFromError: true,
+              properties: { Name: 'k-1', Target: '/x-2' },
+              reads: ['X'],
+            },
+          ] as never,
+        }),
+      ]
+    );
+    killOn = (event) => event === 'strip';
+    await rollback({ revertFailed: true });
+    const stripped = journal.segments.find((seg) => seg.timestamp === 2)?.failedOperations ?? [];
+    expect(stripped).toEqual([]);
+    expect(calls).not.toContain('delete K k-1');
+    await rerun();
+    expect(calls).not.toContain('delete X /x-2');
   });
 
   it("deletes X's new copy on a re-run once the stopped pass deleted the bucket's new copy", async () => {

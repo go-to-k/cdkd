@@ -482,8 +482,11 @@ export function leftLiveReadsOf(
   leftLive: readonly LeftLiveReader[],
   stateResources: Record<string, ResourceState>,
   listed: readonly SupersededResourceRecord[] = [],
-  /** A pop or drop takes the segment that seeds them: a seeded copy no record or row names goes too. */
-  seeded = false
+  /**
+   * Seeded copies (of these logical ids) no record or row names: the pop, markLeft or failed-op
+   * strip about to run takes the journal entry that seeds them.
+   */
+  seeded: boolean | ((logicalId: string) => boolean) = false
 ): LeftLiveRead[] {
   const out: LeftLiveRead[] = [];
   // Every copy each logical id may name now: a saved read names them, as a re-run may not know them.
@@ -499,7 +502,8 @@ export function leftLiveReadsOf(
   for (const reader of leftLive) {
     // Until its segment leaves the journal, a re-run seeds it again; saved earlier, a later
     // confirmed delete in this run would leave its read behind in the journal.
-    if (reader.waiting === true || (reader.seeded === true && !seeded)) continue;
+    const saveSeed = typeof seeded === 'function' ? seeded(reader.logicalId) : seeded;
+    if (reader.waiting === true || (reader.seeded === true && !saveSeed)) continue;
     if (isCopy(reader) && recordedNow({ records: stateResources }, reader)) continue;
     if (
       reader.seeded === true &&

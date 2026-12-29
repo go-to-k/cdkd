@@ -92,9 +92,13 @@ export function withLeftLiveReads(
   },
   declined: () => boolean,
   onUnsaved: () => void
-): EvidenceSaver & { saveReads(): Promise<boolean> } {
+): EvidenceSaver & {
+  saveReads(leaving?: boolean | ((logicalId: string) => boolean)): Promise<boolean>;
+} {
   const writer = leftLiveReadsWriter(backend, run.stackName, run.region, run.logger);
-  const saveReads = (leaving = false): Promise<boolean> =>
+  const saveReads = (
+    leaving: boolean | ((logicalId: string) => boolean) = false
+  ): Promise<boolean> =>
     declined()
       ? Promise.resolve(true)
       : writer.write(

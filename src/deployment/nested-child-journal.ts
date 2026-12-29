@@ -806,7 +806,7 @@ async function revertNestedChildScoped(args: {
                     below &&
                     saver.persisted() &&
                     !displacedUnsaved &&
-                    (await evidence.saveReads())
+                    (await evidence.saveReads((id) => failed.some((op) => op.logicalId === id)))
                   ) {
                     await dropHandledChildFailedOps({
                       stateBackend: ctx.stateBackend,
