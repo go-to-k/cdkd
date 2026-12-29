@@ -78,7 +78,7 @@ export function healedReadback(input: HealInput): {
         return referenceAt(live, path) ?? SECRET_MASK;
       }
       if (declared !== undefined) return live === declared ? live : SECRET_MASK;
-      if (spelled.has(String(live))) return live;
+      if (typeof live === 'string' && spelled.has(live)) return live;
       if (!mayAdopt(live, path)) return SECRET_MASK;
       undeclared.push(path);
       return live;

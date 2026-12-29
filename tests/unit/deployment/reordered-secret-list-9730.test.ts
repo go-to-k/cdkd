@@ -184,6 +184,10 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
       L: [{ ...masked.L[0], P: 5432 }],
     });
     const record = { observedMaskedLeaves: [['L', 0, 'P']] };
+    const port = { L: [{ Name: '443', V: REF }] };
+    expect(
+      heal({ L: [{ Name: '443', V: REF, P: MASK }] }, { L: [{ Name: '443', V: SECRET, P: 443 }] }, port, undefined, record)
+    ).toBeUndefined();
     expect(heal(masked, live(5432), named, undefined, record)).toBeUndefined();
     expect(heal(masked, live(5432), named, [['rotated-secret-value', REF]])).toBeUndefined();
     expect(heal(masked, live(12345), named, [[SECRET, REF], ['12345', REF_2]])).toBeUndefined();
@@ -205,6 +209,28 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
     expect(heal({ L: [MASK, MASK] }, { L: [{ [SECRET]: 'v' }, { K: 1 }] }, {
       L: [{ T: 'a', V: REF }, { T: 'b' }],
     })).toBeUndefined();
+  });
+
+  it('shows no key of an item it cannot match, and no empty value beside a rotated secret', () => {
+    const properties = { L: [{ T: 'a', V: REF }, { T: 'b' }] };
+    const unmatched = { L: [{ [`k-${SECRET}`]: SECRET }, { T: 'b' }] };
+    expect(JSON.stringify(heal({ L: [MASK, { T: 'b' }] }, unmatched, properties) ?? {})).not.toContain(
+      SECRET
+    );
+    const held = { L: [{ T: 'b', D: MASK }, { T: 'a', V: MASK }] };
+    const live = (secret: string): Bag => ({ L: [{ T: 'b', D: '' }, { T: 'a', V: secret }] });
+    expect(heal(held, live('old-secret-value'), properties)).toBeUndefined();
+    expect(
+      heal(held, live(SECRET), properties, undefined, { noEchoLeaves: [['L', 0, 'D']] })
+    ).toEqual({ L: [{ T: 'b', D: MASK }, { T: 'a', V: REF }] });
+    expect(heal({ DefinitionString: MASK, S: REF }, { DefinitionString: [], S: SECRET }, { S: REF })).toBeUndefined();
+  });
+
+  it('puts back a spelled text beside a rotated secret, without a warning', () => {
+    const old = { Conditions: [{ ...path('/orders*'), Values: [MASK] }, readHeader(MASK)] };
+    const healed = heal(old, { Conditions: [readPath('/orders*'), readHeader('old-secret-value')] });
+    expect(healed).toEqual({ Conditions: [readPath('/orders*'), readHeader(MASK)] });
+    expect(warnedAbout(healed)).toEqual([]);
   });
 
   it('heals after an outside edit that a deploy saw is undone', () => {
@@ -349,7 +375,11 @@ describe('the class: a list without a Name or a Key, captured with no plaintext 
                   ...added,
                 }));
               const out = saved(properties, { L: itemsOf(live(secret)) });
-              expect(out['observedProperties']).toEqual({ L: itemsOf(live(REF)) });
+              // A number alone is no evidence of which item is which.
+              const isTold = idKey !== 'Priority' || shape === 'an inner list';
+              if (isTold) expect(out['observedProperties']).toEqual({ L: itemsOf(live(REF)) });
+              else expect(JSON.stringify(out['observedProperties'])).not.toContain('resolve:');
+              expect(JSON.stringify(out)).not.toContain(secret);
 
               const copied = itemsOf(live(secret)).map((item) => ({ ...item, Echo: [live(secret)] }));
               expect(JSON.stringify(saved(properties, { L: copied }))).not.toContain(secret);
@@ -386,6 +416,39 @@ describe('the class: a list without a Name or a Key, captured with no plaintext 
     });
     const [, sibling] = (out['observedProperties'] as Bag)['Conditions'] as Bag[];
     expect(sibling!['Esc']).toBe(MASK);
+  });
+
+  it('masks a copy wherever the list, the secret or the copy is nested', () => {
+    const inner = [{ H: 'k', V: REF }, { H: 'e' }];
+    const liveInner = [{ H: 'e' }, { H: 'k', V: 'x7q' }];
+    const cases: [Bag, Bag][] = [
+      [
+        { L: [{ T: 'a', V: `/a-long-path-prefix/${REF}` }, { T: 'b' }] },
+        { L: [{ T: 'b', E: 'pin x7q' }, { T: 'a', V: '/a-long-path-prefix/x7q' }] },
+      ],
+      [
+        { L: [{ T: 'a', I: inner }, { T: 'b' }] },
+        { L: [{ T: 'b', E: 'pin x7q' }, { T: 'a', I: liveInner }] },
+      ],
+      [
+        { N: [{ Name: 'n', L: [{ T: 'a', V: REF }, { T: 'b' }] }] },
+        { N: [{ Name: 'n', L: [{ T: 'b', E: 'pin x7q' }, { T: 'a', V: 'x7q' }] }] },
+      ],
+      [
+        { L: [{ T: 'a', V: REF }, { T: 'b', I: [{ H: 'k', P: 'x7q' }, { H: 'e' }] }] },
+        {
+          L: [
+            { T: 'b', I: [{ H: 'e', E: 'x7q' }, { H: 'k', P: 'x7q' }] },
+            { T: 'a', V: 'x7q' },
+          ],
+        },
+      ],
+    ];
+    for (const [properties, live] of cases) {
+      const text = JSON.stringify(saved(properties, live)['observedProperties']);
+      expect(text).toContain(REF);
+      expect(text).not.toMatch(/"E":"[^*]/);
+    }
   });
 
   it('masks items that differ only in the order of an inner list', () => {

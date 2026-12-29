@@ -13,8 +13,7 @@ type Bag = Record<string, unknown>;
 type Pairs = Map<unknown, Map<unknown, number[] | undefined>>;
 
 /**
- * Which live element holds what each declared one says, whatever order AWS returns them in: index
- * `i` of the result is the live index of `declared[i]`. `undefined` unless every element has
+ * The live index of each declared element, whatever order AWS returns. `undefined` unless each has
  * exactly one candidate, because a wrong pair saves a secret in clear.
  */
 export function pairListByContent(
@@ -47,7 +46,11 @@ function pairOnce(
     pairs.push(only);
   }
   // AWS may reorder an inner list too, so elements that differ only in its order are not told apart.
-  const signatures = declared.filter(holdsReference).map(anchorSignature);
+  const withReference = declared.filter(holdsReference);
+  // A number or an empty text alone does not say which element is which.
+  const isLiteral = (text: string): boolean => !isDynamicReferenceString(text);
+  if (!withReference.every((item) => someText(item, isLiteral))) return undefined;
+  const signatures = withReference.map(anchorSignature);
   if (new Set(signatures).size < signatures.length) return undefined;
   // A secret that moved to a sibling stands at a member the sibling does not declare.
   const secretPlaces = new Set<string>();
@@ -64,9 +67,8 @@ function pairOnce(
 }
 
 /**
- * `live` with a mask on each text that a list paired by content does not declare and that shows
- * what stands at a declared reference: AWS can return one value under two names. It must read the
- * raw values, so it runs before any pass puts a reference back.
+ * `live` with a mask on each undeclared text, in a list paired by content, that shows what stands
+ * at a declared reference. It needs the raw values: run it before a pass puts a reference back.
  */
 export function withReferenceCopiesMasked(
   live: unknown,
