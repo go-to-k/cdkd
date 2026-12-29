@@ -155,6 +155,13 @@ export async function createRecordSet(
   };
 }
 
+/** Marks a failure that came before anything was sent, unless an earlier attempt may have landed. */
+function beforeAnyWrite(logicalId: string, error: unknown): unknown {
+  return error instanceof Error && getPriorAttempts(logicalId)?.possiblyLanded() !== true
+    ? markRefusedBeforeApplying(error)
+    : error;
+}
+
 export async function updateRecordSet(
   this: Route53Provider,
   logicalId: string,
@@ -186,6 +193,8 @@ export async function updateRecordSet(
       ? recordedComposite.hostedZoneId
       : await this.resolveHostedZoneId(properties, logicalId, resourceType, physicalId, {
           requireUnambiguousZoneName: true,
+        }).catch((error: unknown) => {
+          throw beforeAnyWrite(logicalId, error);
         });
 
   // Switching HostedZoneName/HostedZoneId is not a replacement; another zone here would leave the
@@ -202,9 +211,11 @@ export async function updateRecordSet(
             resourceType,
             physicalId,
             'Record set'
-          );
+          ).catch((error: unknown) => {
+            throw beforeAnyWrite(logicalId, error);
+          });
     if (bareHostedZoneId(recordedZone) !== bareHostedZoneId(hostedZoneId)) {
-      throw new ProvisioningError(
+      const refusal = new ProvisioningError(
         `Record set ${logicalId}: the template's hosted zone (${hostedZoneId}) is not the one ` +
           `the record is in (${recordedZone}). Moving a record to another zone replaces it: ` +
           `name the new zone with the key the record already uses (HostedZoneId or ` +
@@ -213,6 +224,7 @@ export async function updateRecordSet(
         logicalId,
         physicalId
       );
+      throw beforeAnyWrite(logicalId, refusal);
     }
   }
 
@@ -336,27 +348,22 @@ export async function updateRecordSet(
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
-    const wrapped = this.wrapCaughtError(
-      context?.maskSecrets,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to update record set ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          physicalId,
-          cause
-        )
-    );
-    if (!identityChanged) throw wrapped;
     // A journaled failed bag is evidence this resource may have written the new name, so a rename
     // that applied nothing must not become it.
     const attempts = getPriorAttempts(logicalId);
     const mayHaveLanded = rename.applied || (rename.sent && !isUnambiguousClientRefusal(error));
-    if (mayHaveLanded) attempts?.notePossiblyLanded();
-    throw mayHaveLanded || attempts?.possiblyLanded() === true
-      ? wrapped
-      : markRefusedBeforeApplying(wrapped);
+    if (identityChanged && mayHaveLanded) attempts?.notePossiblyLanded();
+    const nothingApplied = identityChanged && !mayHaveLanded && attempts?.possiblyLanded() !== true;
+    throw this.wrapCaughtError(context?.maskSecrets, error, (text) => {
+      const failure = new ProvisioningError(
+        `Failed to update record set ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        physicalId,
+        cause
+      );
+      return nothingApplied ? markRefusedBeforeApplying(failure) : failure;
+    });
   }
 }
 

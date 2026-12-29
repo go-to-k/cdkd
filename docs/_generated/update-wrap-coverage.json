@@ -1,9 +1,9 @@
 {
   "summary": {
     "classifiedCount": 114,
-    "wrapped": 104,
+    "wrapped": 105,
     "noAws": 9,
-    "gap": 1,
+    "gap": 0,
     "unguardedWrap": 0,
     "allowListed": 0,
     "unresolvedCallee": 0
@@ -732,11 +732,8 @@
     {
       "file": "route53-provider.ts",
       "className": "Route53Provider",
-      "bucket": "gap",
-      "unwrappedSendMethods": [
-        "findLiveRecordSet",
-        "updateRecordSet"
-      ],
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],
       "unresolvedCallees": []
     },

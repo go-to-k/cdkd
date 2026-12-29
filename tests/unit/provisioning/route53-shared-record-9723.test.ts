@@ -393,6 +393,22 @@ describe('review findings (#9723)', () => {
       expect(lookup.possiblyLanded()).toBe(false);
     });
 
+    it('a zone lookup that failed is no evidence of ownership either', async () => {
+      const byName = (record: ResourceState) => {
+        const { HostedZoneId: _zone, ...rest } = record.properties!;
+        return { ...rest, HostedZoneName: 'example.com.' };
+      };
+      send.mockImplementationOnce(async () => {
+        throw Object.assign(new Error('Rate exceeded'), { name: 'Throttling', $fault: 'client' });
+      });
+      const failure = await withPriorAttempts(attempts(), () =>
+        new Route53Provider()
+          .update('Gone', from.physicalId, RECORD, byName(to), byName(from))
+          .catch((e: unknown) => e)
+      );
+      expect(isRefusedBeforeApplying(failure, 'Gone')).toBe(true);
+    });
+
     it('is its own write after an answer that was lost', async () => {
       put(member('two'));
       const lookup = attempts();
