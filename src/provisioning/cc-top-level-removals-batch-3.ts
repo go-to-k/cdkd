@@ -809,15 +809,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  [
-    'AWS::SES::ContactList',
-    {
-      AttributesSchema: { measuredOn: '2026-12-29', evidence: '#9678', verdict: 'reset' },
-      Description: RESET,
-      Tags: RESET,
-      Topics: RESET,
-    },
-  ],
+  ['AWS::SES::ContactList', { ...IN_BATCH_3_16.contactList, Tags: RESET, Topics: RESET }],
   ['AWS::SES::DedicatedIpPool', { Tags: RESET }],
   ['AWS::SES::MailManagerAddressList', { Tags: RESET }],
   ['AWS::SES::MailManagerArchive', { ArchiveName: KEPT, Retention: KEPT, Tags: RESET }],

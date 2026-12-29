@@ -27,6 +27,7 @@ export AWS_REGION="${REGION}"
 export AWS_PAGER="" AWS_CLI_AUTO_PROMPT=off
 STACK="CdkdDriftCcUnsetKeysExample"
 WORKGROUP="cdkd-integ-drift-cc-unset-keys"
+SES_NAME="cdkd-integ-drift-cc-unset-keys"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/drift-cc-unset-keys"
@@ -80,6 +81,27 @@ absent = sys.argv[2] not in (r.get('observedProperties') or {})
 print(r.get('provisionedBy', ''), r['physicalId'], 'listed' if listed and absent else 'unlisted')" "$1" "$2"
 }
 
+cc_props() { # usage: cc_props <type> <identifier>
+  aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
+    --query ResourceDescription.Properties --output text
+}
+cc_set() { # usage: cc_set <type> <identifier> <patch>
+  local token status
+  token="$(aws cloudcontrol update-resource --type-name "$1" --identifier "$2" --patch-document "$3" \
+    --region "${REGION}" --query ProgressEvent.RequestToken --output text </dev/null)" || return 1
+  for _ in $(seq 1 60); do
+    status="$(aws cloudcontrol get-resource-request-status --request-token "${token}" --region "${REGION}" \
+      --query ProgressEvent.OperationStatus --output text)" || return 1
+    case "${status}" in
+      SUCCESS) return 0 ;;
+      FAILED) break ;;
+    esac
+    sleep 2
+  done
+  echo "[verify] FAIL: out-of-band update of $1 ended ${status}"
+  exit 1
+}
+
 echo "[verify] step 2: cdkd deploy (phase v1: bucket, topic and alarm on the SDK route)"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never -c phase=v1 </dev/null
 
@@ -92,8 +114,12 @@ read -r BUCKET_ROUTE BUCKET BUCKET_LISTED <<<"$(record_of CcBucket VersioningCon
 read -r TOPIC_ROUTE TOPIC TOPIC_LISTED <<<"$(record_of CcTopic DisplayName)"
 read -r ALARM_ROUTE ALARM ALARM_LISTED <<<"$(record_of CcAlarm ActionConfiguration)"
 read -r WG_ROUTE _WG_ID WG_LISTED <<<"$(record_of Wg Description)"
+read -r LIST_ROUTE _LIST_ID LIST_LISTED <<<"$(record_of List AttributesSchema)"
+read -r SET_ROUTE _SET_ID SET_LISTED <<<"$(record_of ConfigSet ContactListOptions)"
+cc_props AWS::SES::ContactList "${SES_NAME}" | jq -e '.Topics[0].SubscriptionManagement == "DISABLED"' >/dev/null \
+  || { echo "[verify] FAIL: the topic does not hold SubscriptionManagement DISABLED"; exit 1; }
 echo "[verify] bucket=${BUCKET} (${BUCKET_ROUTE}, ${BUCKET_LISTED}) topic=${TOPIC} (${TOPIC_ROUTE}, ${TOPIC_LISTED}) workgroup (${WG_ROUTE}, ${WG_LISTED})"
-for pair in "CcBucket:${BUCKET_ROUTE}:VersioningConfiguration" "CcTopic:${TOPIC_ROUTE}:DisplayName" "CcAlarm:${ALARM_ROUTE}:ActionConfiguration" "Wg:${WG_ROUTE}:Description"; do
+for pair in "CcBucket:${BUCKET_ROUTE}:VersioningConfiguration" "CcTopic:${TOPIC_ROUTE}:DisplayName" "CcAlarm:${ALARM_ROUTE}:ActionConfiguration" "Wg:${WG_ROUTE}:Description" "List:${LIST_ROUTE}:AttributesSchema" "ConfigSet:${SET_ROUTE}:ContactListOptions"; do
   IFS=: read -r lid route key <<<"${pair}"
   [ "${route}" = "cc-api" ] || { echo "[verify] FAIL: ${lid} is not routed through Cloud Control (${route})"; exit 1; }
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
@@ -106,7 +132,7 @@ done
 echo "[verify] step 4: cdkd drift is clean after the deploy (no phantom drift on unset keys)"
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
-echo "[verify] step 5: set the four properties out of band"
+echo "[verify] step 5: set the six properties out of band"
 aws s3api put-bucket-versioning --bucket "${BUCKET}" --versioning-configuration Status=Enabled --region "${REGION}" </dev/null
 aws sns set-topic-attributes --topic-arn "${TOPIC}" --attribute-name DisplayName --attribute-value oob --region "${REGION}" </dev/null
 aws athena update-work-group --work-group "${WORKGROUP}" --description oob --region "${REGION}" </dev/null
@@ -123,6 +149,13 @@ aws cloudwatch put-metric-alarm --alarm-name "${ALARM}" --region "${REGION}" --c
   "ComparisonOperator": "GreaterThanThreshold",
   "ActionConfiguration": {"AlarmTagsPropagation": {"Enabled": true, "IncludedTagKeys": ["audit"]}}
 }' </dev/null
+cc_set AWS::SES::ContactList "${SES_NAME}" '[{"op":"add","path":"/AttributesSchema","value":{"plan":"STRING"}}]'
+cc_set AWS::SES::ConfigurationSet "${SES_NAME}" \
+  '[{"op":"add","path":"/ContactListOptions","value":{"ListManagementOptions":{"ContactListName":"'"${SES_NAME}"'"}}}]'
+cc_props AWS::SES::ContactList "${SES_NAME}" | jq -e '.AttributesSchema.plan == "STRING"' >/dev/null \
+  || { echo "[verify] FAIL: the attributes schema was not set"; exit 1; }
+cc_props AWS::SES::ConfigurationSet "${SES_NAME}" | jq -e 'has("ContactListOptions")' >/dev/null \
+  || { echo "[verify] FAIL: the contact list options were not set"; exit 1; }
 
 read_alarm() {
   aws cloudwatch describe-alarms --alarm-names "${ALARM}" --region "${REGION}" --output json
@@ -130,18 +163,18 @@ read_alarm() {
 read_alarm | jq -e '.MetricAlarms | length == 1 and .[0].ActionConfiguration.AlarmTagsPropagation.Enabled == true' >/dev/null \
   || { echo "[verify] FAIL: alarm tag propagation was not enabled"; exit 1; }
 
-echo "[verify] step 6: cdkd drift reports all four (#8224)"
+echo "[verify] step 6: cdkd drift reports all six (#8224)"
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in "CcBucket (AWS::S3::Bucket)" "VersioningConfiguration" "CcTopic (AWS::SNS::Topic)" "DisplayName" "CcAlarm (AWS::CloudWatch::Alarm)" "ActionConfiguration" "Wg (AWS::Athena::WorkGroup)" "Description"; do
+for needle in "CcBucket (AWS::S3::Bucket)" "VersioningConfiguration" "CcTopic (AWS::SNS::Topic)" "DisplayName" "CcAlarm (AWS::CloudWatch::Alarm)" "ActionConfiguration" "Wg (AWS::Athena::WorkGroup)" "Description" "List (AWS::SES::ContactList)" "AttributesSchema" "ConfigSet (AWS::SES::ConfigurationSet)" "ContactListOptions"; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8224)"; exit 1; }
 done
 
-for pair in "CcBucket:${BUCKET_LISTED}" "CcTopic:${TOPIC_LISTED}" "CcAlarm:${ALARM_LISTED}" "Wg:${WG_LISTED}"; do
+for pair in "CcBucket:${BUCKET_LISTED}" "CcTopic:${TOPIC_LISTED}" "CcAlarm:${ALARM_LISTED}" "Wg:${WG_LISTED}" "List:${LIST_LISTED}" "ConfigSet:${SET_LISTED}"; do
   IFS=: read -r lid listed <<<"${pair}"
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8224)"; exit 1; }
 done
 
-echo "[verify] step 7: revert the workgroup, topic and alarm, refuse the bucket"
+echo "[verify] step 7: revert the workgroup, topic, alarm, contact list and configuration set, refuse the bucket"
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
 grep -qF "⊘ CcBucket (AWS::S3::Bucket): NOT reverted — VersioningConfiguration was not set when cdkd recorded this resource and cannot be unset again: S3 cannot turn versioning off" "${LOG}" \
   || { echo "[verify] FAIL: no unset-key refusal for CcBucket"; exit 1; }
@@ -150,6 +183,14 @@ grep -qF "provider.update on CcAlarm" "${LOG}" || { echo "[verify] FAIL: the ala
 read_alarm | jq -e '.MetricAlarms | length == 1 and .[0].ActionConfiguration == null and .[0].ActionsEnabled == false' >/dev/null \
   || { echo "[verify] FAIL: the alarm did not return to its original configuration"; exit 1; }
 grep -qF "provider.update on Wg" "${LOG}" || { echo "[verify] FAIL: the workgroup was not reverted"; exit 1; }
+for lid in List ConfigSet; do
+  grep -qF "provider.update on ${lid}" "${LOG}" || { echo "[verify] FAIL: ${lid} was not reverted"; exit 1; }
+done
+cc_props AWS::SES::ContactList "${SES_NAME}" |
+  jq -e '(has("AttributesSchema") | not) and .Topics[0].SubscriptionManagement == "DISABLED"' >/dev/null \
+  || { echo "[verify] FAIL: the attributes schema was not cleared alone"; exit 1; }
+cc_props AWS::SES::ConfigurationSet "${SES_NAME}" | jq -e 'has("ContactListOptions") | not' >/dev/null \
+  || { echo "[verify] FAIL: the contact list options were not cleared"; exit 1; }
 if grep -qF "provider.update on CcBucket" "${LOG}"; then
   echo "[verify] FAIL: the plan announced an update for a refused resource"
   exit 1
@@ -177,6 +218,8 @@ assert_gone "bucket ${BUCKET} leaked" aws s3api head-bucket --bucket "${BUCKET}"
 assert_gone "topic ${TOPIC} leaked" aws sns get-topic-attributes --topic-arn "${TOPIC}" --region "${REGION}"
 read_alarm | jq -e '.MetricAlarms == []' >/dev/null || { echo "[verify] FAIL: alarm survived destroy"; exit 1; }
 assert_gone "workgroup ${WORKGROUP} leaked" aws athena get-work-group --work-group "${WORKGROUP}" --region "${REGION}"
+assert_gone "contact list leaked" aws sesv2 get-contact-list --contact-list-name "${SES_NAME}" --region "${REGION}"
+assert_gone "configuration set leaked" aws sesv2 get-configuration-set --configuration-set-name "${SES_NAME}" --region "${REGION}"
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>"${LOG}"; then
   echo "[verify] FAIL: state.json survived the destroy"
   exit 1
