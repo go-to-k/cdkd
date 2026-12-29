@@ -420,7 +420,9 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
     expect(stripped).toEqual([]);
     expect(calls).not.toContain('delete K k-1');
     await rerun();
+    expect(calls).toContain('create X');
     expect(calls).not.toContain('delete X /x-2');
+    expect(keptFor('K')).toBe(true);
   });
 
   it("deletes X's new copy on a re-run once the stopped pass deleted the bucket's new copy", async () => {
