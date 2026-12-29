@@ -61,24 +61,36 @@ export function equalIdNamesDifferentResources(input: {
   return oldDb !== newDb;
 }
 
-/** Whether the value scoping an equal-id type's id is recorded but unreadable (masked). */
+/** Whether a value scoping an equal-id type's id is recorded but unreadable (masked). */
 export function equalIdScopeHidden(
   resourceType: string,
   properties: Record<string, unknown> | undefined
 ): boolean {
-  const scope =
+  const connection = properties?.['ConnectionInput'] as Record<string, unknown> | undefined;
+  const scopes: unknown[] =
     resourceType === 'AWS::Lambda::Permission'
-      ? properties?.['FunctionName']
+      ? [properties?.['FunctionName']]
       : resourceType === 'AWS::EC2::SecurityGroupIngress'
-        ? ingressRuleSourceKey(properties)
+        ? [
+            ingressRuleSourceKey(properties),
+            ...[
+              'SourceSecurityGroupName',
+              'SourceSecurityGroupId',
+              'CidrIp',
+              'CidrIpv6',
+              'SourcePrefixListId',
+            ].map((key) => properties?.[key]),
+          ]
         : resourceType === 'AWS::Scheduler::Schedule'
-          ? properties?.['GroupName']
+          ? [properties?.['GroupName']]
           : resourceType === 'AWS::Glue::Table'
-            ? properties?.['DatabaseName']
-            : STAGE_PARENT_KEYS[resourceType] !== undefined
-              ? properties?.[STAGE_PARENT_KEYS[resourceType]!]
-              : undefined;
-  return typeof scope === 'string' && !isUsableIdentityValue(scope);
+            ? [properties?.['DatabaseName']]
+            : resourceType === 'AWS::Glue::Connection'
+              ? [properties?.['CatalogId'], connection?.['Name']]
+              : STAGE_PARENT_KEYS[resourceType] !== undefined
+                ? [properties?.[STAGE_PARENT_KEYS[resourceType]!]]
+                : [];
+  return scopes.some((scope) => typeof scope === 'string' && !isUsableIdentityValue(scope));
 }
 
 /**

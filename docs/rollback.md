@@ -93,7 +93,7 @@ record depends on, or, when its record never landed, the template dependencies
 the journal saved with its operation; no copy of a deploy reads one a failed
 operation of that same deploy made. A copy from a journal an
 older cdkd wrote, with neither, is taken to read every other resource of the
-stack until it is recorded or gone. It is also checked against the
+stack until it is gone. It is also checked against the
 moved-off ids the rollback has not yet decided. When one of
 them still reads what would be deleted, the delete is not sent: the rollback
 keeps that resource and warns, naming the reader. A copy a `Retain` or

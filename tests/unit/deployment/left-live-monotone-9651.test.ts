@@ -23,7 +23,7 @@ import {
   type LeftLiveReader,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { journaledReads } from '../../../src/deployment/deploy-engine/execute/helpers.js';
-import { equalIdScopesAgree } from '../../../src/deployment/type-change-guard.js';
+import { equalIdScopeHidden, equalIdScopesAgree } from '../../../src/deployment/type-change-guard.js';
 import { seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
 import {
   replayFailedOperations,
@@ -830,5 +830,16 @@ describe('round 9: the cleanup reads aliases, and empty bags prove nothing (#965
     const leftLive: LeftLiveReader[] = [{ logicalId: 'S', record: rec('prod', bag, ['T'], STAGE) }];
     confirmGone({ leftLiveReaders: leftLive, pending: [] }, rec('prod', bag, [], STAGE));
     expect(leftLive).toEqual([]);
+  });
+});
+
+describe('round 10: a masked scope is hidden wherever it is recorded (#9651)', () => {
+  it('names a masked source group, a masked rule source and a masked connection as hidden', () => {
+    const ingress = 'AWS::EC2::SecurityGroupIngress';
+    expect(equalIdScopeHidden(ingress, { SourceSecurityGroupName: '***' })).toBe(true);
+    expect(equalIdScopeHidden(ingress, { CidrIp: '***', SourceSecurityGroupId: 'sg-1' })).toBe(true);
+    expect(equalIdScopeHidden(ingress, { SourceSecurityGroupName: 'legacy' })).toBe(false);
+    expect(equalIdScopeHidden('AWS::Glue::Connection', { CatalogId: '1', ConnectionInput: { Name: '***' } })).toBe(true);
+    expect(equalIdScopeHidden(STAGE, { RestApiId: 'api-1', Description: '***' })).toBe(false);
   });
 });
