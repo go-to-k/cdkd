@@ -44,10 +44,11 @@ const INSTANCE_PROFILE = 'AWS::IAM::InstanceProfile';
 const GLOBAL_TABLE = 'AWS::DynamoDB::GlobalTable';
 
 /**
- * Types whose SDK provider sends `Tags` ({Key, Value} list; a global table's local replica's) inside the call that creates the
- * resource, refuses a taken name, and reads the tags back. A tag written by a later call would leave
- * a window in which the copy is unproven, and what `create()` writes later must be something its
- * `update()` can write too, or a half-made copy is recorded as whole: no other type may be added.
+ * Types whose SDK provider sends `Tags` ({Key, Value} list; a global table's, on its local replica)
+ * inside the call that creates the resource, refuses a taken name, and reads the tags back. A tag
+ * written by a later call would leave a window in which the copy is unproven, and what `create()`
+ * writes later must be something its `update()` can write too, or a half-made copy is recorded as
+ * whole: no other type may be added.
  */
 export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBCluster',
@@ -233,11 +234,11 @@ export async function completeMarkedCopy(
           !Object.hasOwn(live, key) ||
           (unheld(key, live) &&
             (!Array.isArray(live[key]) ||
-              unheld(key, { ...live, [key]: heldPart(oldType, key, desired[key], live[key]) })))
+              unheld(key, { ...live, [key]: declaredPart(desired[key], live[key]) })))
       )
       .sort();
     for (const key of missing) {
-      const own = heldPart(oldType, key, desired[key], live[key]);
+      const own = declaredPart(desired[key], live[key]);
       if (own !== undefined) held[key] = own;
     }
   }
@@ -270,24 +271,26 @@ export async function completeMarkedCopy(
 /** Always part of the creating call, and never read back or not as sent: do not re-send it. */
 const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Attachments', 'Code', 'Content']);
 
-/** A replica that lacks only a setting must not read as absent, or the update would add it again. */
-function heldPart(resourceType: string, key: string, declared: unknown, live: unknown): unknown {
-  if (resourceType !== GLOBAL_TABLE || key !== 'Replicas') return declaredPart(declared, live);
-  if (!Array.isArray(declared) || !Array.isArray(live)) return undefined;
-  return declared.flatMap((own) => {
-    const region: unknown = isPlainObject(own) ? own['Region'] : undefined;
-    const held: unknown = live.find((entry) => isPlainObject(entry) && entry['Region'] === region);
-    return held === undefined ? [] : [declaredPart(own, held)];
-  });
+function entryName(entry: unknown): string | undefined {
+  if (!isPlainObject(entry)) return undefined;
+  const name = entry['IndexName'] ?? entry['Region'];
+  return typeof name === 'string' ? name : undefined;
 }
 
 /** What AWS holds of a declared value, without the entries and members another owner added. */
 function declaredPart(declared: unknown, live: unknown): unknown {
   if (live === undefined || live === null) return undefined;
   if (Array.isArray(live)) {
-    return Array.isArray(declared)
-      ? live.filter((entry) => declared.some((own) => deepEqual(own, entry)))
-      : undefined;
+    if (!Array.isArray(declared)) return undefined;
+    // An index or replica that lacks only a setting must not read as absent: it would be added again.
+    const named = declared.filter((own) => entryName(own) !== undefined);
+    return [
+      ...live.filter((entry) => declared.some((own) => deepEqual(own, entry))),
+      ...named.flatMap((own) => {
+        const held: unknown = live.find((entry) => entryName(entry) === entryName(own));
+        return held === undefined || deepEqual(own, held) ? [] : [declaredPart(own, held)];
+      }),
+    ];
   }
   if (!isPlainObject(live)) return live;
   if (!isPlainObject(declared)) return undefined;

@@ -560,17 +560,27 @@ async function withoutWaits<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** What a copy killed right after its creating call was made with, for an arm that answers from it. */
-const bareBag = (type: string, { Replicas, ...bag }: Bag): Bag =>
-  type === 'AWS::DynamoDB::GlobalTable'
-    ? {
-        ...Object.fromEntries(
-          Object.entries(bag).filter(([key]) =>
-            /^(TableName|KeySchema|AttributeDefinitions|BillingMode|LocalSecondaryIndexes|GlobalSecondaryIndexes|StreamSpecification)$/.test(key)
-          )
-        ),
-        Replicas: [{ Region: 'us-east-1' }],
-      }
-    : {};
+const bareBag = (type: string, { Replicas, ...bag }: Bag): Bag => {
+  if (!type.startsWith('AWS::DynamoDB::')) return {};
+  const made = Object.fromEntries(
+    Object.entries(bag).filter(([key]) =>
+      /^(TableName|KeySchema|AttributeDefinitions|BillingMode|ProvisionedThroughput|StreamSpecification|\w+Indexes)$/.test(key)
+    )
+  );
+  const indexes = made['GlobalSecondaryIndexes'];
+  return {
+    ...made,
+    ...(Array.isArray(indexes) && {
+      // Scaling and insights are set by later calls.
+      GlobalSecondaryIndexes: (indexes as Bag[]).map((index) =>
+        Object.fromEntries(
+          Object.entries(index).filter(([key]) => !/Settings$|^ContributorInsights/.test(key))
+        )
+      ),
+    }),
+    ...(Replicas !== undefined && { Replicas: [{ Region: 'us-east-1' }] }),
+  };
+};
 
 const quiet = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 const scopeOf = (
@@ -670,6 +680,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
             expect(completed, JSON.stringify(completed)).toMatchObject({ threw: false });
             const wrote = commandNames(inputsOfOutcome(completed));
             expect(later.filter((n) => !wrote.includes(n) && !DECLARES_NOTHING(n, bag))).toEqual([]);
+            expect(inputsOfOutcome(completed).join('\n')).not.toMatch(/IndexUpdates":\[\{"Create"/);
             // Never a second copy.
             expect(wrote).not.toContain(creating);
           });

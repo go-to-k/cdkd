@@ -26,16 +26,42 @@ export class RollbackRecreateMarkerTypesStack extends cdk.Stack {
       roles: [failProfile ? 'cdkd-integ-rrmt-missing-role' : role.roleName],
     });
 
-    // Point-in-time recovery is set by a call after CreateTable, so a run killed in between leaves
-    // the table without it.
+    // Point-in-time recovery and the scaling of the table and its index are set by calls after
+    // CreateTable, so a run killed in between leaves the table without them.
+    const scaling = (minCapacity: number) => ({
+      writeCapacityAutoScalingSettings: {
+        minCapacity,
+        maxCapacity: 4,
+        targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
+      },
+    });
     new dynamodb.CfnGlobalTable(this, 'Table', {
       tableName: 'cdkd-integ-rrmt-table',
-      billingMode: 'PAY_PER_REQUEST',
-      attributeDefinitions: [{ attributeName: failTable ? 'id' : 'pk', attributeType: 'S' }],
+      billingMode: 'PROVISIONED',
+      attributeDefinitions: [
+        { attributeName: failTable ? 'id' : 'pk', attributeType: 'S' },
+        { attributeName: 'gk', attributeType: 'S' },
+      ],
+      writeProvisionedThroughputSettings: scaling(1),
+      globalSecondaryIndexes: [
+        {
+          indexName: 'gsi',
+          keySchema: [{ attributeName: 'gk', keyType: 'HASH' }],
+          projection: { projectionType: 'KEYS_ONLY' },
+          writeProvisionedThroughputSettings: scaling(2),
+        },
+      ],
       keySchema: [{ attributeName: failTable ? 'id' : 'pk', keyType: 'HASH' }],
       replicas: [
         {
           region: this.region,
+          readProvisionedThroughputSettings: { readCapacityUnits: 1 },
+          globalSecondaryIndexes: [
+            {
+              indexName: 'gsi',
+              readProvisionedThroughputSettings: { readCapacityUnits: 1 },
+            },
+          ],
           pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
           ...(failTable && {
             kinesisStreamSpecification: {

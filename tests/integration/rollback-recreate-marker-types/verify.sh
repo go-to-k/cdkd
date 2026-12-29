@@ -58,6 +58,12 @@ cleanup() {
   aws iam remove-role-from-instance-profile --instance-profile-name "${PROFILE}" --role-name "${ROLE}" >/dev/null 2>&1 || true
   aws iam delete-instance-profile --instance-profile-name "${PROFILE}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
+  for index in "" /index/gsi; do
+    for dimension in table index; do
+      aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+        --resource-id "table/${TABLE}${index}" --scalable-dimension "dynamodb:${dimension}:WriteCapacityUnits" >/dev/null 2>&1 || true
+    done
+  done
   aws dynamodb wait table-exists --table-name "${TABLE}" >/dev/null 2>&1 || true
   aws dynamodb delete-table --table-name "${TABLE}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
@@ -108,10 +114,16 @@ marker_of() { # prints the re-create tag's value, or "absent"
   esac
   jq -r --arg key "${MARKER_KEY}" '[.Tags[]? | select(.Key == $key) | .Value] | first // "absent"' <<<"${tags}"
 }
-later_write() { # what a call after the creating one sets: the profile's roles, the table's recovery
+later_write() { # what calls after the creating one set: the profile's roles; the table's recovery and scaling
   case "$1" in
     Profile) aws iam get-instance-profile --instance-profile-name "${PROFILE}" --query 'InstanceProfile.Roles[].RoleName | join(`,`, @)' --output text ;;
-    Table) aws dynamodb describe-continuous-backups --table-name "${TABLE}" --query ContinuousBackupsDescription.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus --output text ;;
+    Table)
+      local recovery scaled
+      recovery=$(aws dynamodb describe-continuous-backups --table-name "${TABLE}" --query ContinuousBackupsDescription.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus --output text) || return 1
+      scaled=$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+        --resource-ids "table/${TABLE}" "table/${TABLE}/index/gsi" --output json) || return 1
+      jq -r --arg recovery "${recovery}" '"\($recovery) \([.ScalableTargets[] | .MinCapacity] | sort | map(tostring) | join(","))"' <<<"${scaled}"
+      ;;
   esac
 }
 assert_absent() {
@@ -125,7 +137,7 @@ echo "[verify] phase 1: baseline deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes </dev/null
 expect_eq "baseline: the profile's role" "$(later_write Profile)" "${ROLE}"
-expect_eq "baseline: the table's point-in-time recovery" "$(later_write Table)" "ENABLED"
+expect_eq "baseline: the table's recovery and scaling" "$(later_write Table)" "ENABLED 1,2"
 echo "[verify] phase 1 ok"
 
 # usage: killed_rollback <logical id> <type> <template mode> <create action> <name> <before> <after>
@@ -147,6 +159,8 @@ killed_rollback() {
     echo "[verify] FAIL: ${id} premise: the failing deploy SUCCEEDED" >&2
     exit 1
   fi
+  # The failed create's cleanup returns while AWS is still deleting the table.
+  if [ "${id}" = "Table" ]; then aws dynamodb wait table-not-exists --table-name "${TABLE}"; fi
   assert_absent "${id}" "${id} premise: ${name} survived the delete-first deploy"
   token=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - \
     | jq -r --arg id "${id}" '[.segments[-1].failedOperations[]? | select(.logicalId == $id) | .recreateToken] | first // "absent"')
@@ -213,11 +227,13 @@ killed_rollback() {
 }
 
 killed_rollback Profile AWS::IAM::InstanceProfile profile CreateInstanceProfile "${PROFILE}" "" "${ROLE}"
-killed_rollback Table AWS::DynamoDB::GlobalTable table CreateTable "${TABLE}" DISABLED ENABLED
+killed_rollback Table AWS::DynamoDB::GlobalTable table CreateTable "${TABLE}" "DISABLED " "ENABLED 1,2"
 
 echo "[verify] destroy ${STACK}"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null
 assert_absent Profile "instance profile ${PROFILE} still exists after destroy"
+expect_eq "scalable targets left after destroy" "$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+  --resource-ids "table/${TABLE}" "table/${TABLE}/index/gsi" --query 'length(ScalableTargets)' --output text)" "0"
 assert_absent Table "table ${TABLE} still exists after destroy"
 assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-name "${ROLE}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
