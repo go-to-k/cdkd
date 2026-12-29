@@ -138,13 +138,19 @@ export function leftLiveNewCopies(run: {
      * After the cleanup: delete what nothing left live or kept from the queue reads now. A copy
      * another waiting copy reads waits for that one's verdict; a cycle of them is kept.
      */
-    settle: async (): Promise<void> => {
+    settle: async (interrupted = false): Promise<void> => {
       let left = waiting.splice(0);
       for (let progressed = true; left.length > 0 && progressed;) {
         progressed = false;
         const next: typeof left = [];
         for (const item of left) {
           const [op, pending, queued] = item;
+          // A listable copy stays listed after a Ctrl-C, as a pending new copy does.
+          if (interrupted && pending.keep !== undefined) {
+            progressed = true;
+            await pending.keep('the rollback was interrupted');
+            continue;
+          }
           const { leftLive, queued: undecided, attempting } = of(op);
           const waitingOn = undecided.filter((id) =>
             left.some(([other]) => other !== op && other.logicalId === id)

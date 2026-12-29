@@ -776,7 +776,7 @@ export async function replayRollbackUnbound(
         ...lateQueue,
         ...(options.failedOperations ?? []),
       ].flatMap((op) => [
-        { logicalId: op.logicalId, record: ownRecord(stateResources, op.logicalId) },
+        { logicalId: op.logicalId, record: ownRecord(stateResources, op.logicalId), current: true },
         { logicalId: op.logicalId, record: op.previousState },
       ]),
     });
@@ -933,7 +933,7 @@ export async function replayRollbackUnbound(
 
   // An id only waiting copies read is decided once they are.
   await runCleanups(true);
-  await leftLive.settle();
+  await leftLive.settle(result.interrupted || options.isInterrupted?.() === true);
   if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();

@@ -90,7 +90,7 @@ describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
     ],
     [
       'an unreplayed record depending on it that spells only part of the id',
-      { unreplayed: [{ logicalId: 'D', record: rec('d', { T: 'fwd' }, ['R']) }] },
+      { unreplayed: [{ logicalId: 'D', record: rec('d', { T: 'fwd' }, ['R']), current: true }] },
     ],
     ['a queued copy under the same id', { others: [{ logicalId: 'S', sent: rec('r-fwd') }] }],
     [
@@ -117,6 +117,12 @@ describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
     });
     expect(deleted).toEqual(['R:r-fwd']);
     expect(pending).toEqual(['S']);
+  });
+
+  it('an old record still to replay that only depends on it does not hold it', async () => {
+    expect(await run({ unreplayed: [{ logicalId: 'D', record: rec('d', { T: 'fwd' }, ['R']) }] })).toEqual([
+      'R:r-fwd',
+    ]);
   });
 
   it("an unreplayed record of the id's own logical id that only reads it does not hold it", async () => {

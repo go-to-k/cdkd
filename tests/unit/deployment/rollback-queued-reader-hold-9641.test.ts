@@ -362,6 +362,45 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(world.deleted).not.toContain('X:x-new-2');
   });
 
+  it("a delete-first X converges past an op whose old record only depends on the reader", async () => {
+    const world = oneStepWorld();
+    world.ops[0] = { ...world.ops[0]!, oldDeletedBeforeCreate: true } as CompletedOperation;
+    world.state.D = reader('d-1', 'new', 'AWS::SSM::Parameter', []);
+    world.ops.unshift({
+      logicalId: 'D',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SSM::Parameter',
+      provisionedBy: 'sdk',
+      physicalId: 'd-1',
+      properties: world.state.D.properties,
+      previousState: reader('d-1', 'old', 'AWS::SSM::Parameter', ['R']),
+    } as unknown as CompletedOperation);
+    const result = await replay(world);
+    expect(result).toMatchObject({ failures: 0, skipped: 0 });
+    expect(world.deleted).toEqual(expect.arrayContaining(['R:r-fwd', 'X:x-new-2']));
+  });
+
+  it('a Ctrl-C right after the early cleanup leaves the split new copy listed', async () => {
+    const world = splitWorld();
+    for (const id of ['D', 'Z']) {
+      world.state[id] = reader(`${id}-1`, 'new', 'AWS::SSM::Parameter', []);
+      world.ops.unshift({
+        logicalId: id,
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        physicalId: `${id}-1`,
+        properties: world.state[id].properties,
+        previousState: reader(`${id}-1`, 'old', 'AWS::SSM::Parameter', id === 'D' ? ['Reader'] : []),
+      } as unknown as CompletedOperation);
+    }
+    world.interruptOnDelete = 'Reader:reader-old';
+    const result = await replay(world);
+    expect(result.interrupted).toBe(true);
+    expect(world.deleted).not.toContain('X:x-new-2');
+    expect(listed(world)).toContain('X:x-new-2');
+  });
+
   it('a late failed op still to revert onto the moved-off id holds its cleanup', async () => {
     const world = oneStepWorld();
     const ssm = 'AWS::SSM::Parameter';
