@@ -461,7 +461,11 @@ export function savedReaders(reads: readonly LeftLiveRead[] | undefined): LeftLi
       record: {
         physicalId: copy.physicalId,
         resourceType: copy.resourceType,
-        properties: { ...copy.scope, reads: read.physicalId },
+        // The copy's own entry names no copy it reads, only the logical ids.
+        properties:
+          copy.logicalId === read.logicalId && copy.physicalId === read.physicalId
+            ? { ...copy.scope }
+            : { ...copy.scope, reads: read.physicalId },
         dependencies: copy.reads ?? [read.logicalId],
         ...(copy.provisionedBy !== undefined && { provisionedBy: copy.provisionedBy }),
       },

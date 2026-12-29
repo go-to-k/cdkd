@@ -45,6 +45,8 @@ export interface RollbackStepHooks {
   readonly revertGate: RevertGate;
   /** Whether the last step's save landed. */
   readonly saved: () => boolean;
+  /** After the last step: what a failure in it left live reaches the journal before the final save. */
+  readonly flushEvidence: () => Promise<void>;
 }
 
 /** One save per step, in order; a marker save rides the same queue. */
@@ -79,6 +81,11 @@ export function rollbackStepHooks(
       landed = await queue();
     },
     saved: () => landed,
+    flushEvidence: async () => {
+      const flush = chain.then(() => steps.saveRecreatedCopies?.(progress));
+      chain = flush.catch(() => undefined);
+      await chain;
+    },
     revertGate: revertGate(
       () => reverts,
       () => queue(),

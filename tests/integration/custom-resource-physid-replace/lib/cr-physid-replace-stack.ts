@@ -2,7 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
-import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as cr from 'aws-cdk-lib/custom-resources';
 
@@ -10,7 +9,6 @@ import * as cr from 'aws-cdk-lib/custom-resources';
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
  * covers: AWS::SSM::Parameter
- * covers: AWS::S3::Bucket
  */
 export class CrPhysidReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -246,21 +244,8 @@ exports.handler = async (event) => {
               : 'cdkd-integ-keeper-plain',
         },
       });
-      // Store, a bucket (no custom resource), is replaced in the newer deploy by a copy that reads
-      // Leaf and Keeper; the script puts an object in it so the rollback cannot delete it.
-      const store = new s3.CfnBucket(this, 'Store', {
-        bucketName: `${this.stackName.toLowerCase()}-${this.account}-${this.region}-store-${mode === 'leftover-keeper' ? 'b' : 'a'}`,
-        ...(mode === 'leftover-keeper' && {
-          tags: [
-            { key: 'Leaf', value: leaf.ref },
-            { key: 'Keeper', value: keeper.ref },
-          ],
-        }),
-      });
-      store.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;
       gate.node.addDependency(leaf);
       gate.node.addDependency(keeper);
-      gate.node.addDependency(store);
     }
     if (mode === 'interrupt-new') {
       // Created by the newer failed deploy: Late reads Res's id and is left by `--orphan`; Pause,

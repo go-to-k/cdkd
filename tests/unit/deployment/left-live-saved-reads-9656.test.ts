@@ -23,6 +23,11 @@ import {
 import { mergedLeftLiveReads, parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import {
+  EQUAL_ID_HOOK_TYPES,
+  equalIdScopeBag,
+  equalIdScopeOf,
+} from '../../../src/deployment/type-change-guard.js';
 
 const SSM = 'AWS::SSM::Parameter';
 const BUCKET = 'AWS::S3::Bucket';
@@ -167,6 +172,12 @@ describe('what a re-run holds for them (#9656)', () => {
     });
   }
 
+  it("the copy's own entry holds what it reads by logical id, not whatever shares its id", () => {
+    const reg: DeleteRegistry = { leftLiveReaders: savedReaders([ownB(['X'])]), pending: [] };
+    expect(holders(reg, 'new-copy', 'X', '/x-9')).toEqual(['B']);
+    expect(holders(reg, 'new-copy', 'Y', 'b-2')).toEqual([]);
+  });
+
   it("holds nothing of the reader's own logical id, nor another id's other copy", () => {
     expect(holders(registry(), 'new-copy', 'B', '/x-2')).toEqual([]);
     expect(holders(registry(), 'new-copy', 'Y', '/y-1')).toEqual([]);
@@ -306,4 +317,30 @@ describe('a saved read of a copy whose id is shared carries its scope (#9656)', 
     await sendStage(reg, 'api-1');
     expect(reg.leftLiveReaders.length).toBe(2);
   });
+});
+
+describe('the saved scope keeps every member the identity reads (#9656)', () => {
+  const full = {
+    FunctionName: 'fn',
+    SourceSecurityGroupName: 'sg-name',
+    SourceSecurityGroupId: 'sg-1',
+    CidrIp: '10.0.0.0/8',
+    CidrIpv6: '::/0',
+    SourcePrefixListId: 'pl-1',
+    GroupName: 'g',
+    DatabaseName: 'db',
+    CatalogId: 'c',
+    ConnectionInput: { Name: 'conn', Other: 'x' },
+    RestApiId: 'api',
+    ApiId: 'api2',
+    Description: 'not a scope',
+  };
+  for (const type of [...EQUAL_ID_HOOK_TYPES, 'AWS::Glue::Connection']) {
+    it(`${type}: the identity reads the same scope from the saved bag`, () => {
+      const bag = equalIdScopeBag(type, full);
+      expect(bag).toBeDefined();
+      expect(equalIdScopeOf(type, bag)).toEqual(equalIdScopeOf(type, full));
+      expect(bag).not.toHaveProperty('Description');
+    });
+  }
 });

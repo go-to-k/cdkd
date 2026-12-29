@@ -396,6 +396,36 @@ describe('a copy no record names reads what its op journaled (#9651)', () => {
     });
     expect(queue.leftLiveReaders).toEqual([]);
   });
+
+  it('an id a custom resource moved off is seeded while its record names a third id (#9656)', () => {
+    // A stopped pass reverted K from k-2 to k-3 and saved state before its cleanup sent k-2 a Delete.
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const cr = (id: string): ResourceState => ({
+      physicalId: id,
+      resourceType: 'Custom::Thing',
+      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', Name: id },
+      attributes: {},
+      dependencies: ['X'],
+    });
+    seedMayBeLive(queue, { K: cr('k-3') }, {
+      completed: [
+        {
+          logicalId: 'K',
+          changeType: 'UPDATE',
+          resourceType: 'Custom::Thing',
+          physicalId: 'k-2',
+          properties: cr('k-2').properties,
+          previousState: cr('k-1'),
+          wasReplaced: true,
+          oldPhysicalIdLeftForCleanup: true,
+          reads: ['X'],
+        },
+      ],
+    });
+    const registry = { ...queue, pending: [], records: { K: cr('k-3') } };
+    expect(queue.leftLiveReaders.map((r) => r.record.physicalId)).toContain('k-2');
+    expect(held('new-copy', registry, 'X', '/x-2')).toEqual(['K']);
+  });
 });
 
 describe('failed ops of one segment are no readers of each other (#9651)', () => {

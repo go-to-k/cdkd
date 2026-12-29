@@ -264,6 +264,69 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
     expect(deleted()).toBe(false);
   });
 
+  // #9656: B (a bucket whose identity cannot be read, so no entry lists it) replaced with a copy
+  // reading X; its new copy's delete fails, and nothing saves state after that failure.
+  const BUCKET = 'AWS::S3::Bucket';
+  const bucket = (id: string, deps: string[] = []): ResourceState =>
+    record(id, { BucketName: id }, { resourceType: BUCKET, dependencies: deps });
+  const param = (id: string): ResourceState => record(id, { Name: id }, { resourceType: SSM });
+  const replacedOp = (logicalId: string, prev: ResourceState, to: string, reads: string[]): CompletedOperation => ({
+    logicalId,
+    changeType: 'UPDATE',
+    resourceType: prev.resourceType,
+    provisionedBy: 'sdk',
+    physicalId: to,
+    properties: prev.resourceType === BUCKET ? { BucketName: to } : { Name: to },
+    previousState: prev,
+    previousResourceType: prev.resourceType,
+    oldResourceRetained: false,
+    oldDeletedBeforeCreate: false,
+    wasReplaced: true,
+    reads,
+  });
+  const failBucketDelete = (): void => {
+    vi.mocked(provider.create).mockImplementation(async (logicalId: string, _t: string, props: Record<string, unknown>) => {
+      calls.push(`create ${logicalId}`);
+      return { physicalId: String(props['BucketName'] ?? props['Name']), attributes: {} };
+    });
+    vi.mocked(provider.delete).mockImplementation(async (logicalId: string, physicalId: string) => {
+      calls.push(`delete ${logicalId} ${physicalId}`);
+      if (physicalId === 'b-2') throw new Error('deliberate');
+    });
+  };
+  const leftByB = (logicalId: string, physicalId: string): boolean =>
+    evidence.some((e) =>
+      ((e as { leftLiveReads?: Array<{ logicalId: string; physicalId: string; leftBy?: Array<{ logicalId: string }> }> })
+        .leftLiveReads ?? []
+      ).some((r) => r.logicalId === logicalId && r.physicalId === physicalId && (r.leftBy ?? []).some((c) => c.logicalId === 'B'))
+    );
+
+  it('saves, after its last step, what a failed delete in that step left live (#9656)', async () => {
+    failBucketDelete();
+    const state: Record<string, ResourceState> = { X: param('/x-2'), B: bucket('b-2', ['X']) };
+    const e = engine();
+    const current = previousState({ X: param('/x-2'), B: bucket('b-1') });
+    const ops = [replacedOp('B', bucket('b-1'), 'b-2', ['X'])];
+    const steps = rollbackStepSaves(e as never, 'S', current, state, ops, [], { current: undefined }, 7);
+    await performRollback(e.rollbackDeps(), ops, state, 'S', current, [], [], undefined, true, steps);
+    expect(calls).toContain('delete B b-2');
+    expect(leftByB('X', '/x-2')).toBe(true);
+  });
+
+  it('saves a read of the copy a row this rollback listed names (#9656)', async () => {
+    failBucketDelete();
+    const state: Record<string, ResourceState> = { X: param('/x-2'), B: bucket('b-2', ['X']) };
+    const e = engine();
+    const current = previousState({ X: param('/x-1'), B: bucket('b-1') });
+    const ops = [replacedOp('X', param('/x-1'), '/x-2', []), replacedOp('B', bucket('b-1'), 'b-2', ['X'])];
+    const steps = rollbackStepSaves(e as never, 'S', current, state, ops, [], { current: undefined }, 7);
+    await performRollback(e.rollbackDeps(), ops, state, 'S', current, [], [], undefined, true, steps);
+    // X's new copy is kept listed for B; state is back on /x-1, so only the row names /x-2.
+    expect(calls).not.toContain('delete X /x-2');
+    expect(state['X']?.physicalId).toBe('/x-1');
+    expect(leftByB('X', '/x-2')).toBe(true);
+  });
+
   it("a clean rollback's settle carries the reads onto the segment it writes for the ops left", async () => {
     const reads = [{ logicalId: 'Res', physicalId: 'name-2', readers: ['N'] }];
     const kept = await settleJournalAfterCleanRollback(
