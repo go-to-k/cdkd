@@ -110,7 +110,15 @@ export function seedMayBeLive(
   // A copy is its logical id's id and type: that logical id's record of it is its record.
   // `oldRecord`: the record may be the copy a delete-first replacement deleted under the same id,
   // so what the op journaled adds to it, and with nothing journaled its reads are unknown.
-  const seedCopy = (logicalId: string, copy: Copy, journaled: unknown, mayBeDead = false): void => {
+  // `failed`: a failed op that is not a delete-first one made no copy: its copy is its record's
+  // resource, and what it sent is `attemptReader`'s.
+  const seedCopy = (
+    logicalId: string,
+    copy: Copy,
+    journaled: unknown,
+    mayBeDead: boolean,
+    failed: boolean
+  ): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     const known = isReadList(journaled);
     // A record holding exactly the bag the op sent is the new copy's, not the dead one's.
@@ -121,7 +129,7 @@ export function seedMayBeLive(
       // Only a record that may be the dead copy, or is not proven this copy's, says less than the
       // op: otherwise it is the copy's own record, and a failed attempt's sends are `attemptReader`'s.
       const extra =
-        (oldRecord || !namesCopy(record, copy)) && known
+        (oldRecord || (!failed && !namesCopy(record, copy))) && known
           ? journaled.filter((id) => !depsOf(record).includes(id))
           : [];
       seed(
@@ -151,7 +159,7 @@ export function seedMayBeLive(
         ? op.changeType === 'CREATE'
         : mayNameCopy(record, copy) || (prev !== undefined && mayNameCopy(record, prev)));
     if (!gone && open && makesCopy(op)) {
-      seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy));
+      seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy), false);
     }
     if (
       prev !== undefined &&
@@ -166,7 +174,7 @@ export function seedMayBeLive(
     const copy = failedCopyOf(op);
     // A delete-first replacement the journal proves left no copy under the id made nothing.
     if (op.oldDeletedBeforeCreate === true && op.forwardCopyLeft === false) continue;
-    seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy));
+    seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy), true);
   }
   noteLeftLive(queue.leftLiveReaders, seeds);
 }

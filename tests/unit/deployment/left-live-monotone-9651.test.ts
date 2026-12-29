@@ -859,7 +859,7 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
     }
   });
 
-  it("a failed in-place stage UPDATE over a masked API, never proven its record's copy, reads both", () => {
+  it("a failed in-place stage UPDATE over a masked API is its record's resource; what it sent is its attempt's", () => {
     const prev = stage('***', ['Old']);
     const state = { S: prev };
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
@@ -867,9 +867,9 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
       failed: [{ logicalId: 'S', changeType: 'UPDATE', resourceType: STAGE, provisionedBy: 'sdk', physicalId: 'prod', previousState: prev, attemptedProperties: { RestApiId: '***', StageName: 'prod' }, reads: ['New'] }],
     });
     const registry = { ...queue, pending: [], records: state };
-    // Its masked API never proves the record its own (the accepted trade-off): what it journaled
-    // and what the record reads both hold.
-    expect(held('created', registry, 'New', 'new-1')).toEqual(['S']);
+    expect(held('created', registry, 'New', 'new-1')).toEqual([]);
+    // Its masked API never proves the record its own (the accepted trade-off): it keeps what the
+    // record reads.
     expect(held('created', registry, 'Old', 'old-1')).toEqual(['S']);
   });
 
@@ -1088,5 +1088,41 @@ describe('round 12 test gaps (#9651)', () => {
     } as never);
     expect(deleted).toBe(false);
     expect(del).not.toHaveBeenCalled();
+  });
+});
+
+describe('round 13: a failed in-place UPDATE that sent nothing is its record (#9651)', () => {
+  it('a stage UPDATE that failed before sending lets the rollback delete what the new template made it read', async () => {
+    const calls: string[] = [];
+    const provider = {
+      update: vi.fn(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false })),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => void calls.push(`delete ${logicalId} ${physicalId}`)),
+      readCurrentState: vi.fn(async (physicalId: string) => ({ physicalId })),
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    const stageRecord = rec('prod', { RestApiId: 'api-1', StageName: 'prod' }, [], STAGE);
+    const state: Record<string, ResourceState> = { X: stageRecord, Z: rec('z-1') };
+    const opts = segmentCleanupOptions(true, {});
+    await replayFailedOperations(
+      [{ logicalId: 'X', changeType: 'UPDATE', resourceType: STAGE, provisionedBy: 'sdk', physicalId: 'prod', previousState: stageRecord, reads: ['Z'] }],
+      state,
+      'S',
+      ctx,
+      opts
+    ).catch(() => undefined);
+    await replayRollback(
+      [{ logicalId: 'Z', changeType: 'CREATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: 'z-1', properties: {}, reads: [] }],
+      state,
+      'S',
+      ctx,
+      opts
+    );
+    expect(calls).toContain('delete Z z-1');
   });
 });
