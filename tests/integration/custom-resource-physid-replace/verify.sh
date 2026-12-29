@@ -675,6 +675,7 @@ for round in leftover-leaf leftover-keeper; do
     --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" \
     --no-rollback \
+    --force-stateful-recreation \
     --yes 2>&1)
   LO_RC=$?
   set -e
