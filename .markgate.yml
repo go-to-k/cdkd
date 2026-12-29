@@ -456,6 +456,8 @@ gates:
       - "src/deployment/nested-child-journal.ts"
       - "src/deployment/deploy-engine/rollback/perform.ts"
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"
+      - "src/deployment/rollback-executor/replay-moved-id-readopt.ts"
+      - "src/deployment/deploy-engine/stamp-before-cleanup.ts"
       - "src/deployment/rollback-executor/left-live-reads.ts"
       - "src/provisioning/cc-cognito-removals.ts"
       - "src/provisioning/cc-mirrored-values.ts"

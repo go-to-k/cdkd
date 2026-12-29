@@ -821,6 +821,18 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     ).toMatchObject({ oldPhysicalIdLeftForCleanup: true });
   });
 
+  it('refuses an oldPhysicalIdDeleteSent other than true', () => {
+    expect(
+      messageOf(journalWith([{ ...op, changeType: 'UPDATE', oldPhysicalIdDeleteSent: false }]))
+    ).toContain('oldPhysicalIdDeleteSent must be true when present (got boolean).');
+    expect(
+      parseRollbackJournal(
+        journalWith([{ ...op, changeType: 'UPDATE', oldPhysicalIdDeleteSent: true }]),
+        'S'
+      ).segments[0]!.operations[0]
+    ).toMatchObject({ oldPhysicalIdDeleteSent: true });
+  });
+
   // go-to-k/cdkd#4690: a truthy non-boolean would delete the live new resource
   // before the re-create.
   it('refuses a non-boolean oldDeletedBeforeCreate', () => {

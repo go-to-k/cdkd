@@ -579,7 +579,7 @@ describe('round 5 (#9435): moved ids and orphaned ids', () => {
     };
   });
 
-  it('a newer in-place revert that left the record on a moved id lets the older op revert it', async () => {
+  it('a newer moved-id revert puts the record back on the id the older op reverts (#9713)', async () => {
     // The newer segment's custom resource Update moved name-1 to name-2, leaving name-1 for cleanup.
     const newer: CompletedOperation = {
       logicalId: 'R',
@@ -608,6 +608,44 @@ describe('round 5 (#9435): moved ids and orphaned ids', () => {
     const state: Record<string, ResourceState> = { R: crRec('name-2-aaaaaa', 3) };
     const revisionMoves: RevisionMoves = new Map();
     await replayRollback([newer], state, 'S', ctx, { revisionMoves });
+    expect(ownedMovesOf(revisionMoves).get('R')).toBeUndefined();
+    expect(state['R']!.physicalId).toBe('name-1-aaaaaa');
+    expect(provider.update).not.toHaveBeenCalled();
+    await replayRollback([older], state, 'S', ctx, { revisionMoves });
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(provider.update.mock.calls[0]![1]).toBe('name-1-aaaaaa');
+    expect(state['R']!.properties).toEqual({ ServiceToken: TOKEN, V: 1 });
+  });
+
+  it('a newer revert that reached a deleted old id by an Update lets the older op revert the id it left', async () => {
+    // The newer segment's custom resource Update moved name-1 to name-2, leaving name-1 for cleanup.
+    const newer: CompletedOperation = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'name-2-aaaaaa',
+      properties: { ServiceToken: TOKEN, V: 3 },
+      previousState: crRec('name-1-aaaaaa', 2),
+      previousResourceType: CR,
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: false,
+      wasReplaced: true,
+      oldPhysicalIdLeftForCleanup: true,
+    };
+    const older: CompletedOperation = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'name-1-aaaaaa',
+      properties: { ServiceToken: TOKEN, V: 2 },
+      previousState: crRec('name-1-aaaaaa', 1),
+      wasReplaced: false,
+    };
+    const state: Record<string, ResourceState> = { R: crRec('name-2-aaaaaa', 3) };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayRollback([newer], state, 'S', { ...ctx, supersededResources: [] }, { revisionMoves });
     expect(ownedMovesOf(revisionMoves).get('R')?.get('name-1-aaaaaa')).toBe('name-2-aaaaaa');
     await replayRollback([older], state, 'S', ctx, { revisionMoves });
     expect(provider.update).toHaveBeenCalledTimes(2);

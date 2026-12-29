@@ -292,7 +292,10 @@ describe('the moved-id cleanup keeps an id a live resource still reads (#9470)',
       Res: record('name-2', NEW_PROPS, { attributes: { Arn: 'arn:aws:thing:::handle-2' } }),
       M: reader('arn:aws:thing:::handle-2'),
     };
-    const op = { ...movedOp, properties: NEW_PROPS };
+    const op = {
+      ...movedOp,
+      previousState: record('name-1', OLD_PROPS, { attributes: { Arn: 'arn:aws:thing:::handle-1' } }),
+    };
     await replay([op, { ...readerOp, properties: { Value: 'arn:aws:thing:::handle-2' } }], state, {
       orphan: ['M'],
     });

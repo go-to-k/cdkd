@@ -115,7 +115,7 @@ function* shapes(): Generator<Shape> {
 /** What X's arm did, for the per-arm floors. */
 const ARMS = [
   'revert',
-  'revert-left',
+  'readopt-left',
   'recreate',
   'recreate-type-change',
   'recreate-scope',
@@ -306,14 +306,16 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[]; creat
   const fromNew = shape.record === 'new' || shape.record === 'new+holder';
   const back =
     state['X'] !== undefined && key(state['X'].resourceType, state['X'].physicalId, state['X'].properties) === oldKey;
-  if (fromNew && back && twoCopies && result.failures === 0 && live.has(newKey)) {
+  // The moved-id cleanup keeps an id a live record still names (#9470): U, which no op changed.
+  const keptForU = shape.form === 'left' && shape.reader === 'via-unchanged';
+  if (fromNew && back && twoCopies && result.failures === 0 && live.has(newKey) && !keptForU) {
     out.push("X's old copy is back but its new copy was left in AWS");
   }
 
   const arms: Arm[] = [];
   const created = calls.includes('create X');
   const deletedNew = calls.includes(`delete X ${newId}`);
-  if (calls.includes('update X')) arms.push(shape.form === 'left' ? 'revert-left' : 'revert');
+  if (calls.includes('update X')) arms.push('revert');
   // #8674's shapes: the copies share the id.
   if (created && shape.typeChanged && !shape.renamed) arms.push('recreate-type-change');
   if (created && shape.scoped) arms.push('recreate-scope');
@@ -323,7 +325,8 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[]; creat
   else if (created) arms.push('recreate');
   if (!created && !calls.includes('update X') && deletedNew) {
     const unanswered = shape.oldCopy === 'unreadable' || shape.oldCopy === 'unknown';
-    arms.push(shape.pending && unanswered ? 'readopt-pending' : 'readopt');
+    if (shape.form === 'left') arms.push('readopt-left');
+    else arms.push(shape.pending && unanswered ? 'readopt-pending' : 'readopt');
   }
   if (sentR.includes(FRESH_ID)) arms.push('repoint');
   return { broken: out.map((v) => `${JSON.stringify(shape)}: ${v} [${calls.join(', ')}]`), arms, created };

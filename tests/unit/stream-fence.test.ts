@@ -325,7 +325,8 @@ describe('the fence assumes tests within a file run serially', () => {
       'these suites run concurrently, which the stream fence single buffer cannot ' +
         `serve correctly:\n  ${offenders.join('\n  ')}`
     ).toEqual([]);
-  });
+    // Reads every test file in the tree: a loaded CI runner needs more than the 5 s default.
+  }, 60_000);
 
   it('nothing turns concurrency on globally', () => {
     const config = stripComments(readFileSync(join(REPO_ROOT, 'vite.config.ts'), 'utf8'));

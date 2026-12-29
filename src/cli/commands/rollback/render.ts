@@ -51,6 +51,7 @@ import {
 } from '../../../deployment/rollback-executor/early-deleted-old.js';
 import { typeHasHiddenIds } from '../../../deployment/physical-id-classes.js';
 import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan.js';
+import { movedIdLeftForCleanup } from '../../../deployment/rollback-executor/plan/classify.js';
 import { plannedNewCopy } from '../../../deployment/rollback-executor/plan/new-copy.js';
 import {
   createRefusedForTakenName,
@@ -348,6 +349,13 @@ export function actionLabel(
     case 'orphan-flag':
       return `  - orphan   ${safe(op.logicalId)} (${safe(op.resourceType)}) [--orphan]`;
     case 'revert':
+      if (movedIdLeftForCleanup(op)) {
+        return (
+          `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
+          `[back to its old physical id, by an Update only if it was already sent its Delete or a later deploy changed it; the new one is deleted once the rollback completes, ` +
+          `unless its policy, a reader or an older failed deploy keeps it]`
+        );
+      }
       return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}${movedIdNote(op.resourceType)}`;
     case 'restore-policies':
       return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]`;

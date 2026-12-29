@@ -318,6 +318,9 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   if (o['oldPhysicalIdLeftForCleanup'] !== undefined && o['oldPhysicalIdLeftForCleanup'] !== true) {
     fail('oldPhysicalIdLeftForCleanup', o['oldPhysicalIdLeftForCleanup'], 'true when present');
   }
+  if (o['oldPhysicalIdDeleteSent'] !== undefined && o['oldPhysicalIdDeleteSent'] !== true) {
+    fail('oldPhysicalIdDeleteSent', o['oldPhysicalIdDeleteSent'], 'true when present');
+  }
   if (
     o['nameGeneration'] !== undefined &&
     !(
