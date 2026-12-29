@@ -109,7 +109,7 @@ export async function runCleanupPhase(
       remove: async () => {
         await retryCarried!(entry);
         if (removals !== undefined && stillListed(entry)) {
-          holdRemovalsOfRowLeft(entry, resources, removals, waiting);
+          holdRemovalsOfRowLeft(entry, sendable, resources, removals);
         }
       },
     };
@@ -124,7 +124,6 @@ export async function runCleanupPhase(
       holdRemovalsOfKeptRows([row], removals);
     }
   };
-  const waiting = new Set(carriedCopies.flatMap((copy) => copy.follows ?? []));
   try {
     await retryDeferredReplacedDeletes(
       engine.replacementRun,
@@ -169,53 +168,60 @@ export function holdRemovalsOfKeptRows(
   removals: CleanupRemovals & { held: Map<string, string> },
   except: ReadonlySet<string> = new Set()
 ): void {
-  const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   for (const row of keptRows) {
-    const named = recordDependencies(row).filter((dep) => dep !== row.logicalId);
-    const uses =
-      named.length > 0
-        ? named.filter((dep) => removed.has(dep))
-        : removals.removals
-            .filter((removal) =>
-              typesDeletedBefore(removal.resourceType).includes(row.state.resourceType)
-            )
-            .map((removal) => removal.logicalId);
-    // An old VPC Lambda's ENI holds the VpcConfig subnets and groups even when its dependencies
-    // omit them.
-    const vpcNames = lambdaVpcNames(row.state);
-    const retained = retainedReferences(row.state);
-    for (const removal of removals.removals) {
-      if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
-      if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
-    }
-    // A user owning a kept key is not deleted while that key exists.
-    for (const userName of heldKeyUserNames([row])) {
-      for (const removal of removals.removals) {
-        if (
-          removal.resourceType === 'AWS::IAM::User' &&
-          removal.physicalId?.toLowerCase() === userName
-        ) {
-          uses.push(removal.logicalId);
-        }
-      }
-    }
-    for (const dep of uses) {
+    for (const dep of removalsUsedBy(row, removals.removals)) {
       if (!removals.held.has(dep) && !except.has(dep)) removals.held.set(dep, row.logicalId);
     }
   }
 }
 
+function removalsUsedBy(
+  row: SupersededResourceRecord,
+  removals: CleanupRemovals['removals']
+): string[] {
+  const removed = new Set(removals.map((removal) => removal.logicalId));
+  const named = recordDependencies(row).filter((dep) => dep !== row.logicalId);
+  const uses =
+    named.length > 0
+      ? named.filter((dep) => removed.has(dep))
+      : removals
+          .filter((removal) =>
+            typesDeletedBefore(removal.resourceType).includes(row.state.resourceType)
+          )
+          .map((removal) => removal.logicalId);
+  // An old VPC Lambda's ENI holds the VpcConfig subnets and groups even when its dependencies
+  // omit them.
+  const vpcNames = lambdaVpcNames(row.state);
+  const retained = retainedReferences(row.state);
+  for (const removal of removals) {
+    if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
+    if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
+  }
+  // A user owning a kept key is not deleted while that key exists.
+  for (const userName of heldKeyUserNames([row])) {
+    for (const removal of removals) {
+      if (
+        removal.resourceType === 'AWS::IAM::User' &&
+        removal.physicalId?.toLowerCase() === userName
+      ) {
+        uses.push(removal.logicalId);
+      }
+    }
+  }
+  return uses;
+}
+
 /**
  * Holds what an old copy left in state uses: all of it for a custom resource whose own delete
- * failed; for one still waiting for removals of this pass, all but what a removal some copy
- * (`awaitedByAny`) waits for needs gone first. A record that stays holds nothing. Anything more
- * could keep both for good.
+ * failed; for one still waiting for removals of this pass, all but what those need gone first,
+ * through the copies using that too. A record that stays holds nothing. Anything more could keep
+ * both for good.
  */
 function holdRemovalsOfRowLeft(
   row: SupersededResourceRecord,
+  copies: readonly SupersededResourceRecord[],
   resources: Record<string, ResourceState>,
-  removals: CleanupRemovals & { held: Map<string, string> },
-  awaitedByAny: ReadonlySet<string>
+  removals: CleanupRemovals & { held: Map<string, string> }
 ): void {
   const awaited = supersededWaitsFor(row, resources);
   if (awaited.length === 0) {
@@ -224,12 +230,20 @@ function holdRemovalsOfRowLeft(
   }
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   if (!awaited.every((id) => removed.has(id))) return;
+  const awaitedByUsers = new Map<string, string[]>();
+  for (const copy of copies) {
+    const waitsFor = supersededWaitsFor(copy, resources);
+    if (waitsFor.length === 0) continue;
+    for (const used of removalsUsedBy(copy, removals.removals)) {
+      awaitedByUsers.set(used, [...(awaitedByUsers.get(used) ?? []), ...waitsFor]);
+    }
+  }
   const neededGone = new Set<string>();
-  const queue = [...awaitedByAny];
+  const queue = [...awaited];
   for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
     if (neededGone.has(id)) continue;
     neededGone.add(id);
-    queue.push(...(removals.order.get(id) ?? []));
+    queue.push(...(removals.order.get(id) ?? []), ...(awaitedByUsers.get(id) ?? []));
   }
   holdRemovalsOfKeptRows([row], removals, neededGone);
 }
