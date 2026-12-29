@@ -298,7 +298,7 @@ describe('bare logical id -> generated name (#5095)', () => {
     });
 
     const sentName = (): unknown =>
-      (mockGlueSend.mock.calls[0]![0] as CreateJobCommand).input.Name;
+      mockGlueSend.mock.calls.map(([command]) => command).find((c) => c instanceof CreateJobCommand)?.input.Name;
 
     it('a legacy stack sends the bare logical id', async () => {
       const result = await withStackScope(
