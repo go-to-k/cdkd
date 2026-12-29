@@ -417,6 +417,26 @@ describe('an in-use export read from an updating nested stack', () => {
         ),
     },
     {
+      name: 'an attribute of this stack no audit says stays, joined with a nested output',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              Resources: { A: param('/a', 'v'), B: param('/b', `v${n}`) },
+              Outputs: { Out: { Value: A_REF } },
+            }),
+          },
+          { 'Fn::Join': [':', [{ 'Fn::GetAtt': ['F', 'PortfolioName'] }, output('Kid', 'Out')]] },
+          {
+            F: {
+              Type: 'AWS::ServiceCatalog::Portfolio',
+              Properties: { Name: '/f', DisplayName: `d${n}`, ProviderName: 'p' },
+            },
+          }
+        ),
+    },
+    {
       name: 'an attribute no audit says stays',
       moves: true,
       at: (n) =>

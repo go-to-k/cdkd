@@ -256,6 +256,8 @@ async function valueMayChange(
     if (verdict === 'unmeasured') unmeasured = true;
   }
   unmeasured ||= [...referencedLogicalIds({ Value: read })].some(mayMove);
+  // A nested stack's plan lifts the refusal only when nothing else in the value is in doubt.
+  if (planned && (unmeasured || readsUpdatedCustomResource)) return 'changed';
   // Nothing may be claimed about a value the later comparison cannot see.
   const settled = (): 'deferred' | 'unmeasured' | 'planned' | 'unchanged' => {
     if (readsUpdatedCustomResource) return 'deferred';
