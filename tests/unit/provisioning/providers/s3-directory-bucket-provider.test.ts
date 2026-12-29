@@ -629,6 +629,16 @@ describe('S3DirectoryBucketProvider', () => {
       expect(mockSend.mock.calls[0][0]).toBeInstanceOf(HeadBucketCommand);
     });
 
+    it('takes the ARN HeadBucket reports without asking for the account', async () => {
+      const arn = 'arn:aws:s3express:us-east-1:123456789012:bucket/my-bucket--use1-az4--x-s3';
+      mockSend.mockResolvedValueOnce({ BucketArn: arn });
+      const result = await provider.import!(
+        makeInput({ knownPhysicalId: 'my-bucket--use1-az4--x-s3' })
+      );
+      expect(result?.attributes).toEqual({ Arn: arn });
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    });
+
     it('returns null when explicit name does not exist', async () => {
       const err = new Error('NotFound') as Error & { name: string };
       err.name = 'NotFound';

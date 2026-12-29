@@ -769,6 +769,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
       const { bag } = c.bags[0]!;
       const arm = { arm: c.bags[0]!.arm ?? c.arm, physicalId: c.physicalId } as TypeCase;
       const provider = c.provider();
+      let physicalId = c.physicalId;
       let created: Record<string, unknown> = {};
       let completed: Record<string, unknown> = {};
       const outcome = await withoutWaits(() =>
@@ -777,6 +778,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
           addOutputOverrides(FINISHED_READS(type, c.physicalId));
           const made = await provider.create('L', type, structuredClone(bag), { replayingState: true });
           created = made.attributes ?? {};
+          physicalId = made.physicalId;
           addOutputOverrides(TAG_READS(type, made.physicalId));
           addOutputOverrides(FINISHED_READS(type, made.physicalId));
           addOutputOverrides(BARE_COPY_READS(type, made.physicalId, bag));
@@ -789,11 +791,15 @@ describe('the re-create marker through every listed provider (#9625)', () => {
       expect(outcome).toMatchObject({ threw: false });
       const held = (bag: Record<string, unknown>): string[] =>
         Object.keys(bag).filter((key) => bag[key] !== undefined);
-      // An attribute `getAttribute` serves is read when a reference needs it.
-      const readable = provider.getAttribute === undefined ? [] : held(created);
-      expect(
-        held(created).filter((key) => !held(completed).includes(key) && !readable.includes(key))
-      ).toEqual([]);
+      const lost: string[] = [];
+      for (const key of held(created).filter((name) => !held(completed).includes(name))) {
+        // One `getAttribute` serves is read when a reference needs it.
+        const read = await Promise.resolve(provider.getAttribute?.(physicalId, type, key, 'L')).catch(
+          () => undefined
+        );
+        if (read === undefined || read === null) lost.push(key);
+      }
+      expect(lost).toEqual([]);
     });
   }
 
