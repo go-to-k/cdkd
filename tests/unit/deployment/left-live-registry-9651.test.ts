@@ -451,6 +451,38 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     expect(refusal).not.toContain('on every re-run');
   });
 
+  it('a new copy a waiting copy reads waits for it, and both go once nothing holds the waiting one', async () => {
+    const noEcho = { noEchoLeaves: [['Secret']] };
+    reverted.set('R2', 'r2-1');
+    const y = replaced(
+      'Y',
+      CR,
+      record('y-old', { ServiceToken: TOKEN, V: 'a' }, noEcho),
+      record('y-new', { ServiceToken: TOKEN, V: 'b' }, noEcho)
+    );
+    const x = replaced(
+      'X',
+      CR,
+      record('x-old', { ServiceToken: TOKEN, V: 'y-old' }, { ...noEcho, dependencies: ['Y'] }),
+      record('x-new', { ServiceToken: TOKEN, V: 'y-new' }, { ...noEcho, dependencies: ['Y'] })
+    );
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+      dependencies: ['X'],
+      ...noEcho,
+    });
+    const state: Record<string, ResourceState> = {
+      Y: record('y-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
+      X: record('x-new', { ServiceToken: TOKEN, V: 'y-new' }, { ...noEcho, dependencies: ['Y'] }),
+      R2: { ...r2.current },
+    };
+    await replayRollback([y, x, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).toContain('delete R2 r2-2');
+    expect(calls).toContain('delete X x-new');
+    expect(calls).toContain('delete Y y-new');
+    expect(calls.indexOf('delete X x-new')).toBeLessThan(calls.indexOf('delete Y y-new'));
+    expect(printed.warn.some((l) => l.includes('left in AWS by this rollback without a record'))).toBe(false);
+  });
+
   it('an interrupt flush keeps an unlistable new copy an unlisted moved-off id still queued reads', async () => {
     const noEcho = { noEchoLeaves: [['Secret']] };
     reverted.set('R2', 'r2-1');

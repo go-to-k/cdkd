@@ -109,7 +109,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   // The provider deletes the record's copy itself: the delete gate decides it first.
   const refuseIfHeld = (copy?: ReplacementCopy): void => {
     const target = {
-      kind: 'moved-off' as const,
+      kind: 'in-update-old' as const,
       logicalId,
       physicalId: current.physicalId,
       record: current,

@@ -57,6 +57,8 @@ export interface LeftLiveReader {
    * a failure: a new-copy delete does not keep for it, as CloudFormation does not.
    */
   readonly byPolicy?: true;
+  /** A new copy whose deferred delete has not been decided yet: it holds only until then. */
+  readonly waiting?: true;
 }
 
 export type LeftLiveReaders = LeftLiveReader[];
@@ -204,7 +206,7 @@ export function noteLeftLiveCopy(
 /**
  * The logical ids whose copy, live in AWS and recorded nowhere, depends on `targetId`: `leftLive`,
  * a copy this pass noted, and `queued`, a moved-off id (listed or not) the cleanup deletes last
- * unless a reader keeps it. A failed op's attempt and a saved read are not copies: the failed op's own
+ * unless a reader keeps it, or a new copy whose deferred delete is still undecided. A failed op's attempt and a saved read are not copies: the failed op's own
  * revert decides for it, and an attempt is never settled.
  */
 export function leftLiveCopyReaders(
@@ -224,17 +226,21 @@ export function leftLiveCopyReaders(
           r.attempt === undefined &&
           r.saved === undefined &&
           r.byPolicy === undefined &&
+          r.waiting === undefined &&
           reads(r.logicalId, r.record)
       )
     ),
-    queued: ids(queue.pending.filter((p) => reads(p.logicalId, p.sent))),
+    queued: ids([
+      ...queue.pending.filter((p) => reads(p.logicalId, p.sent)),
+      ...queue.leftLiveReaders.filter((r) => r.waiting === true && reads(r.logicalId, r.record)),
+    ]),
   };
 }
 
 /** Adds, in place, each reader not noted yet: every queue of the run shares the array. */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
-    JSON.stringify([r.logicalId, r.attempt ?? null, r.record]);
+    JSON.stringify([r.logicalId, r.attempt ?? null, r.waiting ?? null, r.record]);
   const seen = new Set(leftLive.map(key));
   for (const reader of readers) {
     if (seen.has(key(reader))) continue;

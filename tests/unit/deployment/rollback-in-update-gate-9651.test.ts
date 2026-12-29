@@ -40,7 +40,7 @@ function hooksFor(
   physicalId: string,
   previous: Record<string, unknown>,
   desired: Record<string, unknown>,
-  reader: 'none' | 'left-live' | 'queued' | 'unrelated'
+  reader: 'none' | 'left-live' | 'queued' | 'unrelated' | 'policy'
 ): { context: UpdateContext; queue: MovedIdCleanupQueue } {
   const queue = newMovedIdCleanupQueue({});
   const reads: ResourceState = {
@@ -53,6 +53,8 @@ function hooksFor(
   if (reader === 'left-live' || reader === 'unrelated') {
     queue.leftLiveReaders.push({ logicalId: 'L', record: reads });
   }
+  // CloudFormation deletes the copy under a reader a Retain policy left.
+  if (reader === 'policy') queue.leftLiveReaders.push({ logicalId: 'L', record: reads, byPolicy: true });
   if (reader === 'queued') {
     queue.pending.push({ logicalId: 'K', sent: reads, superseded: undefined } as never);
   }
@@ -111,7 +113,7 @@ const NO_OWN_OLD_DELETE: Record<string, string> = {
   'wait-condition-handle-provider.ts': 'replaces a placeholder id no resource stands behind',
 };
 
-const READERS = ['left-live', 'queued', 'none', 'unrelated'] as const;
+const READERS = ['left-live', 'queued', 'none', 'unrelated', 'policy'] as const;
 const holds = (reader: (typeof READERS)[number]): boolean =>
   reader === 'left-live' || reader === 'queued';
 

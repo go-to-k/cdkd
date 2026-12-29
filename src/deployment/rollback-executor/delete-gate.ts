@@ -24,6 +24,7 @@ export type GatedDeleteKind =
   | 'readopt'
   | 'created'
   | 'moved-off'
+  | 'in-update-old'
   | 'recreate-leftover'
   | 'failed-create';
 
@@ -72,7 +73,20 @@ export function registryHolders(
     case 'readopt':
     case 'created':
       return leftLiveCopyReaders(registry, target.logicalId);
-    case 'moved-off': {
+    case 'moved-off':
+    case 'in-update-old': {
+      // A provider's own in-update replacement is a new copy's delete to CloudFormation: a copy a
+      // policy left, an attempt or a saved read does not hold it.
+      const leftLiveReaders =
+        target.kind === 'moved-off'
+          ? registry.leftLiveReaders
+          : registry.leftLiveReaders.filter(
+              (r) =>
+                r.attempt === undefined &&
+                r.saved === undefined &&
+                r.byPolicy === undefined &&
+                r.waiting === undefined
+            );
       const moved = target.record ?? { physicalId: target.physicalId };
       const rows: SupersededResourceRecord[] = registry.pending.map((p) => ({
         logicalId: p.logicalId,
@@ -91,8 +105,16 @@ export function registryHolders(
               },
             };
       return {
-        leftLive: movedIdReaders(target.logicalId, moved, restored, [], registry.leftLiveReaders),
-        queued: movedIdReaders(target.logicalId, moved, restored, rows, []),
+        leftLive: movedIdReaders(target.logicalId, moved, restored, [], leftLiveReaders),
+        queued: movedIdReaders(
+          target.logicalId,
+          moved,
+          restored,
+          rows,
+          target.kind === 'moved-off'
+            ? []
+            : registry.leftLiveReaders.filter((r) => r.waiting === true)
+        ),
       };
     }
     case 'recreate-leftover':
@@ -112,13 +134,17 @@ export function registryHolders(
                 r.attempt === undefined &&
                 r.saved === undefined &&
                 r.byPolicy === undefined &&
+                r.waiting === undefined &&
                 reads(r.logicalId, r.record)
             )
             .map((r) => r.logicalId)
         ),
-        queued: sorted(
-          registry.pending.filter((p) => reads(p.logicalId, p.sent)).map((p) => p.logicalId)
-        ),
+        queued: sorted([
+          ...registry.pending.filter((p) => reads(p.logicalId, p.sent)).map((p) => p.logicalId),
+          ...registry.leftLiveReaders
+            .filter((r) => r.waiting === true && reads(r.logicalId, r.record))
+            .map((r) => r.logicalId),
+        ]),
       };
     }
   }

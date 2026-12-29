@@ -58,6 +58,9 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
       // An attempt's leaves may land on any resource: its dependencies say nothing.
       if (shape === 'attempt') return read === 'names-id' || read === 'both';
       return read === 'both';
+    case 'in-update-old':
+      // A provider's in-update delete is CloudFormation's new-copy delete: failures only.
+      return shape === 'unrecorded' && read === 'both';
     case 'recreate-leftover':
     case 'failed-create':
       // A physical id made this run: only a copy left by a failure, depending on it and holding
@@ -66,13 +69,15 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
   }
 }
 
-const KINDS: GatedDeleteKind[] = ['new-copy', 'readopt', 'created', 'moved-off', 'recreate-leftover', 'failed-create'];
+const KINDS: GatedDeleteKind[] = ['new-copy', 'readopt', 'created', 'moved-off', 'in-update-old', 'recreate-leftover', 'failed-create'];
 const READS: Read[] = ['depends', 'names-id', 'both', 'neither'];
 const target = (kind: GatedDeleteKind): GatedDeleteTarget => ({
   kind,
   logicalId: 'T',
   physicalId: 't-id',
-  ...(kind === 'moved-off' && { record: { physicalId: 't-id', attributes: {} } }),
+  ...((kind === 'moved-off' || kind === 'in-update-old') && {
+    record: { physicalId: 't-id', attributes: {} },
+  }),
 });
 
 describe('registryHolders: one verdict per kind over every registry entry (#9651)', () => {
