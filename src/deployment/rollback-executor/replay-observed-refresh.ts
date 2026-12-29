@@ -1,7 +1,9 @@
 import {
+  withDeclaredTagsWhereNeverRead,
   settleUnreadKeysAtCapture,
   unreadKeyOf,
   withUnreadFromBaseline,
+  withoutUnreadAt,
 } from '../../provisioning/unread-keys.js';
 import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -76,12 +78,7 @@ import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-
 import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import {
-  changedTagKeys,
-  hasReadTags,
-  withNewerUnsentTags,
-  withStaleTagsMasked,
-} from '../unsent-tags.js';
+import { changedTagKeys, withNewerUnsentTags, withStaleTagsMasked } from '../unsent-tags.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -851,14 +848,17 @@ async function withNewestSnapshot(
     if (Object.hasOwn(now, key)) observed[key] = now[key];
     else delete observed[key];
   }
-  let merged = observed;
+  let merged: Record<string, unknown> = observed;
   if (before !== undefined) {
+    // Only the older baseline can hold tags that an older cdkd never read.
+    merged = withDeclaredTagsWhereNeverRead(observed, record, now);
     const { resourceType, properties: after } = record;
     for (const key of changedTagKeys(resourceType, bags, after)) {
       if (refresh.sent?.names.has(key)) continue;
-      // What either capture could not read is unknown, not absent.
-      if (!hasReadTags(record, key, now) || !hasReadTags(current!, key, before)) continue;
-      merged = withNewerUnsentTags(merged, now, { resourceType, key, before: bags, after });
+      // What the newer capture could not read is unknown, not absent.
+      const newer = withoutUnreadAt(now, current!, key);
+      if (newer === undefined) continue;
+      merged = withNewerUnsentTags(merged, newer, { resourceType, key, before: bags, after });
     }
   }
   const newest = { ...record, observedProperties: merged };

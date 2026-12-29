@@ -268,6 +268,14 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'redact the read first',
   },
   {
+    file: 'src/provisioning/unread-keys.ts',
+    fn: 'putDeclaredTagsWhereNeverRead',
+    count: 1,
+    reason:
+      'the tags the stored record declares, in state form already, take the place of an empty list its ' +
+      'baseline holds for tags never read (go-to-k/cdkd#9665)',
+  },
+  {
     file: 'src/deployment/rollback-executor/prior-baseline.ts',
     fn: 'withPriorSnapshot',
     count: 1,
@@ -479,6 +487,34 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'a stored Firehose S3 block moves to the key the record declares, values unchanged (#8848)',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withNewestSnapshot',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the stored baselines of the journal and of the state, mixed by key and tag, with the declared tags where neither read them (#9634, #9665)',
+  },
+  {
+    file: 'src/deployment/rollback-executor/revision-readers.ts',
+    fn: 'readersToRepoint',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored baseline whose recorded revision ids are replaced by the ones that exist now',
+  },
+  {
+    file: 'src/deployment/rollback-executor/revision-readers.ts',
+    fn: 'withRevisionReaderProperties',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: "the journal's stored baseline whose recorded revision ids are replaced by the ones that exist now",
+  },
+  {
+    file: 'src/provisioning/unread-keys.ts',
+    fn: 'putDeclaredTagsWhereNeverRead',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a replica whose tags the baseline never read takes the tags the record declares (#9665)',
   },
   {
     file: 'src/cli/commands/scrub/twin-references.ts',

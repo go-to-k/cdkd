@@ -38,10 +38,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'with no baseline, split out of `drainObservedCaptures`; see UNREDACTED_AT_SITE below.',
   },
   'src/provisioning/unread-keys.ts': {
-    sites: 2,
+    sites: 3,
     why:
-      'NOT a persisted read (go-to-k/cdkd#9150): a local alias in `settleUnreadKeysAtCapture`, and ' +
-      'the in-memory copy `withFailedTagCaptureUnread` hands the comparator, without its `Tags`.',
+      'NOT a persisted read (go-to-k/cdkd#9150): a local alias in `settleUnreadKeysAtCapture`, ' +
+      'the in-memory copy `withFailedTagCaptureUnread` hands the comparator, without its `Tags`, ' +
+      'and the recorded template tags, in state form already, that `putDeclaredTagsWhereNeverRead` ' +
+      'puts into the earlier baseline.',
   },
   'src/provisioning/cloud-control/versioned-read-members.ts': {
     sites: 2,
@@ -290,6 +292,8 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
 };
 
 const UNREDACTED_AT_SITE: Readonly<Record<string, string>> = {
+  'src/provisioning/unread-keys.ts':
+    'No AWS read: `putDeclaredTagsWhereNeverRead` copies tags of the stored `properties`, which hold references and masks, never a resolved value (go-to-k/cdkd#9665).',
   'src/deployment/deploy-engine/observed-capture.ts':
     'The deploy path redacts at its single persist CHOKE POINT — every ' +
     '`stateBackend.saveState` in the engine goes through `withParentInfo` -> ' +
@@ -360,7 +364,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(60);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(61);
     expect(Object.keys(EXPECTED)).toHaveLength(36);
   });
 
@@ -383,11 +387,12 @@ describe('observedProperties write population (issue #2828)', () => {
       ).toBe(true);
     }
 
-    expect(assignments.length).toBe(8);
+    expect(assignments.length).toBe(9);
   });
 
   it('the allow-list stays at exactly its entries, and names files that still exist', () => {
     expect(Object.keys(UNREDACTED_AT_SITE)).toEqual([
+      'src/provisioning/unread-keys.ts',
       'src/deployment/deploy-engine/observed-capture.ts',
       'src/deployment/deploy-engine/observed-capture-expected.ts',
       'src/deployment/deploy-engine/observed-capture-unapplied.ts',

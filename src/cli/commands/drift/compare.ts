@@ -215,7 +215,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const unreadNow = new Set([
     ...(readContext?.unreadKeys ?? []),
     ...unreadElementsAtCaptureOf(resource),
-    ...(captured !== args.resource ? ['Tags'] : []),
+    ...(captured.observedProperties !== args.resource.observedProperties ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
   // `--revert` and `--accept` address the read by the keys of the resolved baseline.

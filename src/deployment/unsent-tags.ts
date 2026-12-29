@@ -5,12 +5,6 @@
  */
 import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
 import { OWN_TAGS, tagsRemovedIn, type TagSend } from '../provisioning/tag-sends.js';
-import {
-  unreadAtCaptureOf,
-  unreadKeyOf,
-  withFailedTagCaptureUnread,
-} from '../provisioning/unread-keys.js';
-import type { ResourceState } from '../types/state.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { isIntrinsic, setOwn, tagMap } from './expected-baseline.js';
@@ -88,12 +82,6 @@ const isSentFrom = (
   declared: ReadonlyMap<string, Tag>,
   name: string
 ): boolean => starts.some((bag) => !sameTag(bag!.get(name), declared.get(name), true));
-
-/** Whether the baseline of `record` shows the tags at `key`: a capture may have failed to read them. */
-export function hasReadTags(record: ResourceState, key: string, read: Readonly<Bag>): boolean {
-  const known = withFailedTagCaptureUnread(record, read);
-  return !unreadAtCaptureOf(known).some((name) => unreadKeyOf(name) === key);
-}
 
 /** The properties with tags that a write changed. */
 export function changedTagKeys(
