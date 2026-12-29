@@ -72,9 +72,13 @@ export async function spelledReferencesVerdict(
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
   if (recorded === undefined) return 'unrecorded';
   const sent = digestsOf(recorded);
-  return now.used.every((input) => sent.includes(input.digest) || sent.includes(input.unnamed))
-    ? 'same'
-    : 'moved';
+  const others = now.used.filter(
+    (input) => !sent.includes(input.digest) && !sent.includes(input.unnamed)
+  );
+  if (others.length === 0) return 'same';
+  const unrecorded = ({ output }: (typeof others)[number]): boolean =>
+    output !== undefined && !sent.some((digest) => digest.startsWith(output));
+  return others.every(unrecorded) ? 'unrecorded' : 'moved';
 }
 
 /**
@@ -121,8 +125,8 @@ export function unrecordedReferencesNote(logicalId: string, key: string, updated
   return (
     safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is ` +
     (updated
-      ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, the update planned for this resource sends that change too.'
-      : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
+      ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret, or an output of a nested stack it reads changed, since the last deploy, the update planned for this resource sends that change too.'
+      : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret, or an output of a nested stack it reads changed, since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
   );
 }
 

@@ -381,7 +381,14 @@ export async function nestedOutputInput(
 ): Promise<InputForm> {
   const outputClass = await stackOutputClass(stackLogicalId, attribute, walk);
   if (outputClass === 'unread') throw new UnknownInput();
-  if (outputClass !== 'clean') return { form: node, concrete: false };
+  if (outputClass !== 'clean') {
+    const text =
+      attribute === undefined
+        ? undefined
+        : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
+    walk.spelled?.push({ node, text, output: true, used: walk.unused !== true });
+    return { form: node, concrete: false };
+  }
   return resolvedInput(node, walk);
 }
 
@@ -392,11 +399,12 @@ export interface SpelledTexts {
    * The digests of the inputs the property takes, each also as it is recorded where its reference
    * could not be named. Compare only; never record.
    */
-  used: ReadonlyArray<{ digest: string; unnamed: string }>;
+  used: ReadonlyArray<{ digest: string; unnamed: string; output?: string }>;
 }
 
 const UNNAMED_DIGEST = '?';
 
+const OUTPUT_DIGEST = '@';
 export const isUnnamed = (digest: string): boolean => digest.startsWith(UNNAMED_DIGEST);
 
 export async function maskedInputFingerprint(
@@ -413,7 +421,12 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
       .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, ...value }))
       .digest('hex');
   const unnamed = ({ node }: SpelledInput): string => `${UNNAMED_DIGEST}${hash({ node })}`;
-  const named = ({ node, text }: SpelledInput): string => hash({ node, text });
+  // Keyed by its node: only a digest of the same output tells whether its text moved.
+  const outputKey = ({ node }: SpelledInput): string => `${OUTPUT_DIGEST}${hash({ node })}:`;
+  const named = (input: SpelledInput): string => {
+    const digest = hash({ node: input.node, text: input.text });
+    return input.output ? `${outputKey(input)}${digest}` : digest;
+  };
   const digests = spelled.map((input) =>
     input.text === undefined ? unnamed(input) : named(input)
   );
@@ -421,7 +434,11 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
     entry: `${SPELLED_FINGERPRINT_PREFIX}${[...new Set(digests)].sort().join(',')}`,
     used: spelled
       .filter((input) => input.used && input.text !== undefined)
-      .map((input) => ({ digest: named(input), unnamed: unnamed(input) })),
+      .map((input) => ({
+        digest: named(input),
+        unnamed: unnamed(input),
+        ...(input.output && { output: outputKey(input) }),
+      })),
   };
 }
 

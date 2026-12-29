@@ -32,6 +32,8 @@ export interface MaskedInputSources {
     node: unknown
   ): Promise<{ value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean }>;
   childTemplate?: ChildTemplateLoader | undefined;
+  /** The text a nested stack's row records for an output, its secrets as references. */
+  nestedOutputText?: ((logicalId: string, attribute: string) => string | undefined) | undefined;
   passedSecretMacs?: PassedSecretMacSources | undefined;
   /** Parameters whose parent passes the value of a public reference. */
   passedPublic?: ReadonlySet<string> | undefined;
@@ -202,6 +204,8 @@ export type Taint = 'clean' | 'tainted' | 'unknown';
 /** `used` never reaches a record: it can follow the verdict of a condition over a secret. */
 export interface SpelledInput {
   node: unknown;
+  /** A nested stack's output. Records of an earlier cdkd have no digest for one. */
+  output?: true;
   /** Absent where a parent passes a secret whose reference it cannot name. */
   text?: unknown;
   used: boolean;

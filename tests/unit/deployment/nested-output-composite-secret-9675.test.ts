@@ -178,6 +178,11 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
     for (const added of ['new-', 'newer-']) {
       expect(await deployWith(w, shape, added)).toBeUndefined();
       expect(await readRoot(w)).toBe(`${added}${text}`);
+      // Nothing tells what an older record was sent: the readers follow from the next change on.
+      if (!old || added === 'newer-') {
+        expect(sentTo(w, 'K')['B']).toBe(`${added}${text}`);
+        expect(sentTo(w, 'L')['B']).toBe(`${added}${text}`);
+      }
       expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
     }
   });
@@ -315,6 +320,77 @@ describe('a value picked from a mapping', () => {
     };
     const picked = { 'Fn::Base64': { 'Fn::FindInMap': ['M', 'a', 'b'] } };
     expect(carriesWholeSecrets(own, { 'Fn::Join': ['', ['x-', picked]] })).toBe(expected);
+describe('a reader of a nested output whose text changed', () => {
+  const shape = 'text around a passed text';
+  const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
+
+  it('is sent by the next deploy when the one that changed the text failed before it', async () => {
+    const w = new World();
+    expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
+    const changed = prefixed(w, shape, 'new-') as { Resources: Record<string, Bag> };
+    changed.Resources['Broken'] = { ...holding({ B: { 'Fn::GetAtt': ['Gone', 'Arn'] } }), DependsOn: ['C'] };
+    changed.Resources['K']!['DependsOn'] = ['Broken'];
+    expect(await w.deploy(changed, { noRollback: true } as never)).toBeInstanceOf(Error);
+    expect(sentTo(w, 'K')['B']).toBe(text);
+    expect(await deployWith(w, shape, 'new-')).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe(`new-${text}`);
+    w.sent.length = 0;
+    expect(await deployWith(w, shape, 'new-')).toBeUndefined();
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe('readers of a nested output, deploy after deploy', () => {
+  /** `queue` names a resource whose name the output holds; `other` is a resource nothing reads. */
+  const stackOf = (w: World, { queue = 'q-one', other = 'x', passed = `u:${TOKEN}`, deep = false } = {}): Bag => {
+    const leaf = {
+      Parameters: P,
+      Resources: {
+        Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: queue } },
+        F: holding({ A: other }),
+      },
+      Outputs: { Out: { Value: { 'Fn::Sub': 'db://${P}@${Q.QueueName}' } } },
+    };
+    const middle = {
+      Parameters: P,
+      Resources: { G: w.nested(leaf, { P: { Ref: 'P' } }) },
+      Outputs: { Out: { Value: { 'Fn::Sub': 'm-${G.Outputs.Out}' } } },
+    };
+    return {
+      Resources: {
+        C: w.nested(deep ? middle : leaf, { P: passed }),
+        K: holding({ B: { 'Fn::Sub': 'x-${C.Outputs.Out}' }, Own: 'k' }),
+      },
+      Outputs: { Root: { Value: OUT } },
+    };
+  };
+  const sentK = (w: World): unknown[] => w.sent.filter(({ id }) => id === 'K');
+
+  it.each([false, true])('sends only what changed (two nested stacks: %s)', async (deep) => {
+    const w = new World();
+    const at = (name: string): string => `x-${deep ? 'm-' : ''}db://u:${PLAIN}@${name}`;
+    expect(await w.deploy(stackOf(w, { deep }))).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe(at('q-one'));
+    for (const options of [{}, { other: 'y' }, { other: 'y' }]) {
+      expect(await w.deploy(stackOf(w, { deep, ...options }))).toBeUndefined();
+      expect(sentK(w)).toEqual([]);
+    }
+    expect(await w.deploy(stackOf(w, { deep, other: 'y', queue: 'q-two' }))).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe(at('q-two'));
+    expect(await w.deploy(stackOf(w, { deep, other: 'y', queue: 'q-two' }))).toBeUndefined();
+    expect(sentK(w)).toEqual([]);
+    expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
+  });
+
+  it('sends nothing over a record that does not tell what was sent, then the next change', async () => {
+    const w = new World();
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    const record = w.states.get('R')!.resources['K']!;
+    delete record.maskedPropertySpelledFingerprints;
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    expect(sentK(w)).toEqual([]);
+    expect(await w.deploy(stackOf(w, { queue: 'q-two' }))).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe(`x-db://u:${PLAIN}@q-two`);
   });
 });
 

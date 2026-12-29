@@ -62,6 +62,14 @@ export function diffInputSources({
     parameterInput: classified.parameterInput,
     conditions,
     childTemplate: childTemplateLoader(options.nestedTemplates),
+    // Only what a deploy checked: no row of a preview is written by this run.
+    nestedOutputText: (logicalId, attribute) => {
+      const row = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+      const text = row?.attributes?.[attribute];
+      return row?.wholeReferenceOutputs?.includes(attribute) && typeof text === 'string'
+        ? text
+        : undefined;
+    },
     resolve: async (node: unknown) => {
       const secrets: RecordedSecretValues = new Map();
       const value = await resolver.resolve(structuredClone(node), {
