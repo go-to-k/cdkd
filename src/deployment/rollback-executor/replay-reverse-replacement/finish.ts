@@ -7,7 +7,8 @@ import {
 import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
-import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
+import { replayStackMask, settledReadersWhy } from '../replay-scope.js';
+import { sendGatedDelete } from '../delete-gate.js';
 import {
   noteDeletedCopy,
   stillNamingNewCopy,
@@ -44,11 +45,11 @@ import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.j
 import { holdRetainedNewKey } from '../readopt-keep.js';
 import { heldCopyRemedy, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
-import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
+import { recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
-import { markedReplayDelete, noteRecreatedRecord } from '../replay-delete-marks.js';
+import { noteRecreatedRecord } from '../replay-delete-marks.js';
 import { noteNewCopyKept, noteOldCopyRecreated } from '../reversal-stamp.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
@@ -358,45 +359,38 @@ export async function finishReverseReplacement(
           secrets,
           ctx.logOnlyNeedlesFor?.(op.logicalId),
         ]);
-        const sendDeleteNewAfterRecreate = () =>
-          withReplayDeletePrinting(s, () =>
-            deleteNewAfterRecreateRoute.provider.delete(
-              op.logicalId,
-              current.physicalId,
-              op.resourceType,
-              newDeleteProps,
-              {
-                expectedRegion: ctx.region,
-                maskStackSecretNames: replayStackMask(s),
-                stackHoldersStillAttached: true,
-                ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
-                ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-                deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-                supersededCopy: true,
-                recordedAttributes: newCopyDeleteAttributes(
-                  op.resourceType,
-                  current.attributes,
-                  op.oldDeletedBeforeCreate,
-                  op.previousState?.attributes
-                ),
-                recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-                recordedNoEchoLeaves: current.noEchoLeaves,
-                recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-                recordedCustomResourceStackId: current.customResourceStackId,
-                ...owedDeleteContext(current),
-                maskSecrets: mask,
-              }
-            )
-          );
         // The step's save above may not have landed: the marker names the record first.
-        const deleteNewAfterRecreate = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-          deleteWithRollbackRetry(
-            deleteNewAfterRecreateRoute.provider,
-            sendDeleteNewAfterRecreate,
-            op.logicalId,
-            s
-          )
-        );
+        const deleteNewAfterRecreate = await sendGatedDelete({
+          target: { kind: 'new-copy', logicalId: op.logicalId, physicalId: current.physicalId },
+          registry: s.movedIdCleanups,
+          provider: deleteNewAfterRecreateRoute.provider,
+          resourceType: op.resourceType,
+          properties: newDeleteProps,
+          context: {
+            expectedRegion: ctx.region,
+            maskStackSecretNames: replayStackMask(s),
+            stackHoldersStillAttached: true,
+            ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
+            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+            supersededCopy: true,
+            recordedAttributes: newCopyDeleteAttributes(
+              op.resourceType,
+              current.attributes,
+              op.oldDeletedBeforeCreate,
+              op.previousState?.attributes
+            ),
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            recordedNoEchoLeaves: current.noEchoLeaves,
+            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
+            maskSecrets: mask,
+          },
+          printing: s,
+          retry: s,
+          marks: { marks: ctx.deleteMarks },
+        });
         throwIfDeleteSkipped(
           deleteNewAfterRecreate,
           op.logicalId,

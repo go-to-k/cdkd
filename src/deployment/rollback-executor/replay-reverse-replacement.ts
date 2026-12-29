@@ -274,7 +274,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     // Save now: a re-create that AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
     const settled = { logicalId: op.logicalId, supersededAt: 0, state };
-    if (s.movedIdCleanups?.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
+    if (s.movedIdCleanups.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
     unconfirmedFoundGone = op.oldResourceMaySurvive === 'unconfirmed';
     logger.info(
       safeMsg`  Rollback: the old resource of ${safe(op.logicalId)} (${mask(String(displayPhysicalId(prev.resourceType, prev.physicalId)))}) is gone — re-creating it`

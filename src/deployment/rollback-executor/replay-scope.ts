@@ -54,7 +54,7 @@ export interface ReplayOpScope {
   readonly createdInSegment: ReadonlySet<string>;
   createRollbackRoute: 'sdk' | 'cc-api' | undefined;
   readonly deferral: ReplayDeferral | undefined;
-  readonly movedIdCleanups?: MovedIdCleanupQueue | undefined;
+  readonly movedIdCleanups: MovedIdCleanupQueue;
   readonly readersOnNewCopy?: ((peek?: boolean) => NewCopyReaders) | undefined;
   readonly moves?: ReplayMoves | undefined;
 }

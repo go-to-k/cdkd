@@ -20,10 +20,10 @@ import {
   supersededKeptRemedy,
 } from '../superseded-resources.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
-import { replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import { replayStackMask } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
-import { deleteWithRollbackRetry } from './replay-retry.js';
+import { sendGatedDelete } from './delete-gate.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
@@ -191,12 +191,11 @@ function readsMovedId(
  * `supersededResources` records it: the cleanup and the new-copy checks see it only here.
  */
 export function noteLeftLiveCopy(
-  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'> | undefined,
+  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'>,
   logicalId: string,
   record: ResourceState,
   how: 'policy' | 'unrecorded'
 ): void {
-  if (queue === undefined) return;
   noteLeftLive(queue.leftLiveReaders, [
     { logicalId, record, ...(how === 'policy' && { byPolicy: true as const }) },
   ]);
@@ -295,12 +294,12 @@ export function attemptReader(op: AttemptSource, heldByRun = false): LeftLiveRea
 
 /** `DeletionPolicy: Retain` leaves a failed CREATE in AWS, its record and what it sent. */
 export function noteRetainedCreate(
-  leftLive: LeftLiveReaders | undefined,
+  leftLive: LeftLiveReaders,
   op: FailedOperation,
   record: ResourceState | undefined
 ): void {
   const attempt = attemptReader(op);
-  noteLeftLive(leftLive ?? [], [
+  noteLeftLive(leftLive, [
     ...(record === undefined ? [] : [{ logicalId: op.logicalId, record, byPolicy: true as const }]),
     ...(attempt === undefined ? [] : [attempt]),
   ]);
@@ -438,7 +437,7 @@ function dependentsFirst(entries: readonly MovedIdCleanup[]): MovedIdCleanup[] {
  * BEFORE the delete.
  */
 export async function queueMovedIdCleanup(
-  queue: MovedIdCleanupQueue | undefined,
+  queue: MovedIdCleanupQueue,
   scope: {
     ctx: Pick<RollbackExecutorContext, 'logger' | 'skipFinalSnapshot'>;
     result: Pick<RollbackReplayResult, 'warnings'>;
@@ -465,7 +464,7 @@ export async function queueMovedIdCleanup(
   ) {
     noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
   }
-  if (queue === undefined || answer?.oldPhysicalIdLeftForCleanup !== true) return;
+  if (answer?.oldPhysicalIdLeftForCleanup !== true) return;
   if (scope.stateResources[logicalId]?.physicalId === sent.physicalId) return;
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
   const policy = sent.updateReplacePolicy;
@@ -535,8 +534,11 @@ export async function runMovedIdCleanups(
 ): Promise<void> {
   const { stateResources, stackName, ctx, result, afterOp } = scope;
   const { logger } = ctx;
+  // Undecided entries stay queued, so every delete's gate sees them.
   const entries = dependentsFirst(queue.pending.splice(0));
+  queue.pending.push(...entries);
   for (const entry of entries) {
+    queue.pending.splice(queue.pending.indexOf(entry), 1);
     const { logicalId, sent, mask, superseded } = entry;
     const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
     const untracked = (why: string): void => {
@@ -650,36 +652,35 @@ export async function runMovedIdCleanups(
         [entry.secrets, ctx.logOnlyNeedlesFor?.(logicalId)],
         sent
       );
-      const sendOutcome = () =>
-        withReplayDeletePrinting(
-          {
+      const outcome = await sendGatedDelete({
+        target: { kind: 'moved-off', logicalId, physicalId: sent.physicalId, record: sent },
+        registry: queue,
+        provider: entry.provider,
+        resourceType: sent.resourceType,
+        properties: sentProperties,
+        context: {
+          expectedRegion: ctx.region,
+          maskStackSecretNames: replayStackMask({
             ctx,
-            op: { logicalId, changeType: 'UPDATE', resourceType: sent.resourceType },
+            op: { logicalId },
             secrets: entry.secrets,
-          },
-          () =>
-            entry.provider.delete(logicalId, sent.physicalId, sent.resourceType, sentProperties, {
-              expectedRegion: ctx.region,
-              maskStackSecretNames: replayStackMask({
-                ctx,
-                op: { logicalId },
-                secrets: entry.secrets,
-              }),
-              deletionPolicy: replacementDeletePolicy(sent.updateReplacePolicy),
-              supersededCopy: true,
-              recordedAttributes: sent.attributes,
-              recordedCreateOnlyDrops: sent.acceptedCreateOnlyDrops,
-              recordedNoEchoLeaves: sent.noEchoLeaves,
-              recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
-              recordedCustomResourceStackId: sent.customResourceStackId,
-              ...owedDeleteContext(sent),
-              maskSecrets: mask,
-            })
-        );
-      const outcome = await deleteWithRollbackRetry(entry.provider, sendOutcome, logicalId, {
-        logger,
-        isInterrupted: undefined,
-        mask,
+          }),
+          deletionPolicy: replacementDeletePolicy(sent.updateReplacePolicy),
+          supersededCopy: true,
+          recordedAttributes: sent.attributes,
+          recordedCreateOnlyDrops: sent.acceptedCreateOnlyDrops,
+          recordedNoEchoLeaves: sent.noEchoLeaves,
+          recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
+          recordedCustomResourceStackId: sent.customResourceStackId,
+          ...owedDeleteContext(sent),
+          maskSecrets: mask,
+        },
+        printing: {
+          ctx,
+          op: { logicalId, changeType: 'UPDATE', resourceType: sent.resourceType },
+          secrets: entry.secrets,
+        },
+        retry: { logger, isInterrupted: undefined, mask },
       });
       throwIfDeleteSkipped(
         outcome,

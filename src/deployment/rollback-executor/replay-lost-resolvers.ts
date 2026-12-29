@@ -1,4 +1,5 @@
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { newMovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import { withStackScope } from '../../provisioning/resource-name.js';
 import { nameScopeOf } from '../../state/name-generation.js';
@@ -398,6 +399,8 @@ async function recreateLostInNestedStacks(
                   unrestoredSecrets: s.unrestoredSecrets,
                   options: {
                     ...(s.options.isInterrupted && { isInterrupted: s.options.isInterrupted }),
+                    // The child's own registry: its logical ids are not the parent's.
+                    movedIdCleanups: newMovedIdCleanupQueue({}),
                   },
                   nested: { orphanIt },
                 },

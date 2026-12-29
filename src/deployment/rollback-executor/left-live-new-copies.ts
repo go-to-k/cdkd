@@ -1,11 +1,8 @@
 import type { HeldCredentialReaders, ResourceState } from '../../types/state.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
-import {
-  leftLiveCopyReaders,
-  noteLeftLiveCopy,
-  type MovedIdCleanupQueue,
-} from './replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import { registryHolders, type RegistryHolders } from './delete-gate.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
 export interface PendingNewCopy {
@@ -25,7 +22,12 @@ export function leftLiveNewCopies(run: {
   settledReadersOf: (op: CompletedOperation) => string[];
   failedReadersOf: (op: CompletedOperation) => string[];
 }) {
-  const of = (op: CompletedOperation) => leftLiveCopyReaders(run.queue, op.logicalId);
+  // The delete gate's own verdict, so a route decides as the send will.
+  const of = (op: CompletedOperation): RegistryHolders =>
+    registryHolders(
+      { kind: 'new-copy', logicalId: op.logicalId, physicalId: op.physicalId ?? '' },
+      run.queue
+    );
   const waiting: Array<[CompletedOperation, PendingNewCopy]> = [];
   const why = (holders: readonly string[]): string =>
     safeMsg`${holders.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, still ${holders.length === 1 ? 'uses' : 'use'} it`;
@@ -43,10 +45,23 @@ export function leftLiveNewCopies(run: {
     );
     run.result.warnings++;
   };
+  const wait = (op: CompletedOperation, pending: PendingNewCopy): void => {
+    waiting.push([op, pending]);
+  };
   return {
     of,
-    holds: (op: CompletedOperation): boolean => Object.values(of(op)).some((ids) => ids.length > 0),
     keepUntracked,
+    /**
+     * An unlistable copy (no `keep`) a copy left live reads stays untracked; one only a queued
+     * moved-off id reads waits for the cleanup. False when nothing left live reads it.
+     */
+    holdOrWait: (op: CompletedOperation, pending: PendingNewCopy): boolean => {
+      const holders = of(op);
+      if (holders.leftLive.length > 0) keepUntracked(op);
+      else if (holders.queued.length > 0) wait(op, pending);
+      else return false;
+      return true;
+    },
     queuedOnly: (op: CompletedOperation): boolean => {
       const settled = run.settledReadersOf(op);
       const { queued } = of(op);
@@ -56,9 +71,7 @@ export function leftLiveNewCopies(run: {
         settled.every((id) => queued.includes(id))
       );
     },
-    wait: (op: CompletedOperation, pending: PendingNewCopy): void => {
-      waiting.push([op, pending]);
-    },
+    wait,
     /** After the cleanup: delete what nothing left live reads now, keep the rest. */
     settle: async (): Promise<void> => {
       for (const [op, pending] of waiting.splice(0)) {

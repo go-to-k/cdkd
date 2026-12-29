@@ -14,6 +14,7 @@ import {
   recreateLostResolvers,
 } from './rollback-executor/replay-lost-resolvers.js';
 import type { FailedOpReplayResult } from './rollback-executor/types.js';
+import type { ReplayFailedOperationsOptions } from './rollback-executor/replay-failed-checks.js';
 import { withProducerRegions } from './producer-regions-scope.js';
 import { replayStackRecordsView, withStackRecords } from './stack-records-scope.js';
 
@@ -93,8 +94,16 @@ export async function replayRollback(
   );
 }
 
+type FailedUnboundArgs = Parameters<typeof replayFailedOperationsUnbound>;
+
 export async function replayFailedOperations(
-  ...args: Parameters<typeof replayFailedOperationsUnbound>
+  ...args: [
+    FailedUnboundArgs[0],
+    FailedUnboundArgs[1],
+    FailedUnboundArgs[2],
+    FailedUnboundArgs[3],
+    options?: ReplayFailedOperationsOptions,
+  ]
 ): ReturnType<typeof replayFailedOperationsUnbound> {
   return await withRegeneratedSecrets(() =>
     withProducerRegions(
@@ -134,11 +143,21 @@ export async function replayFailedOperations(
                 });
                 if (!settled) result.remainingFailedOps.push(...revertedSchemas);
               };
-              if (options.movedIdCleanups !== undefined) {
-                const result = await replayFailedOperationsUnbound(...args);
-                await settleSchemas(result, options.movedIdCleanups);
+              const shared = options.movedIdCleanups;
+              if (shared !== undefined) {
+                const result = await replayFailedOperationsUnbound(
+                  ops,
+                  stateResources,
+                  stackName,
+                  ctx,
+                  {
+                    ...options,
+                    movedIdCleanups: shared,
+                  }
+                );
+                await settleSchemas(result, shared);
                 if (result.interrupted) {
-                  await runMovedIdCleanups(options.movedIdCleanups, {
+                  await runMovedIdCleanups(shared, {
                     stateResources,
                     stackName,
                     ctx,

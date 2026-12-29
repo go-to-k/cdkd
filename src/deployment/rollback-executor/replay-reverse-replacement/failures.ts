@@ -1,5 +1,5 @@
-import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
-import { deleteWithRollbackRetry } from '../replay-retry.js';
+import { replayStackMask } from '../replay-scope.js';
+import { sendGatedDelete } from '../delete-gate.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js';
@@ -33,7 +33,7 @@ export interface MarkedRecreateScope {
   secrets: ReplayOpScope['secrets'];
   /** The run's moves: a made id left in AWS is no later re-create's (#9435). */
   noteKnown?: (physicalId: string) => void;
-  movedIdCleanups?: MovedIdCleanupQueue | undefined;
+  movedIdCleanups: MovedIdCleanupQueue;
 }
 
 /**
@@ -135,22 +135,23 @@ export async function deleteMarkedRecreate(
       s.secrets,
       s.ctx.logOnlyNeedlesFor?.(s.op.logicalId),
     ]);
-    const outcome = await deleteWithRollbackRetry(
-      s.provider,
-      () =>
-        withReplayDeletePrinting(s, () =>
-          s.provider.delete(s.op.logicalId, madeId, s.oldType, madeDeleteProps, {
-            expectedRegion: s.region,
-            maskStackSecretNames: replayStackMask(s),
-            stackHoldersStillAttached: true,
-            deletionPolicy: 'Delete',
-            ...(s.stateResources[s.op.logicalId] !== undefined && { recordNamesAnother: true }),
-            maskSecrets: s.mask,
-          })
-        ),
-      s.op.logicalId,
-      s
-    );
+    const outcome = await sendGatedDelete({
+      target: { kind: 'recreate-leftover', logicalId: s.op.logicalId, physicalId: madeId },
+      registry: s.movedIdCleanups,
+      provider: s.provider,
+      resourceType: s.oldType,
+      properties: madeDeleteProps,
+      context: {
+        expectedRegion: s.region,
+        maskStackSecretNames: replayStackMask(s),
+        stackHoldersStillAttached: true,
+        deletionPolicy: 'Delete',
+        ...(s.stateResources[s.op.logicalId] !== undefined && { recordNamesAnother: true }),
+        maskSecrets: s.mask,
+      },
+      printing: s,
+      retry: s,
+    });
     failure = deleteSkipReason(outcome);
   } catch (deleteError) {
     failure = describeAwsFailure(deleteError).detail;

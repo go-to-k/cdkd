@@ -1,0 +1,191 @@
+import type { ResourceProvider } from '../../types/resource.js';
+import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
+import { CdkdError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { markDeleteChangedNothing } from '../../provisioning/delete-started.js';
+import { markNonRetryable } from '../retryable-errors.js';
+import { shownLogicalId } from './messages.js';
+import { deleteWithRollbackRetry } from './replay-retry.js';
+import { withReplayDeletePrinting } from './replay-scope.js';
+import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
+import {
+  leftLiveCopyReaders,
+  movedIdReaders,
+  type MovedIdCleanupQueue,
+} from './replay-moved-id-cleanup.js';
+
+/**
+ * What a rollback delete removes. `new-copy` and `readopt`: a replacement's new copy; `created`: a
+ * rolled-back CREATE; `moved-off`: the id a custom resource's revert moved off; `recreate-leftover`
+ * and `failed-create`: what a failed create made, which no record names.
+ */
+export type GatedDeleteKind =
+  | 'new-copy'
+  | 'readopt'
+  | 'created'
+  | 'moved-off'
+  | 'recreate-leftover'
+  | 'failed-create';
+
+export interface GatedDeleteTarget {
+  readonly kind: GatedDeleteKind;
+  readonly logicalId: string;
+  readonly physicalId: string;
+  /** `moved-off`: the record that held the id, whose attributes the revert changed. */
+  readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
+}
+
+/** The run's left-live registry and the cleanup's queue: every queue of a run shares the first. */
+export type DeleteRegistry = Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'>;
+
+export const EMPTY_DELETE_REGISTRY: DeleteRegistry = { leftLiveReaders: [], pending: [] };
+
+export interface RegistryHolders {
+  /** Copies this run left live in AWS, recorded nowhere, that read the target. */
+  readonly leftLive: readonly string[];
+  /** Unlisted moved-off ids still queued for the cleanup that read the target. */
+  readonly queued: readonly string[];
+}
+
+function containsLeaf(value: unknown, needle: string): boolean {
+  if (typeof value === 'string') return value.includes(needle);
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.values(value).some((v) => containsLeaf(v, needle));
+}
+
+/**
+ * The one registry verdict of every rollback delete; the plan asks it with
+ * `EMPTY_DELETE_REGISTRY`. A new copy or a created resource is read by dependency, the leaving
+ * copies policy-kept, attempts and saved reads aside (CloudFormation deletes under a Retain-kept
+ * reader); a moved-off id by `movedIdReaders`; what a failed create made by its physical id.
+ */
+export function registryHolders(
+  target: GatedDeleteTarget,
+  registry: DeleteRegistry
+): RegistryHolders {
+  const sorted = (ids: Iterable<string>): string[] => [...new Set(ids)].sort();
+  switch (target.kind) {
+    case 'new-copy':
+    case 'readopt':
+    case 'created':
+      return leftLiveCopyReaders(registry, target.logicalId);
+    case 'moved-off': {
+      const moved = target.record ?? { physicalId: target.physicalId };
+      const rows: SupersededResourceRecord[] = registry.pending.map((p) => ({
+        logicalId: p.logicalId,
+        supersededAt: 0,
+        state: p.sent,
+      }));
+      return {
+        leftLive: movedIdReaders(target.logicalId, moved, {}, [], registry.leftLiveReaders),
+        queued: movedIdReaders(target.logicalId, moved, {}, rows, []),
+      };
+    }
+    case 'recreate-leftover':
+    case 'failed-create': {
+      const needle = target.physicalId;
+      if (needle.trim() === '') return { leftLive: [], queued: [] };
+      return {
+        leftLive: sorted(
+          registry.leftLiveReaders
+            .filter(
+              (r) => r.record?.physicalId !== needle && containsLeaf(r.record?.properties, needle)
+            )
+            .map((r) => r.logicalId)
+        ),
+        queued: sorted(
+          registry.pending
+            .filter((p) => p.sent.physicalId !== needle && containsLeaf(p.sent.properties, needle))
+            .map((p) => p.logicalId)
+        ),
+      };
+    }
+  }
+}
+
+export function holdsAny(holders: RegistryHolders): boolean {
+  return holders.leftLive.length > 0 || holders.queued.length > 0;
+}
+
+export const ROLLBACK_DELETE_HELD = 'ROLLBACK_DELETE_HELD';
+
+/** A refusal the gate raises before anything is sent: a failed delete to every caller. */
+export function deleteHeldError(target: GatedDeleteTarget, holders: RegistryHolders): CdkdError {
+  const { leftLive, queued } = holders;
+  const parts = [
+    ...(leftLive.length === 0
+      ? []
+      : [
+          safeMsg`${leftLive.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, still ${leftLive.length === 1 ? 'reads' : 'read'} it`,
+        ]),
+    ...(queued.length === 0
+      ? []
+      : [
+          safeMsg`${queued.map(shownLogicalId).join(', ')}, an unlisted id this rollback moved off and has not decided yet, may still ${queued.length === 1 ? 'read' : 'read'} it`,
+        ]),
+  ];
+  return markDeleteChangedNothing(
+    markNonRetryable(
+      new CdkdError(
+        safeMsg`the rollback did not send the Delete of ${shownLogicalId(target.logicalId)}: ${parts.join('; ')}`,
+        ROLLBACK_DELETE_HELD
+      )
+    )
+  );
+}
+
+type DeleteContext = NonNullable<Parameters<ResourceProvider['delete']>[4]>;
+type DeleteAnswer = Awaited<ReturnType<ResourceProvider['delete']>>;
+
+export interface GatedDeleteRequest {
+  readonly target: GatedDeleteTarget;
+  readonly registry: DeleteRegistry;
+  readonly provider: ResourceProvider;
+  readonly resourceType: string;
+  readonly properties: Record<string, unknown> | undefined;
+  readonly context: DeleteContext;
+  readonly printing: Parameters<typeof withReplayDeletePrinting>[0];
+  readonly retry: Parameters<typeof deleteWithRollbackRetry>[3];
+  /** The replay's delete marker; omit for an id no record names. */
+  readonly marks?: { readonly marks: ReplayDeleteMarks | undefined } | undefined;
+  /** Before each send, e.g. `ctx.noteSending`. */
+  readonly beforeSend?: (() => void) | undefined;
+}
+
+/**
+ * The only provider delete of the rollback executor. The registry is read again before every
+ * attempt: a decision made earlier (a deferred delete, a flush) never sends under a reader noted
+ * since.
+ */
+export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAnswer> {
+  const { target, registry, provider } = req;
+  const refuseIfHeld = (): void => {
+    const holders = registryHolders(target, registry);
+    if (holdsAny(holders)) throw deleteHeldError(target, holders);
+  };
+  const attempt = (): Promise<DeleteAnswer> => {
+    refuseIfHeld();
+    req.beforeSend?.();
+    return withReplayDeletePrinting(req.printing, () =>
+      provider.delete(
+        target.logicalId,
+        target.physicalId,
+        req.resourceType,
+        req.properties,
+        req.context
+      )
+    );
+  };
+  const retried = (): Promise<DeleteAnswer> =>
+    deleteWithRollbackRetry(provider, attempt, target.logicalId, req.retry);
+  return async () => {
+    refuseIfHeld();
+    return req.marks === undefined
+      ? await retried()
+      : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
+  };
+}
+
+export async function sendGatedDelete(req: GatedDeleteRequest): Promise<DeleteAnswer> {
+  return await gatedDeleteSend(req)();
+}

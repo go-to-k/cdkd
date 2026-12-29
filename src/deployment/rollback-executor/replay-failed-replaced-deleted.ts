@@ -59,7 +59,7 @@ import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import { readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
-import { noteLeftLiveCopy } from './replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
 
 export interface ReplacedDeletedScope {
@@ -73,14 +73,8 @@ export interface ReplacedDeletedScope {
   resolver: ReplayResolvers;
   options: Pick<
     ReplayFailedOperationsOptions,
-    | 'forDestroy'
-    | 'isInterrupted'
-    | 'afterOp'
-    | 'revisionMoves'
-    | 'listedCopies'
-    | 'recordRecreate'
-    | 'movedIdCleanups'
-  >;
+    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves' | 'listedCopies' | 'recordRecreate'
+  > & { movedIdCleanups: MovedIdCleanupQueue };
   /**
    * NewCopyVerdict: `none` = no orphan, or deleted/gone; `pending` = delete failed or kept for a
    * re-run; `left` = kept for good.

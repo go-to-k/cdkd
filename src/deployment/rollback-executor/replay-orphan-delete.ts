@@ -1,12 +1,8 @@
 import { createdDeleteVerdict } from './plan/new-copy-readers.js';
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import { getStackRecords } from '../stack-records-scope.js';
-import {
-  noteRolledBackCreate,
-  replayStackMask,
-  settledReadersWhy,
-  withReplayDeletePrinting,
-} from './replay-scope.js';
+import { noteRolledBackCreate, replayStackMask, settledReadersWhy } from './replay-scope.js';
+import { sendGatedDelete } from './delete-gate.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { prepareCreateRollbackFinalSnapshot } from './names.js';
 import {
@@ -28,8 +24,6 @@ import { markNonRetryable } from '../retryable-errors.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry } from './replay-retry.js';
-import { markedReplayDelete } from './replay-delete-marks.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { noteLeftLiveCopy } from './replay-moved-id-cleanup.js';
 
@@ -250,29 +244,33 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
     stateResources[op.logicalId]
   );
-  const deleteCreated = (): ReturnType<typeof provider.delete> =>
-    withReplayDeletePrinting(s, () =>
-      provider.delete(op.logicalId, physicalId, op.resourceType, createdDeleteProps, {
-        expectedRegion: ctx.region,
-        maskStackSecretNames: replayStackMask(s),
-        stackHoldersStillAttached: true,
-        ...(removeProtection && { removeProtection: true }),
-        ...(createRollbackClaimed && { inlinePolicyClaimed: createRollbackClaimed }),
-        ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-        ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-        deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
-        recordedAttributes: stateResources[op.logicalId]?.attributes,
-        recordedCreateOnlyDrops: stateResources[op.logicalId]?.acceptedCreateOnlyDrops,
-        recordedNoEchoLeaves: stateResources[op.logicalId]?.noEchoLeaves,
-        recordedTypedPayloadLeaves: stateResources[op.logicalId]?.typedPayloadLeaves,
-        recordedCustomResourceStackId: stateResources[op.logicalId]?.customResourceStackId,
-        ...owedDeleteContext(stateResources[op.logicalId]),
-        maskSecrets: mask,
-      })
-    );
-  const createRollbackDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-    deleteWithRollbackRetry(provider, deleteCreated, op.logicalId, { ...s, removeProtection })
-  );
+  const createRollbackDelete = await sendGatedDelete({
+    target: { kind: 'created', logicalId: op.logicalId, physicalId },
+    registry: s.movedIdCleanups,
+    provider,
+    resourceType: op.resourceType,
+    properties: createdDeleteProps,
+    context: {
+      expectedRegion: ctx.region,
+      maskStackSecretNames: replayStackMask(s),
+      stackHoldersStillAttached: true,
+      ...(removeProtection && { removeProtection: true }),
+      ...(createRollbackClaimed && { inlinePolicyClaimed: createRollbackClaimed }),
+      ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+      ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+      deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+      recordedAttributes: stateResources[op.logicalId]?.attributes,
+      recordedCreateOnlyDrops: stateResources[op.logicalId]?.acceptedCreateOnlyDrops,
+      recordedNoEchoLeaves: stateResources[op.logicalId]?.noEchoLeaves,
+      recordedTypedPayloadLeaves: stateResources[op.logicalId]?.typedPayloadLeaves,
+      recordedCustomResourceStackId: stateResources[op.logicalId]?.customResourceStackId,
+      ...owedDeleteContext(stateResources[op.logicalId]),
+      maskSecrets: mask,
+    },
+    printing: s,
+    retry: { ...s, removeProtection },
+    marks: { marks: ctx.deleteMarks },
+  });
   throwIfDeleteSkipped(
     createRollbackDelete,
     op.logicalId,

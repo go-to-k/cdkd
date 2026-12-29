@@ -36,7 +36,7 @@ export interface ReplayInUpdateRepointInput {
   /** Applied to the re-pointed record as the step applies it to its own. */
   finish?: ((record: ResourceState) => ResourceState) | undefined;
   ctx: Pick<RollbackExecutorContext, 'deleteMarks' | 'providerRegistry' | 'region'>;
-  hooks: MovedIdCleanupQueue | undefined;
+  hooks: MovedIdCleanupQueue;
   afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
   secrets: RecordedSecretValues;
   stackName: string;
@@ -144,7 +144,7 @@ function keepingRetained(
   logicalId: string,
   current: ResourceState,
   createdFirst: () => boolean,
-  queue: MovedIdCleanupQueue | undefined
+  queue: MovedIdCleanupQueue
 ): RevertRepoint {
   // A delete-first replacement already deleted the record's resource: nothing is kept.
   const kept = async (result: RevertResult): Promise<RevertResult> => {

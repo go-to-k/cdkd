@@ -9,7 +9,8 @@ import { ccIdentifierFromSdkRecord } from '../../provisioning/cc-identifier-from
 import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
-import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from './replay-scope.js';
+import { replayStackMask, settledReadersWhy } from './replay-scope.js';
+import { sendGatedDelete } from './delete-gate.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -59,13 +60,8 @@ import {
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
 } from './replay-props.js';
-import {
-  deleteWithRollbackRetry,
-  updateWithRollbackRetry,
-  recordAfterRollbackUpdate,
-} from './replay-retry.js';
+import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
-import { markedReplayDelete } from './replay-delete-marks.js';
 import { replayInUpdateRepoint } from './in-update-repoint.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
@@ -330,43 +326,38 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
       current
     );
-    const sendReadoptDelete = () => {
-      ctx.noteSending?.(op.logicalId);
-      return withReplayDeletePrinting(s, () =>
-        newDeleteProvider.delete(
-          op.logicalId,
-          current.physicalId,
-          op.resourceType,
-          readoptDeleteProps,
-          {
-            expectedRegion: ctx.region,
-            maskStackSecretNames: replayStackMask(s),
-            stackHoldersStillAttached: true,
-            ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
-            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-            recordedAttributes: current.attributes,
-            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-            recordedNoEchoLeaves: current.noEchoLeaves,
-            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-            recordedCustomResourceStackId: current.customResourceStackId,
-            ...owedDeleteContext(current),
-            maskSecrets: mask,
-          }
-        )
-      );
-    };
     const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
       inlinePolicyClaimed: readoptClaimed,
       finalSnapshotIdentifier,
     });
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
-      const readoptDelete = await markedReplayDelete(
-        repoint?.saved === true ? undefined : ctx.deleteMarks,
-        op.logicalId,
-        () => deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
-      ).catch((error: unknown) => {
+      const readoptDelete = await sendGatedDelete({
+        target: { kind: 'readopt', logicalId: op.logicalId, physicalId: current.physicalId },
+        registry: s.movedIdCleanups,
+        provider: newDeleteProvider,
+        resourceType: op.resourceType,
+        properties: readoptDeleteProps,
+        context: {
+          expectedRegion: ctx.region,
+          maskStackSecretNames: replayStackMask(s),
+          stackHoldersStillAttached: true,
+          ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
+          ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+          deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+          recordedAttributes: current.attributes,
+          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+          recordedNoEchoLeaves: current.noEchoLeaves,
+          recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+          recordedCustomResourceStackId: current.customResourceStackId,
+          ...owedDeleteContext(current),
+          maskSecrets: mask,
+        },
+        printing: s,
+        retry: s,
+        marks: { marks: repoint?.saved === true ? undefined : ctx.deleteMarks },
+        beforeSend: () => ctx.noteSending?.(op.logicalId),
+      }).catch((error: unknown) => {
         throw markRethrownDeleteFailure(error, current.physicalId);
       });
       // Must precede the final state re-point, or a skipped delete leaves both resources alive with

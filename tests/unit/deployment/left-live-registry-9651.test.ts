@@ -332,6 +332,34 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     });
   }
 
+  it('an interrupt flush keeps an unlistable new copy an unlisted moved-off id still queued reads', async () => {
+    const noEcho = { noEchoLeaves: [['Secret']] };
+    reverted.set('R2', 'r2-1');
+    const x = replaced(
+      'X',
+      CR,
+      record('x-old', { ServiceToken: TOKEN, V: 'a' }, noEcho),
+      record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho)
+    );
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+      dependencies: ['X'],
+      ...noEcho,
+    });
+    const state: Record<string, ResourceState> = {
+      X: record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
+      R2: { ...r2.current },
+    };
+    // Interrupted once R2's revert queued r2-2, before X's split delete step.
+    await replayRollback([x, r2.op], state, 'S', ctx, {
+      ...segmentCleanupOptions(true, host()),
+      isInterrupted: () => calls.includes('update R2 r2-2'),
+    });
+    expect(calls).toContain('update R2 r2-2');
+    expect(calls).not.toContain('delete R2 r2-2');
+    expect(calls).not.toContain('delete X x-new');
+    expect(printed.warn.some((l) => l.includes('R2, left in AWS by this rollback without a record'))).toBe(true);
+  });
+
   it("a newer segment's failed re-create leftover keeps the id an older segment moved off", async () => {
     // The newer deploy replaced W, whose old configuration (the older deploy's) reads name-2.
     const old = record('w-old', { Up: 'name-2' }, { resourceType: SSM, dependencies: ['Res'] });

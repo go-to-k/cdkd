@@ -15,12 +15,12 @@ import {
   settledReadersWhy,
 } from './replay-scope.js';
 import {
-  leftLiveCopyReaders,
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
+import type { RegistryHolders } from './delete-gate.js';
 import type {
   ResourceState,
   StackOrphanRecord,
@@ -351,8 +351,8 @@ export async function replayRollbackUnbound(
       ]),
     ].sort();
   }
-  function leftLiveOf(target: CompletedOperation): ReturnType<typeof leftLiveCopyReaders> {
-    return leftLiveCopyReaders(movedIdCleanups, target.logicalId);
+  function leftLiveOf(target: CompletedOperation): RegistryHolders {
+    return leftLive.of(target);
   }
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
@@ -856,11 +856,11 @@ export async function replayRollbackUnbound(
               : 'a resource that references it did not revert',
           readers.credentialHold?.()
         );
-      } else if (pending !== undefined && pending.keep === undefined && leftLive.holds(op)) {
-        // An unlisted moved-off id reading it may still go: decide once the cleanup has run.
-        if (leftLiveOf(op).leftLive.length > 0) leftLive.keepUntracked(op);
-        else leftLive.wait(op, pending);
-      } else {
+      } else if (
+        pending === undefined ||
+        pending.keep !== undefined ||
+        !leftLive.holdOrWait(op, pending)
+      ) {
         await pending?.finish();
       }
       continue;
@@ -880,9 +880,7 @@ export async function replayRollbackUnbound(
         'the rollback was interrupted',
         newCopyReaders(op, true).credentialHold?.()
       );
-    } else if (leftLiveOf(op).leftLive.length > 0) {
-      leftLive.keepUntracked(op);
-    } else {
+    } else if (!leftLive.holdOrWait(op, pending)) {
       await pending.finish();
       // A reader the interrupt left unrun still names the copy no entry could keep.
       for (const id of [...pendingOps].sort()) {
