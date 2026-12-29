@@ -245,9 +245,8 @@ export async function sendAuthorizeIngress(
 }
 
 /**
- * A record this deploy moves off the rule: `released` once it has settled, and its own delete may
- * have revoked the rule; `taken` when it waits for this write, whose record then keeps the rule
- * from that delete.
+ * A record this deploy moves off the rule: `released` once it has settled and may have revoked it;
+ * `taken` when the live rule is still the one it recorded, so this write's record keeps it.
  */
 export async function ruleOfMovingRecord(
   this: EC2Provider,
