@@ -1,3 +1,4 @@
+import { verbosePointerSentence } from '../../../utils/aws-failure-text.js';
 import { stripForDisplay } from '../../../utils/regexp.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -18,7 +19,6 @@ import {
   noEchoParameterValueSeed,
 } from '../../../deployment/outputs-export-alias.js';
 import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
-import { logger } from './logger.js';
 
 export function outputChangesAfterResolutionFailure({
   diffCalculator,
@@ -31,7 +31,9 @@ export function outputChangesAfterResolutionFailure({
   outputsPassSecrets,
   noEchoSeed,
   diffOutputsAgainst,
+  failedOutputMoves,
   stackName,
+  warn,
 }: {
   diffCalculator: DiffCalculator;
   changes: Awaited<ReturnType<DiffCalculator['calculateDiff']>>;
@@ -47,7 +49,10 @@ export function outputChangesAfterResolutionFailure({
     exportNames: ReadonlySet<string>,
     forceLegacyRecord?: boolean
   ) => OutputChange[];
+  /** A recorded output is among the failed ones because the plan moves what it reads. */
+  failedOutputMoves: boolean;
   stackName: string;
+  warn: (message: string) => void;
 }): OutputChange[] {
   let outputChanges: OutputChange[] = [];
   const resourcesChange = diffCalculator.hasChanges(changes);
@@ -84,7 +89,7 @@ export function outputChangesAfterResolutionFailure({
     const names = (keys: string[]): string => keys.map(stripForDisplay).join(', ');
     const explainWithheld =
       withheld && outputChanges.some((change) => change.oldValueRedacted === true);
-    logger.warn(
+    warn(
       `Outputs of stack ${stripForDisplay(stackName)}: ${failed.length} output(s) could not be resolved for this diff.` +
         (compared.length > 0 ? ` Compared at their stored values: ${names(compared)}.` : '') +
         (unstored.length > 0 ? ` No stored value under their own names: ${names(unstored)}.` : '') +
@@ -97,14 +102,14 @@ export function outputChangesAfterResolutionFailure({
     const wouldHaveChanged = diffOutputsAgainst(resolved.outputs, resolved.exportNames).filter(
       (change) => !resolved.failedKeys.has(change.name)
     );
-    if (wouldHaveChanged.length > 0) {
-      logger.warn(
+    if (failedOutputMoves || wouldHaveChanged.length > 0) {
+      warn(
         `Outputs of stack ${stripForDisplay(stackName)} may have changed, but one or more could not be resolved ` +
           `against current state — omitting the Outputs section from this diff. ` +
           (merge?.kind === 'kept'
             ? keptWholeReasonText(merge.reason)
             : resourcesChange
-              ? `It is usually an output referencing a resource this deploy has yet to create.`
+              ? verbosePointerSentence().trim()
               : `The stack has no resource change; this diff cannot preview what the deploy does with the outputs that failed here.`)
       );
     }
