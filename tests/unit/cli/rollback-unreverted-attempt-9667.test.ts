@@ -43,7 +43,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(() => ({ destroy: vi.fn() })),
   setAwsClients: vi.fn(),
   runWithStackAwsClients: (_c: unknown, fn: () => unknown) => fn(),
-  getAwsClients: vi.fn(() => ({})),
+  getAwsClients: vi.fn(() => ({ secretsManager: { send: async () => ({ SecretString: 'v' }) } })),
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
@@ -251,6 +251,11 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
       alive();
       calls.push(`delete ${logicalId} ${physicalId}`);
     });
+    provider.create.mockImplementation(async (logicalId: string) => {
+      alive();
+      calls.push(`create ${logicalId}`);
+      return { physicalId: `${logicalId.toLowerCase()}-re`, attributes: {} };
+    });
   });
 
   const oneSegment = () =>
@@ -333,6 +338,29 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
     expect(calls).not.toContain('delete T t-1');
   });
 
+  it('keeps T on a re-run after a kill when the sent value spells a copy of T only the journal names', async () => {
+    // X's attempt spells T's old copy, which only the journal names: the pop saves T as X's read.
+    const t = replaced('T', SSM, 't-old', 't-new');
+    install(
+      { X: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }), T: rec('t-new', SSM, { Name: 't-new' }) },
+      [
+        segment(1, { operations: [t] as never }),
+        segment(2, {
+          operations: [],
+          failedOperations: [failedX({ reads: [], attemptedProperties: { Name: 'x-1', Value: 't-old' } })] as never,
+        }),
+      ]
+    );
+    killOn = (event) => event === 'pop';
+    await rollback();
+    dead = false;
+    killOn = undefined;
+    calls = [];
+    await rollback();
+    expect(calls.filter((c) => c.startsWith('delete T'))).toEqual([]);
+    expect(printed.warn.some((l) => l.includes('the new resource (t-new) was not deleted: X,'))).toBe(true);
+  });
+
   it("deletes it on a --revert-failed re-run whose revert lands, though an earlier pass saved the update's reads", async () => {
     const y = {
       ...failedX({ reads: [] }),
@@ -367,5 +395,80 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
     await rollback({ revertFailed: true });
     expect(calls).toEqual(['update X x-1', 'delete T t-1']);
     expect(journal.segments).toEqual([]);
+  });
+
+  const SECRET = 'AWS::SecretsManager::Secret';
+  const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:s-1';
+  const stopped = async (extra: Record<string, unknown>): Promise<unknown> =>
+    rollbackCommand(STACK, { ...extra, yes: true, stateBucket: 'b', region: REGION } as never).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+  // T's delete-first reversal deletes its new copy before re-creating the old one. X's attempt may
+  // read that copy; with `deferred`, X also reads a secret whose revert regenerates it, so X's
+  // revert runs after the completed replay, which waits on T: T is kept, X named, exit 2.
+  for (const [revertFailed, deferred] of [[false, false], [false, true], [true, true]] as const) {
+    it(`keeps a delete-first T's new copy for X's attempt, stopping each pass${revertFailed ? ' (--revert-failed)' : ''}${deferred ? ', X deferred' : ''}`, async () => {
+      const t = { ...replaced('T', SSM, 't-old', 't-new'), oldDeletedBeforeCreate: true };
+      const secret = {
+        logicalId: 'S',
+        changeType: 'UPDATE',
+        resourceType: SECRET,
+        provisionedBy: 'sdk',
+        physicalId: SECRET_ARN,
+        properties: { GenerateSecretString: { PasswordLength: 32 } },
+        previousState: rec(SECRET_ARN, SECRET, { GenerateSecretString: { PasswordLength: 16 } }),
+      };
+      const ref = `{{resolve:secretsmanager:${SECRET_ARN}:SecretString}}`;
+      const before = rec('x-1', SSM, { Name: 'x-1', Value: deferred ? ref : 'old' }, ['T', ...(deferred ? ['S'] : [])]);
+      install(
+        {
+          X: before,
+          T: rec('t-new', SSM, { Name: 't-new' }),
+          ...(deferred && { S: rec(SECRET_ARN, SECRET, secret.properties) }),
+        },
+        [
+          segment(1, {
+            operations: [t, ...(deferred ? [secret] : [])] as never,
+            failedOperations: [
+              failedX({ previousState: before, attemptedProperties: { Name: 'x-1', Value: 't-new' } }),
+            ] as never,
+          }),
+        ]
+      );
+      const error = await stopped(revertFailed ? { revertFailed: true } : {});
+      expect(calls.filter((c) => / [TX] /.test(c))).toEqual([]);
+      expect(state.resources['T']?.physicalId).toBe('t-new');
+      expect(heldNamed()).toBe(true);
+      expect((error as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+      // X is left as the deploy made it, reading T's kept copy: the re-run has nothing to send.
+      expect(journal.segments).toEqual([]);
+      calls = [];
+      await stopped(revertFailed ? { revertFailed: true } : {});
+      expect(calls).toEqual([]);
+      expect(state.resources['T']?.physicalId).toBe('t-new');
+    });
+  }
+
+  it('points at --revert-failed when only the failed update keeps a kept old copy from re-adoption', async () => {
+    // An inline policy cannot be listed, so re-adopting the old one would delete the new one.
+    const POLICY = 'AWS::IAM::RolePolicy';
+    const t = { ...replaced('T', POLICY, 't-old', 't-new'), oldResourceRetained: true };
+    install(
+      { X: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }), T: rec('t-new', POLICY, { Name: 't-new' }) },
+      [
+        segment(1, {
+          operations: [t] as never,
+          failedOperations: [failedX({ attemptedProperties: { Name: 'x-1', Value: 't-new' } })] as never,
+        }),
+      ]
+    );
+    await rollback();
+    expect(calls.filter((c) => c.startsWith('delete T'))).toEqual([]);
+    const refusal = printed.warn.find((l) => l.includes('Not re-adopting'));
+    expect(refusal).toContain('X did not revert and still uses its new resource');
+    expect(refusal).toContain('--revert-failed');
+    expect(refusal).toContain('reverts X first');
   });
 });

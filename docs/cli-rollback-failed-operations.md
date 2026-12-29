@@ -192,7 +192,10 @@ recorded reads, or sent values, name the resource. The warning names that
 update as one "whose failed update this rollback has not reverted". Run
 `cdkd rollback --revert-failed` to revert the update first, then delete the
 resource. The same hold keeps a resource the deploy created and a
-replacement's new resource.
+replacement's new resource. When the update's revert waits for a delete-first
+replacement it reads, that replacement keeps its new resource and the update
+stays as the deploy left it: the run exits `2`, and `cdkd deploy`
+re-converges both.
 
 When cdkd shows that something else owns the resource, or that it is not the
 same one, it deletes nothing. It warns with the physical ID, drops the entry,

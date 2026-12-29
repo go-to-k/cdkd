@@ -19,6 +19,7 @@ import {
   leftLiveReadsOf,
   segmentCleanupOptions,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { leftLiveNewCopies } from '../../../src/deployment/rollback-executor/left-live-new-copies.js';
 import { registryHolders, type GatedDeleteKind } from '../../../src/deployment/rollback-executor/delete-gate.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { ResourceUpdateResult } from '../../../src/types/resource.js';
@@ -269,4 +270,27 @@ describe('a failed UPDATE holds what its attempt reads until its revert lands (#
       expect(registryHolders(target, registry).attempting).toEqual([]);
     });
   }
+
+  // A replay's own verdict refuses first, so the deferred delete's decision is called directly.
+  it("keeps a deferred delete's unlistable new copy untracked, naming the failed update", async () => {
+    const queue = segmentCleanupOptions(true, host, undefined, {
+      failedOperations: [failedX()],
+    }).movedIdCleanups!;
+    const copies = leftLiveNewCopies({
+      queue,
+      newCopies: new Map(),
+      settledReadersOf: () => [],
+      failedReadersOf: () => [],
+      listedReadersOf: () => [],
+    });
+    const finish = vi.fn(async () => true);
+    const keepUnlisted = vi.fn(async (_reason: string, _remedy: string) => {});
+    const op: CompletedOperation = { ...createdT(), resourceType: 'AWS::IAM::RolePolicy' };
+    expect(await copies.holdOrWait(op, { finish, keepUnlisted })).toBe(true);
+    expect(finish).not.toHaveBeenCalled();
+    expect(keepUnlisted).toHaveBeenCalledWith(
+      expect.stringContaining(HELD),
+      expect.stringContaining('no longer tracked by cdkd')
+    );
+  });
 });

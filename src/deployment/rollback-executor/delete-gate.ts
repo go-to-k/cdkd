@@ -7,7 +7,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { markDeleteChangedNothing } from '../../provisioning/delete-started.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { ATTEMPTING, shownLogicalId } from './messages.js';
-import { attemptHolds, unscheduleRevert } from './attempt-reads.js';
+import { attemptHolds } from './attempt-reads.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import { withReplayDeletePrinting } from './replay-scope.js';
 import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
@@ -89,7 +89,7 @@ export function registryHolders(
       return leftLiveCopyReaders(registry, copyOf(target));
     case 'moved-off':
     case 'in-update-old': {
-      const attempts = holding.filter((r) => attemptHolds(r, target.logicalId));
+      const attempts = holding.filter(attemptHolds);
       // A provider's own in-update replacement is a new copy's delete to CloudFormation: a copy a
       // policy left, an attempt or a saved read does not hold it, but a saved failure's copy does.
       const leftLiveReaders =
@@ -208,7 +208,7 @@ function retire(
  * The one removal that is no delete: `op`'s revert landed whole (`reverted`), so AWS holds its
  * previous record, which state carries, and no attempt of its logical id. Those attempt-reads
  * entries go, and, when the revert wrote that resource back (`wroteBack`), a read an earlier pass
- * saved for it; nothing else. Unreverted, they hold every read again.
+ * saved for it; nothing else.
  */
 export function settleRevertedAttempt(
   registry: Pick<DeleteRegistry, 'leftLiveReaders'>,
@@ -216,7 +216,7 @@ export function settleRevertedAttempt(
   reverted: boolean,
   wroteBack = false
 ): void {
-  if (!reverted) return unscheduleRevert(registry.leftLiveReaders, op);
+  if (!reverted) return;
   const resource = {
     physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
     resourceType: op.resourceType,

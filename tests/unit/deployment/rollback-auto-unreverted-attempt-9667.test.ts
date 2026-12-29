@@ -6,6 +6,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback/perform.js';
+import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
+import type { LeftLiveRead } from '../../../src/types/rollback-journal.js';
 import type {
   CompletedOperation,
   FailedOperation,
@@ -141,5 +143,120 @@ describe('the automatic rollback holds what an unreverted failed update reads (#
     expect(warnings).toContainEqual(
       expect.stringContaining('X, whose failed update this rollback has not reverted')
     );
+  });
+});
+
+/** X's revert is sent but AWS still reads back what the attempt sent, so X stays unproven. */
+async function savedReads(replacedT: boolean): Promise<LeftLiveRead[]> {
+  const provider = {
+    create: vi.fn(async () => ({ physicalId: 't-re', attributes: {} })),
+    delete: vi.fn(async () => undefined),
+    update: vi.fn(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false })),
+    readCurrentState: vi.fn(async () => ({ Type: 'String', Value: 'b' })),
+  };
+  const registry = {
+    getProvider: vi.fn().mockReturnValue(provider),
+    getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+    getCloudControlProvider: vi.fn().mockReturnValue(provider),
+    getRegisteredTypes: vi.fn().mockReturnValue([]),
+    validateResourceTypes: vi.fn(),
+    validateResourceProperties: vi.fn(),
+  };
+  const engine = new DeployEngine(
+    { getState: vi.fn(), saveState: vi.fn() } as unknown as never,
+    { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as unknown as never,
+    { buildGraph: vi.fn(), getExecutionLevels: vi.fn(), getDirectDependencies: vi.fn() } as never,
+    { calculateDiff: vi.fn(), hasChanges: vi.fn(), filterByType: vi.fn() } as never,
+    registry as unknown as never,
+    {},
+    'us-east-1'
+  );
+  const param = (physicalId: string): ResourceState => ({
+    physicalId,
+    resourceType: TYPE,
+    properties: { Type: 'String', Value: 'v' },
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
+  });
+  // `replacedT`: the attempt spells T's old copy, which only the journal names, and reads nothing.
+  const t: CompletedOperation = replacedT
+    ? {
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        previousResourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 't-new',
+        properties: { Type: 'String', Value: 'v' },
+        previousState: param('t-old'),
+        wasReplaced: true,
+        oldResourceRetained: false,
+        oldDeletedBeforeCreate: false,
+      }
+    : {
+        logicalId: 'T',
+        changeType: 'CREATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 't-1',
+        properties: { Type: 'String', Value: 'v' },
+      };
+  const failed: FailedOperation = {
+    logicalId: 'X',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: 'x-1',
+    previousState: x('a', []),
+    attemptedProperties: { Type: 'String', Value: replacedT ? 't-old' : 'b' },
+    acceptedWrite: true,
+    reads: replacedT ? [] : ['T'],
+  };
+  const stateResources: Record<string, ResourceState> = {
+    T: param(t.physicalId!),
+    X: { ...x('a', []), unsettledProperties: ['Value'] },
+  };
+  const saved: LeftLiveRead[] = [];
+  await performRollback(
+    engine.rollbackDeps(),
+    [t],
+    stateResources,
+    'S',
+    { version: 19, stackName: 'S', region: 'us-east-1', resources: { X: x('a', []) }, outputs: {}, lastModified: 1 },
+    [failed],
+    [],
+    {
+      runMarks: () => ({ names: new Set(['Value']), items: new Map() }),
+      stillRunning: () => undefined,
+      recordMarks: vi.fn(),
+      acceptedWrite: (logicalId: string) => logicalId === 'X',
+      onReverted: vi.fn(),
+    },
+    true,
+    {
+      host: {},
+      stackName: 'S',
+      reverts: new RevertWriteMarks([t], stateResources),
+      save: async () => true,
+      saveRecreatedCopies: async (progress) => void saved.push(...(progress.leftLiveReads?.() ?? [])),
+    }
+  );
+  expect(provider.update).toHaveBeenCalled();
+  return saved;
+}
+
+describe('the automatic rollback saves the reads of a failed update it leaves unproven (#9667)', () => {
+  const readOfT = expect.objectContaining({
+    logicalId: 'T',
+    leftBy: [expect.objectContaining({ logicalId: 'X' })],
+  });
+
+  it('saves what the attempt reads once its op leaves the journal', async () => {
+    expect(await savedReads(false)).toContainEqual(readOfT);
+  });
+
+  it('saves the resource whose copy, named only by the journal, the sent value spells', async () => {
+    expect(await savedReads(true)).toContainEqual(readOfT);
   });
 });

@@ -1,8 +1,8 @@
-import type { FailedOperation } from './types.js';
+import type { CompletedOperation, FailedOperation } from './types.js';
 import type { ResourceState } from '../../types/state.js';
 import { unsettledItemsOf, unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { attemptReader, depsOf, stringLeaves, type AttemptSource } from './moved-id-readers.js';
-import type { LeftLiveReader, LeftLiveReaders } from './replay-moved-id-cleanup.js';
+import type { LeftLiveReader } from './replay-moved-id-cleanup.js';
 
 const isReadList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string' && id !== '');
@@ -13,7 +13,8 @@ const isReadList = (value: unknown): value is readonly string[] =>
  */
 export function attemptReadsReader(
   op: AttemptSource & Pick<FailedOperation, 'reads'>,
-  heldByRun = false
+  heldByRun = false,
+  journaled: readonly JournaledCopy[] = []
 ): LeftLiveReader | undefined {
   if (op.changeType !== 'UPDATE') return undefined;
   const mayHold =
@@ -25,6 +26,15 @@ export function attemptReadsReader(
   // Its sent leaves that differ from the old record; none still reads what `reads` journaled.
   const sent = attemptReader(op, true)?.record.properties ?? {};
   const known = isReadList(op.reads);
+  const leaves = stringLeaves(sent);
+  // A copy only the journal names, spelled: a re-run must hold it once the journal has gone.
+  const spells = [
+    ...new Set(
+      journaled
+        .filter((c) => c.logicalId !== op.logicalId && leaves.some((l) => l.includes(c.physicalId)))
+        .map((c) => c.logicalId)
+    ),
+  ];
   return {
     logicalId: op.logicalId,
     attempt: true,
@@ -36,47 +46,34 @@ export function attemptReadsReader(
       dependencies: known ? [...op.reads!] : [],
     },
     ...(!known && { readsUnknown: true as const }),
+    ...(spells.length > 0 && { spells }),
   };
 }
+
+export type JournaledCopy = { logicalId: string; physicalId: string };
+
+/** Every copy the journal's ops name: the ids they made, and those their old records held. */
+export const journaledCopiesOf = (
+  segments: readonly {
+    operations: readonly CompletedOperation[];
+    failedOperations?: readonly FailedOperation[] | undefined;
+  }[]
+): JournaledCopy[] =>
+  segments
+    .flatMap((s) => [...s.operations, ...(s.failedOperations ?? [])])
+    .flatMap((op) =>
+      [op.physicalId, op.previousState?.physicalId]
+        .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+        .map((physicalId) => ({ logicalId: op.logicalId, physicalId }))
+    );
 
 /** Whether an attempt's sent leaves spell `physicalId`. */
 export const attemptSpells = (reader: LeftLiveReader, physicalId: string): boolean =>
   physicalId.trim() !== '' &&
   stringLeaves(reader.record.properties).some((leaf) => leaf.includes(physicalId));
 
-/**
- * Whether an attempt-reads entry holds the delete of `logicalId`'s copy. A scheduled revert waits
- * for the step restoring a record its old configuration reads: holding that step would hold both
- * for good. Every path that leaves it unreverted un-schedules it (`unscheduleRevert`,
- * `endLateReverts`).
- */
-export const attemptHolds = (r: LeftLiveReader, logicalId: string): boolean =>
-  r.revertOf !== undefined &&
-  !(r.scheduled === true && depsOf(r.revertOf.previousState).includes(logicalId));
-
-/** Failed ops whose revert this run sends after the completed replay's steps it waits on. */
-export function scheduleLateReverts(
-  leftLive: LeftLiveReaders,
-  ops: readonly Pick<FailedOperation, 'logicalId'>[]
-): void {
-  const ids = new Set(ops.map((op) => op.logicalId));
-  for (const r of leftLive)
-    if (r.revertOf !== undefined && ids.has(r.logicalId)) r.scheduled = true;
-}
-
-/** The completed replay's last decisions: an entry whose revert has not landed holds from here. */
-export function endLateReverts(leftLive: LeftLiveReaders): void {
-  for (const r of leftLive) delete r.scheduled;
-}
-
-/** A pass that reached `op` and left it unreverted: its entries hold every read again. */
-export function unscheduleRevert(
-  leftLive: LeftLiveReaders,
-  op: Pick<FailedOperation, 'logicalId'>
-): void {
-  for (const r of leftLive)
-    if (r.revertOf !== undefined && r.logicalId === op.logicalId) delete r.scheduled;
-}
+/** Whether an entry is an attempt's reads: it holds until that attempt's revert lands, never sooner. */
+export const attemptHolds = (r: LeftLiveReader): boolean => r.revertOf !== undefined;
 
 /** Whether a reverted record carries no name or item its revert left unproven. */
 export const noneUnsettled = (record: ResourceState | undefined): boolean =>
@@ -100,7 +97,7 @@ export const attemptCopy = (
     record: {
       ...reader.record,
       properties: reader.revertOf?.attemptedProperties ?? reader.record.properties,
-      dependencies: [...new Set([...depsOf(reader.record), ...spelled])],
+      dependencies: [...new Set([...depsOf(reader.record), ...spelled, ...(reader.spells ?? [])])],
       ...(reader.revertOf?.provisionedBy !== undefined && {
         provisionedBy: reader.revertOf.provisionedBy,
       }),

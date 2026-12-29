@@ -1,9 +1,8 @@
 /**
  * Property twin of CdkdMovedIdCleanup.tla's NoAttemptReadDeleted (#9667): over random failed ops
  * (change type, whether AWS may hold the write, journaled reads or none, what the attempt spells)
- * random landed reverts, and reverts scheduled after the completed replay (which wait on what
- * their old record reads), every rollback delete kind is held exactly while a failed UPDATE AWS
- * may hold, whose revert has not landed, may read its target, and the hold names that update.
+ * random landed and failed reverts, every rollback delete kind is held exactly while a failed
+ * UPDATE AWS may hold, whose revert has not landed, may read its target, and the hold names it.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -13,7 +12,6 @@ import {
   type GatedDeleteKind,
 } from '../../../src/deployment/rollback-executor/delete-gate.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
-import { scheduleLateReverts } from '../../../src/deployment/rollback-executor/attempt-reads.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 
 const SSM = 'AWS::SSM::Parameter';
@@ -29,7 +27,7 @@ const op = fc.record({
   reads: fc.option(fc.subarray(IDS), { nil: undefined }),
   spells: fc.option(fc.constantFrom(...IDS), { nil: undefined }),
   previous: fc.subarray(IDS),
-  late: fc.constantFrom('no', 'scheduled', 'left-unreverted'),
+  unreverted: fc.boolean(),
 });
 type Op = typeof op extends fc.Arbitrary<infer T> ? T : never;
 
@@ -63,10 +61,6 @@ function expected(ops: readonly Op[], landed: ReadonlySet<string>, target: strin
             (o.held !== 'none' || ops.some((p) => p.logicalId === o.logicalId && p.held === 'run')) &&
             o.logicalId !== target &&
             !landed.has(o.logicalId) &&
-            // A revert scheduled after the completed replay waits on what its old record reads.
-            !(ops.some((p) => p.logicalId === o.logicalId && p.late === 'scheduled') &&
-              !ops.some((p) => p.logicalId === o.logicalId && p.late === 'left-unreverted') &&
-              o.previous.includes(target)) &&
             (o.reads === undefined || o.reads.includes(target) || o.spells === target)
         )
         .map((o) => o.logicalId)
@@ -89,12 +83,8 @@ describe('a failed update holds what its attempt may read until its revert lands
             mayHold: (id) => ops.some((o) => o.logicalId === id && o.held === 'run'),
           });
           const registry = { leftLiveReaders: options.leftLiveReaders, pending: [] };
-          scheduleLateReverts(
-            registry.leftLiveReaders,
-            failed.filter((_, i) => ops[i]!.late !== 'no')
-          );
           for (const [i, f] of failed.entries()) {
-            if (ops[i]!.late === 'left-unreverted') settleRevertedAttempt(registry, f, false);
+            if (ops[i]!.unreverted) settleRevertedAttempt(registry, f, false);
           }
           const landed = new Set(landedIds);
           for (const f of failed) if (landed.has(f.logicalId)) settleRevertedAttempt(registry, f, true);

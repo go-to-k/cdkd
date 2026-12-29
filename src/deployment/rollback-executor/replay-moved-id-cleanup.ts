@@ -62,10 +62,10 @@ export interface LeftLiveReader {
    * it holds every delete it may read until that op's revert lands (`settleRevertedAttempt`).
    */
   readonly revertOf?: FailedOperation;
-  /** Its revert runs later in this run, after the steps it waits on (`attemptHolds`). */
-  scheduled?: true;
   /** Its op leaves the journal unreverted (a partial automatic revert): every save keeps its reads. */
   leavesJournal?: true;
+  /** An attempt's: the logical ids of journal-only copies its sent values spell. */
+  spells?: string[];
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
   /** A saved read by a copy a failure left (`leftBy`), which `record` names: it holds a new copy. */
@@ -173,6 +173,7 @@ export function segmentCleanupOptions(
      * or an update call it abandoned that may still write.
      */
     readonly mayHold?: ((logicalId: string) => boolean) | undefined;
+    readonly journaled?: readonly { logicalId: string; physicalId: string }[];
   }
 ): {
   onSuperseded: (entry: SupersededResourceRecord) => void;
@@ -187,7 +188,8 @@ export function segmentCleanupOptions(
   noteLeftLive(leftLiveReaders, [
     ...(segment?.failedOperations ?? []).flatMap((op) => {
       const held = segment?.mayHold?.(op.logicalId) === true;
-      return [attemptReader(op, held), attemptReadsReader(op, held)].filter((r) => r !== undefined);
+      const reads = [attemptReader(op, held), attemptReadsReader(op, held, segment?.journaled)];
+      return reads.filter((r) => r !== undefined);
     }),
     ...savedReaders(segment?.leftLiveReads),
   ]);
@@ -296,7 +298,7 @@ export function leftLiveCopyReaders(
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
   const attemptReads = (r: LeftLiveReader): boolean =>
-    attemptHolds(r, target.logicalId) &&
+    attemptHolds(r) &&
     reads(r.logicalId, r.record, r.readsUnknown === true || attemptSpells(r, target.physicalId));
   return {
     leftLive: ids(

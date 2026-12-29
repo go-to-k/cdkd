@@ -48,10 +48,10 @@ import {
   leftLiveReadsOf,
   segmentCleanupOptions,
 } from '../../rollback-executor/replay-moved-id-cleanup.js';
+import { journaledCopiesOf } from '../../rollback-executor/attempt-reads.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
-import { scheduleLateReverts, unscheduleRevert } from '../../rollback-executor/attempt-reads.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import { journalRecreateStamp } from '../../rollback-executor/recreate-stamp.js';
@@ -207,6 +207,7 @@ async function performRollbackBody(
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState, {
     failedOperations,
+    journaled: journaledCopiesOf([{ operations: completedOperations, failedOperations }]),
     mayHold: (logicalId) =>
       unsettledRevert !== undefined &&
       (unsettledRevert.stillRunning(logicalId) !== undefined ||
@@ -380,10 +381,6 @@ async function performRollbackBody(
           deferred.add(i);
         }
       });
-      scheduleLateReverts(cleanup.leftLiveReaders, [
-        ...failedOperations.filter((_, i) => deferred.has(i) || awaitingIndexes.includes(i)),
-        ...lateOps,
-      ]);
       const unsettledFirst = await revertUnsettledFailedUpdates(
         deps,
         ctx,
@@ -423,8 +420,6 @@ async function performRollbackBody(
           }
         );
         customRuns.push(run);
-        // A landed revert left no entry; the rest hold every read from here.
-        for (const op of ops) unscheduleRevert(cleanup.leftLiveReaders, op);
         return { interrupted: run.interrupted, movedUpstreams: [] };
       };
       const runLate = async (
