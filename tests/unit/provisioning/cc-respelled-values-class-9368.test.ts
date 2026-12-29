@@ -289,7 +289,7 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
   });
 
   // The names and values of an environment are the user's own.
-  it.each(['Variables', 'Tags', 'Parameters'])('takes no name for an ARN under %s', async (map) => {
+  it.each(['Variables', 'Tags', 'Parameters', 'EventPattern'])('takes no name for an ARN under %s', async (map) => {
     const sent = { [map]: { Queue: `${ARN}one` } };
     expect(await settles(sent, { [map]: { Queue: 'one' } })).toBe(false);
   });

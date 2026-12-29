@@ -480,8 +480,8 @@ export async function destroyStackUnderLock({
         return false;
       }
       const shownId = displayPhysicalId(resourceType, physicalId);
-      // A copy whose id another record just freed can still be in use by what failed to delete.
-      const blocked = recorded === undefined ? undefined : blockedBy.get(logicalId);
+      // What failed to delete can still use the old copy.
+      const blocked = early ? undefined : blockedBy.get(logicalId);
       if (blocked !== undefined) {
         withPrintingSecrets(bag, () =>
           logger.warn(

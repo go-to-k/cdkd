@@ -25,6 +25,7 @@ import {
   replayRollback,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { settledWithDropped } from '../../../src/deployment/rollback-executor/dropped-before.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -1307,12 +1308,39 @@ describe('unfinished deploys rolled back one after the other', () => {
       expect(warnings()).toMatch(/AWS still holds what the failed deploy left/);
     });
 
-    it('still names a member the failed deploy lost where AWS keeps the dropped property', async () => {
+    it.each(['9', '1'])('still names a member the failed deploy lost where AWS keeps the dropped property, the other at %s', async (A) => {
       const own = { M: { A: '1', B: '2' } };
-      const failed = { M: { A: '9' } };
+      const failed = { M: { A } };
       const record = await undoTwice({ own, kept: {}, failed, live: failed });
       expect(warnings()).toMatch(/M\.B/);
       expect(record.observedProperties).toEqual(own);
+    });
+
+    it.each([
+      ['a property AWS keeps by measurement', true, 0],
+      ['the same property on the SDK route', false, 1],
+    ])('names a value set again only where the drop would have removed it: %s', (_what, onCloudControl, told) => {
+      const own = { TablePrefix: 'p' };
+      const bags = { resourceType: 'AWS::Glue::Crawler', desired: {}, forward: [own], forwardRead: undefined, earlier: own, live: own };
+      expect(settledWithDropped([], bags, { before: own, after: {}, onCloudControl })).toHaveLength(told);
+    });
+
+    it('says nothing of a setting no template dropped, which AWS held before too', async () => {
+      const own = { M: { A: '1' } };
+      const failed = { M: { A: '1', D: '5' } };
+      await undoTwice({ own, kept: own, failed, live: failed, beside: failed });
+      expect(warnings()).not.toMatch(/AWS still holds/);
+    });
+
+    it('takes another member left in a block the template keeps for no proof', async () => {
+      await undoTwice({
+        own: { M: { A: '1', B: '2' } },
+        kept: { M: { A: '1' } },
+        failed: { M: { A: '1', B: '9', C: '3' } },
+        live: { M: { A: '1', C: '3' } },
+      });
+      expect(warnings()).toMatch(/M\.C/);
+      expect(warnings()).not.toMatch(/M\.B/);
     });
 
     it('still names a setting no template declared, which the rollback reset', async () => {

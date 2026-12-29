@@ -35,16 +35,19 @@ export function snapshotReadModelKeys(record: ResourceState): Set<string> {
   );
 }
 
+const membersOf = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+
 /** Whether the baseline holds, where the two templates differ, what the failed deploy sent. */
 function showsForward(declared: unknown, sent: unknown, shown: unknown): boolean {
-  if (sent == null || shown == null || isDeepStrictEqual(declared, sent)) return false;
-  if (typeof sent !== 'object' || typeof shown !== 'object') return String(sent) === String(shown);
-  const at = (value: unknown, key: string): unknown =>
-    typeof value === 'object' && value !== null && Object.hasOwn(value, key)
-      ? (value as Record<string, unknown>)[key]
-      : undefined;
-  return Object.keys(sent).some((key) =>
-    showsForward(at(declared, key), at(sent, key), at(shown, key))
+  if (isDeepStrictEqual(declared, sent)) return false;
+  // A member the failed deploy left out, which the baseline lacks as well.
+  if (sent == null || shown == null) return sent == null && shown == null;
+  const [inSent, inShown] = [membersOf(sent), membersOf(shown)];
+  if (inSent === undefined || inShown === undefined) return String(sent) === String(shown);
+  const own = membersOf(declared) ?? {};
+  return [...new Set([...Object.keys(own), ...Object.keys(inSent)])].some((key) =>
+    showsForward(own[key], inSent[key], inShown[key])
   );
 }
 

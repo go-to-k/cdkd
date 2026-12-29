@@ -411,23 +411,22 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       expect(sameIdWarnings()).toBe(1);
     });
 
-    // The entry's slot comes first where its holder waits for another resource.
-    const early = () =>
-      makeState(
-        {
-          Pol: res([], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
-          Reader: res(['Pol'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
-        },
-        { supersededResources: [entry] }
-      );
-
+    // The entry's slot follows Reader, one level before the record that holds its id.
     it('waits for that record where its own turn comes first', async () => {
       mockProviderDelete.mockResolvedValue(undefined);
-      const state = early();
+      const waiting = { ...entry, state: { ...entry.state, dependencies: ['Reader'] } };
+      const state = makeState(
+        {
+          Base: res([], { physicalId: 'base', resourceType: 'AWS::Test::Base' }),
+          Pol: res(['Base'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+          Reader: res(['Pol'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
+        },
+        { supersededResources: [waiting] }
+      );
 
       await runDestroyForStack('TestStack', state, makeCtx(state));
 
-      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['Reader', 'Pol', 'Tg']);
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['Reader', 'Pol', 'Base', 'Tg']);
       expect(sameIdWarnings()).toBe(0);
       expect(mockDeleteState).toHaveBeenCalled();
     });
@@ -448,14 +447,14 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'Handler']);
     });
 
-    it('stays recorded while a resource that needs its logical id could not be deleted', async () => {
+    it.each([true, false])('stays recorded while a resource that needs its logical id could not be deleted, the policy still there: %s', async (policy) => {
       mockProviderDelete.mockImplementation(async (id: string) => {
         if (id === 'Reader') throw new Error('denied');
       });
       const state = makeState(
         {
           Tg: res([], { physicalId: 'tg-new' }),
-          Pol: res(['Tg'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+          ...(policy && { Pol: res(['Tg'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }) }),
           Reader: res(['Tg'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
         },
         { supersededResources: [entry] }

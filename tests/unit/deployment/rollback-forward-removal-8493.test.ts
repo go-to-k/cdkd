@@ -327,6 +327,8 @@ describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
     ['a member at another value', { T: 30 }, { T: 60 }, { T: 31, D: 0 }, true],
     ['a number shown as text', { T: 30 }, { T: 60 }, { T: '60' }, false],
     ['an equal member beside a changed one', { T: 30, E: 1 }, { T: 60, E: 1 }, { T: 'x', E: 1 }, true],
+    ['a member the failed deploy left out', { T: 30, E: 1 }, { T: 30 }, { T: 30 }, false],
+    ['a member it left out, still shown', { T: 30, E: 1 }, { T: 30 }, { T: 30, E: '1' }, true],
     ['a list entry at the failed value', [{ T: 30 }], [{ T: 60 }], [{ T: 60 }], false],
   ])('takes no snapshot that holds what the failed deploy sent: %s (#9672)', (_what, own, sent, shown, names) => {
     const restored = { ...rec({ ...BASE, X: own }), observedProperties: { X: shown } } as ResourceState;

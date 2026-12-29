@@ -5,15 +5,15 @@ const NAMED_ARN = /^arn:[^:]+:([^:]+:[^:]+:\d+):([^:/]+)[:/]([^:/]+)$/;
 
 /** Whether a property refers to that kind of resource, as `Queue` or `QueueArn` does `queues/<name>`. */
 const names = (key: string, kind: string): boolean =>
-  /^[A-Za-z]+$/.test(key) &&
+  /^[A-Z][A-Za-z]*$/.test(key) &&
   key
     .replace(/(?:Arn|Name|Id|Identifier)$/, '')
     .toLowerCase()
     .endsWith(kind.toLowerCase().replace(/s$/, ''));
 
-/** Maps whose keys and values are the user's own text. */
+/** Maps and documents whose keys and values are the user's own text. */
 const FREE_FORM =
-  /(?:tags|variables|environment|parameters|arguments|labels|metadata|attributes)$/i;
+  /(?:tags|variables|environment|parameters|arguments|labels|metadata|attributes|pattern|document|definition|body|payload|input)$/i;
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -46,7 +46,9 @@ export function namesAsRead<T extends Bag>(
     let next = value;
     for (const [name, member] of Object.entries(value)) {
       const as =
-        Object.hasOwn(shown, name) && !FREE_FORM.test(name)
+        Object.hasOwn(shown, name) &&
+        !(isBag(member) && FREE_FORM.test(name)) &&
+        !/tags$/i.test(name)
           ? spelled(member, shown[name], name)
           : member;
       if (as !== member) next = { ...next, [name]: as };

@@ -29,6 +29,7 @@ import {
   stampUndeclaredWrittenKeys,
   undeclaredWrittenKeysOf,
 } from '../../provisioning/undeclared-unset-recapture.js';
+import { settledWithDropped } from './dropped-before.js';
 import type { ResourceState } from '../../types/state.js';
 import { scalingOwnedPaths } from '../../provisioning/sibling-owned-members/scaling-owned.js';
 import { withClusterDecidedValues } from '../../provisioning/db-cluster-member-baseline.js';
@@ -559,32 +560,11 @@ function leftoversIn(
   const all = [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
     (one) => !isEarlierSpelling(live, one, canonicalize)
   );
-  // The snapshot holds what a deploy in between dropped: set again to the same value, it is left too.
-  const sharesPath = (a: ForwardLeftover, b: ForwardLeftover): boolean =>
-    a.path.every((step, i) => i >= b.path.length || isDeepStrictEqual(step, b.path[i]));
-  const again =
-    prior === undefined
-      ? []
-      : forwardLeftovers({ ...bags, earlier: refresh.desiredProps ?? {} }).filter(
-          (one) =>
-            one.reset !== true &&
-            isSetBy(prior.declared, one) &&
-            !all.some((other) => sharesPath(one, other))
-        );
-  // A deploy in between dropped it, as this revert does, so AWS held this value then too, unless
-  // AWS keeps what a template drops, as another leftover inside the same dropped value shows.
-  const isDropped = (path: ForwardLeftover['path']): boolean =>
-    !isSetBy(record.properties ?? {}, { path, live: undefined, sendable: false, secret: false });
-  const isKept = ({ path }: ForwardLeftover): boolean =>
-    all.some(({ reset, path: other }) => {
-      if (reset === true) return false;
-      const ends = path.findIndex((step, i) => !isDeepStrictEqual(step, other[i]));
-      const shared = ends === -1 ? path : path.slice(0, ends);
-      return shared.length > 0 && isDropped(shared);
-    });
-  const droppedBefore = (one: ForwardLeftover): boolean =>
-    one.reset === true && prior !== undefined && isSetBy(prior.declared, one) && !isKept(one);
-  return [...all.filter((one) => !droppedBefore(one)), ...again];
+  if (prior === undefined) return all;
+  return settledWithDropped(all, bags, {
+    ...{ before: prior.declared, after: record.properties ?? {} },
+    onCloudControl: refresh.routedTo === 'cc-api',
+  });
 }
 
 /** What the reverts of newer deploys left, per run: the state bag is one object through it. */
