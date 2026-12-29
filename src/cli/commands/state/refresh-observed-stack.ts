@@ -1,5 +1,8 @@
 import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
-import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
   settleUnreadKeysAtCapture,
@@ -263,7 +266,7 @@ export async function refreshObservedForStack(
       withStackScope(nameScopeOf(stackName, stackInstanceId, state), () =>
         withJournaledBaselines(
           state,
-          () => stateBackend.loadRollbackJournal(stackName, region),
+          () => loadJournalRetryingThrottles(stateBackend, stackName, region),
           run
         )
       );

@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState } from '../../../src/types/state.js';
-import { withJournaledBaselines, withReplayedBaselines } from '../../../src/deployment/journaled-baseline-scope.js';
+import { guardReadRetryDelays, withGuardReadRetry } from '../../../src/deployment/guard-read-retry.js';
+import { loadJournalRetryingThrottles, withJournaledBaselines, withReplayedBaselines } from '../../../src/deployment/journaled-baseline-scope.js';
 import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
 import {
   lastGoodBaselineOf,
@@ -158,17 +159,25 @@ describe('the lookup of the last good baseline', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it('reads the journal again after a throttle', async () => {
+  it.each([
+    [1, 2],
+    [9, 5],
+  ])('a journal throttled %i times is read %i times, by the loader alone', async (throttled, reads) => {
+    guardReadRetryDelays.sleep = async () => {};
     let calls = 0;
-    const load = async (): Promise<null> => {
-      if (++calls === 1) throw Object.assign(new Error('slow'), { name: 'SlowDown' });
-      return null;
+    const backend = {
+      loadRollbackJournal: async () => {
+        if (++calls <= throttled) throw Object.assign(new Error('slow'), { name: 'SlowDown' });
+        return null;
+      },
     };
+    const load = () => loadJournalRetryingThrottles(backend, 'S', 'us-east-1');
     await withJournaledBaselines({}, load, async () => {
-      await expect(lastGoodBaselineOf(asked, {})).rejects.toThrow('rollback journal');
-      await expect(lastGoodBaselineOf(asked, {})).resolves.toMatchObject({ baseline: undefined });
+      const read = withGuardReadRetry(() => lastGoodBaselineOf(asked, {}), 'R');
+      if (throttled < 5) await expect(read).resolves.toMatchObject({ baseline: undefined });
+      else await expect(read).rejects.toThrow('rollback journal');
     });
-    expect(calls).toBe(2);
+    expect(calls).toBe(reads);
   });
 
   it('reads the journal once for two resources', async () => {

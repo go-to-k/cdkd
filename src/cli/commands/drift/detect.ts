@@ -1,5 +1,8 @@
 import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
-import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -110,7 +113,7 @@ export async function runDriftForStack(
         result.state,
         async () => {
           try {
-            return await stateBackend.loadRollbackJournal(stackName, region);
+            return await loadJournalRetryingThrottles(stateBackend, stackName, region);
           } catch (err) {
             // --accept and --revert write what this finds.
             if (malformedRecordMode === 'refuse') throw err;
