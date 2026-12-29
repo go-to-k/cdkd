@@ -12,6 +12,7 @@ import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { slotAmong } from '../../surviving-holders.js';
+import { holdsUnresolvedValue } from '../../policy-document-content.js';
 import type { Route53Provider } from '../route53-provider.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import {
@@ -182,7 +183,8 @@ export async function leftToKeptHolder(
   const keeper = holders.find(
     ([, { properties = {} }]) =>
       properties['HostedZoneId'] !== SECRET_MASK &&
-      !sameRecordSet(provider.buildResourceRecordSet(recordBag(properties)), restored)
+      (holdsUnresolvedValue(properties) ||
+        !sameRecordSet(provider.buildResourceRecordSet(recordBag(properties)), restored))
   );
   if (keeper === undefined) return false;
   provider.logger.warn(

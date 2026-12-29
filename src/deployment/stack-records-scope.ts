@@ -293,7 +293,9 @@ export function replayStackRecordsView(
     logicalId?: string;
     changeType?: string;
     oldDeletedBeforeCreate?: boolean | undefined;
-    previousState?: Pick<ResourceState, 'resourceType'> | undefined;
+    previousState?:
+      | (Pick<ResourceState, 'resourceType'> & Partial<Pick<ResourceState, 'physicalId'>>)
+      | undefined;
     physicalId?: string | undefined;
     attemptedProperties?: Record<string, unknown> | undefined;
     physicalIdRecoveredFromError?: boolean | undefined;
@@ -305,16 +307,20 @@ export function replayStackRecordsView(
   const kept = Object.entries(records).filter(
     ([lid, record]) => record.deletionPolicy === 'Retain' || orphanLogicalIds.has(lid)
   );
+  const replaced = (op: {
+    physicalId?: string | undefined;
+    wasReplaced?: boolean | undefined;
+    previousState?: { physicalId?: string } | undefined;
+  }): boolean =>
+    // The engine's own replacement leaves wasReplaced unset.
+    op.wasReplaced ?? (op.previousState?.physicalId ?? op.physicalId) !== op.physicalId;
   const updatedInPlace = (lid: string): boolean => {
     const own = [
       ...failedOps,
       ...(history?.completedOps ?? []),
       ...(history?.segments ?? []).flatMap((s) => [...s.operations, ...(s.failedOperations ?? [])]),
     ].filter((op) => op.logicalId === lid);
-    return (
-      own.length > 0 &&
-      own.every((op) => op.changeType === 'UPDATE' && !('wasReplaced' in op && op.wasReplaced))
-    );
+    return own.length > 0 && own.every((op) => op.changeType === 'UPDATE' && !replaced(op));
   };
   const deleted = new Set<string>();
   for (const op of failedOps) {

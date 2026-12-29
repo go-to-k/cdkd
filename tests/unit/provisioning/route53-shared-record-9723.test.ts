@@ -557,6 +557,7 @@ describe('review findings (#9723)', () => {
     expect(live()).toBe('two');
   });
 
+  const MASKED_LIST = 'masked list';
   describe.each([RECORD, GROUP] as const)('a value-only revert of a %s beside a holder', (type) => {
     const update = (operation: string) => ({
       completedOps: [
@@ -569,11 +570,22 @@ describe('review findings (#9723)', () => {
       ['updated under Retain, reverted by its own step', [], 'Retain', update('UPDATE'), 'one'],
       ['renamed onto the name under Retain, so left live', [], 'Retain', update('UPDATE renamed'), 'two'],
       ['deleted by its own step', [], undefined, update('CREATE'), 'one'],
+      [
+        'moved onto the name by an engine replacement under Retain',
+        [],
+        'Retain',
+        { completedOps: [{ logicalId: 'Taker', changeType: 'UPDATE', resourceType: RECORD, physicalId: 'new', previousState: { physicalId: 'old' } }] },
+        'two',
+      ],
+      ['whose whole value list is masked', ['Taker'], undefined, undefined, 'two', MASKED_LIST],
       ['untouched under Retain, declaring the restored value', [], 'Retain', undefined, 'one', 'one'],
     ])('%s', async (_name, orphaned, deletionPolicy, history, expected, declares = 'two') => {
       put(member('two'));
       const taker = {
-        ...state('Taker', { type: RECORD }, member(declares as string)),
+        ...state('Taker', { type: RECORD }, {
+          ...member(declares as string),
+          ...(declares === MASKED_LIST && { ResourceRecords: '***' }),
+        } as never),
         ...(deletionPolicy !== undefined && { deletionPolicy }),
       } as ResourceState;
       const back = gone(type, 'one');
