@@ -579,7 +579,7 @@ pipes-input-template-removal	2026-12-19T16:02:23Z	PASS	235	verify.sh	rc ok, orph
 profile-region-default	2026-12-24T20:35:02Z	PASS	230	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-27T02:49:40Z	PASS	110	verify.sh	PR 9454 at 4e02ad4c8: rc ok, orph clean
-rds-aurora	2026-12-28T23:40:22Z	PASS	4469	verify.sh	PR 9655: rc ok, orph clean
+rds-aurora	2026-12-29T03:28:16Z	PASS	4455	verify.sh	main 6ea9a3214a (#9655): rc ok, orph clean
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
 rds-cluster-endpoint-member-removal	2026-12-28T22:17:09Z	PASS	1949	verify.sh	PR #9622 sha 21c2b1513 (#9605 step 1a hand edits and --revert); rc=0, orph clean
 rds-dbcluster-pitr-restore	2026-12-23T00:46:29Z	PASS	426	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
