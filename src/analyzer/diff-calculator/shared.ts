@@ -165,6 +165,9 @@ const PRODUCT_ARTIFACT_KEYS = new Set([
   'SourceConnection',
 ]);
 
+const DLM_CROSS_REGION_COPY_KEYS = new Set(['PolicyDetails', 'CrossRegionCopyConfiguration']);
+const IDENTITY_STORE_KEYS = new Set(['IdentityCenterInstanceArn', 'ContextProvider']);
+
 /**
  * Keep apart from the any-edit derived table: the export guard would refuse cross-stack exports on
  * unrelated updates.
@@ -372,6 +375,16 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   'AWS::WAFv2::WebACL': Object.freeze({
     Capacity: new Set(['Rules']),
   }),
+  'AWS::DLM::LifecyclePolicy': Object.freeze({
+    'PolicyDetails.CrossRegionCopyConfiguration': DLM_CROSS_REGION_COPY_KEYS,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval': DLM_CROSS_REGION_COPY_KEYS,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval': DLM_CROSS_REGION_COPY_KEYS,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit':
+      DLM_CROSS_REGION_COPY_KEYS,
+    'PolicyDetails.CrossRegionCopyConfiguration.Destinations': DLM_CROSS_REGION_COPY_KEYS,
+  }),
+  'AWS::IAM::OIDCProvider': Object.freeze({ IdentityStoreArn: IDENTITY_STORE_KEYS }),
+  'AWS::IAM::SAMLProvider': Object.freeze({ IdentityStoreArn: IDENTITY_STORE_KEYS }),
   'AWS::RolesAnywhere::CRL': Object.freeze({ AliasArn: new Set(['AliasName']) }),
   'AWS::RolesAnywhere::Profile': Object.freeze({ AliasArn: new Set(['AliasName']) }),
   'AWS::RolesAnywhere::TrustAnchor': Object.freeze({ AliasArn: new Set(['AliasName']) }),
@@ -420,7 +433,7 @@ function ontapHaPairsChange(oldValue: unknown, newValue: unknown): boolean {
   return count(previous) !== count(desired);
 }
 
-function metadataConfigurationAddedOrRemoved(oldValue: unknown, newValue: unknown): boolean {
+function bagAddedOrRemoved(oldValue: unknown, newValue: unknown): boolean {
   const before = bagOf(oldValue);
   const after = bagOf(newValue);
   if (before === undefined || after === undefined) return true;
@@ -436,7 +449,7 @@ function metadataTableStateFlips(
     return table === null ? 'DISABLED' : (table['ConfigurationState'] ?? 'DISABLED');
   };
   return (oldValue, newValue) => {
-    if (metadataConfigurationAddedOrRemoved(oldValue, newValue)) return true;
+    if (bagAddedOrRemoved(oldValue, newValue)) return true;
     const beforeBag = bagOf(oldValue);
     const afterBag = bagOf(newValue);
     if (beforeBag === null && afterBag === null) return false;
@@ -525,6 +538,14 @@ export const MOVES_JUDGED_AFTER_UPDATE: Readonly<
     // A reader can take a part of a name that stays, and an old name breaks nothing.
     ProvisioningArtifactNames: () => false,
   }),
+  // An edit can leave the one setting a reader takes, so none is certain to move.
+  'AWS::DLM::LifecyclePolicy': Object.freeze({
+    'PolicyDetails.CrossRegionCopyConfiguration': () => false,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval': () => false,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval': () => false,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit': () => false,
+    'PolicyDetails.CrossRegionCopyConfiguration.Destinations': () => false,
+  }),
 });
 
 /** A removed or `false` flag keeps the ids; only a value known to be false proves it. */
@@ -570,6 +591,13 @@ export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
   'AWS::FSx::FileSystem': Object.freeze({
     OntapInterclusterIpAddresses: Object.freeze({ OntapConfiguration: ontapHaPairsChange }),
   }),
+  // The store is the instance's; an edited claim mapping names no other one.
+  'AWS::IAM::OIDCProvider': Object.freeze({
+    IdentityStoreArn: Object.freeze({ ContextProvider: bagAddedOrRemoved }),
+  }),
+  'AWS::IAM::SAMLProvider': Object.freeze({
+    IdentityStoreArn: Object.freeze({ ContextProvider: bagAddedOrRemoved }),
+  }),
   'AWS::IAM::Group': Object.freeze({
     Arn: Object.freeze({ Path: declaredIamPathMovesArn }),
   }),
@@ -585,13 +613,13 @@ export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
   }),
   'AWS::S3::Bucket': Object.freeze({
     'MetadataConfiguration.Destination': Object.freeze({
-      MetadataConfiguration: metadataConfigurationAddedOrRemoved,
+      MetadataConfiguration: bagAddedOrRemoved,
     }),
     'MetadataConfiguration.JournalTableConfiguration.TableName': Object.freeze({
-      MetadataConfiguration: metadataConfigurationAddedOrRemoved,
+      MetadataConfiguration: bagAddedOrRemoved,
     }),
     'MetadataConfiguration.JournalTableConfiguration.TableArn': Object.freeze({
-      MetadataConfiguration: metadataConfigurationAddedOrRemoved,
+      MetadataConfiguration: bagAddedOrRemoved,
     }),
     'MetadataConfiguration.InventoryTableConfiguration.TableName': Object.freeze({
       MetadataConfiguration: INVENTORY_TABLE_STATE_FLIPS,

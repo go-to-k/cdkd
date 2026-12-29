@@ -220,7 +220,8 @@ compute environment's `ComputeResources.SpotIamFleetRole`), a nested path under
 an intrinsic.
 
 The one exception is a dependent AWS stores INSIDE the replaced resource (a
-Lambda function's `Permission` / `Version` / `Alias`, a layer's `LayerVersion`, an SNS topic's
+Lambda function's `Permission` / `Version` / `Alias`, a layer's `LayerVersion`, a Customer Profiles
+domain's `IntentDefinition`, an SNS topic's
 `Subscription` (the topic's delete unsubscribes it first) / `TopicPolicy`, a queue or bucket policy, a log
 group's filters, a role's inline policies, a scalable target's `ScalingPolicy`,
 listed in `src/deployment/child-of-recreated-parent.ts`): when the replacement

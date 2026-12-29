@@ -10,10 +10,10 @@ unlisted: true
 
 Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#7001](https://github.com/go-to-k/cdkd/issues/7001)). A moving attribute needs its row in `src/analyzer/diff-calculator/shared.ts`. A pair in the baseline counts as one that may move, so its readers are resolved again.
 
-Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.244; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **137**, pairs classified by hand: **410** (moving: **93**)
-- Cloud Control types: **1643**, pairs: **5941** — by rule: `no-in-place-update` 1012, `creation-timestamp` 406, `own-identity` 661, `primary-identifier` 571, `arn-template` 125, `update-timestamp` 395, `creator` 26, `owner-account` 32, `identifier-arn-member` 91, `update-marker` 150, `parent-fixed` 2, `create-only-reference` 86, `operational-status` 684; by hand: **182**; in the baseline: **1518**
+- SDK-provider types: **137**, pairs classified by hand: **415** (moving: **98**)
+- Cloud Control types: **1644**, pairs: **5942** — by rule: `no-in-place-update` 1008, `creation-timestamp` 406, `own-identity` 659, `primary-identifier` 576, `arn-template` 125, `update-timestamp` 395, `creator` 26, `owner-account` 32, `identifier-arn-member` 91, `update-marker` 151, `parent-fixed` 2, `create-only-reference` 86, `operational-status` 684; by hand: **185**; in the baseline: **1516**
 
 ## SDK-provider types (hand classification)
 
@@ -212,6 +212,11 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 ### `AWS::DLM::LifecyclePolicy`
 
 - `Arn`: never — derived from the policy id
+- `PolicyDetails.CrossRegionCopyConfiguration`: moved by `PolicyDetails`, `CrossRegionCopyConfiguration` — the cross-Region copy settings either spelling declares
+- `PolicyDetails.CrossRegionCopyConfiguration.CopyInterval`: moved by `PolicyDetails`, `CrossRegionCopyConfiguration` — the cross-Region copy settings either spelling declares
+- `PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval`: moved by `PolicyDetails`, `CrossRegionCopyConfiguration` — the cross-Region copy settings either spelling declares
+- `PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit`: moved by `PolicyDetails`, `CrossRegionCopyConfiguration` — the cross-Region copy settings either spelling declares
+- `PolicyDetails.CrossRegionCopyConfiguration.Destinations`: moved by `PolicyDetails`, `CrossRegionCopyConfiguration` — the cross-Region copy settings either spelling declares
 - `PolicyId`: never — an id AWS mints at create, fixed for the resource life
 
 ### `AWS::DocDB::DBCluster`
@@ -853,14 +858,11 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 - `AWS::AppSync::FunctionConfiguration` `FunctionArn`: never — `apis/<create-only ApiId>/functions/<function id>`
 - `AWS::AppSync::FunctionConfiguration` `FunctionId`: never — minted at create
 - `AWS::Backup::BackupPlan` `BackupPlanArn`: never — `backup-plan:<plan id>`, which a rename keeps
-- `AWS::BackupExternal::Appliance` `ApplianceArn`: never — the primary identifier, kept by an update; ApplianceIamRoleArn is a field
-- `AWS::BackupExternal::Appliance` `ApplianceId`: never — the id segment of the primary-identifier ApplianceArn
 - `AWS::BackupExternal::Appliance` `ApplianceOperationMode`: any-update — an operational status; the stable value after an update can differ from the recorded one
 - `AWS::BackupExternal::Appliance` `PatchedAt`: never — stamped by a service software patch; an update of the appliance applies none
 - `AWS::BackupExternal::Appliance` `SoftwareVersion`: never — the appliance software level, moved by a service patch
 - `AWS::BackupExternal::ResourceProvider` `AgentVersionCurrent`: never — the installed backup agent level, moved by an agent upgrade
 - `AWS::BackupExternal::ResourceProvider` `AgentVersionLatest`: never — the newest backup agent AWS offers, a service catalog
-- `AWS::BackupExternal::ResourceProvider` `Arn`: never — the primary identifier, kept by an update; SecretConfigurationArn is a field
 - `AWS::BackupExternal::ResourceProvider` `LastSyncCompletedAt`: any-update — a discovery sync time; an update may start a sync
 - `AWS::BackupExternal::ResourceProvider` `LastSyncStartedAt`: any-update — a discovery sync time; an update may start a sync
 - `AWS::BackupExternal::ResourceTarget` `ExternalIdentifier`: never — the id in the external system the provider discovered it from
@@ -944,6 +946,9 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 - `AWS::Glue::Schema` `InitialSchemaVersionId`: never — the version created with the schema
 - `AWS::Glue::UserDefinedFunction` `Arn`: never — measured (cdkd-probe-7007-s2c): ClassName / OwnerName in place left it .../<db>/<create-only name>
 - `AWS::HealthLake::FHIRDatastore` `DatastoreEndpoint`: never — built from the datastore id
+- `AWS::IAM::OIDCProvider` `IdentityStoreArn`: moved by `IdentityCenterInstanceArn`, `ContextProvider` — the identity store of the IAM Identity Center instance
+- `AWS::IAM::SAMLProvider` `IdentityStoreArn`: moved by `IdentityCenterInstanceArn`, `ContextProvider` — the identity store of the IAM Identity Center instance
+- `AWS::IAM::SAMLProvider` `SamlProviderUUID`: never — an id AWS mints at create, fixed for the resource life
 - `AWS::IAM::ServerCertificate` `Arn`: never — measured (cdkd-probe-7007-s1): Path in place left it server-certificate/cdkd-probe-7007-a/cdkd-probe-7007-cert
 - `AWS::IVSChat::LoggingConfiguration` `Id`: never — measured (cdkd-probe-7007-s3c): Name in place left it r2zbNTcYVRdc
 - `AWS::IVSChat::Room` `Id`: never — measured (cdkd-probe-7007-s1): Name in place left it 8NJl1byAY7iO
@@ -956,6 +961,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 - `AWS::Lightsail::Instance` `InstanceArn`: never — `Instance/<uuid>`; KeyPairName names a key pair
 - `AWS::Lightsail::LoadBalancer` `LoadBalancerArn`: never — `LoadBalancer/<uuid>`; TlsPolicyName names a TLS policy
 - `AWS::Location::Map` `DataSource`: never — the data provider of the create-only Configuration style
+- `AWS::MGN::ReplicationConfigurationTemplate` `ReplicationConfigurationTemplateID`: never — an id AWS mints at create, fixed for the resource life
 - `AWS::MWAA::Environment` `Arn`: never — `environment/<create-only Name>`
 - `AWS::MediaConnect::FlowOutput` `OutputArn`: never — `output:<id>:<create-only Name>`; NdiProgramName is an NDI setting
 - `AWS::MediaConnect::FlowSource` `SourceArn`: never — `source:<id>:<create-only Name>`; VpcInterfaceName names an interface
@@ -976,6 +982,8 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 - `AWS::Organizations::Organization` `RootId`: never — created with the organization
 - `AWS::Organizations::OrganizationalUnit` `Arn`: never — `ou/<organization id>/<ou id>`; a rename keeps both
 - `AWS::PCS::Cluster` `Endpoints`: never — the cluster networking is create-only
+- `AWS::RAM::Permission` `IsResourceTypeDefault`: never — only an AWS managed permission is a default
+- `AWS::RAM::Permission` `PermissionType`: never — a created permission is always customer managed
 - `AWS::RDS::DBClusterEndpoint` `Endpoint`: never — built from the create-only endpoint and cluster identifiers
 - `AWS::RDS::DBShardGroup` `Endpoint`: never — built from the create-only identifier; PubliclyAccessible is create-only
 - `AWS::RDS::Integration` `Statistics`: any-update — replication statistics; an in-place filter change re-scopes them
@@ -1576,6 +1584,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::QuickSight::Template` | `LastUpdatedTime`, `Version`, `Version.CreatedTime`, `Version.DataSetConfigurations`, `Version.Description`, `Version.Errors`, `Version.Sheets`, `Version.SourceEntityArn`, `Version.Status`, `Version.ThemeArn`, `Version.VersionNumber` |
 | `AWS::QuickSight::Theme` | `LastUpdatedTime`, `Version`, `Version.Arn`, `Version.BaseThemeId`, `Version.Configuration`, `Version.Configuration.DataColorPalette`, `Version.Configuration.Sheet`, `Version.Configuration.Typography`, `Version.Configuration.UIColorPalette`, `Version.CreatedTime`, `Version.Description`, `Version.Errors`, `Version.Status`, `Version.VersionNumber` |
 | `AWS::QuickSight::VPCConnection` | `LastUpdatedTime`, `Status` |
+| `AWS::RAM::Permission` | `Version` |
 | `AWS::RAM::PermissionAssociation` | `AssociationStatus`, `LastUpdatedTime`, `PermissionVersion` |
 | `AWS::RAM::PrincipalAssociation` | `LastUpdatedTime`, `Status` |
 | `AWS::RAM::ResourceAssociation` | `LastUpdatedTime`, `Status` |
@@ -2050,8 +2059,6 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::GroundStation::MissionProfile` | 1 |
 | `AWS::GuardDuty::CustomDetectionRuleAssociation` | 1 |
 | `AWS::GuardDuty::PublishingDestination` | 1 |
-| `AWS::IAM::OIDCProvider` | 1 |
-| `AWS::IAM::SAMLProvider` | 1 |
 | `AWS::IAM::ServiceLinkedRole` | 1 |
 | `AWS::IAM::VirtualMFADevice` | 1 |
 | `AWS::IAM::WorkloadIdentityProvider` | 5 |

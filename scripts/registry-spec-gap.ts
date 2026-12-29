@@ -35,6 +35,7 @@ const DISCONTINUED = 'service discontinued: in no regional registry bundle, the 
 const REMOVED = 'in no regional registry schema (15 regions read), the spec keeps it';
 
 export const SPEC_ONLY: Readonly<Record<string, string>> = {
+  'type AWS::CDK::Metadata': 'a no-op CDK adds to every stack: DescribeType answers TypeNotFoundException',
   'type AWS::IoTEvents::AlarmModel': DISCONTINUED,
   'type AWS::IoTEvents::DetectorModel': DISCONTINUED,
   'type AWS::IoTEvents::Input': DISCONTINUED,

@@ -53,6 +53,11 @@ const CHILD_STORED_IN_PARENT: Readonly<Record<string, ChildEntry>> = {
     properties: ['LayerName'],
     parentTypes: ['AWS::Lambda::Layer'],
   },
+  'AWS::CustomerProfiles::IntentDefinition': {
+    measured: { issue: 'go-to-k/cdkd#9671', verdict: 'deleted-by-aws' },
+    properties: ['DomainName'],
+    parentTypes: ['AWS::CustomerProfiles::Domain'],
+  },
   'AWS::SNS::Subscription': {
     measured: CDKD_DELETES,
     properties: ['TopicArn'],
