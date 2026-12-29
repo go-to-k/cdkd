@@ -845,7 +845,7 @@ sending another SDK command fails CI until its row is re-read (issue
 | Member added | VPN route propagation, listener certificate, IAM group membership | each member a surviving record adds |
 | Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares; a rollback that moves it points that record at the association id AWS minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)) |
 | Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
-| Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
+| Cloud Control | SNS Subscription, Route, SubnetRouteTableAssociation, Glue Job and Trigger, Logs Delivery | an identifier a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
 | Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot sections](_generated/held-key-creates.md) classify every Cloud Control type with a composite identifier, a create handler that sends no create action of its own service, or one that also puts, sets, associates or otherwise writes something that may exist ([#8076](https://github.com/go-to-k/cdkd/issues/8076), [#8105](https://github.com/go-to-k/cdkd/issues/8105), [#8241](https://github.com/go-to-k/cdkd/issues/8241)) |
 
 A `refuses` row rests on the same create sent twice: an API that refuses a
