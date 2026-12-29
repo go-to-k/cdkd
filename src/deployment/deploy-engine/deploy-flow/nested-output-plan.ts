@@ -23,6 +23,7 @@ import {
   type NestedOutputsStay,
 } from '../../export-change-guard.js';
 import { resolveUpdateInputs } from '../update/resolve-inputs.js';
+import { hasNoUpdateHandler } from '../../../provisioning/create-only-properties.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -46,15 +47,17 @@ export function mayReplace(
   planned: ReadonlyMap<string, ResourceChange>,
   replaces: (logicalId: string) => boolean
 ): (logicalId: string) => boolean {
-  // An update AWS refuses becomes a replacement under these.
-  const updatesMayReplace =
-    engine.options.replace === true || engine.options.forceStatefulRecreation === true;
+  // An update AWS refuses becomes a replacement under these, and takes what depends on it along.
+  const anyMayBeReplaced =
+    (engine.options.replace === true || engine.options.forceStatefulRecreation === true) &&
+    [...planned.values()].some(
+      (change) => change.changeType === 'UPDATE' && change.resourceType !== NESTED_STACK_TYPE
+    );
   return (logicalId) => {
     const change = planned.get(logicalId);
     return (
-      (updatesMayReplace &&
-        change?.changeType === 'UPDATE' &&
-        change.resourceType !== NESTED_STACK_TYPE) ||
+      anyMayBeReplaced ||
+      (change?.changeType === 'UPDATE' && hasNoUpdateHandler(change.resourceType)) ||
       replaces(logicalId) ||
       change?.providerReplacement !== undefined ||
       change?.propertyChanges?.some((pc) => pc.requiresReplacement) === true
