@@ -38,11 +38,14 @@ MARKER="padded-secret-marker-9413"
 # Compared as JSON text: a command substitution would cut the newline.
 PADDED_JSON="\"  ${MARKER}\\n\""
 BOUND_JSON="\"${MARKER}\""
+# The parameter is `u:` and the secret: only its own edges are trimmed.
+URL="db://u:  ${MARKER}@h"
 FUNCTION="cdkd-padded-secret-out"
 DOCUMENT="${FUNCTION}-document"
 SECRET_STRING="{\"pw\":${PADDED_JSON},\"document\":\"  ${DOCUMENT}\\n\"}"
 ROLE_NAME="cdkd-padded-secret-out-role"
-ROWS="child parent consumer"
+ROWS="child parent direct consumer"
+HELD_ROWS="child parent consumer"
 
 live() { # usage: live <row> <variable>, as JSON
   aws lambda get-function-configuration --function-name "${FUNCTION}-$1" --region "${REGION}" \
@@ -152,12 +155,13 @@ assert_value() { # usage: assert_value "<when>" <row> <variable> <JSON text>
 }
 assert_live() { # usage: assert_live "<when>"
   local row
-  for row in ${ROWS}; do assert_value "$1" "${row}" HELD "${BOUND_JSON}"; done
+  for row in ${HELD_ROWS}; do assert_value "$1" "${row}" HELD "${BOUND_JSON}"; done
   assert_value "$1" child OWN "${PADDED_JSON}"
   assert_value "$1" child STEP '"first"'
   # A nested output that holds text around the secret, read by its parent and by another stack.
-  assert_value "$1" parent URL "\"url=db://u:${MARKER}@h\""
-  assert_value "$1" consumer URL "\"db://u:${MARKER}@h\""
+  assert_value "$1" parent URL "\"url=${URL}\""
+  assert_value "$1" direct URL "\"url=${URL}\""
+  assert_value "$1" consumer URL "\"${URL}\""
 }
 assert_state() { # usage: assert_state "<when>"
   local key
@@ -170,13 +174,13 @@ assert_state() { # usage: assert_state "<when>"
     exit 1
   fi
   if ! jq -se 'any(.[].outputs?["cdkd-padded-secret-bound-url"]?;
-      type == "string" and startswith("db://u:{{resolve:secretsmanager:") and endswith("}}@h"))' \
+      type == "string" and test("^db://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
     "${WORK}/state.json" >/dev/null; then
     echo "FAIL: $1: the parent's record does not hold its output as the text with the reference" >&2
     exit 1
   fi
   if ! jq -se '[.[] | .resources[]? | select(.resourceType == "AWS::Lambda::Function")
-      | .referenceProvenance[]?.trimmedAt["/properties/Environment/Variables/HELD"]]
+      | select(.properties.Environment.Variables | has("HELD")) | .referenceProvenance[]?.trimmedAt["/properties/Environment/Variables/HELD"]]
       == ["both", "both", "both"]' "${WORK}/state.json" >/dev/null; then
     echo "FAIL: $1: a record does not say that its value was sent trimmed" >&2
     jq -c '.stackName as $s | .resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Function")
@@ -202,7 +206,7 @@ run_cdkd 0 "${WORK}/again-consumer.log" deploy "${CONSUMER}" --yes
 assert_state "after the second deploy"
 
 echo "==> Phase 3: drift --revert writes the value that was sent"
-for row in ${ROWS}; do
+for row in ${HELD_ROWS}; do
   aws lambda get-function-configuration --function-name "${FUNCTION}-${row}" --region "${REGION}" \
     --output json | jq '{Variables: (.Environment.Variables | .HELD = "changed-by-hand")}' >"${WORK}/env.json"
   aws lambda update-function-configuration --function-name "${FUNCTION}-${row}" \

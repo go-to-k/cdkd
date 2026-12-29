@@ -29,6 +29,7 @@ interface ChildProps extends cdk.NestedStackProps {
 
 class ChildStack extends cdk.NestedStack {
   readonly bound: string;
+  readonly login: string;
 
   constructor(scope: Construct, id: string, props: ChildProps) {
     super(scope, id, props);
@@ -41,6 +42,7 @@ class ChildStack extends cdk.NestedStack {
       STEP: process.env.PADDED_FAIL === 'true' ? 'second' : 'first',
     });
     this.bound = passed.valueAsString;
+    this.login = new cdk.CfnParameter(this, 'Login', { type: 'String' }).valueAsString;
     // The provider refuses an update whose two sides name the document differently.
     const documentName = new cdk.CfnParameter(this, 'DocumentName', { type: 'String' });
     // The `step` tag is removed first, then SSM refuses the other tag's value.
@@ -92,17 +94,22 @@ export class PaddedSecretStack extends cdk.Stack {
     });
     const child = new ChildStack(this, 'Nested', {
       token,
-      parameters: { Passed: token, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
+      parameters: { Passed: token, Login: `u:${token}`, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
     });
     const bound = new cdk.CfnOutput(child, 'Bound', { value: child.bound });
-    const url = new cdk.CfnOutput(child, 'Url', { value: `db://u:${child.bound}@h` });
+    const url = new cdk.CfnOutput(child, 'Url', { value: `db://${child.login}@h` });
     const readOf = (output: cdk.CfnOutput): string =>
       cdk.Fn.getAtt(
         this.getLogicalId(child.nestedStackResource as cdk.CfnResource),
         `Outputs.${child.getLogicalId(output)}`
       ).toString();
     const read = readOf(bound);
-    row(this, 'Parent', role.roleArn, { HELD: read, URL: `url=${readOf(url)}` });
+    row(this, 'Parent', role.roleArn, { HELD: read, URL: cdk.Fn.sub('url=${Url}', { Url: readOf(url) }) });
+    row(this, 'Direct', role.roleArn, {
+      URL: cdk.Fn.sub(
+        `url=\${${this.getLogicalId(child.nestedStackResource as cdk.CfnResource)}.Outputs.${child.getLogicalId(url)}}`
+      ),
+    });
     new cdk.CfnOutput(this, 'ParentBound', { value: read, exportName: EXPORT_NAME });
     new cdk.CfnOutput(this, 'ParentUrl', { value: readOf(url), exportName: `${EXPORT_NAME}-url` });
     new cdk.CfnOutput(this, 'RoleArn', { value: role.roleArn, exportName: `${EXPORT_NAME}-role` });

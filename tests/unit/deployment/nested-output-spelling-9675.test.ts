@@ -1,0 +1,119 @@
+/** Which recorded outputs of a nested stack hold each secret as its whole reference (#9675). */
+import { describe, expect, it } from 'vite-plus/test';
+import type { NestedTemplate } from '../../../src/deployment/masked-property-fingerprints/input-walk.js';
+import { spellsWholeReferences } from '../../../src/deployment/nested-output-spelling.js';
+
+const T = '{{resolve:secretsmanager:app:SecretString:pw::}}';
+const PIECE = 'cutPiece';
+const X = { Ref: 'X' };
+const cut = { 'Fn::Select': [1, { 'Fn::Split': ['-', X] }] };
+const nested = (template: object, childTemplate: NestedTemplate['childTemplate'] = () => undefined): NestedTemplate => ({
+  template: { Resources: {}, ...template } as never,
+  identity: 'child',
+  childTemplate,
+});
+const GRANDCHILD = nested({
+  Parameters: { Y: { Type: 'String' } },
+  Outputs: { Whole: { Value: { 'Fn::Sub': 'g${Y}' } }, Cut: { Value: { 'Fn::Join': ['', [{ Ref: 'Y' }, { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'Y' }] }] }]] } } },
+});
+const TEMPLATE = {
+  Parameters: {
+    X: { Type: 'String' },
+    Plain: { Type: 'String' },
+    Given: { Type: 'String', Default: 'dflt' },
+    Hidden: { Type: 'String', NoEcho: true },
+    List: { Type: 'CommaDelimitedList' },
+    Ami: { Type: 'AWS::SSM::Parameter::Value<String>' },
+  },
+  Resources: {
+    B: { Type: 'AWS::S3::Bucket', Properties: {} },
+    Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: cut } },
+    Custom: { Type: 'Custom::Thing', Properties: { P: X } },
+    G: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: { Y: X } } },
+  },
+};
+const PARAMETERS = { X: `u:${T}`, Plain: 'pub', Hidden: 'n', List: 'a,b', Ami: '/ami/path' };
+
+const judge = (
+  value: unknown,
+  text: string,
+  { record = { secretNamedAttributes: [] }, parameters = PARAMETERS as object, own = {}, given = {} } = {} as {
+    record?: { secretNamedAttributes?: string[]; wholeReferenceOutputs?: string[] };
+    parameters?: object;
+    own?: object;
+    given?: object;
+  }
+): boolean =>
+  spellsWholeReferences(
+    {
+      logicalId: 'Row',
+      record,
+      template: { Resources: { Row: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: given } } } } as never,
+      child: nested({ ...TEMPLATE, Outputs: { Out: { Value: value } } }, (id) => (id === 'G' ? GRANDCHILD : undefined)),
+      parameters,
+      own: { inherited: undefined, values: undefined, ...own },
+    },
+    'Outputs.Out',
+    text
+  );
+
+describe('spellsWholeReferences', () => {
+  it.each<[unknown, string]>([
+    [X, `u:${T}`],
+    [{ 'Fn::Sub': 'db://${X}@${Plain}/${Given}' }, `db://u:${T}@pub/dflt`],
+    [{ 'Fn::Sub': ['${V}${!Kept}', { V: { 'Fn::Join': ['-', [X, 7]] } }] }, `u:${T}-7\${Kept}`],
+    [{ 'Fn::Sub': '${X}@${B.DomainName}:${AWS::Region}!' }, `u:${T}@any.host:us-east-1!`],
+    [{ 'Fn::Join': ['|', [X, { Ref: 'B' }]] }, `u:${T}|bucket`],
+    [{ 'Fn::Join': ['|', [X, { 'Fn::Select': [0, { 'Fn::Split': [',', { Ref: 'Plain' }] }] }]] }, `u:${T}|pub`],
+    [{ 'Fn::Join': ['|', [X, { Ref: 'Ami' }]] }, `u:${T}|ami-1`],
+    [{ 'Fn::GetAtt': ['G', 'Outputs.Whole'] }, `gu:${T}`],
+    // A bound value drops or keeps the secret's own edge whitespace.
+    [{ 'Fn::Sub': '[${X}]' }, `[u:  ${T}]`],
+  ])('%j spells %s', (value, text) => {
+    expect(judge(value, text)).toBe(true);
+    expect(judge(value, text.replace(T, 'plaintext'))).toBe(false);
+  });
+
+  it.each<[string, unknown, string]>([
+    ['a piece in Fn::Join', { 'Fn::Join': ['|', [X, cut]] }, `u:${T}|${PIECE}`],
+    ['a piece in a variable of Fn::Sub', { 'Fn::Sub': ['${X}|${C}', { C: cut }] }, `u:${T}|${PIECE}`],
+    ['a piece in a grandchild', { 'Fn::GetAtt': ['G', 'Outputs.Cut'] }, `u:${T}${PIECE}`],
+    ['a piece an attribute answers', { 'Fn::Sub': '${X}|${Q.QueueName}' }, `u:${T}|${PIECE}`],
+    ['an encoding', { 'Fn::Join': ['|', [X, { 'Fn::Base64': X }]] }, `u:${T}|${PIECE}`],
+    ['a custom resource', { 'Fn::Sub': '${X}|${Custom.Any}' }, `u:${T}|${PIECE}`],
+    ['another stack', { 'Fn::Join': ['|', [X, { 'Fn::ImportValue': 'n' }]] }, `u:${T}|${PIECE}`],
+    ['another stack, picked from', { 'Fn::Join': ['|', [X, { 'Fn::Select': [0, [{ 'Fn::ImportValue': 'n' }]] }]] }, `u:${T}|${PIECE}`],
+    ['a NoEcho parameter', { 'Fn::Sub': '${X}|${Hidden}' }, `u:${T}|n`],
+    ['a list', { 'Fn::Sub': '${X}|${List}' }, `u:${T}|a,b`],
+    ['an unknown name', { 'Fn::Sub': '${X}|${Gone.Arn}' }, `u:${T}|gone`],
+    ['a delimiter that is not text', { 'Fn::Join': [X, [X, 'a']] }, `u:${T}u:${T}a`],
+    ['another text before it', { 'Fn::Sub': 'a${X}' }, `b u:${T}`],
+    ['another text between gaps', { 'Fn::Sub': '${B}${X}${B}' }, `bucket${PIECE}${T}bucket`],
+    ['another text after a gap', { 'Fn::Sub': '${B}${X}' }, `bucketu:${T}${PIECE}`],
+  ])('refuses %s', (_label, value, text) => {
+    expect(judge(value, text)).toBe(false);
+  });
+
+  it('refuses a row whose outputs nothing judged, or whose output is named after a secret', () => {
+    expect(judge(X, `u:${T}`, { record: {} })).toBe(false);
+    expect(judge(X, `u:${T}`, { record: { secretNamedAttributes: ['Outputs.Out'] } })).toBe(false);
+    expect(judge(X, `u:${T}`, { record: { secretNamedAttributes: ['Outputs.Other'] } })).toBe(true);
+  });
+
+  it('refuses a masked parameter', () => {
+    expect(judge(X, '***', { parameters: { X: '***' } })).toBe(false);
+  });
+
+  it('keeps an output that was checked, whatever the template says now', () => {
+    const record = { wholeReferenceOutputs: ['Outputs.Out'] };
+    expect(judge('other', `u:${T}`, { record })).toBe(true);
+    expect(judge('other', `u:${T}`, { record: { wholeReferenceOutputs: ['Outputs.Other'] } })).toBe(false);
+  });
+
+  it('refuses a parameter this stack was passed as a text its parent could not spell', () => {
+    const own = { inherited: new Map([['plain-secret', T]]), values: { Own: 'pie-plain-secret', Clear: 'pub' } };
+    expect(judge(X, `u:${T}`, { own, given: { X: { Ref: 'Own' } } })).toBe(false);
+    expect(judge(X, `u:${T}`, { own, given: { X: { 'Fn::Sub': '${Own}' } } })).toBe(false);
+    expect(judge(X, `u:${T}`, { own, given: { X: { Ref: 'Clear' } } })).toBe(true);
+  });
+});

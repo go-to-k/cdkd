@@ -138,7 +138,7 @@ function partsOf(node: unknown, scope: Scope): Parts | undefined {
     );
   }
   if (key === 'Fn::Sub') return subParts(argument, scope);
-  return readsNoSecret(argument, scope) ? [GAP] : undefined;
+  return readsNoSecret(record, scope) ? [GAP] : undefined;
 }
 
 function joined(all: ReadonlyArray<Parts | undefined>): Parts | undefined {

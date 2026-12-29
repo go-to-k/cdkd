@@ -177,6 +177,26 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
   });
 });
 
+describe('a deploy that fails before it changes the nested stack', () => {
+  it('leaves the outputs of the row readable for the template it replaced', async () => {
+    const shape = 'text around a passed text';
+    const w = new World();
+    const template = templateOf(w, shape);
+    expect(await w.deploy(template)).toBeUndefined();
+    const { out } = SHAPES[shape]!;
+    SHAPES[shape]!.out = { 'Fn::Join': ['', ['new-', out]] };
+    const changed = templateOf(w, shape) as { Resources: Record<string, Bag> };
+    SHAPES[shape]!.out = out;
+    changed.Resources['Broken'] = holding({ B: { 'Fn::GetAtt': ['Gone', 'Arn'] } });
+    changed.Resources['C']!['DependsOn'] = ['Broken'];
+    expect(await w.deploy(changed)).toBeInstanceOf(Error);
+    w.sent.length = 0;
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.sent).toEqual([]);
+    expect(w.states.get('R')!.outputs).toEqual({ Root: SHAPES[shape]!.spelled, conn: SHAPES[shape]!.spelled });
+  });
+});
+
 describe('a nested output holding a piece cut out of the secret', () => {
   const PIECE = 'cutPiece';
   const cutOf = (from: unknown): Bag => ({ 'Fn::Select': [1, { 'Fn::Split': ['-', from] }] });
@@ -219,5 +239,31 @@ describe('a nested output holding a piece cut out of the secret', () => {
       expect(readers.outputs).toEqual({ Root: '***' });
       expect(readers.resources['C']!.wholeReferenceOutputs).toBeUndefined();
     }
+  });
+});
+
+describe('an output of a secret bound without its edge whitespace, saved while another output fails', () => {
+  it.each(['Ref', 'Fn::Sub'])('keeps the record of how it was read, by %s', async (by) => {
+    aws.secret = { ...aws.secret, long: '  padded-secret-text\n' };
+    const w = new World();
+    const out = by === 'Ref' ? { Ref: 'P' } : { 'Fn::Sub': 'x${P}' };
+    const child = {
+      Parameters: P,
+      Resources: { F: holding({ A: 'plain' }) },
+      Outputs: { Out: { Value: out } },
+    };
+    const deployed = async (outputs: Bag): Promise<unknown> => {
+      const Resources = { C: w.nested(child, { P: TOKEN }), K: holding({ B: 'plain' }) };
+      expect(await w.deploy({ Resources, Outputs: outputs })).toBeUndefined();
+      const { outputReferenceProvenance: field } = w.states.get('R')!;
+      return Object.fromEntries(
+        Object.entries(field ?? {}).map(([key, entries]) => [key, entries[TOKEN]?.trimmedAt])
+      );
+    };
+    const broken = { Value: { 'Fn::GetAtt': ['K', 'Nope.Nope'] } };
+    const both = { '': 'both' };
+    await deployed({ Z: { Value: 'z' } });
+    expect(await deployed({ Root: { Value: OUT }, Bad: broken })).toEqual({ Root: both });
+    expect(await deployed({ Root: broken, New: { Value: OUT } })).toEqual({ Root: both, New: both });
   });
 });

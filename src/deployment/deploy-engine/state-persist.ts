@@ -409,9 +409,11 @@ export function outputReferenceProvenanceFor(
       ? resolved
       : withOutputTrimsOf(baseline.outputReferenceProvenance, resolved);
   }
-  return outputProvenanceForPersist({
+  const carriedKeys = this.outputsRun.carriedOutputKeys.get(outputs);
+  const provenance = outputProvenanceForPersist({
     outputs: redacted,
-    resolvedThisRun: this.outputsRun.outputsResolvedThisRun.has(outputs),
+    resolvedThisRun:
+      carriedKeys !== undefined || this.outputsRun.outputsResolvedThisRun.has(outputs),
     carriedFrom:
       baseline !== undefined && outputs === baseline.outputs
         ? baseline
@@ -423,6 +425,14 @@ export function outputReferenceProvenanceFor(
       secrets: this.outputsRun.outputsPassSecretMaps,
     },
   });
+  if (carriedKeys === undefined) return provenance;
+  const merged = new Map(Object.entries(provenance ?? {}));
+  for (const key of carriedKeys) {
+    const recorded = baseline?.outputReferenceProvenance;
+    if (recorded !== undefined && Object.hasOwn(recorded, key)) merged.set(key, recorded[key]!);
+    else merged.delete(key);
+  }
+  return merged.size === 0 ? undefined : Object.fromEntries(merged);
 }
 
 function writtenBackReadFor(

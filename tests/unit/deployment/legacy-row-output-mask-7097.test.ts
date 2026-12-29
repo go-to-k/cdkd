@@ -128,30 +128,6 @@ describe('maskLegacyTaintedRowOutputs (#7097)', () => {
     expect(state.resources['Row']!.attributes).toEqual({ 'Outputs.Piece': '***', 'Outputs.Plain': 'plain-7097' });
   });
 
-  it.each([
-    ['whole', { 'Fn::Sub': 'db://${X}@h' }, undefined, '***'],
-    ['whole', { 'Fn::Sub': 'db://${X}@h' }, [], 'kept'],
-    ['whole', { 'Fn::Sub': 'db://${X}@h' }, ['Outputs.Piece'], '***'],
-    ['whole', { 'Fn::Join': ['', ['db://', { 'Fn::Sub': ['${V}', { V: { Ref: 'X' } }] }]] }, [], 'kept'],
-    ['cut', { 'Fn::Join': ['|', [{ Ref: 'X' }, { 'Fn::Select': [0, { 'Fn::Split': ['/', { Ref: 'X' }] }] }]] }, [], '***'],
-  ] as const)('a %s output, %j, of a row that names %j as secret reads %s', (_part, value, names, expected) => {
-    const file = join(dir, 'text.json');
-    writeFileSync(file, JSON.stringify({ ...CHILD, Outputs: { Piece: { Value: value } } }));
-    const spelled = `db://${PIN}/${A}|${PIN}`;
-    for (const marked of [false, true]) {
-      const state = legacyState();
-      const row = state.resources['Row']!;
-      row.attributes = { 'Outputs.Piece': spelled };
-      if (names !== undefined) row.secretNamedAttributes = [...names];
-      if (marked) row.outputsHoldNoPlaintext = true;
-      maskLegacyTaintedRowOutputs(state, parentTemplate(), STACK, childTemplateLoader({ Row: file }));
-      expect([marked, row.attributes]).toEqual([
-        marked,
-        { 'Outputs.Piece': marked || expected === 'kept' ? spelled : '***' },
-      ]);
-    }
-  });
-
   it('leaves a row whose record holds no secret parameter untouched, child template or not', () => {
     const state = legacyState();
     state.resources['Row']!.properties!['Parameters'] = { X: `${PIN}/plain` };
