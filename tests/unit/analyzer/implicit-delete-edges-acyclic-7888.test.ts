@@ -337,6 +337,17 @@ const KIND_FIXTURES: Record<string, { records: Records; before: string; after: s
     before: 'Campaign',
     after: 'Onboarding',
   },
+  'ses-contact-list': {
+    records: {
+      ConfigSet: {
+        resourceType: 'AWS::SES::ConfigurationSet',
+        properties: { ContactListOptions: { ListManagementOptions: { ContactListName: 'news' } } },
+      },
+      List: { resourceType: 'AWS::SES::ContactList', physicalId: 'news' },
+    },
+    before: 'ConfigSet',
+    after: 'List',
+  },
   'nat-held-address': {
     records: {
       Nat: { resourceType: 'AWS::EC2::NatGateway' },
@@ -577,5 +588,34 @@ describe('an old VPC Lambda keeps its ENI order without the type pair (go-to-k/c
     };
     holdRemovalsOfKeptRows([row], removals);
     expect([...removals.held]).toEqual([['Sg', 'Fn']]);
+  });
+});
+
+describe('SES contact list deletion (#9678)', () => {
+  const named = (name: unknown): Record<string, unknown> => ({
+    ContactListOptions: { ListManagementOptions: { ContactListName: name } },
+  });
+  const edges = (set: Partial<DeleteOrderingResource>): unknown[] =>
+    IMPLICIT_DELETE_EDGE_KINDS.find((kind) => kind.name === 'ses-contact-list')!.compute(
+      {
+        ConfigSet: { resourceType: 'AWS::SES::ConfigurationSet', ...set },
+        List: { resourceType: 'AWS::SES::ContactList', physicalId: 'news' },
+      } as Record<string, DeleteOrderingResource>,
+      {},
+      []
+    );
+  const ordered = [{ before: 'ConfigSet', after: 'List' }];
+
+  it('orders by the declared or the observed name', () => {
+    expect(edges({ properties: named('news') })).toEqual(ordered);
+    expect(edges({ observedProperties: named('news') })).toEqual(ordered);
+    expect(edges({ properties: named({ Ref: 'List' }), observedProperties: named('news') })).toEqual(ordered);
+  });
+
+  it('adds nothing for another list, no options, or a malformed bag', () => {
+    expect(edges({ properties: named('other') })).toEqual([]);
+    expect(edges({ properties: {} })).toEqual([]);
+    expect(edges({ properties: { ContactListOptions: null } })).toEqual([]);
+    expect(edges({ properties: { ContactListOptions: { ListManagementOptions: null } } })).toEqual([]);
   });
 });

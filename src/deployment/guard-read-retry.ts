@@ -3,7 +3,7 @@
  * Every other error rethrows at once.
  */
 import { withRetry } from './retry.js';
-import { isThrottlingError } from './retryable-errors/marks.js';
+import { isMarkedNonRetryable, isThrottlingError } from './retryable-errors/marks.js';
 import { startInterruptWatch } from '../provisioning/interrupt-watch.js';
 import { getLogger } from '../utils/logger.js';
 
@@ -66,4 +66,29 @@ export async function withGuardReadRetry<T>(
   } finally {
     watch.dispose();
   }
+}
+
+export type BoundedReadRetry = <T>(read: () => Promise<T>, label: string) => Promise<T>;
+
+/**
+ * For reads made one after another: once `limit` in a row stay throttled, the next ones are sent
+ * once each until one answers, or every resource would wait out the whole backoff.
+ */
+export function boundedReadRetry(limit: number): BoundedReadRetry {
+  let throttledInARow = 0;
+  return async (read, label) => {
+    try {
+      const answer =
+        throttledInARow < limit
+          ? await withGuardReadRetry(read, label, { silent: true })
+          : await read();
+      throttledInARow = 0;
+      return answer;
+    } catch (error) {
+      // A marked error is an answer kept from another read, whose throttle says nothing of this one.
+      const throttled = isThrottlingError(error) && !isMarkedNonRetryable(error);
+      throttledInARow = throttled ? throttledInARow + 1 : 0;
+      throw error;
+    }
+  };
 }

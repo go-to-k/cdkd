@@ -39,6 +39,19 @@ import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-exec
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+import {
+  recordOwnWriteRemoval,
+  takeOwnWriteRemovals,
+} from '../../../src/provisioning/own-write-removals.js';
+import { recordTagWrite, takeTagWrite } from '../../../src/provisioning/tags-own-write-baseline.js';
+import {
+  recordLifecycleWrite,
+  takeLifecycleWrite,
+} from '../../../src/provisioning/providers/s3-bucket/lifecycle-baseline.js';
+
+guardReadRetryDelays.sleep = async () => {};
+
 const TYPE = 'AWS::S3::Bucket';
 
 type ReadOutcome = 'notFound' | 'throws' | 'unsupported' | 'baseline';
@@ -118,6 +131,91 @@ describe('the drain marks a record whose own-write read missed (generated over t
     await capture.drainObservedCaptures({ Bucket: record }, {});
     expect(record.observedCaptureMissed).toBeUndefined();
     expect(record.observedProperties).toMatchObject({ BucketName: 'b' });
+  });
+});
+
+describe('a throttled read of the baseline', () => {
+  const throttle = (): Error =>
+    Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+  const capture = async (
+    read: (context: { unreadKeys: Set<string> }) => Promise<Record<string, unknown>>
+  ): Promise<ResourceState> => {
+    const provider = {
+      readCurrentState: (_id: string, _l: string, _t: string, _p: unknown, context: never) =>
+        read(context),
+    } as unknown as ResourceProvider;
+    const record: ResourceState = { physicalId: 'b', resourceType: TYPE, properties: {} };
+    const engine = captureWith(provider, vi.fn());
+    engine.kickOffObservedCapture(provider, 'Bucket', 'b', TYPE, {}, { afterOwnWrite: true });
+    await engine.drainObservedCaptures({ Bucket: record }, {});
+    return record;
+  };
+
+  it('is retried, and what the throttled attempt could not read is forgotten', async () => {
+    let calls = 0;
+    const record = await capture(async (context) => {
+      if (++calls === 1) {
+        context.unreadKeys.add('BucketName');
+        throw throttle();
+      }
+      return { BucketName: 'b' };
+    });
+    expect(calls).toBe(2);
+    expect(record.observedProperties).toEqual({ BucketName: 'b' });
+    expect(record.unreadKeysAtCapture).toBeUndefined();
+    expect(record.observedCaptureMissed).toBeUndefined();
+  });
+
+  it('ignores a read the throttled attempt left running', async () => {
+    let calls = 0;
+    let first: Set<string> | undefined;
+    const record = await capture(async (context) => {
+      if (++calls === 1) {
+        first = context.unreadKeys;
+        throw throttle();
+      }
+      first!.add('BucketName');
+      return { BucketName: 'b' };
+    });
+    expect(record.unreadKeysAtCapture).toBeUndefined();
+  });
+
+  it('leaves the marker once the retries are used up', async () => {
+    let calls = 0;
+    const record = await capture(async () => {
+      calls++;
+      throw throttle();
+    });
+    expect(calls).toBe(5);
+    expect(record.observedCaptureMissed).toBe(true);
+  });
+
+  it('sees the write notes of its own write again, and leaves those of a later one', async () => {
+    recordOwnWriteRemoval(TYPE, 'b', 'Roles', 'own');
+    recordTagWrite(TYPE, 'b', [['k', 'own']], []);
+    const s3Client = {};
+    recordLifecycleWrite({ s3Client }, 'b', 'put');
+    const seen: unknown[] = [];
+    await capture(async () => {
+      const removed = takeOwnWriteRemovals(TYPE, 'b');
+      const tags = takeTagWrite(TYPE, 'b');
+      const lifecycle = takeLifecycleWrite(s3Client, 'b');
+      seen.push([[...(removed?.get('Roles') ?? [])], tags?.set.get('k'), lifecycle]);
+      if (seen.length === 1) {
+        recordOwnWriteRemoval(TYPE, 'b', 'Roles', 'later');
+        recordTagWrite(TYPE, 'b', [['k', 'later']], []);
+        recordLifecycleWrite({ s3Client }, 'b', 'delete');
+        throw throttle();
+      }
+      return { BucketName: 'b' };
+    });
+    expect(seen).toEqual([
+      [['own'], 'own', 'put'],
+      [['own'], 'own', 'put'],
+    ]);
+    expect([...(takeOwnWriteRemovals(TYPE, 'b')?.get('Roles') ?? [])]).toEqual(['later']);
+    expect(takeTagWrite(TYPE, 'b')?.set.get('k')).toBe('later');
+    expect(takeLifecycleWrite(s3Client, 'b')).toBe('delete');
   });
 });
 

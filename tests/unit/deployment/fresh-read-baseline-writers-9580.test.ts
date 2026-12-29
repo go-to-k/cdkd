@@ -13,11 +13,14 @@ import { describe, expect, it } from 'vite-plus/test';
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
 const SEEDERS = /\b(baselineHoldingExpected|seedExpected|installExpectedBaseline)\(/;
-const READ = /\.readCurrentState\(|\breadCurrentState\(/;
+const READ = /\breadCurrentState!?\(/;
 const BASELINE_WRITE = /observedProperties\s*=(?!=)|observedProperties:\s*[\w{(]/;
 
 /** Modules that store a read on purpose without the seeder, with the reason. */
-const UNSEEDED: Readonly<Record<string, string>> = {};
+const UNSEEDED: Readonly<Record<string, string>> = {
+  'src/deployment/unsettled-convergence.ts':
+    "its read answers what AWS holds of an unsettled update; the baseline it writes is the recorded one, with a restored snapshot's values",
+};
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

@@ -67,6 +67,7 @@ const CDK_MODULE_TO_AWS_SERVICE: Record<string, string> = {
   route53_targets: 'Route53',
   secretsmanager: 'SecretsManager',
   servicediscovery: 'ServiceDiscovery',
+  ses: 'SES',
   ssm: 'SSM',
   stepfunctions: 'StepFunctions',
   stepfunctions_tasks: 'StepFunctions',
