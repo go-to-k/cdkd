@@ -99,6 +99,7 @@ describe('a maintenance window task whose window was deleted by hand', () => {
     ['names the id before two dots', `Maintenance window ${WINDOW_ID}..v2 does not exist`, 'Task'],
     ['quotes the whole identifier', `Resource with identifier '${TASK_ID}' was not found.`, 'Task'],
     ['is about the task in the window', `Task ${TASK_ID.split('|')[1]} not in ${WINDOW_ID}`, 'Task'],
+    ['has the task id in a path', `Task "x/${TASK_ID.split('|')[1]}" not in ${WINDOW_ID}`, 'Task'],
     ['names it only through the logical id', 'Not found (Service: Ssm)', WINDOW_ID],
   ])('keeps its record when the refusal %s', async (_label, message, logicalId) => {
     wire(WINDOW, 'gone', message);
