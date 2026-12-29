@@ -31,6 +31,7 @@ import {
   isConnectTimeout,
   isResendableSocketFailure,
   narrowIngressIpProtocol,
+  recordedSgRuleId,
   refuseIngressWithoutProtocol,
   singleSecurityGroupRuleId,
   stackIngressRuleHolder,
@@ -260,9 +261,11 @@ export async function ruleOfMovingRecord(
   if (view?.previous === undefined) return undefined;
   const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
   const holders = [...view.previous()].filter(
-    // A group's inline record has no rule id: once it has settled, the rule may be another owner's.
+    // Once it has settled, a rule still there may be another owner's: only the recorded id tells.
     (entry) =>
-      (!lookedUpAfterSettled || entry[1].resourceType !== 'AWS::EC2::SecurityGroup') &&
+      (!lookedUpAfterSettled ||
+        (existingRuleId !== undefined &&
+          recordedSgRuleId(entry[1].attributes) === existingRuleId)) &&
       stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
   );
   const holder = holders[0]?.[0];
