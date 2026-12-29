@@ -32,12 +32,10 @@ const DECISIONS: Record<string, number> = {
   'src/cli/commands/destroy-runner/helpers.ts': 2,
   'src/cli/commands/destroy-runner/ledger-only-creates.ts': 1,
   'src/cli/commands/destroy-runner/run.ts': 2,
-  'src/cli/commands/destroy-runner/under-lock.ts': 1,
   'src/cli/commands/destroy-runner/unsettled-marker.ts': 2,
   'src/cli/commands/import/deployed-only.ts': 3,
   'src/deployment/cc-create-keys.ts': 1,
   'src/deployment/deploy-engine/delete.ts': 2,
-  'src/deployment/deploy-engine/superseded-retry.ts': 1,
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 1,
   'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts': 1,
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 1,
@@ -82,6 +80,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-revert.ts': 5,
   'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-records-scope.ts': 5,
+  'src/deployment/superseded-resources.ts': 1,
   'src/provisioning/providers/acm-certificate/update.ts': 1,
   'src/provisioning/providers/apigateway-provider.ts': 1,
   'src/provisioning/providers/apigateway/resource-deployment.ts': 2,
@@ -116,7 +115,7 @@ const REVIEWED: Record<string, string> = {
   'src/cli/commands/import/deployed-only.ts': 'import planning; records nothing it drops',
   'src/deployment/cc-create-keys.ts': 'Cloud Control create index; no record dropped',
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 'display only',
-  'src/deployment/deploy-engine/superseded-retry.ts':
+  'src/deployment/superseded-resources.ts':
     'a kept holder of another type drops the old copy, never a key: a key id is no other type',
   'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts':
     'a kept record is never read: only a record AWS reports gone is dropped',
