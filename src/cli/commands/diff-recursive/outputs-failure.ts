@@ -1,3 +1,4 @@
+import { verbosePointerSentence } from '../../../utils/aws-failure-text.js';
 import { stripForDisplay } from '../../../utils/regexp.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -108,7 +109,7 @@ export function outputChangesAfterResolutionFailure({
           (merge?.kind === 'kept'
             ? keptWholeReasonText(merge.reason)
             : resourcesChange
-              ? `Run the diff with --verbose to see which output failed and why.`
+              ? verbosePointerSentence().trim()
               : `The stack has no resource change; this diff cannot preview what the deploy does with the outputs that failed here.`)
       );
     }
