@@ -159,6 +159,13 @@ export function computeOutputsDiff(
     return display.kind === 'safe' ? {} : { nameDisplay: display };
   };
 
+  // A renamed export's old key holds the same value as the output that published it.
+  const holdsUnprovenValue = (value: unknown): boolean =>
+    [...(unaccountableScan.unprovenKeys ?? [])].some(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(currentBag, key) && valuesEqual(currentBag[key], value)
+    );
+
   const push = (change: OutputChange): void => {
     const shown: OutputChange = { ...change, ...nameDisplay(change.name) };
     if (change.changeType === 'MODIFY' && unaccountableScan.unprovenKeys?.has(change.name)) {
@@ -168,7 +175,10 @@ export function computeOutputsDiff(
     }
     if (
       change.changeType !== 'ADD' &&
-      (legacyRecord || unaccountable(change.name) || ownValueHidesSecret(change.name))
+      (legacyRecord ||
+        unaccountable(change.name) ||
+        ownValueHidesSecret(change.name) ||
+        (change.changeType === 'REMOVE' && holdsUnprovenValue(change.oldValue)))
     ) {
       const { oldValue: _dropped, ...rest } = shown;
       changes.push({ ...rest, oldValueRedacted: true });

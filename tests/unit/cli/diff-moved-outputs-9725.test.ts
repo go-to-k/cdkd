@@ -552,6 +552,19 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     }
   );
 
+  it('the old name of a renamed export does not show the withheld value either', async () => {
+    const stored = 'made-up-renamed-9725';
+    const c = CASES.find((one) => one.move.includes('new logical ID') && one.shape === 'whole')!;
+    const world = worldOf(c, true, true);
+    world.template.Outputs = { Out: { Value: c.value, Export: { Name: 'x-new' } } };
+    world.states.S!.outputs = { Out: stored, 'x-old': stored, Other: 'made-up-other' };
+    world.states.S!.exportNames = ['x-old'];
+    const node = await tree(world);
+    expect(rowOf(node, 'x-old')).toMatchObject({ changeType: 'REMOVE', oldValueRedacted: true });
+    expect(rowOf(node, 'Other')).toMatchObject({ changeType: 'REMOVE', oldValue: 'made-up-other' });
+    expect(JSON.stringify(diffTreeToJson(node)) + text(node).join('\n')).not.toContain(stored);
+  });
+
   it('a moved output that also reads another stack does not show its old value', async () => {
     const foreign = 'made-up-foreign-plaintext-9725';
     const world = worldOf(CASES[0]!, true, true);
