@@ -909,11 +909,12 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
     expect(registryHolders(target, registry).leftLive).toEqual(['L']);
   });
 
-  it("a failed re-create's leftover a record may hold is registered and never deleted, under any logical id", async () => {
+  for (const source of [{ SourceSecurityGroupId: 'sg-src' }, { SourceSecurityGroupName: 'legacy' }]) {
+  it(`a failed re-create's leftover a record may hold (${Object.keys(source)[0]}) is registered and never deleted`, async () => {
     const del = vi.fn(async () => undefined);
     const queue = { leftLiveReaders: [] as LeftLiveReader[], pending: [] };
-    // Another logical id's record proves the same rule: the leftover is still this copy's to hold.
-    const ingress = { GroupId: 'sg-1', SourceSecurityGroupId: 'sg-src', IpProtocol: 'tcp' };
+    // Another logical id's record of the same rule, proven or not: the leftover is still this copy's.
+    const ingress = { GroupId: 'sg-1', ...source, IpProtocol: 'tcp' };
     const error = markCreatedBeforeFailure(new Error('boom'), 'I', 'AWS::EC2::SecurityGroupIngress', 'sgr-1');
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const deleted = await deleteMarkedRecreate(error, {
@@ -935,4 +936,6 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
     expect(del).not.toHaveBeenCalled();
     expect(queue.leftLiveReaders.map((r) => [r.logicalId, r.record.physicalId])).toEqual([['I', 'sgr-1']]);
   });
+  }
+
 });
