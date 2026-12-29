@@ -181,9 +181,22 @@ observed_result() { # usage: observed_result <logical id> <member>
 }
 DRIFT_RC=0
 DRIFT_OUT=""
-drift() { # usage: drift [flags...]; sets DRIFT_RC and DRIFT_OUT
+DRIFT_JSON=""
+drift() { # usage: drift [flags...]; sets DRIFT_RC, DRIFT_OUT (all output) and DRIFT_JSON (stdout alone)
+  local stderr_file stderr
+  stderr_file="$(mktemp)"
   DRIFT_RC=0
-  DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" 2>&1)" || DRIFT_RC=$?
+  DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" 2>"${stderr_file}")" || DRIFT_RC=$?
+  stderr="$(cat "${stderr_file}")"
+  rm -f "${stderr_file}"
+  DRIFT_OUT="${DRIFT_JSON}"$'\n'"${stderr}"
+  case " $* " in *" --json "*)
+    if [ -n "${stderr}" ]; then
+      assert_no_secret "cdkd drift --json stderr" "${stderr}"
+      printf '    cdkd drift --json said on stderr: %s\n' "${stderr}"
+    fi
+    ;;
+  esac
 }
 assert_drift() { # usage: assert_drift "<phase>" <exit code>; every form of the command, and what each prints
   local form
@@ -197,7 +210,7 @@ assert_drift() { # usage: assert_drift "<phase>" <exit code>; every form of the 
 assert_drifted() { # usage: assert_drifted "<phase>" <logical id> <path>...; reads the last `drift --json`
   local phase="$1" id="$2" path paths
   shift 2
-  paths="$(jq -r --arg id "${id}" '.[].drifted[] | select(.logicalId == $id) | .changes[].path' <<<"${DRIFT_OUT}")"
+  paths="$(jq -r --arg id "${id}" '.[].drifted[] | select(.logicalId == $id) | .changes[].path' <<<"${DRIFT_JSON}")"
   for path in "$@"; do
     if ! grep -qxF -- "${path}" <<<"${paths}"; then
       echo "FAIL: ${phase} drift does not report ${path} of ${id}; it reports: ${paths}" >&2
@@ -333,7 +346,7 @@ set_default_document_version "${EDITED_VERSION}" "edited-by-hand"
 assert_drift "Phase 2c" 1
 for id in TextMachine FilledMachine; do
   assert_drifted "Phase 2c" "${id}" "Definition.States.A.Result.plain"
-  assert_holds "Phase 2c drift report of ${id}" "$(jq -c --arg id "${id}" '.[].drifted[] | select(.logicalId == $id)' <<<"${DRIFT_OUT}")" "edited-by-hand"
+  assert_holds "Phase 2c drift report of ${id}" "$(jq -c --arg id "${id}" '.[].drifted[] | select(.logicalId == $id)' <<<"${DRIFT_JSON}")" "edited-by-hand"
 done
 assert_drifted "Phase 2c" Doc "Content.description"
 set_definition "${FILLED_ARN}" "${FILLED_BEFORE}"
@@ -461,7 +474,7 @@ assert_stage_kept() { # usage: assert_stage_kept "<when>"; AWS still has the var
     "$(state_json | jq -c '.resources.Stage.observedMaskedLeaves')"
 }
 stage_in_drift() { # the last `drift --json`: how it lists the stage
-  jq -c '[.[] | (.drifted[] | select(.logicalId == "Stage") | .changes[].path), (.notCompared[] | select(.logicalId == "Stage") | .cause)]' <<<"${DRIFT_OUT}"
+  jq -c '[.[] | (.drifted[] | select(.logicalId == "Stage") | .changes[].path), (.notCompared[] | select(.logicalId == "Stage") | .cause)]' <<<"${DRIFT_JSON}"
 }
 deploy_stage "${DROPPED_ASSEMBLY}"
 assert_stage_kept "after the drop"
