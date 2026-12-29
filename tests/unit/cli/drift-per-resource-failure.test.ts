@@ -324,6 +324,29 @@ describe('a per-resource failure does not sink the whole drift run (#2151 / #194
     });
   });
 
+  it.each([
+    // Policy reads never trip the breaker early, so only the retries stop: 5 x 5 reads, then one each.
+    ['AWS::IAM::ManagedPolicy', 28],
+    // Five resources of five reads each trip it; the other three are not read.
+    [QUEUE, 25],
+  ])('eight throttled %s resources are read %i times in all', async (type, reads) => {
+    mockGetState.mockResolvedValue(
+      makeState(
+        Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`R${i}`, resource(type, { A: 1 })]))
+      )
+    );
+    const readCurrentState = vi.fn(async () => {
+      throw awsError('ThrottlingException', 'Rate exceeded');
+    });
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState });
+
+    const { output } = await runDrift(ARGS);
+
+    expect(readCurrentState).toHaveBeenCalledTimes(reads);
+    expect(output).toContain('8 resources');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
   it('a retried read does not keep what the throttled attempt noted as unread', async () => {
     mockGetState.mockResolvedValue(
       makeState({ Queue: resource(QUEUE, { QueueName: 'declared' }) })

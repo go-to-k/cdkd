@@ -1,3 +1,5 @@
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
 import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import { settleUnreadKeysAtCapture } from '../../provisioning/unread-keys.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
@@ -192,9 +194,18 @@ export class ObservedCapture {
     const missed = { value: false };
     const unread = new Set<string>();
     const readContext = { ...context, unreadKeys: unread };
+    const notes = new Map<string, unknown>();
     const read = (): Promise<Record<string, unknown> | undefined> => {
-      unread.clear();
-      return readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext).then(
+      return withGuardReadRetry(
+        () => {
+          unread.clear();
+          return withTakenWriteNotes(notes, () =>
+            readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext)
+          );
+        },
+        logicalId,
+        { silent: true }
+      ).then(
         (readback) => {
           if (readback === RESOURCE_NOT_FOUND) {
             missed.value = true;

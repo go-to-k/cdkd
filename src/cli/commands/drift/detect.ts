@@ -1,4 +1,5 @@
 import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
+import { isThrottlingError } from '../../../deployment/retryable-errors/marks.js';
 import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -223,6 +224,24 @@ export async function runDriftForStack(
       trippedReadPaths.add(path);
       return true;
     };
+    // The breaker cannot trip inside the policy block, so the retries need their own bound.
+    let consecutiveThrottledReads = 0;
+    const readRetryingThrottles = async <T>(
+      read: () => Promise<T>,
+      logicalId: string
+    ): Promise<T> => {
+      try {
+        const answer =
+          consecutiveThrottledReads < DRIFT_READ_FAILURE_BREAKER_THRESHOLD
+            ? await withGuardReadRetry(read, logicalId, { silent: true })
+            : await read();
+        consecutiveThrottledReads = 0;
+        return answer;
+      } catch (error) {
+        consecutiveThrottledReads = isThrottlingError(error) ? consecutiveThrottledReads + 1 : 0;
+        throw error;
+      }
+    };
     const templateRank = new Map(entries.map(([id], i) => [id, i] as const));
     let inPolicyBlock = true;
     let currentRank = 0;
@@ -371,17 +390,13 @@ export async function runDriftForStack(
           let aws: Record<string, unknown> | ResourceNotFound | undefined;
           // Rebuilt per attempt: a read notes in it what it could not read.
           let readContext!: ReadCurrentStateContext;
-          const readRetryingThrottles = <T>(read: () => Promise<T>): Promise<T> =>
-            withGuardReadRetry(
-              () => {
-                readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
-                return read();
-              },
-              logicalId,
-              { silent: true }
-            );
+          const inFreshContext = <T>(read: () => Promise<T>): Promise<T> =>
+            readRetryingThrottles(() => {
+              readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
+              return read();
+            }, logicalId);
           if (provider.readCurrentState) {
-            aws = await readRetryingThrottles(() =>
+            aws = await inFreshContext(() =>
               provider.readCurrentState!(
                 resource.physicalId,
                 logicalId,
@@ -401,7 +416,7 @@ export async function runDriftForStack(
               });
               return;
             }
-            const ccApiAws = await readRetryingThrottles(() =>
+            const ccApiAws = await inFreshContext(() =>
               ccApiFallback.readCurrentState(
                 resource.physicalId,
                 logicalId,

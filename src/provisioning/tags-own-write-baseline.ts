@@ -4,6 +4,7 @@
  */
 import { memberReadFailure } from './settle-after-own-write.js';
 import { readTagList } from './tag-list.js';
+import { takeOncePerCapture } from './taken-write-notes.js';
 import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 export const TAGS_BASELINE_REREAD_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4000];
@@ -48,10 +49,12 @@ export function recordTagWrite(
 }
 
 export function takeTagWrite(resourceType: string, id: string): TagWrite | undefined {
-  const byId = tagWrites.get(resourceType);
-  const write = byId?.get(id);
-  byId?.delete(id);
-  return write;
+  return takeOncePerCapture('tags', resourceType, id, () => {
+    const byId = tagWrites.get(resourceType);
+    const write = byId?.get(id);
+    byId?.delete(id);
+    return write;
+  });
 }
 
 /**
