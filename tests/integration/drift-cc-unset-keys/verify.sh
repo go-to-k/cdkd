@@ -218,7 +218,16 @@ expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept 
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 9: cdkd destroy"
-${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
+if aws sesv2 delete-contact-list --contact-list-name "${SES_NAME}" --region "${REGION}" >"${LOG}" 2>&1 </dev/null; then
+  echo "[verify] FAIL: SES deleted a contact list a configuration set names"; exit 1
+fi
+echo "[verify] SES refused the list's delete: $(cat "${LOG}")"
+expect_exit 0 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+SET_LINE="$(grep -nF "AWS::SES::ConfigurationSet" "${LOG}" | grep -F deleted | cut -d: -f1)" || SET_LINE=""
+LIST_LINE="$(grep -nF "AWS::SES::ContactList" "${LOG}" | grep -F deleted | cut -d: -f1)" || LIST_LINE=""
+if [ -z "${SET_LINE}" ] || [ -z "${LIST_LINE}" ] || [ "${SET_LINE}" -ge "${LIST_LINE}" ]; then
+  echo "[verify] FAIL: the configuration set was not deleted before the contact list"; exit 1
+fi
 assert_gone "bucket ${BUCKET} leaked" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 assert_gone "topic ${TOPIC} leaked" aws sns get-topic-attributes --topic-arn "${TOPIC}" --region "${REGION}"
 read_alarm | jq -e '.MetricAlarms == []' >/dev/null || { echo "[verify] FAIL: alarm survived destroy"; exit 1; }
