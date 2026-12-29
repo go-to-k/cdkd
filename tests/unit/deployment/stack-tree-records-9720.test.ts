@@ -4,11 +4,13 @@ import {
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
 import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
+import { isResourceDeadlineStop, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   deployStackRecordsView,
   destroyStackRecordsView,
   getStackRecords,
+  type InFlightWrite,
   replayStackRecordsView,
   type StackRecordsView,
   withStackRecords,
@@ -25,6 +27,7 @@ import type { ResourceState } from '../../../src/types/state.js';
 const ENTRY = 'AWS::EC2::NetworkAclEntry';
 const ASSOCIATION = 'AWS::EC2::SubnetRouteTableAssociation';
 const ROW = 'AWS::CloudFormation::Stack';
+const REGION = 'us-east-1';
 type Bag = Record<string, ResourceState>;
 
 const record = (resourceType: string, physicalId: string, properties = {}): ResourceState =>
@@ -50,7 +53,8 @@ async function deleteFrom(
   provisionedBy?: 'cc-api'
 ): Promise<{ sent: boolean; read: string[] }> {
   const read: string[] = [];
-  const getState = vi.fn(async (name: string) => {
+  const getState = vi.fn(async (name: string, region: string) => {
+    if (region !== REGION) return null;
     read.push(name);
     const resources = tree.saved[name];
     return resources === undefined ? null : { state: { resources }, etag: 'e' };
@@ -62,7 +66,7 @@ async function deleteFrom(
   const provider = { delete: remove } as unknown as ResourceProvider;
   const context = {
     parentStackName: stack,
-    parentRegion: 'us-east-1',
+    parentRegion: REGION,
     stateBackend: { getState },
   } as unknown as NestedStackProviderContext;
   const queue = new NestedCleanupQueue();
@@ -214,6 +218,71 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
       }, 'cc-api');
       expect(holder, type).toBe('P~C/Moved');
     }
+  });
+
+  it('is deleted by a rollback whose own record is the only one naming it', async () => {
+    const own = { C: row('P~C'), Moved: record(ENTRY, 'a') };
+    const saved = { P: own, 'P~C': { Other: record(ENTRY, 'b') } };
+    const result = await deleteFrom({ saved, noDeploy: true }, 'P', replayStackRecordsView(own), ENTRY, 'a');
+    expect(result).toEqual({ sent: true, read: ['P~C'] });
+  });
+
+  it.each([['recorded'], ['still being written']])(
+    'is left when a record of its own stack beside a nested one names it (%s)',
+    async (when) => {
+      const TYPE = 'AWS::Glue::Job';
+      const renamed = record(TYPE, 'j', { Name: 'j' });
+      const after: Bag = { C: row('P~C'), ...(when === 'recorded' && { New: renamed }) };
+      let settle!: (ok: boolean) => void;
+      const write: InFlightWrite = {
+        logicalId: 'New',
+        resourceType: TYPE,
+        properties: () => undefined,
+        settled: new Promise((resolve) => (settle = resolve)),
+      };
+      const parent: StackRecordsView = {
+        ...deploying(after, { C: row('P~C'), Moved: record(TYPE, 'j', { Name: 'j' }) }),
+        ...(when !== 'recorded' && { inFlight: () => [write], waiting: new Map() }),
+      };
+      const saved = { 'P~C': { Other: record(TYPE, 'other') } };
+      const deleting = deleteFrom({ saved, views: { P: parent } }, 'P', parent, TYPE, 'j');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      after['New'] = renamed;
+      settle(true);
+      expect((await deleting).sent).toBe(false);
+    }
+  );
+
+  it('sends nothing once its deadline passed while a state was read', async () => {
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record(ENTRY, 'a') });
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const remove = vi.fn(async () => undefined);
+    const context = {
+      parentStackName: 'P',
+      parentRegion: REGION,
+      stateBackend: { getState: () => answered.then(() => null) },
+    } as unknown as NestedStackProviderContext;
+    const queue = new NestedCleanupQueue();
+    queue.tree.views.set('P', parent);
+    let deleting!: Promise<unknown>;
+    const run = () =>
+      withResourceDeadline(
+        () => {
+          const provider = { delete: remove } as unknown as ResourceProvider;
+          deleting = leavingSharedIds(provider, {}).delete('Moved', 'a', ENTRY, {}).catch((e: unknown) => e);
+          return deleting;
+        },
+        { warnAfterMs: 5, timeoutMs: 20, onTimeout: () => new Error('deadline fired') }
+      );
+    await expect(
+      withNestedStackContext(context, () =>
+        withNestedCleanupQueue(queue, () => withStackRecords(parent, run))
+      )
+    ).rejects.toThrow('deadline fired');
+    answer();
+    expect(isResourceDeadlineStop(await deleting)).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('sends nothing while the state of a nested stack cannot be read', async () => {

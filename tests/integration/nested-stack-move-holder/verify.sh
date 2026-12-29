@@ -63,9 +63,10 @@ for (const id of Object.keys(s.resources)) {
   done | sort | paste -sd' ' -
 }
 state_key() { # usage: state_key <record name>; CDK appends hashes to a nested stack's logical id
-  aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --region "${REGION}" --prefix "cdkd/$1" \
-    --query 'Contents[].Key' --output text | tr '\t' '\n' \
-    | grep -E "^cdkd/${1}(NestedStack[A-Za-z0-9]*)?/${REGION}/state\.json$" || true
+  local keys
+  keys="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --region "${REGION}" --prefix "cdkd/$1" \
+    --query 'Contents[].Key' --output text)" || return 1
+  tr '\t' '\n' <<<"${keys}" | grep -E "^cdkd/${1}(NestedStack[A-Za-z0-9]*)?/${REGION}/state\.json$" || true
 }
 assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
   local got want at
@@ -90,11 +91,23 @@ deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
   CDKD_TEST_PLACE="${place}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
-deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]
-  local rc=0
-  CDKD_TEST_UPDATE=fail deploy "$@" || rc=$?
+deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after it created all five
+  local rc=0 id out plain
+  out="$(CDKD_TEST_UPDATE=fail deploy "$@" 2>&1)" || rc=$?
+  echo "${out}"
   if [ "${rc}" -eq 0 ]; then
     echo "FAIL: the deploy with the refused queue succeeded" >&2
+    exit 1
+  fi
+  plain="$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"${out}")"
+  for id in Association Dhcp Entry Member QueuePolicy; do
+    if ! grep -qE " ${id} \\(AWS::[A-Za-z0-9:]+\\) created" <<<"${plain}"; then
+      echo "FAIL: ${id} was not created before the failure" >&2
+      exit 1
+    fi
+  done
+  if [[ " $* " != *" --no-rollback "* ]] && ! grep -q "Rollback completed" <<<"${plain}"; then
+    echo "FAIL: the failed deploy did not roll back" >&2
     exit 1
   fi
 }
@@ -172,6 +185,10 @@ assert_live "phase 6" ""
 
 echo "==> Phase 7: the same deploy stops half-way (--no-rollback), and the next one finishes it"
 deploy_fails One --no-rollback
+if [ "$(holder | wc -w | tr -d ' ')" != 10 ]; then
+  echo "FAIL: phase 7: the stopped deploy did not leave a record of each object in both stacks" >&2
+  exit 1
+fi
 deploy One
 assert_live "phase 7" "~One"
 
