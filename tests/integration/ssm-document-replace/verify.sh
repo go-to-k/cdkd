@@ -259,7 +259,7 @@ echo "    diff under the update mode reports no changes"
 echo "==> Phase 4b: remove VersionName and TargetType alone (go-to-k/cdkd#8952)"
 named_live() {
   aws ssm describe-document --name "${NAMED_DOC}" --region "${REGION}" \
-    --query 'join(`|`, [Document.LatestVersion, Document.DefaultVersion, Document.VersionName, Document.TargetType])' --output text
+    --query 'join(`|`, [Document.LatestVersion, Document.DefaultVersion, Document.VersionName || `none`, Document.TargetType])' --output text
 }
 WANT_NAMED="${NAMED_LATEST_V2}|${NAMED_LATEST_V2}|release-v2|/AWS::SSM::ManagedInstance"
 [ "$(named_live)" = "${WANT_NAMED}" ] ||
@@ -351,6 +351,47 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
   { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift after the revert did not exit 0" >&2; exit 1; }
 echo "    version ${NAMED_LATEST_V5} is the default again, no version was made; drift is clean"
 
+echo "==> Phase 4g: --revert-failed after AWS refused new Content (go-to-k/cdkd#9683)"
+# No VersionName, and a tag that lands before the refusal: with a name the revert finds the version
+# by it, and where nothing landed cdkd sees that AWS holds none of the update.
+CDKD_TEST_UPDATE=true CDKD_TEST_VERSION_REMOVAL=true CDKD_TEST_NAMED_CONTENT=v6 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+NAMED_LATEST_V6="$((NAMED_LATEST_V5 + 1))"
+WANT_V6="${NAMED_LATEST_V6}|${NAMED_LATEST_V6}|none|/AWS::SSM::ManagedInstance"
+[ "$(named_live)" = "${WANT_V6}" ] ||
+  { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the v6 deploy, expected '${WANT_V6}'" >&2; exit 1; }
+if CDKD_TEST_UPDATE=true CDKD_TEST_VERSION_REMOVAL=true CDKD_TEST_NAMED_CONTENT=v7 CDKD_TEST_NAMED_REFUSED=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --no-rollback --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${DIFF_LOG}" 2>&1; then
+  tail -40 "${DIFF_LOG}" >&2
+  echo "FAIL: the deploy of Content with no such action succeeded" >&2
+  exit 1
+fi
+grep -qF "InvalidDocumentContent" "${DIFF_LOG}" ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: premise: AWS did not refuse the Content with InvalidDocumentContent" >&2; exit 1; }
+aws ssm list-tags-for-resource --resource-type Document --resource-id "${NAMED_DOC}" --region "${REGION}" \
+  --query 'TagList[].Key' --output text | grep -w "cdkd-9683" >/dev/null ||
+  { echo "FAIL: premise: the tag of the refused update did not land" >&2; exit 1; }
+node "${LOCAL_DIST}" rollback "${STACK}" --force --revert-failed \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: rollback --revert-failed failed on a document the refused update never changed" >&2; exit 1; }
+grep -qF "${NAMED_LOGICAL} reverted successfully" "${DIFF_LOG}" ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: the rollback did not say it reverted ${NAMED_LOGICAL}" >&2; exit 1; }
+[ "$(named_live)" = "${WANT_V6}" ] ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the revert, expected '${WANT_V6}'" >&2; exit 1; }
+assert_runs "${NAMED_DOC}" "cdkd-named-v6" "phase 4g"
+TAGS_9683="$(aws ssm list-tags-for-resource --resource-type Document --resource-id "${NAMED_DOC}" --region "${REGION}" \
+  --query 'TagList[].Key' --output text)"
+grep -qw "cdkd-integ" <<<"${TAGS_9683}" ||
+  { echo "FAIL: ${NAMED_DOC} has the tags '${TAGS_9683}' after the revert, expected cdkd-integ" >&2; exit 1; }
+if grep -qw "cdkd-9683" <<<"${TAGS_9683}"; then
+  echo "FAIL: ${NAMED_DOC} still has the tag of the refused update" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift after the revert did not exit 0" >&2; exit 1; }
+echo "    the refused update is reverted, version ${NAMED_LATEST_V6} is still the default; drift is clean"
+
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -367,4 +408,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, a rollback made the version that already had its VersionName the default again and so did a drift --revert, destroy left nothing"
+echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, a rollback made the version that already had its VersionName the default again and so did a drift --revert, a refused Content update was reverted, destroy left nothing"

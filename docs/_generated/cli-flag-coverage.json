@@ -1144,6 +1144,7 @@
         "sns-sqs-event",
         "sns-subscription-filter",
         "sns-subscription-update",
+        "ssm-document-replace",
         "stack-copy-create-tokens",
         "stream-delete-redeploy",
         "tags-propagation",
