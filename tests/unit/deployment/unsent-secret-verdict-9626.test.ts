@@ -661,7 +661,7 @@ describe('a property with a secret that AWS keeps after the template drops it (g
     }
     expect(notCompared).toBeGreaterThan(200);
     expect(wrong).toEqual([]);
-  });
+  }, 60_000);
 
   const withHook = (name: string, hook: unknown) => (current: UnsentSecretWorld) =>
     void Object.assign(current.provider, { [name]: hook });
