@@ -172,7 +172,7 @@ cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, or
 cross-region-state-bucket	2026-12-26T01:13:46Z	PASS	31	verify.sh	PR 9338 at 221d8274: us-east-1; rc ok, orph clean
 cross-stack-cfn-fallback	2026-12-25T03:29:43Z	PASS	170	verify.sh	rc ok, orph clean; PR #9201
 cross-stack-early-delete-consumer	2026-12-27T14:00:47Z	PASS	336	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
-cross-stack-export-in-use	2026-12-27T14:00:47Z	PASS	300	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
+cross-stack-export-in-use	2026-12-29T16:38:20Z	PASS	270	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
 cross-stack-references	2026-12-27T04:36:59Z	PASS	26	standard	PR 9463 at 62b4cf651: deploy+destroy ok, 0 errors, us-west-1 own bucket
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-27T05:43:48Z	PASS	481	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket
@@ -417,7 +417,7 @@ import-retain-destroy	2026-12-24T03:13:21Z	PASS	130	verify.sh	PR 9073 at f2cd63b
 import-rule-event-bus	2026-12-25T19:53:01Z	PASS	72	verify.sh	rc ok, orph clean (#9342)
 import-secret-observed	2026-12-29T06:35:28Z	PASS	175	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
 import-value-strong-ref	2026-12-25T15:45:04Z	PASS	401	verify.sh	us-east-1; rc ok, orph clean; 4-9203/4-9308/4-9308b pass
-importvalue-chain	2026-12-28T05:36:46Z	PASS	137	verify.sh	fresh-prefix sweep on the success path, guarded
+importvalue-chain	2026-12-29T16:08:41Z	PASS	65	verify.sh	PR 9699 at 98f25e814f: us-west-2, rc ok, orph clean
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 inplace-attr-propagation	2026-12-24T05:01:34Z	PASS	70	verify.sh	PR 9089 at 7eb96dda50: rc ok, orph clean
@@ -538,12 +538,12 @@ nested-cleanup-at-root	2026-12-28T17:41:04Z	PASS	358	verify.sh	PR 9644: rc ok, o
 nested-old-copy-retry	2026-12-28T18:09:30Z	PASS	188	verify.sh	PR 9644: rc ok, orph clean
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-retained-child	2026-12-28T18:00:42Z	PASS	219	verify.sh	PR 9644: rc ok, orph clean
-nested-stack	2026-12-28T18:05:44Z	PASS	152	verify.sh	PR 9644: rc ok, orph clean
-nested-stack-3level	2026-12-28T17:43:53Z	PASS	598	verify.sh	PR 9644: rc ok, orph clean
+nested-stack	2026-12-29T16:35:07Z	PASS	77	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
+nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-28T17:57:00Z	PASS	784	verify.sh	PR 9644: rc ok, orph clean
-nested-stack-secret	2026-12-27T14:40:49Z	PASS	311	verify.sh	us-east-2, PR 9504 898c7f85bb; rc ok, orph clean
+nested-stack-rollback	2026-12-29T16:28:03Z	PASS	469	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
+nested-stack-secret	2026-12-29T16:24:13Z	PASS	239	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
 nested-stack-transform	2026-12-28T07:20:58Z	PASS	170	verify.sh	#9574 rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 networkmanager-nat-gateway-removal	2026-12-23T21:04:35Z	PASS	1970	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
@@ -557,7 +557,7 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-noecho-parameter-masking	2026-12-28T01:45:20Z	PASS	2176	verify.sh	PR 9508 at e85ec00184: rc ok, orph clean
+noecho-parameter-masking	2026-12-29T16:05:39Z	PASS	1937	verify.sh	PR 9693 at 96ede3db2c: rc ok, orph clean
 noecho-restapi-body-mac	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
