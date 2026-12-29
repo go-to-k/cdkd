@@ -10,7 +10,7 @@ import {
   type OutputChange,
 } from '../../../analyzer/outputs-diff.js';
 import { noEchoParameterValueSeed } from '../../../deployment/outputs-export-alias.js';
-import { bindingSkippedOutputs, referencedLogicalIds } from '../../../analyzer/skipped-outputs.js';
+import { bindingSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import {
   noEchoOutputsComparison,
   type RecordedSecretValues,
@@ -48,6 +48,8 @@ export async function previewOutputChanges({
   stackName,
   untrimmedResolve,
   plannedMoves,
+  readsUnknownRunValue,
+  nestedStacksWalked,
 }: {
   outputsDigestSource: CloudFormationTemplate;
   currentState: StackState;
@@ -72,6 +74,9 @@ export async function previewOutputChanges({
   /** The resolution with the untrimmed bindings, where one was padded: as the deploy keeps an output. */
   untrimmedResolve?: (value: unknown) => Promise<unknown>;
   plannedMoves: MovedValueInput;
+  /** Reads what another stack or resource of the run writes, so state has no value for it. */
+  readsUnknownRunValue: (value: unknown) => boolean;
+  nestedStacksWalked: boolean;
 }) {
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
   // to the skipped record.
@@ -96,6 +101,9 @@ export async function previewOutputChanges({
     const names = record?.noEchoAttributeNames as unknown;
     return Array.isArray(names) && names.includes(attribute);
   };
+  const readsMovedBeforeWalk = movedValueReader(plannedMoves);
+  const waitsForDeploy = (value: unknown): boolean =>
+    readsMovedBeforeWalk(value) || readsUnknownRunValue(value);
   const resolved = await resolveTemplateOutputs(
     effectiveTemplate,
     resolveFn,
@@ -115,7 +123,8 @@ export async function previewOutputChanges({
       }),
       noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
     },
-    heldVersionSources(stateForDiff.resources)
+    heldVersionSources(stateForDiff.resources),
+    waitsForDeploy
   );
   // An output an untrimmed binding gives as recorded is kept, as the deploy keeps it.
   if (untrimmedResolve !== undefined) {
@@ -167,22 +176,8 @@ export async function previewOutputChanges({
     attributeIsNoEcho: recordDeclaresNoEchoAttribute,
     ...(knownConditions !== undefined && { conditions: knownConditions }),
   });
-  /** The output and export names whose value the plan moves, as every other reader decides it. */
-  const movedOutputKeys = async (readsMoved: (value: unknown) => boolean): Promise<Set<string>> => {
-    const moved = new Set<string>();
-    for (const [name, value] of Object.entries(outputTemplateValues)) {
-      if (!Object.hasOwn(resolved.outputs, name) || !readsMoved(value)) continue;
-      moved.add(name);
-      const exported = (effectiveTemplate.Outputs?.[name] as { Export?: { Name?: unknown } })
-        ?.Export?.Name;
-      if (exported === undefined) continue;
-      const alias = await resolveFn(structuredClone(exported)).catch(() => undefined);
-      if (typeof alias === 'string' && resolved.exportNames.has(alias)) moved.add(alias);
-    }
-    return moved;
-  };
   const diffOutputsAgainst = (
-    movedKeys: ReadonlySet<string>,
+    moves: { movedKeys: ReadonlySet<string>; unprovenKeys: ReadonlySet<string> },
     rawDesired: Record<string, unknown>,
     exportNames: ReadonlySet<string>,
     forceLegacyRecord = false
@@ -191,37 +186,55 @@ export async function previewOutputChanges({
       currentState.outputs,
       rawDesired
     );
-    return computeOutputsDiff(
-      storedOutputs,
-      desired,
-      exportNames,
-      resolved.secretSourceKeys,
-      {
-        declaredKeys: resolved.declaredKeys,
-        templateHasSecretReference,
-        forceLegacyRecord,
-        secretBearingExportNames: resolved.secretBearingExportNames,
-        refusedNoEchoExportNames: resolved.refusedNoEchoExportNames,
-        exportNameReadsNoEcho: resolved.exportNameReadsNoEcho,
-        storedExportNames: Array.isArray(currentState.exportNames)
-          ? currentState.exportNames.filter((name): name is string => typeof name === 'string')
-          : undefined,
-      },
-      movedKeys
-    );
+    return computeOutputsDiff(storedOutputs, desired, exportNames, resolved.secretSourceKeys, {
+      declaredKeys: resolved.declaredKeys,
+      templateHasSecretReference,
+      forceLegacyRecord,
+      secretBearingExportNames: resolved.secretBearingExportNames,
+      refusedNoEchoExportNames: resolved.refusedNoEchoExportNames,
+      exportNameReadsNoEcho: resolved.exportNameReadsNoEcho,
+      storedExportNames: Array.isArray(currentState.exportNames)
+        ? currentState.exportNames.filter((name): name is string => typeof name === 'string')
+        : undefined,
+      ...moves,
+    });
   };
 
   // Merge partial outputs only when the deploy takes the no-change path and failures mirror it;
   // else report no delta.
-  const readsCreated = (value: unknown): boolean =>
-    [...referencedLogicalIds({ Value: value })].some(
-      (id) => changes.get(id)?.changeType === 'CREATE'
-    );
-  const warned = new Set<string>();
-  const outputChangesAfter = async (nestedOutputs: MovedNestedOutputs): Promise<OutputChange[]> => {
+  const outputChangesAfter = (
+    nestedOutputs: MovedNestedOutputs,
+    warn: (message: string) => void = (message) => logger.warn(message)
+  ): OutputChange[] => {
     const readsMoved = movedValueReader({ ...plannedMoves, nestedOutputs });
-    const against = diffOutputsAgainst.bind(undefined, await movedOutputKeys(readsMoved));
-    if (!resolved.resolutionFailed) return against(resolved.outputs, resolved.exportNames);
+    const waits = (name: string): boolean =>
+      readsMoved(outputTemplateValues[name]) || readsUnknownRunValue(outputTemplateValues[name]);
+    const pending = [...resolved.owners].filter(([, owner]) => resolved.pendingOutputs.has(owner));
+    const movedKeys = new Set(
+      [...resolved.owners]
+        .filter(([, owner]) =>
+          resolved.pendingOutputs.has(owner)
+            ? waits(owner)
+            : readsMoved(outputTemplateValues[owner])
+        )
+        .map(([key]) => key)
+    );
+    const against = diffOutputsAgainst.bind(undefined, {
+      movedKeys,
+      unprovenKeys: new Set(templateHasSecretReference ? pending.map(([key]) => key) : []),
+    });
+    if (!resolved.failedOtherwise && [...resolved.pendingOutputs].every(waits)) {
+      const desired = Object.assign(Object.create(null), resolved.outputs) as Record<
+        string,
+        unknown
+      >;
+      const exportNames = new Set(resolved.exportNames);
+      for (const [key, owner] of pending) {
+        desired[key] = undefined;
+        if (key !== owner) exportNames.add(key);
+      }
+      return against(desired, exportNames);
+    }
     return outputChangesAfterResolutionFailure({
       diffCalculator,
       changes,
@@ -233,22 +246,17 @@ export async function previewOutputChanges({
       outputsPassSecrets,
       noEchoSeed,
       diffOutputsAgainst: against,
-      failedOutputMoves: [...resolved.failedOutputKeys].some(
-        (name) =>
-          Object.hasOwn(currentState.outputs ?? {}, name) &&
-          readsMoved(outputTemplateValues[name]) &&
-          !readsCreated(outputTemplateValues[name])
+      failedOutputMoves: [...resolved.pendingOutputs].some(
+        (name) => Object.hasOwn(currentState.outputs ?? {}, name) && waits(name)
       ),
       stackName,
-      warn: (message) => {
-        if (!warned.has(message)) logger.warn(message);
-        warned.add(message);
-      },
+      warn,
     });
   };
   return {
     resolved,
-    outputChanges: await outputChangesAfter(new Map()),
+    // The walk settles the rows, so only its pass may warn.
+    outputChanges: outputChangesAfter(new Map(), nestedStacksWalked ? () => undefined : undefined),
     outputChangesAfter,
     outputTemplateValues,
     compareNoEchoOutputs,

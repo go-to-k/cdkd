@@ -51,6 +51,7 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive/build-tree.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import { renderOutputChangeLines } from '../../../src/cli/commands/diff-recursive/render.js';
+import { CrossStackPreview } from '../../../src/analyzer/cross-stack-preview.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -98,9 +99,18 @@ interface World {
   template: CloudFormationTemplate;
   children?: Record<string, CloudFormationTemplate>;
   recursive?: boolean;
+  stackName?: string;
+  crossStackPreview?: CrossStackPreview;
 }
 
-async function tree({ states, template, children = {}, recursive = true }: World) {
+async function tree({
+  states,
+  template,
+  children = {},
+  recursive = true,
+  stackName = 'S',
+  crossStackPreview,
+}: World) {
   const nestedTemplates: Record<string, string> = {};
   for (const [logicalId, child] of Object.entries(children)) {
     nestedTemplates[logicalId] = join(dir, `${logicalId}.json`);
@@ -112,8 +122,9 @@ async function tree({ states, template, children = {}, recursive = true }: World
     getState: async (name: string) => (states[name] ? { state: states[name], etag: 'e' } : null),
   } as unknown as S3StateBackend;
   return buildDiffTree({
-    stackName: 'S',
-    displayName: 'S',
+    stackName,
+    displayName: stackName,
+    ...(crossStackPreview && { crossStackPreview, recordCrossStackPreview: true }),
     region: 'us-east-1',
     template,
     nestedTemplates,
@@ -170,25 +181,6 @@ const MOVES: Record<string, Move> = {
       resources: { P: paramTemplate('name-1', moved ? 'v2' : 'v1') },
     }),
   },
-  'an output of a nested stack the walk finds moved': {
-    read: { 'Fn::GetAtt': ['Child', 'Outputs.Val'] },
-    current: 'v1',
-    world: (moved) => ({
-      states: { S: stackState('S', { Child: childRow }), 'S~Child': childState('v1') },
-      resources: {
-        Child: {
-          Type: NESTED,
-          Metadata: { 'aws:asset:path': 'Child.json' },
-          Properties: { TemplateURL: moved ? 'asset-2' : 'asset-1' },
-        },
-      },
-      children: { Child: childTemplate(moved ? 'v2' : 'v1') },
-    }),
-  },
-};
-
-/** Moves that leave the output unresolvable before the deploy: the section is omitted, with a warning. */
-const UNRESOLVED_MOVES: Record<string, Move> = {
   'a created sibling that moves the attribute read': {
     read: { 'Fn::GetAtt': ['Instance', 'PublicIp'] },
     current: '192.0.2.1',
@@ -214,6 +206,29 @@ const UNRESOLVED_MOVES: Record<string, Move> = {
       },
     }),
   },
+  'a resource created under a new logical ID': {
+    read: { Ref: 'P2' },
+    current: 'name-1',
+    world: (moved) => ({
+      states: { S: stackState('S', { [moved ? 'P' : 'P2']: param('name-1', 'v') }) },
+      resources: { P2: paramTemplate(moved ? 'name-2' : 'name-1', 'v') },
+    }),
+  },
+  'an output of a nested stack the walk finds moved': {
+    read: { 'Fn::GetAtt': ['Child', 'Outputs.Val'] },
+    current: 'v1',
+    world: (moved) => ({
+      states: { S: stackState('S', { Child: childRow }), 'S~Child': childState('v1') },
+      resources: {
+        Child: {
+          Type: NESTED,
+          Metadata: { 'aws:asset:path': 'Child.json' },
+          Properties: { TemplateURL: moved ? 'asset-2' : 'asset-1' },
+        },
+      },
+      children: { Child: childTemplate(moved ? 'v2' : 'v1') },
+    }),
+  },
 };
 
 const SHAPES: Record<string, (read: unknown) => unknown> = {
@@ -224,11 +239,9 @@ const SHAPES: Record<string, (read: unknown) => unknown> = {
 const currentOf = (shape: string, current: string) =>
   shape === 'whole' ? current : `pre-${current}-post`;
 
-const casesOf = (moves: Record<string, Move>) =>
-  Object.entries(moves).flatMap(([move, spec]) =>
+const CASES = Object.entries(MOVES).flatMap(([move, spec]) =>
   Object.entries(SHAPES).map(([shape, build]) => ({ move, spec, shape, value: build(spec.read) }))
 );
-const CASES = casesOf(MOVES);
 
 function worldOf(
   { spec, shape, value }: (typeof CASES)[number],
@@ -294,33 +307,22 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
 
   const omitted = () => warnings.filter((w) => w.includes('omitting the Outputs section'));
 
-  it.each(casesOf(UNRESOLVED_MOVES))('omitted with one warning, $move, $shape', async (c) => {
-    expect((await tree(worldOf(c, true, true))).outputChanges).toEqual([]);
-    expect(omitted()).toHaveLength(1);
-    warnings.length = 0;
-    // An output state never held is the documented quiet omission.
-    const added = worldOf(c, true, false);
-    delete added.states.S!.outputs!.Still;
-    delete added.template.Outputs!.Still;
-    await tree(added);
-    expect(omitted()).toEqual([]);
-    expect((await tree(worldOf(c, false, true))).outputChanges).toEqual([]);
-    expect(omitted()).toEqual([]);
-  });
-
-  it('a child output that reads a parameter the parent moves is named in a warning', async () => {
-    const world = (value: string): World => ({
+  it('a child output that reads a parameter the parent moves is listed', async () => {
+    const world = (value: string, childParam: string): World => ({
       states: {
         S: stackState('S', {
           P: param('name-1', 'v1'),
-          Child: { ...childRow, properties: { TemplateURL: 'asset-1', Parameters: { In: 'v1' } } },
+          Child: {
+            ...childRow,
+            properties: { TemplateURL: 'asset-1', Parameters: { In: 'v1' } },
+          },
         }),
-        'S~Child': stackState('S~Child', {}, { Val: 'v1' }),
+        'S~Child': stackState('S~Child', { Q: param('child-q', 'q1') }, { Val: 'v1' }),
       },
       children: {
         Child: {
           Parameters: { In: { Type: 'String' } },
-          Resources: {},
+          Resources: { Q: paramTemplate('child-q', childParam) },
           Outputs: { Val: { Value: { Ref: 'In' } } },
         } as CloudFormationTemplate,
       },
@@ -338,13 +340,124 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
         } as CloudFormationTemplate['Resources'],
       },
     });
-    const unresolved = () => warnings.filter((w) => w.startsWith('Outputs of stack S~Child'));
-    await tree(world('v2'));
-    expect(unresolved()).toHaveLength(1);
-    expect(unresolved()[0]).toContain('Compared at their stored values: Val');
-    warnings.length = 0;
-    expect((await tree(world('v1'))).children[0]!.outputChanges).toEqual([]);
-    expect(unresolved()).toEqual([]);
+    // With and without a change of the child's own resources.
+    for (const childParam of ['q1', 'q2']) {
+      const moved = (await tree(world('v2', childParam))).children[0]!;
+      expect(rowOf(moved, 'Val')).toMatchObject({
+        changeType: 'MODIFY',
+        oldValue: 'v1',
+        newValueKnownAfterDeploy: true,
+      });
+      const still = (await tree(world('v1', childParam))).children[0]!;
+      expect(still.outputChanges).toEqual([]);
+    }
+    expect(warnings.filter((w) => w.startsWith('Outputs of stack'))).toEqual([]);
+  });
+
+  it('an import whose producer moves the export in the same run is listed', async () => {
+    const run = async (producerName: string) => {
+      const crossStackPreview = new CrossStackPreview();
+      const importer = stackState(
+        'S',
+        { Own: param('own', 'o1') },
+        { Out: 'name-1' }
+      );
+      const producer = stackState('A', { P: param('name-1', 'v') }, { X: 'name-1', 'x-a': 'name-1' }, [
+        'x-a',
+      ]);
+      const states = { S: importer, A: producer };
+      await tree({
+        stackName: 'A',
+        states,
+        crossStackPreview,
+        template: {
+          Resources: { P: paramTemplate(producerName, 'v') },
+          Outputs: { X: { Value: { Ref: 'P' }, Export: { Name: 'x-a' } } },
+        } as unknown as CloudFormationTemplate,
+      });
+      return tree({
+        states,
+        crossStackPreview,
+        template: {
+          Resources: { Own: paramTemplate('own', 'o2') },
+          Outputs: { Out: { Value: { 'Fn::ImportValue': 'x-a' } } },
+        } as unknown as CloudFormationTemplate,
+      });
+    };
+    expect(rowOf(await run('name-2'), 'Out')).toMatchObject({
+      changeType: 'MODIFY',
+      newValueKnownAfterDeploy: true,
+    });
+    expect((await run('name-1')).outputChanges).toEqual([]);
+  });
+
+  it('a change of only the deletion policy moves nothing', async () => {
+    const world = worldOf(CASES[0]!, false, true);
+    world.states.S!.resources.C = {
+      resourceType: 'Custom::Thing',
+      physicalId: 'c-1',
+      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f' },
+      attributes: { Url: 'u1' },
+    };
+    world.template.Resources.C = {
+      Type: 'Custom::Thing',
+      DeletionPolicy: 'Retain',
+      Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f' },
+    } as never;
+    world.template.Outputs = { Out: { Value: { 'Fn::GetAtt': ['C', 'Url'] } } };
+    world.states.S!.outputs = { Out: 'u1' };
+    world.states.S!.exportNames = [];
+    const node = await tree(world);
+    expect(node.changes.get('C')?.attributeChanges).toHaveLength(1);
+    expect(node.outputChanges).toEqual([]);
+  });
+
+  it('an Fn::If reads only the arm its condition takes', async () => {
+    const run = async (on: string) => {
+      const world = worldOf(CASES[0]!, true, true);
+      world.template.Conditions = { On: { 'Fn::Equals': [on, 'yes'] } };
+      world.template.Outputs = { Out: { Value: { 'Fn::If': ['On', { Ref: 'P' }, 'fixed'] } } };
+      world.states.S!.outputs = { Out: on === 'yes' ? 'name-1' : 'fixed' };
+      world.states.S!.exportNames = [];
+      return tree(world);
+    };
+    expect(rowOf(await run('yes'), 'Out')?.newValueKnownAfterDeploy).toBe(true);
+    expect((await run('no')).outputChanges).toEqual([]);
+  });
+
+  it('an export row follows the output that publishes it', async () => {
+    const world = worldOf(CASES[0]!, true, true);
+    world.template.Conditions = { Never: { 'Fn::Equals': ['a', 'b'] } };
+    world.template.Outputs = {
+      Hidden: { Condition: 'Never', Value: { Ref: 'P' } },
+      Fixed: { Value: 'fixed', Export: { Name: 'Hidden' } },
+      Early: { Value: { Ref: 'P' }, Export: { Name: 'twice' } },
+      Late: { Value: 'late', Export: { Name: 'twice' } },
+    } as CloudFormationTemplate['Outputs'];
+    world.states.S!.outputs = {
+      Fixed: 'fixed',
+      Hidden: 'fixed',
+      Early: 'name-1',
+      Late: 'late',
+      twice: 'late',
+    };
+    world.states.S!.exportNames = ['Hidden', 'twice'];
+    const node = await tree(world);
+    expect(node.outputChanges.map((c) => c.name)).toEqual(['Early']);
+  });
+
+  it('the walk, not the first pass, decides the warning about an omitted section', async () => {
+    const run = async (childValue: string) => {
+      warnings.length = 0;
+      const c = CASES.find((one) => one.move.includes('nested') && one.shape === 'whole')!;
+      const world = worldOf(c, true, true);
+      world.children = { Child: childTemplate(childValue) };
+      world.template.Outputs!.Broken = { Value: { 'Fn::GetAtt': ['Gone', 'Arn'] } };
+      expect((await tree(world)).outputChanges).toEqual([]);
+      return omitted();
+    };
+    expect(await run('v1')).toEqual([]);
+    expect(await run('v2')).toHaveLength(1);
   });
 
   it('without --recursive, an output of a changed nested stack counts as moved', async () => {
@@ -433,12 +546,25 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     }
   );
 
+  it('an old value nothing can clear is withheld when the stack uses secrets', async () => {
+    const legacy = 'made-up-legacy-plaintext-9725';
+    const c = CASES.find((one) => one.move.includes('new logical ID') && one.shape === 'whole')!;
+    const world = worldOf(c, true, true);
+    world.template.Resources.Holder = paramTemplate(
+      'holder',
+      '{{resolve:secretsmanager:made-up:SecretString:k}}'
+    ) as never;
+    world.states.S!.outputs = { Out: legacy };
+    world.states.S!.exportNames = [];
+    const node = await tree(world);
+    expect(rowOf(node, 'Out')).toMatchObject({ oldValueRedacted: true });
+    expect(JSON.stringify(diffTreeToJson(node)) + text(node).join('\n')).not.toContain(legacy);
+  });
+
   it('beside an output that cannot resolve, the warning counts the moved one', async () => {
     const world = worldOf(CASES[0]!, true, true);
-    world.template.Resources.New = paramTemplate('new', 'n') as never;
-    world.template.Outputs!.Pending = { Value: { 'Fn::GetAtt': ['New', 'Value'] } };
-    const node = await tree(world);
-    expect(node.outputChanges).toEqual([]);
+    world.template.Outputs!.Broken = { Value: { 'Fn::GetAtt': ['Gone', 'Arn'] } };
+    expect((await tree(world)).outputChanges).toEqual([]);
     expect(omitted()).toHaveLength(1);
   });
 });

@@ -823,6 +823,8 @@ async function stackDiffOf(
   const { resolved, outputTemplateValues, compareNoEchoOutputs, ...outputRows } =
     await previewOutputChanges({
       plannedMoves,
+      readsUnknownRunValue,
+      nestedStacksWalked: options.nestedStacksWalked === true,
       outputsDigestSource,
       currentState,
       stateForDiff,
@@ -953,8 +955,8 @@ async function stackDiffOf(
     ),
     ...permissionReads,
     outputChanges: shown.outputChanges,
-    outputChangesAfter: async (nestedOutputs) =>
-      maskedOutputChanges(await outputRows.outputChangesAfter(nestedOutputs), printing),
+    outputChangesAfter: (nestedOutputs) =>
+      maskedOutputChanges(outputRows.outputChangesAfter(nestedOutputs), printing),
     adoptedOrphans,
     adoptedRecords,
     blocking: shown.blocking,

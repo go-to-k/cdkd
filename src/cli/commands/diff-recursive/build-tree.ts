@@ -383,6 +383,7 @@ export async function buildDiffTree(args: {
         stateBackend,
         calculatorMaskingPassedSecretLines(diffCalculator, template, passedSecretNames),
         {
+          nestedStacksWalked: recursive,
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
           ...(parentMovedParameters && { parentMovedParameters }),
@@ -863,7 +864,7 @@ export async function buildDiffTree(args: {
     if (childNode.settledOutput) stackDiff.noteNestedOutputs(logicalId, childNode.settledOutput);
   }
   for (const logicalId of templateChildIds) node.children.push(childNodes.get(logicalId)!);
-  await settleOutputRows(node, movedNestedOutputs);
+  settleOutputRows(node, movedNestedOutputs);
   onMovedOutputs?.(
     stackDiff.movedOutputs(movedNestedOutputs, parentRow ?? { changedParameters: new Set() })
   );

@@ -34,11 +34,14 @@ export function computeOutputsDiff(
     refusedNoEchoExportNames?: readonly string[];
     exportNameReadsNoEcho?: boolean;
     storedExportNames?: readonly string[] | undefined;
-  } = {},
-  /** Keys whose value the plan moves, so a value equal to the stored one is no proof. */
-  movedKeys: ReadonlySet<string> = new Set()
+    /** Keys whose value the plan moves, so a value equal to the stored one is no proof. */
+    movedKeys?: ReadonlySet<string>;
+    /** Moved keys with no value to judge the stored one by, in a stack that uses secrets. */
+    unprovenKeys?: ReadonlySet<string>;
+  } = {}
 ): OutputChange[] {
   const changes: OutputChange[] = [];
+  const movedKeys = unaccountableScan.movedKeys ?? new Set<string>();
   const currentBag: Record<string, unknown> =
     current !== undefined && isReadableBag(current) ? current : {};
 
@@ -157,7 +160,10 @@ export function computeOutputsDiff(
     const shown: OutputChange = { ...change, ...nameDisplay(change.name) };
     if (
       change.changeType !== 'ADD' &&
-      (legacyRecord || unaccountable(change.name) || ownValueHidesSecret(change.name))
+      (legacyRecord ||
+        unaccountableScan.unprovenKeys?.has(change.name) === true ||
+        unaccountable(change.name) ||
+        ownValueHidesSecret(change.name))
     ) {
       const { oldValue: _dropped, ...rest } = shown;
       changes.push({ ...rest, oldValueRedacted: true });

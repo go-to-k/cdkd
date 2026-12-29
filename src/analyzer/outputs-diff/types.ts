@@ -41,6 +41,12 @@ export interface ResolvedTemplateOutputs {
    * them as undefined).
    */
   failedKeys: Set<string>;
+  /** The failed outputs whose value only the deploy can give, as far as the caller knows. */
+  pendingOutputs: Set<string>;
+  /** Something failed that waiting for the deploy does not explain. */
+  failedOtherwise: boolean;
+  /** Each key the deploy writes, a pending one too, and the output whose value it carries. */
+  owners: Map<string, string>;
   /** Includes condition-skipped outputs: their stored values would otherwise print as REMOVE rows. */
   secretSourceKeys: Set<string>;
   declaredKeys: Set<string>;

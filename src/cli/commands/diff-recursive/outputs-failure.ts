@@ -48,7 +48,7 @@ export function outputChangesAfterResolutionFailure({
     exportNames: ReadonlySet<string>,
     forceLegacyRecord?: boolean
   ) => OutputChange[];
-  /** A recorded output fails because the plan moves what it reads, not for a resource yet to exist. */
+  /** A recorded output is among the failed ones because the plan moves what it reads. */
   failedOutputMoves: boolean;
   stackName: string;
   warn: (message: string) => void;

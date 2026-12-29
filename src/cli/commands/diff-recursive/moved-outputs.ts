@@ -106,11 +106,10 @@ export function outputRowsAfterWalk(
   stackDiff: Pick<StackDiffResult, 'outputChangesAfter'>,
   template: CloudFormationTemplate,
   passedSecretNames: ReadonlySet<string>
-): (node: DiffTreeNode, nestedOutputs: MovedNestedOutputs) => Promise<void> {
+): (node: DiffTreeNode, nestedOutputs: MovedNestedOutputs) => void {
   const rowsAfter = inOuterCutScope(stackDiff.outputChangesAfter);
-  return async (node, nestedOutputs) => {
-    if (nestedOutputs.size === 0) return;
-    const rows = await rowsAfter(nestedOutputs);
+  return (node, nestedOutputs) => {
+    const rows = rowsAfter(nestedOutputs);
     node.outputChanges = maskPassedSecretOutputs(rows, template, passedSecretNames);
   };
 }
