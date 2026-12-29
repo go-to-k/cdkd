@@ -45,6 +45,7 @@
      src/deployment/deploy-engine/execute.ts
      src/deployment/nested-child-journal.ts
      src/cli/commands/rollback/replay.ts
+     src/cli/commands/destroy-runner/under-lock.ts
    Code map:
      Fail        a `--no-rollback` deploy replaces the resource, then fails; its
                  start drops the entry of a copy the record holds.
@@ -82,8 +83,8 @@
 
    go-to-k/cdkd#9390: with ListedReader, the failed deploys also create H (a custom
    resource's handler), which every copy they make records a dependency on. The rollback
-   deletes H after the newer copy's delete (plan/replay-order.ts) unless an unheld
-   listed copy still reads it (HDelete, rollback-executor/listed-copy-readers.ts); the
+   deletes H after the newer copy's delete (plan/replay-order.ts) unless a copy that
+   stays listed still reads it (HDelete, rollback-executor/listed-copy-readers.ts); the
    next deploy cannot delete a listed copy whose H is gone and drops its entry
    (custom-resource/delete.ts), leaving the copy untracked. Before the fix
    (KeepListedReaders replaced) the reader checks read records and failed ops only.
@@ -97,7 +98,15 @@
    go-to-k/cdkd#9399, outside this model: a handler's new copy holding a NoEcho value is listed
    (`canRecordSuperseded`), so H's early delete is a delete-first reversal, an inline policy or a
    custom resource needing the value; such a dependent left listed is warned about at the end
-   of the replay. *)
+   of the replay.
+
+   go-to-k/cdkd#9676: with PolicyDestroy, a destroy follows the kept failures while a record of
+   another type (a policy recorded under its parent's id) still names the first old copy. The
+   destroy (under-lock.ts#destroyStackUnderLock) deletes that record, then every entry no
+   remaining record holds; a failed delete of the record keeps the entry, as a later deploy's
+   pass does while the record stays (superseded-retry.ts). Before the fix
+   (LiveHolders replaced) the holders were the records the destroy STARTED with, so the entry
+   was dropped and its copy left in AWS. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
@@ -125,6 +134,12 @@ EarlyHDeleteOn == TRUE
 \* #9393 fix: that delete waits for each copy still to settle that reads H.
 HoldPendingReaders == TRUE
 DropPendingReaders == FALSE
+\* #9676: TRUE lets a destroy follow the kept failures, a policy's record naming the first old copy.
+PolicyDestroy == FALSE
+PolicyDestroyOn == TRUE
+\* #9676 fix: a record the destroy has deleted holds no id.
+LiveHolders == TRUE
+StartHolders == FALSE
 
 VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
           pend, marked, readopted, hLive, readsH
@@ -145,7 +160,8 @@ Ids == 1..(2 * Deploys + 2)
 Saved == base \ {rec}
 
 TypeOK ==
-  /\ phase \in {"forward", "rollback", "readopting", "killed", "undone", "deployed", "forwarded"}
+  /\ phase \in {"forward", "rollback", "readopting", "killed", "undone", "deployed", "forwarded",
+               "destroyed"}
   /\ k \in 0..Deploys
   /\ olds \in Seq(Names)
   /\ rec \in Ids
@@ -386,10 +402,22 @@ Forward ==
   /\ phase' = "forwarded"
   /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
+Destroy ==
+  /\ PolicyDestroy
+  /\ phase = "forward"
+  /\ k > 0
+  /\ \E policyDeleted \in BOOLEAN :
+       LET named == Saved \cap {olds[1]}
+           held == IF LiveHolders /\ policyDeleted THEN {} ELSE named
+       IN /\ live' = live \ ((Saved \ held) \cup {rec})
+          /\ base' = IF LiveHolders THEN held ELSE {}
+  /\ phase' = "destroyed"
+  /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
+
 Next == Fail \/ Deploy \/ HDelete \/ HDeleteEarly
         \/ (/\ \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Forward
                \/ RaStart \/ RaDelete \/ RaFinish \/ RaFail \/ RaSkip \/ Kill \/ RerunKilled
-               \/ DeployKilled
+               \/ DeployKilled \/ Destroy
             /\ UNCHANGED hvars)
 
 Spec == Init /\ [][Next]_vars
@@ -408,6 +436,9 @@ NoEntryStuck == phase = "deployed" => base = {}
 
 \* A deploy fixing kept failures forward leaves no old copy in AWS.
 ForwardCopiesTracked == phase = "forwarded" => live = {rec}
+
+\* A destroy leaves no old copy in AWS without an entry the next destroy reads.
+DestroyLeavesNothing == phase = "destroyed" => live \subseteq base
 
 \* An entry goes on a taken name only when its copy is gone.
 NoRenamedCopyDropped == ~renamedDropped

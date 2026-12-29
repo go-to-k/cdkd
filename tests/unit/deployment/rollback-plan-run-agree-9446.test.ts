@@ -878,16 +878,19 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(child).not.toMatch(/keep +R\b/);
   });
 
-  it("a reversal's re-create landing on a listed reader's id holds that reader: the run deletes the new copy, and the plan shows it", async () => {
-    // R's old copy is named q-old, the id of Q's listed copy of another type: once re-created, R's
-    // record holds that row (supersededHolderOf), and the run asks R's readers again.
+  // R's old copy is named q-old, the id of Q's listed copy: once re-created, R's record has that id,
+  // and the run asks R's readers again. A copy of R's own type is held; another type's waits for it.
+  it.each([
+    ['of its own type holds that reader', TYPE, true],
+    ['of another type leaves that reader waiting', 'Custom::Q', false],
+  ])("a reversal's re-create landing on a listed reader's id %s, and the plan leaves it to the run", async (_what, resourceType, deletes) => {
     const R = op('R', 'UPDATE', 'r', { previousState: record('q-old', [], 'old'), wasReplaced: true });
-    const state = { R: record('r'), Q: { ...record('q'), resourceType: 'Custom::Q' } };
-    const listed = [listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' })];
+    const state = { R: record('r'), Q: { ...record('q'), resourceType } };
+    const listed = [listedRow('Q', { ...record('q-old', ['R']), resourceType })];
     const shown = await plan([R], state, listed);
     const deleted = await run([R], state, listed);
-    expect(deleted).toContain('r');
-    expect(planDeletes(shown, 'R')).toBe(true);
+    expect(deleted.includes('r')).toBe(deletes);
+    expect(shown).toMatch(/decided at run time; if not kept\) reverse-replace R\b/);
   });
 
   it('a name resolving a dynamic reference may land on any listed id, so the plan keeps nothing after it', async () => {

@@ -1,6 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
+import {
+  engineReplacesOnAnyChange,
+  resolvesTo,
+} from '../../provisioning/secret-reference-immutable.js';
 import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
 import type { ResourceState } from '../../types/state.js';
-import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReference,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -278,4 +287,31 @@ export function refuseMaskedReplayBaseline(
       `secrets) so that they no longer overlap. See https://github.com/go-to-k/cdkd/issues/2449.`,
     'ROLLBACK_REDACTED_BASELINE'
   );
+}
+
+/**
+ * `previous` with each replacement-only property at the restored value where both records spell the
+ * same references (the record of an automatic rollback holds them resolved). An in-place update
+ * never sent it, so AWS holds the restored version of the secret, not the later record's.
+ */
+export async function withUnsentReferences(
+  resourceType: string,
+  previous: Record<string, unknown> | undefined,
+  desired: Readonly<Record<string, unknown>> | undefined,
+  recorded: {
+    readonly previous: Readonly<Record<string, unknown>> | undefined;
+    readonly restored: Readonly<Record<string, unknown>> | undefined;
+  }
+): Promise<Record<string, unknown> | undefined> {
+  if (previous === undefined || desired === undefined) return previous;
+  let out = previous;
+  for (const [key, value] of Object.entries(recorded.restored ?? {})) {
+    if (!Object.hasOwn(desired, key) || isDeepStrictEqual(previous[key], desired[key])) continue;
+    if (!valueMentionsDynamicReference(value)) continue;
+    if (!resolvesTo(value, recorded.previous?.[key])) continue;
+    if (!(await engineReplacesOnAnyChange(resourceType, key))) continue;
+    if (out === previous) out = { ...previous };
+    defineOwnKey(out, key, desired[key]);
+  }
+  return out;
 }

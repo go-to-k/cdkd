@@ -81,7 +81,7 @@ export function predictHolds(args: {
   };
   dropHeld();
   // A write may answer an id no record shows (a re-create, a provider's own replacement inside an
-  // update, an id format AWS changed), and a record of that id holds a listed copy of any type
+  // update, an id format AWS changed), and a record of that id may hold a listed copy
   // (superseded-resources.ts `supersededHolderOf`): from the first one, listed readers are the run's.
   const wrote = args.wrote ?? { value: false };
   const ops = plan.map((item) => item.op);

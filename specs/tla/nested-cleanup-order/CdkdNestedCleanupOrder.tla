@@ -26,6 +26,8 @@
 (*     so own-to-own waits are the same under both rules. Records of two   *)
 (*     template generations can disagree and make a cycle; the code drops  *)
 (*     one edge of it (unit test), and it is outside the model.            *)
+(*     An old copy also waits for the removal whose id it shares, an edge  *)
+(*     added last and only where it closes no cycle (unit test).           *)
 (*  A5 Order = "childFirst": every nested cleanup, in any order, then the  *)
 (*     stack's own deletes (main before #9633). "place": a nested cleanup  *)
 (*     waits for what depended on its row, what the row depended on waits  *)

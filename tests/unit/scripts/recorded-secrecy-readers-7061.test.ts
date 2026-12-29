@@ -1045,6 +1045,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/cli/commands/import/stack-state.ts#reimportedAttributes#holdsMaskLeaf(attributes[key])': { count: 1, why: BOTH },
   'src/cli/commands/import/stack-state.ts#withDeclaredNoEchoMasked#holdsMaskLeaf(attributes[name])': { count: 1, why: INVERSE },
   'src/cli/commands/import/stack-state.ts#noEchoAttributeNamesCarried#holdsMaskLeaf(attributes[name])': { count: 1, why: BOTH },
+  'src/deployment/rollback-executor/forward-removals.ts#withForwardRemovals#valueMentionsDynamicReference(declared[name])': {
+    count: 1,
+    why: 'the restored template value: a hit only WITHHOLDS the read-back comparison, never a redaction decision (go-to-k/cdkd#9672)',
+  },
   'src/deployment/cc-pending-requests.ts#holdsSecretReference#holdsMaskLeaf(properties)': {
     count: 1,
     why: 'a journaled request bag, not a record: no provenance field is in hand',

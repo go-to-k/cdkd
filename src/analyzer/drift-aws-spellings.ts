@@ -166,6 +166,18 @@ export const ARN_LIST_READ_AS_NAMES: Readonly<
     { path: ['AwsResources', 'LogGroups', '*'], prefix: 'log-group:' },
     { path: ['AwsResources', 'S3Buckets', '*'], prefix: '' },
   ],
+  'AWS::VpcLattice::Listener': [
+    {
+      path: ['DefaultAction', 'Forward', 'TargetGroups', '*', 'TargetGroupIdentifier'],
+      prefix: 'targetgroup/',
+    },
+  ],
+  'AWS::VpcLattice::Rule': [
+    {
+      path: ['Action', 'Forward', 'TargetGroups', '*', 'TargetGroupIdentifier'],
+      prefix: 'targetgroup/',
+    },
+  ],
 };
 
 export type TextSpelling =

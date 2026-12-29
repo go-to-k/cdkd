@@ -8561,6 +8561,7 @@
         "local-start-service",
         "local-start-service-watch-fast",
         "rollback-minted-id-survivor",
+        "rollback-respelled-values",
         "secret-derived-immutable-names",
         "secrets-array-nested"
       ],
@@ -8666,6 +8667,10 @@
         ],
         "rollback-minted-id-survivor": [
           "l2"
+        ],
+        "rollback-respelled-values": [
+          "l1",
+          "literal"
         ],
         "secret-derived-immutable-names": [
           "l1",
@@ -9365,6 +9370,7 @@
         "rename-refactor",
         "replacement-fanout",
         "replacement-immutable-name",
+        "rollback-respelled-values",
         "rollback-stacked-renames",
         "scheduled-task",
         "schema-scalar-coerce",
@@ -9438,6 +9444,9 @@
         "replacement-immutable-name": [
           "l2",
           "literal"
+        ],
+        "rollback-respelled-values": [
+          "l1"
         ],
         "rollback-stacked-renames": [
           "l1"
@@ -15128,6 +15137,7 @@
         "rollback-replacement-retain",
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
+        "rollback-respelled-values",
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
         "rollback-stacked-renames",
@@ -15708,6 +15718,9 @@
           "l1"
         ],
         "rollback-replay-effective-props": [
+          "l1"
+        ],
+        "rollback-respelled-values": [
           "l1"
         ],
         "rollback-same-id-recreate": [
@@ -17610,6 +17623,7 @@
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
     "AWS::VerifiedPermissions::PolicyStore",
+    "AWS::VpcLattice::AuthPolicy",
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::ResourceConfiguration",
     "AWS::VpcLattice::ResourceGateway",
