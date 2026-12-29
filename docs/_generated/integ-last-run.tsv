@@ -661,6 +661,7 @@ rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 54
 rollback-nested-cross-region-secret	2026-12-26T19:38:30Z	PASS	496	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-observed-baseline-refresh	2026-12-29T07:34:01Z	PASS	732	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-recreate-marker-types	2026-12-29T16:25:55Z	PASS	205	verify.sh	rc ok, orph clean; #9677
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-29T06:35:28Z	PASS	371	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
 rollback-replacement-retain	2026-12-28T13:34:54Z	PASS	271	verify.sh	rc ok, orph clean

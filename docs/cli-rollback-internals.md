@@ -151,17 +151,20 @@ the old name reads its tags:
 cdkd removes the tag once the journal, or a recorded AWS-assigned id, proves the
 copy without it, and never records it in state. If cdkd cannot remove it, it
 prints a warning that names the tag: remove it by hand if a later
-`cdkd rollback` does not, or `cdkd drift` keeps reporting it.
+`cdkd rollback` does not, or `cdkd drift` keeps reporting it (except on an
+instance profile, whose CloudFormation type has no tags).
 
 One thing a re-run does not redo: a DB cluster restored to a point in time, with no
 declared `BackupRetentionPeriod`, keeps its source's retention when the run was
 killed before cdkd reset it to one day.
 
 The tag is sent for these types, when cdkd creates them through its SDK
-provider: `AWS::DynamoDB::Table`, `AWS::ECR::Repository`,
+provider: `AWS::DynamoDB::GlobalTable` (on the replica in the stack's region),
+`AWS::DynamoDB::Table`, `AWS::ECR::Repository`,
 `AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup`,
 `AWS::Events::EventBus`, `AWS::GameLift::GameServerGroup`,
-`AWS::IAM::ManagedPolicy`, `AWS::IAM::Role`, `AWS::IAM::User`,
+`AWS::IAM::InstanceProfile`, `AWS::IAM::ManagedPolicy`, `AWS::IAM::Role`,
+`AWS::IAM::User`,
 `AWS::Kinesis::Stream`, `AWS::KinesisFirehose::DeliveryStream`,
 `AWS::Lambda::Function`, `AWS::Logs::LogGroup`, `AWS::RDS::DBProxy`,
 `AWS::RDS::DBProxyEndpoint`, `AWS::S3Express::DirectoryBucket`,
