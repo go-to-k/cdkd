@@ -456,6 +456,16 @@ export async function destroyStackUnderLock({
         printingBagOf(logicalId),
         orphanRecordsPrintingBag([entry], noEchoValues),
       ]);
+      // The next destroy deletes the copy, and a custom resource needs its handler for that.
+      const keepWhatItUses = (): void => {
+        const deps: unknown = entry.state.dependencies;
+        for (const dep of Array.isArray(deps) ? deps : []) {
+          if (typeof dep !== 'string' || !state.resources[dep]) continue;
+          const reason = `the old copy of ${logicalId} depends on it and was not deleted`;
+          if (!blockedBy.has(dep)) blockedBy.set(dep, reason);
+          blockDependenciesOf(dep, reason);
+        }
+      };
       const recorded = supersededHolderOf(entry, state.resources);
       // Once this destroy deleted a record of another type (a policy named by its parent's id), the
       // id is free.
@@ -473,14 +483,7 @@ export async function destroyStackUnderLock({
           withPrintingSecrets(bag, () =>
             logger.warn(safeMsg`  ⚠ ${supersededWaitsForOtherTypeNote(entry, holder.resourceType)}`)
           );
-          // The next destroy deletes it, and a custom resource needs its handler for that.
-          const deps: unknown = entry.state.dependencies;
-          for (const dep of Array.isArray(deps) ? deps : []) {
-            if (typeof dep !== 'string' || !state.resources[dep]) continue;
-            const reason = `the old copy of ${logicalId} depends on it and was not deleted`;
-            if (!blockedBy.has(dep)) blockedBy.set(dep, reason);
-            blockDependenciesOf(dep, reason);
-          }
+          keepWhatItUses();
           return false;
         }
         drop();
@@ -612,6 +615,7 @@ export async function destroyStackUnderLock({
           return false;
         }
         result.errorCount++;
+        if (outcome.kind === 'failed' && isCustomResourceType(resourceType)) keepWhatItUses();
         logger.warn(
           safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${why}. ` +
             supersededDestroyRemedy(outcome.error, resourceType, ctx.removeProtection, physicalId)

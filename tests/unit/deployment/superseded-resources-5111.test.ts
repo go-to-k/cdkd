@@ -884,6 +884,12 @@ describe('supersededWaitsFor', () => {
     expect(supersededStaysListed(entry, resources)).toBe(true);
   });
 
+  it('names nothing for a key kept for its readers, which stays listed', () => {
+    const kept = { ...entry, heldForCredentialReaders: { holders: [] } };
+    expect(supersededWaitsFor(kept, { Other: other })).toEqual([]);
+    expect(supersededStaysListed(kept, { Other: other })).toBe(true);
+  });
+
   it('names nothing once its own type holds it again', () => {
     const resources = { Other: other, Back: stage('a') };
     expect(supersededWaitsFor(entry, resources)).toEqual([]);

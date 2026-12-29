@@ -46,12 +46,16 @@ export interface CarriedOldCopy extends CleanupTarget {
   properties: Record<string, unknown>;
   retainedRefs?: ReadonlySet<string>;
   remove: () => Promise<void>;
+  /** Removals of the records this copy waits for. */
+  readonly follows?: readonly string[];
 }
 
 export interface CleanupRemovals {
   readonly removals: readonly CleanupRemoval[];
   readonly order: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unsent: (logicalIds: readonly string[]) => void;
+  /** Whether this pass took the removal's turn and kept its record. */
+  readonly wasKept: (logicalId: string) => boolean;
 }
 
 export interface NestedCleanups extends NestedCleanupRows {
@@ -177,6 +181,7 @@ async function runCleanupDag(
       properties: copy.properties,
       ...projectCleanupTarget(copy),
       ...(copy.retainedRefs !== undefined && { retainedRefs: copy.retainedRefs }),
+      ...(copy.follows !== undefined && { follows: copy.follows }),
     });
   });
   for (const removal of removals?.removals ?? []) {

@@ -86,24 +86,29 @@ export async function runCleanupPhase(
   if (removals !== undefined && sendable.length < carried.length) {
     holdRemovalsOfKeptRows(keptRows, removals);
   }
-  if (removals !== undefined) holdRemovalsOfWaitingRows(sendable, resources, removals);
   keepUsersOfHeldKeys(engine, keptRows);
   const retryCarried =
     sendable.length === 0
       ? undefined
       : carriedSupersededRetrier(engine, host, resources, { waitInUse: releasedSomething });
-  const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => ({
-    logicalId: entry.logicalId,
-    resourceType: entry.state.resourceType,
-    dependencies: recordDependencies(entry),
-    physicalId: entry.state.physicalId,
-    properties: entry.state.properties,
-    ...projectCleanupTarget(entry.state),
-    retainedRefs: retainedReferences(entry.state),
-    remove: async () => {
-      await retryCarried!(entry);
-    },
-  }));
+  const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => {
+    const follows = supersededWaitsFor(entry, resources);
+    return {
+      logicalId: entry.logicalId,
+      resourceType: entry.state.resourceType,
+      // It can only go once those records are gone, though it may use them.
+      dependencies: recordDependencies(entry).filter((id) => !follows.includes(id)),
+      physicalId: entry.state.physicalId,
+      properties: entry.state.properties,
+      ...projectCleanupTarget(entry.state),
+      retainedRefs: retainedReferences(entry.state),
+      follows,
+      remove: async () => {
+        await retryCarried!(entry);
+        if (removals !== undefined) holdRemovalsOfWaitingRow(entry, resources, removals);
+      },
+    };
+  });
   try {
     await retryDeferredReplacedDeletes(
       engine.replacementRun,
@@ -145,7 +150,7 @@ function dependenciesOf(record: ResourceState | undefined): string[] {
  */
 export function holdRemovalsOfKeptRows(
   keptRows: readonly SupersededResourceRecord[],
-  removals: CleanupRemovals & { held: Map<string, string> }
+  removals: Omit<CleanupRemovals, 'wasKept'> & { held: Map<string, string> }
 ): void {
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   for (const row of keptRows) {
@@ -182,30 +187,17 @@ export function holdRemovalsOfKeptRows(
 }
 
 /**
- * An old copy waiting for a record of another type is kept too. Never holds a removal that record's
- * own delete may need, or neither would ever go.
+ * An old copy still waiting for a removal that was tried and kept is kept too, with what it uses.
+ * A record that stays, or whose turn has not come, holds nothing: that could keep both for good.
  */
-function holdRemovalsOfWaitingRows(
-  rows: readonly SupersededResourceRecord[],
+function holdRemovalsOfWaitingRow(
+  row: SupersededResourceRecord,
   resources: Record<string, ResourceState>,
   removals: CleanupRemovals & { held: Map<string, string> }
 ): void {
-  const byId = new Map(removals.removals.map((removal) => [removal.logicalId, removal]));
-  for (const row of rows) {
-    const awaited = new Set(supersededWaitsFor(row, resources));
-    if (awaited.size === 0) continue;
-    const reachesAwaited = (logicalId: string): boolean => {
-      const chain = new Set([logicalId]);
-      for (const id of chain) {
-        if (awaited.has(id)) return true;
-        for (const dep of byId.get(id)?.dependencies ?? []) chain.add(dep);
-      }
-      return false;
-    };
-    holdRemovalsOfKeptRows([row], {
-      ...removals,
-      removals: removals.removals.filter((removal) => !reachesAwaited(removal.logicalId)),
-    });
+  const awaited = supersededWaitsFor(row, resources);
+  if (awaited.length > 0 && awaited.every((id) => removals.wasKept(id))) {
+    holdRemovalsOfKeptRows([row], removals);
   }
 }
 
@@ -551,9 +543,14 @@ async function runQueuedNestedCleanup(
           : { superseded: 0, removals: 0 };
       const listedAfter = unrecorded.superseded > 0 ? before : after;
       const copiesOwed = owedOldCopies({ supersededResources: before }, read.state.resources);
+      // A copy whose awaited record this pass deleted is free now: the next deploy must retry it.
+      const recordsAfter = { ...read.state.resources };
+      if (unrecorded.removals === 0) {
+        for (const { logicalId } of queued.deleted) delete recordsAfter[logicalId];
+      }
       const copiesLeft = before.filter(
         (entry) =>
-          !isSupersededHeld(entry, read.state.resources) &&
+          !isSupersededHeld(entry, recordsAfter) &&
           stillOwed(entry) &&
           listedAfter.some((row) => sameSuperseded(row, entry))
       ).length;

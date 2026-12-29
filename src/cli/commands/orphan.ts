@@ -511,12 +511,20 @@ export function orphanPrintingBag(
   return bag;
 }
 
-export function printReleasedOldCopies(released: readonly SupersededResourceRecord[]): void {
-  for (const { logicalId, state } of released) {
+export function printReleasedOldCopies(
+  released: readonly SupersededResourceRecord[],
+  sharerTypeOf?: (entry: SupersededResourceRecord) => string | undefined
+): void {
+  for (const entry of released) {
+    const { logicalId, state } = entry;
+    const sharer = sharerTypeOf?.(entry);
     const id = String(displayPhysicalId(state.resourceType, state.physicalId));
     getLogger().info(
       safeMsg`  An earlier deploy replaced ${logicalId}: its old copy ${id} (${state.resourceType}) ` +
-        safeMsg`stays in AWS, and cdkd will not delete it.`
+        safeMsg`stays in AWS, and cdkd will not delete it.` +
+        (sharer === undefined
+          ? ''
+          : safeMsg` A current ${sharer} of this stack has the same physical id: deleting the old copy may remove it too.`)
     );
   }
 }

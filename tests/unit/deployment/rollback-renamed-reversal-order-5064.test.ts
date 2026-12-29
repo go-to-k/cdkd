@@ -602,6 +602,10 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     );
     expect(m.calls).toEqual(['create A', 'update E']);
     expect((host.supersededResources ?? []).map((row) => row.state.physicalId)).toEqual(expected);
+    const warned = m.warns.join('\n');
+    const stays = expected.length > 0;
+    expect(warned.includes('It stays in state; a later deploy or destroy deletes it')).toBe(stays);
+    expect(warned.includes('cdkd drift')).toBe(!stays);
   });
 
   it('an op its old record names reverts first, wherever it completed (#7556)', async () => {

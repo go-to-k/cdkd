@@ -18,6 +18,8 @@ export interface CleanupOrderNode extends CleanupTarget {
   readonly physicalId?: string;
   readonly properties?: Record<string, unknown>;
   readonly retainedRefs?: ReadonlySet<string>;
+  /** Removals to run first where no other order forbids it. */
+  readonly follows?: readonly string[];
 }
 
 type Edges = Map<string, Set<string>>;
@@ -127,6 +129,12 @@ export function cleanupDeleteOrder(
   const waitsFor = union(strong, typed);
   for (const cycle of cyclesOf(waitsFor)) {
     for (const id of cycle) for (const other of cycle) waitsFor.get(id)!.delete(other);
+  }
+  for (const node of nodes) {
+    for (const first of (node.follows ?? []).map(removalNodeId)) {
+      if (!waitsFor.has(first) || reachedFrom(waitsFor, [first]).has(node.id)) continue;
+      waitsFor.get(node.id)!.add(first);
+    }
   }
   addWeakCarriedOrder(nodes, waitsFor);
   // A nested stack can hold an old user no current dependency names. No cycle: only a node the

@@ -76,9 +76,8 @@ export function scheduleSupersededDeletes(
     const own = resources[row.logicalId];
     const dependents = new Set(order.dagBuilder.getDirectDependents(order.graph, row.logicalId));
     // An id another type's record names is free only once that record is deleted.
-    const before = new Set<string>(
-      supersededWaitsFor(row, resources).filter((id) => retained.has(id))
-    );
+    const awaited = supersededWaitsFor(row, resources).filter((id) => retained.has(id));
+    const before = new Set(awaited);
     if (before.size > 0) waiting.add(row);
     const after = new Set<string>();
     bounds.set(row, { before, after });
@@ -123,6 +122,7 @@ export function scheduleSupersededDeletes(
         before.add(logicalId);
       }
     }
+    for (const id of awaited) after.delete(id);
   }
 
   const executionLevels = levelsWithOldCopies(order, bounds, dependencies);
@@ -142,8 +142,9 @@ export function scheduleSupersededDeletes(
     for (const id of after) upper = Math.min(upper, stepOf.get(id)!);
     for (const id of before) lower = Math.max(lower, stepOf.get(id)! + 1);
     lowerOf.set(row, lower);
-    // A custom resource's record may not name its handler, so a waiting one goes as early as it can.
-    const early = isCustomResourceType(row.state.resourceType) && waiting.has(row);
+    // Naming nothing it uses, a waiting custom resource may still need a handler: as early as it can.
+    const early =
+      after.size === 0 && isCustomResourceType(row.state.resourceType) && waiting.has(row);
     slot.set(row, lower > upper ? last : early ? lower : upper);
     if (lower > upper) atEnd.add(row);
   }

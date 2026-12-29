@@ -451,7 +451,37 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'Handler']);
     });
 
-    it.each(['Custom::B', 'AWS::Test::Policy'])('goes before what it depends on, which nothing ties to the %s record', async (type) => {
+    it('of a custom resource goes before its handler where another old copy depends on it', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const copy = (logicalId: string, physicalId: string, resourceType: string, dependencies: string[]) => ({
+        ...entry,
+        logicalId,
+        state: { ...entry.state, physicalId, resourceType, dependencies },
+      });
+      const state = makeState(
+        {
+          Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
+          Late: res(['X', 'Handler'], { physicalId: 'late', resourceType: 'AWS::Test::Late' }),
+          B: res(['Late'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+        },
+        {
+          supersededResources: [
+            copy('A', OLD_TG, 'Custom::A', ['Handler']),
+            copy('X', 'x-old', 'AWS::Test::X', ['A']),
+          ],
+        }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'Late', 'X', 'A', 'Handler']);
+    });
+
+    it.each([
+      ['Custom::B', ['HandlerA']],
+      ['AWS::Test::Policy', ['HandlerA']],
+      ['Custom::B', ['HandlerA', 'B']],
+    ])('goes before what it depends on, which nothing ties to the %s record: %j', async (type, dependencies) => {
       mockProviderDelete.mockResolvedValue(undefined);
       const old = {
         ...entry,
@@ -459,7 +489,7 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
         state: {
           ...entry.state,
           resourceType: type === 'Custom::B' ? 'Custom::A' : entry.state.resourceType,
-          dependencies: ['HandlerA'],
+          dependencies,
         },
       };
       const state = makeState(
@@ -496,9 +526,9 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       expect(saved.supersededResources).toEqual([entry]);
     });
 
-    it('keeps what it depends on when the delete of that record fails', async () => {
+    it.each([['of that record', 'B', ['B', 'Other']], ['of the copy itself', 'A', ['A', 'B', 'Other']]])('keeps what it depends on when the delete %s fails', async (_what, failing, sent) => {
       mockProviderDelete.mockImplementation(async (id: string) => {
-        if (id === 'B') throw new Error('denied');
+        if (id === failing) throw new Error('denied');
       });
       const old = {
         ...entry,
@@ -517,11 +547,11 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
 
       await runDestroyForStack('TestStack', state, makeCtx(state));
 
-      expect([...new Set(mockProviderDelete.mock.calls.map((c) => c[0]))].sort()).toEqual(['B', 'Other']);
+      expect([...new Set(mockProviderDelete.mock.calls.map((c) => c[0]))].sort()).toEqual(sent);
       const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
       expect(saved.supersededResources).toEqual([old]);
-      expect(Object.keys(saved.resources).sort()).toEqual(['B', 'HandlerA', 'Role']);
-      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('deletes it once that record is gone'))).toBe(true);
+      expect(Object.keys(saved.resources).sort()).toEqual([...(failing === 'B' ? ['B'] : []), 'HandlerA', 'Role']);
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('deletes it once that record is gone'))).toBe(failing === 'B');
     });
 
     it('stays recorded when the delete of that record fails', async () => {

@@ -20,6 +20,10 @@ export class RemovalDeletesKept {
 
   private readonly heldForOldCopies: ReadonlyMap<string, string>;
 
+  has(logicalId: string): boolean {
+    return this.keptBy.has(logicalId);
+  }
+
   keepUnsent(
     engine: DeployEngine,
     node: {

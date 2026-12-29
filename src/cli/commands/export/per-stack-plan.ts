@@ -18,6 +18,7 @@ import { phase2UpdateNeeded } from './template-overlay.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import {
   isSupersededHeldBySameType,
+  supersededHolderOf,
   supersededResourcesOf,
 } from '../../../deployment/superseded-resources.js';
 import { orphanPrintingBag, printReleasedOldCopies } from '../orphan.js';
@@ -33,7 +34,12 @@ function printOldCopiesLeftByExport(
     (entry) => !isSupersededHeldBySameType(entry, state.resources)
   );
   if (left.length === 0) return;
-  withPrintingSecrets(orphanPrintingBag(state), () => printReleasedOldCopies(left));
+  withPrintingSecrets(orphanPrintingBag(state), () =>
+    printReleasedOldCopies(
+      left,
+      (entry) => supersededHolderOf(entry, state.resources)?.resourceType
+    )
+  );
 }
 
 /**

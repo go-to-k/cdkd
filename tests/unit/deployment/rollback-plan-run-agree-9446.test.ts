@@ -889,7 +889,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan([R], state, listed);
     const deleted = await run([R], state, listed);
     expect(deleted.includes('r')).toBe(deletes);
-    expect(planDeletes(shown, 'R')).toBe(true);
+    expect(shown).toMatch(/decided at run time; if not kept\) reverse-replace R\b/);
   });
 
   it('a name resolving a dynamic reference may land on any listed id, so the plan keeps nothing after it', async () => {

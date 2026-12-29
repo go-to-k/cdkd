@@ -181,9 +181,11 @@ describe('printReleasedOldCopies', () => {
     const state = stateWith([oldCopy('Orders', 'orders-1')]);
     state.resources['Policy'] = record('orders-1', { resourceType: 'AWS::Test::Policy' });
     await printOldCopiesLeftByExport(state);
-    expect(info.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
-      'its old copy orders-1 (AWS::DynamoDB::Table) stays in AWS'
-    );
+    expect(info.mock.calls.map((c) => String(c[0]))).toEqual([
+      '  An earlier deploy replaced Orders: its old copy orders-1 (AWS::DynamoDB::Table) stays in AWS, ' +
+        'and cdkd will not delete it. A current AWS::Test::Policy of this stack has the same physical ' +
+        'id: deleting the old copy may remove it too.',
+    ]);
   });
 
   it('an export binds the masking bag around its lines', async () => {
