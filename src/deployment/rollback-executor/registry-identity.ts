@@ -2,6 +2,7 @@ import type { ResourceState } from '../../types/state.js';
 import {
   EQUAL_ID_HOOK_TYPES,
   equalIdScopeHidden,
+  equalIdScopeOf,
   equalIdScopesProven,
 } from '../type-change-guard.js';
 import { namesSameResource } from '../superseded-resources.js';
@@ -16,10 +17,12 @@ const isRecord = (value: unknown): value is ResourceState =>
   typeof (value as ResourceState).physicalId === 'string' &&
   (value as ResourceState).physicalId !== '';
 
-// A bag with nothing in it may be a fallback that knows nothing: it tells no copy apart.
-const scopeless = (copy: CopyRef): boolean =>
-  (EQUAL_ID_HOOK_TYPES.has(copy.resourceType) || copy.resourceType === 'AWS::Glue::Connection') &&
-  Object.keys(copy.properties ?? {}).length === 0;
+// A bag with no scope in it may be a fallback that knows nothing: it tells no copy apart.
+export const scopeless = (copy: CopyRef): boolean =>
+  copy.resourceType === 'AWS::Glue::Connection' || EQUAL_ID_HOOK_TYPES.has(copy.resourceType)
+    ? Object.keys(copy.properties ?? {}).length === 0 ||
+      (equalIdScopeOf(copy.resourceType, copy.properties) ?? []).every((v) => v === undefined)
+    : false;
 
 /**
  * The registry's identity: a copy is its logical id's physical id of a type; an id scope only tells

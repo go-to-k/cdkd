@@ -319,9 +319,17 @@ export { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-ide
 const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
 
 /** One note of one copy: the same logical id naming the same resource. */
-/** Two notes of one copy: its logical id's id and type, scopes not proven different. */
+/**
+ * Two notes of one copy: its logical id's id and type with the same bag, or a scope proven the same.
+ * Notes whose bags differ unproven stay two entries, so neither's reads or scope is lost.
+ */
 const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
-  isCopy(a) && isCopy(b) && a.logicalId === b.logicalId && mayNameCopy(a.record, b.record);
+  isCopy(a) &&
+  isCopy(b) &&
+  a.logicalId === b.logicalId &&
+  mayNameCopy(a.record, b.record) &&
+  (JSON.stringify(a.record.properties ?? {}) === JSON.stringify(b.record.properties ?? {}) ||
+    namesCopy(a.record, b.record));
 
 const depsOf = (record: ResourceState | undefined): string[] =>
   Array.isArray(record?.dependencies)

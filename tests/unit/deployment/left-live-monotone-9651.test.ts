@@ -502,17 +502,15 @@ describe('the registry widens on a merge, and only a proven identity narrows it 
     expect(leftLive[0]!.namesNone).toBeUndefined();
   });
 
-  it('a stage of one logical id with no readable API is the same copy as its known note; a masked one is never let go', () => {
+  it('a stage note with no recorded API stays apart from a known one, and only the known one goes', () => {
     const leftLive: LeftLiveReader[] = [];
     noteLeftLive(leftLive, [
       { logicalId: 'S', record: stage(undefined, ['A']) },
       { logicalId: 'S', record: stage('api-a', ['B']) },
     ]);
-    // One copy, reading what either note says.
-    expect(leftLive).toHaveLength(1);
-    expect(leftLive[0]!.record.dependencies).toEqual(['A', 'B']);
+    expect(leftLive).toHaveLength(2);
     confirmGone({ leftLiveReaders: leftLive, pending: [] }, 'S', stage('api-a'));
-    expect(leftLive).toEqual([]);
+    expect(leftLive.map((r) => r.record.dependencies)).toEqual([['A']]);
     // A masked API is never proven the deleted one, so its entry stays (the accepted over-hold).
     const masked: LeftLiveReader[] = [{ logicalId: 'S', record: stage('***', ['A']) }];
     confirmGone({ leftLiveReaders: masked, pending: [] }, 'S', stage('***'));

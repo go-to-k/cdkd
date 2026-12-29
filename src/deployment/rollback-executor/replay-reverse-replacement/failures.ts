@@ -18,6 +18,7 @@ import { markNonRetryable } from '../../retryable-errors.js';
 import type { ResourceState } from '../../../types/state.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
+import { scopeless } from '../registry-identity.js';
 import { seedCreated } from '../left-live-seed.js';
 
 export interface MarkedRecreateScope {
@@ -96,14 +97,16 @@ export async function deleteMarkedRecreate(
         r?.resourceType === s.oldType &&
         typeof r.physicalId === 'string' &&
         samePhysicalId(s.oldType, r.physicalId, madeId) &&
-        !equalIdNamesDifferentResources({
-          resourceType: s.oldType,
-          physicalId: madeId,
-          oldProperties: r.properties,
-          newProperties: made.properties,
-          oldLayer: r.provisionedBy,
-          newLayer: route,
-        })
+        // An empty bag may be any scope's.
+        (scopeless(r) ||
+          !equalIdNamesDifferentResources({
+            resourceType: s.oldType,
+            physicalId: madeId,
+            oldProperties: r.properties,
+            newProperties: made.properties,
+            oldLayer: r.provisionedBy,
+            newLayer: route,
+          }))
     )
   ) {
     return false;
