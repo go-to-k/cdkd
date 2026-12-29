@@ -1,3 +1,4 @@
+import { seedMayBeLive } from './left-live-seed.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
@@ -133,6 +134,8 @@ export async function replayFailedOperationsUnbound(
   ctx: RollbackExecutorContext,
   options: ReplayFailedOperationsOptions & { movedIdCleanups: MovedIdCleanupQueue }
 ): Promise<FailedOpReplayResult> {
+  options.movedIdCleanups.records = stateResources;
+  seedMayBeLive(options.movedIdCleanups, stateResources, { failed: journaled });
   // Replayed last to first. A secret whose revert generates a new value goes before its readers.
   const failedOps = [
     ...journaled.filter((op) => !regeneratesOnRevert(op)),

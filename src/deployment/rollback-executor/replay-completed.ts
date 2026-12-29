@@ -113,6 +113,7 @@ import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
+import { seedMayBeLive } from './left-live-seed.js';
 export { replaySingle } from './replay-single.js';
 
 export async function replayRollbackUnbound(
@@ -188,6 +189,8 @@ export async function replayRollbackUnbound(
   // A nested child's segment without failed ops builds its queue here, from the run's lists.
   const movedIdCleanups =
     options.movedIdCleanups ?? newMovedIdCleanupQueue({ ...options, onSuperseded });
+  movedIdCleanups.records = stateResources;
+  seedMayBeLive(movedIdCleanups, stateResources, { completed: journaled });
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =

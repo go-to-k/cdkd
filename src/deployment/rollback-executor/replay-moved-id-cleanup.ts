@@ -23,7 +23,7 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { replayStackMask } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
-import { sendGatedDelete } from './delete-gate.js';
+import { confirmGone, sendGatedDelete } from './delete-gate.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
@@ -56,9 +56,14 @@ export interface LeftLiveReader {
    * Left by a policy the template or the command chose (`Retain`, `Snapshot`, `--orphan`), not by
    * a failure: a new-copy delete does not keep for it, as CloudFormation does not.
    */
-  readonly byPolicy?: true;
+  byPolicy?: true;
   /** A new copy whose deferred delete has not been decided yet: it holds only until then. */
-  readonly waiting?: true;
+  waiting?: true;
+  /**
+   * Seeded because the copy may exist (the journal or a create of this run says so): it holds
+   * while no record names it, and leaves only on a confirmed delete (`delete-gate.ts`).
+   */
+  seeded?: true;
 }
 
 export type LeftLiveReaders = LeftLiveReader[];
@@ -66,6 +71,8 @@ export type LeftLiveReaders = LeftLiveReader[];
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
   readonly leftLiveReaders: LeftLiveReaders;
+  /** The records the replay over this queue keeps: a copy one of them names is recorded. */
+  records?: Record<string, ResourceState> | undefined;
   readonly listedCopies: (() => readonly SupersededResourceRecord[]) | undefined;
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
@@ -210,43 +217,96 @@ export function noteLeftLiveCopy(
  * revert decides for it, and an attempt is never settled.
  */
 export function leftLiveCopyReaders(
-  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'>,
-  targetId: string
+  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'> &
+    Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
+  targetId: string,
+  /** The target copy's id and attributes: a seeded copy of another generation reads another one. */
+  needles: readonly string[] = []
 ): { leftLive: string[]; queued: string[] } {
-  const reads = (logicalId: string, record: ResourceState): boolean =>
+  const entries = holdingEntries(queue);
+  const named = needles.filter((n) => typeof n === 'string' && n.trim() !== '');
+  const reads = (logicalId: string, record: ResourceState, seeded = false): boolean =>
     logicalId !== targetId &&
     Array.isArray(record?.dependencies) &&
-    record.dependencies.includes(targetId);
+    record.dependencies.includes(targetId) &&
+    (!seeded ||
+      named.length === 0 ||
+      stringLeaves(record.properties).some((leaf) => named.some((n) => leaf.includes(n))));
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
   return {
     leftLive: ids(
-      queue.leftLiveReaders.filter(
+      entries.filter(
         (r) =>
           r.attempt === undefined &&
           r.saved === undefined &&
           r.byPolicy === undefined &&
           r.waiting === undefined &&
-          reads(r.logicalId, r.record)
+          reads(r.logicalId, r.record, r.seeded === true)
       )
     ),
     queued: ids([
       ...queue.pending.filter((p) => reads(p.logicalId, p.sent)),
-      ...queue.leftLiveReaders.filter((r) => r.waiting === true && reads(r.logicalId, r.record)),
+      ...entries.filter(
+        (r) => r.waiting === true && reads(r.logicalId, r.record, r.seeded === true)
+      ),
     ]),
   };
 }
 
-/** Adds, in place, each reader not noted yet: every queue of the run shares the array. */
+const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
+const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
+  isCopy(a) &&
+  isCopy(b) &&
+  a.logicalId === b.logicalId &&
+  a.record?.physicalId === b.record?.physicalId &&
+  a.record?.resourceType === b.record?.resourceType;
+
+/**
+ * Adds, in place, each reader not noted yet: every queue of the run shares the array. A note of a
+ * copy already there only annotates it; nothing here removes one.
+ */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
-    JSON.stringify([r.logicalId, r.attempt ?? null, r.waiting ?? null, r.record]);
+    JSON.stringify([r.logicalId, r.attempt ?? null, r.record]);
   const seen = new Set(leftLive.map(key));
   for (const reader of readers) {
+    const same = isCopy(reader) ? leftLive.find((r) => sameCopy(r, reader)) : undefined;
+    if (same !== undefined) {
+      if (reader.byPolicy === true) same.byPolicy = true;
+      if (reader.waiting === true) same.waiting = true;
+      else if (reader.seeded !== true) {
+        delete same.waiting;
+        delete same.seeded;
+      }
+      continue;
+    }
     if (seen.has(key(reader))) continue;
     seen.add(key(reader));
     leftLive.push(reader);
   }
+}
+
+/** Whether a record of the replay, or a listed row, names this copy now. */
+function recordedNow(
+  queue: Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
+  r: LeftLiveReader
+): boolean {
+  const id = r.record?.physicalId;
+  if (typeof id !== 'string' || id === '') return false;
+  const record = queue.records?.[r.logicalId];
+  if (record?.physicalId === id) return true;
+  return (queue.listedCopies?.() ?? []).some(
+    (row) => row.logicalId === r.logicalId && row.state.physicalId === id
+  );
+}
+
+/** The registry's entries that hold now: an attempt or a saved read, or a copy no record names. */
+export function holdingEntries(
+  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'> &
+    Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>
+): LeftLiveReaders {
+  return queue.leftLiveReaders.filter((r) => !isCopy(r) || !recordedNow(queue, r));
 }
 
 type AttemptSource = Pick<
@@ -349,6 +409,14 @@ export function leftLiveReadsOf(
 ): LeftLiveRead[] {
   const out: LeftLiveRead[] = [];
   for (const reader of leftLive) {
+    // A seeded copy no site noted is saved by no evidence write; a re-run seeds it again.
+    if (reader.seeded === true || reader.waiting === true) continue;
+    if (
+      isCopy(reader) &&
+      stateResources[reader.logicalId]?.physicalId === reader.record?.physicalId
+    ) {
+      continue;
+    }
     const deps =
       reader.attempt === undefined ? reader.record.dependencies : Object.keys(stateResources);
     for (const id of Array.isArray(deps) ? deps : []) {
@@ -612,7 +680,8 @@ export async function runMovedIdCleanups(
       continue;
     }
     const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
-    const readers = movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders);
+    const holding = holdingEntries(queue);
+    const readers = movedIdReaders(logicalId, sent, stateResources, listed, holding);
     if (
       readers.length > 0 &&
       scope.deferWaiting === true &&
@@ -621,7 +690,7 @@ export async function runMovedIdCleanups(
         sent,
         stateResources,
         listed,
-        queue.leftLiveReaders.filter((r) => r.waiting === undefined)
+        holding.filter((r) => r.waiting === undefined)
       ).length === 0
     ) {
       deferred.push(entry);
@@ -629,7 +698,7 @@ export async function runMovedIdCleanups(
     }
     if (readers.length > 0) {
       const among = (keep: (r: LeftLiveReader) => boolean): string[] =>
-        movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders.filter(keep));
+        movedIdReaders(logicalId, sent, stateResources, listed, holding.filter(keep));
       const reading = among((r) => r.attempt === undefined && r.saved === undefined);
       const attempting = among((r) => r.attempt === true).filter((id) => !reading.includes(id));
       const noted = readers.filter((id) => !reading.includes(id) && !attempting.includes(id));
@@ -722,6 +791,7 @@ export async function runMovedIdCleanups(
     } catch (deleteError) {
       const goneCause = oldCopyGoneCause(deleteError, sent.resourceType);
       if (goneCause !== undefined) {
+        confirmGone(queue, { logicalId, physicalId: sent.physicalId });
         logger.warn(
           mask(
             `  ⚠ Rollback: the ${sent.resourceType} ${shownLogicalId(logicalId)} moved off (${shown}) ` +

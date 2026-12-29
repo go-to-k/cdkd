@@ -9,10 +9,12 @@ import { deleteWithRollbackRetry } from './replay-retry.js';
 import { withReplayDeletePrinting } from './replay-scope.js';
 import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
 import {
+  holdingEntries,
   leftLiveCopyReaders,
   movedIdReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
+import { deleteSkipReason } from '../delete-outcome.js';
 
 /**
  * What a rollback delete removes. `new-copy` and `readopt`: a replacement's new copy; `created`: a
@@ -39,7 +41,8 @@ export interface GatedDeleteTarget {
 }
 
 /** The run's left-live registry and the cleanup's queue: every queue of a run shares the first. */
-export type DeleteRegistry = Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'>;
+export type DeleteRegistry = Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'> &
+  Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>;
 
 export const EMPTY_DELETE_REGISTRY: DeleteRegistry = { leftLiveReaders: [], pending: [] };
 
@@ -71,19 +74,20 @@ export function registryHolders(
   registry: DeleteRegistry
 ): RegistryHolders {
   const sorted = (ids: Iterable<string>): string[] => [...new Set(ids)].sort();
+  const holding = holdingEntries(registry);
   switch (target.kind) {
     case 'new-copy':
     case 'readopt':
     case 'created':
-      return leftLiveCopyReaders(registry, target.logicalId);
+      return leftLiveCopyReaders(registry, target.logicalId, targetNeedles(target, registry));
     case 'moved-off':
     case 'in-update-old': {
       // A provider's own in-update replacement is a new copy's delete to CloudFormation: a copy a
       // policy left, an attempt or a saved read does not hold it.
       const leftLiveReaders =
         target.kind === 'moved-off'
-          ? registry.leftLiveReaders
-          : registry.leftLiveReaders.filter(
+          ? holding
+          : holding.filter(
               (r) =>
                 r.attempt === undefined &&
                 r.saved === undefined &&
@@ -114,9 +118,7 @@ export function registryHolders(
           moved,
           restored,
           rows,
-          target.kind === 'moved-off'
-            ? []
-            : registry.leftLiveReaders.filter((r) => r.waiting === true)
+          target.kind === 'moved-off' ? [] : holding.filter((r) => r.waiting === true)
         ),
       };
     }
@@ -131,7 +133,7 @@ export function registryHolders(
         holdsLeaf(record.properties, needle);
       return {
         leftLive: sorted(
-          registry.leftLiveReaders
+          holding
             .filter(
               (r) =>
                 r.attempt === undefined &&
@@ -144,13 +146,50 @@ export function registryHolders(
         ),
         queued: sorted([
           ...registry.pending.filter((p) => reads(p.logicalId, p.sent)).map((p) => p.logicalId),
-          ...registry.leftLiveReaders
+          ...holding
             .filter((r) => r.waiting === true && reads(r.logicalId, r.record))
             .map((r) => r.logicalId),
         ]),
       };
     }
   }
+}
+
+/** The target's id, and its attributes while the replay's record still names that copy. */
+function targetNeedles(target: GatedDeleteTarget, registry: DeleteRegistry): string[] {
+  const record = registry.records?.[target.logicalId];
+  const attributes =
+    record?.physicalId === target.physicalId ? Object.values(record.attributes ?? {}) : [];
+  return [
+    target.physicalId,
+    ...attributes.filter((v): v is string => typeof v === 'string' && v.length >= 3),
+  ];
+}
+
+/** The only removal from the registry: AWS no longer holds the copy. */
+function retire(
+  registry: DeleteRegistry,
+  target: Pick<GatedDeleteTarget, 'logicalId' | 'physicalId'>
+): void {
+  for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
+    const r = registry.leftLiveReaders[i]!;
+    if (
+      r.attempt === undefined &&
+      r.saved === undefined &&
+      r.logicalId === target.logicalId &&
+      r.record?.physicalId === target.physicalId
+    ) {
+      registry.leftLiveReaders.splice(i, 1);
+    }
+  }
+}
+
+/** A delete answered gone (NotFound), or a provider's own replacement deleted the old copy. */
+export function confirmGone(
+  registry: DeleteRegistry,
+  target: Pick<GatedDeleteTarget, 'logicalId' | 'physicalId'>
+): void {
+  retire(registry, target);
 }
 
 export function holdsAny(holders: RegistryHolders): boolean {
@@ -233,9 +272,12 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     deleteWithRollbackRetry(provider, attempt, target.logicalId, req.retry);
   return async () => {
     refuseIfHeld();
-    return req.marks === undefined
-      ? await retried()
-      : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
+    const answer =
+      req.marks === undefined
+        ? await retried()
+        : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
+    if (deleteSkipReason(answer) === undefined) retire(registry, target);
+    return answer;
   };
 }
 

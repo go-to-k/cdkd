@@ -2,8 +2,8 @@ import type { HeldCredentialReaders, ResourceState } from '../../types/state.js'
 import { safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
 import {
+  noteLeftLive,
   noteLeftLiveCopy,
-  type LeftLiveReader,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 import { registryHolders, type RegistryHolders } from './delete-gate.js';
@@ -40,7 +40,7 @@ export function leftLiveNewCopies(run: {
       run.queue
     );
   const waiting: Array<[CompletedOperation, PendingNewCopy, readonly string[]]> = [];
-  const tracked = new Map<CompletedOperation, LeftLiveReader>();
+  const tracked = new Set<CompletedOperation>();
   const copyOf = (op: CompletedOperation): ResourceState =>
     run.newCopies.get(op.logicalId) ?? {
       physicalId: op.physicalId ?? '',
@@ -60,11 +60,12 @@ export function leftLiveNewCopies(run: {
             safeMsg`${listed.map(shownLogicalId).join(', ')}, a moved-off id this rollback keeps listed for the next deploy, still ${listed.length === 1 ? 'uses' : 'use'} it`,
           ]),
     ].join('; ');
+  // Decided: the entry stays until a confirmed delete removes it, no longer undecided.
   const untrack = (op: CompletedOperation): void => {
-    const entry = tracked.get(op);
-    tracked.delete(op);
-    const at = entry === undefined ? -1 : run.queue.leftLiveReaders.indexOf(entry);
-    if (at >= 0) run.queue.leftLiveReaders.splice(at, 1);
+    if (!tracked.delete(op)) return;
+    for (const r of run.queue.leftLiveReaders) {
+      if (r.waiting === true && r.logicalId === op.logicalId) delete r.waiting;
+    }
   };
   const keepUntracked = async (
     op: CompletedOperation,
@@ -76,7 +77,8 @@ export function leftLiveNewCopies(run: {
     await pending.keepUnlisted(reason, UNLISTED_REMEDY);
   };
   const finish = async (op: CompletedOperation, pending: PendingNewCopy): Promise<void> => {
-    if (await pending.finish()) untrack(op);
+    await pending.finish();
+    untrack(op);
   };
   const wait = (op: CompletedOperation, pending: PendingNewCopy): void => {
     waiting.push([op, pending, of(op).queued]);
@@ -87,9 +89,10 @@ export function leftLiveNewCopies(run: {
     /** Until it is gone, an unlistable new copy whose delete is deferred is a copy left live. */
     track: (op: CompletedOperation): void => {
       if (tracked.has(op)) return;
-      const entry: LeftLiveReader = { logicalId: op.logicalId, record: copyOf(op), waiting: true };
-      tracked.set(op, entry);
-      run.queue.leftLiveReaders.push(entry);
+      tracked.add(op);
+      noteLeftLive(run.queue.leftLiveReaders, [
+        { logicalId: op.logicalId, record: copyOf(op), waiting: true },
+      ]);
     },
     /**
      * An unlistable copy (no `keep`) a copy left live reads stays untracked; one only a queued

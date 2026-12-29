@@ -1,3 +1,4 @@
+import { confirmGone } from './delete-gate.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -271,6 +272,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
     getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
+    confirmGone(s.movedIdCleanups, { logicalId: op.logicalId, physicalId: prev.physicalId });
     // Save now: a re-create that AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
     const settled = { logicalId: op.logicalId, supersededAt: 0, state };

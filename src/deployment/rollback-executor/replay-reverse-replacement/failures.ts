@@ -17,6 +17,7 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import type { ResourceState } from '../../../types/state.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
+import { seedCreated } from '../left-live-seed.js';
 
 export interface MarkedRecreateScope {
   op: ReplayOpScope['op'];
@@ -94,6 +95,8 @@ export async function deleteMarkedRecreate(
     properties: s.properties ?? {},
     dependencies: s.op.previousState?.dependencies ?? [],
   };
+  // A create this rollback issued: in the registry until a confirmed delete.
+  seedCreated(s.movedIdCleanups, s.op.logicalId, made);
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
     s.noteKnown?.(madeId);
     noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made, 'policy');

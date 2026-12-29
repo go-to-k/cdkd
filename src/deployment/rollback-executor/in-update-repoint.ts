@@ -17,7 +17,8 @@ import { canRecordSuperseded } from '../superseded-resources.js';
 import { keptCopyIdentity } from './replaced-survivor.js';
 import { replayReplaceHooks } from './replay-delete-marks.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
-import { deleteHeldError, holdsAny, registryHolders } from './delete-gate.js';
+import { confirmGone, deleteHeldError, holdsAny, registryHolders } from './delete-gate.js';
+import { seedCreated } from './left-live-seed.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { RollbackExecutorContext } from './types.js';
 import { redactRollbackRecord } from './replay-secrets.js';
@@ -125,6 +126,8 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
         if (retains && order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
           throw retainedDeleteFirstRefusal(logicalId);
         }
+        // The record's copy may outlive the replacement: in the registry until AWS lets it go.
+        seedCreated(input.hooks, logicalId, current);
         if (order === 'delete-first') refuseIfHeld();
         createdFirst = order === 'create-first';
         await replaceHooks.beforeReplace?.(order);
@@ -134,9 +137,43 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
         if (repoints) await repoint.beforeOldDelete(copy);
       },
     },
-    repoint: retains
-      ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
-      : repoint,
+    repoint: confirmingDelete(
+      retains
+        ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
+        : repoint,
+      logicalId,
+      current,
+      input.hooks
+    ),
+  };
+}
+
+/** A replacement the provider finished deleted the record's copy: its entry goes. */
+function confirmingDelete(
+  repoint: RevertRepoint,
+  logicalId: string,
+  current: ResourceState,
+  queue: MovedIdCleanupQueue
+): RevertRepoint {
+  const confirm = (result: RevertResult): RevertResult => {
+    if (
+      result?.wasReplaced === true &&
+      result.outcome !== 'partial' &&
+      result.oldRetained !== true &&
+      result.oldPhysicalIdLeftForCleanup !== true &&
+      result.physicalId !== current.physicalId
+    ) {
+      confirmGone(queue, { logicalId, physicalId: current.physicalId });
+    }
+    return result;
+  };
+  return {
+    ...repoint,
+    settling: async (sent) => confirm(await repoint.settling(sent)),
+    around:
+      (send) =>
+      async (...args) =>
+        confirm(await repoint.around(send)(...args)),
   };
 }
 
