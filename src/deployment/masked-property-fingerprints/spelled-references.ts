@@ -77,6 +77,20 @@ export async function spelledReferencesVerdict(
     : 'moved';
 }
 
+/**
+ * Whether two records were sent other reference texts. A text only one of them names proves
+ * nothing; one neither names leaves the others comparable.
+ */
+export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
+  const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
+  if (one === undefined || other === undefined) return false;
+  const texts = (entry: string, unnamed: boolean): string =>
+    [...new Set(digestsOf(entry).filter((digest) => isUnnamed(digest) === unnamed))]
+      .sort()
+      .join(',');
+  return texts(one, true) === texts(other, true) && texts(one, false) !== texts(other, false);
+}
+
 /** Whether the record names every reference the property reads now, and no other input moved. */
 export function provesSameReferences(
   record: unknown,

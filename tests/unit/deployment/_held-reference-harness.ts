@@ -85,7 +85,7 @@ export async function deployOnce(input: {
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
       appendRollbackJournalSegment: vi.fn(async (...args: unknown[]) => {
-        journal.push(structuredClone(args));
+        journal.push(structuredClone(args.filter((arg) => typeof arg !== 'function')));
       }),
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),

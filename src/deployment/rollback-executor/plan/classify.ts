@@ -1,3 +1,4 @@
+import { maskedValueMoved } from './masked-value-moved.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -438,6 +439,7 @@ export function classifyRollbackOp(
       withoutChildRecordMark(op.resourceType, op.previousState.properties)
     ) &&
     unsettledPropertiesOf(current).size === 0 &&
+    (op.nothingSent === true || !maskedValueMoved(current, op.previousState)) &&
     !childMovedUnderSameRow(op, op.previousState)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';

@@ -88,6 +88,8 @@ export class NoEchoRunState {
    * are dropped.
    */
   noEchoMacSent = new Map<string, Set<string>>();
+  /** Updates that called no provider, though the record's masked-value evidence may be renewed. */
+  updatesNotSent = new Set<string>();
   noEchoMacInputBindings = new Map<string, ReadonlyMap<string, string>>();
   passedSecretParameters: ReadonlySet<string> = new Set();
   passedSecretMacEntries = new Map<string, ReadonlyMap<string, PassedSecretMacsMember>>();
