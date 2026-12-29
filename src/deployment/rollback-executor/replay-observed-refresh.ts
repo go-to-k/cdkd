@@ -29,6 +29,7 @@ import {
 } from '../../provisioning/undeclared-unset-recapture.js';
 import type { ResourceState } from '../../types/state.js';
 import { scalingOwnedPaths } from '../../provisioning/sibling-owned-members/scaling-owned.js';
+import { withClusterDecidedValues } from '../../provisioning/db-cluster-member-baseline.js';
 import { customResourceWrittenDriftKeys } from '../../cli/commands/drift/custom-resource-written-keys.js';
 import {
   unsettledPropertiesOf,
@@ -642,7 +643,15 @@ function leftoverBagsOf(
     // A match proves what is left on any route, so another route's spelling only misses one.
     forwardRead:
       (current?.physicalId === record.physicalId || undefined) && current?.observedProperties,
-    earlier: record.observedProperties,
+    earlier:
+      record.observedProperties &&
+      withClusterDecidedValues(
+        resourceType,
+        refresh.desiredProps,
+        record.observedProperties,
+        live,
+        siblings
+      ),
     live,
     otherRoute: isOtherRoute(record, refresh, prior),
     unorderedPaths: refresh.provider.getDriftUnorderedPaths?.(resourceType),

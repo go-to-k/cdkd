@@ -131,6 +131,17 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'own `observedProperties` with one member (an OIDC `ClientSecret` an older capture ' +
       'kept) taken OUT of its actions. Removal only, so it adds no leaf to redact.',
   },
+  'src/deployment/read-current-state-context.ts': {
+    sites: 1,
+    why:
+      'A `:`-form COPY of a sibling record\'s own bag into the read context (go-to-k/cdkd#9645). ' +
+      'The context is never saved, and the bag was redacted when it was stored.',
+  },
+  'src/deployment/cross-stack-writers.ts': {
+    sites: 1,
+    why:
+      'The same `:`-form COPY for a record of another stack (go-to-k/cdkd#9645): never saved.',
+  },
   'src/cli/commands/drift/accept.ts': {
     sites: 1,
     why:
@@ -349,8 +360,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(58);
-    expect(Object.keys(EXPECTED)).toHaveLength(34);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(60);
+    expect(Object.keys(EXPECTED)).toHaveLength(36);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

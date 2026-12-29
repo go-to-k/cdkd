@@ -28,6 +28,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'go-to-k/cdkd#9626: the places of the masks in two redacted bags, compared so that a value less masked than the read is never taken',
   },
+  'src/provisioning/db-cluster-member-baseline.ts#isUnresolved#mentionsMask(value)': {
+    count: 1,
+    why: 'a cluster value a member would be expected to hold (go-to-k/cdkd#9645); a wrong yes keeps the member\'s own recorded value',
+  },
+  'src/provisioning/db-cluster-member-baseline.ts#isUnresolved#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a cluster value a member would be expected to hold (go-to-k/cdkd#9645); a wrong yes keeps the member\'s own recorded value',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
