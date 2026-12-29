@@ -66,7 +66,7 @@ cleanup() {
   done
   aws dynamodb wait table-exists --table-name "${TABLE}" >/dev/null 2>&1 || true
   aws dynamodb delete-table --table-name "${TABLE}" >/dev/null 2>&1 || true
-  aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/" --recursive >/dev/null 2>&1 || true
   )
   exit "${rc}"
 }
@@ -238,7 +238,7 @@ assert_absent Table "table ${TABLE} still exists after destroy"
 assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-name "${ROLE}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
+aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/" --recursive >/dev/null 2>&1 || true
 
 trap - EXIT INT TERM
 echo "[verify] PASS — an instance profile and a global table re-created by a killed cdkd rollback were each recognised by their tag and completed"

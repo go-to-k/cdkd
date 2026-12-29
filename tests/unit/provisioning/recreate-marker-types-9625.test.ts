@@ -745,19 +745,21 @@ describe('the re-create marker through every listed provider (#9625)', () => {
     expect(wrote).not.toMatch(/"Create":\{[^}]*"RegionName":"us-west-2"/);
   });
 
-  it("an instance profile sends and reads no tag but cdkd's own", async () => {
+  it('an instance profile sends its marker only in a replay, and names no tag in an ordinary read', async () => {
     const type = 'AWS::IAM::InstanceProfile';
     const c = cases.find((candidate) => candidate.resourceType === type)!;
-    const own = [{ Key: 'team', Value: 'x' }];
-    const made = await record(() => {
-      armFor(c, {});
-      return c.provider().create('L', type, { ...c.bags[0]!.bag, Tags: own }, { replayingState: true });
-    });
-    expect(inputsOfOutcome(made).join('')).not.toContain('team');
+    const tagged = { ...c.bags[0]!.bag, Tags: [{ Key: 'team', Value: 'x' }, ...LIST] };
+    for (const replayingState of [true, false]) {
+      const made = await record(() => {
+        armFor(c, {});
+        return c.provider().create('L', type, tagged, { replayingState });
+      });
+      const sent = inputsOfOutcome(made).join('');
+      expect(sent).not.toContain('team');
+      expect(sent.includes(RECREATE_MARKER_TAG_KEY)).toBe(replayingState);
+    }
     armFor(c, {});
-    addOutputOverrides({
-      GetInstanceProfileCommand: () => ({ InstanceProfile: { InstanceProfileName: 'ip', Roles: [], Tags: own } }),
-    });
+    addOutputOverrides(TAG_READS(type, 'ip'));
     expect(await c.provider().readCurrentState!('ip', 'L', type, {})).not.toHaveProperty('Tags');
   });
 

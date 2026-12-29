@@ -229,7 +229,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     const roles = this.createPreflight(logicalId, resourceType, properties, context);
     await this.compareCreateRoles(logicalId, resourceType, instanceProfileName, roles, log);
 
-    const marker = recreateMarkerTags(properties['Tags']);
+    const marker = context?.replayingState === true ? recreateMarkerTags(properties['Tags']) : [];
     let leftBehind = false;
     let createdProfileIdentity: string | undefined;
     try {
@@ -713,8 +713,9 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     }
     if (profile.Path !== undefined) result['Path'] = profile.Path;
     result['Roles'] = profileRoleNames(profile);
-    const marker = recreateMarkerTags(profile.Tags);
-    if (marker.length > 0) result['Tags'] = marker;
+    if (recreateMarkerTags(properties?.['Tags']).length > 0) {
+      result['Tags'] = recreateMarkerTags(profile.Tags);
+    }
 
     const declared =
       context?.afterOwnWrite === true ? declaredStringList(properties?.['Roles']) : undefined;

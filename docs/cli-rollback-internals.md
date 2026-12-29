@@ -151,7 +151,8 @@ the old name reads its tags:
 cdkd removes the tag once the journal, or a recorded AWS-assigned id, proves the
 copy without it, and never records it in state. If cdkd cannot remove it, it
 prints a warning that names the tag: remove it by hand if a later
-`cdkd rollback` does not, or `cdkd drift` keeps reporting it.
+`cdkd rollback` does not, or `cdkd drift` keeps reporting it (except on an
+instance profile, whose CloudFormation type has no tags).
 
 One thing a re-run does not redo: a DB cluster restored to a point in time, with no
 declared `BackupRetentionPeriod`, keeps its source's retention when the run was

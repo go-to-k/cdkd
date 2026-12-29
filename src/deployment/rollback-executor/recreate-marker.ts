@@ -12,6 +12,7 @@ import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type {
   ResourceCreateResult,
   ResourceProvider,
+  ResourceUpdateResult,
   UpdateContext,
 } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -136,8 +137,13 @@ export async function carriesRecreateMarker(
 ): Promise<boolean> {
   if (typeof provider.readCurrentState !== 'function') return false;
   const read = provider.readCurrentState.bind(provider);
+  // An instance profile's ordinary read names no tag, as its type has none: ask for the marker.
+  const properties =
+    target.resourceType === INSTANCE_PROFILE
+      ? { Tags: [{ Key: RECREATE_MARKER_TAG_KEY, Value: token }] }
+      : {};
   const live = await withGuardReadRetry(
-    () => read(target.physicalId, target.logicalId, target.resourceType, {}),
+    () => read(target.physicalId, target.logicalId, target.resourceType, properties),
     target.resourceType,
     { ...(signal && { signal }), silent: true }
   );
@@ -182,6 +188,10 @@ export interface MarkedCopyScope {
   isInterrupted?: (() => boolean) | undefined;
 }
 
+/** What `leftUnsettled` names goes on the record, or an unfinished copy would read as whole. */
+export type CompletedCopy = ResourceCreateResult &
+  Pick<ResourceUpdateResult, 'leftUnsettled' | 'leftUnsettledItems'>;
+
 /**
  * An earlier run can die between the creating call and the ones after it, so a proven copy may lack
  * what the provider writes later. Only that is sent, against a baseline naming no entry the template
@@ -190,7 +200,7 @@ export interface MarkedCopyScope {
 export async function completeMarkedCopy(
   s: MarkedCopyScope,
   identity: string | undefined
-): Promise<ResourceCreateResult> {
+): Promise<CompletedCopy> {
   const { provider, oldType, physicalId, desired, op } = s;
   const target = { provider, logicalId: op.logicalId, physicalId, resourceType: oldType };
   const declared = new Set(
@@ -264,6 +274,10 @@ export async function completeMarkedCopy(
     attributes: { ...attributes, ...updated?.attributes },
     ...(updated?.effectiveProperties !== undefined && {
       effectiveProperties: updated.effectiveProperties,
+    }),
+    ...(updated?.leftUnsettled !== undefined && { leftUnsettled: updated.leftUnsettled }),
+    ...(updated?.leftUnsettledItems !== undefined && {
+      leftUnsettledItems: updated.leftUnsettledItems,
     }),
   };
 }
