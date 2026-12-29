@@ -51,7 +51,7 @@ describe('redactForState: provenance selects the rules', () => {
           expect(
             redactForState(
               { P: '***', M: { P: '***' } },
-              { provenance, secrets, source: { P: declared, M: { P: declared } } }
+              { provenance, resourceType: undefined, secrets, source: { P: declared, M: { P: declared } } }
             )
           ).toEqual({ P: '***', M: { P: '***' } });
         }
@@ -728,6 +728,7 @@ const PROPERTY_CASES: PropertyCase[] = [
       bag: t.resolved,
       context: {
         provenance: 'state-derived',
+        resourceType: undefined,
         secrets: passFor(t.plants, route),
         source: t.stateRecord,
         generation: 'same-generation',
@@ -747,6 +748,7 @@ const PROPERTY_CASES: PropertyCase[] = [
       bag: t.resolved,
       context: {
         provenance: 'state-derived',
+        resourceType: undefined,
         secrets: passFor(t.plants, route),
         source: t.stateRecord,
         generation: 'unproven',
@@ -762,7 +764,7 @@ const PROPERTY_CASES: PropertyCase[] = [
     name: 'state-readback',
     build: (t, route) => ({
       bag: t.readback,
-      context: { provenance: 'state-readback', secrets: passFor(t.plants, route), source: t.stateRecord },
+      context: { provenance: 'state-readback', resourceType: undefined, secrets: passFor(t.plants, route), source: t.stateRecord },
       source: t.stateRecord,
     }),
     // A reordered unkeyed readback array refuses positioning (the keyed
@@ -774,7 +776,7 @@ const PROPERTY_CASES: PropertyCase[] = [
     name: 'state-baseline',
     build: (t, route) => ({
       bag: t.readback,
-      context: { provenance: 'state-baseline', secrets: passFor(t.plants, route), source: t.stateRecord },
+      context: { provenance: 'state-baseline', resourceType: undefined, secrets: passFor(t.plants, route), source: t.stateRecord },
       source: t.stateRecord,
     }),
     shapes: EVERY_SHAPE,
@@ -784,7 +786,7 @@ const PROPERTY_CASES: PropertyCase[] = [
     name: 'state-baseline, EMPTY map (fails closed)',
     build: (t) => ({
       bag: t.readback,
-      context: { provenance: 'state-baseline', secrets: new Map(), source: t.stateRecord },
+      context: { provenance: 'state-baseline', resourceType: undefined, secrets: new Map(), source: t.stateRecord },
       source: t.stateRecord,
     }),
     shapes: EVERY_SHAPE,
@@ -806,6 +808,7 @@ const PROPERTY_CASES: PropertyCase[] = [
       bag: t.readback,
       context: {
         provenance: 'state-baseline',
+        resourceType: undefined,
         secrets: passFor(t.plants, route),
         source: t.stateRecord,
       },
@@ -822,6 +825,7 @@ const PROPERTY_CASES: PropertyCase[] = [
       bag: t.resolved,
       context: {
         provenance: 'state-cross-generation',
+        resourceType: undefined,
         secrets: passFor(t.plants, route),
         source: t.previousStateRecord,
       },

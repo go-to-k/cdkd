@@ -308,7 +308,7 @@ describe('a read stored without a deploy', () => {
         for (const read of [stale, mapped(stale, list)]) {
           const stored = redactForState(
             { Content: read },
-            { provenance: 'state-baseline', secrets, source: { Content: value } }
+            { provenance: 'state-baseline', resourceType: undefined, secrets, source: { Content: value } }
           );
           expect(ALL.filter((text) => JSON.stringify(stored).includes(text))).toEqual([]);
         }

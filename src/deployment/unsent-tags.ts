@@ -124,15 +124,19 @@ export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
     const before = starts.flatMap((bags): Bag[] => (bags.has(address) ? [bags.get(address)!] : []));
     // The write made one that a start lacks, with all its tags.
     if (!live || !declared || before.length < starts.length) return holder;
-    if (!showsNestedTags(resourceType, live)) return holder;
+    if (!showsNestedTags(resourceType, address, live)) return holder;
     const then = was!.get(address);
     const wasDeclared = before.every((bag) => hasOwnKey(bag, 'Tags') && bag['Tags'] != null);
+    const isShown = showsNestedTags(resourceType, address, then, wasDeclared);
+    // A baseline that lacks declared tags did not read them: they were the template's.
+    const fromTemplate =
+      earlier !== undefined && wasDeclared ? { Tags: before[0]!['Tags'] } : undefined;
     return withUnsentTagsOfOne(holder, {
       key: 'Tags',
       read: live,
       before,
       after: declared,
-      earlier: showsNestedTags(resourceType, then, wasDeclared) ? then : undefined,
+      earlier: isShown ? then : fromTemplate,
       holder: address,
       sends: args.sends,
     });
@@ -255,7 +259,7 @@ export function withNewerUnsentTags(
       const [now, own] = [later.get(address), declared.get(address)];
       const bags = starts.flatMap((at): Bag[] => (at.has(address) ? [at.get(address)!] : []));
       if (!now || !own || bags.length < starts.length) return holder;
-      if (![now, holder].every((bag) => showsNestedTags(resourceType, bag))) return holder;
+      if (![now, holder].every((bag) => showsNestedTags(resourceType, address, bag))) return holder;
       const one = { resourceType, key: 'Tags', before: bags, after: own };
       return withNewerUnsentTags(holder, now, one);
     });

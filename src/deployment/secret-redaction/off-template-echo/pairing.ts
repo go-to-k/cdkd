@@ -103,9 +103,10 @@ export function corroborates(
 export function listPairing(
   live: readonly unknown[],
   recorded: readonly unknown[],
-  isSecretReference: SecretReferenceTest
+  isSecretReference: SecretReferenceTest,
+  listKeys?: readonly string[]
 ): ((recordedIndex: number) => number | undefined) | undefined {
-  const key = identityKeyFor(live, recorded);
+  const key = identityKeyFor(live, recorded, listKeys);
   if (key !== undefined) {
     // NaN and object identities keep the linear `===` scan: a Map key would match NaN to itself,
     // which `===` never does.

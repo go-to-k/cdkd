@@ -261,9 +261,9 @@ export const EXEMPTIONS: readonly Exemption[] = [
   {
     file: 'src/provisioning/unread-keys.ts',
     fn: 'settleUnreadKeysAtCapture',
-    count: 1,
+    count: 2,
     reason:
-      'puts back the earlier stored baseline of a list element a read could not get, in state form already ' +
+      'puts back the earlier stored baseline of a list element, or of a member of one, that a read could not get, in state form already ' +
       '(go-to-k/cdkd#9150); the deploy persists it through the choke point of bound (5), the other callers ' +
       'redact the read first',
   },
@@ -386,10 +386,10 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   {
     file: 'src/provisioning/unread-keys.ts',
     fn: 'settleUnreadKeysAtCapture',
-    count: 1,
+    count: 2,
     kind: 'stored-rewrite',
     reason:
-      'a list element the read could not get takes the earlier stored baseline, so it accepts nothing ' +
+      'a list element, or a member of one, that the read could not get takes the earlier stored baseline, so it accepts nothing ' +
       'AWS holds now (go-to-k/cdkd#9150)',
   },
   {

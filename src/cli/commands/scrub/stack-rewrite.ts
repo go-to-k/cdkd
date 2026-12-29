@@ -366,6 +366,7 @@ export async function scrubStackRewritePass({
               provenance: 'template-sourced',
               secrets: ownSecrets,
               source: templateProps,
+              resourceType: record.resourceType,
               generation: 'unproven',
             }),
             templateProps,

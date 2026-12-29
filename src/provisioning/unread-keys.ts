@@ -34,6 +34,46 @@ export function noteUnreadElement(
   noteUnreadKeys(context, [`${key}[${member}=${value}]`]);
 }
 
+/**
+ * A declared `path` in the item `of` (`<member>=<value>`) of a list, which the provider compares with
+ * the template where the baseline lacks it: a capture that could not read it leaves no mark.
+ */
+export function noteUnreadDeclaredMember(
+  context: Pick<ReadCurrentStateContext, 'unreadKeys'> | undefined,
+  key: string,
+  path: string,
+  of: string
+): void {
+  noteUnreadKeys(context, [`${key} (declared ${path}, ${of})`]);
+}
+
+interface DeclaredMemberNote extends ElementNote {
+  path: string[];
+}
+
+function declaredMemberNoteOf(name: string): DeclaredMemberNote | undefined {
+  const [, key, path, member, value] = /^(\S+) \(declared (\S+), ([^=]+)=(.*)\)$/s.exec(name) ?? [];
+  return key === undefined
+    ? undefined
+    : { key, path: path!.split('.'), member: member!, value: value! };
+}
+
+/** `list` with the member as `before` holds it, where it holds one. */
+function withDeclaredMemberFrom(list: unknown, before: unknown, note: DeclaredMemberNote): unknown {
+  const isNoted = (entry: unknown): entry is Bag =>
+    typeof entry === 'object' && entry !== null && (entry as Bag)[note.member] === note.value;
+  const from: unknown = Array.isArray(before) ? before.find(isNoted) : undefined;
+  if (!Array.isArray(list) || from === undefined) return list;
+  const put = (to: unknown, held: unknown, [name, ...rest]: readonly string[]): unknown => {
+    if (name === undefined) return structuredClone(held);
+    if (typeof held !== 'object' || held === null || !hasOwnKey(held as Bag, name)) return to;
+    const own = (to ?? {}) as Bag;
+    const next = put(own[name], (held as Bag)[name], rest);
+    return next === undefined ? to : { ...own, [name]: next };
+  };
+  return list.map((entry: unknown) => (isNoted(entry) ? put(entry, from, note.path) : entry));
+}
+
 interface ElementNote {
   key: string;
   member: string;
@@ -124,6 +164,16 @@ export function settleUnreadKeysAtCapture(
     hasOwnKey(before, key) &&
     JSON.stringify(prior?.properties?.[key]) === JSON.stringify(record.properties?.[key]);
   for (const key of [...unread].sort()) {
+    const declared = declaredMemberNoteOf(key);
+    if (declared !== undefined) {
+      if (stillHolds(declared.key) && hasOwnKey(observed, declared.key))
+        observed[declared.key] = withDeclaredMemberFrom(
+          observed[declared.key],
+          before![declared.key],
+          declared
+        );
+      continue;
+    }
     const note = elementNoteOf(key);
     if (note !== undefined) {
       if (stillHolds(note.key) && !unreadBefore.includes(key))

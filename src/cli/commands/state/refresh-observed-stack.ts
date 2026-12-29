@@ -384,6 +384,7 @@ export async function refreshObservedForStack(
                   provenance: 'state-baseline',
                   secrets: publicSsmProof,
                   source: resource.properties ?? {},
+                  resourceType: resource.resourceType,
                 }
               ),
               resource.properties ?? {}
@@ -422,6 +423,7 @@ export async function refreshObservedForStack(
               provenance: 'state-baseline',
               secrets: publicSsmProof,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;

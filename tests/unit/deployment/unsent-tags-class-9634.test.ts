@@ -364,7 +364,6 @@ const NOT_A_DIFFERENCE: Record<string, Record<string, string>> = {
   'AWS::BedrockAgentCore::Runtime': { 'AuthorizerConfiguration.': WHOLE },
   'AWS::Budgets::Budget': { 'Budget.FilterExpression.Tags': SETTING },
   'AWS::DLM::LifecyclePolicy': { 'Exclusions.': SETTING, 'PolicyDetails.': WHOLE },
-  'AWS::DynamoDB::GlobalTable': { 'Replicas.ReplicaStreamSpecification.Tags': 'the read does not show it, so drift has nothing to lose' },
   'AWS::EC2::Instance': { 'MetadataOptions.InstanceMetadataTags': SETTING },
   'AWS::ECS::Service': { 'VolumeConfigurations.': WHOLE },
   'AWS::Events::Rule': { 'Targets.EcsParameters.': WHOLE },

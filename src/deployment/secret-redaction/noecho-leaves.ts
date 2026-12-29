@@ -7,6 +7,7 @@ import { isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
 import {
   METHOD_RESPONSE_PATHS,
   readbackIdentityKeyFor,
+  readbackKeysAt,
   responsePositionsFor,
   statusCodeKeyedListAt,
 } from './identity-keys.js';
@@ -566,7 +567,7 @@ export function readbackPathFor(
     if (typeof segment === 'number') {
       if (!Array.isArray(live)) return path.length === 0 ? undefined : path;
       const key = Array.isArray(desired)
-        ? readbackIdentityKeyFor(live, desired, statusCodeKeyedListAt(resourceType, path))
+        ? readbackIdentityKeyFor(live, desired, readbackKeysAt(resourceType, path))
         : undefined;
       const element = Array.isArray(desired) ? (desired[segment] as unknown) : undefined;
       if (key === undefined || !isPlainObject(element)) return path;

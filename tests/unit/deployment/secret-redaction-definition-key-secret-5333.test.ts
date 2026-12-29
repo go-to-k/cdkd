@@ -38,6 +38,7 @@ const refreshObserved = (
 ): Record<string, unknown> =>
   redactForState(bag, {
     provenance: 'state-baseline',
+    resourceType: undefined,
     secrets: new Map<string, string>(),
     source: props,
   }) as Record<string, unknown>;

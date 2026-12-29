@@ -104,7 +104,7 @@ describe('a template literal EQUAL to a recorded plaintext (#7037)', () => {
   it('a STATE source does not license the keep: its leaf may be a legacy plaintext', () => {
     const out = redactForState(
       { Password: PW },
-      { provenance: 'state-readback', secrets: pass(), source: { Password: PW } }
+      { provenance: 'state-readback', resourceType: undefined, secrets: pass(), source: { Password: PW } }
     ) as Record<string, unknown>;
     expect(out['Password']).toBe(PASSWORD);
   });
@@ -125,7 +125,7 @@ describe('an Fn::Join / Fn::Sub of template text and references (#7037)', () => 
         { L: bag },
         provenance === 'template-derived'
           ? { provenance, secrets: pass(), source: { L: src }, generation: 'same-generation' }
-          : { provenance, secrets: pass(), source: { L: src } }
+          : { provenance, resourceType: undefined, secrets: pass(), source: { L: src } }
       ) as Record<string, unknown>
     )['L'];
 
@@ -363,7 +363,7 @@ describe('a record a pre-#7037 walk wrote, met by a re-positioning pass', () => 
     for (const provenance of ['state-readback', 'state-cross-generation'] as const) {
       const out = redactForState(
         { Password: PASSWORD },
-        { provenance, secrets: pass(), source: { Password: PW } }
+        { provenance, resourceType: undefined, secrets: pass(), source: { Password: PW } }
       ) as Record<string, unknown>;
       expect(out['Password']).toBe(PASSWORD);
     }

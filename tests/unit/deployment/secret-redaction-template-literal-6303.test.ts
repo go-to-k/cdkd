@@ -80,7 +80,7 @@ describe('a recorded plaintext inside the source\'s own plain literal (#6303)', 
   it('a STATE source does not license the keep: its literal may be a legacy plaintext', () => {
     const out = redactForState(
       { Engine: 'aurora-postgresql' },
-      { provenance: 'state-readback', secrets: pass(), source: { Engine: 'aurora-postgresql' } }
+      { provenance: 'state-readback', resourceType: undefined, secrets: pass(), source: { Engine: 'aurora-postgresql' } }
     ) as Record<string, unknown>;
     expect(out['Engine']).toBe(MANGLED_ENGINE);
   });
@@ -103,6 +103,7 @@ describe('a recorded plaintext inside the source\'s own plain literal (#6303)', 
       { Engine: 'aurora-postgresql', MasterUsername: 'postgres' },
       {
         provenance: 'state-baseline',
+        resourceType: undefined,
         secrets: new Map(),
         source: { Engine: 'aurora-postgresql', MasterUsername: USERNAME },
       }
@@ -137,6 +138,7 @@ describe('the spelling a pre-#6303 walk persisted, met by a re-positioning pass'
       { Engine: MANGLED_ENGINE },
       {
         provenance: 'state-cross-generation',
+        resourceType: undefined,
         secrets: pass(),
         source: { Engine: 'aurora-postgresql' },
       }
@@ -272,7 +274,7 @@ describe('a readback list element equal to an all-text template element', () => 
   it('a STATE source keeps the scan', () => {
     const out = redactForState(
       { L: ['aurora-postgresql'] },
-      { provenance: 'state-readback', secrets: pass(), source: { L: ['aurora-postgresql'] } }
+      { provenance: 'state-readback', resourceType: undefined, secrets: pass(), source: { L: ['aurora-postgresql'] } }
     ) as Record<string, unknown>;
     expect(out['L']).toEqual([MANGLED_ENGINE]);
   });

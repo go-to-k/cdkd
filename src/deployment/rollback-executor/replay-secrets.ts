@@ -273,6 +273,7 @@ export function redactRollbackRecord(
             provenance: 'state-derived',
             secrets: secrets,
             source: journaledProps,
+            resourceType: record.resourceType,
             generation: redactionClaimOf(record.properties),
           }),
         };
