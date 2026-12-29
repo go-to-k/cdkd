@@ -5,6 +5,7 @@ import { replayRollbackUnbound } from './rollback-executor/replay-completed.js';
 import { replayFailedOperationsUnbound } from './rollback-executor/replay-failed.js';
 import {
   newMovedIdCleanupQueue,
+  type MovedIdCleanupQueue,
   runMovedIdCleanups,
 } from './rollback-executor/replay-moved-id-cleanup.js';
 import {
@@ -104,7 +105,10 @@ export async function replayFailedOperations(
             replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
             async () => {
               const [ops, stateResources, stackName, ctx, options = {}] = args;
-              const settleSchemas = async (result: FailedOpReplayResult): Promise<void> => {
+              const settleSchemas = async (
+                result: FailedOpReplayResult,
+                queue: MovedIdCleanupQueue
+              ): Promise<void> => {
                 const left = new Set([...result.remainingFailedOps, ...(result.skippedOps ?? [])]);
                 const revertedSchemas = ops.filter((op) => isSchemaUpdate(op) && !left.has(op));
                 const leave = options.leaveResolvers ?? new Set<string>();
@@ -126,13 +130,13 @@ export async function replayFailedOperations(
                   stackName,
                   ctx,
                   result,
-                  options,
+                  options: { ...options, movedIdCleanups: queue },
                 });
                 if (!settled) result.remainingFailedOps.push(...revertedSchemas);
               };
               if (options.movedIdCleanups !== undefined) {
                 const result = await replayFailedOperationsUnbound(...args);
-                await settleSchemas(result);
+                await settleSchemas(result, options.movedIdCleanups);
                 if (result.interrupted) {
                   await runMovedIdCleanups(options.movedIdCleanups, {
                     stateResources,
@@ -159,7 +163,7 @@ export async function replayFailedOperations(
                   movedIdCleanups,
                 }
               );
-              await settleSchemas(result);
+              await settleSchemas(result, movedIdCleanups);
               await runMovedIdCleanups(movedIdCleanups, {
                 stateResources,
                 stackName,

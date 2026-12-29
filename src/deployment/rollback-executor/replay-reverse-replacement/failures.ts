@@ -96,7 +96,7 @@ export async function deleteMarkedRecreate(
   };
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
     s.noteKnown?.(madeId);
-    noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made);
+    noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made, 'policy');
     const key = s.oldType === 'AWS::IAM::AccessKey' && keptKeyWriterBound();
     try {
       await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId);
@@ -158,7 +158,7 @@ export async function deleteMarkedRecreate(
     nameTaken = isMarkedNameTaken(deleteError);
   }
   if (failure === undefined) return true;
-  noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made);
+  noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made, 'unrecorded');
   s.logger.warn(
     safeMsg`  Rollback: could not delete ${id}, which the failed re-create of ${shown} made before ` +
       safeMsg`failing (${s.mask(failure)})${protectionNote}; no record holds it` +

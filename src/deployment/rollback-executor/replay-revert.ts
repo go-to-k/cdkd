@@ -275,7 +275,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     );
     if (!verifiable) {
       // Unlisted, the kept copy reads what no record shows.
-      noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
+      noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
       survivorReason =
         `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
         `${UNVERIFIED_COPY_REMEDY}.`;
@@ -283,7 +283,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     s.moves?.noteKnown?.(current.physicalId);
-    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'policy');
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
@@ -788,6 +788,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     );
   }
   const rollbackPartial = updatePartialReason(revertResult);
+  // A replacing revert that did not finish may leave the copy it moved off live, unlisted.
+  if (
+    rollbackPartial !== undefined &&
+    revertResult?.wasReplaced === true &&
+    revertResult.oldPhysicalIdLeftForCleanup !== true &&
+    revertResult.physicalId !== current.physicalId
+  ) {
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
+  }
   if (rollbackPartial !== undefined) {
     // Keep the mask: `updatePartialMessage` renders provider-authored prose about a bag this
     // replay resolved to plaintext.

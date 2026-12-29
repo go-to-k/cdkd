@@ -52,6 +52,11 @@ export interface LeftLiveReader {
   readonly attempt?: true;
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
+  /**
+   * Left by a policy the template or the command chose (`Retain`, `Snapshot`, `--orphan`), not by
+   * a failure: a new-copy delete does not keep for it, as CloudFormation does not.
+   */
+  readonly byPolicy?: true;
 }
 
 export type LeftLiveReaders = LeftLiveReader[];
@@ -188,40 +193,43 @@ function readsMovedId(
 export function noteLeftLiveCopy(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'> | undefined,
   logicalId: string,
-  record: ResourceState
+  record: ResourceState,
+  how: 'policy' | 'unrecorded'
 ): void {
-  if (queue !== undefined) noteLeftLive(queue.leftLiveReaders, [{ logicalId, record }]);
+  if (queue === undefined) return;
+  noteLeftLive(queue.leftLiveReaders, [
+    { logicalId, record, ...(how === 'policy' && { byPolicy: true as const }) },
+  ]);
 }
 
 /**
- * The logical ids whose copy, live in AWS and recorded nowhere, may read `targetId`'s copy
- * `copyId`: `leftLive`, a copy the registry holds for good, and `queued`, an unlisted moved-off
- * id the cleanup deletes last unless a reader keeps it. A dependency alone counts; an attempt,
- * whose dependencies are unrecorded, counts on any leaf naming `copyId`.
+ * The logical ids whose copy, live in AWS and recorded nowhere, depends on `targetId`: `leftLive`,
+ * a copy this pass noted, and `queued`, an unlisted moved-off id the cleanup deletes last unless a
+ * reader keeps it. A failed op's attempt and a saved read are not copies: the failed op's own
+ * revert decides for it, and an attempt is never settled.
  */
 export function leftLiveCopyReaders(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'>,
-  targetId: string,
-  copyId: string | undefined
+  targetId: string
 ): { leftLive: string[]; queued: string[] } {
-  const reads = (logicalId: string, record: unknown, attempt: boolean): boolean => {
-    if (logicalId === targetId || typeof record !== 'object' || record === null) return false;
-    const { dependencies, properties } = record as Partial<ResourceState>;
-    if (!attempt) return Array.isArray(dependencies) && dependencies.includes(targetId);
-    return (
-      typeof copyId === 'string' &&
-      copyId.trim() !== '' &&
-      stringLeaves(properties).some((leaf) => leaf.includes(copyId))
-    );
-  };
+  const reads = (logicalId: string, record: ResourceState): boolean =>
+    logicalId !== targetId &&
+    Array.isArray(record?.dependencies) &&
+    record.dependencies.includes(targetId);
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
   return {
     leftLive: ids(
-      queue.leftLiveReaders.filter((r) => reads(r.logicalId, r.record, r.attempt === true))
+      queue.leftLiveReaders.filter(
+        (r) =>
+          r.attempt === undefined &&
+          r.saved === undefined &&
+          r.byPolicy === undefined &&
+          reads(r.logicalId, r.record)
+      )
     ),
     queued: ids(
-      queue.pending.filter((p) => p.superseded === undefined && reads(p.logicalId, p.sent, false))
+      queue.pending.filter((p) => p.superseded === undefined && reads(p.logicalId, p.sent))
     ),
   };
 }
@@ -293,7 +301,7 @@ export function noteRetainedCreate(
 ): void {
   const attempt = attemptReader(op);
   noteLeftLive(leftLive ?? [], [
-    ...(record === undefined ? [] : [{ logicalId: op.logicalId, record }]),
+    ...(record === undefined ? [] : [{ logicalId: op.logicalId, record, byPolicy: true as const }]),
     ...(attempt === undefined ? [] : [attempt]),
   ]);
 }
@@ -453,7 +461,7 @@ export async function queueMovedIdCleanup(
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
   const policy = sent.updateReplacePolicy;
   if (policy === 'Retain') {
-    noteLeftLiveCopy(queue, logicalId, sent);
+    noteLeftLiveCopy(queue, logicalId, sent, 'policy');
     await keepRetainedAccessKeys(sent.resourceType, logicalId, sent.physicalId);
     scope.ctx.logger.info(
       mask(
@@ -464,7 +472,7 @@ export async function queueMovedIdCleanup(
     return;
   }
   if (policy === 'Snapshot' && scope.ctx.skipFinalSnapshot !== true) {
-    noteLeftLiveCopy(queue, logicalId, sent);
+    noteLeftLiveCopy(queue, logicalId, sent, 'policy');
     scope.ctx.logger.warn(
       mask(
         `  ⚠ Rollback: ${safe(logicalId)} has UpdateReplacePolicy: Snapshot, which a custom ` +
@@ -523,7 +531,7 @@ export async function runMovedIdCleanups(
     const { logicalId, sent, mask, superseded } = entry;
     const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
     const untracked = (why: string): void => {
-      noteLeftLiveCopy(queue, logicalId, sent);
+      noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
       ctx.recordEvent?.({
         eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
         stackName,

@@ -17,6 +17,7 @@ import {
 import {
   leftLiveCopyReaders,
   newMovedIdCleanupQueue,
+  noteLeftLiveCopy,
   runMovedIdCleanups,
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
@@ -349,9 +350,10 @@ export async function replayRollbackUnbound(
     ].sort();
   }
   function leftLiveOf(target: CompletedOperation): ReturnType<typeof leftLiveCopyReaders> {
-    const copyId = newCopies.get(target.logicalId)?.physicalId ?? target.physicalId;
-    return leftLiveCopyReaders(movedIdCleanups, target.logicalId, copyId);
+    return leftLiveCopyReaders(movedIdCleanups, target.logicalId);
   }
+  const leftLiveHolds = (target: CompletedOperation): boolean =>
+    Object.values(leftLiveOf(target)).some((ids) => ids.length > 0);
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
       ...(ctx.supersededResources ?? []),
@@ -849,6 +851,21 @@ export async function replayRollbackUnbound(
               : 'a resource that references it did not revert',
           readers.credentialHold?.()
         );
+      } else if (pending !== undefined && pending.keep === undefined && leftLiveHolds(op)) {
+        // No entry can list this copy, and a copy no record names reads it: it stays, untracked.
+        const holders = [...new Set(Object.values(leftLiveOf(op)).flat())].sort();
+        const copy = newCopies.get(op.logicalId) ?? {
+          physicalId: op.physicalId ?? '',
+          resourceType: op.resourceType,
+          properties: op.properties ?? {},
+        };
+        noteLeftLiveCopy(movedIdCleanups, op.logicalId, copy, 'unrecorded');
+        ctx.logger.warn(
+          safeMsg`  ⚠ Rollback: old ${shownLogicalId(op.logicalId)} re-created, but its new resource was not deleted: ` +
+            safeMsg`${holders.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, ` +
+            safeMsg`still ${holders.length === 1 ? 'uses' : 'use'} it. It is no longer tracked by cdkd; delete it manually once nothing uses it.`
+        );
+        result.warnings++;
       } else {
         await pending?.finish();
       }
@@ -930,7 +947,7 @@ export async function replayRollbackUnbound(
     stackName,
     ctx,
     result,
-    options: { ...options, revisionMoves },
+    options: { ...options, revisionMoves, movedIdCleanups },
   });
 
   if (revisionMoves.size > 0) {

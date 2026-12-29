@@ -266,7 +266,7 @@ export async function finishReverseReplacement(
   if (retained) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     s.moves?.noteKnown?.(current.physicalId);
-    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'policy');
   }
   const deferral =
     s.deferral !== undefined &&
@@ -421,7 +421,9 @@ export async function finishReverseReplacement(
           );
           result.warnings++;
         } else {
-          if (!recordSuperseded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
+          if (!recordSuperseded) {
+            noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
+          }
           logger.warn(
             mask(
               `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
@@ -488,7 +490,7 @@ export async function finishReverseReplacement(
   const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
     noteNewCopyKept(op);
     s.moves?.noteKnown?.(current.physicalId);
-    if (!entryRecorded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current);
+    if (!entryRecorded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
     if (held !== undefined) {
       superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
       // A changed hold is persisted before anything else runs.

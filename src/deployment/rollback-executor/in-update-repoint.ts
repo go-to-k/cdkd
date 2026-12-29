@@ -160,7 +160,7 @@ function keepingRetained(
     }
     await keepRetainedAccessKeys(current.resourceType, logicalId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(logicalId, current);
-    noteLeftLiveCopy(queue, logicalId, current);
+    noteLeftLiveCopy(queue, logicalId, current, 'policy');
     return {
       ...result,
       outcome: 'partial',

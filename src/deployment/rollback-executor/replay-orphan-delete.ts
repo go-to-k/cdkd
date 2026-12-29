@@ -64,7 +64,7 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     await keepLetGo(op, record);
     if (record) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     s.moves?.noteKnown?.(record?.physicalId ?? '');
-    if (record) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record);
+    if (record) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record, 'policy');
     delete stateResources[op.logicalId];
     if (record) noteRolledBackCreate(s, op, record);
     logger.info(`  Rollback: Orphaning created resource ${safe(op.logicalId)} (--orphan)`);
@@ -107,7 +107,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
     result.orphaned.push(orphaned);
     // Must precede `afterOp`, which saves state.
     onOrphan?.(orphaned);
-    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record);
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record, 'policy');
   }
   delete stateResources[op.logicalId];
   noteRolledBackCreate(s, op, record);

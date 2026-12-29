@@ -46,11 +46,15 @@
    what the run's left-live registry (replay-moved-id-cleanup.ts
    `noteLeftLiveCopy`, keyed by the superseded host) holds.  Decisions read
    only kTracked; NoReaderOnDeletedId and NoDeleteUnderReader judge kLive.
-   Every leave-live site writes the registry (RegistryComplete): a reversal's
-   new copy kept or whose delete failed unlisted (finish.ts), a moved-off id
-   kept or failed unlisted (`runMovedIdCleanups`), a failed re-create's
-   leftover, a Retain-kept re-point.  X's new-copy check reads it through
-   `leftLiveCopyReaders` (replay-completed.ts `newCopyReaders`).  With
+   Every leave-live site writes the registry (RegistryComplete).  K is a copy
+   left by a failure, recorded nowhere: a reversal's new copy kept or whose
+   delete failed unlisted (finish.ts, and an unlistable deferred delete in
+   replay-completed.ts), a moved-off id kept or failed unlisted
+   (`runMovedIdCleanups`), a failed re-create's leftover.  X's new-copy check
+   reads it through `leftLiveCopyReaders` (replay-completed.ts
+   `newCopyReaders`).  A copy a policy left (`Retain`, `Snapshot`,
+   `--orphan`) is N: the cleanup keeps b for it, a new-copy delete does not,
+   as in CloudFormation.  With
    RegistryComplete = FALSE, LeaveLiveUntracked is the environment's move:
    the copy stays in AWS and nothing records it.  The class invariant is
    RegistryHolds: a live copy out of state is tracked.  K's read of x after

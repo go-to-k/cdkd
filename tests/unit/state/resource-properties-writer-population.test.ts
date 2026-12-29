@@ -196,6 +196,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'sent',
     why: 'The values the rollback update just sent.',
   },
+  'src/deployment/rollback-executor/replay-completed.ts#replayRollbackUnbound': {
+    sites: 1,
+    kind: 'transient',
+    why: "A kept new copy's fallback record as a reader the left-live registry holds, never saved.",
+  },
   'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts#deleteMarkedRecreate': {
     sites: 1,
     kind: 'transient',

@@ -47,8 +47,22 @@ const EXEMPT: Record<string, { count: number; why: string }> = {
     why: 'the event reason for a Retain-kept copy, after ccCreateKeys.retain beside its write',
   },
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts#finish': {
+    count: 5,
+    why:
+      'retainedSurvivorMessages for the copy noted where `retained` is decided; the failed delete ' +
+      'writes under the `!recordSuperseded` its remedies branch on (route test: bucket delete fails)',
+  },
+  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts#keep': {
     count: 1,
-    why: 'retainedSurvivorMessages for the Retain-kept copy noted where `retained` is decided',
+    why: 'writes under the `!entryRecorded` its remedy branches on (route test: kept for --orphan)',
+  },
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#runMovedIdCleanups': {
+    count: 4,
+    why: 'untracked() runs under the `superseded === undefined` each remedy branches on (route tests)',
+  },
+  'src/deployment/rollback-executor/replay-orphan-delete.ts#replayOrphanFlag': {
+    count: 2,
+    why: 'writes under the `record` its event reason and the key-ledger retain are guarded by',
   },
   'src/deployment/rollback-executor/readopt-keep.ts#holdRetainedNewKey': {
     count: 1,
@@ -176,12 +190,27 @@ function onPath(marker: ts.Node, call: ts.Node): boolean {
   const path = pathTo(marker);
   if (enclosingFunction(call) !== enclosingFunction(marker)) return false;
   for (let n: ts.Node | undefined = call.parent; n !== undefined; n = n.parent) {
+    // A condition guarding the write but not the marker may skip it.
+    if (isConditional(n) && !path.has(n)) return false;
     if (ts.isBlock(n) || ts.isSourceFile(n) || isFunction(n) || ts.isCaseClause(n)) {
       if (!path.has(n)) return false;
       return innermostBlock(marker) === n || call.getStart() < marker.getStart();
     }
   }
   return false;
+}
+
+function isConditional(n: ts.Node): boolean {
+  return (
+    ts.isIfStatement(n) ||
+    ts.isConditionalExpression(n) ||
+    (ts.isBinaryExpression(n) &&
+      [
+        ts.SyntaxKind.AmpersandAmpersandToken,
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.QuestionQuestionToken,
+      ].includes(n.operatorToken.kind))
+  );
 }
 
 function innermostBlock(node: ts.Node): ts.Node | undefined {
