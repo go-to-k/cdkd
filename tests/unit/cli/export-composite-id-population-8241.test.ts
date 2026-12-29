@@ -36,11 +36,19 @@ const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/composite-id-splitter-unreviewed-baseline.txt';
 const BASELINE_CEILING = 315;
 
-const REGISTRY = (
-  JSON.parse(
-    readFileSync(resolve(REPO, 'tests/fixtures/cfn-primary-identifiers.json'), 'utf8')
-  ) as { primaryIdentifiers: Record<string, readonly string[]> }
-).primaryIdentifiers;
+const readFixture = (name: string): unknown =>
+  JSON.parse(readFileSync(resolve(REPO, 'tests/fixtures', name), 'utf8'));
+
+/** The us-east-1 capture, with the types only another region's registry lists. */
+const REGISTRY: Readonly<Record<string, readonly string[]>> = {
+  ...Object.fromEntries(
+    Object.entries(
+      (readFixture('cfn-registry-primary-identifiers.json') as { types: Record<string, readonly string[]> }).types
+    ).map(([type, paths]) => [type, paths.map((path) => path.replace(/^\/properties\//, ''))])
+  ),
+  ...(readFixture('cfn-primary-identifiers.json') as { primaryIdentifiers: Record<string, readonly string[]> })
+    .primaryIdentifiers,
+};
 
 const SPEC = (
   createRequire(import.meta.url)('@aws-cdk/aws-service-spec') as {
@@ -204,6 +212,11 @@ const SPLITTER_SAMPLES: Readonly<
     { ApiId: 'api123' },
     { ApiId: 'api123', RouteId: 'routedef456' },
   ],
+  'AWS::CustomerProfiles::IntentDefinition': [
+    'my-domain|DEFAULT',
+    {},
+    { DomainName: 'my-domain', IntentDomain: 'DEFAULT' },
+  ],
   'AWS::S3Tables::Namespace': [
     'arn:aws:s3tables:us-east-1:123456789012:bucket/my-bucket|analytics',
     {},
@@ -248,6 +261,15 @@ const SPLITTER_SAMPLES: Readonly<
 };
 
 describe('export composite-id splitters build the registry identifier (#8241)', () => {
+  it.each(['my-domain', 'my-domain|', '|DEFAULT', 'a|b|DEFAULT'])(
+    'refuses an intent definition id of another shape: %s',
+    (id) => {
+      expect(() => COMPOSITE_ID_SPLITTERS['AWS::CustomerProfiles::IntentDefinition']!(id, {})).toThrow(
+        "expected '<domainName>|<intentDomain>'"
+      );
+    }
+  );
+
   it('every splitter has a sample, keyed by the registry members in the registry order', () => {
     expect(Object.keys(SPLITTER_SAMPLES).sort()).toEqual(Object.keys(COMPOSITE_ID_SPLITTERS).sort());
     const wrong = Object.entries(SPLITTER_SAMPLES)

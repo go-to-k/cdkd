@@ -238,6 +238,13 @@ export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
       propertiesOverlay: { ApiId: apiId },
     };
   },
+  'AWS::CustomerProfiles::IntentDefinition': (physicalId) => {
+    const parts = physicalId.split('|');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      throw new Error(`expected '<domainName>|<intentDomain>', got ${showRecordValue(physicalId)}`);
+    }
+    return { resourceIdentifier: { DomainName: parts[0], IntentDomain: parts[1] } };
+  },
   'AWS::S3Tables::Namespace': (physicalId) => {
     const parts = physicalId.split('|');
     if (parts.length !== 2) {
