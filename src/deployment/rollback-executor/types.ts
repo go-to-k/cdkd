@@ -56,6 +56,11 @@ export interface CompletedOperation {
   wasReplaced?: boolean | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
+  /**
+   * A rollback's delete of the copy this op made (`physicalId`) removed it or found it gone, so a
+   * re-run seeds no copy left live for it. ADDITIVE, no `journalVersion` bump: absent says nothing.
+   */
+  copyDeleted?: true | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
   /**
    * true: the old resource was deleted before the new create, so reversal deletes the new one

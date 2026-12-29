@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   confirmGone,
+  onCopyRemoved,
   registryHolders,
   type DeleteRegistry,
   type GatedDeleteKind,
@@ -1168,5 +1169,56 @@ describe('final round test gaps (#9651)', () => {
     ]);
     expect(leftLive).toHaveLength(1);
     expect(leftLive[0]!.record.dependencies).toEqual(['A', 'B']);
+  });
+});
+
+describe('a copy a stopped pass deleted is no copy left live on the re-run (#9651)', () => {
+  const CR = 'Custom::Thing';
+  const created = {
+    logicalId: 'P',
+    changeType: 'CREATE' as const,
+    resourceType: SSM,
+    provisionedBy: 'sdk' as const,
+    physicalId: 'p-1',
+    properties: {},
+    reads: ['T'],
+  };
+  const movedOff = {
+    logicalId: 'Res',
+    changeType: 'UPDATE' as const,
+    resourceType: CR,
+    provisionedBy: 'sdk' as const,
+    physicalId: 'name-7',
+    properties: { Name: 'name-7' },
+    previousState: rec('name-2', { Name: 'name-2' }, [], CR),
+    wasReplaced: true,
+    oldPhysicalIdLeftForCleanup: true as const,
+    reads: ['T'],
+  };
+  const seeded = (op: object, records: Record<string, ResourceState>): string[] => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, records, { completed: [op as never] });
+    return queue.leftLiveReaders.map((r) => `${r.logicalId} ${r.record.physicalId}`);
+  };
+
+  it('a created copy no record names is seeded unless the journal says its delete landed', () => {
+    expect(seeded(created, {})).toEqual(['P p-1']);
+    expect(seeded({ ...created, copyDeleted: true }, {})).toEqual([]);
+  });
+
+  it('an id a revert moved off is seeded unless the journal says its delete landed', () => {
+    const records = { Res: rec('name-2', { Name: 'name-2' }, [], CR) };
+    expect(seeded(movedOff, records)).toEqual(['Res name-7']);
+    expect(seeded({ ...movedOff, copyDeleted: true }, records)).toEqual([]);
+  });
+
+  it('every removal the registry confirms reaches its listeners, a refused one none', () => {
+    const registry: DeleteRegistry = { leftLiveReaders: [], pending: [] };
+    const removed: string[] = [];
+    onCopyRemoved(registry, (logicalId, copy) => removed.push(`${logicalId} ${copy.physicalId}`));
+    confirmGone(registry, 'P', { physicalId: 'p-1', resourceType: SSM, properties: {} });
+    expect(removed).toEqual(['P p-1']);
+    confirmGone({ leftLiveReaders: [], pending: [] }, 'Q', { physicalId: 'q-1', resourceType: SSM, properties: {} });
+    expect(removed).toEqual(['P p-1']);
   });
 });

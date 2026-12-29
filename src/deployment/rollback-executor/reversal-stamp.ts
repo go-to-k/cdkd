@@ -79,6 +79,40 @@ export function journalReversalStamp(
   };
 }
 
+/** Stamps the journaled op whose copy a delete of this rollback removed or found gone. */
+export type RecordCopyDeleted = (op: CompletedOperation) => Promise<void>;
+
+/** A fact about AWS, not about state: no save need land before it. */
+export function journalCopyDeletedStamp(
+  target: Omit<ReversalStampTarget, 'saved'>,
+  ours: (segment: RollbackJournalSegment) => boolean
+): RecordCopyDeleted {
+  return async (op) => {
+    if (op.copyDeleted === true) return;
+    op.copyDeleted = true;
+    if (target.writable?.() === false) return;
+    try {
+      await target.backend.rewriteRollbackJournalOperations(
+        target.stackName,
+        target.region,
+        (journaled, segment) =>
+          ours(segment) &&
+          journaled.copyDeleted !== true &&
+          journaled.logicalId === op.logicalId &&
+          journaled.changeType === op.changeType &&
+          journaled.physicalId === op.physicalId
+            ? { ...journaled, copyDeleted: true }
+            : journaled
+      );
+    } catch (error) {
+      // A re-run seeds the copy again: it holds what it read until that run deletes it.
+      target.logger.debug?.(
+        safeMsg`Could not record in the rollback journal that the copy of ${shownLogicalId(op.logicalId)} was deleted: ${displaySafe(describeAwsFailure(error).detail)}`
+      );
+    }
+  };
+}
+
 /** The copies a reversal re-created, as against one it re-adopted: only those are noted for the settle. */
 const recreatedOldCopies = new WeakSet<CompletedOperation>();
 

@@ -21,7 +21,7 @@ const deadUnder = (
 const isReadList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string' && id !== '');
 
-const makesCopy = (op: CompletedOperation): boolean =>
+export const makesCopy = (op: CompletedOperation): boolean =>
   typeof op.physicalId === 'string' &&
   (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op));
 
@@ -149,7 +149,7 @@ export function seedMayBeLive(
       ? stateResources[op.logicalId]
       : undefined;
     // An earlier pass's landed delete of the new copy: its fate is closed.
-    const gone = op.reversal?.newCopyDeleted !== undefined;
+    const gone = op.reversal?.newCopyDeleted !== undefined || op.copyDeleted === true;
     // Open while this rollback reversed it, the record still names it or its old copy, or a
     // created one's save never landed. A record of a third copy, or none for a replaced one, is a
     // later segment's step: that copy went with it.

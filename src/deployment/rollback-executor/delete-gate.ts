@@ -155,6 +155,17 @@ const copyOf = (target: GatedDeleteTarget): CopyRef & { logicalId: string } => (
   ...(target.provisionedBy !== undefined && { provisionedBy: target.provisionedBy }),
 });
 
+type RemovalListener = (logicalId: string, copy: CopyRef) => void;
+
+const removalListeners = new WeakMap<object, RemovalListener[]>();
+
+/** Told of every copy the run's deletes removed or found gone, by the registry's shared readers. */
+export function onCopyRemoved(registry: DeleteRegistry, listener: RemovalListener): void {
+  const listeners = removalListeners.get(registry.leftLiveReaders) ?? [];
+  listeners.push(listener);
+  removalListeners.set(registry.leftLiveReaders, listeners);
+}
+
 /**
  * The only removal from the registry: AWS no longer holds that copy. Its own logical id's entry of
  * that id and type goes; another logical id's only on a proven scope (`provesCopy`), unless
@@ -165,6 +176,9 @@ function retire(
   target: CopyRef & { readonly logicalId: string },
   ownOnly = false
 ): void {
+  for (const listener of removalListeners.get(registry.leftLiveReaders) ?? []) {
+    listener(target.logicalId, target);
+  }
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
     if (r.attempt !== undefined || r.saved !== undefined) continue;

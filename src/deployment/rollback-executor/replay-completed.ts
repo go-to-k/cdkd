@@ -20,7 +20,7 @@ import {
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
-import type { RegistryHolders } from './delete-gate.js';
+import { onCopyRemoved, type RegistryHolders } from './delete-gate.js';
 import type {
   ResourceState,
   StackOrphanRecord,
@@ -95,6 +95,7 @@ import {
   newCopyKept,
   PendingReversalStamps,
   reversalFact,
+  type RecordCopyDeleted,
   type RecordReversal,
 } from './reversal-stamp.js';
 import { noteRestoredMarkedCopy } from './replay-failed-skips.js';
@@ -113,7 +114,7 @@ import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
-import { seedMayBeLive } from './left-live-seed.js';
+import { makesCopy, seedMayBeLive } from './left-live-seed.js';
 export { replaySingle } from './replay-single.js';
 
 export async function replayRollbackUnbound(
@@ -146,6 +147,7 @@ export async function replayRollbackUnbound(
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;
+    recordCopyDeleted?: RecordCopyDeleted | undefined;
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
@@ -194,14 +196,26 @@ export async function replayRollbackUnbound(
     completed: journaled,
     alongside: options.failedOperations,
   });
+  const copyStamps: Promise<void>[] = [];
+  if (options.recordCopyDeleted !== undefined) {
+    const record = options.recordCopyDeleted;
+    onCopyRemoved(movedIdCleanups, (logicalId, copy) => {
+      for (const op of journaled) {
+        if (op.logicalId !== logicalId || op.physicalId !== copy.physicalId) continue;
+        if (op.resourceType !== copy.resourceType || !makesCopy(op)) continue;
+        copyStamps.push(record(op));
+      }
+    });
+  }
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =
-    options.afterOp === undefined || !stamps.active
+    options.afterOp === undefined || (!stamps.active && options.recordCopyDeleted === undefined)
       ? options.afterOp
       : async (logicalId: string): Promise<void> => {
           await options.afterOp!(logicalId);
           await stamps.flush();
+          await Promise.all(copyStamps.splice(0));
         };
   const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -899,6 +913,7 @@ export async function replayRollbackUnbound(
   if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
+  await Promise.all(copyStamps.splice(0));
 
   // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
   const listedNow = options.listedCopies?.() ?? [];

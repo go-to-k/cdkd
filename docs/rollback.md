@@ -85,7 +85,8 @@ naming it: the rollback tracks each copy the journal says may exist (a
 replacement's copies, a created resource, a custom resource's moved-off id, a
 failed create) and each leftover of a create it sends, and lets one go only
 once AWS confirms it deleted, so a copy whose delete failed, was held or is
-still waiting stays tracked. A copy is a logical ID's physical ID of a type;
+still waiting stays tracked. The journal records each confirmed delete, so a
+re-run after a stopped pass does not track that copy again. A copy is a logical ID's physical ID of a type;
 for a type whose ID is shared, its recorded scope (such as an API Gateway
 stage's API) only tells two copies apart. A confirmed delete lets go that
 logical ID's copy, and another logical ID's copy of the same resource only when

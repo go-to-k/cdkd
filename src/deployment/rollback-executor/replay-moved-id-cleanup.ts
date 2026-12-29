@@ -861,7 +861,14 @@ export async function runMovedIdCleanups(
           aliases,
           since
         );
-      const reading = among((r) => r.attempt === undefined && r.saved === undefined);
+      // A seeded copy an earlier pass saved a read of is that pass's: this one never saw it read.
+      const savedBy = new Set(holding.filter((r) => r.saved === true).map((r) => r.logicalId));
+      const reading = among(
+        (r) =>
+          r.attempt === undefined &&
+          r.saved === undefined &&
+          !(r.seeded === true && savedBy.has(r.logicalId))
+      );
       const attempting = among((r) => r.attempt === true).filter((id) => !reading.includes(id));
       const noted = readers.filter((id) => !reading.includes(id) && !attempting.includes(id));
       const named = readers.map((id) => safe(id)).join(', ');
