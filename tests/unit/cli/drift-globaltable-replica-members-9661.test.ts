@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
+import { markUnappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
+import { baselineAfterRevert } from '../../../src/deployment/rollback-executor/replay-revert-unapplied.js';
+import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import { collectingTagSends, type TagSend } from '../../../src/provisioning/tag-sends.js';
 import { withUnsentTags } from '../../../src/deployment/unsent-tags.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -122,6 +127,7 @@ import {
   REMOTE,
   stackOf,
   streamArn,
+  tableArn,
   TYPE,
   type Bag,
   type Tag,
@@ -133,7 +139,7 @@ let state: StackState;
 let exit: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   logged.lines.length = 0;
-  registry.provider = new DynamoDBGlobalTableProvider();
+  registry.provider = Object.assign(new DynamoDBGlobalTableProvider(), { tagsBaselineRereadDelaysMs: [0, 0] });
   aws.send = (region, command) => answer(world, region, command);
   saved.mockImplementation(async (...args: unknown[]) => {
     state = args.find((arg) => (arg as Partial<StackState>)?.resources !== undefined) as StackState;
@@ -146,7 +152,7 @@ beforeEach(() => {
 });
 afterEach(() => exit.mockRestore());
 
-async function run(command: { exitOverride(): unknown; parseAsync(a: string[], o: object): Promise<unknown> }, args: string[]) {
+async function run(command: ReturnType<typeof createDriftCommand>, args: string[]) {
   command.exitOverride();
   return exitOf(exit as never, () =>
     command.parseAsync([...args, '--state-bucket', 'b', '--region', LOCAL], { from: 'user' })
@@ -396,7 +402,7 @@ describe('the baseline after an update', () => {
     setStreamTags(LOCAL, tag('team', 'b'));
     const provider = new DynamoDBGlobalTableProvider();
     const wanted = { ...local(tag('team', 'b')), [MODE]: 'ENABLED' };
-    for (const [recorded, desired] of [
+    for (const [recorded, desired] of <Bag[][]>[
       [{ Region: LOCAL }, wanted],
       [wanted, { Region: LOCAL }],
     ]) {
@@ -445,5 +451,136 @@ describe('the baseline after an update', () => {
       expect(baselineOf(replicas('red'))).toEqual(expected);
       expect(baselineOf(undefined)).toEqual(expected);
     });
+  });
+});
+
+/** The comparison of what was sent with the read right after it: a mismatch refuses `--revert`. */
+describe.each(Object.keys(BASELINES) as Baseline[])('the capture after a write: %s', (baseline) => {
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
+  const two = [tag('team', 'core'), tag('env', 'dev')];
+  const local = (color: string, members: Bag): Bag => ({ Region: LOCAL, Tags: [tag('color', color)], ...members });
+  const CHANGES: Record<string, [Bag, Bag]> = {
+    'another tag': [
+      local('red', { ...withStreamTags(two), [MODE]: 'ENABLED' }),
+      local('blue', { ...withStreamTags(two), [MODE]: 'ENABLED' }),
+    ],
+    'a stream tag': [local('red', withStreamTags(two)), local('red', withStreamTags([tag('team', 'new'), two[1]!]))],
+    'the first stream tags and mode': [
+      local('red', {}), local('red', { ...withStreamTags(two), [MODE]: 'ENABLED' }),
+    ],
+    'the last stream tags and mode': [
+      local('red', { ...withStreamTags(two), [MODE]: 'ENABLED' }), local('red', {}),
+    ],
+    'an empty list of stream tags': [local('red', withStreamTags(two)), local('red', withStreamTags([]))],
+    'the mode turned off': [local('red', { [MODE]: 'ENABLED' }), local('red', { [MODE]: 'DISABLED' })],
+    'a mode of no value': [local('red', { [MODE]: 'DISABLED' }), local('blue', { [MODE]: 'DISABLED' })],
+    'a numeric stream tag': [
+      local('red', withStreamTags(two)), local('red', withStreamTags([tag('team', 7 as never), two[1]!])),
+    ],
+  };
+  const HAND: Record<string, () => void> = {
+    'nothing': () => undefined,
+    'a stream tag edited': () => setStreamTags(LOCAL, tag('team', 'hand'), two[1]!),
+    'a stream tag added': () => setStreamTags(LOCAL, ...two, tag('extra', 'x')),
+    'the mode turned off': () => void (world.mode = undefined),
+  };
+  const spelled = (tags: Tag[] | undefined): Tag[] => byKey(tags ?? []).map((one) => tag(one.Key, String(one.Value)));
+
+  async function start(from: Bag, byHand: () => void): Promise<void> {
+    world = newWorld([LOCAL], (from[MODE] as string) === 'ENABLED' ? 'ENABLED' : undefined);
+    world.regions[LOCAL]!.tags.set(tableArn(LOCAL), from['Tags'] as Tag[]);
+    setStreamTags(LOCAL, ...(((from['ReplicaStreamSpecification'] as Bag)?.['Tags'] ?? []) as Tag[]));
+    await deployed([from], baseline);
+    byHand();
+  }
+
+  /** `previous`: what the update starts from, where a failed one left it unsettled. */
+  async function write(kind: string, to: Bag, previous?: Bag): Promise<void> {
+    const prior = state.resources['T']!;
+    const target = { ...structuredClone(prior), properties: templateOf([to]) };
+    delete target.observedProperties;
+    delete target.unsettledProperties;
+    const provider = new DynamoDBGlobalTableProvider();
+    provider.tagsBaselineRereadDelaysMs = [0, 0];
+    const sends: TagSend[] = [];
+    await collectingTagSends(sends, () =>
+      provider.update('T', 'gt', TYPE, templateOf([to]), previous ?? prior.properties!)
+    );
+    // AWS lists tags in an order of its own.
+    setStreamTags(LOCAL, ...[...streamTags(LOCAL)].reverse());
+    const live = await read(target.properties, { afterOwnWrite: true });
+    if (kind === 'rollback') {
+      const { baseline: observed } = await baselineAfterRevert({
+        ...{ logicalId: 'T', record: { ...target, observedProperties: prior.observedProperties! } },
+        ...{ earlier: prior.observedProperties!, proof: prior.observedProperties!, tagSends: sends },
+        ...{ reverted: [prior.properties!], converged: new Set<string>(), read: live, provider, logger },
+      });
+      state = stackOf({ ...target, observedProperties: observed! });
+      return;
+    }
+    const deps = { logger, providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never };
+    target.observedProperties = structuredClone(live);
+    await installExpectedBaseline(
+      deps, 'T', target, structuredClone(live), { T: target }, prior, undefined, [], undefined, sends
+    );
+    await markUnappliedSentKeys(logger, { provider }, 'T', target, prior, live, undefined, { sends });
+    expect([target.sentUnshownKeys, target.unsettledProperties]).toEqual([undefined, undefined]);
+    state = stackOf(target);
+  }
+
+  describe.each(['deploy', 'rollback'])('%s', (kind) => {
+    const rows = Object.keys(CHANGES).flatMap((change) => Object.keys(HAND).map((hand) => [change, hand] as const));
+    it.each(rows)('of %s, with by hand %s', async (change, hand) => {
+      const [from, to] = CHANGES[change]!;
+      await start(from, HAND[hand]!);
+      await write(kind, to);
+      const declared = (to['ReplicaStreamSpecification'] as Bag | undefined)?.['Tags'] as Tag[] | undefined;
+      const left = declared !== undefined && hand === 'a stream tag added';
+      expect(streamTags(LOCAL).some(({ Key }) => Key === 'extra')).toBe(hand === 'a stream tag added');
+      // Only an earlier read of declared tags says that a tag no template names is new.
+      const isKnown = baseline === 'a baseline' && from['ReplicaStreamSpecification'] !== undefined;
+      expect(await code()).toBe(left && isKnown ? 1 : 0);
+      if (declared === undefined && to[MODE] === undefined) return;
+      const expected = [...(declared ?? []), ...(left && !isKnown ? [tag('extra', 'x')] : [])];
+      // An edit after it is reported and never refused.
+      if (declared !== undefined) setStreamTags(LOCAL, tag('team', 'later'));
+      if (to[MODE] === 'ENABLED') world.mode = undefined;
+      if (to[MODE] === 'DISABLED') world.mode = 'ENABLED';
+      expect(await code()).toBe(1);
+      expect(await code('--revert', '--yes')).toBe(0);
+      expect(world.mode).toBe(to[MODE] === 'ENABLED' ? 'ENABLED' : undefined);
+      if (declared !== undefined) expect(spelled(streamTags(LOCAL))).toEqual(spelled(expected));
+      expect(await code()).toBe(0);
+    });
+  });
+
+  /**
+   * The failed update reached AWS; the next deploy has the template of either side. A change of the
+   * replica's own tags is left out: its journal says which were attempted.
+   */
+  const failed = Object.keys(CHANGES).filter((change) => !['another tag', 'a mode of no value'].includes(change)).flatMap((change) => (['from', 'to'] as const).map((next) => [change, next] as const));
+  it.each(failed)('after a failed update of %s, a deploy of "%s" settles', async (change, next) => {
+    const [from, to] = CHANGES[change]!;
+    const wanted = next === 'from' ? from : to;
+    await start(from, () => undefined);
+    const provider = new DynamoDBGlobalTableProvider();
+    await provider.update('T', 'gt', TYPE, templateOf([to]), templateOf([from]));
+    const record = state.resources['T']!;
+    record.unsettledProperties = ['Replicas'];
+    const previous = await settleUnsettledPrevious({
+      ...{ provider, logicalId: 'T', physicalId: 'gt', resourceType: TYPE },
+      ...{ recordedProperties: record.properties!, previous: record.properties! },
+      ...{ names: new Set(['Replicas']), sent: [templateOf([to])], desired: templateOf([wanted]) },
+    });
+    await write('deploy', wanted, previous);
+    expect(world.mode).toBe(wanted[MODE] === 'ENABLED' ? 'ENABLED' : undefined);
+    const declared = (wanted['ReplicaStreamSpecification'] as Bag | undefined)?.['Tags'] as Tag[] | undefined;
+    if (declared !== undefined) expect(spelled(streamTags(LOCAL))).toEqual(spelled(declared));
+    expect(await code()).toBe(0);
+    if (declared === undefined) return;
+    setStreamTags(LOCAL, tag('team', 'later'));
+    expect(await code()).toBe(1);
+    expect(await code('--revert', '--yes')).toBe(0);
+    expect(await code()).toBe(0);
   });
 });

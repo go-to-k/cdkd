@@ -424,7 +424,8 @@ export function planReplicaSettingOps(
     const plan = planTagDiff(hadTags.kind === 'tags' ? hadTags.tags : [], wantTags.tags);
     if (options.streamReplaced === true || options.fresh) noteFreshTags(wantTags.tags);
     const stream = desired?.[REPLICA_STREAM_KEY];
-    const listed = isPlainObject(stream) && Array.isArray(stream['Tags']);
+    // A revert spells a block recorded without tags or policy as null.
+    const listed = stream === null || (isPlainObject(stream) && Array.isArray(stream['Tags']));
     if (plan.remove.length > 0 && (listed || removes('streamTags'))) {
       ops.push({ kind: 'untagStream', keys: plan.remove });
     }

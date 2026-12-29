@@ -165,8 +165,9 @@ export function sentNestedTagsOnly(
   if (now!.size === 0) return (bag) => bag;
   return (bag) =>
     mapNestedTagHolders(resourceType, key, bag, (holder, address) => {
-      const [before, after] = [was!.get(address), now!.get(address)];
-      if (before === undefined || after === undefined) return holder;
+      // A part the template names for the first time can hold tags from outside too.
+      const [before, after] = [was!.get(address) ?? {}, now!.get(address)];
+      if (after === undefined) return holder;
       return sentTagsOnly('Tags', before, after, notSentOf(address, after['Tags']))(holder);
     });
 }

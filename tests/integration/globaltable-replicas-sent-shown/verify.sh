@@ -266,11 +266,12 @@ report_and_revert "phase4" "ReplicaStreamSpecification"
 wait_stream_tags "team=core" "Phase 4"
 assert_no_drift "phase4-reverted"
 
-echo "==> Phase 5: a deploy that changes the replica's tag leaves an edited stream tag reported"
-tag_stream_by_hand "team=hand" "Phase 5" Key=team,Value=hand
+echo "==> Phase 5: a deploy that changes the replica's tag leaves a stream tag added by hand reported"
+tag_stream_by_hand "extra=x,team=core" "Phase 5" Key=extra,Value=x
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 wait_settled
-wait_stream_tags "team=hand" "Phase 5"
+wait_stream_tags "extra=x,team=core" "Phase 5"
+assert_notes "false|false" "Phase 5"
 report_and_revert "phase5" "ReplicaStreamSpecification"
 wait_stream_tags "team=core" "Phase 5"
 
