@@ -8,7 +8,8 @@ import {
 } from '../expected-baseline.js';
 import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import { changedTagKeys, hasReadTags, withUnsentTags } from '../unsent-tags.js';
+import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
+import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
 import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -124,17 +125,14 @@ function withUnsentTagsKept(
   const skipped = keysNeverSeeded(args.record, args.read);
   for (const key of changedTagKeys(args.record.resourceType, before, args.record.properties)) {
     if (skipped.has(key) || args.sent?.has(key) === true) continue;
-    const isKnown =
-      args.otherRoute !== true &&
-      !args.converged.has(key) &&
-      hasReadTags(args.record, key, args.read);
+    const isKnown = args.otherRoute !== true && !args.converged.has(key);
     const next = withUnsentTags(out, {
       resourceType: args.record.resourceType,
       key,
       read: args.read,
       before,
       after: args.record.properties,
-      earlier: isKnown ? args.earlier : undefined,
+      earlier: isKnown ? withoutUnreadAt(args.earlier, args.record, key, args.read) : undefined,
       sends: args.tagSends,
     });
     if (next !== out) kept.push(key);

@@ -60,8 +60,7 @@ function declaredMemberNoteOf(name: string): DeclaredMemberNote | undefined {
 
 /** `list` with the member as `before` holds it, where it holds one. */
 function withDeclaredMemberFrom(list: unknown, before: unknown, note: DeclaredMemberNote): unknown {
-  const isNoted = (entry: unknown): entry is Bag =>
-    typeof entry === 'object' && entry !== null && (entry as Bag)[note.member] === note.value;
+  const isNoted = (entry: unknown): entry is Bag => isNotedEntry(entry, note);
   const from: unknown = Array.isArray(before) ? before.find(isNoted) : undefined;
   if (!Array.isArray(list) || from === undefined) return list;
   const put = (to: unknown, held: unknown, [name, ...rest]: readonly string[]): unknown => {
@@ -80,6 +79,9 @@ interface ElementNote {
   value: string;
 }
 
+const isNotedEntry = (entry: unknown, { member, value }: ElementNote): entry is Bag =>
+  typeof entry === 'object' && entry !== null && (entry as Bag)[member] === value;
+
 function elementNoteOf(name: string): ElementNote | undefined {
   const [, key, member, value] = /^([^[\]]+)\[([^=\]]+)=(.*)\]$/s.exec(name) ?? [];
   return key === undefined ? undefined : { key, member: member!, value: value! };
@@ -94,8 +96,7 @@ export function unreadKeyLabel(name: string): string {
 /** The element takes the baseline's value. One AWS lacks stays gone, one the baseline lacks is left out. */
 function withElementFromBaseline(live: unknown, baseline: unknown, note: ElementNote): unknown {
   if (!Array.isArray(live)) return live;
-  const isNoted = (entry: unknown): boolean =>
-    typeof entry === 'object' && entry !== null && (entry as Bag)[note.member] === note.value;
+  const isNoted = (entry: unknown): boolean => isNotedEntry(entry, note);
   const recorded = structuredClone((Array.isArray(baseline) ? baseline : []).filter(isNoted));
   const out: unknown[] = [];
   for (const entry of live as unknown[]) {
@@ -197,6 +198,27 @@ export function unreadKeyOf(name: string): string {
   return elementNoteOf(name)?.key ?? name.split(' (')[0]!;
 }
 
+/**
+ * `bag`, a baseline of `record`, as far as it shows `key`: without the list entries a capture could not
+ * read, and undefined where it could not read the key at all.
+ */
+export function withoutUnreadAt(
+  bag: Readonly<Bag> | undefined,
+  record: ResourceState,
+  key: string,
+  aws: Readonly<Bag>
+): Readonly<Bag> | undefined {
+  const names = unreadAtCaptureOf(withFailedTagCaptureUnread(record, aws)).filter(
+    (name) => unreadKeyOf(name) === key
+  );
+  if (bag === undefined || names.length === 0) return bag;
+  const list = bag[key];
+  const notes = names.map(elementNoteOf);
+  if (!Array.isArray(list) || notes.includes(undefined)) return undefined;
+  const isRead = (entry: unknown): boolean => !notes.some((note) => isNotedEntry(entry, note!));
+  return { ...bag, [key]: list.filter(isRead) };
+}
+
 /** After `keys` of the baseline took the value of a read that answered them whole. */
 export function unlistReadKeys(record: ResourceState, keys: readonly string[]): void {
   const listed = record.unreadKeysAtCapture;
@@ -220,12 +242,10 @@ const TAGS_ONCE_RECORDED_EMPTY: ReadonlySet<string> = new Set([
  */
 export function withFailedTagCaptureUnread(record: ResourceState, aws: Bag): ResourceState {
   const observed = record.observedProperties;
-  if (observed === undefined || !TAGS_ONCE_RECORDED_EMPTY.has(record.resourceType)) return record;
-  const captured = hasOwnKey(observed, 'Tags') ? observed['Tags'] : undefined;
-  if (!Array.isArray(captured) || captured.length > 0) return record;
-  const holdsTags = (value: unknown): boolean =>
-    typeof value === 'object' && value !== null && Object.keys(value).length > 0;
-  if (!holdsTags(record.properties?.['Tags']) || !holdsTags(aws['Tags'])) return record;
+  if (record.resourceType === 'AWS::DynamoDB::GlobalTable') {
+    return withFailedReplicaTagCaptureUnread(record, aws);
+  }
+  if (observed === undefined || !isTagListNeverRead(observed, record, aws)) return record;
   const rest = { ...observed };
   delete rest['Tags'];
   return {
@@ -233,4 +253,82 @@ export function withFailedTagCaptureUnread(record: ResourceState, aws: Bag): Res
     observedProperties: rest,
     unreadKeysAtCapture: [...unreadAtCaptureOf(record), 'Tags'],
   };
+}
+
+function isTagListNeverRead(baseline: Bag, record: ResourceState, aws: Bag): boolean {
+  if (!TAGS_ONCE_RECORDED_EMPTY.has(record.resourceType)) return false;
+  const captured = hasOwnKey(baseline, 'Tags') ? baseline['Tags'] : undefined;
+  if (!Array.isArray(captured) || captured.length > 0) return false;
+  const holdsTags = (value: unknown): boolean =>
+    typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+  return holdsTags(record.properties?.['Tags']) && holdsTags(aws['Tags']);
+}
+
+/** The same for the tags of a replica, whose note leaves out the whole replica. */
+function withFailedReplicaTagCaptureUnread(record: ResourceState, aws: Bag): ResourceState {
+  const known = unreadAtCaptureOf(record);
+  const unread = [...replicaTagsNeverRead(record.observedProperties, record, aws).keys()]
+    .map((region) => `Replicas[Region=${region}]`)
+    .filter((note) => !known.includes(note));
+  return unread.length === 0 ? record : { ...record, unreadKeysAtCapture: [...known, ...unread] };
+}
+
+/** The declared tags of each replica recorded with none while AWS holds some, by Region. */
+function replicaTagsNeverRead(
+  baseline: Bag | undefined,
+  record: ResourceState,
+  aws: Bag
+): Map<string, unknown[]> {
+  const [observed, declared, live] = [baseline, record.properties, aws].map(tagsByReplica);
+  return new Map(
+    [...declared!].filter(
+      ([region, tags]) =>
+        tags.length > 0 && observed!.get(region)?.length === 0 && live!.get(region)?.length
+    )
+  );
+}
+
+function replicasOf(bag: Bag | undefined): Bag[] {
+  const replicas = bag?.['Replicas'];
+  return (Array.isArray(replicas) ? (replicas as unknown[]) : []).filter(
+    (replica): replica is Bag => typeof replica === 'object' && replica !== null
+  );
+}
+
+function tagsByReplica(bag: Bag | undefined): Map<string, unknown[]> {
+  const out = new Map<string, unknown[]>();
+  for (const { Region: region, Tags: tags } of replicasOf(bag)) {
+    if (typeof region === 'string' && Array.isArray(tags)) out.set(region, tags as unknown[]);
+  }
+  return out;
+}
+
+/** Holds a replica whose tags the baseline never read to its declared tags, for a new capture. */
+export function putDeclaredTagsWhereNeverRead(record: ResourceState, aws: Bag): void {
+  const { observedProperties, resourceType } = record;
+  if (resourceType !== 'AWS::DynamoDB::GlobalTable' || observedProperties === undefined) return;
+  record.observedProperties = withDeclaredTagsWhereNeverRead(observedProperties, record, aws);
+}
+
+/**
+ * `baseline`, an earlier one of `record`, with the declared tags where it says "none" for a read that
+ * failed: a later one merged into it then shows which of them were removed since.
+ */
+export function withDeclaredTagsWhereNeverRead(
+  baseline: Bag,
+  record: ResourceState,
+  aws: Bag
+): Bag {
+  if (record.resourceType !== 'AWS::DynamoDB::GlobalTable') {
+    return isTagListNeverRead(baseline, record, aws)
+      ? { ...baseline, Tags: structuredClone(record.properties['Tags']) }
+      : baseline;
+  }
+  const tags = replicaTagsNeverRead(baseline, record, aws);
+  if (tags.size === 0) return baseline;
+  const Replicas = replicasOf(baseline).map((replica) => {
+    const declared = tags.get(replica['Region'] as string);
+    return declared === undefined ? replica : { ...replica, Tags: structuredClone(declared) };
+  });
+  return { ...baseline, Replicas };
 }
