@@ -9,7 +9,6 @@ const { wrap } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),
 }));
-vi.mock('@aws-sdk/client-auto-scaling', (orig) => wrap(orig, 'AutoScalingClient'));
 vi.mock('@aws-sdk/client-cloudwatch-logs', (orig) => wrap(orig, 'CloudWatchLogsClient'));
 vi.mock('@aws-sdk/client-docdb', (orig) => wrap(orig, 'DocDBClient'));
 vi.mock('@aws-sdk/client-dynamodb', (orig) => wrap(orig, 'DynamoDBClient'));
@@ -26,6 +25,7 @@ vi.mock('@aws-sdk/client-neptune', (orig) => wrap(orig, 'NeptuneClient'));
 vi.mock('@aws-sdk/client-rds', (orig) => wrap(orig, 'RDSClient'));
 vi.mock('@aws-sdk/client-s3', (orig) => wrap(orig, 'S3Client'));
 vi.mock('@aws-sdk/client-s3-control', (orig) => wrap(orig, 'S3ControlClient'));
+vi.mock('@aws-sdk/client-s3tables', (orig) => wrap(orig, 'S3TablesClient'));
 vi.mock('@aws-sdk/client-s3vectors', (orig) => wrap(orig, 'S3VectorsClient'));
 vi.mock('@aws-sdk/client-ssm', (orig) => wrap(orig, 'SSMClient'));
 vi.mock('@aws-sdk/client-sts', (orig) => wrap(orig, 'STSClient'));
@@ -52,6 +52,7 @@ import { CASES_18 } from './sdk-wire-cases-18.js';
 import { CASES_19 } from './sdk-wire-cases-19.js';
 import { CASES_GAMELIFT } from './sdk-wire-cases-gamelift.js';
 import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
+import { S3TABLES_CASES } from './sdk-wire-cases-7-s3tables.js';
 import { LAMBDA_CASES } from './sdk-wire-cases-7-lambda.js';
 import { CASES_IAM_SECRETS } from './sdk-wire-cases-iam-secrets.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
@@ -64,6 +65,7 @@ import {
 } from '../../../src/deployment/rollback-executor/recreate-marker.js';
 import { RECREATE_MARKER_TAG_KEY } from '../../../src/deployment/rollback-executor/recreate-marker-tag.js';
 import { NoSuchEntityException } from '@aws-sdk/client-iam';
+import { NotFoundException } from '@aws-sdk/client-s3tables';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const TOKEN = '0b7c2f1e-token';
@@ -98,6 +100,7 @@ const cases = [
   ...CASES_18,
   ...CASES_19,
   ...LAMBDA_CASES,
+  ...S3TABLES_CASES,
   ...CASES_IAM_SECRETS,
   BUS_CASE,
 ];
@@ -131,14 +134,8 @@ const dbReads = (id: string): Record<string, OutputOverride> => ({
 const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => {
   if (/::(RDS|DocDB|Neptune)::/.test(type)) return dbReads(id);
   switch (type) {
-    case 'AWS::AutoScaling::AutoScalingGroup':
-      return {
-        DescribeAutoScalingGroupsCommand: () => ({
-          AutoScalingGroups: [
-            { AutoScalingGroupName: id, AutoScalingGroupARN: 'arn:g', Instances: [], Tags: LIST },
-          ],
-        }),
-      };
+    case 'AWS::S3Tables::TableBucket':
+      return { ListTagsForResourceCommand: () => ({ tags: MAP }) };
     case 'AWS::S3Express::DirectoryBucket':
       return { ListTagsForResourceCommand: () => ({ Tags: LIST }) };
     case 'AWS::ElastiCache::CacheCluster':
@@ -378,6 +375,12 @@ const BARE_COPY_READS = (type: string, id: string, bag: Bag): Record<string, Out
           ],
         }),
       };
+    case 'AWS::S3Tables::TableBucket':
+      return {
+        GetTableBucketMetricsConfigurationCommand: () => {
+          throw new NotFoundException({ message: 'none', $metadata: {} });
+        },
+      };
     case 'AWS::IAM::User':
       return {
         GetLoginProfileCommand: () => {
@@ -412,7 +415,11 @@ async function withoutWaits<T>(run: () => Promise<T>): Promise<T> {
     let settled = false;
     const work = run().finally(() => (settled = true));
     work.catch(() => undefined);
-    for (let i = 0; i < 2000 && !settled; i++) await vi.advanceTimersByTimeAsync(5000);
+    // Real turns between the steps: a module the work imports loads on the real event loop.
+    while (!settled) {
+      await vi.advanceTimersByTimeAsync(5000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     return await work;
   } finally {
     clock.mockRestore();
@@ -442,8 +449,24 @@ const scopeOf = (
 
 const CREATING_COMMAND = /^(Create|Put|Restore)/;
 
-/** Types with a case whose `create()` writes after the creating call: a case that loses it is seen. */
-const WRITES_LATER = new Set<string>();
+const commandNames = (lines: readonly string[]): string[] =>
+  lines.map((line) => (JSON.parse(line) as [string])[0]);
+
+/** The creating command `create()` sends, and the writes it sends after it. */
+async function writesOfCreate(
+  provider: ResourceProvider,
+  type: string,
+  arm: Pick<TypeCase, 'arm' | 'physicalId'>,
+  bag: Bag
+): Promise<{ creating: string | undefined; later: string[] }> {
+  const made = await record(() => {
+    armFor(arm as TypeCase, {});
+    return provider.create('L', type, structuredClone(bag), { replayingState: true });
+  });
+  const sent = commandNames(inputsOfOutcome(made));
+  const at = sent.findIndex((n) => CREATING_COMMAND.test(n));
+  return { creating: sent[at], later: sent.slice(at + 1) };
+}
 
 describe('the re-create marker through every listed provider (#9625)', () => {
   it('has a case for every listed type', () => {
@@ -490,15 +513,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
 
           it(`${name}: a copy killed right after its create gets every later write`, async () => {
             const provider = c.provider();
-            const made = await record(() => {
-              armFor(arm as TypeCase, {});
-              return provider.create('L', type, structuredClone(bag), { replayingState: true });
-            });
-            const names = (lines: readonly string[]): string[] =>
-              lines.map((line) => (JSON.parse(line) as [string])[0]);
-            const sent = names(inputsOfOutcome(made));
-            const later = sent.slice(sent.findIndex((n) => CREATING_COMMAND.test(n)) + 1);
-            if (later.length > 0) WRITES_LATER.add(type);
+            const { creating, later } = await writesOfCreate(provider, type, arm, bag);
             const completed = await withoutWaits(() =>
               record(() => {
                 armFor(arm as TypeCase, {});
@@ -508,10 +523,10 @@ describe('the re-create marker through every listed provider (#9625)', () => {
               })
             );
             expect(completed, JSON.stringify(completed)).toMatchObject({ threw: false });
-            const wrote = names(inputsOfOutcome(completed));
+            const wrote = commandNames(inputsOfOutcome(completed));
             expect(later.filter((n) => !wrote.includes(n) && !DECLARES_NOTHING(n, bag))).toEqual([]);
             // Never a second copy.
-            expect(wrote).not.toContain(sent.find((n) => CREATING_COMMAND.test(n)));
+            expect(wrote).not.toContain(creating);
           });
 
           it(`${name}: removing the marker writes only that tag`, async () => {
@@ -533,7 +548,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
               line.includes(RECREATE_MARKER_TAG_KEY)
             );
             expect(removals).toHaveLength(1);
-            expect(removals[0]).toMatch(/^\["(Untag|RemoveTags|DeleteTags)/);
+            expect(removals[0]).toMatch(/^\["(Untag|RemoveTags)/);
             const settled = await record(() => {
               armFor(arm as TypeCase, bag);
               return provider.update(
@@ -621,23 +636,36 @@ describe('the re-create marker through every listed provider (#9625)', () => {
     ['AWS::Kinesis::Stream', 'DescribeStreamSummaryCommand', { StreamDescriptionSummary: { StreamStatus: 'CREATING' } }],
     ['AWS::KinesisFirehose::DeliveryStream', 'DescribeDeliveryStreamCommand', { DeliveryStreamDescription: { DeliveryStreamStatus: 'CREATING' } }],
     ['AWS::Lambda::Function', 'GetFunctionCommand', { Configuration: { State: 'Pending' } }],
+    ['AWS::Lambda::Function', 'GetFunctionCommand', { Configuration: { State: 'Failed' } }],
+    ['AWS::Lambda::Function', 'GetFunctionConfigurationCommand', { State: 'Failed' }],
   ])('%s: a copy AWS is still creating is refused', async (type, command, answer) => {
     const c = cases.find((candidate) => candidate.resourceType === type)!;
     const outcome = await withoutWaits(() =>
       record(() => {
         armFor({ physicalId: c.physicalId, arm: c.bags[0]!.arm ?? c.arm } as TypeCase, {});
-        addOutputOverrides({ [command]: () => answer as Record<string, unknown> });
+        addOutputOverrides({
+          // Only a Managed Instances function has a published version to wait for.
+          GetFunctionCommand: () => ({ Configuration: { State: 'Active', CapacityProviderConfig: {} } }),
+          [command]: () => answer as Record<string, unknown>,
+        });
         return completeMarkedCopy(scopeOf(c.provider(), type, c.physicalId, c.bags[0]!.bag), undefined);
       })
     );
-    expect(JSON.stringify(outcome)).toContain('An earlier rollback re-created');
+    expect(JSON.stringify(outcome)).toMatch(/and AWS (reports it as|is still creating it)/);
     expect(inputsOfOutcome(outcome)).toEqual([]);
   });
 
-  it('the cases above exercise a later write for each type that has one', () => {
-    expect([...WRITES_LATER].sort()).toMatchInlineSnapshot(`
+  it('the cases above exercise a later write for each type that has one', async () => {
+    const writesLater = new Set<string>();
+    for (const c of cases.filter((candidate) => RECREATE_MARKER_TYPES.has(candidate.resourceType))) {
+      for (const b of c.bags) {
+        const arm = { arm: b.arm ?? c.arm, physicalId: c.physicalId };
+        const { later } = await writesOfCreate(c.provider(), c.resourceType, arm, b.bag);
+        if (later.length > 0) writesLater.add(c.resourceType);
+      }
+    }
+    expect([...writesLater].sort()).toMatchInlineSnapshot(`
       [
-        "AWS::AutoScaling::AutoScalingGroup",
         "AWS::DocDB::DBCluster",
         "AWS::DynamoDB::Table",
         "AWS::ECR::Repository",
@@ -652,6 +680,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
         "AWS::RDS::DBCluster",
         "AWS::RDS::DBInstance",
         "AWS::S3Express::DirectoryBucket",
+        "AWS::S3Tables::TableBucket",
         "AWS::S3Vectors::VectorBucket",
       ]
     `);

@@ -1,3 +1,4 @@
+import { isPlainObject } from '../secret-redaction/rules.js';
 import { deepEqual } from './plan/classify.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
@@ -46,7 +47,6 @@ const MAX_TAGS = 50;
  * `update()` can write too, or a half-made copy is recorded as whole: no other type may be added.
  */
 export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
-  'AWS::AutoScaling::AutoScalingGroup',
   'AWS::DocDB::DBCluster',
   'AWS::DocDB::DBInstance',
   'AWS::DocDB::DBSubnetGroup',
@@ -72,6 +72,7 @@ export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::RDS::DBProxyEndpoint',
   'AWS::RDS::DBSubnetGroup',
   'AWS::S3Express::DirectoryBucket',
+  'AWS::S3Tables::TableBucket',
   'AWS::S3Vectors::VectorBucket',
   'AWS::SSM::Document',
 ]);
@@ -203,12 +204,15 @@ export async function completeMarkedCopy(
     }
     const cmp = await sentValueComparator(provider, oldType, physicalId, desired);
     const sent = sentDesiredOf(cmp, desired);
+    const unheld = (key: string, shown: Record<string, unknown>): boolean =>
+      sentValueUnheld(cmp, key, desired, sent, shown, physicalId);
     missing = [...names]
       .filter(
         (key) =>
           !Object.hasOwn(live, key) ||
-          (sentValueUnheld(cmp, key, desired, sent, live, physicalId) &&
-            !holdsEveryEntry(desired[key], live[key]))
+          (unheld(key, live) &&
+            (!Array.isArray(live[key]) ||
+              unheld(key, { ...live, [key]: declaredPart(desired[key], live[key]) })))
       )
       .sort();
     for (const key of missing) {
@@ -242,27 +246,27 @@ export async function completeMarkedCopy(
   };
 }
 
-/** Never read back, and always part of the creating call: re-sending it would only redeploy it. */
-const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Attachments', 'Code']);
+/** Always part of the creating call, and never read back or not as sent: do not re-send it. */
+const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Attachments', 'Code', 'Content']);
 
-const heldEntry = (declared: unknown, live: readonly unknown[]): boolean =>
-  live.some((entry) => deepEqual(entry, declared));
-
-function holdsEveryEntry(declared: unknown, live: unknown): boolean {
-  return (
-    Array.isArray(declared) &&
-    Array.isArray(live) &&
-    declared.every((entry) => heldEntry(entry, live))
-  );
-}
-
-/** What AWS holds of a declared value; an object is left out, since its members can be another's. */
+/** What AWS holds of a declared value, without the entries and members another owner added. */
 function declaredPart(declared: unknown, live: unknown): unknown {
   if (live === undefined || live === null) return undefined;
   if (Array.isArray(live)) {
-    return Array.isArray(declared) ? declared.filter((entry) => heldEntry(entry, live)) : undefined;
+    return Array.isArray(declared)
+      ? live.filter((entry) => declared.some((own) => deepEqual(own, entry)))
+      : undefined;
   }
-  return typeof live === 'object' ? undefined : live;
+  if (!isPlainObject(live)) return live;
+  if (!isPlainObject(declared)) return undefined;
+  return Object.fromEntries(
+    Object.keys(declared)
+      .map((key) => [
+        key,
+        declaredPart(declared[key], Object.hasOwn(live, key) ? live[key] : undefined),
+      ])
+      .filter(([, value]) => value !== undefined)
+  );
 }
 
 async function inTransition(s: MarkedCopyScope, names: ReadonlySet<string>): Promise<boolean> {

@@ -11,6 +11,7 @@ import {
   RECREATE_MARKER_TAG_KEY,
   withoutRecreateMarkerTag,
 } from '../../../src/deployment/rollback-executor/recreate-marker-tag.js';
+import { removeLeftoverMarker } from '../../../src/deployment/rollback-executor/replay-failed-replaced-deleted.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
@@ -121,7 +122,7 @@ describe('completing a half-made copy (#9625)', () => {
     return { desired, previous, context };
   };
 
-  it('sends what AWS lacks or holds differently, never a create-only key, Code, Attachments or Tags', async () => {
+  it('sends what AWS lacks or holds differently, never a create-only key, Code, Content, Attachments or Tags', async () => {
     live = { Path: '/p/', Description: 'aws' };
     const desired = {
       RoleName: 'r',
@@ -129,6 +130,7 @@ describe('completing a half-made copy (#9625)', () => {
       Description: 'declared',
       MaxSessionDuration: 7200,
       Code: { ZipFile: 'z' },
+      Content: 'c',
       Attachments: [{ Key: 'SourceUrl', Values: ['s3://b/k'] }],
       Tags: [{ Key: 'k', Value: 'v' }],
       Unset: undefined,
@@ -150,12 +152,25 @@ describe('completing a half-made copy (#9625)', () => {
     const desired = { Attached: ['a'], Inline: [{ N: 'x', D: 1 }, { N: 'y', D: 2 }], Doc: { mine: 3 } };
     await completeMarkedCopy(scope(desired), 'new');
     const { previous, context } = call();
-    expect(previous).toEqual({ Attached: ['a'], Inline: [{ N: 'x', D: 1 }] });
+    expect(previous).toEqual({ Attached: ['a'], Inline: [{ N: 'x', D: 1 }], Doc: { mine: 1 } });
     expect([...context.unsettledProperties!]).toEqual(['Doc', 'Inline']);
     provider.update.mockClear();
     live = { Attached: ['foreign', 'a'] };
     await completeMarkedCopy(scope({ Attached: ['a'] }), 'new');
     expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  it('sends an ordered list AWS holds in another order, foreign entries or not', async () => {
+    for (const layers of [
+      ['b', 'a'],
+      ['b', 'foreign', 'a'],
+    ]) {
+      provider.update.mockClear();
+      live = { Layers: layers };
+      const s = scope({ Layers: ['a', 'b'] });
+      await completeMarkedCopy({ ...s, oldType: 'AWS::Lambda::Function' }, 'new');
+      expect(call().previous).toEqual({ Layers: ['b', 'a'] });
+    }
   });
 
   it('refuses a copy whose status is not the one its create waits for', async () => {
@@ -219,5 +234,33 @@ describe('completing a half-made copy (#9625)', () => {
     expect(previous).toEqual({ A: 1, Tags: [{ Key: KEY, Value: 't' }] });
     expect(context.recordedAttributes).toEqual({ RoleId: 'new' });
     expect(logger.warn.mock.calls.flat().join('\n')).toContain(`keeps the tag ${KEY}`);
+  });
+});
+
+describe('a leftover tag is looked for only on the copy this op restored (#9625)', () => {
+  const record = { physicalId: 'r', resourceType: TYPE, properties: {}, attributes: {}, dependencies: [] };
+  const leftover = (over: { options?: Bag; record?: Bag }): Promise<void> => {
+    const s = scope({});
+    return removeLeftoverMarker({
+      op: { ...s.op, recreateToken: 't', oldDeletedBeforeCreate: true, previousState: record },
+      stateResources: { R: { ...record, ...over.record } },
+      ctx: { ...s.ctx, providerRegistry: { getProvider: () => provider } },
+      secrets: new Map(),
+      mask: s.mask,
+      stackName: 'S',
+      options: over.options ?? {},
+    } as unknown as Parameters<typeof removeLeftoverMarker>[0]);
+  };
+
+  it('reads it there, and sends nothing for a destroy, another id or another type', async () => {
+    await leftover({});
+    expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
+    provider.readCurrentState.mockClear();
+    await leftover({ options: { forDestroy: true } });
+    await leftover({ options: { isInterrupted: () => true } });
+    await leftover({ record: { physicalId: 'other' } });
+    await leftover({ record: { resourceType: 'AWS::IAM::User' } });
+    expect(provider.readCurrentState).not.toHaveBeenCalled();
+    expect(provider.update).not.toHaveBeenCalled();
   });
 });
