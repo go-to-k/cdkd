@@ -100,9 +100,9 @@ describe('a failed update holds what its attempt may read until its revert lands
   });
 });
 
-describe('a read only a DependsOn names holds nothing; a value read holds every kind', () => {
-  // Gate sends nothing spelling Holder's ids; `orderingOnly` says its read of Holder is a DependsOn.
-  const gate = (held: Record<string, unknown>, orderingOnly?: string[]): FailedOperation =>
+describe('a journaled read holds every kind, a DependsOn-only one included', () => {
+  // Gate sends nothing spelling Holder's ids: a hand-built name or a derived value may still name it.
+  const gate = (held: Record<string, unknown>): FailedOperation =>
     ({
       logicalId: 'Gate',
       changeType: 'UPDATE',
@@ -112,7 +112,6 @@ describe('a read only a DependsOn names holds nothing; a value read holds every 
       previousState: { physicalId: 'gate-1', resourceType: 'Custom::Gate', properties: { Fail: 'no' }, attributes: {}, dependencies: ['Holder'] },
       attemptedProperties: { Fail: 'yes', Encoded: 'aG9sZGVyLTk=' },
       reads: ['Holder'],
-      ...(orderingOnly !== undefined && { orderingOnly }),
       ...held,
     }) as unknown as FailedOperation;
   const holders = (op: FailedOperation, kind: GatedDeleteKind) => {
@@ -125,8 +124,6 @@ describe('a read only a DependsOn names holds nothing; a value read holds every 
   for (const held of [{ acceptedWrite: true }, { ownUpdateMarked: true }, { pendingCloudControlRequest: { requestToken: 'r' } }]) {
     for (const kind of KINDS) {
       it(`${kind}, ${Object.keys(held)[0]}`, () => {
-        expect(holders(gate(held, ['Holder']), kind)).toEqual([]);
-        // A value derived from Holder's id (Fn::Base64 of its Ref) spells nothing, so the read holds.
         expect(holders(gate(held), kind)).toEqual(['Gate']);
       });
     }

@@ -710,10 +710,13 @@ aws ssm put-parameter --name "${ROOT}/block-holder-delete" --value yes --type St
 echo "    OK: PREMISE — ${HOLDER_ID} on ${HOLDER_9} (Delete blocked), ${CR_ID} on ${NAME_9}"
 
 echo "==> Phase 2h: cdkd rollback keeps ${NAME_9}, which ${HOLDER_9}, left live with no record, still reads"
+# --revert-failed: Gate's failed update, left unreverted, would hold every id of Holder it orders
+# after, and the id Holder moves off would never be sent its Delete.
 set +e
 HR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --revert-failed \
   --force 2>&1)
 HR_RC=$?
 set -e
