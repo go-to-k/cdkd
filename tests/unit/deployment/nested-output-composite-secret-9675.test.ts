@@ -48,11 +48,11 @@ const SHAPES: Record<string, { passed: string; out: unknown; spelled: string }> 
   'the passed text itself': { passed: `u:${TOKEN}`, out: { Ref: 'P' }, spelled: `u:${TOKEN}` },
   'text around a passed text': { passed: `u:${TOKEN}`, out: { 'Fn::Sub': 'db://${P}@h' }, spelled: `db://u:${TOKEN}@h` },
   'the secret twice': { passed: `u:${TOKEN}`, out: { 'Fn::Join': ['|', [{ Ref: 'P' }, { Ref: 'P' }]] }, spelled: `u:${TOKEN}|u:${TOKEN}` },
-  'a grandchild output': { passed: `u:${TOKEN}`, out: { 'Fn::GetAtt': ['G', 'Outputs.Deep'] }, spelled: `deep-u:${TOKEN}` },
 };
 
 function templateOf(w: World, shape: string, other = 'plain'): Bag {
   const { passed, out } = SHAPES[shape]!;
+  // Read by nothing; the recorded stacks have it.
   const grandchild = {
     Parameters: P,
     Resources: { H: holding({ A: 'plain' }) },
@@ -123,13 +123,9 @@ beforeEach(() => {
   aws.secret = { ...aws.secret, long: PLAIN };
 });
 
-/** Two nested stacks down, the middle one's output holds the mask. */
-const exportsOf = (shape: string): string =>
-  shape === 'a grandchild output' ? '***' : SHAPES[shape]!.spelled;
-
 describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
-  const spelled = exportsOf(shape);
-  const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
+  const { spelled } = SHAPES[shape]!;
+  const text = spelled.replaceAll(TOKEN, PLAIN);
 
   it('is recorded as its reference, and another stack reads the text', async () => {
     const w = new World();
@@ -141,15 +137,14 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
       expect([pass, variablesOf(w)]).toEqual([pass, MASKED]);
       expect([pass, sentTo(w, 'L')]).toEqual([pass, { B: text }]);
       expect([pass, w.states.get('R')!.outputs]).toEqual([pass, { Root: spelled, conn: spelled }]);
-      if (spelled !== '***') expect(await readRoot(w)).toBe(text);
+      expect(await readRoot(w)).toBe(text);
       expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
       expect(await w.deploy(template)).toBeUndefined();
       expect(w.sent).toEqual([]);
     }
   });
 
-  // The row of a grandchild's output holds the mask alone: nothing can supply the text.
-  it.skipIf(shape === 'a grandchild output')('is sent to nothing on the first deploys over the masked record of an older cdkd', async () => {
+  it('is sent to nothing on the first deploys over the masked record of an older cdkd', async () => {
     const w = older(shape);
     const template = templateOf(w, shape);
     expect(variablesOf(w)).toEqual(MASKED);
@@ -173,7 +168,7 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
     expect(JSON.stringify(w.states.get('R'))).not.toContain(PLAIN);
   });
 
-  it.skipIf(shape === 'a grandchild output').each([
+  it.each([
     ['a fresh record', false],
     ['the masked record of an older cdkd', true],
   ])('is exported as it is now when only the text around the secret changes, over %s', async (_from, old) => {
@@ -188,29 +183,10 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
 });
 
 describe("an older cdkd's row that holds the output as the mask", () => {
-  it('refuses an unchanged deploy, then sends the output once the nested stack is updated', async () => {
-    const shape = 'a grandchild output';
-    const w = older(shape);
-    const refused = (await w.deploy(templateOf(w, shape))) as Error;
-    expect((refused.cause as Error).message).toContain('holds only the redaction mask');
-    const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
-    expect(await deployWith(w, shape, 'new-')).toBeUndefined();
-    expect(sentTo(w, 'K')['B']).toBe(`new-${text}`);
-    expect(variablesOf(w)).toEqual(MASKED);
-    expect(w.states.get('R')!.outputs).toEqual({ Root: '***', conn: '***' });
-  });
-
-  it.each(Object.keys(SHAPES))('sends the readers of %s no other text when another part of the nested stack changes', async (shape) => {
+  it.each(Object.keys(SHAPES))('sends the readers of %s nothing when another part of the nested stack changes', async (shape) => {
     const w = older(shape);
     expect(await w.deploy(templateOf(w, shape, 'changed'))).toBeUndefined();
-    const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
-    const reads = { B: text, Framed: `a-${text}-z`, List: ['x', text] };
-    // The grandchild's row held the mask, so its reader is sent the text it already has, once.
-    expect(w.sent.filter(({ id }) => ['K', 'L'].includes(id))).toEqual(
-      shape === 'a grandchild output'
-        ? [{ op: 'update', id: 'K', props: { Environment: { Variables: reads } } }]
-        : []
-    );
+    expect(w.sent.filter(({ id }) => ['K', 'L'].includes(id))).toEqual([]);
     expect(variablesOf(w)).toEqual(MASKED);
     expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
   });

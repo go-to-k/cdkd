@@ -64,6 +64,15 @@ describe('marking a leaf by comparing what is stored with what was sent', () => 
     );
   });
 
+  it('marks every reference of a leaf that holds many, each padded and trimmed', () => {
+    const many = Array.from({ length: 12 }, (_, i) => [TOKEN.replace('}}', `v${i}}}`), ` pad-${i}\n`] as [string, string]);
+    const stored = many.map(([token]) => token).join(',');
+    const sent = many.map(([, text]) => text.trim()).join(',');
+    expect(marksOf({ A: stored }, { A: sent }, bagOf(...many))).toEqual(
+      Object.fromEntries(many.map(([token]) => [token, { '/properties/A': 'both' }]))
+    );
+  });
+
   it('marks each reference of a leaf by itself, and escapes a key', () => {
     const bag = bagOf([TOKEN, PADDED], [OTHER, 'plain-other']);
     expect(marksOf({ 'a/b~': [`${TOKEN}${OTHER}`] }, { 'a/b~': ['secret-textplain-other'] }, bag)).toEqual({
