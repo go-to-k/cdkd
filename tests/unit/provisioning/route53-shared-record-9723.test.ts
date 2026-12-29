@@ -11,7 +11,11 @@ import {
   withStackRecords,
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
-import { withPriorAttempts } from '../../../src/deployment/prior-attempt-scope.js';
+import {
+  isRefusedBeforeApplying,
+  priorAttemptLookup,
+  withPriorAttempts,
+} from '../../../src/deployment/prior-attempt-scope.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
 
 /** Live record sets by zone, refusing what Route 53 refuses. */
@@ -53,6 +57,7 @@ beforeEach(() => {
     [OTHER_ZONE, new Map()],
   ]);
   aws.changes = [];
+  send.mockClear();
   send.mockImplementation(async ({ constructor, input }: FakeCommand) => {
     const zone = aws.zones.get(input.HostedZoneId ?? '')!;
     switch (constructor.name) {
@@ -368,5 +373,117 @@ describe('review findings (#9723)', () => {
     );
     expect(live('elsewhere.example.com')).toBe('moved');
     expect(live()).toBe('two');
+  });
+
+  describe('a rename whose new name is already live', () => {
+    const from = gone(RECORD, 'one');
+    const to = state('Gone', { type: RECORD }, member('moved', 'elsewhere.example.com'));
+    const renamed = () =>
+      beside({ Holder: state('Holder', { type: RECORD }, member('two')) }, true, () =>
+        new Route53Provider().update('Gone', from.physicalId, RECORD, to.properties, from.properties)
+      );
+    const attempts = () => priorAttemptLookup('Gone', async () => []);
+
+    it('is refused, and the refusal is no evidence of ownership', async () => {
+      put(member('two'));
+      put(member('moved', 'elsewhere.example.com'));
+      const lookup = attempts();
+      const refusal = await withPriorAttempts(lookup, () => renamed().catch((e: unknown) => e));
+      expect(isRefusedBeforeApplying(refusal, 'Gone')).toBe(true);
+      expect(lookup.possiblyLanded()).toBe(false);
+    });
+
+    it('is its own write after an answer that was lost', async () => {
+      put(member('two'));
+      const lookup = attempts();
+      const real = send.getMockImplementation()!;
+      send.mockImplementation(async (command: FakeCommand) => {
+        const reply = await real(command);
+        if (command.constructor.name !== 'ChangeResourceRecordSetsCommand') return reply;
+        send.mockImplementation(real);
+        throw Object.assign(new Error('InternalError'), { name: 'InternalError', $fault: 'server' });
+      });
+      await withPriorAttempts(lookup, async () => {
+        await expect(renamed()).rejects.toThrow('InternalError');
+        await renamed();
+      });
+      expect(live('elsewhere.example.com')).toBe('moved');
+      expect(live()).toBe('two');
+    });
+  });
+
+  it('waits for a record whose properties are not resolved yet', async () => {
+    put(member('one'));
+    const others: Record<string, ResourceState> = {};
+    let settle!: (landed: boolean) => void;
+    const settled = new Promise<boolean>((resolve) => (settle = resolve));
+    const waiting = new Set<string>();
+    const run = withStackRecords(
+      {
+        live: () => Object.entries(others),
+        survivors: () => Object.entries(others),
+        writtenFreshThisRun: () => true,
+        waiting,
+        inFlight: () => [
+          { logicalId: 'Taker', resourceType: RECORD, properties: () => undefined, settled },
+        ],
+      } as unknown as StackRecordsView,
+      () => REMOVALS.update(gone(GROUP, 'one'))
+    );
+    await vi.waitFor(() => expect(waiting.has('Gone')).toBe(true));
+    put(member('two'));
+    others['Taker'] = state('Taker', { type: RECORD }, member('two'));
+    settle(true);
+    await run;
+    expect(live()).toBe('two');
+  });
+
+  it('a rename back does not write over a kept record when the other name is already gone', async () => {
+    put(member('two'));
+    const after = state('Back', { type: RECORD }, member('one', 'elsewhere.example.com'));
+    await expect(
+      withStackRecords(
+        replayStackRecordsView(
+          { Taker: state('Taker', { type: RECORD }, member('two')) },
+          new Set(['Taker'])
+        ),
+        () =>
+          new Route53Provider().update('Back', after.physicalId, RECORD, state('Back', { type: RECORD }, member('one')).properties, after.properties, { replayingState: true } as never)
+      )
+    ).rejects.toThrow();
+    expect(live()).toBe('two');
+  });
+
+  it('a rollback does not write over a record whose holder may be in another zone', async () => {
+    put(member('unrelated'));
+    const elsewhere = state('Taker', { type: RECORD, zoneByName: true }, member('two'));
+    elsewhere.properties = { ...member('two'), HostedZoneId: '***' };
+    const back = state('Back', { type: RECORD }, member('one'));
+    await expect(
+      withStackRecords(replayStackRecordsView({ Taker: elsewhere }), () =>
+        new Route53Provider().create('Back', RECORD, back.properties, { replayingState: true } as never)
+      )
+    ).rejects.toThrow();
+    expect(live()).toBe('unrelated');
+  });
+
+  it('a value change looks for no other holder', async () => {
+    put(member('two'));
+    const lookedUp = { ...state('Other', SHAPES['a migrated record set naming its zone by name']!, member('x')) };
+    const now = gone(RECORD, 'two');
+    await withStackRecords(replayStackRecordsView({ Other: lookedUp }), () =>
+      new Route53Provider().update('Gone', now.physicalId, RECORD, gone(RECORD, 'one').properties, now.properties, { replayingState: true } as never)
+    );
+    expect(live()).toBe('one');
+    expect(send.mock.calls.map(([c]) => (c as FakeCommand).constructor.name)).not.toContain('ListHostedZonesByNameCommand');
+  });
+
+  it('a migrated record whose value is masked is handed over by its declared zone', async () => {
+    put(member('two'));
+    const migrated = { ...gone(RECORD, '***'), physicalId: NAME };
+    await beside({ Holder: state('Holder', { type: RECORD }, member('one')) }, false, () =>
+      REMOVALS.delete(migrated)
+    );
+    expect(live()).toBe('one');
   });
 });

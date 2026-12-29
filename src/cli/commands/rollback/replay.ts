@@ -776,6 +776,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     revisionMoves,
                     ...journalStamps(journal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
+                    orphanLogicalIds,
                   };
                   if (failedToReplay.length > 0) {
                     const failedResult = await firstFailedOpPass(

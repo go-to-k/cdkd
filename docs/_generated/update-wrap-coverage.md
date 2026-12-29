@@ -13,16 +13,20 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 ## Summary
 
 - Provider classes with `update()`: **114**
-- Wrapped: **105**
+- Wrapped: **104**
 - No AWS call in update(): **9**
-- **Unwrapped-send gaps (blocks CI): 0**
+- **Unwrapped-send gaps (blocks CI): 1**
 - **Unguarded wraps (blocks CI): 0**
 - Allow-listed known gaps (does NOT block CI): **0**
 - **Unresolved callees (verdict not trustworthy, blocks CI): 0**
 
-## Gaps
+## Unwrapped-send gaps — BLOCKS CI
 
-None. Every provider `update()` either makes no AWS call or wraps every reachable `send` in a `ProvisioningError`, with typed errors passed through.
+Wrap the AWS call so an SDK failure surfaces as `ProvisioningError` (`resourceType` / `logicalId` / `physicalId` / `cause`), matching the same provider's `create()`. Remember the typed pass-through.
+
+| Provider class | File | Methods with an unwrapped `send` |
+| --- | --- | --- |
+| `Route53Provider` | `route53-provider.ts` | `findLiveRecordSet`, `updateRecordSet` |
 
 ## Full classification
 
@@ -118,7 +122,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `RDSDBProxyTargetGroupProvider` | `rds-dbproxy-targetgroup-provider.ts` | wrapped |
 | `EmulatorRDSParameterGroupProvider` | `rds-parameter-group-provider.ts` | wrapped |
 | `RDSProvider` | `rds-provider.ts` | wrapped |
-| `Route53Provider` | `route53-provider.ts` | wrapped |
+| `Route53Provider` | `route53-provider.ts` | gap |
 | `S3BucketPolicyProvider` | `s3-bucket-policy-provider.ts` | wrapped |
 | `S3BucketProvider` | `s3-bucket-provider.ts` | wrapped |
 | `S3DirectoryBucketProvider` | `s3-directory-bucket-provider.ts` | wrapped |

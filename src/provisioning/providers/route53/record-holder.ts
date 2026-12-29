@@ -116,7 +116,11 @@ export async function recordSetHolders(
   for (const sibling of [...(view.inFlight?.() ?? [])]) {
     if (sibling.logicalId === logicalId || !RECORD_TYPES.has(sibling.resourceType)) continue;
     const properties = sibling.properties();
-    if (properties === undefined) continue;
+    if (properties === undefined) {
+      // Which record it will write is not known yet.
+      await awaitInFlightSibling(view, logicalId, sibling);
+      continue;
+    }
     const writing = { resourceType: sibling.resourceType, physicalId: '', properties };
     const entry: Holder = [sibling.logicalId, writing as unknown as ResourceState];
     if ((await heldMember(provider, entry, zone, key)) !== undefined) {
@@ -136,19 +140,32 @@ export async function recordSetHolders(
 }
 
 /**
- * Whether a rollback may write over the live record: another record of the stack took this name,
- * and its own delete comes later.
+ * Who a rollback finds under a name it writes: `taken` by a record whose own delete comes later, so
+ * it may be written over; `kept` by one the rollback leaves; else `free`.
  */
-export async function takesBackRecordSet(
+async function nameInRollback(
   provider: Route53Provider,
   logicalId: string,
   resourceType: string,
   hostedZoneId: string,
   record: Record<string, unknown>
-): Promise<boolean> {
+): Promise<'free' | 'taken' | 'kept'> {
   const holders = await recordSetHolders(provider, logicalId, resourceType, hostedZoneId, record);
+  if (holders.length === 0) return 'free';
   const kept = getStackRecords()?.keptByReplay;
-  return holders.length > 0 && !holders.some(([holder]) => kept?.(holder) === true);
+  // A zone known only as a mask is not proof that the live record is the stack's.
+  return holders.some(
+    ([holder, { properties }]) =>
+      kept?.(holder) === true || properties?.['HostedZoneId'] === SECRET_MASK
+  )
+    ? 'kept'
+    : 'taken';
+}
+
+export async function takesBackRecordSet(
+  ...args: Parameters<typeof nameInRollback>
+): Promise<boolean> {
+  return (await nameInRollback(...args)) === 'taken';
 }
 
 /** Whether an attempt of this resource that did not finish may have written `desired`. */
@@ -187,17 +204,20 @@ export async function newNameAction(
     resourceType: string;
     hostedZoneId: string;
     replaying: boolean;
-    oldNameHeld: boolean;
+    oldName: 'live' | 'held' | 'gone';
   }
 ): Promise<'CREATE' | 'UPSERT'> {
   const { logicalId, resourceType, hostedZoneId } = input;
+  const { oldName } = input;
+  // With the old name gone, an earlier attempt already swapped the two.
+  const unlessTaken = oldName === 'gone' ? 'UPSERT' : 'CREATE';
   if (input.replaying) {
-    return (await takesBackRecordSet(provider, logicalId, resourceType, hostedZoneId, record))
-      ? 'UPSERT'
-      : 'CREATE';
+    const name = await nameInRollback(provider, logicalId, resourceType, hostedZoneId, record);
+    if (name === 'free') return unlessTaken;
+    return name === 'taken' ? 'UPSERT' : 'CREATE';
   }
   // With the old name held, its absence no longer tells a repeated attempt from the first.
-  if (!input.oldNameHeld) return 'CREATE';
+  if (oldName !== 'held') return unlessTaken;
   const key = recordSetKey(record);
   if (!(await ownEarlierWriteMayHold(logicalId, key, desired, provider, (bag) => [bag]))) {
     return 'CREATE';

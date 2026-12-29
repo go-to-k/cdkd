@@ -169,6 +169,8 @@ export interface ReplayFailedOperationsOptions {
   ownUpdateAsSent?: ReadonlyMap<string, OwnUnsettled>;
   revisionMoves?: RevisionMoves;
   recordRecreate?: RecordRecreate | undefined;
+  /** `cdkd rollback --orphan`: records whose resource this rollback leaves in AWS. */
+  orphanLogicalIds?: ReadonlySet<string>;
   /** The copies the run lists for a later delete (the automatic rollback's included). */
   listedCopies?: () => readonly SupersededResourceRecord[];
   /** Records a newer segment's replay dropped while their resource stays live. */

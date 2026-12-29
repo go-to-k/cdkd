@@ -18,6 +18,7 @@ import type {
 } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
+  isRedactedRecordedValue,
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
 } from '../../redacted-delete-address.js';
@@ -37,7 +38,16 @@ import {
   withTemplateAliasConflicts,
   revertedRecordMode,
 } from './shared.js';
-import { isRecordValuesMismatchRefusal } from './record-set-group-shape.js';
+import {
+  isRecordValuesMismatchRefusal,
+  isUnambiguousClientRefusal,
+  recordSetKey,
+  updateBatchClient,
+} from './record-set-group-shape.js';
+import {
+  getPriorAttempts,
+  markRefusedBeforeApplying,
+} from '../../../deployment/prior-attempt-scope.js';
 import {
   isResourceDeadlineStop,
   throwIfDeadlineExpired,
@@ -52,7 +62,6 @@ import {
   settleHeldRecordSet,
   takesBackRecordSet,
 } from './record-holder.js';
-import { recordSetKey } from './record-set-group-shape.js';
 
 export async function createRecordSet(
   this: Route53Provider,
@@ -227,6 +236,7 @@ export async function updateRecordSet(
   if (renamed && !keepOld) await context?.beforeReplace?.('delete-first');
   else if (keepOld) await context?.beforeReplace?.('create-first');
 
+  const rename = { sent: false, applied: false };
   try {
     const resourceRecordSet = stateBorne
       ? this.buildResourceRecordSet(
@@ -271,28 +281,26 @@ export async function updateRecordSet(
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
     // Under Retain a CREATE, never an UPSERT: the new name may be a record Retain kept earlier.
-    const writeNewName = await newNameAction(this, properties, resourceRecordSet, {
-      logicalId,
-      resourceType,
-      hostedZoneId,
-      replaying: context?.replayingState === true,
-      oldNameHeld: heldOld !== undefined,
-    });
-    const changes: Change[] =
-      liveOldRecord || heldOld || keepOld
-        ? [
-            ...(keepOld || !liveOldRecord
-              ? []
-              : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
-            ...(keepOld || !heldOld?.putBack ? [] : [heldOld.putBack]),
-            {
-              Action: writeNewName,
-              ResourceRecordSet: resourceRecordSet,
-            },
-          ]
-        : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
+    const action = identityChanged
+      ? await newNameAction(this, properties, resourceRecordSet, {
+          logicalId,
+          resourceType,
+          hostedZoneId,
+          replaying: context?.replayingState === true,
+          oldName: heldOld ? 'held' : liveOldRecord || keepOld ? 'live' : 'gone',
+        })
+      : 'UPSERT';
+    const changes: Change[] = [
+      ...(keepOld || !liveOldRecord
+        ? []
+        : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
+      ...(keepOld || !heldOld?.putBack ? [] : [heldOld.putBack]),
+      { Action: action, ResourceRecordSet: resourceRecordSet },
+    ];
 
-    const updated = await this.getClient().send(
+    rename.sent = true;
+    const client = identityChanged ? updateBatchClient(this) : this.getClient();
+    const updated = await client.send(
       new ChangeResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,
         ChangeBatch: {
@@ -301,6 +309,7 @@ export async function updateRecordSet(
         },
       })
     );
+    rename.applied = true;
 
     try {
       await waitForRoute53ChangeInsync(
@@ -327,7 +336,7 @@ export async function updateRecordSet(
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
-    throw this.wrapCaughtError(
+    const wrapped = this.wrapCaughtError(
       context?.maskSecrets,
       error,
       (text) =>
@@ -339,6 +348,15 @@ export async function updateRecordSet(
           cause
         )
     );
+    if (!identityChanged) throw wrapped;
+    // A journaled failed bag is evidence this resource may have written the new name, so a rename
+    // that applied nothing must not become it.
+    const attempts = getPriorAttempts(logicalId);
+    const mayHaveLanded = rename.applied || (rename.sent && !isUnambiguousClientRefusal(error));
+    if (mayHaveLanded) attempts?.notePossiblyLanded();
+    throw mayHaveLanded || attempts?.possiblyLanded() === true
+      ? wrapped
+      : markRefusedBeforeApplying(wrapped);
   }
 }
 
@@ -421,7 +439,13 @@ export async function deleteRecordSet(
       context
     );
   // A masked value does not hide who else names the record, so that is asked first.
-  const addressable = composite !== undefined && recordSetKey(properties) !== undefined;
+  const declaredZone = properties['HostedZoneId'];
+  const zoneKnown =
+    composite !== undefined ||
+    (typeof declaredZone === 'string' &&
+      declaredZone !== '' &&
+      !isRedactedRecordedValue(declaredZone));
+  const addressable = zoneKnown && recordSetKey(properties) !== undefined;
   if (!addressable) {
     const skipped = redactedSkip();
     if (skipped) return skipped;
