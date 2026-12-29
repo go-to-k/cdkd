@@ -483,14 +483,12 @@ export async function describeRuleAs(
   this: EC2Provider,
   holder: string,
   logicalId: string,
-  groupId: string | undefined,
-  left: Record<string, unknown>
+  groupId: string | undefined
 ): Promise<void> {
   const record = [...(getStackRecords()?.survivors() ?? [])].find(([lid]) => lid === holder)?.[1];
   if (groupId === undefined || record?.resourceType !== 'AWS::EC2::SecurityGroupIngress') return;
   const kept = record.properties;
   if (kept === undefined || isRedactedRecordedValue(kept['Description'])) return;
-  if (descriptionKey(kept['Description']) === descriptionKey(left['Description'])) return;
   try {
     await updateSgRuleDescription(this.ec2Client, groupId, 'ingress', {
       ...this.buildIpPermission(kept),
@@ -536,7 +534,7 @@ export async function deleteSecurityGroupIngress(
       this.logger.info(
         safeMsg`SecurityGroupIngress ${logicalId}: its rule on ${groupId} is also held by ${holder} of this stack, so it was left in place`
       );
-      await this.describeRuleAs(holder, logicalId, groupId, properties);
+      await this.describeRuleAs(holder, logicalId, groupId);
       context?.onNothingRemoved?.();
       return;
     }

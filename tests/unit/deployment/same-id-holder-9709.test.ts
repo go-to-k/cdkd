@@ -28,6 +28,8 @@ import {
   type InFlightWrite,
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
   loadProviderClasses,
@@ -117,7 +119,7 @@ describe('a delete leaves the object another surviving record names', () => {
     const answer = await withStackRecords(view({ New: record('AWS::Glue::Job') }), () =>
       leavingSharedIds({ delete: vi.fn() } as unknown as ResourceProvider, {}).delete('Old', 'id-1', 'AWS::Glue::Job', {})
     );
-    expect(answer).toEqual({ outcome: 'deleted', handedOver: true });
+    expect(answer).toEqual({ outcome: 'deleted', handedOver: true, stillRecorded: true });
   });
 
   it.each([
@@ -140,6 +142,24 @@ describe('a delete leaves the object another surviving record names', () => {
       .map(([type]) => type);
     // Cloud Control has no handlers for a network ACL entry.
     expect(adopted.filter((t) => !SAME_ID_ON_BOTH_ROUTES.has(t))).toEqual(['AWS::EC2::NetworkAclEntry']);
+  });
+
+  it('a Cloud Control copy of a route an SDK record spells otherwise is handed over', async () => {
+    const provider = new CloudControlProvider();
+    const answer = await withStackRecords(
+      view({ New: record('AWS::EC2::Route', {}, 'rtb-1|2001:db8::/64') }),
+      () => provider.delete('Old', 'rtb-1|2001:0db8:0:0:0:0:0:0/64', 'AWS::EC2::Route', {})
+    );
+    expect(answer).toEqual({ outcome: 'deleted', handedOver: true, stillRecorded: true });
+  });
+
+  it('a handed-over copy is journaled as untouched, not as maybe deleted', () => {
+    const run = new ReplacementRunState();
+    run.noteReplacementAttempt('Old');
+    run.noteOldDeleteSent('Old');
+    expect(run.updateAttemptFields('Old').replacementAttempt).toBe('old-delete-sent');
+    run.noteOldDeleted('Old', { outcome: 'deleted', handedOver: true });
+    expect(run.updateAttemptFields('Old').replacementAttempt).toBe('old-untouched');
   });
 
   it('hands to a provider exactly the types whose ledger row names a holder check', () => {

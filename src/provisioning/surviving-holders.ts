@@ -1,9 +1,18 @@
 import { isDeepStrictEqual } from 'node:util';
-import { getStackRecords } from '../deployment/stack-records-scope.js';
+import { awaitInFlightSibling, getStackRecords } from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { holdsUnresolvedValue, policyContentKey } from './policy-document-content.js';
 import { comparableBag, scalarText } from './comparable-scalars.js';
+import { memberWrittenBy } from './member-turn.js';
+import { sgCidrKey } from './sg-rule-identity.js';
+
+/** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
+export function comparableId(resourceType: string, physicalId: string): string {
+  if (resourceType !== 'AWS::EC2::Route') return physicalId;
+  const [table, ...destination] = physicalId.split('|');
+  return `${table}|${String(sgCidrKey(destination.join('|')))}`;
+}
 
 export function otherSurvivingRecordsOfType(
   resourceType: string,
@@ -22,8 +31,9 @@ export function survivingHolderOfPhysicalId(
   physicalId: string,
   accept: (record: ResourceState) => boolean = () => true
 ): readonly [string, ResourceState] | undefined {
+  const id = comparableId(resourceType, physicalId);
   return otherSurvivingRecordsOfType(resourceType, logicalId).find(
-    ([, record]) => record.physicalId === physicalId && accept(record)
+    ([, record]) => comparableId(resourceType, record.physicalId) === id && accept(record)
   );
 }
 
@@ -44,41 +54,65 @@ export function membersHeldBySurvivors(
 }
 
 /**
- * Members a record being written right now declares; ask inside `inMemberTurn`. A write not resolved
- * yet counts with what its record holds: its update sends only what that record lacks.
+ * Waits for a write not resolved yet whose record holds one of `members`. Never call it inside
+ * `inMemberTurn`: that write may need the turn.
  */
-export function membersDeclaredInFlight(
+export async function settleUnresolvedHolders(
   resourceType: string,
   logicalId: string,
-  members: (properties: Record<string, unknown>) => readonly string[]
-): Map<string, string> {
-  const declared = new Map<string, string>();
+  members: readonly string[],
+  membersOf: (properties: Record<string, unknown>) => readonly string[]
+): Promise<void> {
   const view = getStackRecords();
-  const recorded = new Map(view?.recorded?.() ?? []);
-  for (const sibling of view?.inFlight?.() ?? []) {
+  if (view === undefined || members.length === 0) return;
+  const recorded = new Map(view.recorded?.() ?? []);
+  for (const sibling of [...(view.inFlight?.() ?? [])]) {
     if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
     const old = recorded.get(sibling.logicalId);
-    const properties =
-      sibling.properties() ?? (old?.resourceType === resourceType ? old.properties : undefined);
-    if (properties === undefined) continue;
-    const named = members(scalarText(properties) as Record<string, unknown>);
-    for (const key of named) if (!declared.has(key)) declared.set(key, sibling.logicalId);
+    if (sibling.properties() !== undefined || old?.resourceType !== resourceType) continue;
+    const held = membersOf(scalarText(old.properties ?? {}) as Record<string, unknown>);
+    if (members.some((m) => held.includes(m))) await awaitInFlightSibling(view, logicalId, sibling);
   }
-  return declared;
 }
 
+/** The record being written right now that already sent its write to `member`; ask in its turn. */
+export function memberWriterInFlight(
+  resourceType: string,
+  logicalId: string,
+  member: string
+): string | undefined {
+  for (const { logicalId: sibling } of getStackRecords()?.inFlight?.() ?? []) {
+    if (sibling !== logicalId && memberWrittenBy(resourceType, member, sibling)) return sibling;
+  }
+  return undefined;
+}
+
+/**
+ * For an update that sends only what its record lacks and itself removes what it drops: a record
+ * being written also holds what it recorded, unless it is known to drop it.
+ */
 export function memberHeldElsewhere(
   resourceType: string,
   logicalId: string,
   member: string,
   members: (properties: Record<string, unknown>) => readonly string[]
 ): string | undefined {
-  return (
-    membersDeclaredInFlight(resourceType, logicalId, members).get(member) ??
-    membersHeldBySurvivors(resourceType, logicalId, (record) =>
-      members(record.properties ?? {})
-    ).get(member)
-  );
+  const names = (bag: Record<string, unknown> | undefined): boolean =>
+    bag !== undefined && members(scalarText(bag) as Record<string, unknown>).includes(member);
+  const writer = memberWriterInFlight(resourceType, logicalId, member);
+  if (writer !== undefined) return writer;
+  const view = getStackRecords();
+  const recorded = new Map(view?.recorded?.() ?? []);
+  for (const sibling of view?.inFlight?.() ?? []) {
+    if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
+    const old = recorded.get(sibling.logicalId);
+    if (old?.resourceType !== resourceType || !names(old.properties)) continue;
+    const wanted = sibling.properties();
+    if (wanted === undefined || names(wanted)) return sibling.logicalId;
+  }
+  return membersHeldBySurvivors(resourceType, logicalId, (record) =>
+    members(record.properties ?? {})
+  ).get(member);
 }
 
 export function recordSurvivorMovedId(

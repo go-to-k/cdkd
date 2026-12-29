@@ -104,7 +104,7 @@ export async function createUserToGroupAddition(
     await compareAdditionCreate.call(this, logicalId, groupName, users, log);
     for (const userName of users) {
       throwIfDeadlineExpired();
-      await addMember(this, resourceType, groupName, userName);
+      await addMember(this, resourceType, logicalId, groupName, userName);
       log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
     }
 
@@ -178,11 +178,18 @@ export async function additionCreateReadChecks(
 function addMember(
   provider: IAMUserGroupProvider,
   resourceType: string,
+  logicalId: string,
   groupName: string,
   userName: string
 ): Promise<unknown> {
-  return inMemberTurn(resourceType, membershipKey(groupName, userName), () =>
-    provider.iamClient.send(new AddUserToGroupCommand({ GroupName: groupName, UserName: userName }))
+  return inMemberTurn(
+    resourceType,
+    membershipKey(groupName, userName),
+    () =>
+      provider.iamClient.send(
+        new AddUserToGroupCommand({ GroupName: groupName, UserName: userName })
+      ),
+    logicalId
   );
 }
 
@@ -271,12 +278,12 @@ export async function updateUserToGroupAddition(
       }
       for (const userName of newUsers) {
         throwIfDeadlineExpired();
-        await addMember(this, resourceType, groupName, userName);
+        await addMember(this, resourceType, logicalId, groupName, userName);
       }
     } else {
       for (const userName of added) {
         throwIfDeadlineExpired();
-        await addMember(this, resourceType, groupName, userName);
+        await addMember(this, resourceType, logicalId, groupName, userName);
         log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
       }
       for (const userName of removed) {

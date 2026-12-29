@@ -1,7 +1,9 @@
 import { isCustomResource } from '../provisioning/provider-registry.js';
 import { scalarText } from '../provisioning/comparable-scalars.js';
 import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling.js';
+import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
+import { comparableId } from '../provisioning/surviving-holders.js';
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { getLogger } from '../utils/logger.js';
@@ -30,13 +32,6 @@ function idIsWholeIdentity({ physicalId, resourceType, provisionedBy }: DeletedR
     !ID_NOT_WHOLE_TYPES.has(resourceType) &&
     !PROVIDER_SETTLED_SHARED_TYPES.has(resourceType)
   );
-}
-
-/** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
-function comparableId(resourceType: string, physicalId: string): string {
-  if (resourceType !== 'AWS::EC2::Route') return physicalId;
-  const [table, ...destination] = physicalId.split('|');
-  return `${table}|${String(sgCidrKey(destination.join('|')))}`;
 }
 
 function comparableProperties(resourceType: string, bag: Record<string, unknown>): string {
@@ -107,6 +102,7 @@ export function leavingSharedIds(
         provisionedBy: copy.provisionedBy,
       };
       await awaitIdenticalInFlight(logicalId, deleted);
+      throwIfDeadlineExpired();
       const holder = survivorNamingSameResource(logicalId, deleted);
       if (holder === undefined) {
         return provider.delete(logicalId, physicalId, resourceType, properties, context);
@@ -115,7 +111,7 @@ export function leavingSharedIds(
         safeMsg`${logicalId} (${resourceType}): ${holder} of this stack names the same resource, so it was left in place`
       );
       context?.onNothingRemoved?.();
-      return { outcome: 'deleted', handedOver: true };
+      return { outcome: 'deleted', handedOver: true, stillRecorded: true };
     },
   };
 }

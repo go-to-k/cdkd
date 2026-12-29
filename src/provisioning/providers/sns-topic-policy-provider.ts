@@ -38,7 +38,8 @@ import { markNonRetryable, markRedactedCause } from '../../deployment/retryable-
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
 import {
-  membersDeclaredInFlight,
+  memberWriterInFlight,
+  settleUnresolvedHolders,
   settleSharedPolicyTarget,
   type SharedPolicySettlement,
 } from '../surviving-holders.js';
@@ -141,11 +142,15 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     try {
       for (const topicArn of topics) {
         throwIfDeadlineExpired();
-        await inMemberTurn(resourceType, topicArn, () =>
-          this.setTopicPolicy(
-            topicArn,
-            policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
-          )
+        await inMemberTurn(
+          resourceType,
+          topicArn,
+          () =>
+            this.setTopicPolicy(
+              topicArn,
+              policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
+            ),
+          logicalId
         );
         applied.push(topicArn);
       }
@@ -219,21 +224,24 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     try {
       for (const topicArn of topics) {
         throwIfDeadlineExpired();
-        await inMemberTurn(resourceType, topicArn, () =>
-          this.setTopicPolicy(
-            topicArn,
-            policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
-          )
+        await inMemberTurn(
+          resourceType,
+          topicArn,
+          () =>
+            this.setTopicPolicy(
+              topicArn,
+              policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
+            ),
+          logicalId
         );
       }
 
+      await settleUnresolvedHolders(resourceType, logicalId, removed, listedTopics);
       // Reset dropped topics only after the new set holds the policy.
       for (const topicArn of removed) {
         throwIfDeadlineExpired();
         await inMemberTurn(resourceType, topicArn, async () => {
-          const writer = membersDeclaredInFlight(resourceType, logicalId, listedTopics).get(
-            topicArn
-          );
+          const writer = memberWriterInFlight(resourceType, logicalId, topicArn);
           if (writer !== undefined) {
             this.logger.info(
               safeMsg`SNS topic policy ${logicalId}: ${writer} of this stack is writing the policy of ${topicArn}, so it was left in place`

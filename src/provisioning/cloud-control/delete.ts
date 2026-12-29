@@ -204,7 +204,7 @@ export async function deleteInIdLogScope(
     this.logger.info(
       safeMsg`  ${logicalId}: ${holder[0]} of this stack names the same resource, so it was left in place`
     );
-    return;
+    return { outcome: 'deleted', handedOver: true, stillRecorded: true };
   }
   if (resourceType === SG_EGRESS_TYPE) {
     const {

@@ -223,8 +223,11 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     try {
       for (const certificateArn of certificates) {
         throwIfDeadlineExpired();
-        await inMemberTurn(TYPE, certificateKey(listenerArn, certificateArn), () =>
-          this.addCertificate(listenerArn, certificateArn)
+        await inMemberTurn(
+          TYPE,
+          certificateKey(listenerArn, certificateArn),
+          () => this.addCertificate(listenerArn, certificateArn),
+          logicalId
         );
         added = true;
       }
@@ -291,8 +294,11 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
       // Adds go first, so no certificate the template keeps is ever missing.
       for (const certificateArn of additions) {
         throwIfDeadlineExpired();
-        await inMemberTurn(TYPE, certificateKey(listenerArn, certificateArn), () =>
-          this.addCertificate(listenerArn, certificateArn)
+        await inMemberTurn(
+          TYPE,
+          certificateKey(listenerArn, certificateArn),
+          () => this.addCertificate(listenerArn, certificateArn),
+          logicalId
         );
       }
       for (const certificateArn of removals) {

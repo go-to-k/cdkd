@@ -147,13 +147,17 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
         throwIfDeadlineExpired();
         if (watch?.isInterrupted()) throw watch.onInterrupted();
         try {
-          await inMemberTurn(TYPE, propagationKey(gatewayId, routeTableId), () =>
-            this.ec2Client.send(
-              new EnableVgwRoutePropagationCommand({
-                GatewayId: gatewayId,
-                RouteTableId: routeTableId,
-              })
-            )
+          await inMemberTurn(
+            TYPE,
+            propagationKey(gatewayId, routeTableId),
+            () =>
+              this.ec2Client.send(
+                new EnableVgwRoutePropagationCommand({
+                  GatewayId: gatewayId,
+                  RouteTableId: routeTableId,
+                })
+              ),
+            logicalId
           );
           return;
         } catch (error) {

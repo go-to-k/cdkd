@@ -329,6 +329,43 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       expect(JSON.stringify(described[0]!.input)).toContain('from proxy:{IndirectPort}');
     });
 
+    it('sends the create again when that record revoked the rule before the lookup', async () => {
+      for (const inFlight of [true, false]) {
+        mockSend.mockClear();
+        const { records, settle } = moving();
+        let sends = 0;
+        mockSend.mockImplementation((command: unknown) => {
+          if (command instanceof AuthorizeSecurityGroupIngressCommand) {
+            return ++sends === 1
+              ? duplicate()
+              : Promise.resolve({ SecurityGroupRules: [{ SecurityGroupRuleId: 'sgr-0new0000000000000' }] });
+          }
+          return Promise.resolve({ SecurityGroupRules: [] });
+        });
+        settle(true);
+        await expect(
+          withStackRecords(inFlight ? records : { ...records, inFlight: () => [] }, () =>
+            provider.create('ProxyRule', TYPE, PROXY_RULE)
+          )
+        ).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+        expect(sends).toBe(2);
+      }
+    });
+
+    it('refuses when the second create is a duplicate of a rule nothing can look up', async () => {
+      const { records, settle } = moving();
+      mockSend.mockImplementation((command: unknown) =>
+        command instanceof AuthorizeSecurityGroupIngressCommand
+          ? duplicate()
+          : Promise.resolve({ SecurityGroupRules: [] })
+      );
+      settle(true);
+      await expect(
+        withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).rejects.toThrow(/already exists on security group/);
+      expect(authorizes()).toBe(2);
+    });
+
     it('refuses when that record failed to move', async () => {
       const { records, settle } = moving();
       const creating = withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
@@ -510,8 +547,9 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       await leave(PROXY_RULE);
       expect(described()).toHaveLength(1);
       expect(JSON.stringify((described()[0]![0] as { input: unknown }).input)).toContain('"Description":"kept"');
+      // An update of a shared rule sends no description, so equal records say nothing about AWS.
       await leave(kept);
-      expect(described()).toHaveLength(1);
+      expect(described()).toHaveLength(2);
       expect(revokes()).toHaveLength(0);
     });
 

@@ -158,7 +158,7 @@ export async function createSecurityGroupIngress(
           true
         );
       }
-      if (moved === undefined) {
+      if (moved === undefined || (moved === 'released' && existingRuleId === undefined)) {
         await this.resolveDuplicateIngress({
           logicalId,
           resourceType,
@@ -256,21 +256,21 @@ export async function ruleOfMovingRecord(
   existingRuleId: string | undefined
 ): Promise<'released' | 'taken' | undefined> {
   const view = getStackRecords();
-  if (view?.previous === undefined || existingRuleId === undefined) return undefined;
+  if (view?.previous === undefined) return undefined;
   const previous = [...view.previous()].filter(([, record]) => isIngressRecord(record));
-  const holder = stackIngressRuleHolder(previous, logicalId, groupId, desired, {
-    live: existingRuleId,
-  });
+  const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
+  const holder = stackIngressRuleHolder(previous, logicalId, groupId, desired, idCheck);
   if (holder === undefined) return undefined;
-  const settledHolder = stackIngressRuleHolder(view.live(), logicalId, groupId, desired, {
-    live: existingRuleId,
-  });
+  const settledHolder = stackIngressRuleHolder(view.live(), logicalId, groupId, desired, idCheck);
   if (settledHolder !== undefined) return undefined;
   const sibling = [...(view.inFlight?.() ?? [])].find((write) => write.logicalId === holder);
+  // The mover may have revoked the rule after AWS answered `Duplicate`.
+  if (existingRuleId === undefined && sibling === undefined) return 'released';
   if (sibling !== undefined) {
     const settled = await awaitInFlightSibling(view, logicalId, sibling);
     if (settled === true) return 'released';
     if (settled === false) return undefined;
+    if (existingRuleId === undefined) return 'released';
   }
   const held = previous.find(([lid]) => lid === holder)?.[1].properties;
   if (descriptionKey(held?.['Description']) !== descriptionKey(desired['Description'])) {

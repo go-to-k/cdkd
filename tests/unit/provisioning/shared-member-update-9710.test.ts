@@ -131,7 +131,8 @@ async function update(
   type: string,
   before: Members,
   after: Members,
-  next: () => number
+  next: () => number,
+  { noop, refuse }: { noop?: string; refuse?: string } = {}
 ): Promise<{ live: Map<string, string>; wanted: Map<string, string> }> {
   const { provider: make, properties, physicalId, apply, owned } = CASES[type]!;
   const live = new Map<string, string>();
@@ -141,6 +142,7 @@ async function update(
   const pause = (upTo = 4): Promise<void> => new Promise((r) => setTimeout(r, Math.floor(next() * upTo)));
   aws.send = async (command) => {
     await pause();
+    if (refuse !== undefined && JSON.stringify((command as { input: Bag }).input).includes(refuse)) throw new Error('refused');
     apply(command, live);
     await pause();
     return {};
@@ -177,13 +179,26 @@ async function update(
         settled: new Promise((r) => (settle = r)),
       });
       await pause();
+      if (owner === noop) {
+        // Resolved to what the record holds: the engine sends nothing.
+        inFlight.delete(owner);
+        settle(true);
+        return;
+      }
       resolved = properties(members, owner);
       const old = records.get(owner)!;
       const result = await withStackRecords(view, () =>
         provider.update(owner, old.physicalId, type, resolved!, old.properties, {
           recordedAttributes: old.attributes,
         })
-      );
+      ).catch((error: unknown) => {
+        if (refuse === undefined) throw error;
+      });
+      if (result === undefined) {
+        inFlight.delete(owner);
+        settle(false);
+        return;
+      }
       records.set(owner, recordOf(owner, members, result.attributes ?? {}));
       inFlight.delete(owner);
       settle(true);
@@ -223,6 +238,44 @@ describe.each(Object.keys(CASES))('%s', (type) => {
         random(seed * 7919)
       );
       expect([...live.keys()].sort(), `seed ${seed}`).toEqual([...wanted.keys()].sort());
+    }
+  });
+
+  it('one two records name, that both drop', async () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const { live, wanted } = await update(
+        type,
+        { P0: ['a', 'x'], P1: ['b', 'x'] },
+        { P0: ['a'], P1: ['b'] },
+        random(seed * 7919)
+      );
+      expect([...live.keys()].sort(), `seed ${seed}`).toEqual([...wanted.keys()].sort());
+    }
+  });
+
+  it('one two records name, dropped by one while the other turns out unchanged', async () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const { live } = await update(
+        type,
+        { P1: ['b', 'x'], P0: ['a', 'x'] },
+        { P0: ['a'], P1: ['b', 'x'] },
+        random(seed * 7919),
+        { noop: 'P1' }
+      );
+      expect(live.get('x'), `seed ${seed}`).toBe(CASES[type]!.owned ? 'P1' : '');
+    }
+  });
+
+  it('one dropped while the record that now declares it fails before writing it', async () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const { live } = await update(
+        type,
+        { P0: ['a', 'x'], P1: ['b'] },
+        { P0: ['a'], P1: ['b', 'refused', 'x'] },
+        random(seed * 7919),
+        { refuse: 'refused' }
+      );
+      expect([...live.keys()].sort(), `seed ${seed}`).toEqual(['a', 'b']);
     }
   });
 
