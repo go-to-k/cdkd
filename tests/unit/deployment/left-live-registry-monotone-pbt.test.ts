@@ -22,7 +22,7 @@ const IDS = ['A', 'B', 'C', 'D'];
 const RESOURCES = [
   { physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: 'api-1' } },
   { physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: 'api-2' } },
-  { physicalId: 'prod', resourceType: STAGE, properties: {} },
+  { physicalId: 'prod', resourceType: STAGE, properties: { StageName: 'prod' } },
   { physicalId: 'p-1', resourceType: SSM, properties: {} },
   { physicalId: 'p-2', resourceType: SSM, properties: {} },
 ];

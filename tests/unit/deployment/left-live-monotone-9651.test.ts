@@ -30,7 +30,10 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import {
+  leftLiveReadersOf,
+  segmentCleanupOptions,
+} from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import type { ReversalFact } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -141,11 +144,15 @@ describe('a copy no record names reads anything (#9651)', () => {
       reads: ['Fn'],
       ...(attempted !== undefined && { attemptedProperties: attempted }),
     });
-    for (const attempted of [{ FunctionName: 'fn-new' }, undefined]) {
+    for (const attempted of [{ FunctionName: 'fn-old', Action: 'x' }, undefined]) {
       const queue = { leftLiveReaders: [] as LeftLiveReader[] };
       seedMayBeLive(queue, {}, { failed: [permission(attempted)] });
       expect(queue.leftLiveReaders).toEqual([]);
     }
+    // An attempt that proves another scope under the same id is a copy its replacement made.
+    const moved = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(moved, {}, { failed: [permission({ FunctionName: 'fn-new' })] });
+    expect(held('new-copy', { ...moved, pending: [] }, 'Fn', 'fn-new')).toEqual(['P']);
   });
 });
 
@@ -203,10 +210,11 @@ describe('a copy is the AWS resource, not the row that noted it (#9651)', () => 
     const registry: DeleteRegistry = {
       leftLiveReaders: [{ logicalId: 'L', record: rec('shared', {}, ['T']) }],
       pending: [],
-      records: { P: rec('shared') },
+      records: { P: rec('shared', {}, ['T']) },
     };
     expect(held('new-copy', registry)).toEqual(['L']);
-    registry.records = { L: rec('shared') };
+    // Its own logical id's record, carrying its reads, records it.
+    registry.records = { L: rec('shared', {}, ['T']) };
     expect(held('new-copy', registry)).toEqual([]);
   });
 });
@@ -504,7 +512,7 @@ describe('the registry widens on a merge, and only a proven identity narrows it 
     const listedAs = (logicalId: string): DeleteRegistry => ({
       leftLiveReaders: [{ logicalId: 'L', record: rec('shared', {}, ['T']) }],
       pending: [],
-      listedCopies: () => [{ logicalId, supersededAt: 0, state: rec('shared') }],
+      listedCopies: () => [{ logicalId, supersededAt: 0, state: rec('shared', {}, ['T']) }],
     });
     expect(held('new-copy', listedAs('P'))).toEqual(['L']);
     expect(held('new-copy', listedAs('L'))).toEqual([]);
@@ -631,5 +639,93 @@ describe('round 7: peers, scopes and moved-off aliases (#9651)', () => {
     expect(queue.leftLiveReaders.filter((r) => r.attempt === undefined)).toEqual([
       expect.objectContaining({ logicalId: 'C', byPolicy: true }),
     ]);
+  });
+});
+
+describe('round 8: provenance and identity edges (#9651)', () => {
+  it("a failed delete-first replacement's copy reads its journaled reads beside the old record's", () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const state = { X: rec('same', {}, ['Old']) };
+    seedMayBeLive(queue, state, {
+      failed: [
+        {
+          logicalId: 'X',
+          changeType: 'UPDATE',
+          resourceType: SSM,
+          provisionedBy: 'sdk',
+          physicalId: 'same',
+          previousState: rec('same', {}, ['Old']),
+          oldDeletedBeforeCreate: true,
+          attemptedProperties: {},
+          reads: ['U'],
+        },
+      ],
+    });
+    const registry = { ...queue, pending: [], records: state };
+    expect(held('created', registry, 'U', 'u-1')).toEqual(['X']);
+    expect(held('created', registry, 'Old', 'old-1')).toEqual(['X']);
+  });
+
+  it('two masked stages of one id are never proven one resource', () => {
+    const leftLive: LeftLiveReader[] = [];
+    const masked = (deps: string[]): ResourceState => rec('prod', { RestApiId: '***', StageName: 'prod' }, deps, STAGE);
+    noteLeftLive(leftLive, [
+      { logicalId: 'S', record: masked(['F1']) },
+      { logicalId: 'S', record: masked(['F2']) },
+    ]);
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, masked([]));
+    expect(leftLive.length).toBeGreaterThan(0);
+  });
+
+  it('a row listed before this run holds a moved-off id only by naming it; one listed since, by dependency', () => {
+    const moved = { physicalId: 'name-2', attributes: {}, resourceType: SSM, properties: {} };
+    const row = (supersededAt: number) => [{ logicalId: 'L', supersededAt, state: rec('l-1', { Up: 'name-1' }, ['Res']) }];
+    expect(movedIdReaders('Res', moved, {}, row(100), [], undefined, 200)).toEqual([]);
+    expect(movedIdReaders('Res', moved, {}, row(300), [], undefined, 200)).toEqual(['L']);
+  });
+
+  it('a moved-off delete through the gate is held by a copy reading another logical id naming it', () => {
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [{ logicalId: 'L', record: rec('l-1', {}, ['A']) }],
+      pending: [],
+      records: { A: rec('shared') },
+    };
+    for (const kind of ['moved-off', 'in-update-old'] as const) {
+      expect(held(kind, registry, 'B', 'shared'), kind).toEqual(['L']);
+    }
+  });
+
+  it("the completed replay hands its segment's failed ops to the seed: a created copy left live is no reader of theirs", async () => {
+    const failed: FailedOperation = {
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      attemptedProperties: {},
+    };
+    const provider = {
+      delete: vi.fn(async () => {
+        throw new Error('AccessDenied: not allowed');
+      }),
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    const host = {};
+    await replayRollback(
+      [{ logicalId: 'C', changeType: 'CREATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: 'c-1', properties: {} }],
+      {},
+      'S',
+      ctx,
+      { ...segmentCleanupOptions(true, host), failedOperations: [failed] }
+    ).catch(() => undefined);
+    const registry = { leftLiveReaders: leftLiveReadersOf(host), pending: [] };
+    expect(registry.leftLiveReaders.map((r) => r.logicalId)).toContain('C');
+    expect(registryHolders({ kind: 'failed-create', logicalId: 'A', physicalId: 'a-1', resourceType: SSM }, registry).leftLive).toEqual([]);
   });
 });

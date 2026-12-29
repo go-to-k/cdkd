@@ -260,7 +260,7 @@ describe('the registry keys every match on logical id, physical id and type (#96
       records: { X: { ...rec('same-name', {}), resourceType: 'AWS::IAM::Role' } },
     };
     expect(holdingEntries(registry)).toHaveLength(1);
-    registry.records = { X: { ...rec('same-name', {}), resourceType: 'AWS::IAM::User' } };
+    registry.records = { X: { ...rec('same-name', {}, ['T']), resourceType: 'AWS::IAM::User' } };
     expect(holdingEntries(registry)).toHaveLength(0);
   });
 

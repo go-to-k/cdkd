@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/registry-identity.ts#sameBag#mentionsMask(a.properties)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9651: a masked bag never proves two copies one resource, so the registry keeps both; holding more is the safe side, and it never prints anything',
+  },
   'src/state/newer-ids.ts#restoredFingerprint#mentionsMask(text)': {
     count: 1,
     why: 'a hit gives the record no digest, so an older rollback is refused; refusing more is the safe side, and it never prints anything',

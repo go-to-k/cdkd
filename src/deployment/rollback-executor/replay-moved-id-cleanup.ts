@@ -29,7 +29,7 @@ import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } f
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
-import { equalIdScopesAgree } from '../type-change-guard.js';
+import { mayNameCopy, namesCopy, type CopyRef } from './registry-identity.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -90,6 +90,11 @@ export interface MovedIdCleanupQueue {
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
+  /**
+   * When this run began. A row listed earlier holds an id this run moved off only by naming it:
+   * its record predates the copy. Absent: every listed row holds by dependency too.
+   */
+  readonly listedSince?: number | undefined;
 }
 
 export function newMovedIdCleanupQueue(hooks: {
@@ -98,10 +103,12 @@ export function newMovedIdCleanupQueue(hooks: {
   supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
   listedCopies?: (() => readonly SupersededResourceRecord[]) | undefined;
   leftLiveReaders?: LeftLiveReaders | undefined;
+  listedSince?: number | undefined;
 }): MovedIdCleanupQueue {
   return {
     pending: [],
     leftLiveReaders: hooks.leftLiveReaders ?? [],
+    ...(hooks.listedSince !== undefined && { listedSince: hooks.listedSince }),
     listedCopies: hooks.listedCopies,
     onSuperseded: hooks.onSuperseded,
     onSupersededSettled: hooks.onSupersededSettled,
@@ -112,10 +119,20 @@ export function newMovedIdCleanupQueue(hooks: {
 // Keyed by the run's superseded host: an older segment's cleanup must see what a newer one left.
 const leftLiveByHost = new WeakMap<object, LeftLiveReaders>();
 
+const runStartByHost = new WeakMap<object, number>();
+
 export function leftLiveReadersOf(host: object): LeftLiveReaders {
   let leftLive = leftLiveByHost.get(host);
-  if (leftLive === undefined) leftLiveByHost.set(host, (leftLive = []));
+  if (leftLive === undefined) {
+    leftLiveByHost.set(host, (leftLive = []));
+    runStartByHost.set(host, Date.now());
+  }
   return leftLive;
+}
+
+/** When this run's registry began: a row listed before it was written before this rollback. */
+export function runStartOf(host: object): number | undefined {
+  return runStartByHost.get(host);
 }
 
 /**
@@ -182,7 +199,12 @@ export function segmentCleanupOptions(
         ...hooks,
         listedCopies,
         leftLiveReaders,
-        movedIdCleanups: newMovedIdCleanupQueue({ ...hooks, listedCopies, leftLiveReaders }),
+        movedIdCleanups: newMovedIdCleanupQueue({
+          ...hooks,
+          listedCopies,
+          leftLiveReaders,
+          listedSince: runStartOf(host),
+        }),
       }
     : { ...hooks, listedCopies, leftLiveReaders };
 }
@@ -290,43 +312,9 @@ export function leftLiveCopyReaders(
   };
 }
 
+export { mayNameCopy, namesCopy, type CopyRef } from './registry-identity.js';
+
 const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
-
-/** A copy as the registry knows it: the resource it names, its scope from `properties`. */
-export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
-  Partial<Pick<ResourceState, 'properties' | 'provisionedBy'>>;
-
-/**
- * The registry's identity: the AWS resource (type, physical id, id scope), never the logical id or
- * the row that noted it. `namesCopy` answers true only when that is proven (it may let a copy go,
- * merge two, or count one recorded); `mayNameCopy` also when the scope is unknown (it only adds a
- * reader).
- */
-const sameBag = (a: ResourceState, b: CopyRef): boolean =>
-  (a.provisionedBy === 'cc-api') === (b.provisionedBy === 'cc-api') &&
-  JSON.stringify(a.properties ?? {}) === JSON.stringify(b.properties ?? {});
-
-export function mayNameCopy(record: unknown, copy: CopyRef): boolean {
-  if (typeof record !== 'object' || record === null) return false;
-  const named = record as ResourceState;
-  if (typeof named.physicalId !== 'string' || named.physicalId === '') return false;
-  return namesSameResource(named, copy as ResourceState);
-}
-
-export function namesCopy(record: unknown, copy: CopyRef): boolean {
-  if (!mayNameCopy(record, copy)) return false;
-  const named = record as ResourceState;
-  // A bag equal to its own record names the same resource, readable scope or not.
-  if (named === copy || sameBag(named, copy)) return true;
-  return equalIdScopesAgree({
-    resourceType: named.resourceType,
-    physicalId: named.physicalId,
-    oldProperties: named.properties,
-    newProperties: copy.properties,
-    oldLayer: named.provisionedBy,
-    newLayer: copy.provisionedBy,
-  });
-}
 
 /** One note of one copy: the same logical id naming the same resource. */
 const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
@@ -381,11 +369,15 @@ function recordedNow(
   r: LeftLiveReader
 ): boolean {
   const records = queue.records ?? {};
+  // The record must carry the copy's reads too: a record of the copy it replaced under the same
+  // name (a delete-first replacement) says nothing of what the new one reads.
+  const covers = (record: ResourceState | undefined): boolean =>
+    record !== undefined &&
+    namesCopy(record, r.record) &&
+    depsOf(r.record).every((d) => depsOf(record).includes(d));
   return (
-    (Object.hasOwn(records, r.logicalId) && namesCopy(records[r.logicalId], r.record)) ||
-    (queue.listedCopies?.() ?? []).some(
-      (row) => row.logicalId === r.logicalId && namesCopy(row.state, r.record)
-    )
+    (Object.hasOwn(records, r.logicalId) && covers(records[r.logicalId])) ||
+    (queue.listedCopies?.() ?? []).some((row) => row.logicalId === r.logicalId && covers(row.state))
   );
 }
 
@@ -556,7 +548,8 @@ export function movedIdReaders(
   listed: readonly SupersededResourceRecord[],
   leftLive: LeftLiveReaders,
   /** Every logical id whose record names the moved copy (`aliasesOf`); else `logicalId` alone. */
-  aliases: ReadonlySet<string> = new Set([logicalId])
+  aliases: ReadonlySet<string> = new Set([logicalId]),
+  listedSince?: number
 ): string[] {
   const movedCopy = typeof moved.resourceType === 'string' ? (moved as CopyRef) : undefined;
   const dependsOnIt = (record: ResourceState): boolean =>
@@ -586,7 +579,8 @@ export function movedIdReaders(
       id: row.logicalId,
       record: row.state,
       any: false,
-      unknown: dependsOnIt(row.state),
+      unknown:
+        (listedSince === undefined || row.supersededAt >= listedSince) && dependsOnIt(row.state),
     })),
     ...leftLive
       .filter(
@@ -808,7 +802,16 @@ export async function runMovedIdCleanups(
     const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
     const holding = holdingEntries(queue);
     const aliases = aliasesOf(queue, { ...sent, logicalId });
-    const readers = movedIdReaders(logicalId, sent, stateResources, listed, holding, aliases);
+    const since = queue.listedSince;
+    const readers = movedIdReaders(
+      logicalId,
+      sent,
+      stateResources,
+      listed,
+      holding,
+      aliases,
+      since
+    );
     if (
       readers.length > 0 &&
       scope.deferWaiting === true &&
@@ -818,7 +821,8 @@ export async function runMovedIdCleanups(
         stateResources,
         listed,
         holding.filter((r) => r.waiting === undefined),
-        aliases
+        aliases,
+        since
       ).length === 0
     ) {
       deferred.push(entry);
@@ -826,7 +830,15 @@ export async function runMovedIdCleanups(
     }
     if (readers.length > 0) {
       const among = (keep: (r: LeftLiveReader) => boolean): string[] =>
-        movedIdReaders(logicalId, sent, stateResources, listed, holding.filter(keep), aliases);
+        movedIdReaders(
+          logicalId,
+          sent,
+          stateResources,
+          listed,
+          holding.filter(keep),
+          aliases,
+          since
+        );
       const reading = among((r) => r.attempt === undefined && r.saved === undefined);
       const attempting = among((r) => r.attempt === true).filter((id) => !reading.includes(id));
       const noted = readers.filter((id) => !reading.includes(id) && !attempting.includes(id));

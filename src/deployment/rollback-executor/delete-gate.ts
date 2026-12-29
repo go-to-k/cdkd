@@ -50,7 +50,7 @@ export interface GatedDeleteTarget {
 
 /** The run's left-live registry and the cleanup's queue: every queue of a run shares the first. */
 export type DeleteRegistry = Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'> &
-  Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>;
+  Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies' | 'listedSince'>>;
 
 export const EMPTY_DELETE_REGISTRY: DeleteRegistry = { leftLiveReaders: [], pending: [] };
 
@@ -124,7 +124,8 @@ export function registryHolders(
                   restored,
                   registry.listedCopies?.() ?? [],
                   [],
-                  aliases
+                  aliases,
+                  registry.listedSince
                 )
               : []),
           ]),

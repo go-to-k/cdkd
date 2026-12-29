@@ -27,6 +27,7 @@
      src/deployment/rollback-executor/delete-gate.ts
      src/deployment/rollback-executor/in-update-repoint.ts
      src/deployment/rollback-executor/left-live-seed.ts
+     src/deployment/rollback-executor/registry-identity.ts
 
    The fix (replay-moved-id-cleanup.ts `runMovedIdCleanups`, through
    `movedIdReaders`): before the Delete, a record in state, a listed copy, or a
@@ -124,7 +125,7 @@
    op made it.  A delete of a resource sends unless an entry, live, reads it; a delete that lands
    retires the entries matching it (delete-gate.ts `retire`).  Match and reads follow the code:
    ResourceIdentity matches by resource and reads through every logical id whose record names the
-   target (replay-moved-id-cleanup.ts `namesCopy`, `leftLiveCopyReaders`), else by logical id;
+   target (registry-identity.ts `namesCopy`, replay-moved-id-cleanup.ts `aliasesOf`), else by logical id;
    UnknownReads lets a copy with no record read anything (left-live-seed.ts `readsUnknown`), else
    only what a needle spots in its bag; PeerProvenance: a failed op's copy reads no copy another
    failed op of its segment made (`namesNone`).  Y1 and Y2 are two copies of one logical id, Y2

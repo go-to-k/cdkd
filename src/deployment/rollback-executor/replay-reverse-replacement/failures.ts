@@ -16,11 +16,8 @@ import { keepRetainedAccessKeys, keptKeyWriterBound } from '../../stack-access-k
 import { CdkdError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import type { ResourceState } from '../../../types/state.js';
-import {
-  namesCopy,
-  noteLeftLiveCopy,
-  type MovedIdCleanupQueue,
-} from '../replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
+import { equalIdScopesAgree } from '../../type-change-guard.js';
 import { seedCreated } from '../left-live-seed.js';
 
 export interface MarkedRecreateScope {
@@ -95,7 +92,14 @@ export async function deleteMarkedRecreate(
         r?.resourceType === s.oldType &&
         typeof r.physicalId === 'string' &&
         samePhysicalId(s.oldType, r.physicalId, madeId) &&
-        namesCopy(r, made)
+        equalIdScopesAgree({
+          resourceType: s.oldType,
+          physicalId: madeId,
+          oldProperties: r.properties,
+          newProperties: made.properties,
+          oldLayer: r.provisionedBy,
+          newLayer: r.provisionedBy,
+        })
     )
   ) {
     return false;
