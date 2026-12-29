@@ -42,7 +42,11 @@ const full = (type: string): Record<string, unknown> => {
       .filter((key) => !assigned.has(key))
       .map((key) => [
         key,
-        key === 'Cidr' ? '10.0.0.0/28' : { Name: `${key}-a`, IssuerUrl: `${key}-a` },
+        key === 'LFTags'
+          ? [{ CatalogId: '1', TagKey: 'a', TagValues: ['x'] }]
+          : key === 'Cidr'
+            ? '10.0.0.0/28'
+            : { Name: `${key}-a`, IssuerUrl: `${key}-a` },
       ])
   );
 };
@@ -120,8 +124,9 @@ describe('delete-first replacement types (go-to-k/cdkd#9704)', () => {
     expect(stated.filter((t) => deletesFirstOnCollision(t, t, empty))).toEqual([
       'AWS::AppFabric::AppBundle',
       'AWS::Glue::IdentityCenterConfiguration',
+      'AWS::IoT::CertificateProvider',
       'AWS::NetworkFlowMonitor::Scope',
-      'AWS::QuickSight::Account',
+      'AWS::SageMaker::Workforce',
     ]);
     const type = 'AWS::EC2::SubnetCidrReservation';
     expect(deletesFirstOnCollision('AWS::EC2::VPC', type, unchanged(type))).toBe(false);
@@ -131,10 +136,22 @@ describe('delete-first replacement types (go-to-k/cdkd#9704)', () => {
     ['AWS::EC2::TransitGatewayRoute', { DestinationCidrBlock: 'b' }, { TransitGatewayAttachmentId: 'b' }],
     ['AWS::LakeFormation::DataCellsFilter', { Name: 'b' }, { ColumnNames: ['b'] }],
     ['AWS::LakeFormation::PrincipalPermissions', { Principal: 'b' }, { Permissions: ['b'] }],
+    ['AWS::LakeFormation::Tag', { CatalogId: 'b' }, { TagValues: ['b'] }],
     ['AWS::Transcribe::Vocabulary', { VocabularyName: 'b' }, { LanguageCode: 'b' }],
     ['AWS::Backup::RestoreTestingSelection', { RestoreTestingSelectionName: 'b' }, { ProtectedResourceType: 'b' }],
     ['AWS::Route53::QueryLoggingConfig', { HostedZoneId: 'b' }, { CloudWatchLogsLogGroupArn: 'b' }],
     ['AWS::CloudFront::FieldLevelEncryptionProfile', { FieldLevelEncryptionProfileConfig: { Name: 'b' } }, {}],
+    [
+      'AWS::CleanRooms::PrivacyBudgetTemplate',
+      { Parameters: { ResourceArn: 'b' } },
+      { AutoRefresh: 'b' },
+    ],
+    [
+      'AWS::MediaConnect::FlowMediaStream',
+      { MediaStreamName: 'b', MediaStreamId: 'b' },
+      { MediaStreamName: 'b' },
+    ],
+    ['AWS::QuickSight::Account', { AccountName: 'b' }, { Edition: 'b' }],
     ['AWS::Shield::Protection', { ResourceArn: 'b' }, { Name: 'b' }],
     ['AWS::EC2::SubnetCidrReservation', { Cidr: '10.0.0.16/28' }, { Cidr: '10.0.0.0/27' }],
     ['AWS::EC2::SubnetCidrReservation', { SubnetId: 'b' }, { ReservationType: 'b' }],
@@ -161,7 +178,7 @@ describe('delete-first replacement types (go-to-k/cdkd#9704)', () => {
       { ProfileId: 'b', Priority: undefined },
     ],
     ['AWS::Logs::AccountPolicy', { PolicyType: 'b' }, { PolicyName: 'b' }],
-    ['AWS::EKS::IdentityProviderConfig', { ClusterName: 'b' }, { IdentityProviderConfigName: 'b' }],
+    ['AWS::EKS::IdentityProviderConfig', { ClusterName: 'b' }, { IdentityProviderConfigName: 'b', Oidc: 'b' }],
     [
       'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
       { IdentityProviderArn: 'b' },
@@ -170,6 +187,25 @@ describe('delete-first replacement types (go-to-k/cdkd#9704)', () => {
   ])('%s goes delete-first only for the slot the old copy holds', (type, moved, kept) => {
     expect(replacesDeleteFirst(type, type, changing(type, moved))).toBe(false);
     expect(replacesDeleteFirst(type, type, changing(type, kept))).toBe(true);
+  });
+
+  it('an LF-tag association meets its own copy only under the keys it holds', () => {
+    const type = 'AWS::LakeFormation::TagAssociation';
+    const tags = (...keys: string[]) =>
+      changing(type, { LFTags: keys.map((TagKey) => ({ CatalogId: '1', TagKey, TagValues: ['y'] })) });
+    expect(deletesFirstOnCollision(type, type, tags('a'))).toBe(true);
+    expect(deletesFirstOnCollision(type, type, tags('b'))).toBe(false);
+    expect(deletesFirstOnCollision(type, type, tags('a', 'b'))).toBe(false);
+  });
+
+  it('a default AWS reads back for an unset member is no difference', () => {
+    const type = 'AWS::LakeFormation::PrincipalPermissions';
+    const { Catalog: _unset, ...set } = full(type);
+    const bags = { recorded: set, observed: { ...set, Catalog: '1' }, desired: set };
+    expect(deletesFirstOnCollision(type, type, bags)).toBe(true);
+    expect(
+      deletesFirstOnCollision(type, type, { ...bags, desired: { ...set, Catalog: '2' } })
+    ).toBe(false);
   });
 
   it('a plan with a value not known yet says the old copy may go', () => {

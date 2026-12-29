@@ -112,7 +112,7 @@ describe('an attribute CloudFormation answers as text', () => {
     const text = asAttributeText(BUS, 'Policy', held, secrets);
     expect(JSON.parse(text as string)).toEqual(held);
     const saved = JSON.stringify(redactSecretsForState({ V: `p=${text as string}` }, secrets));
-    expect(saved).not.toContain('w0rd');
+    expect(JSON.parse(saved)).toEqual({ V: '***' });
   });
 
   it('a held mask stays a whole leaf, where its readers look for it', () => {

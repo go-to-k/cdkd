@@ -17,8 +17,10 @@ export interface ReplacementBags {
 /** Reads one replacement; `same` needs a value, so two missing names prove nothing. */
 interface SlotView {
   same(...path: string[]): boolean;
-  sameOrUnset(key: string): boolean;
+  sameOrUnset(...path: string[]): boolean;
   overlaps(key: string): boolean;
+  /** Whether the old list names every entry of the new one, by the entries' `identity` members. */
+  holdsEvery(key: string, identity: readonly string[]): boolean;
   desired(key: string): unknown;
 }
 
@@ -40,8 +42,7 @@ const DELETE_FIRST_IN_SLOT: Readonly<Record<string, (view: SlotView) => boolean>
   'AWS::EC2::NetworkInterfaceAttachment': (v) =>
     v.same('NetworkInterfaceId') || (v.same('InstanceId') && v.same('DeviceIndex')),
   'AWS::EC2::TransitGatewayRouteTableAssociation': (v) => v.same('TransitGatewayAttachmentId'),
-  'AWS::EKS::IdentityProviderConfig': (v) =>
-    v.same('ClusterName') && (v.same('IdentityProviderConfigName') || v.same('Oidc', 'IssuerUrl')),
+  'AWS::EKS::IdentityProviderConfig': (v) => v.same('ClusterName'),
   'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint': (v) =>
     v.same('IdentityProviderArn'),
   'AWS::Logs::AccountPolicy': (v) => v.same('PolicyType') && v.sameOrUnset('SelectionCriteria'),
@@ -59,14 +60,17 @@ const COLLISION_SLOTS: Readonly<Record<string, (view: SlotView) => boolean>> = {
   // One per account and Region.
   'AWS::AppFabric::AppBundle': () => true,
   'AWS::Glue::IdentityCenterConfiguration': () => true,
+  'AWS::IoT::CertificateProvider': () => true,
   'AWS::NetworkFlowMonitor::Scope': () => true,
-  'AWS::QuickSight::Account': () => true,
+  'AWS::SageMaker::Workforce': () => true,
   'AWS::Backup::BackupAccessPoint': (v) => v.same('Name'),
   'AWS::CleanRooms::AnalysisTemplate': (v) => v.same('MembershipIdentifier') && v.same('Name'),
   'AWS::CleanRooms::ConfiguredTableAssociation': (v) =>
     v.same('MembershipIdentifier') && v.same('Name'),
   'AWS::CleanRooms::PrivacyBudgetTemplate': (v) =>
-    v.same('MembershipIdentifier') && v.same('PrivacyBudgetType'),
+    v.same('MembershipIdentifier') &&
+    v.same('PrivacyBudgetType') &&
+    v.sameOrUnset('Parameters', 'ResourceArn'),
   'AWS::CloudFront::FieldLevelEncryptionProfile': (v) =>
     v.same('FieldLevelEncryptionProfileConfig', 'Name'),
   'AWS::CloudWatch::AccessGrant': (v) => v.same('DomainId') && v.same('Name'),
@@ -84,13 +88,19 @@ const COLLISION_SLOTS: Readonly<Record<string, (view: SlotView) => boolean>> = {
   'AWS::KafkaConnect::Connector': (v) => v.same('ConnectorName'),
   'AWS::LakeFormation::PrincipalPermissions': (v) =>
     v.same('Principal') && v.same('Resource') && v.sameOrUnset('Catalog'),
-  'AWS::LakeFormation::TagAssociation': (v) => v.same('Resource'),
+  'AWS::LakeFormation::Tag': (v) => v.same('TagKey') && v.sameOrUnset('CatalogId'),
+  // A resource holds many tags, each under its key.
+  'AWS::LakeFormation::TagAssociation': (v) =>
+    v.same('Resource') && v.holdsEvery('LFTags', ['CatalogId', 'TagKey']),
   'AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider': (v) =>
     v.same('SubscriptionProviderSource'),
-  'AWS::MediaConnect::FlowMediaStream': (v) => v.same('FlowArn') && v.same('MediaStreamName'),
+  'AWS::MediaConnect::FlowMediaStream': (v) =>
+    v.same('FlowArn') && (v.same('MediaStreamName') || v.same('MediaStreamId')),
   'AWS::Oam::Link': (v) => v.same('SinkIdentifier'),
   'AWS::OpenSearchServerless::VpcEndpoint': (v) => v.same('Name'),
   'AWS::Personalize::Dataset': (v) => v.same('DatasetGroupArn') && v.same('DatasetType'),
+  // The name is unique across every AWS account.
+  'AWS::QuickSight::Account': (v) => v.same('AccountName'),
   'AWS::Redshift::QEV2IdcApplication': (v) => v.same('Qev2IdcApplicationName'),
   'AWS::Redshift::UsageLimit': (v) =>
     v.same('ClusterIdentifier') && v.same('FeatureType') && v.same('LimitType') && v.same('Period'),
@@ -98,7 +108,6 @@ const COLLISION_SLOTS: Readonly<Record<string, (view: SlotView) => boolean>> = {
   'AWS::SageMaker::ComputeQuota': (v) => v.same('ClusterArn') && v.same('Name'),
   'AWS::SageMaker::Extension': (v) => v.same('ClusterArn') && v.same('ExtensionName'),
   'AWS::SageMaker::ProcessingJob': (v) => v.same('ProcessingJobName'),
-  'AWS::SageMaker::Workforce': (v) => v.same('WorkforceName'),
   'AWS::Shield::Protection': (v) => v.same('ResourceArn'),
   'AWS::Shield::ProtectionGroup': (v) => v.same('ProtectionGroupId'),
   'AWS::SupportAuthZ::SupportPermit': (v) => v.same('Name'),
@@ -131,10 +140,11 @@ function cidrsOverlap(a: unknown, b: unknown): boolean {
 }
 
 function viewOf({ recorded, observed, desired, planned }: ReplacementBags): SlotView {
-  const both = (path: string[]): [unknown, unknown] => [
-    at(recorded, path) ?? at(observed, path),
-    at(desired, path),
-  ];
+  // AWS reads a default back for what neither template sets: that is no difference.
+  const both = (path: string[]): [unknown, unknown] => {
+    const next = at(desired, path);
+    return [at(recorded, path) ?? (next === undefined ? undefined : at(observed, path)), next];
+  };
   const unknown = (next: unknown): boolean => planned === true && mayBeUnresolved(next);
   const same = (path: string[]): boolean => {
     const [held, next] = both(path);
@@ -142,10 +152,19 @@ function viewOf({ recorded, observed, desired, planned }: ReplacementBags): Slot
   };
   return {
     same: (...path) => at(desired, path) !== undefined && same(path),
-    sameOrUnset: (key) => same([key]),
+    sameOrUnset: (...path) => same(path),
     overlaps: (key) => {
       const [held, next] = both([key]);
       return unknown(next) || cidrsOverlap(held, next);
+    },
+    holdsEvery: (key, identity) => {
+      const [held, next] = both([key]);
+      if (unknown(next)) return true;
+      if (!Array.isArray(held) || !Array.isArray(next) || next.length === 0) return false;
+      const idOf = (entry: unknown): unknown[] => identity.map((name) => at(entry as Bag, [name]));
+      return next.every((entry) =>
+        held.some((other) => isDeepStrictEqual(idOf(other), idOf(entry)))
+      );
     },
     desired: (key) => at(desired, [key]),
   };

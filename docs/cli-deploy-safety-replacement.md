@@ -134,7 +134,9 @@ no flag. A stateful type still needs `--force-stateful-recreation`. cdkd deletes
 only when the old resource holds what the new one asks for: the same name, or
 the same zone, route or address range. When the template changes that too, or
 cdkd cannot tell, the collision may be with another resource, so nothing is
-deleted and the deploy fails.
+deleted and the deploy fails. A CIDR reservation made wider can also meet
+another reservation in the added part; the rollback then creates the old one
+again.
 
 Why these cases delete early, and what a
 rollback then does, is

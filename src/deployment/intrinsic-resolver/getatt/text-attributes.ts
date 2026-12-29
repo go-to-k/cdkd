@@ -1,10 +1,6 @@
 import { isPlainObject } from '../../../provisioning/cc-patch-model.js';
 import { carriesSecretMask, recordDerivedMaskOnlyValue } from '../../secret-redaction/mask-only.js';
-import {
-  recordTrimmedAlias,
-  SECRET_MASK,
-  type RecordedSecretValues,
-} from '../../secret-redaction/pairs.js';
+import type { RecordedSecretValues } from '../../secret-redaction/pairs.js';
 
 /** `scalar`: the held number or boolean is already the attribute's text. */
 type TextShape = 'url-list' | 'json' | 'scalar';
@@ -27,15 +23,10 @@ export const TEXT_ATTRIBUTE_SHAPES: Readonly<Record<string, Readonly<Record<stri
 function jsonText(value: unknown, secrets: RecordedSecretValues | undefined): unknown {
   if (!isPlainObject(value) || carriesSecretMask(value)) return value;
   const text = JSON.stringify(value);
-  for (const [secret, expression] of [...(secrets ?? [])]) {
+  for (const secret of [...(secrets?.keys() ?? [])]) {
     const spelled = JSON.stringify(secret).slice(1, -1);
-    if (spelled === secret || secrets!.has(spelled) || !text.includes(spelled)) continue;
-    if (expression === SECRET_MASK) {
-      recordDerivedMaskOnlyValue(secrets!, spelled);
-      continue;
-    }
-    secrets!.set(spelled, expression);
-    recordTrimmedAlias(secrets!, spelled, expression);
+    // Never its reference: resolved again, that would put the unescaped secret inside the JSON.
+    if (spelled !== secret && text.includes(spelled)) recordDerivedMaskOnlyValue(secrets!, spelled);
   }
   return text;
 }

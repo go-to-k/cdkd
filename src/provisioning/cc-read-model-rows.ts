@@ -131,12 +131,14 @@ const TWIN_DEFINITIONS = [
   'PropertyGroups',
 ];
 
-/** AWS fills only its `Is...` flags with `false`; another `false`, a default value's, is set. */
+/** AWS fills only its `Is...` flags with `false`. A default value with any member is set. */
 const isReadBackFill = (value: unknown, key: string): boolean =>
   (value === false && /^Is[A-Z]/.test(key)) ||
   value === null ||
   (Array.isArray(value) && value.length === 0) ||
-  (isPlainObject(value) && Object.entries(value).every(([k, v]) => isReadBackFill(v, k)));
+  (isPlainObject(value) &&
+    (key !== 'DefaultValue' || Object.keys(value).length === 0) &&
+    Object.entries(value).every(([k, v]) => isReadBackFill(v, k)));
 
 /** Whether `held` is `declared` plus only the empty members and `false` AWS reads back. */
 function isDeclaredPlusFill(held: unknown, declared: unknown): boolean {
