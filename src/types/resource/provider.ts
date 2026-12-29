@@ -28,6 +28,8 @@ export interface MirroredMember {
   )[];
   /** Whether what AWS holds there (`undefined` when absent) is what the template makes it. */
   readonly holdsDeclared: (live: unknown) => boolean;
+  /** The deploy removed the value, so the record keeps no earlier copy whatever AWS holds. */
+  readonly removed?: boolean;
 }
 
 export interface ResourceProvider {

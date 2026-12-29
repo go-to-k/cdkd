@@ -3,7 +3,10 @@
  * difference: the read right after the write may hold a change made outside cdkd.
  */
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
-import { undeclaredEmptyComparedDriftKeys } from '../cli/commands/drift/baseline-keys.js';
+import {
+  recordMirrorSources,
+  undeclaredEmptyComparedDriftKeys,
+} from '../cli/commands/drift/baseline-keys.js';
 import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
 import { elbv2AttributeKeys } from '../provisioning/elbv2-attributes-patch.js';
 import { propertyScrutinies } from '../analyzer/security-changes/scrutiny.js';
@@ -13,7 +16,7 @@ import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
-import { withMirroredMembers } from './mirrored-members.js';
+import { mirroredTopLevelValues, withMirroredMembers } from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
 import { subtreeHasDynamicReference } from './secret-redaction/redact-path.js';
 import {
@@ -246,9 +249,11 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
   };
   const { read } = args;
   const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
-  const mirrored =
-    (await args.provider.getMirroredMembers?.(resourceType, declared, args.sentFrom ?? [], read)) ??
-    [];
+  const sentFrom = args.sentFrom ?? [];
+  const mirrored = [
+    ...((await args.provider.getMirroredMembers?.(resourceType, declared, sentFrom, read)) ?? []),
+    ...mirroredTopLevelValues(resourceType, declared, sentFrom),
+  ];
   const unsent = withMirroredMembers(
     earlier,
     read,
@@ -310,6 +315,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     if (hasOwnKey(unsent, key)) setOwn(baseline, key, structuredClone(unsent[key]));
     else delete baseline[key];
   }
+  recordMirrorSources(resourceType, baseline, [...kept], unsent);
   if (byTemplate.size === 0) {
     return { baseline, seeded: [...kept].sort(), unseeded: [], compared: true };
   }

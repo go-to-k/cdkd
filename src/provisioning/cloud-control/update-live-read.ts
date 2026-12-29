@@ -142,6 +142,15 @@ export async function requireModelBeforeSend(
   throw new Error(`cdkd has no Cloud Control model, and the update needs it to ${purpose}`);
 }
 
+export function exclusiveKeysModel(
+  live: UpdateLiveModel,
+  log: object
+): (requireModel: boolean) => Promise<Record<string, unknown> | undefined> {
+  const purpose = 'remove the other spelling AWS reads back beside the written one';
+  return (requireModel) =>
+    requireModel ? requireModelBeforeSend(log, purpose) : live.readRequired(purpose);
+}
+
 export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {
   return `carry ${gaps.map((gap) => gap.join('.')).join(', ')} into the op rewriting the object that holds ${gaps.length === 1 ? 'it' : 'them'}`;
 }

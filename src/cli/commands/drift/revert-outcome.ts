@@ -419,7 +419,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     desiredProperties = stripDerivedEchoMembers(
       outcome.resourceType,
       desiredProperties,
-      stateResource.properties ?? {}
+      stateResource.properties ?? {},
+      { isSent: true }
     );
     const resetByValue = args.unsetKeys?.resetByValue ?? {};
     if (Object.keys(resetByValue).length > 0) {
@@ -479,7 +480,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
             }
       ),
       stateResource.properties ?? {},
-      { undeclaredOnlyRules: true }
+      { undeclaredOnlyRules: true, isSent: true }
     );
     if (provisionedBy === 'sdk' && outcome.resourceType === 'AWS::EC2::Route') {
       overlaid = narrowSdkRouteRevert(

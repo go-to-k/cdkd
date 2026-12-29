@@ -140,7 +140,8 @@ deploy will treat that property.
   change replaces it. The rest of the line says when the old one is deleted. `may require replacement` means that only the deploy can tell whether
   anything changes.
 - `(known after deploy)`: the new value refers to a resource this deploy will
-  create, so the value does not exist yet. A value this diff could not read,
+  create, so the value does not exist yet. On an output, it reads something this
+  deploy changes. A value this diff could not read,
   such as a missing SSM parameter, prints the same way.
 - `[metadata only, no AWS API call]`: a `DeletionPolicy` or
   `UpdateReplacePolicy` changed. cdkd records it in state and does not call

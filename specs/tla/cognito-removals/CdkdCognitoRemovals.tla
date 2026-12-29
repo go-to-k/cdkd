@@ -2,12 +2,14 @@
 (* Cloud Control updates to an AWS::Cognito::UserPool. Its three code
    verification text fields each have a nested and a legacy spelling. A
    read-back may show both, and the handler can preserve text through the
-   spelling the patch left behind (#8325). Removing WebAuthnUserVerification
+   spelling the patch left behind (#8325); where the two differ, it takes
+   the nested one (#9692). Removing WebAuthnUserVerification
    alone must keep the live setting, as CloudFormation does (#8326).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/update.ts
      src/provisioning/cc-cognito-removals.ts
+     src/provisioning/cc-mirrored-values.ts
      src/provisioning/cc-top-level-removals.ts
      src/provisioning/cc-top-level-removals-batch-8.ts
      src/deployment/rollback-executor/replay-revert.ts
@@ -23,6 +25,10 @@
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side
                   (cc-cognito-removals.ts#withCognitoRemovals).
+     DropOldCopy  Before #9692, a changed legacy text lost to the old
+                  nested copy, which the template does not declare. The
+                  patch now removes that copy
+                  (cc-mirrored-values.ts#withMirroredCopiesRemoved).
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
@@ -53,7 +59,7 @@
    before failure; other errors and routing decisions are outside this
    model. *)
 
-CONSTANTS ClearAliases, KeepLastVerification, CheckCopiedFactor
+CONSTANTS ClearAliases, DropOldCopy, KeepLastVerification, CheckCopiedFactor
 
 VARIABLES done, last, sequence
 
@@ -101,7 +107,9 @@ ReadText(text) ==
 RemovedSpellings(change) ==
   IF ClearAliases /\ change.prior # {} /\ change.desired = {}
   THEN Spellings
-  ELSE change.prior \ change.desired
+  ELSE (change.prior \ change.desired)
+       \cup (IF DropOldCopy /\ change.desired = {"legacy"} /\ change.value = "new"
+             THEN {"nested"} ELSE {})
 
 TextPatch(text) ==
   [removals |-> UNION {{<<field, spelling>> : spelling \in RemovedSpellings(text[field])}
@@ -113,8 +121,12 @@ TextPatch(text) ==
 ApplyText(text) ==
   LET before == ReadText(text)
       patch == TextPatch(text)
+      \* The handler takes the nested text, so an old one left there undoes a legacy write.
+      loses(field) == /\ <<field, "nested">> \notin patch.writes \cup patch.removals
+                      /\ before[<<field, "nested">>] = "old"
   IN [path \in TextPaths |->
-        IF path \in patch.writes THEN text[path[1]].value
+        IF path \in patch.writes /\ path[2] = "legacy" /\ loses(path[1]) THEN "old"
+        ELSE IF path \in patch.writes THEN text[path[1]].value
         ELSE IF path \in patch.removals THEN "unset"
         ELSE before[path]]
 
