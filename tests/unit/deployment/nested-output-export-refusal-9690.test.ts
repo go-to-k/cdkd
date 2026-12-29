@@ -21,7 +21,12 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
   }),
 }));
 const ssm = vi.hoisted(() => ({
-  send: vi.fn(async () => ({ Parameter: { Value: 'looked-up', Type: 'SecureString' } })),
+  send: vi.fn(async (command: { input: { Name?: string } }) => ({
+    Parameter: {
+      Value: 'looked-up',
+      Type: command.input.Name === '/current' ? 'String' : 'SecureString',
+    },
+  })),
 }));
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/utils/aws-clients.js')>()),
@@ -283,6 +288,39 @@ describe('an in-use export read from an updating nested stack', () => {
           Cr: { Type: 'Custom::Probe', Properties: { ServiceToken: 'arn:x', Name: '/cr', Value: n } },
         }),
     },
+    ...[false, true].map((moves) => ({
+      name: `a nested stack reading Parameter Store ${moves ? 'beside another change' : 'in an update of its own'}`,
+      moves,
+      at: (n: 1 | 2) =>
+        app(
+          {
+            Kid: row({
+              Parameters: { S: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/current' } },
+              Resources: { A: param('/a', `v${n}`) },
+              Outputs: { Out: { Value: { Ref: 'S' } } },
+            }),
+          },
+          output('Kid', 'Out'),
+          { Current: param('/current', moves ? `w${n}` : 'w') }
+        ),
+    })),
+    {
+      name: 'a nested stack with a dynamic reference in a condition',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              ...(n === 2 && {
+                Conditions: { C: { 'Fn::Equals': ['{{resolve:ssm-secure:/secret:1}}', 'x'] } },
+              }),
+              Resources: { A: param('/a', `v${n}`) },
+              Outputs: { Out: { Value: A_REF } },
+            }),
+          },
+          output('Kid', 'Out')
+        ),
+    },
     {
       name: 'a nested stack passed a dynamic reference',
       moves: true,
@@ -305,7 +343,7 @@ describe('an in-use export read from an updating nested stack', () => {
       expect(done.code).toBe('EXPORT_IN_USE');
       expect(done.untouched).toBe(true);
       expect(world.writes).toEqual([]);
-      expect(ssm.send).not.toHaveBeenCalled();
+      expect(ssm.send.mock.calls.filter(([c]) => c.input.Name?.startsWith('/secret'))).toEqual([]);
     } else {
       expect(done.error).toBeUndefined();
       expect(world.writes.length).toBeGreaterThan(0);
@@ -353,6 +391,22 @@ describe('an in-use export read from an updating nested stack', () => {
     const done = await update(cases[0]!.at(1), cases[0]!.at(2));
     expect(done.code).toBe('EXPORT_IN_USE');
     expect(done.untouched).toBe(true);
+  });
+
+  it('judges an updated resource as replaceable under --replace', async () => {
+    const at = (n: number): App =>
+      app({ Kid: row(child(`v${n}`, A_REF)) }, output('Kid', 'Out'));
+    const done = await update(at(1), at(2), { replace: true });
+    expect(done.code).toBe('EXPORT_IN_USE');
+  });
+
+  it('plans without locking the nested stack', async () => {
+    const acquire = vi.spyOn(world.lockManager, 'acquireLockWithRetry');
+    await world.deployApp(cases[0]!.at(1));
+    await importedBy('Consumer');
+    acquire.mockClear();
+    await world.deployApp(cases[0]!.at(2), { dryRun: true });
+    expect(acquire.mock.calls.map((call: unknown[]) => call[0])).toEqual([PARENT]);
   });
 
   it('keeps the refusal when the nested record is ahead of the parent', async () => {

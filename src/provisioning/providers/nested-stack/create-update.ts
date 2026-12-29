@@ -22,6 +22,10 @@ import {
 } from '../../../utils/display-safe.js';
 import { recordWithChildLeftovers } from './shared.js';
 import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
+import type { LockManager } from '../../../state/lock-manager.js';
+import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { readsParameterStore } from '../../../utils/parameter-types.js';
 import { withKeptChildGuard } from './kept-child-create.js';
 
 export function createPreflight(
@@ -209,11 +213,41 @@ export async function update(
   };
 }
 
+/** Whether planning the tree would read a secret, or a parameter the deploy may still write. */
+function planReadsTooEarly(
+  this: NestedStackProvider,
+  ctx: NestedStackProviderContext,
+  template: CloudFormationTemplate,
+  nestedTemplates: Record<string, string>,
+  changesAlongside: boolean
+): boolean {
+  if (valueMentionsDynamicReference([template.Conditions, template.Parameters])) return true;
+  const fromParameterStore = Object.values(template.Parameters ?? {}).some(({ Type }) =>
+    readsParameterStore(Type)
+  );
+  if (changesAlongside && fromParameterStore) return true;
+  return Object.values(nestedTemplates).some((path) => {
+    const below = this.readChildTemplate(path, ctx.assetRedirect);
+    // The nested stack's own resources may write what one below it reads.
+    return planReadsTooEarly.call(this, ctx, below.template, below.grandchildTemplates, true);
+  });
+}
+
+/** For a plan, which reads the record once and writes nothing. */
+function unlocked(lockManager: LockManager): LockManager {
+  return Object.assign(Object.create(lockManager) as LockManager, {
+    acquireLockWithRetry: () => Promise.resolve(),
+    releaseLock: () => Promise.resolve(),
+  });
+}
+
 /** The outputs an update to `properties` leaves at their published values. Changes nothing. */
 export async function planOutputs(
   this: NestedStackProvider,
   logicalId: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  /** The deploy changes something else too, which may write a parameter the nested stack reads. */
+  changesAlongside: boolean
 ): Promise<ReadonlyMap<string, unknown> | undefined> {
   const ctx = this.requireContext();
   this.requireDeployContext(ctx, 'update');
@@ -224,10 +258,13 @@ export async function planOutputs(
     childTemplatePath,
     ctx.assetRedirect
   );
+  if (planReadsTooEarly.call(this, ctx, template, grandchildTemplates, changesAlongside)) {
+    return undefined;
+  }
   let staying: ReadonlyMap<string, unknown> | undefined;
   await this.runChildDeploy(
     // The slot reports what a deploy left behind, and this one runs nothing.
-    { ...ctx, childUnaddressed: undefined },
+    { ...ctx, childUnaddressed: undefined, lockManager: unlocked(ctx.lockManager) },
     logicalId,
     this.deriveChildStackName(ctx.parentStackName, logicalId),
     ctx.parentRegion,

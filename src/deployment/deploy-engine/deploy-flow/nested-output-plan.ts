@@ -32,7 +32,8 @@ const OUTPUT_READ_PREFIX = 'Outputs.';
 interface NestedOutputPlanner {
   planOutputs(
     logicalId: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    changesAlongside: boolean
   ): Promise<ReadonlyMap<string, unknown> | undefined>;
 }
 
@@ -41,12 +42,19 @@ interface NestedOutputPlanner {
  * for a value read across a nested stack's boundary.
  */
 export function mayReplace(
+  engine: DeployEngine,
   planned: ReadonlyMap<string, ResourceChange>,
   replaces: (logicalId: string) => boolean
 ): (logicalId: string) => boolean {
+  // An update AWS refuses becomes a replacement under these.
+  const updatesMayReplace =
+    engine.options.replace === true || engine.options.forceStatefulRecreation === true;
   return (logicalId) => {
     const change = planned.get(logicalId);
     return (
+      (updatesMayReplace &&
+        change?.changeType === 'UPDATE' &&
+        change.resourceType !== NESTED_STACK_TYPE) ||
       replaces(logicalId) ||
       change?.providerReplacement !== undefined ||
       change?.propertyChanges?.some((pc) => pc.requiresReplacement) === true
@@ -82,7 +90,7 @@ export function nestedOutputPlans(
 ): NestedOutputsStay {
   const changes = withoutUnmeasuredMoves(planned);
   const plans = new Map<string, Promise<ReadonlyMap<string, unknown> | undefined>>();
-  const replacedAtAll = mayReplace(planned, replaces);
+  const replacedAtAll = mayReplace(engine, planned, replaces);
 
   const plan = async (logicalId: string): Promise<ReadonlyMap<string, unknown> | undefined> => {
     const change = changes.get(logicalId);
@@ -114,8 +122,11 @@ export function nestedOutputPlans(
     if ((context.redactedAttributeReads?.length ?? 0) > 0 || mentionsMask(resolvedProps)) {
       return undefined;
     }
+    const changesAlongside = [...planned].some(
+      ([id, other]) => id !== logicalId && other.changeType !== 'NO_CHANGE'
+    );
     return withCurrentResourceSecrets(updateSecrets, () =>
-      provider.planOutputs!(logicalId, resolvedProps)
+      provider.planOutputs!(logicalId, resolvedProps, changesAlongside)
     );
   };
 

@@ -145,10 +145,11 @@ Cannot deploy stack 'ProducerStack' (us-east-1): this deploy would change or rem
 An export that reads an output of a nested stack the deploy updates is judged by
 that nested stack's own plan: an edit inside it that leaves the output's value
 alone goes through. It is still refused when cdkd cannot tell before the deploy,
-which is the case when the nested stack is passed a value the same deploy
-creates or changes or a `{{resolve:...}}` reference, when the output reads a custom
-resource the nested stack updates, or when state holds the output only as a mask
-or as such a reference. Deploy the importing stacks in the same run then. If the
+for example when the output reads a custom resource the nested stack updates,
+when the nested stack is passed a value the same deploy creates or changes, when
+it reads Parameter Store while the deploy changes something else, when a
+`{{resolve:...}}` reference is involved, when state holds the output only as a
+mask, or under `--replace`. Deploy the importing stacks in the same run then. If the
 value does change although the plan kept it, the deploy warns, naming the export
 and the importing stacks.
 

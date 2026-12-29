@@ -190,9 +190,10 @@ export class NestedStackProvider implements ResourceProvider {
 
   planOutputs(
     logicalId: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    changesAlongside: boolean
   ): Promise<ReadonlyMap<string, unknown> | undefined> {
-    return planOutputs.call(this, logicalId, properties);
+    return planOutputs.call(this, logicalId, properties, changesAlongside);
   }
 
   readChildOutputsAsAttributes(
