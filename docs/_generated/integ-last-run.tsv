@@ -175,7 +175,6 @@ cross-stack-early-delete-consumer	2026-12-27T14:00:47Z	PASS	336	verify.sh	us-eas
 cross-stack-export-in-use	2026-12-29T16:46:27Z	PASS	270	verify.sh	PR 9699 at b54647b20d: us-west-2, rc ok, orph clean
 cross-stack-references	2026-12-27T04:36:59Z	PASS	26	standard	PR 9463 at 62b4cf651: deploy+destroy ok, 0 errors, us-west-1 own bucket
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-cross-stack-secret-import	2026-12-29T15:57:53Z	PASS	942	verify.sh	PR 9679 at 96e9b1308: rc ok, orph clean
 cross-stack-secret-import	2026-12-29T20:50:14Z	PASS	889	verify.sh	PR 9728 at 812b148bf: rc ok, orph clean
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
