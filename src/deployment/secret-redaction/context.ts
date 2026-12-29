@@ -28,14 +28,14 @@ export type RedactionContext =
       readonly provenance: 'state-derived';
       readonly secrets: RecordedSecretValues;
       readonly source: object;
-      readonly resourceType?: string | undefined;
+      readonly resourceType: string | undefined;
       readonly generation: 'same-generation' | 'unproven';
     }
   | {
       readonly provenance: 'state-readback' | 'state-baseline' | 'state-cross-generation';
       readonly secrets: RecordedSecretValues;
       readonly source: object;
-      readonly resourceType?: string | undefined;
+      readonly resourceType: string | undefined;
     };
 
 export type RedactionProvenance = RedactionContext['provenance'];
