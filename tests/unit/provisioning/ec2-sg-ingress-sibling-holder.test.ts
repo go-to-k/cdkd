@@ -497,6 +497,24 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       expect(infoLines().some((l) => l.includes('also held by ExplicitRule of this stack'))).toBe(true);
     });
 
+    it('gives the rule the description the record that keeps it declares', async () => {
+      const kept = { ...EXPLICIT_RULE, Description: 'kept' };
+      const described = () =>
+        mockSend.mock.calls.filter(
+          (c) => (c[0] as object).constructor.name === 'UpdateSecurityGroupRuleDescriptionsIngressCommand'
+        );
+      const leave = (properties: Record<string, unknown>) =>
+        withStackRecords(view({ ExplicitRule: ingressRecord(kept) }), () =>
+          provider.delete('ProxyRule', PHYSICAL_ID, TYPE, properties, { recordedAttributes: { Id: RULE_ID } })
+        );
+      await leave(PROXY_RULE);
+      expect(described()).toHaveLength(1);
+      expect(JSON.stringify((described()[0]![0] as { input: unknown }).input)).toContain('"Description":"kept"');
+      await leave(kept);
+      expect(described()).toHaveLength(1);
+      expect(revokes()).toHaveLength(0);
+    });
+
     it("revokes nothing while the group's own record declares the rule inline", async () => {
       const group = {
         physicalId: GROUP_ID,

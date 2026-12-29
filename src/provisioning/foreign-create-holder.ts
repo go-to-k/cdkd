@@ -1,5 +1,6 @@
 import { ProvisioningError } from '../utils/error-handler.js';
 import { markNonRetryable } from '../deployment/retryable-errors.js';
+import { isAmbiguousOutcomeError } from '../deployment/retryable-errors/transient.js';
 import { getPriorAttempts, markRefusedBeforeApplying } from '../deployment/prior-attempt-scope.js';
 import { getStackRecords, type JournaledWrite } from '../deployment/stack-records-scope.js';
 import { scalarText } from './comparable-scalars.js';
@@ -35,6 +36,11 @@ export function stackRecordHoldingKey(
     }
   }
   return undefined;
+}
+
+/** A create whose answer was lost: the retry finds its own object, not somebody else's. */
+export function notePossiblyLandedOn(error: unknown, logicalId: string): void {
+  if (isAmbiguousOutcomeError(error)) getPriorAttempts(logicalId)?.notePossiblyLanded();
 }
 
 export async function ownAttemptLeft(logicalId: string, physicalId: string): Promise<boolean> {

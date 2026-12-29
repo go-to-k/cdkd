@@ -43,16 +43,23 @@ export function membersHeldBySurvivors(
   return held;
 }
 
-/** Members a record being written right now declares; ask inside `inMemberTurn`. */
+/**
+ * Members a record being written right now declares; ask inside `inMemberTurn`. A write not resolved
+ * yet counts with what its record holds: its update sends only what that record lacks.
+ */
 export function membersDeclaredInFlight(
   resourceType: string,
   logicalId: string,
   members: (properties: Record<string, unknown>) => readonly string[]
 ): Map<string, string> {
   const declared = new Map<string, string>();
-  for (const sibling of getStackRecords()?.inFlight?.() ?? []) {
+  const view = getStackRecords();
+  const recorded = new Map(view?.recorded?.() ?? []);
+  for (const sibling of view?.inFlight?.() ?? []) {
     if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
-    const properties = sibling.properties();
+    const old = recorded.get(sibling.logicalId);
+    const properties =
+      sibling.properties() ?? (old?.resourceType === resourceType ? old.properties : undefined);
     if (properties === undefined) continue;
     const named = members(scalarText(properties) as Record<string, unknown>);
     for (const key of named) if (!declared.has(key)) declared.set(key, sibling.logicalId);

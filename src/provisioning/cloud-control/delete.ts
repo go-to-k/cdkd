@@ -93,7 +93,14 @@ import {
  * Types whose Cloud Control id equals the SDK physical id; not true in general (e.g. API Gateway
  * stage name).
  */
-export const SAME_ID_ON_BOTH_ROUTES: ReadonlySet<string> = new Set(['AWS::SNS::Subscription']);
+export const SAME_ID_ON_BOTH_ROUTES: ReadonlySet<string> = new Set([
+  'AWS::EC2::Route',
+  'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::Glue::Job',
+  'AWS::Glue::Trigger',
+  'AWS::Logs::Delivery',
+  'AWS::SNS::Subscription',
+]);
 
 export async function deleteImpl(
   this: CloudControlProvider,

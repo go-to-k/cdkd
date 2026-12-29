@@ -22,7 +22,11 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => logger }));
 
-import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import {
+  isRefusedBeforeApplying,
+  priorAttemptLookup,
+  withPriorAttempts,
+} from '../../../src/deployment/prior-attempt-scope.js';
 import {
   withStackRecords,
   type StackRecordsView,
@@ -149,6 +153,25 @@ describe.each(Object.keys(CASES))('create of %s', (type) => {
     await create(view({}));
     expect(sent).toContain(c.create);
     expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes its own object on the retry of a create whose answer was lost', async () => {
+    let lost = true;
+    read = () => (lost ? c.absent() : Promise.resolve(c.found));
+    const answer = aws.send;
+    aws.send = async (command) => {
+      const out = await answer(command);
+      if (lost && (command as object).constructor.name === c.create) {
+        lost = false;
+        throw Object.assign(new Error('internal'), { name: 'InternalFailure', $metadata: { httpStatusCode: 500 } });
+      }
+      return out;
+    };
+    await withPriorAttempts(priorAttemptLookup('Mine', async () => []), async () => {
+      await expect(create(view({}))).rejects.toThrow(/internal|InternalFailure/i);
+      await create(view({}));
+    });
+    expect(sent.filter((name) => name === c.create)).toHaveLength(2);
   });
 
   it('fails, unsent, when the read fails otherwise', async () => {

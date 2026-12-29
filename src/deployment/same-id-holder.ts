@@ -1,5 +1,7 @@
 import { isCustomResource } from '../provisioning/provider-registry.js';
 import { scalarText } from '../provisioning/comparable-scalars.js';
+import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling.js';
+import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { getLogger } from '../utils/logger.js';
@@ -30,14 +32,35 @@ function idIsWholeIdentity({ physicalId, resourceType, provisionedBy }: DeletedR
   );
 }
 
+/** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
+function comparableId(resourceType: string, physicalId: string): string {
+  if (resourceType !== 'AWS::EC2::Route') return physicalId;
+  const [table, ...destination] = physicalId.split('|');
+  return `${table}|${String(sgCidrKey(destination.join('|')))}`;
+}
+
+function comparableProperties(resourceType: string, bag: Record<string, unknown>): string {
+  const text = scalarText(bag) as Record<string, unknown>;
+  const cidrs = EC2_DRIFT_CIDR_KEYS[resourceType] ?? [];
+  return canonicalJson(
+    Object.fromEntries(
+      Object.entries(text).map(([key, value]) => [
+        key,
+        cidrs.includes(key) ? sgCidrKey(value) : value,
+      ])
+    )
+  );
+}
+
 export function survivorNamingSameResource(
   logicalId: string,
   copy: DeletedResource
 ): string | undefined {
   if (!idIsWholeIdentity(copy)) return undefined;
-  const names = (record: ResourceState | undefined): boolean =>
-    record?.physicalId === copy.physicalId &&
+  const id = comparableId(copy.resourceType, copy.physicalId);
+  const names = (record: ResourceState): boolean =>
     record.resourceType === copy.resourceType &&
+    comparableId(record.resourceType, record.physicalId) === id &&
     !equalIdNamesDifferentResources({
       resourceType: copy.resourceType,
       physicalId: copy.physicalId,
@@ -56,7 +79,8 @@ export function survivorNamingSameResource(
 async function awaitIdenticalInFlight(logicalId: string, copy: DeletedResource): Promise<void> {
   const view = getStackRecords();
   if (view?.inFlight === undefined || !idIsWholeIdentity(copy)) return;
-  const asText = (bag: Record<string, unknown>): string => canonicalJson(scalarText(bag));
+  const asText = (bag: Record<string, unknown>): string =>
+    comparableProperties(copy.resourceType, bag);
   const deleted = asText(copy.properties ?? {});
   for (const sibling of [...view.inFlight()]) {
     if (sibling.logicalId === logicalId || sibling.resourceType !== copy.resourceType) continue;
@@ -91,7 +115,7 @@ export function leavingSharedIds(
         safeMsg`${logicalId} (${resourceType}): ${holder} of this stack names the same resource, so it was left in place`
       );
       context?.onNothingRemoved?.();
-      return undefined;
+      return { outcome: 'deleted', handedOver: true };
     },
   };
 }

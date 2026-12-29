@@ -34,7 +34,7 @@ import {
 } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { findResourceRoute, sameCidrSpelling } from './cidr-spelling.js';
-import { refuseExistingOutsideStack } from '../../foreign-create-holder.js';
+import { notePossiblyLandedOn, refuseExistingOutsideStack } from '../../foreign-create-holder.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
@@ -329,6 +329,7 @@ export async function createRoute(
       ...(effectiveProperties && { effectiveProperties }),
     };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       maskerOrIdentity(maskSecrets),

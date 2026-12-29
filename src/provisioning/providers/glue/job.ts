@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
+import { notePossiblyLandedOn } from '../../foreign-create-holder.js';
 import {
   GlueClient,
   CreateJobCommand,
@@ -161,6 +162,7 @@ export async function jobCreate(
     log.debug(`Successfully created Glue Job ${logicalId}: ${v(name)}`);
     return { physicalId: name, attributes: {} };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
       log.mask,

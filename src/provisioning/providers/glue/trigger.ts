@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
+import { notePossiblyLandedOn } from '../../foreign-create-holder.js';
 import {
   GlueClient,
   CreateTriggerCommand,
@@ -192,6 +193,7 @@ export async function triggerCreate(
     log.debug(`Successfully created Glue Trigger ${logicalId}: ${v(name)}`);
     return { physicalId: name, attributes: {} };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
       log.mask,

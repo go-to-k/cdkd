@@ -17,6 +17,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
   getCreateOnlyPropertyPaths: async () => [['Name'], ['RouteTableId'], ['DestinationCidrBlock']],
 }));
 
+import { SAME_ID_ON_BOTH_ROUTES } from '../../../src/provisioning/cloud-control/delete.js';
 import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   ID_NOT_WHOLE_TYPES,
@@ -110,6 +111,35 @@ describe('a delete leaves the object another surviving record names', () => {
   it('leaves a Cloud Control copy to the Cloud Control provider', async () => {
     const records = view({ New: record('AWS::Glue::Job') });
     expect((await deletes('AWS::Glue::Job', records, { provisionedBy: 'cc-api' })).sent).toBe(true);
+  });
+
+  it('answers that the object was handed over, not deleted', async () => {
+    const answer = await withStackRecords(view({ New: record('AWS::Glue::Job') }), () =>
+      leavingSharedIds({ delete: vi.fn() } as unknown as ResourceProvider, {}).delete('Old', 'id-1', 'AWS::Glue::Job', {})
+    );
+    expect(answer).toEqual({ outcome: 'deleted', handedOver: true });
+  });
+
+  it.each([
+    ['rtb-1|2001:0db8:0:0:0:0:0:0/64', 'rtb-1|2001:db8::/64', false],
+    ['rtb-1|10.1.0.5/16', 'rtb-1|10.1.0.0/16', false],
+    ['rtb-1|pl-1', 'rtb-1|pl-1', false],
+    ['rtb-1|10.1.0.0/16', 'rtb-1|10.2.0.0/16', true],
+    ['rtb-1|10.1.0.0/16', 'rtb-2|10.1.0.0/16', true],
+  ])('compares a route %s with %s as EC2 does', async (old, now, sent) => {
+    const send = vi.fn(async () => undefined);
+    await withStackRecords(view({ New: record('AWS::EC2::Route', {}, now) }), () =>
+      leavingSharedIds({ delete: send } as unknown as ResourceProvider, {}).delete('Old', old, 'AWS::EC2::Route', {})
+    );
+    expect(send.mock.calls.length > 0).toBe(sent);
+  });
+
+  it('a Cloud Control copy is left to an SDK record of the types AWS adopts', () => {
+    const adopted = Object.entries(HELD_KEY_CREATES)
+      .filter(([, r]) => r.guard?.kind === 'engine')
+      .map(([type]) => type);
+    // Cloud Control has no handlers for a network ACL entry.
+    expect(adopted.filter((t) => !SAME_ID_ON_BOTH_ROUTES.has(t))).toEqual(['AWS::EC2::NetworkAclEntry']);
   });
 
   it('hands to a provider exactly the types whose ledger row names a holder check', () => {

@@ -159,6 +159,7 @@ async function update(
   const view = {
     live: survivors,
     survivors,
+    recorded: () => [...records],
     inFlight: () => inFlight.values(),
     waiting: new Map(),
   } as unknown as StackRecordsView;
@@ -210,6 +211,18 @@ describe.each(Object.keys(CASES))('%s', (type) => {
     for (let seed = 1; seed <= 12; seed++) {
       const { live, wanted } = await update(type, before, after, random(seed * 7919));
       expect(Object.fromEntries([...live].sort()), `seed ${seed}`).toEqual(Object.fromEntries([...wanted].sort()));
+    }
+  });
+
+  it.skipIf(CASES[type]!.owned)('one two records name, that one of them keeps', async () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const { live, wanted } = await update(
+        type,
+        { P0: ['x', 'a'], P1: ['x', 'b'] },
+        { P0: ['a'], P1: ['x', 'c'] },
+        random(seed * 7919)
+      );
+      expect([...live.keys()].sort(), `seed ${seed}`).toEqual([...wanted.keys()].sort());
     }
   });
 

@@ -18,7 +18,7 @@ import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { logicalIdShown } from '../composite-id.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
-import { refuseExistingOutsideStack } from '../foreign-create-holder.js';
+import { notePossiblyLandedOn, refuseExistingOutsideStack } from '../foreign-create-holder.js';
 import { definedAttributes } from '../attribute-map.js';
 import type {
   CreateContext,
@@ -161,6 +161,7 @@ export class LogsDeliveryProvider implements ResourceProvider {
       reportCreatedResource(logicalId, resourceType, createdId);
       return { physicalId: createdId, attributes: deliveryAttributes(resp.delivery) };
     } catch (error) {
+      if (createdId === undefined) notePossiblyLandedOn(error, logicalId);
       const thrown = this.wrapError('create', logicalId, resourceType, createdId, error);
       if (createdId) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdId);
       throw thrown;
