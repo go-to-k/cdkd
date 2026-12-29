@@ -164,7 +164,7 @@ export async function importImpl(
   if (explicit) {
     try {
       await this.s3Client.send(new HeadBucketCommand({ Bucket: explicit }));
-      return { physicalId: explicit, attributes: {} };
+      return { physicalId: explicit, attributes: await this.buildAttributes(explicit) };
     } catch (err) {
       const e = err as { name?: string };
       if (e.name === 'NotFound' || e.name === 'NoSuchBucket') return null;

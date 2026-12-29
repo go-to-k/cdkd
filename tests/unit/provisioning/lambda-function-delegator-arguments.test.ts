@@ -100,6 +100,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['readFunctionIfExists', identity, 'readFunctionIfExists', 1],
   ['getAttribute', identity, 'getAttribute', 3],
   ['readUnsettled', readState, 'readUnsettled', 4],
+  ['createPendingStatus', readState, 'createPendingStatus', 1],
   ['unsettledInTransition', readState, 'unsettledInTransition', 4],
   ['readCurrentState', readState, 'readCurrentState', 5],
   ['import', identity, 'importImpl', 1],

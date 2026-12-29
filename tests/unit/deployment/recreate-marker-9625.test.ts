@@ -160,6 +160,13 @@ describe('completing a half-made copy (#9625)', () => {
     expect(provider.update).not.toHaveBeenCalled();
   });
 
+  it('hides what another owner added to an object that is no policy document', async () => {
+    const own = { StreamViewType: 'KEYS_ONLY', Tags: [{ Key: 's', Value: '1' }] };
+    live = { StreamSpecification: { ...own, Tags: [...own.Tags, { Key: 'foreign', Value: 'f' }] } };
+    await completeMarkedCopy(scope({ StreamSpecification: own, Extra: 1 }), 'new');
+    expect(call().previous).toEqual({ StreamSpecification: own });
+  });
+
   it('shows a document that differs only by an addition as AWS holds it, so it is sent', async () => {
     const own = { Effect: 'Allow', Action: 'sts:AssumeRole' };
     const trust = { Statement: [own, { Effect: 'Allow', Action: 'foreign' }] };

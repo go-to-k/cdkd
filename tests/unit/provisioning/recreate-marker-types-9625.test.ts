@@ -781,14 +781,19 @@ describe('the re-create marker through every listed provider (#9625)', () => {
           addOutputOverrides(FINISHED_READS(type, made.physicalId));
           addOutputOverrides(BARE_COPY_READS(type, made.physicalId, bag));
           const scope = scopeOf(provider, type, made.physicalId, bag);
-          scope.prev.attributes = created;
+          // Bare, as an import can leave it: what only import() can answer must come from there.
+          scope.prev.attributes = {};
           completed = (await completeMarkedCopy(scope, undefined)).attributes ?? {};
         })
       );
       expect(outcome).toMatchObject({ threw: false });
       const held = (bag: Record<string, unknown>): string[] =>
         Object.keys(bag).filter((key) => bag[key] !== undefined);
-      expect(held(created).filter((key) => !held(completed).includes(key))).toEqual([]);
+      // An attribute `getAttribute` serves is read when a reference needs it.
+      const readable = provider.getAttribute === undefined ? [] : held(created);
+      expect(
+        held(created).filter((key) => !held(completed).includes(key) && !readable.includes(key))
+      ).toEqual([]);
     });
   }
 
