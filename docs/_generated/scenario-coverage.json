@@ -4152,6 +4152,13 @@
       ]
     },
     {
+      "name": "s3-configuration-order",
+      "annotated": true,
+      "scenarios": [
+        "drift-revert-roundtrip"
+      ]
+    },
+    {
       "name": "s3-directory-bucket",
       "annotated": true,
       "scenarios": [
@@ -5043,6 +5050,7 @@
         "drift-revert-arrays",
         "drift-revert-vpc",
         "import-migrate-cfn-drift",
+        "s3-configuration-order",
         "secrets-array-nested"
       ]
     },

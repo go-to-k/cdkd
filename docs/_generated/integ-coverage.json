@@ -13858,6 +13858,7 @@
         "s3-autodelete-objects-disable",
         "s3-bucket-policy-existing",
         "s3-cloudfront",
+        "s3-configuration-order",
         "s3-directory-bucket",
         "s3-event-notification",
         "s3-fix-forward-orphan",
@@ -14161,6 +14162,9 @@
         ],
         "s3-cloudfront": [
           "l2"
+        ],
+        "s3-configuration-order": [
+          "literal"
         ],
         "s3-directory-bucket": [
           "l2"
