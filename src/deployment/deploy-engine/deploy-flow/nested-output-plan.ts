@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { ResourceChange, StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -17,6 +19,7 @@ import { takenFnIfArms } from '../../recreate-target-readers.js';
 import {
   findAffectedExports,
   inPlaceUpdateMayMove,
+  isCustomResourceType,
   type NestedOutputsStay,
 } from '../../export-change-guard.js';
 import { resolveUpdateInputs } from '../update/resolve-inputs.js';
@@ -30,7 +33,25 @@ interface NestedOutputPlanner {
   planOutputs(
     logicalId: string,
     properties: Record<string, unknown>
-  ): Promise<ReadonlySet<string> | undefined>;
+  ): Promise<ReadonlyMap<string, unknown> | undefined>;
+}
+
+/**
+ * `replaces`, plus every replacement the plan leaves to the deploy: nothing refuses one of those
+ * for a value read across a nested stack's boundary.
+ */
+export function mayReplace(
+  planned: ReadonlyMap<string, ResourceChange>,
+  replaces: (logicalId: string) => boolean
+): (logicalId: string) => boolean {
+  return (logicalId) => {
+    const change = planned.get(logicalId);
+    return (
+      replaces(logicalId) ||
+      change?.providerReplacement !== undefined ||
+      change?.propertyChanges?.some((pc) => pc.requiresReplacement) === true
+    );
+  };
 }
 
 /**
@@ -60,9 +81,10 @@ export function nestedOutputPlans(
   }
 ): NestedOutputsStay {
   const changes = withoutUnmeasuredMoves(planned);
-  const plans = new Map<string, Promise<ReadonlySet<string> | undefined>>();
+  const plans = new Map<string, Promise<ReadonlyMap<string, unknown> | undefined>>();
+  const replacedAtAll = mayReplace(planned, replaces);
 
-  const plan = async (logicalId: string): Promise<ReadonlySet<string> | undefined> => {
+  const plan = async (logicalId: string): Promise<ReadonlyMap<string, unknown> | undefined> => {
     const change = changes.get(logicalId);
     const provider = engine.providerRegistry.getProvider(
       NESTED_STACK_TYPE
@@ -72,7 +94,7 @@ export function nestedOutputPlans(
     }
     const passed = change.desiredProperties;
     if (!(await readsStay(passed))) return undefined;
-    // Resolving a reference would read a secret, which no plan does.
+    // Resolving one would read a secret.
     if (
       valueMentionsDynamicReference(passed) ||
       valueMentionsDynamicReference(await engine.resolver.resolve(passed, diffResolverContext))
@@ -103,11 +125,16 @@ export function nestedOutputPlans(
     const attributeReads = extractGetAttRefs(read);
     const computed = new Set(computedGetAttOwners(read));
     for (const logicalId of referencedLogicalIds({ Value: read })) {
-      if (replaces(logicalId)) return false;
+      if (replacedAtAll(logicalId)) return false;
       const change = planned.get(logicalId);
       if (change === undefined || change.changeType === 'NO_CHANGE') continue;
       const reads = attributeReads.get(logicalId);
-      if (change.changeType !== 'UPDATE' || reads === undefined || computed.has(logicalId)) {
+      if (
+        change.changeType !== 'UPDATE' ||
+        isCustomResourceType(change.resourceType) ||
+        reads === undefined ||
+        computed.has(logicalId)
+      ) {
         return false;
       }
       if (await stay(logicalId, reads)) continue;
@@ -131,22 +158,30 @@ export function nestedOutputPlans(
     let found = plans.get(logicalId);
     if (found === undefined) {
       // A plan that fails proves nothing; the refusal it would have lifted stands.
-      found = withLogMuted(() => plan(logicalId)).catch(() => undefined);
+      found = withLogMuted(() => plan(logicalId))
+        .catch(() => undefined)
+        // The planned deploy stopped the renderer this one shares with it.
+        .finally(() => getLiveRenderer().start());
       plans.set(logicalId, found);
     }
     const staying = await found;
+    const recorded = currentState.resources[logicalId]?.attributes ?? {};
+    // An interrupted deploy can leave the nested stack's record ahead of this one's.
     return (
       staying !== undefined &&
-      [...reads].every((read) => staying.has(read.slice(OUTPUT_READ_PREFIX.length)))
+      [...reads].every((read) => {
+        const key = read.slice(OUTPUT_READ_PREFIX.length);
+        return staying.has(key) && isDeepStrictEqual(staying.get(key), recorded[read]);
+      })
     );
   };
   return stay;
 }
 
-/** The outputs of this stack whose published values the plan keeps. */
+/** The outputs of this stack whose published values the plan keeps, with those values. */
 export async function stayingOutputs(
   input: Omit<Parameters<typeof findAffectedExports>[0], 'unmoved'>
-): Promise<ReadonlySet<string>> {
+): Promise<ReadonlyMap<string, unknown>> {
   const { template, currentState } = input;
   // A masked or reference value cannot be compared, so nothing says it stays.
   const outputs = Object.fromEntries(
@@ -175,5 +210,5 @@ export async function stayingOutputs(
     },
   });
   const moved = new Set(affected.filter((a) => a.unmeasured !== true).map((a) => a.exportName));
-  return new Set(Object.keys(published).filter((key) => !moved.has(key)));
+  return new Map(Object.entries(published).filter(([key]) => !moved.has(key)));
 }

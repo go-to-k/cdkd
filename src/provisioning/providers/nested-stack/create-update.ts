@@ -214,7 +214,7 @@ export async function planOutputs(
   this: NestedStackProvider,
   logicalId: string,
   properties: Record<string, unknown>
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ReadonlyMap<string, unknown> | undefined> {
   const ctx = this.requireContext();
   this.requireDeployContext(ctx, 'update');
   const childTemplatePath = ctx.nestedTemplates![logicalId];
@@ -224,7 +224,7 @@ export async function planOutputs(
     childTemplatePath,
     ctx.assetRedirect
   );
-  let staying: ReadonlySet<string> | undefined;
+  let staying: ReadonlyMap<string, unknown> | undefined;
   await this.runChildDeploy(
     // The slot reports what a deploy left behind, and this one runs nothing.
     { ...ctx, childUnaddressed: undefined },

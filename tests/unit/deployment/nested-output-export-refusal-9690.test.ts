@@ -132,6 +132,12 @@ const child = (value: string, out: unknown, extra: Record<string, unknown> = {},
   ...extra,
 });
 const A_REF = { Ref: 'A' };
+const bus = (name: unknown) => ({ Type: 'AWS::Events::EventBus', Properties: { Name: name } });
+const namedByParameter = (n: number) => ({
+  Parameters: { P: text },
+  Resources: { A: param('/k', `v${n}`), Bus: bus({ Ref: 'P' }) },
+  Outputs: { Out: { Value: { Ref: 'Bus' } } },
+});
 
 describe('an in-use export read from an updating nested stack', () => {
   const cases: Array<{ name: string; moves: boolean; at: (step: 1 | 2) => App }> = [
@@ -247,6 +253,37 @@ describe('an in-use export read from an updating nested stack', () => {
         ),
     },
     {
+      name: 'an output naming a resource only the deploy can see replaced',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              Resources: { A: param('/a', `/n${n}`), B: bus({ 'Fn::GetAtt': ['A', 'Value'] }) },
+              Outputs: { Out: { Value: { Ref: 'B' } } },
+            }),
+          },
+          output('Kid', 'Out')
+        ),
+    },
+    {
+      name: 'a nested stack passed a resource only the deploy can see replaced',
+      moves: true,
+      at: (n) =>
+        app({ Kid: row(namedByParameter(n), { P: { Ref: 'B' } }) }, output('Kid', 'Out'), {
+          A: param('/a', `/n${n}`),
+          B: bus({ 'Fn::GetAtt': ['A', 'Value'] }),
+        }),
+    },
+    {
+      name: 'a nested stack passed the id of a custom resource the deploy updates',
+      moves: true,
+      at: (n) =>
+        app({ Kid: row(namedByParameter(n), { P: { Ref: 'Cr' } }) }, output('Kid', 'Out'), {
+          Cr: { Type: 'Custom::Probe', Properties: { ServiceToken: 'arn:x', Name: '/cr', Value: n } },
+        }),
+    },
+    {
       name: 'a nested stack passed a dynamic reference',
       moves: true,
       at: (n) =>
@@ -318,8 +355,16 @@ describe('an in-use export read from an updating nested stack', () => {
     expect(done.untouched).toBe(true);
   });
 
+  it('keeps the refusal when the nested record is ahead of the parent', async () => {
+    vi.spyOn(NestedStackProvider.prototype, 'planOutputs').mockResolvedValue(
+      new Map([['Out', 'saved-by-an-interrupted-deploy']])
+    );
+    const done = await update(cases[0]!.at(1), cases[0]!.at(2));
+    expect(done.code).toBe('EXPORT_IN_USE');
+  });
+
   it('names the importer when the value moves although the plan kept it', async () => {
-    vi.spyOn(NestedStackProvider.prototype, 'planOutputs').mockResolvedValue(new Set(['Out']));
+    vi.spyOn(NestedStackProvider.prototype, 'planOutputs').mockResolvedValue(new Map([['Out', 'v1']]));
     const done = await update(cases[1]!.at(1), cases[1]!.at(2));
     expect(done.error).toBeUndefined();
     expect(printed.join('\n')).toContain('The old value stays in Consumer');

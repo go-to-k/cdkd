@@ -98,7 +98,7 @@ import {
   type LateExportWatch,
   type UnmovedExport,
 } from '../../export-change-guard.js';
-import { nestedOutputPlans, stayingOutputs } from './nested-output-plan.js';
+import { mayReplace, nestedOutputPlans, stayingOutputs } from './nested-output-plan.js';
 import { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 import { ExportInUseError } from '../../../utils/error-handler.js';
 import type { InUseExportChange } from '../../../utils/error-handler.js';
@@ -712,7 +712,13 @@ async function refuseInUseExportChanges(
     ...unmeasured.map((a): AffectedExport => (warnOnly ? { ...a, warnOnly: true } : a)),
   ];
   if (engine.options.onOutputsPlanned !== undefined) {
-    engine.options.onOutputsPlanned(await stayingOutputs({ ...judged, nestedOutputsStay }));
+    engine.options.onOutputsPlanned(
+      await stayingOutputs({
+        ...judged,
+        replaces: mayReplace(planned, replaces),
+        nestedOutputsStay,
+      })
+    );
   }
   return {
     deferred,

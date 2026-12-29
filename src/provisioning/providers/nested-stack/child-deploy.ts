@@ -46,7 +46,7 @@ export async function runChildDeploy(
   grandchildTemplates: Record<string, string>,
   rowTags?: unknown,
   /** Plans the child, changing nothing, and reports which outputs keep their values. */
-  onOutputsPlanned?: (staying: ReadonlySet<string>) => void
+  onOutputsPlanned?: (staying: ReadonlyMap<string, unknown>) => void
 ): Promise<number> {
   const rowOwn = childRowTags(rowTags, getCurrentResourceSecrets());
   if (rowOwn.tags === undefined) {

@@ -172,7 +172,7 @@ export class NestedStackProvider implements ResourceProvider {
     childParameters: Record<string, string>,
     grandchildTemplates: Record<string, string>,
     rowTags?: unknown,
-    onOutputsPlanned?: (staying: ReadonlySet<string>) => void
+    onOutputsPlanned?: (staying: ReadonlyMap<string, unknown>) => void
   ): Promise<number> {
     return runChildDeploy.call(
       this,
@@ -191,7 +191,7 @@ export class NestedStackProvider implements ResourceProvider {
   planOutputs(
     logicalId: string,
     properties: Record<string, unknown>
-  ): Promise<ReadonlySet<string> | undefined> {
+  ): Promise<ReadonlyMap<string, unknown> | undefined> {
     return planOutputs.call(this, logicalId, properties);
   }
 
