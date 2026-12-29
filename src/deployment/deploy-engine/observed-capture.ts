@@ -63,10 +63,12 @@ import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import {
+  dropHealedLeaves,
   isMaskedBaselineRecaptureCandidate,
   persistedTokenResolverContext,
   recaptureMaskedBaseline,
   resolveRecordSecrets,
+  warnAdopted,
 } from '../masked-baseline-recapture.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
@@ -429,6 +431,10 @@ export class ObservedCapture {
         }
         const leaves = leavesInOrderOf(target.observedProperties, before);
         if (leaves.length > 0) target.observedMaskedLeaves = leaves;
+        if (recapturedFrom) {
+          dropHealedLeaves(target);
+          warnAdopted(this.deps.logger, logicalId, observed);
+        }
         const route = stampProviderOf(this.deps.providerRegistry, target);
         if (sent !== undefined && recapturedFrom === undefined) {
           if (target.provisionedBy === 'cc-api') {
@@ -666,7 +672,13 @@ export class ObservedCapture {
         readCurrentState(resource.physicalId, logicalId, resource.resourceType, properties, context)
       );
       if (readback === undefined || readback === RESOURCE_NOT_FOUND) return undefined;
-      const recaptured = recaptureMaskedBaseline({ previous, readback, properties, secrets });
+      const recaptured = recaptureMaskedBaseline({
+        previous,
+        readback,
+        properties,
+        secrets,
+        record: resource,
+      });
       if (recaptured === undefined) {
         this.deps.logger.debug(
           safeMsg`Masked observed baseline of ${logicalId} kept: no masked position could be certified, or the resource no longer reads back as its baseline records.`

@@ -32,6 +32,10 @@ VPC_ID=""
 CLEANED_UP=0
 OIDC_CERT_ARN=""
 OIDC_TMP=""
+HEADER_SECRET="cdkd-integ-alb-listener-rule-update-$$-${RANDOM}"
+HEADER_SECRET_CREATED=""
+SECRET_LONG='cdkd-integ-dummy-origin-9730'
+SECRET_SHORT='x7q'
 cleanup() {
   [ "${CLEANED_UP}" = 1 ] && return 0
   CLEANED_UP=1
@@ -43,7 +47,16 @@ cleanup() {
     fi
     :
   )
+  delete_header_secret
   delete_oidc_certificate
+}
+delete_header_secret() {
+  (
+    set +eu
+    [ -n "${HEADER_SECRET_CREATED}" ] || exit 0
+    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${HEADER_SECRET}" \
+      --force-delete-without-recovery >/dev/null
+  )
 }
 # The certificate stays in use for a while after its listener is deleted.
 delete_oidc_certificate() {
@@ -140,6 +153,11 @@ OIDC_CERT_ARN=$(aws acm import-certificate --region "${REGION}" --certificate "f
   --query CertificateArn --output text)
 case "${OIDC_CERT_ARN}" in arn:aws*:acm:*:certificate/?*) ;; *) echo "FAIL: no imported certificate ARN: '${OIDC_CERT_ARN}'" >&2; exit 1 ;; esac
 export CDKD_TEST_OIDC_CERT_ARN="${OIDC_CERT_ARN}"
+
+HEADER_SECRET_CREATED=1
+aws secretsmanager create-secret --region "${REGION}" --name "${HEADER_SECRET}" \
+  --secret-string "$(jq -nc --arg l "${SECRET_LONG}" --arg s "${SECRET_SHORT}" '{long: $l, short: $s}')" >/dev/null
+export CDKD_TEST_HEADER_SECRET="${HEADER_SECRET}"
 
 echo "==> Deploy the ALB with two listener rules"
 deploy_phase false
@@ -278,6 +296,57 @@ grep -q 'No drift detected — nothing to revert.' <<<"${REVERT_LOG}" || {
 }
 echo "    OK: drift --revert has nothing to do"
 
+echo "==> A rule with a secret header keeps a comparable baseline once it is recorded again (#9730)"
+secret_rule_ids() {
+  state_json | jq -c --arg s "${STACK}" '[.resources | to_entries[]
+    | select(.value.constructPath == "\($s)/RuleD/Resource" or .value.constructPath == "\($s)/RuleE/Resource") | .key] | sort'
+}
+SECRET_RULES=$(secret_rule_ids) || exit 1
+[ "$(jq 'length' <<<"${SECRET_RULES}")" = 2 ] || { echo "FAIL: expected the RuleD and RuleE records, got ${SECRET_RULES}" >&2; exit 1; }
+expect_secret_rules_compared() { # usage: expect_secret_rules_compared <label>
+  local state rc=0
+  state=$(state_json) || exit 1
+  jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(
+    (.observedProperties.Conditions | length == 2 and (tostring | (contains("***") | not) and contains("{{resolve:secretsmanager:")))
+    and (has("observedMaskedLeaves") | not))' <<<"${state}" >/dev/null || {
+    echo "FAIL: $1: a secret rule's baseline is masked:" >&2
+    jq -c --argjson ids "${SECRET_RULES}" '.resources[$ids[]].observedProperties.Conditions' <<<"${state}" >&2
+    exit 1
+  }
+  if grep -qF -e "${SECRET_LONG}" -e "\"${SECRET_SHORT}\"" <<<"${state}"; then
+    echo "FAIL: $1: the state holds a header secret" >&2; exit 1
+  fi
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null || rc=$?
+  [ "${rc}" = 0 ] || { echo "FAIL: $1: drift exited ${rc}: $(drifted_ids)" >&2; exit 1; }
+  echo "    OK: $1"
+}
+expect_secret_rules_compared "the baseline of the create"
+export CDKD_TEST_SECRET_RULE_PRIORITY=45
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --no-capture-observed-state \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(has("observedProperties") | not)' >/dev/null \
+  || { echo "FAIL: premise (#9730): a secret rule still has a baseline" >&2; exit 1; }
+deploy_phase true
+expect_secret_rules_compared "a baseline read with no secret in hand"
+# The two shapes earlier versions recorded.
+rewrite_state --argjson ids "${SECRET_RULES}" 'reduce $ids[] as $id (.; .resources[$id].observedProperties.Conditions
+  |= map(if .Field == "http-header" then .HttpHeaderConfig.Values = ["***"] else .Values = ["***"] end))' || exit 1
+deploy_phase true
+expect_secret_rules_compared "a baseline with a masked public text"
+rewrite_state --argjson ids "${SECRET_RULES}" 'reduce $ids[] as $id (.; .resources[$id].observedProperties.Conditions
+  |= map(if .Field == "http-header" then .HttpHeaderConfig.Values = ["***"] else "***" end))' || exit 1
+deploy_phase true
+expect_secret_rules_compared "a baseline with an element masked whole"
+RULE_E=$(rule_arn RuleE) || exit 1
+RULE_E_ID=$(state_json | jq -r --arg arn "${RULE_E}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
+aws elbv2 modify-rule --region "${REGION}" --rule-arn "${RULE_E}" --conditions \
+  "$(jq -nc --arg s "${SECRET_SHORT}" '[{Field: "path-pattern", PathPatternConfig: {Values: ["/edited*"]}},
+    {Field: "http-header", HttpHeaderConfig: {HttpHeaderName: "X-Origin-Verify", Values: [$s]}}]')" >/dev/null
+[ "$(drifted_ids)" = "${RULE_E_ID}|0" ] || { echo "FAIL: drift did not report exactly RuleE's edited path: $(drifted_ids)" >&2; exit 1; }
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+expect_rule "${RULE_E}" "46 short /short*,X-Origin-Verify,${SECRET_SHORT}" "RuleE after drift --revert"
+expect_secret_rules_compared "the baseline after drift --revert"
+
 echo "==> OIDC listener: port changed out of band, then drift --revert (#8427)"
 OIDC_SECRET='cdkd-integ-oidc-dummy-8427'
 OIDC_ARN=$(state_json | jq -r '.outputs.OidcListenerArn') || exit 1
@@ -398,7 +467,9 @@ assert_gone "load balancer still exists" aws elbv2 describe-load-balancers --reg
 assert_gone "VPC still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC_ID}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CLEANED_UP=1
+delete_header_secret
+assert_gone "header secret still exists" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${HEADER_SECRET}"
 delete_oidc_certificate
 assert_gone "imported OIDC certificate still exists" aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}"
 trap - EXIT INT TERM
-echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428) beside the members AWS fills, as does a forward listener's (#8430), clean destroy (#6663)"
+echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428) beside the members AWS fills, as does a forward listener's (#8430), a secret header's baseline stays comparable (#9730), clean destroy (#6663)"

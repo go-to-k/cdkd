@@ -24,6 +24,7 @@ import {
 } from './redact-path.js';
 import { wholeStringLeavesOf } from './mask-only.js';
 import { identityKeyFor } from './identity-keys.js';
+import { pairListByContent, withReferenceCopiesMasked } from './list-content-pairing.js';
 
 function renderedDefinitionLiterals(source: Record<string, unknown>): {
   strings: Set<string>;
@@ -317,12 +318,15 @@ export function refuseUncertifiedReadbackPositions(
   if (Array.isArray(bag) && Array.isArray(source)) {
     const key = identityKeyFor(bag, source, listKeys);
     if (key === undefined) {
-      if (!unkeyedArrayPairsByAnchors(bag, source))
-        return refuseAgainstSource(bag, source, failClosed, mark);
-      return bag.map((item, i) =>
+      const isInOrder = unkeyedArrayPairsByAnchors(bag, source);
+      const order = isInOrder ? source.map((_, i) => i) : pairListByContent(bag, source);
+      if (order === undefined) return refuseAgainstSource(bag, source, failClosed, mark);
+      const items =
+        failClosed === true && !isInOrder ? withReferenceCopiesMasked(bag, source, order) : bag;
+      return items.map((item, i) =>
         refuseUncertifiedReadbackPositions(
           item,
-          source[i],
+          source[order.indexOf(i)],
           secrets,
           failClosed,
           learn,

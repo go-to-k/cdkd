@@ -353,7 +353,9 @@ matching the two by position. When cdkd cannot line the AWS response up with
 the reference, it writes `***` so that no secret can end up in state. That
 happens in these situations:
 
-- AWS restructures or reorders the property.
+- AWS restructures the property.
+- AWS reorders a list, and nothing beside the secrets tells its items apart, or
+  another value in it differs from the template.
 - AWS changes the case of a name, such as `db` returned as `DB`.
 - A `cdkd import` recorded a raw `Fn::Join` object.
 - A deploy left the property as AWS holds it, as when it changes only a tag, and
@@ -389,7 +391,13 @@ cdkd deploy MyStack
 
 At the start of every deploy, cdkd reads each such resource again. Where the
 value AWS holds is exactly what the reference resolves to, cdkd replaces the
-mask with the reference.
+mask with the reference. It also puts back other text that was masked beside the
+secret:
+
+- Text the template declares, where AWS still returns it.
+- Text only AWS added, such as a default, when AWS holds the current value of
+  every secret of the resource. An earlier change there could not be seen, so the
+  deploy prints a warning that names the property.
 
 Three limits apply:
 

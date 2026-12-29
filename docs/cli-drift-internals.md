@@ -502,8 +502,13 @@ writes `***` there instead of the value AWS reported. Shapes that reach it:
   level, a scalar returned as a container);
 - AWS normalised an identity field, so a list element lost its counterpart —
   `Name: 'db'` echoed back as `'DB'`, or a name expanded to an ARN;
-- a list with no identity field that AWS reordered, or in which it normalised
-  one of the neighbouring literal values;
+- a list with no identity field whose items cdkd cannot match by what they
+  declare: each item of the template must fit exactly one item AWS returned, in
+  any order and beside any member AWS adds. Items that differ only in their
+  secrets, or a neighbouring literal value that AWS normalised or someone
+  changed, leave the list unmatched;
+- a member the template does not declare, in such a matched list, that shows the
+  same value as one of its secrets;
 - the record's properties hold a raw `Fn::Join` / `Fn::Sub` **object** where the
   readback holds a string, which is what `cdkd import` writes when a reference
   names a resource outside the imported set (it warns when it does).
@@ -548,11 +553,17 @@ start of every deploy, the **automatic refresh** also looks at each resource
 whose baseline holds such a mask. It resolves the secret references in that
 resource's own recorded properties, reads the resource back, and replaces a
 mask with the reference when the value AWS holds there is exactly what the
-reference resolves to. It leaves the baseline alone when:
+reference resolves to. Masked text that is no secret comes back too: a literal
+the template spells in that item, where AWS returns it unchanged, and a member
+only AWS sets. The second kind is taken only when AWS holds the current value of
+each secret of the resource, the text shows none of them, and state does not
+name a removed or derived secret in that property; the deploy then warns, since
+a change made there while it was masked cannot be told. It leaves the baseline
+alone when:
 
 - any of those references fails to resolve, or two of them resolve to the same
   value;
-- the resource no longer reads back as its baseline records — something else
+- the resource no longer reads back as the unmasked part of its baseline records — something else
   about it changed, and replacing the baseline would hide that drift.
 
 Every position that is not masked stays as it was, so a re-capture never takes

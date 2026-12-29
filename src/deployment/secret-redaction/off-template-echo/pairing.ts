@@ -1,5 +1,6 @@
 import { isScalar } from '../scalar-text.js';
 import { identityKeyFor } from '../identity-keys.js';
+import { pairListByContent } from '../list-content-pairing.js';
 import type { NoEchoCoordinate } from '../noecho-leaves.js';
 import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';
 import { dynamicReferenceTokens } from '../redact-path/reference-tokens.js';
@@ -134,7 +135,8 @@ export function listPairing(
   ) {
     return (index) => index;
   }
-  return undefined;
+  const order = pairListByContent(live, recorded);
+  return order && ((index) => order[index]);
 }
 
 export function readbackValueAt(
