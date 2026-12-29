@@ -554,33 +554,6 @@ describe('a custom resource', () => {
     expect(warnings()).toEqual([]);
   });
 
-  it('is journaled as an update that sent nothing', async () => {
-    const world = await deployed(SECRET);
-    const template = custom(SECRET);
-    (template['Resources'] as Bag)['Fails'] = { Type: FUNCTION, Properties: { Role: 'r' } };
-    const update = vi.fn();
-    const run = await deployOnce({
-      template,
-      resources: world.state!.resources,
-      options: { noRollback: true },
-      provider: {
-        // After R, which the same level runs, is done.
-        create: async () => {
-          await new Promise((done) => setTimeout(done, 100));
-          throw new Error('refused by AWS');
-        },
-        update,
-        readCurrentState: async () => undefined,
-      },
-    });
-    expect(String(run.thrown)).toContain('Fails');
-    expect(update).not.toHaveBeenCalled();
-    const ops = run.journal
-      .flat()
-      .flatMap((arg) => ((arg as { operations?: Bag[] } | undefined)?.operations ?? []) as Bag[]);
-    expect(ops.filter((op) => op['logicalId'] === 'R')).toMatchObject([{ nothingSent: true }]);
-  });
-
   it('is refused when it changes', async () => {
     const world = await deployed(SECRET);
     const run = await world.deploy(custom(SECRET, { Other: 'new' }));
@@ -800,5 +773,83 @@ describe('the Delete event of a custom resource', () => {
   ])('carries the value of a plain parameter through %s', async (_label, node, value) => {
     expect((await valuesFor(PUBLIC, node))?.leaves).toEqual([{ coordinate: ['Secret'], value }]);
     expect(JSON.stringify(logged.all)).not.toContain('public-text');
+  });
+});
+
+describe('an update that sends nothing is journaled as one', () => {
+  /** The journaled op of R in a deploy that fails on another resource, after R is done. */
+  const journaled = async (world: World, template: Bag) => {
+    const update = vi.fn(async (_id: string, physicalId: string) => ({
+      physicalId,
+      wasReplaced: false,
+      attributes: {},
+    }));
+    const failing = structuredClone(template);
+    (failing['Resources'] as Bag)['Fails'] = { Type: FUNCTION, Properties: { Role: 'r' } };
+    const run = await deployOnce({
+      template: failing,
+      resources: world.state!.resources,
+      options: { noRollback: true },
+      provider: {
+        create: async () => {
+          await new Promise((done) => setTimeout(done, 100));
+          throw new Error('refused by AWS');
+        },
+        update,
+        readCurrentState: async () => world.live.get('R'),
+      },
+    });
+    expect(String(run.thrown)).toContain('Fails');
+    const ops = run.journal
+      .flat()
+      .flatMap((arg) => ((arg as { operations?: Bag[] } | undefined)?.operations ?? []) as Bag[])
+      .filter((op) => op['logicalId'] === 'R');
+    expect(ops).toHaveLength(1);
+    return { op: ops[0]!, sends: update.mock.calls.length };
+  };
+  const held = (token: string, extra: Bag = {}): Bag => ({
+    ...resource({ Description: { Ref: 'P' }, ...extra }),
+    Parameters: { P: { Type: 'String', NoEcho: true, Default: token } },
+  });
+
+  it('a custom resource an earlier cdkd gave the text', async () => {
+    const custom = (token: string): Bag => ({
+      ...resource({ ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f', Secret: { Ref: 'P' } }, 'Custom::Thing'),
+      Parameters: { P: { Type: 'String', NoEcho: true, Default: token } },
+    });
+    const world = new World();
+    await world.deploy(custom('literal-noecho-value'));
+    world.sentTheText(SECRET, { Role: 'r', Secret: SECRET }, true);
+    const { op, sends } = await journaled(world, custom(SECRET));
+    expect(sends).toBe(0);
+    expect(op['nothingSent']).toBe(true);
+  });
+
+  it('a value AWS already holds', async () => {
+    const world = new World();
+    await world.deploy(held(SECRET));
+    aws.secret = { long: 'rotated-secret-value', short: 'z9' };
+    const { op, sends } = await journaled(world, held(SECRET));
+    expect(sends).toBe(0);
+    expect(op['nothingSent']).toBe(true);
+  });
+
+  it('only a template policy', async () => {
+    const plain = resource({ Description: 'd' });
+    const world = new World();
+    await world.deploy(plain);
+    const retained = structuredClone(plain);
+    ((retained['Resources'] as Bag)['R'] as Bag)['DeletionPolicy'] = 'Retain';
+    const { op, sends } = await journaled(world, retained);
+    expect(sends).toBe(0);
+    expect(op['nothingSent']).toBe(true);
+  });
+
+  it('but not one that sends', async () => {
+    const world = new World();
+    await world.deploy(held(SECRET));
+    const { op, sends } = await journaled(world, held(SECRET, { Role: 'other' }));
+    expect(sends).toBe(1);
+    expect(op).not.toHaveProperty('nothingSent');
   });
 });
