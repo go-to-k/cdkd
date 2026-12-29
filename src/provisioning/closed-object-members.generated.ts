@@ -4387,7 +4387,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::SES::ContactList',
-    '{"Tags":{"$":["Key","Value"]},"Topics":{"$":["DefaultSubscriptionStatus","Description","DisplayName","TopicName"]}}',
+    '{"Tags":{"$":["Key","Value"]},"Topics":{"$":["DefaultSubscriptionStatus","Description","DisplayName","SubscriptionManagement","TopicName"]}}',
   ],
   ['AWS::SES::CustomVerificationEmailTemplate', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::SES::DedicatedIpPool', '{"Tags":{"$":["Key","Value"]}}'],
