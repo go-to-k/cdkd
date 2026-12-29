@@ -288,6 +288,8 @@ async function valueMayChange(
     return touchesChangedResource ? 'changed' : 'unchanged';
   }
   if (desired === undefined) return touchesChangedResource ? 'changed' : 'unchanged';
+  // The tolerances below are for a value no update of this deploy touches.
+  if (planned && !isDeepStrictEqual(desired, publishedValue)) return 'changed';
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
     const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);

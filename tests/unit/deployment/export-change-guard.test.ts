@@ -916,6 +916,42 @@ describe('findAffectedExports: a custom resource updated in place is deferred (#
     ).toEqual([{ exportName: EXPORT, reason: 'changed' }]);
   });
 
+  it.each([
+    ['the Ref the export now reads', 'arn:aws:appsync:us-east-1:123456789012:apis/abc', 'changed'],
+    ['the id it published', 'abc', undefined],
+  ])('beside a planned nested output, takes %s for %s', async (_, api, reason) => {
+    const nested = change({
+      logicalId: 'Kid',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      propertyChanges: [
+        { path: 'TemplateURL', oldValue: 'a', newValue: 'b', requiresReplacement: false },
+      ],
+    });
+    const affected = await findAffectedExports({
+      template: template(
+        exported({ 'Fn::Join': ['/', [{ Ref: 'Api' }, { 'Fn::GetAtt': ['Kid', 'Outputs.Out'] }]] })
+      ),
+      conditions: {},
+      changes: new Map([['Kid', nested]]),
+      currentState: {
+        outputs: { [EXPORT]: 'abc/out' },
+        resources: {
+          Api: {
+            physicalId: 'abc',
+            resourceType: 'AWS::AppSync::GraphQLApi',
+            properties: {},
+            attributes: { Arn: 'arn:aws:appsync:us-east-1:123456789012:apis/abc', ApiId: 'abc' },
+          },
+        },
+      },
+      resolve: () => Promise.resolve(`${api}/out`),
+      replaces: () => false,
+      nestedOutputsStay: () => Promise.resolve(true),
+    });
+    expect(affected.find((a) => a.unmeasured !== true)?.reason).toBe(reason);
+  });
+
   it('keeps the plan-time check for any other type beside the custom resource', async () => {
     const outputs = {
       ExportsOutputFnGetAttQArn: {
