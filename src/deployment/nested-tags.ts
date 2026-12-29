@@ -10,7 +10,10 @@ type Bag = Record<string, unknown>;
 
 /** Where each `Tags` is: `List[Member]` is an entry of a list, told apart by that member. */
 export const NESTED_TAG_HOLDERS: ReadonlyMap<string, readonly string[]> = new Map([
-  ['AWS::DynamoDB::GlobalTable', ['Replicas[Region]']],
+  [
+    'AWS::DynamoDB::GlobalTable',
+    ['Replicas[Region]', 'Replicas[Region].ReplicaStreamSpecification'],
+  ],
   ['AWS::DynamoDB::Table', ['StreamSpecification']],
   [
     'AWS::FraudDetector::Detector',
@@ -25,8 +28,11 @@ export const NESTED_TAG_HOLDERS: ReadonlyMap<string, readonly string[]> = new Ma
   ],
 ]);
 
-/** Read only while the template declares tags there. */
-const READ_WHERE_DECLARED: ReadonlySet<string> = new Set(['AWS::DynamoDB::Table']);
+/** Read only while the template declares tags there, and whether that read then lists none as `[]`. */
+const READ_WHERE_DECLARED: ReadonlyMap<string, { at: string; listsNone: boolean }> = new Map([
+  ['AWS::DynamoDB::GlobalTable', { at: '/ReplicaStreamSpecification', listsNone: true }],
+  ['AWS::DynamoDB::Table', { at: '/StreamSpecification', listsNone: false }],
+]);
 
 /**
  * Whether a read `holder` of nested tags shows them: without `Tags` it says there are none only where
@@ -34,11 +40,15 @@ const READ_WHERE_DECLARED: ReadonlySet<string> = new Set(['AWS::DynamoDB::Table'
  */
 export const showsNestedTags = (
   resourceType: string,
+  address: string,
   holder: Readonly<Bag> | undefined,
   wasDeclared = false
-): boolean =>
-  holder !== undefined &&
-  (hasOwnKey(holder, 'Tags') || wasDeclared || !READ_WHERE_DECLARED.has(resourceType));
+): boolean => {
+  if (holder === undefined) return false;
+  if (hasOwnKey(holder, 'Tags')) return true;
+  const rule = READ_WHERE_DECLARED.get(resourceType);
+  return rule === undefined || !address.endsWith(rule.at) || (wasDeclared && !rule.listsNone);
+};
 
 interface Step {
   key: string;

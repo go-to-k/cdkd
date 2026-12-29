@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { withUnsentTags } from '../../../src/deployment/unsent-tags.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -297,6 +298,20 @@ describe.each(Object.keys(BASELINES) as Baseline[])('%s', (baseline) => {
   });
 });
 
+it('names the member that was changed', async () => {
+  world = newWorld([LOCAL], 'ENABLED');
+  setStreamTags(LOCAL, tag('team', 'core'));
+  await deployed(
+    [{ Region: LOCAL, ...withStreamTags([tag('team', 'core')]), [MODE]: 'ENABLED' }],
+    'a baseline'
+  );
+  setStreamTags(LOCAL, tag('team', 'hand'));
+  world.mode = undefined;
+  const shown = await drift();
+  expect(shown.out).toContain('ReplicaStreamSpecification');
+  expect(shown.out).toContain('DISABLED');
+});
+
 it('compares neither member where the template does not declare it, and asks for no stream tags', async () => {
   world = newWorld([LOCAL, REMOTE], 'ENABLED_WITH_OVERRIDES');
   for (const region of [LOCAL, REMOTE]) setStreamTags(region, tag('hand', 'x'));
@@ -396,5 +411,39 @@ describe('the baseline after an update', () => {
         recorded!['ReplicaStreamSpecification']
       );
     }
+  });
+
+  describe('where a deploy changes another tag of the replica', () => {
+    const replicas = (color: string, tags?: Tag[]): Bag => ({
+      Replicas: [
+        {
+          Region: LOCAL,
+          Tags: [tag('color', color)],
+          ReplicaStreamSpecification: { ResourcePolicy: { PolicyDocument: {} }, ...(tags && { Tags: tags }) },
+        },
+      ],
+    });
+    const declared = [tag('team', 'core')];
+    const baselineOf = (earlier: Bag | undefined): Tag[] => {
+      const read = replicas('blue', [tag('team', 'hand'), tag('extra', 'x')]);
+      const [before, after] = [replicas('red', declared), replicas('blue', declared)];
+      const baseline = withUnsentTags(structuredClone(read), {
+        resourceType: TYPE, key: 'Replicas', read, before: [before], after, earlier,
+      });
+      return byKey(streamTags_(replicaIn(baseline, LOCAL)));
+    };
+    const streamTags_ = (replica: Bag): Tag[] => (replica['ReplicaStreamSpecification'] as { Tags: Tag[] }).Tags;
+
+    it('an edited stream tag stays drift', () => {
+      expect(baselineOf(replicas('red', declared))).toEqual(declared);
+    });
+    it('an earlier baseline that lists no tags says there were none', () => {
+      expect(baselineOf(replicas('red', []))).toEqual([]);
+    });
+    it('one of an older cdkd says nothing, so the template does', () => {
+      const expected = [tag('extra', 'x'), tag('team', 'core')];
+      expect(baselineOf(replicas('red'))).toEqual(expected);
+      expect(baselineOf(undefined)).toEqual(expected);
+    });
   });
 });

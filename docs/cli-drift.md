@@ -487,6 +487,13 @@ replica outside the deploy Region, or of its index, is compared only when your
 template declares it. A declared limit that was removed in AWS shows as
 `MaxReadRequestUnits: -1`, which means no limit.
 
+The tags of a global table replica's stream (`ReplicaStreamSpecification.Tags`)
+and its `GlobalTableSettingsReplicationMode` are compared only when your template
+declares them. A stream that was turned off and on again outside the stack is a
+new one without tags, so its declared tags are reported and `--revert` adds them.
+Drift reads stream tags with `dynamodb:ListTagsOfResource`; where that call fails,
+they are listed as not compared.
+
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,
 `Groups`) holds none in AWS either, so drift compares each of them anyway, on either baseline. A

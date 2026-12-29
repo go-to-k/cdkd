@@ -5,7 +5,7 @@ import {
   planContributorInsightsOp,
   readContributorInsightsSpec,
 } from './dynamodb-contributor-insights.js';
-import { planTagDiff, readTagList, type CfnTagEntry } from './tag-list.js';
+import { noteFreshTags, planTagDiff, readTagList, type CfnTagEntry } from './tag-list.js';
 import { tagHolderAt } from './tag-sends.js';
 import {
   coerceCfnBoolean,
@@ -422,6 +422,7 @@ export function planReplicaSettingOps(
     const hadTags =
       options.streamReplaced === true ? { kind: 'tags' as const, tags: [] } : readStreamTags(prev);
     const plan = planTagDiff(hadTags.kind === 'tags' ? hadTags.tags : [], wantTags.tags);
+    if (options.streamReplaced === true || options.fresh) noteFreshTags(wantTags.tags);
     const stream = desired?.[REPLICA_STREAM_KEY];
     const listed = isPlainObject(stream) && Array.isArray(stream['Tags']);
     if (plan.remove.length > 0 && (listed || removes('streamTags'))) {

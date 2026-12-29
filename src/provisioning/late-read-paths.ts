@@ -119,9 +119,7 @@ function healAt(
     const healed = node.map((item: unknown): unknown => {
       const id = isBag(item) ? item[listKey] : undefined;
       const matches = live.filter((other) => isBag(other) && other[listKey] === id);
-      return id === undefined || matches.length !== 1
-        ? item
-        : healAt(item, matches[0], rest, true);
+      return id === undefined || matches.length !== 1 ? item : healAt(item, matches[0], rest, true);
     });
     return healed.some((item, i) => item !== node[i]) ? healed : node;
   }

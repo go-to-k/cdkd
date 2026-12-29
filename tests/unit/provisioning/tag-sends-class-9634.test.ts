@@ -178,6 +178,9 @@ describe('the same for tags inside another property', () => {
   const NESTED: Record<string, Record<string, (tags: Tags) => unknown>> = {
     'AWS::DynamoDB::GlobalTable': {
       'Replicas[Region]': (tags) => [{ Region: 'us-east-1', Tags: list(tags) }],
+      'Replicas[Region].ReplicaStreamSpecification': (tags) => [
+        { Region: 'us-east-1', ReplicaStreamSpecification: { Tags: list(tags) } },
+      ],
     },
     'AWS::DynamoDB::Table': {
       StreamSpecification: (tags) => ({ StreamViewType: 'KEYS_ONLY', Tags: list(tags) }),
@@ -237,6 +240,9 @@ describe('each part has its own plan', () => {
       (tags) => ({ StreamViewType: tags === TO ? 'NEW_IMAGE' : 'KEYS_ONLY', Tags: list(TO) })],
     ['a replica', 'AWS::DynamoDB::GlobalTable', 'Replicas', remote!, { RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' },
       (tags) => [{ Region: 'us-east-1' }, ...(tags === TO ? [{ Region: 'eu-west-1', Tags: list(TO) }] : [])]],
+    ['the stream of a new replica', 'AWS::DynamoDB::GlobalTable', 'Replicas', tagHolderAt(['Replicas', 'eu-west-1'], 'ReplicaStreamSpecification'),
+      { RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' },
+      (tags) => [{ Region: 'us-east-1' }, ...(tags === TO ? [{ Region: 'eu-west-1', ReplicaStreamSpecification: { Tags: list(TO) } }] : [])]],
     ['a rule version', 'AWS::FraudDetector::Detector', 'Rules', tagHolderAt(['Rules', 'r']),
       { name: 'n', ruleId: 'r', expression: 'x > 1', language: 'DETECTORPL', outcomes: ['o'] },
       (tags) => [{ RuleId: 'r', Expression: tags === TO ? 'x > 2' : 'x > 1', Language: 'DETECTORPL', Outcomes: [{ Name: 'o' }], Tags: list(TO) }]],
