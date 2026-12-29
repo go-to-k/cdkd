@@ -366,25 +366,36 @@ describe('an in-use export read from an updating nested stack', () => {
           { Current: param('/current', `w${n}`) }
         ),
     },
-    {
-      name: 'an instance address an added Elastic IP takes over',
+    ...['beside it', 'by its physical id', 'in a stack nested below it'].map((where) => ({
+      name: `an instance address an Elastic IP added ${where} takes over`,
       moves: true,
-      at: (n) =>
-        app(
+      at: (n: 1 | 2) => {
+        const eip = (instance: unknown) => ({
+          E: { Type: 'AWS::EC2::EIP', Properties: { Name: '/e', InstanceId: instance } },
+        });
+        const below = row(
+          { Parameters: { P: text }, Resources: eip({ Ref: 'P' }) },
+          { P: { Ref: 'I' } }
+        );
+        const added = {
+          'beside it': eip({ Ref: 'I' }),
+          'by its physical id': eip('/i'),
+          'in a stack nested below it': { Below: below.resource },
+        }[where];
+        return app(
           {
             Kid: row({
               Resources: {
                 I: { Type: 'AWS::EC2::Instance', Properties: { Name: '/i', Value: 'x' } },
-                ...(n === 2 && {
-                  E: { Type: 'AWS::EC2::EIP', Properties: { Name: '/e', InstanceId: { Ref: 'I' } } },
-                }),
+                ...(n === 2 && added),
               },
               Outputs: { Out: { Value: { 'Fn::GetAtt': ['I', 'PublicIp'] } } },
             }),
           },
           output('Kid', 'Out')
-        ),
-    },
+        );
+      },
+    })),
     {
       name: 'an attribute no audit says stays',
       moves: true,

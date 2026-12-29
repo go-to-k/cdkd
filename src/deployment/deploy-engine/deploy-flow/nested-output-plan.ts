@@ -5,10 +5,11 @@ import type { ResourceChange, StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import {
+  COMPUTED_READ,
   computedGetAttOwners,
   extractGetAttRefs,
 } from '../../../analyzer/diff-calculator/in-place-promotion.js';
-import { siblingMovedOwners } from '../../../analyzer/diff-calculator/sibling-moved-attrs.js';
+import { moversOfRead } from '../../../analyzer/diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from '../../../analyzer/skipped-outputs.js';
 import {
   mentionsMask,
@@ -39,23 +40,13 @@ interface NestedOutputPlanner {
 }
 
 /**
- * `replaces`, plus the resources whose values another resource's change moves (an Elastic IP its
- * instance's address) and every replacement the plan leaves to the deploy: nothing refuses one of those
+ * `replaces`, plus every replacement the plan leaves to the deploy: nothing refuses one of those
  * for a value read across a nested stack's boundary.
  */
 export function mayReplace(
   engine: DeployEngine,
-  {
-    planned,
-    replaces,
-    template,
-    currentState,
-  }: {
-    planned: ReadonlyMap<string, ResourceChange>;
-    replaces: (logicalId: string) => boolean;
-    template: CloudFormationTemplate;
-    currentState: StackState;
-  }
+  planned: ReadonlyMap<string, ResourceChange>,
+  replaces: (logicalId: string) => boolean
 ): (logicalId: string) => boolean {
   // An update AWS refuses becomes a replacement under these, and takes what depends on it along.
   const anyMayBeReplaced =
@@ -63,24 +54,31 @@ export function mayReplace(
     [...planned.values()].some(
       (change) => change.changeType === 'UPDATE' && change.resourceType !== NESTED_STACK_TYPE
     );
-  const movedBySibling = new Set(
-    siblingMovedOwners(
-      template,
-      currentState,
-      new Set([...planned].filter(([, c]) => c.changeType !== 'NO_CHANGE').map(([id]) => id))
-    )
-  );
   return (logicalId) => {
     const change = planned.get(logicalId);
     return (
       anyMayBeReplaced ||
-      movedBySibling.has(logicalId) ||
       (change?.changeType === 'UPDATE' && hasNoUpdateHandler(change.resourceType)) ||
       replaces(logicalId) ||
       change?.providerReplacement !== undefined ||
       change?.propertyChanges?.some((pc) => pc.requiresReplacement) === true
     );
   };
+}
+
+/**
+ * Whether `value` reads an attribute another resource can move while its owner has no change (an
+ * Elastic IP, its instance's address). That resource can be in any stack, so no plan rules it out.
+ */
+function readsSiblingMoved(value: unknown, template: CloudFormationTemplate): boolean {
+  const moves = (logicalId: string, attribute: string): boolean =>
+    moversOfRead(template.Resources?.[logicalId]?.Type ?? '', attribute) !== undefined;
+  return (
+    computedGetAttOwners(value).some((logicalId) => moves(logicalId, COMPUTED_READ)) ||
+    [...extractGetAttRefs(value)].some(([logicalId, attributes]) =>
+      [...attributes].some((attribute) => moves(logicalId, attribute))
+    )
+  );
 }
 
 /**
@@ -113,11 +111,7 @@ export function nestedOutputPlans(
   }
 ): NestedOutputsStay {
   const plans = new Map<string, Promise<ReadonlyMap<string, unknown> | undefined>>();
-  let replacedAtAll: ((logicalId: string) => boolean) | undefined;
-  const mayMoveAway = (logicalId: string): boolean =>
-    (replacedAtAll ??= mayReplace(engine, { planned, replaces, template, currentState }))(
-      logicalId
-    );
+  const replacedAtAll = mayReplace(engine, planned, replaces);
 
   const plan = async (logicalId: string): Promise<ReadonlyMap<string, unknown> | undefined> => {
     const change = changes.get(logicalId);
@@ -161,10 +155,11 @@ export function nestedOutputPlans(
   /** Whether everything `value` reads is already what the deploy will pass. */
   const readsStay = async (value: unknown): Promise<boolean> => {
     const read = takenFnIfArms(value, conditions);
+    if (readsSiblingMoved(read, template)) return false;
     const attributeReads = extractGetAttRefs(read);
     const computed = new Set(computedGetAttOwners(read));
     for (const logicalId of referencedLogicalIds({ Value: read })) {
-      if (mayMoveAway(logicalId)) return false;
+      if (replacedAtAll(logicalId)) return false;
       const change = planned.get(logicalId);
       if (change === undefined || change.changeType === 'NO_CHANGE') continue;
       const reads = attributeReads.get(logicalId);
@@ -228,6 +223,7 @@ export async function stayingOutputs(
       ([key, output]) =>
         Object.hasOwn(currentState.outputs, key) &&
         !mentionsMask(currentState.outputs[key]) &&
+        !readsSiblingMoved(output, template) &&
         !valueMentionsDynamicReference([output, currentState.outputs[key]])
     )
   );

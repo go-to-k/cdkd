@@ -716,12 +716,7 @@ async function refuseInUseExportChanges(
     engine.options.onOutputsPlanned(
       await stayingOutputs({
         ...judged,
-        replaces: mayReplace(engine, {
-          planned,
-          replaces,
-          template: effectiveTemplate,
-          currentState,
-        }),
+        replaces: mayReplace(engine, planned, replaces),
         nestedOutputsStay,
       })
     );
