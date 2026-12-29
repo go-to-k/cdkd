@@ -146,6 +146,8 @@ An export that reads an output of a nested stack the deploy updates is judged by
 that nested stack's own plan: an edit inside it that leaves the output's value
 alone goes through. It is still refused when cdkd cannot tell before the deploy,
 for example when the output reads a custom resource the nested stack updates,
+when it reads an attribute another resource can move (an instance's `PublicIp`,
+which an Elastic IP takes over),
 when the nested stack is passed a value the same deploy creates or changes, when
 it reads Parameter Store while the deploy changes something else, when a
 `{{resolve:...}}` reference is involved, when state holds the output only as a
