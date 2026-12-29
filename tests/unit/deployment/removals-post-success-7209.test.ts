@@ -746,6 +746,20 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         expect(settled).toEqual([['Root~Child', 1]]);
       });
 
+      it('settles nothing for a copy still waiting for a record of another type', async () => {
+        const queue = new NestedCleanupQueue();
+        const { state } = await deployChildWithOldCopy(queue);
+        const policy = record('old-1', [], 'AWS::Test::Policy');
+        state.resources['Policy'] = policy;
+        store.get('Root~Child')!.state.resources['Policy'] = policy;
+
+        const { settled } = await runQueue(queue);
+
+        expect(deletes()).toEqual([]);
+        expect(store.get('Root~Child')!.state.supersededResources).toHaveLength(1);
+        expect(settled).toEqual([['Root~Child', 0]]);
+      });
+
       it('keeps it pending when the queued pass could not delete it', async () => {
         const queue = new NestedCleanupQueue();
         await deployChildWithOldCopy(queue);

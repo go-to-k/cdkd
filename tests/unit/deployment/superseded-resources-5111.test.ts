@@ -26,6 +26,8 @@ import {
   supersededInUseRetry,
   supersededResourcesOf,
   supersededDependentsFirst,
+  supersededStaysListed,
+  supersededWaitsFor,
 } from '../../../src/deployment/superseded-resources.js';
 import { recordLogOnlyValue } from '../../../src/deployment/secret-redaction/log-only.js';
 import { recordCanOwnResources } from '../../../src/state/cross-prefix-stack-scan.js';
@@ -867,6 +869,25 @@ describe('the supersededResources field travels with the record (#5111)', () => 
     } finally {
       Object.assign(supersededInUseRetry, defaults);
     }
+  });
+});
+
+describe('supersededWaitsFor', () => {
+  const stage = (api: string) => record('prod', 'AWS::ApiGateway::Stage', { RestApiId: api, StageName: 'prod' });
+  const entry: SupersededResourceRecord = { logicalId: 'Old', supersededAt: 1, state: stage('a') };
+  const other = record('prod', 'AWS::Test::Policy', {});
+
+  it('names every record of another type, a retained same-named resource of its own type aside', () => {
+    const retained = { ...stage('b'), deletionPolicy: 'Retain' as const };
+    const resources = { Other: other, Second: other, Twin: retained, Old: other };
+    expect(supersededWaitsFor(entry, resources)).toEqual(['Other', 'Second']);
+    expect(supersededStaysListed(entry, resources)).toBe(true);
+  });
+
+  it('names nothing once its own type holds it again', () => {
+    const resources = { Other: other, Back: stage('a') };
+    expect(supersededWaitsFor(entry, resources)).toEqual([]);
+    expect(supersededStaysListed(entry, resources)).toBe(false);
   });
 });
 

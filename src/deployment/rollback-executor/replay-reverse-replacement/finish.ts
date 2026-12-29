@@ -547,11 +547,15 @@ export async function finishReverseReplacement(
         try {
           const holder = supersededHolderOf(superseded, stateResources);
           if (holder !== undefined) {
+            // Listed under a record of another type, it waits for that record to go.
+            gone = !recordSuperseded || supersededWaitsFor(superseded, stateResources).length === 0;
             noteNewCopyKept(op);
             logger.warn(
               safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
                 safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +
-                safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
+                (gone
+                  ? safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
+                  : `physical id. It stays in state; a later deploy or destroy deletes it once that record is gone.`)
             );
             result.warnings++;
             ctx.recordEvent?.({
@@ -566,8 +570,6 @@ export async function finishReverseReplacement(
                   `deleted because a record of this stack now holds its physical id.`
               ),
             });
-            // Listed under a record of another type, it waits for that record to go.
-            gone = !recordSuperseded || supersededWaitsFor(superseded, stateResources).length === 0;
             if (!gone) await afterOp?.(op.logicalId);
           } else {
             gone = await finish();

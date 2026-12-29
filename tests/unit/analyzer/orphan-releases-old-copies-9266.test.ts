@@ -177,6 +177,15 @@ describe('printReleasedOldCopies', () => {
     expect(info).not.toHaveBeenCalled();
   });
 
+  it('an export names a copy whose id only a record of another type has', async () => {
+    const state = stateWith([oldCopy('Orders', 'orders-1')]);
+    state.resources['Policy'] = record('orders-1', { resourceType: 'AWS::Test::Policy' });
+    await printOldCopiesLeftByExport(state);
+    expect(info.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+      'its old copy orders-1 (AWS::DynamoDB::Table) stays in AWS'
+    );
+  });
+
   it('an export binds the masking bag around its lines', async () => {
     const named = record('App-secret-name-9266-role', {
       resourceType: 'AWS::IAM::Role',

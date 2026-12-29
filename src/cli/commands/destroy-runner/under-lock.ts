@@ -55,6 +55,7 @@ import {
   supersededHeldByOtherTypeWarning,
   supersededHolderOf,
   supersededWaitsFor,
+  supersededWaitsForOtherTypeNote,
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
@@ -468,7 +469,19 @@ export async function destroyStackUnderLock({
           holder.resourceType !== resourceType &&
           supersededWaitsFor(entry, remainingResources).length > 0
         ) {
-          return early;
+          if (early) return true;
+          withPrintingSecrets(bag, () =>
+            logger.warn(safeMsg`  ⚠ ${supersededWaitsForOtherTypeNote(entry, holder.resourceType)}`)
+          );
+          // The next destroy deletes it, and a custom resource needs its handler for that.
+          const deps: unknown = entry.state.dependencies;
+          for (const dep of Array.isArray(deps) ? deps : []) {
+            if (typeof dep !== 'string' || !state.resources[dep]) continue;
+            const reason = `the old copy of ${logicalId} depends on it and was not deleted`;
+            if (!blockedBy.has(dep)) blockedBy.set(dep, reason);
+            blockDependenciesOf(dep, reason);
+          }
+          return false;
         }
         drop();
         if (holder.resourceType !== resourceType) {

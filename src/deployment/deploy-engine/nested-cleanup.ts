@@ -18,6 +18,7 @@ import {
 } from '../nested-cleanup-scope.js';
 import {
   isSupersededHeld,
+  supersededWaitsFor,
   isSupersededHeldBySameType,
   sameSupersededEntry,
   isSupersededResourceRecord,
@@ -85,6 +86,7 @@ export async function runCleanupPhase(
   if (removals !== undefined && sendable.length < carried.length) {
     holdRemovalsOfKeptRows(keptRows, removals);
   }
+  if (removals !== undefined) holdRemovalsOfWaitingRows(sendable, resources, removals);
   keepUsersOfHeldKeys(engine, keptRows);
   const retryCarried =
     sendable.length === 0
@@ -176,6 +178,34 @@ export function holdRemovalsOfKeptRows(
       }
     }
     for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
+  }
+}
+
+/**
+ * An old copy waiting for a record of another type is kept too. Never holds a removal that record's
+ * own delete may need, or neither would ever go.
+ */
+function holdRemovalsOfWaitingRows(
+  rows: readonly SupersededResourceRecord[],
+  resources: Record<string, ResourceState>,
+  removals: CleanupRemovals & { held: Map<string, string> }
+): void {
+  const byId = new Map(removals.removals.map((removal) => [removal.logicalId, removal]));
+  for (const row of rows) {
+    const awaited = new Set(supersededWaitsFor(row, resources));
+    if (awaited.size === 0) continue;
+    const reachesAwaited = (logicalId: string): boolean => {
+      const chain = new Set([logicalId]);
+      for (const id of chain) {
+        if (awaited.has(id)) return true;
+        for (const dep of byId.get(id)?.dependencies ?? []) chain.add(dep);
+      }
+      return false;
+    };
+    holdRemovalsOfKeptRows([row], {
+      ...removals,
+      removals: removals.removals.filter((removal) => !reachesAwaited(removal.logicalId)),
+    });
   }
 }
 
@@ -522,7 +552,10 @@ async function runQueuedNestedCleanup(
       const listedAfter = unrecorded.superseded > 0 ? before : after;
       const copiesOwed = owedOldCopies({ supersededResources: before }, read.state.resources);
       const copiesLeft = before.filter(
-        (entry) => stillOwed(entry) && listedAfter.some((row) => sameSuperseded(row, entry))
+        (entry) =>
+          !isSupersededHeld(entry, read.state.resources) &&
+          stillOwed(entry) &&
+          listedAfter.some((row) => sameSuperseded(row, entry))
       ).length;
       context.removalsSettled?.(
         stackName,

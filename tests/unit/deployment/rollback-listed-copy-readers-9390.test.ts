@@ -200,7 +200,8 @@ describe('listedCopyReaders', () => {
     ['waits for a record of another type', {}, ['L']],
     ['is given up under a retained record of another type', { deletionPolicy: 'Retain' as const }, []],
   ])('counts a listed copy that %s: %j', (_what, extra, expected) => {
-    const held = { ...state, P: { ...rec('l-new'), resourceType: 'AWS::Test::Policy', ...extra } };
+    const policy = { ...rec('l-new'), resourceType: 'AWS::Test::Policy' };
+    const held = { ...state, P: policy, Q: { ...policy, ...extra } };
     expect(listedCopyReaders('T', [row('L', 'l-new', ['T'])], held, new Map())).toEqual(expected);
   });
 

@@ -184,25 +184,30 @@ export function sameSupersededEntry(
 const isRecord = (record: unknown): record is ResourceState =>
   typeof record === 'object' && record !== null;
 
+function holderEntriesOf(
+  entry: SupersededResourceRecord,
+  resources: Record<string, ResourceState>
+): Array<[string, ResourceState]> {
+  // A row kept for credential readers is never another record's copy:
+  // only IAM or a destroy drops it.
+  if (entry.heldForCredentialReaders !== undefined) return [];
+  return Object.entries(resources).filter(
+    ([logicalId, record]) =>
+      isRecord(record) &&
+      record.physicalId === entry.state.physicalId &&
+      (record.resourceType === entry.state.resourceType
+        ? namesSameResource(entry.state, record)
+        : // The entry's own logical id under another type is the other copy of a type change,
+          // not a holder.
+          logicalId !== entry.logicalId)
+  );
+}
+
 export function supersededHolderOf(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): ResourceState | undefined {
-  // A row kept for credential readers is never another record's copy:
-  // only IAM or a destroy drops it.
-  if (entry.heldForCredentialReaders !== undefined) return undefined;
-  const holders = Object.entries(resources)
-    .filter(
-      ([logicalId, record]) =>
-        isRecord(record) &&
-        record.physicalId === entry.state.physicalId &&
-        (record.resourceType === entry.state.resourceType
-          ? namesSameResource(entry.state, record)
-          : // The entry's own logical id under another type is the other copy of a type change,
-            // not a holder.
-            logicalId !== entry.logicalId)
-    )
-    .map(([, record]) => record);
+  const holders = holderEntriesOf(entry, resources).map(([, record]) => record);
   return holders.find((record) => record.resourceType === entry.state.resourceType) ?? holders[0];
 }
 
@@ -214,17 +219,14 @@ export function supersededWaitsFor(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): string[] {
-  const holder = supersededHolderOf(entry, resources);
-  if (holder === undefined || holder.resourceType === entry.state.resourceType) return [];
-  const others = Object.entries(resources).filter(
-    ([logicalId, record]) =>
-      isRecord(record) &&
-      logicalId !== entry.logicalId &&
-      record.physicalId === entry.state.physicalId
-  );
-  return others.some(([, record]) => shouldRetainResource(record.deletionPolicy))
+  const holders = holderEntriesOf(entry, resources);
+  return holders.some(
+    ([, record]) =>
+      record.resourceType === entry.state.resourceType ||
+      shouldRetainResource(record.deletionPolicy)
+  )
     ? []
-    : others.map(([logicalId]) => logicalId);
+    : holders.map(([logicalId]) => logicalId);
 }
 
 /** Whether the entry's copy stays listed: nothing holds its id, or it waits for the holder to go. */
