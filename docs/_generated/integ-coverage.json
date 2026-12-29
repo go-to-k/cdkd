@@ -2128,6 +2128,7 @@
         "globaltable-template-baseline-drift",
         "lambda",
         "rollback-observed-baseline-refresh",
+        "rollback-recreate-marker-types",
         "rollback-replay-effective-props",
         "tags-propagation"
       ],
@@ -2199,6 +2200,10 @@
         ],
         "rollback-observed-baseline-refresh": [
           "l2"
+        ],
+        "rollback-recreate-marker-types": [
+          "l1",
+          "literal"
         ],
         "rollback-replay-effective-props": [
           "l1"
@@ -9791,7 +9796,8 @@
         "iot-ecs-daemon-default-name",
         "propagation-races-2",
         "remove-protection",
-        "rollback-deferred-old-gone"
+        "rollback-deferred-old-gone",
+        "rollback-recreate-marker-types"
       ],
       "signals": {
         "batch": [
@@ -9855,6 +9861,10 @@
           "literal"
         ],
         "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
+        ],
+        "rollback-recreate-marker-types": [
           "l1",
           "literal"
         ]
@@ -10290,6 +10300,7 @@
         "rollback-lost-copy-settle",
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
+        "rollback-recreate-marker-types",
         "rollback-replay-cc-generated-name",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
@@ -10938,6 +10949,9 @@
         "rollback-orphan-reader-keep": [
           "l1",
           "literal"
+        ],
+        "rollback-recreate-marker-types": [
+          "l2"
         ],
         "rollback-replay-cc-generated-name": [
           "l1",

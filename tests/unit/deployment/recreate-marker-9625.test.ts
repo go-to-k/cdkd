@@ -87,19 +87,37 @@ describe('which re-creates carry the marker (#9625)', () => {
   it('adds one tag, unless the list is full, unreadable or already holds the key', () => {
     const tags = (n: number): Bag[] =>
       Array.from({ length: n }, (_, i) => ({ Key: `k${i}`, Value: 'v' }));
-    expect(withRecreateMarker({ A: 1 }, 't')).toEqual({ A: 1, Tags: [{ Key: KEY, Value: 't' }] });
-    expect(withRecreateMarker({ Tags: tags(49) }, 't')!['Tags']).toHaveLength(50);
-    expect(withRecreateMarker({ Tags: tags(50) }, 't')).toBeUndefined();
-    expect(withRecreateMarker({ Tags: { k: 'v' } }, 't')).toBeUndefined();
-    expect(withRecreateMarker({ Tags: [{ Key: KEY, Value: 'mine' }] }, 't')).toBeUndefined();
+    expect(withRecreateMarker(TYPE, 'us-east-1', { A: 1 }, 't')).toEqual({ A: 1, Tags: [{ Key: KEY, Value: 't' }] });
+    expect(withRecreateMarker(TYPE, 'us-east-1', { Tags: tags(49) }, 't')!['Tags']).toHaveLength(50);
+    expect(withRecreateMarker(TYPE, 'us-east-1', { Tags: tags(50) }, 't')).toBeUndefined();
+    expect(withRecreateMarker(TYPE, 'us-east-1', { Tags: { k: 'v' } }, 't')).toBeUndefined();
+    expect(withRecreateMarker(TYPE, 'us-east-1', { Tags: [{ Key: KEY, Value: 'mine' }] }, 't')).toBeUndefined();
   });
 
   it("strips only this op's own token", () => {
     const own = { Key: KEY, Value: 't' };
     const other = { Key: KEY, Value: 'mine' };
-    expect(withoutRecreateMarkerTag({ Tags: [own] }, 't', true)).toEqual({ Tags: [] });
-    expect(withoutRecreateMarkerTag({ Tags: [own] }, 't', false)).toEqual({});
-    expect(withoutRecreateMarkerTag({ Tags: [other] }, 't', false)).toEqual({ Tags: [other] });
+    expect(withoutRecreateMarkerTag({ Tags: [own] }, 't')).toEqual({ Tags: [] });
+    expect(withoutRecreateMarkerTag({ Tags: [own] }, 't', {})).toEqual({});
+    expect(withoutRecreateMarkerTag({ Tags: [other] }, 't', {})).toEqual({ Tags: [other] });
+  });
+
+  it("goes on a global table's replica in the stack's region, and comes off it", () => {
+    const own = { Key: KEY, Value: 't' };
+    const far = { Region: 'eu-west-1', Tags: [] };
+    const near = { Region: 'us-east-1' };
+    const add = (bag: Bag): Bag | undefined =>
+      withRecreateMarker('AWS::DynamoDB::GlobalTable', 'us-east-1', bag, 't');
+    const marked = add({ Replicas: [far, near] })!;
+    expect(marked).toEqual({ Replicas: [far, { ...near, Tags: [own] }] });
+    expect(add({ Replicas: [far] })).toBeUndefined();
+    expect(add({})).toBeUndefined();
+    expect(withoutRecreateMarkerTag(marked, 't', { Replicas: [far, near] })).toEqual({
+      Replicas: [far, near],
+    });
+    expect(withoutRecreateMarkerTag(marked, 't')).toEqual({
+      Replicas: [far, { ...near, Tags: [] }],
+    });
   });
 });
 

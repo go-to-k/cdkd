@@ -127,6 +127,7 @@ function armGlobalTable(_physicalId: string, bag: Bag): void {
               VectorIndexes: (bag['VectorIndexes'] as Rec[]).map((v) => ({ ...v, IndexStatus: 'ACTIVE' })),
             }
           : {}),
+        ...(bag['LocalSecondaryIndexes'] ? { LocalSecondaryIndexes: bag['LocalSecondaryIndexes'] } : {}),
         SSEDescription:
           sse['SSEEnabled'] === true
             ? { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: keyOf(local) }

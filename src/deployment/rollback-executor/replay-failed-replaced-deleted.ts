@@ -5,7 +5,13 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { applyDefaultNameForFallback } from '../../provisioning/resource-name.js';
 import { acceptedCreateOnlyDropsEvidence } from '../../provisioning/property-coverage.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
-import { withoutUnsettledProperties } from '../../state/unsettled-properties.js';
+import {
+  leftUnsettledItemsOf,
+  withLeftUnsettled,
+  withoutUnsettledProperties,
+  withUnsettledItems,
+  withUnsettledProperties,
+} from '../../state/unsettled-properties.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
@@ -71,6 +77,7 @@ import {
   removeRecreateMarker,
   warnMarkerLeft,
   withRecreateMarker,
+  type CompletedCopy,
   type MarkedCopyScope,
 } from './recreate-marker.js';
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
@@ -321,7 +328,8 @@ export async function recreateFailedReplacedDeleted(
       : sentPrevProps),
   });
   const token = cause === 'replacement' ? recreateMarkerOf(op, oldType, provisionedBy) : undefined;
-  let markedProps = token === undefined ? undefined : withRecreateMarker(sentPrevProps, token);
+  let markedProps =
+    token === undefined ? undefined : withRecreateMarker(oldType, ctx.region, sentPrevProps, token);
   const markedScope = (physicalId: string): MarkedCopyScope => ({
     op,
     oldType,
@@ -336,7 +344,7 @@ export async function recreateFailedReplacedDeleted(
     isInterrupted: s.options.isInterrupted,
   });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
-  let createResult: Awaited<ReturnType<typeof provider.create>>;
+  let createResult: CompletedCopy;
   try {
     createResult =
       markedCopy !== undefined
@@ -440,7 +448,7 @@ export async function recreateFailedReplacedDeleted(
   const restoredProperties =
     token === undefined || markedProps === undefined
       ? sentProperties
-      : withoutRecreateMarkerTag(sentProperties, token, Object.hasOwn(prev.properties, 'Tags'));
+      : withoutRecreateMarkerTag(sentProperties, token, prev.properties);
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(
       redactRollbackRecord(
@@ -470,6 +478,14 @@ export async function recreateFailedReplacedDeleted(
 
   if (cause === 'own-update') {
     stateResources[op.logicalId] = withoutUnsettledProperties(stateResources[op.logicalId]!);
+  }
+  const left = withLeftUnsettled([], createResult);
+  const leftItems = leftUnsettledItemsOf(createResult);
+  if (left.length > 0 || leftItems.size > 0) {
+    stateResources[op.logicalId] = withUnsettledItems(
+      withUnsettledProperties(stateResources[op.logicalId]!, left),
+      leftItems
+    );
   }
   if (createDeclaredNoEcho === undefined) {
     stateResources[op.logicalId] = await withRefreshedObservedBaseline(
