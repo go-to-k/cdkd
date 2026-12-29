@@ -51,9 +51,11 @@ vi.mock('@aws-sdk/client-auto-scaling', async (importOriginal) => ({
   AutoScalingClient: vi.fn(() => ({ ...autoScaling, config: aws.config })),
 }));
 
+import { reconcileImportedProperties } from '../../../src/cli/commands/import/pending-changes.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
+import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 import { sentUnshownKeysOf } from '../../../src/state/sent-unshown-keys.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -175,4 +177,22 @@ describe.each([
     await isDrift(state.Queue);
     expect(JSON.stringify(state)).not.toContain(PLAIN);
   });
+});
+
+it('the deploy after an import that recorded a switched flag sends the template one', async () => {
+  const first = await deploy('red', 'x');
+  live = live.map((one) => (one.Key === 'team' ? tag('team', 'core', false) : one));
+  const resource = first.resources['Queue']!;
+  const imported = await reconcileImportedProperties({
+    ...{ logicalId: 'Queue', resource, provider },
+    observed: { ...resource.observedProperties, Tags: structuredClone(live) },
+  });
+  expect(imported.recorded).toEqual(['Tags']);
+  // Cloud Control sends the patch between the two.
+  const patch = new JsonPatchGenerator().generatePatch(imported.properties, resource.properties!);
+  expect(patch).toEqual([expect.objectContaining({ path: expect.stringMatching(/^\/Tags/) })]);
+
+  resource.properties = imported.properties;
+  await deploy('red', 'x', first);
+  expect(tagsOf(live)).toEqual({ color: ['red', true], team: ['core', true], third: ['x', true] });
 });

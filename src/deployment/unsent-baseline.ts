@@ -12,6 +12,7 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
+import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
 import { withMirroredMembers } from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
 import { subtreeHasDynamicReference } from './secret-redaction/redact-path.js';
@@ -193,10 +194,12 @@ function addsUndeclaredMember(change: PropertyDrift, declared: Bag): boolean {
 /** `Tags` compares as a map whatever its spelling. An AWS service's own tags are not a user's. */
 function addsUndeclaredTag(live: unknown, earlier: unknown, declared: unknown): boolean {
   const [now, was, own] = [tagMap(live), tagMap(earlier), tagMap(declared)];
-  return [...(now ?? [])].some(
-    ([key, value]) =>
-      !isServiceManagedTagKey(key) && own?.has(key) !== true && was?.get(key) !== value
-  );
+  const isOutside = (key: string): boolean =>
+    !isServiceManagedTagKey(key) && own?.has(key) !== true;
+  if ([...(now ?? [])].some(([key, value]) => isOutside(key) && was?.get(key) !== value))
+    return true;
+  const outside = Array.isArray(live) ? live.filter((tag) => isOutside(String(keyOf(tag)))) : [];
+  return !tagFlagsHeld(earlier, outside);
 }
 
 const keyOf = (entry: unknown): unknown => (isBag(entry) ? entry['Key'] : undefined);

@@ -28,7 +28,7 @@ export function sentAsRead<T extends Bag>(
   return withKeyIds(
     resourceType,
     physicalId,
-    withUnsetListMember(resourceType, namesAsRead(physicalId, sent, read)),
+    withUnsetListMember(resourceType, namesAsRead(physicalId, sent, read), read),
     (path, id) => valueAt(read, path) === id
   );
 }
@@ -43,7 +43,7 @@ export function sentAsReadLater<T extends Bag>(
   return withKeyIds(
     resourceType,
     physicalId,
-    sent,
+    withUnsetListMember(resourceType, sent, read),
     (path) => !KEY_ARN.test(String(valueAt(read, path)))
   );
 }

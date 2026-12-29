@@ -88,6 +88,7 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
   };
 });
 
+import { createStateRefreshObservedCommand } from '../../../src/cli/commands/state/refresh-observed.js';
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { CloudTrailProvider } from '../../../src/provisioning/providers/cloudtrail-provider.js';
 
@@ -244,4 +245,28 @@ it.each([
   expect((await drift('--json')).code).toBe(1);
   expect((await drift('--revert', '--yes')).code).toBe(0);
   expect(live).toEqual([{ InsightType: RATE, EventCategories: ['Data'] }]);
+});
+
+async function refresh(): Promise<void> {
+  const command = createStateRefreshObservedCommand();
+  command.exitOverride();
+  await command.parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', '--yes'], {
+    from: 'user',
+  });
+}
+
+describe.each(Object.keys(BASELINES) as Baseline[])('refresh-observed, %s', (baseline) => {
+  it.each([
+    ['categories declared', ['Management'], ['Data']],
+    ['none declared', undefined, ['Data']],
+    ['none declared, one added', undefined, ['Management', 'Data']],
+  ])('keeps a change by hand as drift, %s', async (_name, declared, now) => {
+    await deployed([{ InsightType: RATE, ...(declared && { EventCategories: declared }) }], baseline);
+    live = [{ InsightType: RATE, EventCategories: now }];
+    await refresh();
+    expect((await drift('--json')).code).toBe(1);
+    expect((await drift('--revert', '--yes')).code).toBe(0);
+    expect(live).toEqual([{ InsightType: RATE, EventCategories: ['Management'] }]);
+    expect(await drift('--json')).toEqual({ code: 0, paths: [] });
+  });
 });

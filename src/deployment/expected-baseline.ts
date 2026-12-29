@@ -995,8 +995,10 @@ function expectedTagsOverLive(declared: unknown, live: unknown): unknown {
     (Array.isArray(tags) ? (tags as unknown[]) : []).find(
       (tag) => isPlainRecord(tag) && tag['Key'] === key
     ) ?? {};
+  const resolvedOf = (tag: unknown): object =>
+    Object.fromEntries(Object.entries(tag as object).filter(([, value]) => !holdsIntrinsic(value)));
   return [...merged].map(([Key, Value]) => ({
-    ...(expectedOverLive(entryOf(declared, Key), entryOf(live, Key)) as object),
+    ...(expectedOverLive(resolvedOf(entryOf(declared, Key)), entryOf(live, Key)) as object),
     Key,
     Value,
   }));

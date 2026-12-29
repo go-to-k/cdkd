@@ -1,3 +1,5 @@
+import { coerceCfnBoolean } from './config-shape.js';
+
 type Bag = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Bag =>
@@ -36,17 +38,42 @@ const LATE_READ: ReadonlyMap<string, LateReadListMember> = new Map<string, LateR
   ['AWS::CloudTrail::Trail', INSIGHT_CATEGORIES],
 ]);
 
-/** For comparing only: `sent` with what AWS sets for the member where an item leaves it out. */
-export function withUnsetListMember<T extends Readonly<Bag>>(resourceType: string, sent: T): T {
+/** Whether each true/false member that both spellings of a tag have is the same. */
+export function tagFlagsHeld(desired: unknown, live: unknown): boolean {
+  if (!Array.isArray(desired) || !Array.isArray(live)) return true;
+  const held = new Map((live as unknown[]).filter(isRecord).map((tag) => [tag['Key'], tag]));
+  return (desired as unknown[]).filter(isRecord).every((tag) =>
+    Object.entries(held.get(tag['Key']) ?? {}).every(([member, value]) => {
+      const wanted = coerceCfnBoolean(tag[member]);
+      return typeof value !== 'boolean' || wanted === undefined || wanted === value;
+    })
+  );
+}
+
+/**
+ * `sent` with what AWS sets for the member where an item leaves it out, unless `read` answers the
+ * item without it: a read that never shows the member would never show the default.
+ */
+export function withUnsetListMember<T extends Readonly<Bag>>(
+  resourceType: string,
+  sent: T,
+  read: Readonly<Bag> | undefined
+): T {
   const row = LATE_READ.get(resourceType);
   const items = row && sent[row.list];
   if (row === undefined || !Array.isArray(items)) return sent;
   const lacks = (item: unknown): item is Bag => isRecord(item) && item[row.member] === undefined;
   if (!items.some(lacks)) return sent;
+  const held = read?.[row.list];
+  const live = Array.isArray(held) ? (held as unknown[]).filter(isRecord) : [];
+  const isShown = (item: Bag): boolean => {
+    const own = live.find((one) => one[row.id] === item[row.id]);
+    return own === undefined ? !live.some(lacks) : !lacks(own);
+  };
   return {
     ...sent,
     [row.list]: items.map((item: unknown) =>
-      lacks(item) ? { ...item, [row.member]: structuredClone(row.unset) } : item
+      lacks(item) && isShown(item) ? { ...item, [row.member]: structuredClone(row.unset) } : item
     ),
   };
 }

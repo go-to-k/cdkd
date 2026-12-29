@@ -383,6 +383,15 @@ describe.each(['sdk', 'cc-api'] as const)('refresh-observed, route %s', (route) 
   });
 });
 
+it('refresh-observed without a baseline keeps a flag the template leaves out as drift', async () => {
+  await deployed([tag('team', 'core')], 'no baseline');
+  live = [tag('team', 'core', true)];
+  await refresh();
+  expect((await drift('--json')).code).toBe(1);
+  expect((await drift('--revert', '--yes')).code).toBe(0);
+  expect(live).toEqual([tag('team', 'core', false)]);
+});
+
 it('refresh-observed keeps a flag accepted before a secret came, not the template one', async () => {
   await deployed([tag('team', 'core', true), tag('token', PW, true)], 'a baseline');
   const stored = state.resources['R']!.observedProperties!['Tags'] as Tag[];
