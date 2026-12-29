@@ -71,6 +71,7 @@ export async function resolveOutputs(
 
   // Null prototype: an Output named __proto__ must be a real key.
   const outputs: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  const resolvedTexts: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   const context = deps.buildResolverContext(
     {
       template,
@@ -159,6 +160,7 @@ export async function resolveOutputs(
         if (resolved === undefined && deps.options.strictGetAtt) {
           throw markNonRetryable(new Error('the value resolved to nothing'));
         }
+        resolvedTexts[outputKey] = resolved;
         outputs[outputKey] = await keptAsBound(
           deps,
           output.Value,
@@ -290,6 +292,7 @@ export async function resolveOutputs(
         deps.logger.warn(exportAliasCollisionWarning(outputKey, exportName, outputsPassSecrets));
       } else {
         outputs[exportName] = value;
+        resolvedTexts[exportName] = resolvedTexts[outputKey];
         const aliasedSink = run.outputProvenanceSinks.get(outputKey);
         if (aliasedSink !== undefined) run.outputProvenanceSinks.set(exportName, aliasedSink);
         if (run.maskReadOutputs.has(outputKey)) run.maskReadOutputs.add(exportName);
@@ -320,6 +323,7 @@ export async function resolveOutputs(
   // Mark same-generation only here: only a bag this pass resolved may carry the mark.
   run.outputsResolvedThisRun.add(outputs);
   run.resolvedOutputsBag = outputs;
+  run.resolvedOutputTexts = resolvedTexts;
   return markSameGenerationBag(outputs);
 }
 

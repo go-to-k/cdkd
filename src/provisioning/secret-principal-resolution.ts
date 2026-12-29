@@ -17,6 +17,7 @@ import {
   type RecordedSecretValues,
   type SecretMasker,
 } from '../deployment/secret-redaction.js';
+import type { ReferenceTrims } from '../deployment/trimmed-references.js';
 import { isThrottlingError, isTransientServerError } from '../deployment/retryable-errors.js';
 import { readRecordedPrincipals, RESOLVED_PREVIOUS_PRINCIPAL_KEYS } from './iam-policy-targets.js';
 
@@ -63,7 +64,8 @@ export async function resolveSecretDerivedPrincipals<K extends string>(
   producerRegions: readonly string[] | ProducerRegionEvidence,
   recordedRegions: ReadonlyMap<string, string> | undefined,
   makeResolver: (region: string) => SecretPrincipalResolver = (r) =>
-    new IntrinsicFunctionResolver(r)
+    new IntrinsicFunctionResolver(r),
+  trims?: ReferenceTrims
 ): Promise<ResolvedSecretPrincipals<K> | undefined> {
   if (!region) return undefined;
   const stackRegion = region;
@@ -99,6 +101,7 @@ export async function resolveSecretDerivedPrincipals<K extends string>(
     template: { Resources: {} },
     resources: {},
     recordedSecretValues: secrets,
+    ...(trims !== undefined && { referenceTrims: trims }),
   };
   let resolver: SecretPrincipalResolver | undefined;
   const lists = {} as Record<K, string[]>;

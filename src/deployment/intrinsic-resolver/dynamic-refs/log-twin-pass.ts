@@ -37,6 +37,7 @@ import {
 import { classifyReplaySecretRegion } from '../../secret-region-classification.js';
 import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
 
+import { applyReferenceTrim } from '../../trimmed-references.js';
 import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
 import { pinSecretVerdict } from '../cross-stack.js';
 import {
@@ -277,14 +278,17 @@ export async function resolveDynamicReferencesWithLogTwin(
         if (service === 'ssm' && !cached.secret && recorded && !resolver.producerRegionGuest) {
           recordProvenPublicExpression(recorded, fullMatch, cached.value);
         }
+        const served = cached.secret
+          ? applyReferenceTrim(context?.referenceTrims, fullMatch, cached.value, recorded)
+          : cached.value;
         // Replacer function: a secret may contain `$&` or other `$` patterns.
-        result = result.replace(fullMatch, () => cached.value);
+        result = result.replace(fullMatch, () => served);
         twin = twin.replace(fullMatch, () =>
-          cached.secret && cached.value ? SECRET_MASK : cached.value
+          cached.secret && cached.value ? SECRET_MASK : served
         );
         if (context?.recordedSecretValues)
           noteReferenceConsumed(context.recordedSecretValues, fullMatch, cached.secret);
-        substitutions.push({ token: fullMatch, value: cached.value, secret: cached.secret });
+        substitutions.push({ token: fullMatch, value: served, secret: cached.secret });
         continue;
       }
 
@@ -433,6 +437,14 @@ export async function resolveDynamicReferencesWithLogTwin(
         if (service === 'secretsmanager' || service === 'ssm-secure') {
           pinSecretVerdict(resolver, fullMatch, true, verdictScope);
         }
+      }
+      if (isSecret) {
+        resolved = applyReferenceTrim(
+          context?.referenceTrims,
+          fullMatch,
+          resolved,
+          context?.recordedSecretValues
+        );
       }
       result = result.replace(fullMatch, () => resolved);
       twin = twin.replace(fullMatch, () => (isSecret && resolved ? SECRET_MASK : resolved));

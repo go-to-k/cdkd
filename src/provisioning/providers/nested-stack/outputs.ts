@@ -4,6 +4,7 @@ import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-
 import { secretNamedAttributeNamesOf } from '../../../deployment/secret-name-needles.js';
 import { recordReferenceProvenanceEntry } from '../../../deployment/secret-redaction/reference-provenance.js';
 import { outputReferenceProvenanceOf } from '../../../deployment/reference-provenance-record.js';
+import { pointerTo, recordRowTrim } from '../../../deployment/trimmed-references.js';
 import { refuseMalformedNestedChildOutputs } from '../../../state/malformed-resources-bag.js';
 import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import type { NestedStackProviderContext } from '../../nested-stack-context.js';
@@ -69,7 +70,13 @@ export async function readChildOutputsAsAttributes(
       const entries = outputReferenceProvenanceOf(childStateData.state, outputKey);
       if (entries === undefined) continue;
       for (const [token, entry] of Object.entries(entries)) {
-        recordReferenceProvenanceEntry(rowSecrets, token, entry, 'read');
+        const { trimmedAt, ...resolution } = entry;
+        if (trimmedAt !== undefined) {
+          const pointer = pointerTo('/attributes', this.outputAttributeName(outputKey));
+          recordRowTrim(rowSecrets, token, pointer, trimmedAt);
+          if (Object.keys(resolution).length === 0) continue;
+        }
+        recordReferenceProvenanceEntry(rowSecrets, token, resolution, 'read');
       }
     }
   }

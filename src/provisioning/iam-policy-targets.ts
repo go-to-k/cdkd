@@ -123,6 +123,19 @@ export function recordedPrincipalsRepair(
 export const SECRET_DERIVED_READ_LIVE =
   'cdkd reads it from IAM instead once every other list is well-formed';
 
+export function recordedPrincipalLists(record: {
+  resourceType: string;
+  properties?: Record<string, unknown> | undefined;
+}): Record<string, unknown> {
+  const { properties = {} } = record;
+  const keys = Object.hasOwn(RESOLVED_PREVIOUS_PRINCIPAL_KEYS, record.resourceType)
+    ? RESOLVED_PREVIOUS_PRINCIPAL_KEYS[record.resourceType]!
+    : [];
+  return Object.fromEntries(
+    keys.filter((key) => Object.hasOwn(properties, key)).map((key) => [key, properties[key]])
+  );
+}
+
 export const RESOLVED_PREVIOUS_PRINCIPAL_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::IAM::Policy': ['Roles', 'Groups', 'Users'],
   'AWS::IAM::UserToGroupAddition': ['Users'],

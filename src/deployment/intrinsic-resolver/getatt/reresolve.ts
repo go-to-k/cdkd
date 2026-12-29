@@ -22,6 +22,8 @@ import {
   recordedTokenVersions,
   reresolveByRecordedRoutes,
 } from '../recorded-reference-routes.js';
+import { recordedProvenanceOf } from '../../reference-provenance-record.js';
+import { trimsOfValue } from '../../trimmed-references.js';
 import { reresolveCrossStackValue } from '../cross-stack.js';
 
 /**
@@ -62,6 +64,11 @@ async function reresolveRecordedReferencesUnstamped(
   const record = Object.hasOwn(context.resources, logicalId)
     ? context.resources[logicalId]
     : undefined;
+  // The attribute is not known here: only a token trimmed at every attribute holding it is trimmed.
+  const trims = trimsOfValue(record?.attributes, '/attributes', (token) =>
+    recordedProvenanceOf(record, token)
+  );
+  if (trims !== undefined) context = { ...context, referenceTrims: trims };
   const routes = recordedTokenRoutes(value, record);
   if (routes !== undefined) {
     return await reresolveByRecordedRoutes(

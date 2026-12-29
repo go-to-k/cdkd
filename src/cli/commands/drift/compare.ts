@@ -154,6 +154,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       logicalId,
       consumerRegion: region,
       record: resource,
+      observed: useObserved,
       producerRegions,
     });
     // Also resolve `properties` into the same map, so a secret the observed baseline lacks is

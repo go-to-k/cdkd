@@ -3337,6 +3337,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-padded-secret",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-required-preflight",
       "annotated": false,
       "scenarios": []
@@ -5988,6 +5993,7 @@
     "nested-child-first-deploy-failure",
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
+    "nested-padded-secret",
     "nested-required-preflight",
     "nested-retained-child",
     "nested-stack",
