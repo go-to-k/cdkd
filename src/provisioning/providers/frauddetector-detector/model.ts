@@ -9,6 +9,7 @@ import {
   type FraudEntity,
 } from '../../frauddetector-model.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
+import { tagHolderAt } from '../../tag-sends.js';
 import { readTagList, type CfnTagEntry } from '../../tag-list.js';
 
 export const RESOURCE_TYPE = 'AWS::FraudDetector::Detector';
@@ -173,6 +174,16 @@ export function readDetectorModel(properties: Record<string, unknown>): Detector
 /** Every inline entity of the model, each name once: rules may share an outcome. */
 export const inlineEntities = (model: DetectorModel): FraudEntity[] =>
   [...namedEntities(model).values()].filter((entity) => entity.inline);
+
+/** Where the template declares the tags of an inline entity: rules may repeat an outcome. */
+export const entityTagHolders = (model: DetectorModel, entity: FraudEntity): string[] => [
+  ...EVENT_TYPE_MEMBERS.filter(([, kind]) => kind === entity.kind).map(([list]) =>
+    tagHolderAt('EventType', [list, entity.name])
+  ),
+  ...(entity.kind === 'outcome'
+    ? model.rules.map((rule) => tagHolderAt(['Rules', rule.id], ['Outcomes', entity.name]))
+    : []),
+];
 
 export const entityKey = (entity: Pick<FraudEntity, 'kind' | 'name'>): string =>
   `${entity.kind}/${entity.name}`;

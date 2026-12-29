@@ -1,7 +1,9 @@
 import {
+  withDeclaredTagsWhereNeverRead,
   settleUnreadKeysAtCapture,
   unreadKeyOf,
   withUnreadFromBaseline,
+  withoutUnreadAt,
 } from '../../provisioning/unread-keys.js';
 import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -29,6 +31,7 @@ import {
 } from '../../provisioning/undeclared-unset-recapture.js';
 import type { ResourceState } from '../../types/state.js';
 import { scalingOwnedPaths } from '../../provisioning/sibling-owned-members/scaling-owned.js';
+import { withClusterDecidedValues } from '../../provisioning/db-cluster-member-baseline.js';
 import { customResourceWrittenDriftKeys } from '../../cli/commands/drift/custom-resource-written-keys.js';
 import {
   unsettledPropertiesOf,
@@ -74,6 +77,8 @@ import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-write.js';
 import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
+import type { TagSend } from '../../provisioning/tag-sends.js';
+import { changedTagKeys, withNewerUnsentTags, withStaleTagsMasked } from '../unsent-tags.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -83,6 +88,7 @@ import {
   type PriorSecretRecord,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { replaceUnheldBaselineSecrets } from '../secret-redaction/redact-state/unheld-secrets.js';
 
 export interface ObservedBaselineRefresh {
   provider: ResourceProvider;
@@ -100,6 +106,10 @@ export interface ObservedBaselineRefresh {
   sent?:
     | { readonly from: Record<string, unknown>; readonly names: ReadonlySet<string> }
     | undefined;
+  /** The tag plans of the revert. */
+  tagSends?: readonly TagSend[] | undefined;
+  /** What the revert says it left as AWS held it. */
+  leftOut?: readonly string[] | undefined;
   desiredProps: Record<string, unknown> | undefined;
   restored: ResourceState;
   stateResources: Record<string, ResourceState>;
@@ -388,6 +398,8 @@ export async function withRefreshedObservedBaseline(
     proof: restored.observedProperties,
     reverted: inPlace ? [...revertedBags(refresh), ...(prior?.later ?? [])] : [],
     sent: refresh.sent?.names,
+    tagSends: refresh.tagSends,
+    leftOut: inPlace && prior === undefined ? refresh.leftOut : undefined,
     converged: unsettledPropertiesOf(forward),
     read: held,
     otherRoute: isOtherRoute(record, refresh, prior),
@@ -403,6 +415,7 @@ export async function withRefreshedObservedBaseline(
   );
   const scrubbed = scrubResourceRecord(
     {
+      resourceType: record.resourceType,
       properties: restored.properties,
       observedProperties: baselineRead,
     },
@@ -421,11 +434,33 @@ export async function withRefreshedObservedBaseline(
     forwardGenerationsOf(record, refresh)
   );
   const stamped = { ...afterPutBack(refreshed, putBack) };
+  replaceUnheldBaselineSecrets(stamped, restored.properties, refresh.secrets, {
+    isCreated: !inPlace,
+    ...(inPlace && { earlier: withoutStaleTags(record, refresh, held) }),
+  });
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
   return stamped;
 }
+
+/** The earlier record as evidence only, never stored. */
+const withoutStaleTags = (
+  record: ResourceState,
+  refresh: ObservedBaselineRefresh,
+  read: Record<string, unknown>
+): ResourceState =>
+  record.observedProperties === undefined
+    ? record
+    : {
+        ...record,
+        observedProperties: withStaleTagsMasked(record.observedProperties, {
+          resourceType: record.resourceType,
+          read,
+          before: revertedBags(refresh).filter((bag) => bag !== undefined),
+          after: record.properties,
+        }),
+      };
 
 /**
  * The refresh through the route the restored record names, which read its snapshot and which
@@ -606,7 +641,15 @@ function leftoverBagsOf(
     // A match proves what is left on any route, so another route's spelling only misses one.
     forwardRead:
       (current?.physicalId === record.physicalId || undefined) && current?.observedProperties,
-    earlier: record.observedProperties,
+    earlier:
+      record.observedProperties &&
+      withClusterDecidedValues(
+        resourceType,
+        refresh.desiredProps,
+        record.observedProperties,
+        live,
+        siblings
+      ),
     live,
     otherRoute: isOtherRoute(record, refresh, prior),
     unorderedPaths: refresh.provider.getDriftUnorderedPaths?.(resourceType),
@@ -805,7 +848,20 @@ async function withNewestSnapshot(
     if (Object.hasOwn(now, key)) observed[key] = now[key];
     else delete observed[key];
   }
-  const newest = { ...record, observedProperties: observed };
+  let merged: Record<string, unknown> = observed;
+  if (before !== undefined) {
+    // Only the older baseline can hold tags that an older cdkd never read.
+    merged = withDeclaredTagsWhereNeverRead(observed, record, now);
+    const { resourceType, properties: after } = record;
+    for (const key of changedTagKeys(resourceType, bags, after)) {
+      if (refresh.sent?.names.has(key)) continue;
+      // What the newer capture could not read is unknown, not absent.
+      const newer = withoutUnreadAt(now, current!, key);
+      if (newer === undefined) continue;
+      merged = withNewerUnsentTags(merged, newer, { resourceType, key, before: bags, after });
+    }
+  }
+  const newest = { ...record, observedProperties: merged };
   listAcceptedRemovals(newest, before);
   return newest;
 }

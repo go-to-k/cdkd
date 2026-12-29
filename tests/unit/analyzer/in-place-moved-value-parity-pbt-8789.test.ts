@@ -31,6 +31,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ cloudFormation: { send: mockCloudFormationSend } }),
 }));
 
+import { UNMEASURED_IN_PLACE_ATTRS } from '../../../src/analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { previewProducerValues } from '../../../src/analyzer/cross-stack-preview.js';
 import { readsInPlaceMovedValue } from '../../../src/analyzer/diff-calculator/in-place-promotion.js';
@@ -59,6 +60,9 @@ const TYPES: { type: string; attrs: string[]; props: string[] }[] = (() => {
     return e;
   };
   for (const [type, attrs] of Object.entries(IN_PLACE_UPDATE_DERIVED_ATTRS)) {
+    for (const attr of attrs) entry(type).attrs.add(attr);
+  }
+  for (const [type, attrs] of Object.entries(UNMEASURED_IN_PLACE_ATTRS)) {
     for (const attr of attrs) entry(type).attrs.add(attr);
   }
   for (const [type, byAttr] of Object.entries(IN_PLACE_UPDATE_ATTRS_MOVED_BY)) {

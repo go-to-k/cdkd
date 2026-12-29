@@ -508,7 +508,7 @@ export async function replayRollbackUnbound(
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
               if (revertMayMoveRevision(op)) {
-                noteRevisionMove(revisionMoves, op, stateResources, forward);
+                noteRevisionMove(revisionMoves, op, stateResources, forward, forwardRecord);
               }
               const now = ownRecord(stateResources, op.logicalId);
               if (newCopyFate !== undefined && now !== undefined && now !== forwardRecord) {
@@ -595,7 +595,7 @@ export async function replayRollbackUnbound(
           await noteRestoredMarkedCopy(ctx, stackName, op.logicalId, forwardRecord);
         }
       } else if (regenerates) noteRegeneratedNow(regeneratedSecretAddresses(op));
-      noteRevisionMove(revisionMoves, op, stateResources, forward);
+      noteRevisionMove(revisionMoves, op, stateResources, forward, forwardRecord);
       if (reverses) await repointReaders(op, forwardRecord);
       else if (reversedEarlier && typeof op.physicalId === 'string') {
         await repointReaders(op, { ...forwardRecord, physicalId: op.physicalId });

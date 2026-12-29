@@ -1,6 +1,9 @@
 import { type OwnUnsettled } from './replay-failed-checks.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import { type ClassicElbAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
+import {
+  takePreWriteAttachments,
+  type ClassicElbAttachments,
+} from '../../provisioning/cloud-control/elb-classic-pre-write.js';
 import {
   attachedOnlyPorts,
   ownedForwardSide,
@@ -9,8 +12,20 @@ import type { ResourceState } from '../../types/state.js';
 import type { FailedOperation } from './types.js';
 import {
   forwardUnsettledValuesFor,
+  recordedUnsettledValues,
   unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
+
+/** Ownership needs ELB's read just before the update wrote: a saved observation can be stale. */
+export function classicElbPreWrite(
+  op: FailedOperation,
+  fromRecord: boolean,
+  region: string | undefined
+): ClassicElbAttachments | undefined {
+  return fromRecord && op.resourceType === CLASSIC_ELB_RESOURCE_TYPE && op.physicalId !== undefined
+    ? takePreWriteAttachments(region, op.physicalId)
+    : undefined;
+}
 
 /** What a failed Classic ELB update sent, so the revert also deletes the policies it added. */
 export function classicElbForwardValues(
@@ -38,7 +53,7 @@ export function classicElbForwardValues(
 }
 
 /** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */
-export function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
+function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
   op: FailedOperation,
   previous: ResourceState,
   attempted: Record<string, unknown> | undefined,
@@ -51,4 +66,31 @@ export function classicElbOwnedAttempt<T extends Record<string, unknown> | undef
   )
     return values;
   return ownedForwardSide(values, previous.properties ?? {}, undefined) as T;
+}
+
+/** The unsettled values a revert sends: a Classic ELB's carry only what that update owned. */
+export function revertUnsettledValues(revert: {
+  op: FailedOperation;
+  prev: ResourceState;
+  attemptedBag: Record<string, unknown> | undefined;
+  current: ResourceState;
+  fromRecord: boolean;
+  names: ReadonlySet<string> | undefined;
+}): {
+  unsettledRecordedValues: Readonly<Record<string, unknown>> | undefined;
+  unsettledForwardValues?: Record<string, unknown> | undefined;
+} {
+  const { op, prev, attemptedBag, current, fromRecord, names } = revert;
+  const recorded = recordedUnsettledValues(
+    attemptedBag ?? current.properties,
+    names,
+    attemptedBag === undefined ? current.awsReadRecordedKeys : undefined
+  );
+  return {
+    unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recorded),
+    ...(fromRecord &&
+      op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
+        unsettledForwardValues: op.attemptedProperties,
+      }),
+  };
 }

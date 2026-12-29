@@ -20,6 +20,22 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#hasSecretText#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: whether a value has a place of a secret to look at; a wrong yes only looks at more',
+  },
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#maskPaths#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: the places of the masks in two redacted bags, compared so that a value less masked than the read is never taken',
+  },
+  'src/provisioning/db-cluster-member-baseline.ts#isUnresolved#mentionsMask(value)': {
+    count: 1,
+    why: 'a cluster value a member would be expected to hold (go-to-k/cdkd#9645); a wrong yes keeps the member\'s own recorded value',
+  },
+  'src/provisioning/db-cluster-member-baseline.ts#isUnresolved#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a cluster value a member would be expected to hold (go-to-k/cdkd#9645); a wrong yes keeps the member\'s own recorded value',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
@@ -43,6 +59,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   'src/cli/commands/drift/redaction.ts#masksAReference#valueMentionsDynamicReference(at)': {
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
+  },
+  'src/deployment/unsent-tags.ts#isSecret#mentionsMask(valueOf(tag))': {
+    count: 1,
+    why: 'a hidden tag is unknown: the template value stands for it, or the read, for the redaction that follows (go-to-k/cdkd#9634)',
+  },
+  'src/deployment/unsent-tags.ts#isSecret#valueMentionsDynamicReference(valueOf(tag))': {
+    count: 1,
+    why: 'a tag spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9634)',
   },
   'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask(text)': {
     count: 1,
@@ -191,6 +215,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/cli/commands/drift/redaction.ts#partitionMarkedMaskChanges#holdsMaskLeaf(change.stateValue)": {
     count: 1,
     why: "BOTH: reads the record's `noEchoLeaves` and `observedMaskedLeaves` coordinates already; the text narrows the split to changes whose state side is the mask, and the rest are still redacted",
+  },
+  "src/cli/commands/drift/redaction.ts#isReadAsRecorded#holdsMaskLeaf(recorded)": {
+    count: 1,
+    why: "the coordinates already place the change at or below an entry; without a mask there the values are compared as any other",
+  },
+  "src/cli/commands/drift/redaction.ts#shapeOf#isMaskLeaf(value)": {
+    count: 1,
+    why: "a mask stands for any one value of the read, and any other recorded text for none, so a public text beside it is still compared; the shape is never printed or stored",
+  },
+  "src/cli/commands/drift/redaction.ts#partitionMarkedMaskChanges#isMaskLeaf(change.stateValue)": {
+    count: 1,
+    why: "the coordinates already place the change at or below an entry; the text only says whether the recorded side has a shape to compare, and either way the values stay redacted",
   },
   "src/cli/commands/drift/redaction.ts#partitionUncertifiedBaselineChanges#holdsMaskLeaf(change.stateValue)": {
     count: 1,
@@ -652,6 +688,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/provisioning/cloud-control/service-api-update.ts#refuseMasked#valueMentionsDynamicReference(desired[name])": {
     count: 1,
     why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
+  },
+  "src/provisioning/cc-required-member-retry.ts#withDeclaredProperties#mentionsMask(declared[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9628: a hit only stops the one re-send of the declared value, so the refusal stands; it never unmasks, stores or prints a value",
+  },
+  "src/provisioning/cc-required-member-retry.ts#withDeclaredProperties#valueMentionsDynamicReference(declared[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9628: a hit only stops the one re-send of the declared value, so the refusal stands; it never unmasks, stores or prints a value",
   },
   "src/provisioning/cloud-control/unapplied-update.ts#holdsStandIn#mentionsMaskedIdSegment(value)": {
     count: 1,

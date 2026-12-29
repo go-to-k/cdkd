@@ -68,7 +68,7 @@ const provider = (): FirehoseProvider => new FirehoseProvider();
 const read = async (properties: Bag): Promise<Bag> =>
   (await provider().readCurrentState('s', 'Fh', TYPE, properties)) as Bag;
 const persisted = (bag: Bag | undefined, source: Bag): Bag =>
-  redactForState(bag ?? {}, { provenance: 'state-baseline', secrets: new Map(), source });
+  redactForState(bag ?? {}, { provenance: 'state-baseline', resourceType: undefined, secrets: new Map(), source });
 const prefixOf = (bag: Bag | undefined): unknown => (bag?.[LEGACY] as Bag | undefined)?.['Prefix'];
 
 beforeEach(() => {
@@ -229,6 +229,7 @@ describe('every writer of a snapshot, after the secret was rotated', () => {
     await observed.drainObservedCaptures({ Fh: rec }, {});
     const saved = redactForState(rec.observedProperties!, {
       provenance: 'state-baseline',
+      resourceType: undefined,
       secrets,
       source: rec.properties!,
     });

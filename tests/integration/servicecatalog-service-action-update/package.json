@@ -1,0 +1,10 @@
+{
+  "name": "cdkd-integ-servicecatalog-service-action-update",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd fixture: a Service Catalog service action whose read model lacks a member its schema requires, updated and reverted (go-to-k/cdkd#9628)",
+  "scripts": { "build": "tsc", "watch": "tsc -w" },
+  "devDependencies": { "@types/node": "^20.0.0", "typescript": "^5.0.0" },
+  "dependencies": { "aws-cdk-lib": "^2.260.0", "constructs": "^10.0.0" },
+  "type": "module"
+}

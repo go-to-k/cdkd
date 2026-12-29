@@ -256,9 +256,13 @@ attributes this covers are `OWNER_VERSION_ATTRS` in
 `src/analyzer/diff-calculator/moved-attr-lifetime.ts`.
 
 Which read-only attributes an in-place update moves is classified, not
-guessed. Every attribute of a type with an SDK provider has a hand verdict, and
-the attributes of a Cloud-Control-only type are settled by rule or held in a
-committed baseline. The
+guessed. Every attribute the pinned spec lists for a type with an SDK provider
+has a hand verdict, and the attributes of a Cloud-Control-only type are settled
+by rule or held in a committed baseline. A baseline attribute, and any the audit
+does not list (a private registry type, an attribute newer than the pinned
+spec), counts as one that may move: its readers are promoted. The rows only it
+brings carry `unmeasuredMove`, and the strong-reference check judges the plan
+without them (issue #9627). The
 [in-place attribute coverage](_generated/in-place-attr-coverage.md) table lists
 each verdict, and CI's `audit:in-place-attr-coverage:check` fails on an
 attribute with none (issue #7001).
@@ -639,7 +643,17 @@ by design.
   `drainObservedCaptures` baseline hits the persist choke point with an empty
   secrets map; they are tracked as issue
   [#2012](https://github.com/go-to-k/cdkd/issues/2012) and the per-row table
-  lives in `src/deployment/secret-redaction/readback-certification.ts`. A value
+  lives in `src/deployment/secret-redaction/readback-certification.ts`. In a
+  property with a secret, a deploy's or a rollback's read back can hold the value
+  of before a rotation, or one set outside cdkd. So it is stored as read only
+  where this run sent the property and the read holds each secret, or where each
+  text is the template's or the earlier `observedProperties`'. Else the earlier
+  value of that property is kept, less what an older
+  cdkd can have stored of the other value: in the place of a secret, or in a list
+  with one, only the template's own text stays. Without a usable one, the
+  reference text or `***` stands in for each text that is not known. `cdkd drift`
+  names such a `***`, which no list of the record holds, as
+  `uncertifiedBaseline`. A value
   that is exactly the template's own plain string is stored as written, even
   when a secret's text occurs inside it (the generated username `postgres` in
   `Engine: aurora-postgresql`) or IS it (`Engine: postgres`): nothing was

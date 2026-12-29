@@ -8,6 +8,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import { withoutUnprovenTags } from './rollback-tag-ownership.js';
+import { noteTagSend } from '../tag-sends.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 type Model = Record<string, unknown>;
@@ -45,6 +46,8 @@ export interface ServiceStepResult {
   readonly sent: boolean;
   readonly unsettled?: readonly string[];
   readonly written?: readonly string[];
+  /** What stood in the patch only as a reference beside its value, and was not sent. */
+  readonly leftOut?: readonly string[];
   /**
    * What Cloud Control applies first, and the step that follows it. The step answers undefined when
    * it had nothing to send.
@@ -139,6 +142,11 @@ export async function applyOmicsWorkflowUpdate(
   };
   const fieldNames = Object.keys(plan.fields);
   const tagging = Object.keys(plan.tagSet).length > 0 || plan.untag.length > 0;
+  noteTagSend({
+    declared: new Map(Object.entries(tagMap(input.desired['Tags']) ?? {})),
+    set: new Map(Object.entries(plan.tagSet)),
+    removed: new Set(plan.untag),
+  });
   if (fieldNames.length === 0 && !tagging) return { sent: false, written: [] };
   const before = await live.readRequired('identify the Omics workflow to update');
   if (!before) return fail(`Cannot read ${logicalId} before updating it. Retry the deploy.`);

@@ -37,6 +37,7 @@ import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/of
 import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition/places.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
+import { withUnheldSecretsReplaced } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..', '..');
 
@@ -112,8 +113,11 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
       'src/deployment/deploy-engine/observed-capture-unapplied.ts#holdSentValues',
       'src/deployment/unsent-baseline.ts#keepUnsent',
       'src/provisioning/unread-keys.ts#settleUnreadKeysAtCapture',
+      'src/provisioning/unread-keys.ts#putDeclaredTagsWhereNeverRead',
       'src/deployment/rollback-executor/prior-baseline.ts#withPriorSnapshot',
       'src/deployment/rollback-executor/replay-observed-refresh.ts#withRefreshedObservedBaseline',
+      'src/deployment/rollback-executor/replay-observed-refresh.ts#withNewestSnapshot',
+      'src/deployment/rollback-executor/replay-observed-refresh.ts#withoutStaleTags',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',
     ]);
     // go-to-k/cdkd#8690: the drift load's Method rename is saved only by
@@ -639,6 +643,19 @@ export async function f(rec: any, provider: any, ok: boolean) {
       expect(judgeBaselineWriters([site(['expected-seeded'])], [])).toHaveLength(1);
     });
 
+    it('a tag overlay is as good as the baseline it is laid over, and no better', () => {
+      const overlaid = (baseline: string): string[][] =>
+        provenanceOf(`
+export async function f(rec: any, provider: any) {
+  const read = await provider.readCurrentState('id');
+  const seeded = await baselineHoldingExpected({ read });
+  rec.observedProperties = redactForState(withUnsentTags(${baseline}, { read }), {});
+}
+function withUnsentTags(baseline: any, args: any) { return { ...baseline, Tags: args.read.Tags }; }`);
+      expect(overlaid('seeded.baseline')).toEqual([['expected-seeded']]);
+      expect(overlaid('read')).toEqual([['fresh-read']]);
+    });
+
     it('fails an unclassified fresh-read writer, naming it and the remedy', () => {
       const failures = judgeBaselineWriters([site(['fresh-read'])], []);
       expect(failures).toHaveLength(1);
@@ -724,6 +741,11 @@ export async function f(rec: any, provider: any, ok: boolean) {
         ),
       withPropertiesReplaced: () =>
         withPropertiesReplaced({ Auth: PLAIN }, new Map([['Auth', EXPR]])),
+      withUnheldSecretsReplaced: () =>
+        withUnheldSecretsReplaced({ Auth: 'outside' }, { Auth: EXPR }, secrets(), {
+          // Poisoned by an older cdkd: never taken over.
+          earlier: { properties: { Auth: EXPR }, observedProperties: { Auth: PLAIN } },
+        }),
       withDocumentsMasked: () =>
         withDocumentsMasked(
           { Doc: { a: `x-${PLAIN}`, b: 1 } },

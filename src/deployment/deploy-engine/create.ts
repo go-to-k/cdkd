@@ -156,6 +156,7 @@ export async function provisionCreate(
   noteSecretNamedRecord(engine.secretsRun, logicalId, { resourceType, properties: resolvedProps });
   refuseRedactedAttributeReads(logicalId, resourceType, context);
   engine.secretsRun.perResourceTemplateProps.set(logicalId, desiredProps);
+  engine.secretsRun.createdIds.add(logicalId);
   const fingerprintSources =
     template &&
     maskedInputSources(

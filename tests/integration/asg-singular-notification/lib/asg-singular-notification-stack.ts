@@ -7,7 +7,7 @@ import type { Construct } from 'constructs';
 /**
  * An empty Auto Scaling group whose singular NotificationConfiguration names no topic, the first
  * or the second (CDKD_TEST_TOPIC); CDKD_TEST_PLURAL spells it as a list. CDKD_TEST_BROKEN names a launch template version that does not
- * exist.
+ * exist. Its tags are for the drift arm.
  *
  * covers: AWS::AutoScaling::AutoScalingGroup, AWS::SNS::Topic
  */
@@ -46,6 +46,10 @@ export class AsgSingularNotificationStack extends cdk.Stack {
       minSize: '0',
       maxSize: '0',
       vpcZoneIdentifier: [subnet.ref],
+      tags: [
+        { key: 'team', value: 'core', propagateAtLaunch: true },
+        { key: 'other', value: 'kept', propagateAtLaunch: false },
+      ],
       launchTemplate: {
         launchTemplateId: template.ref,
         version: process.env.CDKD_TEST_BROKEN === 'true' ? '99' : template.attrLatestVersionNumber,

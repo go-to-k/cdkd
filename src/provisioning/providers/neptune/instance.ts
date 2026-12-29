@@ -30,6 +30,7 @@ import {
   type ProtectionFlipRecord,
   PROTECTION_FLIP_RETRY_WAIT_MS,
 } from '../deletion-protection-compensation.js';
+import { clusterMemberUpdate } from '../db-cluster-member-settings.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
@@ -174,6 +175,9 @@ export async function updateDBInstance(
 ): Promise<ResourceUpdateResult> {
   const mask = context?.maskSecrets;
   this.logger.debug(`Updating Neptune DBInstance ${logicalId}: ${physicalId}`);
+  const member = clusterMemberUpdate(properties, previousProperties, context);
+  const { sends, withheld } = member;
+  properties = member.properties;
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const publiclyAccessible = this.readPublicAccess(
     properties,
@@ -196,7 +200,9 @@ export async function updateDBInstance(
               | string
               | undefined,
             AutoMinorVersionUpgrade: properties['AutoMinorVersionUpgrade'] as boolean | undefined,
-            DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
+            ...(sends('DeletionProtection') && {
+              DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
+            }),
             PubliclyAccessible: publiclyAccessible,
             AllowMajorVersionUpgrade: properties['AllowMajorVersionUpgrade'] as boolean | undefined,
             ApplyImmediately: true,
@@ -250,6 +256,7 @@ export async function updateDBInstance(
       physicalId,
       wasReplaced: false,
       attributes: instanceAttributes(described),
+      ...(withheld !== undefined && { withheld }),
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

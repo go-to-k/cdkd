@@ -7,13 +7,17 @@ import {
   type ExpectedBaseline,
   type SettleBaseline,
   baselineHoldingExpected,
+  keysNeverSeeded,
 } from '../expected-baseline.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
-import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
+import type { TagSend } from '../../provisioning/tag-sends.js';
+import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
+import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
@@ -29,7 +33,9 @@ export async function installExpectedBaseline(
   prior?: ResourceState,
   settle?: SettleBaseline,
   keptInAws: readonly ResourceState[] = [],
-  journaled?: JournaledBaseline
+  journaled?: JournaledBaseline,
+  tagSends?: readonly TagSend[],
+  leftOut?: readonly string[]
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -81,10 +87,47 @@ export async function installExpectedBaseline(
       }),
     });
   };
-  const unsentNow = prior && unsentSince(prior);
+  /** The tags no write since `since` sent, in a property one of them changed. */
+  const installTags = (
+    into: ExpectedBaseline,
+    since: ResourceState | undefined,
+    before: readonly (Record<string, unknown> | undefined)[],
+    holdsBaseline: boolean,
+    unknown: readonly string[] = []
+  ): void => {
+    const bags = before.filter((bag) => bag !== undefined);
+    if (since === undefined || bags.length === 0) return;
+    const skipped = keysNeverSeeded(target, read);
+    const held = since.observedProperties;
+    for (const key of changedTagKeys(target.resourceType, bags, target.properties)) {
+      if (skipped.has(key) || unknown.includes(key)) continue;
+      const isComparable =
+        holdsBaseline &&
+        since.provisionedBy === target.provisionedBy &&
+        !unsettledPropertiesOf(since).has(key);
+      const next = withUnsentTags(into.baseline, {
+        resourceType: target.resourceType,
+        key,
+        read,
+        before: bags,
+        after: target.properties,
+        earlier: isComparable
+          ? withoutUnreadAt(held, since, key, read, [target.properties])
+          : undefined,
+        sends: tagSends,
+      });
+      if (next === into.baseline) continue;
+      into.baseline = next;
+      into.seeded = [...new Set([...into.seeded, key])].sort();
+      into.memberSeeded = (into.memberSeeded ?? []).filter((name) => name !== key);
+    }
+  };
+  const unsentNow =
+    prior && withLeftOutKeys(unsentSince(prior), leftOut, prior.properties, target.properties);
   let expected: ExpectedBaseline;
   if (journaled === undefined || prior?.observedProperties !== undefined) {
     expected = await install(read, prior, unsentNow, true);
+    installTags(expected, prior, [prior?.properties], true);
   } else {
     const compared = unsentNow ?? new Set(Object.keys({ ...target.properties, ...read }));
     const unsentByAll = new Set(
@@ -105,6 +148,10 @@ export async function installExpectedBaseline(
     expected.seeded = [...claimed.seeded, ...expected.seeded].sort();
     expected.memberSeeded = [...(claimed.memberSeeded ?? []), ...(expected.memberSeeded ?? [])];
     expected.compared &&= claimed.compared;
+    installTags(expected, prior, [prior?.properties], false);
+    const { record, later, mayRepeat } = journaled;
+    const before = [prior?.properties, record.properties, ...later];
+    installTags(expected, record, before, true, mayRepeat);
   }
   const baseline = expected.baseline;
   const seeded = expected.seeded.length > 0;

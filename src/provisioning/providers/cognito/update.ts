@@ -61,7 +61,7 @@ import {
   AddCustomAttributesCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
 import { derivePartitionAndUrlSuffix } from '../../../utils/aws-partition.js';
-import { tagMapAsList, readTagList, planTagDiff } from '../../tag-list.js';
+import { tagMapAsList, readTagList, compareTagLists } from '../../tag-list.js';
 import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
 import type { CognitoUserPoolProvider } from '../cognito-provider.js';
 
@@ -531,7 +531,7 @@ export async function untagRemovedUserPoolTags(
   if (previousTags === undefined || previousTags === null) return;
   const desired = tagMapAsList(desiredTags ?? {});
   if (readTagList(desired, 'desired').kind !== 'tags') return;
-  const plan = planTagDiff(tagMapAsList(previousTags), desired);
+  const plan = compareTagLists(tagMapAsList(previousTags), desired);
   if (plan.recordedUnreadable) {
     this.logger.warn(
       safeMsg`The recorded UserPoolTags of ${resourceType} ${logicalId} is not a map cdkd can ` +

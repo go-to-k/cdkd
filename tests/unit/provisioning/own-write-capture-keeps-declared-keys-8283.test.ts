@@ -66,6 +66,10 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   ],
   'src/provisioning/providers/dynamodb-globaltable/read-support.ts': ['AWS::DynamoDB::GlobalTable'],
   'src/provisioning/providers/dynamodb-globaltable/read.ts': ['AWS::DynamoDB::GlobalTable'],
+  // Shapes members of `Replicas`; its failed-read branch: drift-globaltable-replica-members-9661.
+  'src/provisioning/providers/dynamodb-globaltable/replica-declared-members.ts': [
+    'AWS::DynamoDB::GlobalTable',
+  ],
   // Shapes a member of `Replicas`; its failed-read branch: dynamodb-globaltable-index-readback-9238.
   'src/provisioning/providers/dynamodb-globaltable/replica-index-insights.ts': [
     'AWS::DynamoDB::GlobalTable',

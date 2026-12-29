@@ -1,3 +1,4 @@
+import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
@@ -325,6 +326,13 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       report.state,
       outcome.logicalId,
       report.crossStackWriters?.siblings
+    );
+    desiredProperties = withClusterDecidedValues(
+      outcome.resourceType,
+      stateResource.properties,
+      desiredProperties,
+      outcome.awsProperties,
+      siblingContext.siblings
     );
     // Project grants against the readback without sibling members (Cloud Control reads are
     // unfiltered); the sibling pass restores them.

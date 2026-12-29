@@ -641,6 +641,7 @@
         "recreate-multi-stack",
         "recreate-target-readers",
         "redacted-delete-address",
+        "rendered-definition-secrets",
         "secret-derived-immutable-names",
         "serverless-api"
       ],
@@ -719,6 +720,10 @@
           "literal"
         ],
         "redacted-delete-address": [
+          "l1",
+          "literal"
+        ],
+        "rendered-definition-secrets": [
           "l1",
           "literal"
         ],
@@ -923,6 +928,7 @@
         "local-start-api-websocket",
         "migrate-from-cfn",
         "redacted-delete-address",
+        "rendered-definition-secrets",
         "secret-derived-immutable-names",
         "serverless-api"
       ],
@@ -980,6 +986,10 @@
           "l2"
         ],
         "redacted-delete-address": [
+          "l1",
+          "literal"
+        ],
+        "rendered-definition-secrets": [
           "l1",
           "literal"
         ],
@@ -2101,6 +2111,7 @@
       "integs": [
         "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
+        "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -2128,6 +2139,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -2206,6 +2220,7 @@
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
@@ -2279,6 +2294,9 @@
         "drift-revert-autoscaling": [
           "l2",
           "literal"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -4954,6 +4972,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
         "rds-dbinstance-backup-replication",
@@ -5202,6 +5221,9 @@
           "l2"
         ],
         "rds-cluster-az-removal": [
+          "l2"
+        ],
+        "rds-cluster-endpoint-member-removal": [
           "l2"
         ],
         "rds-dbinstance-additional-storage-volumes": [
@@ -11704,6 +11726,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
+        "drift-revert-readback-placeholders",
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "dynamodb-stream-filter",
@@ -12010,6 +12033,9 @@
           "l2"
         ],
         "drift-revert-firehose": [
+          "l2"
+        ],
+        "drift-revert-readback-placeholders": [
           "l2"
         ],
         "drift-rotation-schedule-revert": [
@@ -14983,6 +15009,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-revert-readback-placeholders",
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
@@ -15310,6 +15337,9 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-s3-fresh-bucket-baseline": [
           "l1",
@@ -16077,6 +16107,7 @@
         "secret-substring-literal",
         "secrets-dynamic-ref",
         "select-out-of-bounds",
+        "servicecatalog-product-stack",
         "shared-stackname-multi-region",
         "sns-subscription-update",
         "ssm-generated-name-grant",
@@ -16665,6 +16696,9 @@
         ],
         "select-out-of-bounds": [
           "l2"
+        ],
+        "servicecatalog-product-stack": [
+          "l1"
         ],
         "shared-stackname-multi-region": [
           "l2",
@@ -17542,6 +17576,8 @@
     "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
     "AWS::ServiceCatalog::PortfolioProductAssociation",
     "AWS::ServiceCatalog::ResourceUpdateConstraint",
+    "AWS::ServiceCatalog::ServiceAction",
+    "AWS::ServiceCatalog::ServiceActionAssociation",
     "AWS::StepFunctions::Activity",
     "AWS::StepFunctions::StateMachineAlias",
     "AWS::StepFunctions::StateMachineVersion",

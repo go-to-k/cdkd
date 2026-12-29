@@ -1,6 +1,10 @@
 import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
-import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
+import {
+  settleUnreadKeysAtCapture,
+  unreadAtCaptureOf,
+  putDeclaredTagsWhereNeverRead,
+} from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
@@ -351,6 +355,8 @@ export async function refreshObservedForStack(
               );
               return;
             }
+            // Before any step below compares the read with the earlier baseline.
+            putDeclaredTagsWhereNeverRead(resource, read);
             // A refused record's properties are distrusted, so its baseline is AWS's read alone.
             const observed =
               logicalId === acceptId
@@ -384,6 +390,7 @@ export async function refreshObservedForStack(
                   provenance: 'state-baseline',
                   secrets: publicSsmProof,
                   source: resource.properties ?? {},
+                  resourceType: resource.resourceType,
                 }
               ),
               resource.properties ?? {}
@@ -422,6 +429,7 @@ export async function refreshObservedForStack(
               provenance: 'state-baseline',
               secrets: publicSsmProof,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;

@@ -285,9 +285,12 @@ describe('a destroy waits out throttled deletes (go-to-k/cdkd#9576)', () => {
 
   it('under --remove-protection the attempt sent after a Ctrl-C is the last, however it fails', async () => {
     const answers: boolean[] = [];
+    // AWS's answer changes with the Ctrl-C itself, so no retry falls between the two.
+    let interrupted = false;
+    process.once('SIGINT', () => (interrupted = true));
     const send = vi.fn(async () => {
       const error =
-        Date.now() - startedAt < 40_000
+        !interrupted
           ? named('ThrottlingException', 'Rate exceeded')
           : named('DependencyViolation', 'DependencyViolation: has a dependent object (key not found)');
       answers.push(isTerminalDeleteFailure(error));

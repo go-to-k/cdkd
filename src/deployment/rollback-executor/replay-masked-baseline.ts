@@ -101,7 +101,11 @@ export async function withRevertedPlainKeys(args: {
   // Nothing here should need the redaction: a value it changes is not taken.
   const scrubbed: Bag =
     scrubResourceRecord(
-      { properties: declared, observedProperties: readBag },
+      {
+        resourceType: record.resourceType,
+        properties: declared,
+        observedProperties: readBag,
+      },
       args.secrets,
       undefined,
       undefined,

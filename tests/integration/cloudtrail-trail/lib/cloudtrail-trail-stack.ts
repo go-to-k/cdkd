@@ -159,6 +159,20 @@ export class CloudTrailTrailStack extends cdk.Stack {
     if (!removalPhase) {
       trail.addPropertyOverride('RecursiveLogging', false);
     }
+    // An override too: the L1 may not have `EventCategories`. The second one leaves it out.
+    if (process.env['CDKD_TEST_INSIGHTS'] === 'true') {
+      trail.addPropertyOverride('EventSelectors', [
+        {
+          ReadWriteType: 'All',
+          IncludeManagementEvents: true,
+          DataResources: [{ Type: 'AWS::Lambda::Function', Values: ['arn:aws:lambda'] }],
+        },
+      ]);
+      trail.addPropertyOverride('InsightSelectors', [
+        { InsightType: 'ApiCallRateInsight', EventCategories: ['Management', 'Data'] },
+        { InsightType: 'ApiErrorRateInsight' },
+      ]);
+    }
     // CloudTrail validates bucket and topic policies at create, and the template implies neither
     // dependency.
     trail.addDependency(trailBucket.policy!.node.defaultChild as s3.CfnBucketPolicy);
