@@ -562,7 +562,7 @@ function leftoversIn(
   );
   if (prior === undefined) return all;
   return settledWithDropped(all, bags, {
-    ...{ before: prior.declared, after: record.properties ?? {} },
+    ...{ before: prior.declared, later: prior.later, after: record.properties ?? {} },
     onCloudControl: refresh.routedTo === 'cc-api',
   });
 }

@@ -27,7 +27,12 @@ const sharedDepth = (a: Path, b: Path): number => {
 export function settledWithDropped(
   found: readonly ForwardLeftover[],
   bags: LeftoverBags,
-  dropped: { readonly before: Bag; readonly after: Bag; readonly onCloudControl: boolean }
+  dropped: {
+    readonly before: Bag;
+    readonly after: Bag;
+    readonly later: readonly Bag[];
+    readonly onCloudControl: boolean;
+  }
 ): ForwardLeftover[] {
   const again = forwardLeftovers({ ...bags, earlier: bags.desired ?? {} }).filter(
     (one) => one.reset !== true && isSetBy(dropped.before, one)
@@ -47,8 +52,13 @@ export function settledWithDropped(
     ? CC_TOP_LEVEL_REMOVALS.get(bags.resourceType)
     : undefined;
   const isKeptByAws = ({ path }: ForwardLeftover): boolean => {
-    const row = path.length === 1 ? measured?.[path[0] as string] : undefined;
-    return row !== undefined && keepsRemovedValue(row);
+    const key = path[0] as string;
+    const row = path.length === 1 ? measured?.[key] : undefined;
+    // A deploy in between that set another value moved what AWS keeps.
+    const moved = dropped.later.some(
+      (bag) => bag[key] !== undefined && !isDeepStrictEqual(bag[key], dropped.before[key])
+    );
+    return row !== undefined && keepsRemovedValue(row) && !moved;
   };
   const isTold = ({ path }: ForwardLeftover): boolean =>
     told.some((one) => sharedDepth(path, one.path) === Math.min(path.length, one.path.length));

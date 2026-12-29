@@ -1321,13 +1321,14 @@ describe('unfinished deploys rolled back one after the other', () => {
     });
 
     it.each([
-      ['a property AWS keeps by measurement', 'AWS::Glue::Crawler', true, 0],
-      ['the same property on the SDK route', 'AWS::Glue::Crawler', false, 1],
-      ['a property AWS resets by measurement', 'AWS::Glue::Job', true, 1],
-    ])('names a value set again only where the drop would have removed it: %s', (_what, resourceType, onCloudControl, told) => {
+      ['a property AWS keeps by measurement', 'AWS::Glue::Crawler', true, 0, []],
+      ['a kept property a deploy in between moved', 'AWS::Glue::Crawler', true, 1, [{ Description: 'q' }]],
+      ['the same property on the SDK route', 'AWS::Glue::Crawler', false, 1, []],
+      ['a property AWS resets by measurement', 'AWS::Glue::Job', true, 1, []],
+    ])('names a value set again only where the drop would have removed it: %s', (_what, resourceType, onCloudControl, told, moved) => {
       const own = { Description: 'p' };
       const bags = { resourceType, desired: {}, forward: [own], forwardRead: undefined, earlier: own, live: own };
-      expect(settledWithDropped([], bags, { before: own, after: {}, onCloudControl })).toHaveLength(told);
+      expect(settledWithDropped([], bags, { before: own, later: [own, {}, ...moved], after: {}, onCloudControl })).toHaveLength(told);
     });
 
     it.each([
