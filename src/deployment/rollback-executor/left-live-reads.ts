@@ -94,14 +94,15 @@ export function withLeftLiveReads(
   onUnsaved: () => void
 ): EvidenceSaver & { saveReads(): Promise<boolean> } {
   const writer = leftLiveReadsWriter(backend, run.stackName, run.region, run.logger);
-  const saveReads = (): Promise<boolean> =>
+  const saveReads = (leaving = false): Promise<boolean> =>
     declined()
       ? Promise.resolve(true)
       : writer.write(
           leftLiveReadsOf(
             leftLiveReadersOf(run.host),
             run.stateResources,
-            supersededResourcesOf(run.host)
+            supersededResourcesOf(run.host),
+            leaving
           )
         );
   return {
@@ -115,9 +116,9 @@ export function withLeftLiveReads(
       await evidence.save();
       if (!(await saveReads())) onUnsaved();
     },
-    markLeft: async (...args) => (await saveReads()) && evidence.markLeft(...args),
+    markLeft: async (...args) => (await saveReads(true)) && evidence.markLeft(...args),
     pop: async (...args) => {
-      if (!(await saveReads())) {
+      if (!(await saveReads(true))) {
         throw new CdkdError(
           safeMsg`The rollback of ${run.stackName} stopped before removing a journal segment: it could not save which resources it left in AWS and what they still read (see the warning above). Re-run it once the state bucket accepts writes.`,
           'ROLLBACK_LEFT_LIVE_UNSAVED'

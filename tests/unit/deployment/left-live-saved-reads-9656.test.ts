@@ -261,6 +261,52 @@ describe("`cdkd rollback`'s reads writer saves the copies its listed rows name (
   });
 });
 
+describe('a seeded copy is saved before its segment leaves the journal (#9656)', () => {
+  const saverFor = (host: object, evidence: Record<string, unknown> = {}) => {
+    const backend = { addRollbackJournalEvidence: vi.fn(async () => undefined) };
+    const saver = withLeftLiveReads(
+      { replaying: vi.fn(), pop: vi.fn(), markLeft: vi.fn(async () => true), save: vi.fn(), ...evidence } as never,
+      backend,
+      { stackName: 'S', region: 'us-east-1', logger: { warn: vi.fn() }, host, stateResources: { X: rec('/x-2', SSM) } },
+      () => false,
+      vi.fn()
+    );
+    saver.replaying([] as never, { timestamp: 1 } as never);
+    return { saver, backend };
+  };
+  const seededHost = (listed: boolean) => {
+    const host = listed ? { supersededResources: [{ logicalId: 'B', supersededAt: 1, state: rec('b-2', BUCKET, ['X']) }] } : {};
+    leftLiveReadersOf(host).push({ logicalId: 'B', record: rec('b-2', BUCKET, ['X']), seeded: true });
+    return host;
+  };
+  const savedB = [ownB(['X']), { logicalId: 'X', physicalId: '/x-2', readers: [], leftBy: [LEFT_B] }];
+
+  it('a pop saves it first', async () => {
+    const { saver, backend } = saverFor(seededHost(false));
+    await saver.pop([] as never, [] as never, {} as never, {});
+    expect(backend.addRollbackJournalEvidence).toHaveBeenCalledWith('S', 'us-east-1', { leftLiveReads: savedB }, { timestamp: 1 });
+  });
+
+  it("a nested child's markLeft saves it first", async () => {
+    const { saver, backend } = saverFor(seededHost(false));
+    expect(await saver.markLeft([] as never, {} as never, {})).toBe(true);
+    expect(backend.addRollbackJournalEvidence).toHaveBeenCalledWith('S', 'us-east-1', { leftLiveReads: savedB }, { timestamp: 1 });
+  });
+
+  it('a step save does not: the segment still seeds it, and a later delete would leave its read', async () => {
+    const { saver, backend } = saverFor(seededHost(false));
+    expect(await saver.saveReads()).toBe(true);
+    await saver.save();
+    expect(backend.addRollbackJournalEvidence).not.toHaveBeenCalled();
+  });
+
+  it('a pop does not save one a listed row names: the state keeps that row', async () => {
+    const { saver, backend } = saverFor(seededHost(true));
+    await saver.pop([] as never, [] as never, {} as never, {});
+    expect(backend.addRollbackJournalEvidence).not.toHaveBeenCalled();
+  });
+});
+
 describe('a saved read of a copy whose id is shared carries its scope (#9656)', () => {
   const STAGE = 'AWS::ApiGateway::Stage';
   const stage = (api: string): ResourceState => ({

@@ -4,7 +4,8 @@
  * id whose Delete was never sent, or a bucket's new copy whose delete failed), run again, must still
  * keep the replacement's new copy that copy reads in an older segment.
  *
- * NoDeleteUnderReader (CdkdMovedIdCleanup.tla, SaveCopyReads) -> the `keeps` case.
+ * NoDeleteUnderReader (CdkdMovedIdCleanup.tla, SaveCopyReads) -> the `keeps` case; SaveSeededReads
+ * (CrashQueued, PopKCrash) -> the two-kill case.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
@@ -114,6 +115,15 @@ let journal: { segments: RollbackJournalSegment[] };
 let state: StackState;
 let interruptOn: string | undefined;
 let failDelete: Set<string>;
+// A process kill: once `killOn` fires, nothing else reaches the journal, the state or AWS.
+let killOn: ((event: string) => boolean) | undefined;
+let dead: boolean;
+const alive = (): void => {
+  if (dead) throw new Error('killed');
+};
+const after = (event: string): void => {
+  if (killOn?.(event) === true) dead = true;
+};
 
 function install(resources: StackState['resources'], segments: RollbackJournalSegment[]): void {
   journal = { segments: structuredClone(segments) };
@@ -133,11 +143,14 @@ function install(resources: StackState['resources'], segments: RollbackJournalSe
         : { journalVersion: 1, stackName: STACK, region: REGION, segments: structuredClone(journal.segments) }
     ),
     saveState: vi.fn(async (_s: string, _r: string, saved: StackState) => {
+      alive();
       state = structuredClone(saved);
+      after('save');
       return 'etag-2';
     }),
     addRollbackJournalEvidence: vi.fn(
       async (_s: string, _r: string, evidence: { leftLiveReads?: never }, at?: { timestamp: number }) => {
+        alive();
         const target = journal.segments.find((s) => s.timestamp === at?.timestamp);
         if (target === undefined) throw new Error('no such segment');
         if (evidence.leftLiveReads !== undefined) {
@@ -147,22 +160,27 @@ function install(resources: StackState['resources'], segments: RollbackJournalSe
     ),
     rewriteRollbackJournalOperations: vi.fn(
       async (_s: string, _r: string, edit: (op: never, segment: RollbackJournalSegment) => never) => {
+        alive();
         for (const seg of journal.segments) seg.operations = seg.operations.map((op) => edit(op as never, seg));
       }
     ),
     popRollbackJournalSegment: vi.fn(
       async (_s: string, _r: string, _m: unknown, _g: unknown, _h: unknown, restored?: Record<string, string>) => {
+      alive();
       const popped = journal.segments.pop()!;
       carrySupersededIds(popped, journal.segments.at(-1), restored);
       carryEvidence(popped, journal.segments.at(-1));
+      after('pop');
       return journal.segments.length;
       }
     ),
     setRollbackJournalFailedOperations: vi.fn(async (_s: string, _r: string, ops: never[]) => {
+      alive();
       journal.segments.at(-1)!.failedOperations = ops;
     }),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn(async () => {
+      alive();
       journal.segments = [];
     }),
   };
@@ -201,11 +219,15 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
     printed.warn.length = 0;
     interruptOn = undefined;
     failDelete = new Set();
+    killOn = undefined;
+    dead = false;
     provider.create.mockImplementation(async (logicalId: string) => {
+      alive();
       calls.push(`create ${logicalId}`);
       return { physicalId: logicalId === 'X' ? '/x-1' : `${logicalId}-1`, attributes: {} };
     });
     provider.update.mockImplementation(async (logicalId: string, physicalId: string) => {
+      alive();
       calls.push(`update ${logicalId} ${physicalId}`);
       if (physicalId === interruptOn) process.emit('SIGINT', 'SIGINT');
       // K's handler derives its id from Name: the revert answers k-1 again.
@@ -214,6 +236,7 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
         : { physicalId, wasReplaced: false };
     });
     provider.delete.mockImplementation(async (logicalId: string, physicalId: string) => {
+      alive();
       calls.push(`delete ${logicalId} ${physicalId}`);
       if (`delete ${physicalId}` === interruptOn) process.emit('SIGINT', 'SIGINT');
       if (failDelete.has(physicalId)) throw new Error('deliberate');
@@ -275,6 +298,8 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
     );
   const rerun = async (): Promise<void> => {
     interruptOn = undefined;
+    killOn = undefined;
+    dead = false;
     calls = [];
     printed.warn.length = 0;
     await rollback();
@@ -298,6 +323,23 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
     expect(calls).not.toContain('delete X /x-2');
     expect(keptFor('K')).toBe(true);
     expect(state.supersededResources?.map((row) => row.state.physicalId)).toEqual(['/x-2']);
+  });
+
+  it('keeps it when a pass killed after reverting K, re-run, is killed again right after popping K\'s segment', async () => {
+    install9656();
+    killOn = (event) => event === 'save' && state.resources['K']?.physicalId === 'k-1';
+    await rollback();
+    expect(calls).toEqual(['update K k-2']);
+    expect(journal.segments.map((seg) => seg.timestamp)).toEqual([1, 2]);
+    // The second pass, killed as soon as K's segment leaves the journal.
+    dead = false;
+    calls = [];
+    killOn = (event) => event === 'pop';
+    await rollback();
+    expect(journal.segments.map((seg) => seg.timestamp)).toEqual([1]);
+    expect(calls).not.toContain('delete K k-2');
+    await rerun();
+    expect(calls).not.toContain('delete X /x-2');
   });
 
   it('deletes it on a re-run once the stopped pass deleted the id K moved off', async () => {

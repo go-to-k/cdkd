@@ -313,6 +313,23 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
     expect(leftByB('X', '/x-2')).toBe(true);
   });
 
+  it('a failed write of those reads after the last step marks them unsaved (#9656)', async () => {
+    failBucketDelete();
+    const state: Record<string, ResourceState> = { X: param('/x-2'), B: bucket('b-2', ['X']) };
+    const e = engine();
+    vi.mocked(e.stateBackend.addRollbackJournalEvidence).mockImplementation(async (_s, _r, ev) => {
+      if ((ev as { leftLiveReads?: unknown }).leftLiveReads !== undefined) throw new Error('deliberate write');
+      evidence.push(ev);
+    });
+    const current = previousState({ X: param('/x-2'), B: bucket('b-1') });
+    const ops = [replacedOp('B', bucket('b-1'), 'b-2', ['X'])];
+    const steps = rollbackStepSaves(e as never, 'S', current, state, ops, [], { current: undefined }, 7);
+    await performRollback(e.rollbackDeps(), ops, state, 'S', current, [], [], undefined, true, steps);
+    expect(calls).toContain('delete B b-2');
+    expect(leftByB('X', '/x-2')).toBe(false);
+    expect(steps.readsUnsaved?.()).toBe(true);
+  });
+
   it('saves a read of the copy a row this rollback listed names (#9656)', async () => {
     failBucketDelete();
     const state: Record<string, ResourceState> = { X: param('/x-2'), B: bucket('b-2', ['X']) };

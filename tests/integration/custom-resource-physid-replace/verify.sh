@@ -748,11 +748,11 @@ if [ "$(jq -r '.segments | length' <<<"${JOURNAL_2I}")" != "1" ]; then
   echo "FAIL: PREMISE not met — the interrupt did not stop between the two segments" >&2
   exit 1
 fi
-SAVED_2I=$(jq -r --arg k "${KEEPER_B}" --arg l "${LEAF_ID}" \
-  '[(.segments[0].leftLiveReads // [])[] | select(.logicalId == $l) | (.leftBy // [])[] | select(.physicalId == $k)] | length' \
+SAVED_2I=$(jq -r --arg k "${KEEPER_B}" --arg l "${LEAF_ID}" --arg p "${LEAF_B}" \
+  '[(.segments[0].leftLiveReads // [])[] | select(.logicalId == $l and .physicalId == $p) | (.leftBy // [])[] | select(.physicalId == $k)] | length' \
   <<<"${JOURNAL_2I}")
 if [ "${SAVED_2I}" = "0" ]; then
-  echo "FAIL (#9656): the older segment saved no read of ${LEAF_ID} by ${KEEPER_B}, which the stopped pass left live" >&2
+  echo "FAIL (#9656): the older segment saved no read of ${LEAF_ID} (${LEAF_B}) by ${KEEPER_B}, which the stopped pass left live" >&2
   exit 1
 fi
 echo "    OK: PREMISE — ${KEEPER_B} live and unlisted, its reads saved on the older segment"

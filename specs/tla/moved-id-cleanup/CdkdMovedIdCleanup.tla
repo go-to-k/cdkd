@@ -75,7 +75,9 @@
    K's step left the journal (kPopped) deleted x under K.  The reads of every
    copy a failure left are saved now (replay-moved-id-cleanup.ts `leftLiveReadsOf`,
    read back by `savedReaders` and held by `leftLiveCopyReaders` and the gate's
-   in-update arm): SaveCopyReads.
+   in-update arm): SaveCopyReads.  A copy only seeded (a moved-off id whose cleanup a kill
+   skipped, CrashQueued) is saved by the pop that takes its segment (left-live-reads.ts
+   `withLeftLiveReads`), or a second kill right after (PopKCrash) loses it: SaveSeededReads.
 
    History (Init): A is at b, and a is live (the forward deploy left it for its
    own cleanup).  M names b and is in state.  N names b and is in state, its
@@ -89,6 +91,8 @@
      StepF    F's failed op: reverted to a, or left on b (`--orphan`, no
               `--revert-failed`, a failed revert); its noted attempt stays.
      StepM    M's revert: back to a, or left on b (a failed revert, `--orphan`).
+     CrashQueued  killed while K is queued: the re-run seeds K and queues nothing for it.
+     PopKCrash    that re-run pops K's segment and is killed right after.
      Crash    the run stops before A's revert; the re-run keeps only what the
               journal holds.  F's op in A's segment is still journaled; a newer
               segment's, and N's step, are not; nor is K's op once its step ran.
@@ -116,7 +120,8 @@
    QueuedRead = FALSE (`M-flush-prefix`): the interrupt flush deletes x while K
    is queued; RegistryRead = FALSE (`M-gate-prefix`): a delete path ignores the
    registry the leave-live sites write; SaveCopyReads = FALSE (`M-xsave-prefix`), main before
-   #9656: a re-run deletes x under K; InUpdateRead = FALSE (`M-inupdate-prefix`): a provider
+   #9656: a re-run deletes x under K; SaveSeededReads = FALSE (`M-xseed-prefix`): after two kills
+   a run deletes x under the seeded K; InUpdateRead = FALSE (`M-inupdate-prefix`): a provider
    that replaces inside its own update() deletes U's copy without the rollback's replace hook
    asking the gate; RemoveUnconfirmed = TRUE (`M-remove-prefix`): an entry leaves the registry
    without a confirmed delete.  The registry is seeded (SeedRegistry): K is in it from the start
@@ -144,21 +149,22 @@ EXTENDS Naturals
 
 CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete,
           RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed,
-          UnknownReads, ResourceIdentity, PeerProvenance, MonotoneMerge, SaveCopyReads
+          UnknownReads, ResourceIdentity, PeerProvenance, MonotoneMerge, SaveCopyReads,
+          SaveSeededReads
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
           kQueued, intr, uLive, uDone, live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ,
-          kPopped
+          kPopped, kReseeded, crash2
 
 vars == <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
           kQueued, intr, uLive, uDone, live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ,
-          kPopped>>
+          kPopped, kReseeded, crash2>>
 
 mVars == <<live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
 kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, live, reg,
-           regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ, kPopped>>
+           regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ, kPopped, kReseeded, crash2>>
 
 \* What a re-run knows of K's reads beyond b: its own note while its op is journaled, else only a
 \* saved read (SaveCopyReads).
@@ -215,7 +221,7 @@ Init ==
   /\ xLive = TRUE /\ xDone = FALSE
   /\ kQueued = FALSE /\ intr = FALSE
   /\ uLive = TRUE /\ uDone = FALSE
-  /\ kPopped = FALSE
+  /\ kPopped = FALSE /\ kReseeded = FALSE /\ crash2 = FALSE
   /\ y2ReadsZ \in BOOLEAN
   /\ live = {"z", "r1", "r2", "s", "l", "w", "v", "zr", "q"} /\ reg = Entries(y2ReadsZ) /\ regDone = {}
   /\ heldBy = {} /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
@@ -259,7 +265,32 @@ Crash ==
   \* Once K's step ran, its op is no longer journaled: the re-run does not seed it again.
   /\ kPopped' = kDone
   /\ UNCHANGED kQueued
-  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone>>
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kReseeded, crash2>>
+  /\ UNCHANGED mVars
+
+\* Killed after K's revert saved its record, before its cleanup: K stays live, and the re-run
+\* seeds it from its still-journaled segment but queues no cleanup for it (its record is back).
+CrashQueued ==
+  /\ ~crashed /\ ~intr /\ kQueued /\ aAt = "b"
+  /\ crashed' = TRUE
+  /\ noted' = (noted /\ Persist)
+  /\ fNoted' = IF ~fDone THEN fNoted
+               ELSE fNoted /\ (Persist \/ fSeg = "same")
+  /\ kQueued' = FALSE /\ kTracked' = SeedRegistry /\ kReseeded' = TRUE
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, queued, cleaned, nSeg,
+                 fAt, fDone, fSeg, intr>>
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kPopped, crash2>>
+  /\ UNCHANGED mVars
+
+\* The re-run pops K's segment and is killed at once: the next run knows the seeded K only from
+\* a read the pop saved first (SaveSeededReads).
+PopKCrash ==
+  /\ kReseeded /\ ~crash2 /\ ~xDone /\ ~uDone
+  /\ crash2' = TRUE /\ kPopped' = TRUE
+  /\ kTracked' = (kTracked /\ SaveSeededReads)
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, kQueued, uLive, uDone, kReseeded>>
   /\ UNCHANGED mVars
 
 RevertA ==
@@ -283,7 +314,7 @@ Cleanup ==
   /\ cleaned' = TRUE
   /\ UNCHANGED <<aAt, mReads, mDone, nLive, nInState, nDone, noted, queued, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
-  /\ UNCHANGED <<kInState, kDone, xLive, xDone, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<kInState, kDone, xLive, xDone, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
 
 \* An interrupted pass's cleanup sends nothing: a queued K stays live, noted as left.
@@ -294,7 +325,7 @@ CleanupInterrupted ==
   /\ cleaned' = TRUE
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
-  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
 
 Interrupt ==
@@ -310,7 +341,7 @@ StepK ==
      \/ kLive' = TRUE /\ kTracked' = TRUE /\ kQueued' = FALSE
      \/ kLive' = TRUE /\ kTracked' = (SeedRegistry /\ kTracked) /\ kQueued' = TRUE
   /\ kInState' = FALSE /\ kDone' = TRUE
-  /\ UNCHANGED <<xLive, xDone, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<xLive, xDone, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
@@ -319,7 +350,7 @@ StepK ==
 LeaveLiveUntracked ==
   /\ ~RegistryComplete /\ ~kDone /\ ~cleaned /\ ~intr
   /\ kLive' = TRUE /\ kTracked' = (SeedRegistry /\ kTracked) /\ kInState' = FALSE /\ kDone' = TRUE
-  /\ UNCHANGED <<xLive, xDone, kQueued, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<xLive, xDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
@@ -331,7 +362,7 @@ StepX ==
   /\ kQueued => (intr /\ ~QueuedRead)
   /\ xLive' = (xLive /\ (kInState \/ (RegistryRead /\ kTracked /\ KnowsKReads)))
   /\ xDone' = TRUE
-  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
@@ -343,7 +374,7 @@ StepU ==
   /\ ~uDone /\ kDone
   /\ uLive' = (uLive /\ (kInState \/ (InUpdateRead /\ (kTracked \/ kQueued) /\ KnowsKReads)))
   /\ uDone' = TRUE
-  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, xLive, xDone, kPopped>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, xLive, xDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
@@ -355,7 +386,7 @@ RegMerge ==
        /\ a.name = "Z1" /\ b.name = "Z2"
        /\ reg' = (reg \ {a, b}) \cup {Merged}
   /\ UNCHANGED <<live, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
-  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
@@ -375,7 +406,7 @@ RegDelete ==
                     /\ \/ live' = live \ {t.res} /\ reg' = {e \in reg : ~Match(e, t)}
                        \/ UNCHANGED <<live, reg>>
   /\ UNCHANGED <<wReadsZ, wNeedle, y2ReadsZ>>
-  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
@@ -383,14 +414,14 @@ RegDelete ==
 RemoveTracked ==
   /\ RemoveUnconfirmed /\ kLive /\ kTracked /\ ~cleaned
   /\ kTracked' = FALSE
-  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped>>
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
 Done == cleaned /\ regDone = Targets /\ UNCHANGED vars
 
-Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
+Next == StepN \/ StepF \/ StepM \/ Crash \/ CrashQueued \/ PopKCrash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
         \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ RegDelete \/ RegMerge \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
         /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
@@ -405,6 +436,7 @@ TypeOK ==
   /\ kLive \in BOOLEAN /\ kInState \in BOOLEAN /\ kTracked \in BOOLEAN /\ kDone \in BOOLEAN
   /\ xLive \in BOOLEAN /\ xDone \in BOOLEAN /\ kQueued \in BOOLEAN /\ intr \in BOOLEAN
   /\ uLive \in BOOLEAN /\ uDone \in BOOLEAN /\ kPopped \in BOOLEAN
+  /\ kReseeded \in BOOLEAN /\ crash2 \in BOOLEAN
   /\ live \subseteq {"z", "r1", "r2", "s", "l", "w", "v", "zr", "q"}
   /\ reg \subseteq Entries(TRUE) \cup Entries(FALSE) \cup {Merged} /\ y2ReadsZ \in BOOLEAN
   /\ regDone \subseteq Targets /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN

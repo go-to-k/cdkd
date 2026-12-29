@@ -481,7 +481,9 @@ export function savedReaders(reads: readonly LeftLiveRead[] | undefined): LeftLi
 export function leftLiveReadsOf(
   leftLive: readonly LeftLiveReader[],
   stateResources: Record<string, ResourceState>,
-  listed: readonly SupersededResourceRecord[] = []
+  listed: readonly SupersededResourceRecord[] = [],
+  /** A pop or drop takes the segment that seeds them: a seeded copy no record or row names goes too. */
+  seeded = false
 ): LeftLiveRead[] {
   const out: LeftLiveRead[] = [];
   // Every copy each logical id may name now: a saved read names them, as a re-run may not know them.
@@ -495,9 +497,17 @@ export function leftLiveReadsOf(
   for (const r of leftLive) if (isCopy(r)) add(r.logicalId, r.record);
   for (const row of listed) add(row.logicalId, row.state);
   for (const reader of leftLive) {
-    // A seeded copy no site noted is saved by no evidence write; a re-run seeds it again.
-    if (reader.seeded === true || reader.waiting === true) continue;
+    // Until its segment leaves the journal, a re-run seeds it again; saved earlier, a later
+    // confirmed delete in this run would leave its read behind in the journal.
+    if (reader.waiting === true || (reader.seeded === true && !seeded)) continue;
     if (isCopy(reader) && recordedNow({ records: stateResources }, reader)) continue;
+    if (
+      reader.seeded === true &&
+      isCopy(reader) &&
+      recordedNow({ records: stateResources, listedCopies: () => listed }, reader)
+    ) {
+      continue;
+    }
     out.push(...failureCopyReads(reader, copies));
     const deps =
       reader.attempt === undefined && reader.readsUnknown !== true
