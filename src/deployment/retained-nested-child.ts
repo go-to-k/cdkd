@@ -260,11 +260,6 @@ async function markRemoving(
   );
 }
 
-/** Where a delete later in this deploy finds the records of a kept stack. */
-function noteKeptAs(source: string, target: string): void {
-  getNestedCleanupQueue()?.tree.keptAs.set(source, target);
-}
-
 /** Re-reads under If-Match: a copy that changed since is left for the next run. */
 async function markComplete(
   backend: FinishBackend,
@@ -272,7 +267,6 @@ async function markComplete(
   target: string,
   region: string
 ): Promise<void> {
-  noteKeptAs(source, target);
   // Kept access keys the source's delete recorded at the source name follow the copy too.
   await moveRetainedEntries(backend, source, target, region);
   const read = await backend.getState(target, region);
@@ -378,7 +372,8 @@ export async function detachKeptNestedChild(
       entry.targetEtag !== undefined ? { expectedEtag: entry.targetEtag } : { mustNotExist: true }
     );
   }
-  for (const entry of entries) noteKeptAs(entry.source, entry.target);
+  const keptAs = getNestedCleanupQueue()?.tree.keptAs;
+  for (const entry of entries) keptAs?.set(entry.source, entry.target);
   // Every source is marked before the first `removing` mark: from then on a Delete removal of a
   // source refuses instead of leaving a copy a later re-run would complete.
   for (const entry of entries) {

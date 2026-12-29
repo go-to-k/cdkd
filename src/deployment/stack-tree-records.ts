@@ -49,15 +49,8 @@ async function otherStacksRecords(): Promise<Records> {
     }
     let read = saved.get(stack);
     if (read === undefined) {
-      const at = tree?.keptAs.get(stack) ?? stack;
       read = context.stateBackend
-        .getState(at, context.parentRegion)
-        .then((found) => {
-          // A nested stack being kept may have moved to its new name during the read.
-          const now = tree?.keptAs.get(stack) ?? stack;
-          if (found !== null || now === at) return found;
-          return context.stateBackend.getState(now, context.parentRegion);
-        })
+        .getState(tree?.keptAs.get(stack) ?? stack, context.parentRegion)
         .then((found) => Object.entries(found?.state.resources ?? {}))
         // Its text names the other stack, whose id can spell a not-found code.
         .catch((error: unknown) => {
@@ -82,9 +75,7 @@ async function otherStacksRecords(): Promise<Records> {
     const view = stack === self ? own : views.get(stack);
     await Promise.all(nestedStacksOf(stack, records, view).map(walk));
   };
-  await Promise.all(
-    [self.split('~')[0]!, self, ...views.keys(), ...(tree?.keptAs.keys() ?? [])].map(walk)
-  );
+  await Promise.all([self.split('~')[0]!, self, ...views.keys()].map(walk));
   return out;
 }
 
