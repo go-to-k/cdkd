@@ -123,10 +123,22 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
     ],
   };
 
-  it('takes a default AWS added', () => {
-    expect(heal(maskedOrigins, liveOrigins(SECRET, 'SSLv3'), origins)).toEqual(
-      liveOrigins(REF, 'SSLv3')
-    );
+  it('keeps the mask on a text only AWS spells: it can be a secret from before a rotation', () => {
+    const want = structuredClone(maskedOrigins) as typeof maskedOrigins;
+    want.Origins[0]!.Headers![0]!.V = REF;
+    for (const text of ['SSLv3', 'old-secret-value']) {
+      expect(heal(maskedOrigins, liveOrigins(SECRET, text), origins)).toEqual(want);
+    }
+    const properties = { Conf: { Password: REF, Label: 'l' } };
+    for (const old of ['old-secret-value', 4711, ['old-secret-value'], { In: 'old-secret-value' }]) {
+      const out = heal(
+        { Conf: { Password: MASK, Label: 'l', Previous: MASK } },
+        { Conf: { Password: SECRET, Label: 'l', Previous: old } },
+        properties
+      );
+      expect(out).toMatchObject({ Conf: { Password: REF, Label: 'l' } });
+      expect(JSON.stringify(out)).not.toMatch(/old-secret-value|4711/);
+    }
   });
 
   it('takes no undeclared text once a secret has rotated', () => {
@@ -150,12 +162,11 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
   };
 
   it('warns where it takes what only AWS spells, an empty value included', () => {
-    expect(warnedAbout(heal(maskedOrigins, liveOrigins(SECRET, 'SSLv3'), origins))).toEqual([
-      expect.stringContaining('Origins'),
-    ]);
     const emptied = heal(maskedOrigins, liveOrigins(SECRET, ''), origins);
-    expect(emptied).toEqual(liveOrigins(REF, ''));
-    expect(warnedAbout(emptied)).toHaveLength(1);
+    const taken = liveOrigins(REF, '') as { Origins: Bag[] };
+    taken.Origins[1]!['Protocols'] = [MASK];
+    expect(emptied).toEqual(taken);
+    expect(warnedAbout(emptied)).toEqual([expect.stringContaining('Origins')]);
     const only = heal({ Conditions: shapes['the secret masked'] } as Bag, {
       Conditions: [readPath('/orders*'), readHeader(SECRET)],
     });
@@ -177,20 +188,21 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
     expect(warnedAbout(heal({ L: [MASK] }, namedLive({ U: ['x', 'y'] }), named))).toHaveLength(1);
   });
 
-  it('takes a number or a key by the rules of a text', () => {
+  it('takes true or false, never a number, and a key only where it shows no secret', () => {
     const masked = { L: [{ Name: 'a', V: REF, T: 'x', U: ['x', 'y'], P: MASK }] };
     const live = (own: unknown): Bag => namedLive({ T: 'x', U: ['x', 'y'], P: own });
-    expect(heal(masked, live(5432), named)).toEqual({
-      L: [{ ...masked.L[0], P: 5432 }],
+    expect(heal(masked, live(false), named)).toEqual({
+      L: [{ ...masked.L[0], P: false }],
     });
+    expect(heal(masked, live(5432), named)).toBeUndefined();
     const record = { observedMaskedLeaves: [['L', 0, 'P']] };
     const port = { L: [{ Name: '443', V: REF }] };
     expect(
       heal({ L: [{ Name: '443', V: REF, P: MASK }] }, { L: [{ Name: '443', V: SECRET, P: 443 }] }, port, undefined, record)
     ).toBeUndefined();
-    expect(heal(masked, live(5432), named, undefined, record)).toBeUndefined();
-    expect(heal(masked, live(5432), named, [['rotated-secret-value', REF]])).toBeUndefined();
-    expect(heal(masked, live(12345), named, [[SECRET, REF], ['12345', REF_2]])).toBeUndefined();
+    expect(heal(masked, live(false), named, undefined, record)).toBeUndefined();
+    expect(heal(masked, live(false), named, [['rotated-secret-value', REF]])).toBeUndefined();
+    expect(heal(masked, live(false), named, [[SECRET, REF], ['false', REF_2]])).toBeUndefined();
     expect(heal(masked, live('{"a":1}'), named)).toBeUndefined();
     expect(heal({ L: [{ ...masked.L[0], P: 'p', T: MASK }] }, live('p'), named)).toEqual({
       L: [{ ...masked.L[0], P: 'p' }],

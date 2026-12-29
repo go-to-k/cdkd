@@ -36,8 +36,8 @@ import type { ResourceState } from '../types/state.js';
 import type { ResolverContext } from './intrinsic-function-resolver.js';
 
 /**
- * Only `***` leaves of the previous baseline may change: to a text `properties` holds, or to a text
- * AWS returned that `healedReadback` finds to show no secret. Never to what stands at a reference.
+ * Only `***` leaves of the previous baseline may change: to a text `properties` holds, or to an
+ * empty value or a boolean only AWS sets. Never to another text or number AWS returns.
  */
 
 /**
@@ -307,7 +307,7 @@ export function recaptureMaskedBaseline(args: {
   return result;
 }
 
-/** The properties of a re-captured baseline that took a text the template does not spell. */
+/** The properties of a re-captured baseline that differ from what the template spells. */
 const adoptedKeys = new WeakMap<object, readonly string[]>();
 
 export function warnAdopted(

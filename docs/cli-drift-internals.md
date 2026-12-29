@@ -555,11 +555,12 @@ whose baseline holds such a mask. It resolves the secret references in that
 resource's own recorded properties, reads the resource back, and replaces a
 mask with the reference when the value AWS holds there is exactly what the
 reference resolves to. Masked text that is no secret comes back too: a literal
-the template spells in that item, where AWS returns it unchanged, and a member
-only AWS sets. The second kind is taken only when AWS holds the current value of
-each secret of the resource, the text shows none of them and is no JSON document, and state does not
-name a removed or derived secret in that property; the deploy then warns, since
-a change made there while it was masked cannot be told. It leaves the baseline
+the template spells in that item, where AWS returns it unchanged. Of what only AWS
+sets, member names, empty values and booleans come back, and only when AWS holds the
+current value of each secret of the resource and state does not name a removed or
+derived secret in that property; the deploy then warns, since a change made there
+while it was masked cannot be told. Any other text or number only AWS sets stays
+masked, since it can be a secret from before a rotation. It leaves the baseline
 alone when:
 
 - any of those references fails to resolve, or two of them resolve to the same

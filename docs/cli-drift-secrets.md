@@ -396,10 +396,13 @@ mask with the reference. It also puts back other text that was masked beside the
 secret:
 
 - Text the template declares, where AWS still returns it.
-- A value only AWS added, such as a default, when AWS holds the current value of
-  every secret of the resource. An earlier change there could not be seen, so the
-  deploy prints a warning that names the property. It stays masked where it is a
-  JSON document, or where state knows of another secret in that property.
+- An empty value, `true` or `false` that only AWS added, and the names of members
+  only AWS added, when AWS holds the current value of every secret of the
+  resource and state knows of no other secret in that property. An earlier change
+  there could not be seen, so the deploy prints a warning that names the property.
+
+Any other text or number that only AWS added stays masked: it can be a secret
+from before a rotation, which cdkd no longer knows.
 
 A deploy that records a missing snapshot without reading the secrets can leave
 such a mask itself. The next `cdkd deploy` clears it.

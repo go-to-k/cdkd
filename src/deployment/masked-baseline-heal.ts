@@ -42,11 +42,9 @@ export function healedReadback(input: HealInput): {
     plaintexts.some((secret) => text.includes(secret) || text.includes(escaped(secret)));
   const mayAdoptBelow = (path: NoEchoCoordinate): boolean =>
     input.isEachSecretCurrent && !input.namedKeys.has(String(path[0]));
+  // Any other value the template does not spell can be a secret from before a rotation.
   const mayAdopt = (live: unknown, path: NoEchoCoordinate): boolean =>
-    mayAdoptBelow(path) &&
-    !showsSecret(String(live)) &&
-    !isDocument(String(live)) &&
-    valueAtCoordinate(certified, path) === live;
+    typeof live === 'boolean' && mayAdoptBelow(path) && !showsSecret(String(live));
   // A position alone does not say that AWS holds the current value there.
   const referenceAt = (live: unknown, path: NoEchoCoordinate): string | undefined => {
     const own = valueAtCoordinate(certified, path);
@@ -147,7 +145,3 @@ function isBag(value: unknown): value is Bag {
 
 const literalsOf = (declared: unknown): ReadonlySet<string> =>
   new Set([...wholeStringLeavesOf(declared)].filter((text) => !mentionsDynamicReference(text)));
-
-function isDocument(text: string): boolean {
-  return /^\s*[[{]/.test(text);
-}

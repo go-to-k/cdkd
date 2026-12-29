@@ -274,7 +274,7 @@ describe('DeployEngine - deploy-start re-capture of a fail-closed-masked baselin
       Resources: { TaskDef: { Type: 'AWS::ECS::TaskDefinition', Properties: list } },
     } as CloudFormationTemplate;
     resolution.values = { [ALPHA]: ALPHA_PT };
-    const live = { Items: [{ T: 'b', V: ALPHA_PT }, { T: 'a', D: 'aws-default' }], Echo: 'left-behind' };
+    const live = { Items: [{ T: 'b', V: ALPHA_PT }, { T: 'a', D: false }], Echo: 'left-behind' };
     mockProvider.readCurrentState!.mockImplementation(async () => structuredClone(live));
     const deployed = async (items: unknown, leaves: unknown): Promise<ResourceState> => {
       mockStateBackend.getState.mockResolvedValue({
@@ -293,16 +293,16 @@ describe('DeployEngine - deploy-start re-capture of a fail-closed-masked baselin
     const adopted = (): unknown[] =>
       loggerWarn.mock.calls.filter(([line]) => String(line).includes('did not record what AWS held'));
 
-    const quiet = await deployed([{ T: 'b', V: '***' }, { T: 'a', D: 'aws-default' }], [['Items', 0, 'V'], ['Echo']]);
+    const quiet = await deployed([{ T: 'b', V: '***' }, { T: 'a', D: false }], [['Items', 0, 'V'], ['Echo']]);
     expect(quiet.observedProperties).toEqual({
-      Items: [{ T: 'b', V: ALPHA }, { T: 'a', D: 'aws-default' }],
+      Items: [{ T: 'b', V: ALPHA }, { T: 'a', D: false }],
       Echo: '***',
     });
     expect(quiet.observedMaskedLeaves).toEqual([['Echo']]);
     expect(adopted()).toEqual([]);
 
     const loud = await deployed([{ T: 'b', V: '***' }, { T: 'a', D: '***' }], [['Echo']]);
-    expect((loud.observedProperties!['Items'] as unknown[])[1]).toEqual({ T: 'a', D: 'aws-default' });
+    expect((loud.observedProperties!['Items'] as unknown[])[1]).toEqual({ T: 'a', D: false });
     expect(adopted()).toHaveLength(1);
     expect(String((adopted()[0] as unknown[])[0])).toContain('Items');
 

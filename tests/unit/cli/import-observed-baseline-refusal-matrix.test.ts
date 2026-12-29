@@ -1028,11 +1028,11 @@ const ROWS: readonly Row[] = [
     name: 'a single bare-token element with no literal FRAME',
     properties: { Detail: { Items: [TOKEN] } },
     readback: { Detail: { Items: [PLAINTEXT] } },
-    expected: { Detail: { Items: [SECRET_MASK] } },
+    expected: { Detail: { Items: [TOKEN] } },
     refused: false,
     why:
-      'the NEGATIVE of the corroborated one-frame row above: a one-element list ' +
-      'whose only member is the reference has no literal position left to anchor on',
+      'a one-element list whose only member is the reference has one place for it, ' +
+      'as a scalar member does; the two-element rows stay masked',
   },
   {
     name: 'RAW intrinsic source OBJECT vs STRING readback, resolve does NOT throw',
