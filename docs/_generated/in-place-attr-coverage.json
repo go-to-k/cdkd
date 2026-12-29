@@ -1,28 +1,28 @@
 {
-  "specVersion": "0.1.242",
+  "specVersion": "0.1.244",
   "summary": {
     "sdkTypes": 137,
-    "sdkPairs": 410,
-    "sdkMoving": 93,
-    "ccTypes": 1643,
-    "ccPairs": 5941,
+    "sdkPairs": 415,
+    "sdkMoving": 98,
+    "ccTypes": 1644,
+    "ccPairs": 5942,
     "ccByRule": {
-      "no-in-place-update": 1012,
+      "no-in-place-update": 1008,
       "creation-timestamp": 406,
-      "own-identity": 661,
-      "primary-identifier": 571,
+      "own-identity": 659,
+      "primary-identifier": 576,
       "arn-template": 125,
       "update-timestamp": 395,
       "creator": 26,
       "owner-account": 32,
       "identifier-arn-member": 91,
-      "update-marker": 150,
+      "update-marker": 151,
       "parent-fixed": 2,
       "create-only-reference": 86,
       "operational-status": 684
     },
-    "ccByHand": 182,
-    "ccBaseline": 1518
+    "ccByHand": 185,
+    "ccBaseline": 1516
   },
   "sdk": [
     {
@@ -585,6 +585,56 @@
       "attribute": "Arn",
       "verdict": "never",
       "reason": "derived from the policy id"
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "attribute": "PolicyDetails.CrossRegionCopyConfiguration",
+      "verdict": "moved-by",
+      "properties": [
+        "PolicyDetails",
+        "CrossRegionCopyConfiguration"
+      ],
+      "reason": "the cross-Region copy settings either spelling declares"
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "attribute": "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval",
+      "verdict": "moved-by",
+      "properties": [
+        "PolicyDetails",
+        "CrossRegionCopyConfiguration"
+      ],
+      "reason": "the cross-Region copy settings either spelling declares"
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "attribute": "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval",
+      "verdict": "moved-by",
+      "properties": [
+        "PolicyDetails",
+        "CrossRegionCopyConfiguration"
+      ],
+      "reason": "the cross-Region copy settings either spelling declares"
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "attribute": "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit",
+      "verdict": "moved-by",
+      "properties": [
+        "PolicyDetails",
+        "CrossRegionCopyConfiguration"
+      ],
+      "reason": "the cross-Region copy settings either spelling declares"
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "attribute": "PolicyDetails.CrossRegionCopyConfiguration.Destinations",
+      "verdict": "moved-by",
+      "properties": [
+        "PolicyDetails",
+        "CrossRegionCopyConfiguration"
+      ],
+      "reason": "the cross-Region copy settings either spelling declares"
     },
     {
       "type": "AWS::DLM::LifecyclePolicy",
@@ -2850,18 +2900,6 @@
     },
     {
       "type": "AWS::BackupExternal::Appliance",
-      "attribute": "ApplianceArn",
-      "verdict": "never",
-      "reason": "the primary identifier, kept by an update; ApplianceIamRoleArn is a field"
-    },
-    {
-      "type": "AWS::BackupExternal::Appliance",
-      "attribute": "ApplianceId",
-      "verdict": "never",
-      "reason": "the id segment of the primary-identifier ApplianceArn"
-    },
-    {
-      "type": "AWS::BackupExternal::Appliance",
       "attribute": "ApplianceOperationMode",
       "verdict": "any-update",
       "reason": "an operational status; the stable value after an update can differ from the recorded one"
@@ -2889,12 +2927,6 @@
       "attribute": "AgentVersionLatest",
       "verdict": "never",
       "reason": "the newest backup agent AWS offers, a service catalog"
-    },
-    {
-      "type": "AWS::BackupExternal::ResourceProvider",
-      "attribute": "Arn",
-      "verdict": "never",
-      "reason": "the primary identifier, kept by an update; SecretConfigurationArn is a field"
     },
     {
       "type": "AWS::BackupExternal::ResourceProvider",
@@ -3448,6 +3480,32 @@
       "reason": "built from the datastore id"
     },
     {
+      "type": "AWS::IAM::OIDCProvider",
+      "attribute": "IdentityStoreArn",
+      "verdict": "moved-by",
+      "properties": [
+        "IdentityCenterInstanceArn",
+        "ContextProvider"
+      ],
+      "reason": "the identity store of the IAM Identity Center instance"
+    },
+    {
+      "type": "AWS::IAM::SAMLProvider",
+      "attribute": "IdentityStoreArn",
+      "verdict": "moved-by",
+      "properties": [
+        "IdentityCenterInstanceArn",
+        "ContextProvider"
+      ],
+      "reason": "the identity store of the IAM Identity Center instance"
+    },
+    {
+      "type": "AWS::IAM::SAMLProvider",
+      "attribute": "SamlProviderUUID",
+      "verdict": "never",
+      "reason": "an id AWS mints at create, fixed for the resource life"
+    },
+    {
       "type": "AWS::IAM::ServerCertificate",
       "attribute": "Arn",
       "verdict": "never",
@@ -3518,6 +3576,12 @@
       "attribute": "DataSource",
       "verdict": "never",
       "reason": "the data provider of the create-only Configuration style"
+    },
+    {
+      "type": "AWS::MGN::ReplicationConfigurationTemplate",
+      "attribute": "ReplicationConfigurationTemplateID",
+      "verdict": "never",
+      "reason": "an id AWS mints at create, fixed for the resource life"
     },
     {
       "type": "AWS::MWAA::Environment",
@@ -3638,6 +3702,18 @@
       "attribute": "Endpoints",
       "verdict": "never",
       "reason": "the cluster networking is create-only"
+    },
+    {
+      "type": "AWS::RAM::Permission",
+      "attribute": "IsResourceTypeDefault",
+      "verdict": "never",
+      "reason": "only an AWS managed permission is a default"
+    },
+    {
+      "type": "AWS::RAM::Permission",
+      "attribute": "PermissionType",
+      "verdict": "never",
+      "reason": "a created permission is always customer managed"
     },
     {
       "type": "AWS::RDS::DBClusterEndpoint",
@@ -6001,6 +6077,9 @@
       "LastUpdatedTime",
       "Status"
     ],
+    "AWS::RAM::Permission": [
+      "Version"
+    ],
     "AWS::RAM::PermissionAssociation": [
       "AssociationStatus",
       "LastUpdatedTime",
@@ -7830,12 +7909,6 @@
     "AWS::GuardDuty::PublishingDestination": [
       "PublishingFailureStartTimestamp"
     ],
-    "AWS::IAM::OIDCProvider": [
-      "IdentityStoreArn"
-    ],
-    "AWS::IAM::SAMLProvider": [
-      "IdentityStoreArn"
-    ],
     "AWS::IAM::ServiceLinkedRole": [
       "RoleName"
     ],
@@ -9361,13 +9434,6 @@
     ]
   },
   "registryOnly": {
-    "AWS::DLM::LifecyclePolicy": [
-      "PolicyDetails.CrossRegionCopyConfiguration",
-      "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval",
-      "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval",
-      "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit",
-      "PolicyDetails.CrossRegionCopyConfiguration.Destinations"
-    ],
     "AWS::ElasticLoadBalancingV2::TargetGroup": [
       "QuicCidEncryption.SecretArn",
       "QuicCidEncryption.SecretStatus"
@@ -9446,6 +9512,9 @@
     "AWS::BedrockAgentCore::CodeInterpreter": [
       "CodeInterpreterArn",
       "CodeInterpreterId"
+    ],
+    "AWS::CDK::Metadata": [
+      "Id"
     ],
     "AWS::CleanRooms::AnalysisTemplate": [
       "Schema"

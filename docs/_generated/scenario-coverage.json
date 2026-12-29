@@ -1374,6 +1374,11 @@
       "scenarios": []
     },
     {
+      "name": "customer-profiles-intent-definition",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "data-analytics",
       "annotated": true,
       "scenarios": []
@@ -5747,6 +5752,7 @@
     "custom-resource-payload-types",
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
+    "customer-profiles-intent-definition",
     "datasync-location-role",
     "db-cluster-major-upgrade",
     "declared-default-in-place",
