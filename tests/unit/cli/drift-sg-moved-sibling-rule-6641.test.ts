@@ -97,6 +97,9 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+guardReadRetryDelays.sleep = async () => {};
 
 const GROUP = 'sg-0aaaaaaaaaaaaaaaa';
 const SIBLING_ID = 'sgr-0aaaaaaaaaaaaaaa1';

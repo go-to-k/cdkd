@@ -4926,6 +4926,7 @@
     "--consumable-resource-name",
     "--consumer-arn",
     "--consumer-name",
+    "--contact-list-name",
     "--container-host",
     "--container-instances",
     "--container-repo",

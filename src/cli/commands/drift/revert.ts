@@ -1,4 +1,7 @@
-import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
@@ -532,9 +535,11 @@ async function runRevert(
         const revertProducerRegions = report.producerRegions;
         let journalRead: ReturnType<ApplyRevertUpdateArgs['sentByFailedUpdates']> | undefined;
         const sentOfFailedUpdates = (): NonNullable<typeof journalRead> =>
-          (journalRead ??= stateBackend
-            .loadRollbackJournal(report.stackName, report.region)
-            .then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
+          (journalRead ??= loadJournalRetryingThrottles(
+            stateBackend,
+            report.stackName,
+            report.region
+          ).then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
         const tasks = driftedOutcomes.map(
           (outcome) => () =>
             withPrintingSecrets(
@@ -564,7 +569,7 @@ async function runRevert(
 
         await withJournaledBaselines(
           report.state,
-          () => stateBackend.loadRollbackJournal(report.stackName, report.region),
+          () => loadJournalRetryingThrottles(stateBackend, report.stackName, report.region),
           () => runWithConcurrency(tasks, concurrency)
         );
 

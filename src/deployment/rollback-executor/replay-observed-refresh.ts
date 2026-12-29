@@ -1,4 +1,6 @@
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
 import {
   withDeclaredTagsWhereNeverRead,
   settleUnreadKeysAtCapture,
@@ -214,24 +216,35 @@ export async function withRefreshedObservedBaseline(
   const undone = refresh.op.attemptedProperties ?? refresh.op.properties;
   const unreadIn = new WeakMap<object, ReadonlySet<string>>();
   const readLive = async (): Promise<Read> => {
-    readContext.unreadKeys?.clear();
+    const notes = new Map<string, unknown>();
     const live = await withCurrentResourceSecrets(refresh.secrets, () =>
       refresh.inScope(() =>
-        readCurrentState(
-          record.physicalId,
+        withGuardReadRetry(
+          () => {
+            const unreadKeys = new Set<string>();
+            readContext.unreadKeys = unreadKeys;
+            return withTakenWriteNotes(notes, () =>
+              readCurrentState(
+                record.physicalId,
+                refresh.op.logicalId,
+                refresh.op.resourceType,
+                refresh.desiredProps ?? {},
+                {
+                  ...readContext,
+                  unreadKeys,
+                  afterOwnWrite: true,
+                  ...(undone !== undefined && { previousProperties: undone }),
+                  ...(refresh.recreated !== true &&
+                    !isReplacedByRevert(record) &&
+                    record.observedProperties !== undefined && {
+                      previousBaseline: record.observedProperties,
+                    }),
+                }
+              )
+            );
+          },
           refresh.op.logicalId,
-          refresh.op.resourceType,
-          refresh.desiredProps ?? {},
-          {
-            ...readContext,
-            afterOwnWrite: true,
-            ...(undone !== undefined && { previousProperties: undone }),
-            ...(refresh.recreated !== true &&
-              !isReplacedByRevert(record) &&
-              record.observedProperties !== undefined && {
-                previousBaseline: record.observedProperties,
-              }),
-          }
+          { silent: true }
         )
       )
     );
@@ -239,7 +252,7 @@ export async function withRefreshedObservedBaseline(
       refresh.recreateToken !== undefined && typeof live === 'object'
         ? withoutRecreateMarkerTag(live, refresh.recreateToken, true)
         : live;
-    if (typeof answer === 'object') unreadIn.set(answer, new Set(readContext.unreadKeys));
+    if (typeof answer === 'object') unreadIn.set(answer, readContext.unreadKeys ?? new Set());
     return answer;
   };
   let observed: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;

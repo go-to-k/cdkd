@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as athena from 'aws-cdk-lib/aws-athena';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as ses from 'aws-cdk-lib/aws-ses';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
@@ -33,5 +34,15 @@ export class DriftCcUnsetKeysStack extends cdk.Stack {
       tags: [{ key: 'fixture', value: 'drift-cc-unset-keys' }],
     });
     wg.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    // go-to-k/cdkd#9678. SES allows one contact list per account and Region.
+    const list = new ses.CfnContactList(this, 'List', {
+      contactListName: 'cdkd-integ-drift-cc-unset-keys',
+      topics: [{ topicName: 'news', displayName: 'News', defaultSubscriptionStatus: 'OPT_IN' }],
+    });
+    list.addPropertyOverride('Topics.0.SubscriptionManagement', 'DISABLED');
+    list.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // No dependency on the list: the destroy orders the two by the literal name AWS holds.
+    new ses.CfnConfigurationSet(this, 'ConfigSet', { name: 'cdkd-integ-drift-cc-unset-keys' });
   }
 }

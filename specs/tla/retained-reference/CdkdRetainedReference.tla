@@ -101,7 +101,9 @@ Spec == Start(Apps) /\ [][Next]_vars
 (* #8313: a Campaign (App) names an InstanceOnboarding (Policy) by
    literal ConnectInstanceId. No template dependency exists to drop.
    Recover matches the literal to the onboarding for that instance.
-   A DeletePolicy refusal stands for offboarding with live campaigns. *)
+   A DeletePolicy refusal stands for offboarding with live campaigns.
+   #9678: likewise an SES ConfigurationSet (App) names a ContactList
+   (Policy) by literal ContactListName; SES refuses to delete a list in use. *)
 LiteralSpec == (Start({}) /\ old = {}) /\ [][Next]_vars
 
 NoDeleteInUse ==
