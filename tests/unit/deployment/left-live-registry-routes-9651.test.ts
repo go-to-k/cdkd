@@ -289,6 +289,32 @@ describe('leave-live routes write the run registry (#9651)', () => {
     });
   }
 
+  it("a failed CREATE whose delete fails holds a created resource its attempt names (Codex round 3, 4)", async () => {
+    const c: FailedOperation = {
+      logicalId: 'C',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SQS::Queue',
+      provisionedBy: 'sdk',
+      physicalId: 'c-made',
+      physicalIdRecoveredFromError: true,
+      attemptedProperties: { KmsMasterKeyId: 'k-1' },
+    };
+    const k: CompletedOperation = {
+      logicalId: 'K',
+      changeType: 'CREATE',
+      resourceType: 'AWS::KMS::Key',
+      provisionedBy: 'sdk',
+      physicalId: 'k-1',
+      properties: {},
+    };
+    const state: Record<string, ResourceState> = { K: rec('k-1', {}, { resourceType: 'AWS::KMS::Key' }) };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    await replayFailedOperations([c], state, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(calls).toContain('delete C c-made');
+    await replayRollback([k], state, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(calls).not.toContain('delete K k-1');
+  });
+
   for (const names of [false, true]) {
     it(`a failed CREATE's partial resource is ${names ? 'kept while a copy left live names its id' : 'deleted when a copy left live only depends on its logical id'}`, async () => {
       const c: FailedOperation = {

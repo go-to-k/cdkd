@@ -483,6 +483,86 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     expect(printed.warn.some((l) => l.includes('left in AWS by this rollback without a record'))).toBe(false);
   });
 
+  // Codex round 3: copies live and recorded nowhere that no leave-live site noted.
+  const waitingX = (type: string, extra: Partial<ResourceState>) =>
+    replaced(
+      'X',
+      type,
+      record('x-old', { ServiceToken: TOKEN, V: 'y-1' }, { ...extra, resourceType: type, dependencies: ['Y'] }),
+      record('x-new', { ServiceToken: TOKEN, V: 'y-2' }, { ...extra, resourceType: type, dependencies: ['Y'] })
+    );
+  const yMoved = () => moved('Y', 'y-1', 'y-2', (id) => ({ ServiceToken: TOKEN, Name: id }));
+  const r2Reading = (extra: Partial<ResourceState>) =>
+    moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+      dependencies: ['X'],
+      ...extra,
+    });
+
+  it('an unverifiable new copy that could be listed but is not holds what it reads while it waits (Codex round 3, 1)', async () => {
+    reverted.set('R2', 'r2-1');
+    reverted.set('R3', 'r3-1');
+    reverted.set('Y', 'y-1');
+    const x = waitingX(S3, {});
+    const y = yMoved();
+    const r2 = r2Reading({ noEchoLeaves: [['Secret']] });
+    const r3 = moved('R3', 'r3-1', 'r3-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r3-2' ? 'r2-2' : 'r2-1' }), {
+      dependencies: ['R2'],
+      updateReplacePolicy: 'Retain',
+    });
+    const state: Record<string, ResourceState> = {
+      Y: { ...y.current },
+      X: { ...x.previousState!, physicalId: 'x-new', properties: { ServiceToken: TOKEN, V: 'y-2' } },
+      R2: { ...r2.current },
+      R3: { ...r3.current },
+    };
+    await replayRollback([y.op, x, r2.op, r3.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete X x-new');
+    expect(calls).not.toContain('delete Y y-2');
+  });
+
+  it('a listed moved-off id a record of the same id holds stays a reader of the copy it reads (Codex round 3, 2)', async () => {
+    const noEcho = { noEchoLeaves: [['Secret']] };
+    reverted.set('R2', 'r2-1');
+    const x = replaced(
+      'X',
+      CR,
+      record('x-old', { ServiceToken: TOKEN, V: 'a' }, noEcho),
+      record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho)
+    );
+    const r2 = r2Reading({});
+    const state: Record<string, ResourceState> = {
+      X: record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
+      R2: { ...r2.current },
+      P: record('r2-2', { Type: 'String', Value: 'v' }),
+    };
+    await replayRollback([x, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete R2 r2-2');
+    expect(calls).not.toContain('delete X x-new');
+  });
+
+  it('a waiting copy another record now names stays a reader of what it reads (Codex round 3, 3)', async () => {
+    const noEcho = { noEchoLeaves: [['Secret']] };
+    reverted.set('R2', 'r2-1');
+    reverted.set('Y', 'y-1');
+    const x = waitingX(CR, noEcho);
+    const y = yMoved();
+    const r2 = r2Reading(noEcho);
+    const state: Record<string, ResourceState> = {
+      Y: { ...y.current },
+      X: record('x-new', { ServiceToken: TOKEN, V: 'y-2' }, { ...noEcho, dependencies: ['Y'] }),
+      R2: { ...r2.current },
+    };
+    // Another logical id's record of the same type comes to name x-new while X waits.
+    const realUpdate = (ctx.providerRegistry.getProviderFor({ resourceType: CR }) as { provider: { update: (...a: unknown[]) => unknown } }).provider;
+    const update = realUpdate.update;
+    realUpdate.update = vi.fn(async (...args: unknown[]) => {
+      if (args[0] === 'R2') state['P'] = record('x-new', { ServiceToken: TOKEN, V: 'other' }, noEcho);
+      return update(...args);
+    });
+    await replayRollback([y.op, x, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete Y y-2');
+  });
+
   it('an interrupt flush keeps an unlistable new copy an unlisted moved-off id still queued reads', async () => {
     const noEcho = { noEchoLeaves: [['Secret']] };
     reverted.set('R2', 'r2-1');
