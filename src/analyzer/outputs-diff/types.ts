@@ -8,8 +8,8 @@ export interface OutputChange {
   oldValue?: unknown;
   newValue?: unknown;
   /**
-   * The deploy moves what the output reads. `newValue` is then the value current state gives: it
-   * decides what to mask, and is never printed.
+   * The deploy moves what the output reads. `newValue` is then the value current state gives, if
+   * it gives one: it decides what to mask, and is never printed.
    */
   newValueKnownAfterDeploy?: true;
   isExport: boolean;
@@ -43,6 +43,8 @@ export interface ResolvedTemplateOutputs {
   failedKeys: Set<string>;
   /** The failed outputs whose value only the deploy can give, as far as the caller knows. */
   pendingOutputs: Set<string>;
+  /** The export names pending outputs publish. */
+  pendingExportNames: Set<string>;
   /** Something failed that waiting for the deploy does not explain. */
   failedOtherwise: boolean;
   /** Each key the deploy writes, a pending one too, and the output whose value it carries. */

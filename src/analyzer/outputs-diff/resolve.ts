@@ -88,6 +88,7 @@ export async function resolveTemplateOutputs(
   let exportNameReadsNoEcho = false;
   let resolutionFailed = false;
   const pendingOutputs = new Set<string>();
+  const pendingExportNames = new Set<string>();
   let failedOtherwise = false;
   const owners = new Map<string, string>();
   // Count only tokens the output itself spells: the deploy does not record one arriving through a
@@ -123,6 +124,7 @@ export async function resolveTemplateOutputs(
       exportNames,
       failedKeys,
       pendingOutputs,
+      pendingExportNames,
       failedOtherwise,
       owners,
       failedOutputKeys,
@@ -264,9 +266,7 @@ export async function resolveTemplateOutputs(
       continue;
     }
     if (isUnresolvedValue(value, sourceUsedSub)) {
-      logger.debug(
-        `Diff left output ${stripForDisplay(outputKey)} unresolved (references a pending resource)`
-      );
+      logger.debug(`Diff left output ${stripForDisplay(outputKey)} unresolved`);
       resolutionFailed = true;
       recordFailure(outputKey, output);
       if (value === undefined) failedOutputKeys.add(outputKey);
@@ -390,7 +390,10 @@ export async function resolveTemplateOutputs(
   const deployRecordsSecret = secretSourceKeys.size > 0 || passResolvesSecret;
   const publishAlias = (exportName: string, outputKey: string, value: unknown): void => {
     owners.set(exportName, outputKey);
-    if (pendingOutputs.has(outputKey)) return;
+    if (pendingOutputs.has(outputKey)) {
+      pendingExportNames.add(exportName);
+      return;
+    }
     outputs[exportName] = value;
     exportNames.add(exportName);
   };
@@ -423,6 +426,7 @@ export async function resolveTemplateOutputs(
     exportNames,
     failedKeys,
     pendingOutputs,
+    pendingExportNames,
     failedOtherwise,
     owners,
     failedOutputKeys,

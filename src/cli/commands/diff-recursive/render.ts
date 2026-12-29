@@ -312,7 +312,11 @@ export function renderOutputChangeLines(
   const renderNew = (change: OutputChange): string =>
     change.newValueKnownAfterDeploy ? '(known after deploy)' : render(change.newValue);
   const renderOld = (change: OutputChange): string =>
-    change.oldValueRedacted ? redactedLegacyPlaintext() : render(change.oldValue);
+    !change.oldValueRedacted
+      ? render(change.oldValue)
+      : change.newValueKnownAfterDeploy && change.newValue === undefined
+        ? '<not shown: this diff cannot tell whether it holds a secret>'
+        : redactedLegacyPlaintext();
 
   for (const change of outputChanges) {
     const exported = change.isExport ? ' [export]' : '';

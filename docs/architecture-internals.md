@@ -378,10 +378,11 @@ break a consumer — was hidden the same way.
   The deploy's save-time re-check of the mixed-generation refusal, run after
   its observed-capture drain, is not reproduced, so a row shown here can still
   be kept back by the deploy.
-- An output that fails only because it reads what the plan moves (decided by
+- An output that fails and reads what the plan moves (decided by
   `movedValueReader`, the rule every reader outside the stack's own resources
   uses) is not a failure: it is an ADD or MODIFY row marked
   `newValueKnownAfterDeploy`, settled again once the nested stacks are walked.
+  Its stored value is never shown: every mask on that side needs a desired value.
 - Everywhere else a partially-resolved bag reports no delta at all. A
   suppressed delta is WARNED about when a difference survives the failed-key
   filter, or when a stored output reads what the plan moves; otherwise an

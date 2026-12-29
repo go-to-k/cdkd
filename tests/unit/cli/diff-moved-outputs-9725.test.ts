@@ -148,6 +148,8 @@ const rowOf = (node: Node, name: string) =>
 interface Move {
   read: unknown;
   current: string;
+  /** The diff has no value for it before the deploy, so the old one is withheld too. */
+  unresolved?: true;
   world: (moved: boolean) => Omit<World, 'template'> & { resources: Record<string, unknown> };
 }
 
@@ -183,6 +185,7 @@ const MOVES: Record<string, Move> = {
   },
   'a created sibling that moves the attribute read': {
     read: { 'Fn::GetAtt': ['Instance', 'PublicIp'] },
+    unresolved: true,
     current: '192.0.2.1',
     world: (moved) => ({
       states: {
@@ -208,6 +211,7 @@ const MOVES: Record<string, Move> = {
   },
   'a resource created under a new logical ID': {
     read: { Ref: 'P2' },
+    unresolved: true,
     current: 'name-1',
     world: (moved) => ({
       states: { S: stackState('S', { [moved ? 'P' : 'P2']: param('name-1', 'v') }) },
@@ -278,8 +282,9 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     for (const name of ['Out', 'x-out']) {
       expect(rowOf(node, name)).toMatchObject({
         changeType: 'MODIFY',
-        oldValue: current,
+        ...(c.spec.unresolved ? { oldValueRedacted: true } : { oldValue: current }),
         newValueKnownAfterDeploy: true,
+        export: name === 'x-out',
       });
       expect(rowOf(node, name)).not.toHaveProperty('newValue');
     }
@@ -294,6 +299,7 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
       expect(rowOf(node, name)).toMatchObject({
         changeType: 'ADD',
         newValueKnownAfterDeploy: true,
+        export: name === 'x-out',
       });
     }
     const current = currentOf(c.shape, c.spec.current);
@@ -345,7 +351,7 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
       const moved = (await tree(world('v2', childParam))).children[0]!;
       expect(rowOf(moved, 'Val')).toMatchObject({
         changeType: 'MODIFY',
-        oldValue: 'v1',
+        oldValueRedacted: true,
         newValueKnownAfterDeploy: true,
       });
       const still = (await tree(world('v1', childParam))).children[0]!;
@@ -546,19 +552,108 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     }
   );
 
-  it('an old value nothing can clear is withheld when the stack uses secrets', async () => {
-    const legacy = 'made-up-legacy-plaintext-9725';
+  it('an export named like its own output keeps the export mark', async () => {
     const c = CASES.find((one) => one.move.includes('new logical ID') && one.shape === 'whole')!;
     const world = worldOf(c, true, true);
-    world.template.Resources.Holder = paramTemplate(
-      'holder',
-      '{{resolve:secretsmanager:made-up:SecretString:k}}'
-    ) as never;
-    world.states.S!.outputs = { Out: legacy };
-    world.states.S!.exportNames = [];
-    const node = await tree(world);
-    expect(rowOf(node, 'Out')).toMatchObject({ oldValueRedacted: true });
-    expect(JSON.stringify(diffTreeToJson(node)) + text(node).join('\n')).not.toContain(legacy);
+    world.template.Outputs = { Out: { Value: c.value, Export: { Name: 'Out' } } };
+    world.states.S!.outputs = { Out: 'name-1' };
+    world.states.S!.exportNames = ['Out'];
+    expect(diffTreeToJson(await tree(world)).outputChanges).toMatchObject([
+      { name: 'Out', export: true, newValueKnownAfterDeploy: true },
+    ]);
+  });
+
+  describe('an old value with no new one to judge it by is never shown', () => {
+    const NEW = { Ref: 'P2' };
+    const created = CASES.find(
+      (one) => one.move.includes('new logical ID') && one.shape === 'whole'
+    )!;
+    const KEY = 'AWS::IAM::AccessKey';
+    const holder = (type: string, attribute: string): ResourceState => ({
+      resourceType: type,
+      physicalId: 'made-up-holder',
+      properties: { UserName: 'made-up-user' },
+      attributes: { [attribute]: '***' },
+      noEchoAttributeNames: [attribute],
+    });
+    const SECRETS: Record<
+      string,
+      { stored: string; value: unknown; old?: ResourceState; type?: string }
+    > = {
+      'a rotated NoEcho parameter': {
+        stored: 'made-up-previous-9725',
+        value: { 'Fn::Join': ['-', [NEW, { Ref: 'Secret' }]] },
+      },
+      'a short NoEcho parameter': {
+        stored: 'q7',
+        value: { 'Fn::Sub': '${P2}${Secret}' },
+      },
+      'a credential of a recreated resource': {
+        stored: 'made-up-key-9725',
+        value: { 'Fn::GetAtt': ['K2', 'SecretAccessKey'] },
+        old: holder(KEY, 'SecretAccessKey'),
+        type: KEY,
+      },
+      'a NoEcho attribute of a recreated custom resource': {
+        stored: 'made-up-token-9725',
+        value: { 'Fn::GetAtt': ['K2', 'Token'] },
+        old: holder('Custom::Thing', 'Token'),
+        type: 'Custom::Thing',
+      },
+      'plaintext an older cdkd wrote': { stored: 'made-up-legacy-9725', value: NEW },
+    };
+    it.each(Object.entries(SECRETS))('%s', async (_name, { stored, value, old, type }) => {
+      const world = worldOf(created, true, true);
+      world.template.Parameters = {
+        Secret: { Type: 'String', NoEcho: true, Default: 'q7' },
+      } as CloudFormationTemplate['Parameters'];
+      if (old) world.states.S!.resources.K = old;
+      if (type) {
+        world.template.Resources.K2 = {
+          Type: type,
+          Properties: { UserName: 'made-up-user' },
+        } as never;
+      }
+      world.template.Outputs = { Out: { Value: value, Export: { Name: 'x-out' } } };
+      world.states.S!.outputs = { Out: `<${stored}>`, 'x-out': `<${stored}>` };
+      const node = await tree(world);
+      expect(rowOf(node, 'Out')).toMatchObject({ changeType: 'MODIFY', oldValueRedacted: true });
+      expect(rowOf(node, 'x-out')).toMatchObject({ changeType: 'MODIFY', oldValueRedacted: true });
+      const printed = JSON.stringify(diffTreeToJson(node)) + text(node).join('\n');
+      expect(printed).not.toContain(`<${stored}>`);
+      expect(text(node).join('\n')).toContain('cannot tell whether it holds a secret');
+    });
+  });
+
+  it('a deletion policy changed together with a property still moves the output', async () => {
+    const c = CASES.find((one) => one.move.includes('in-place') && one.shape === 'whole')!;
+    const world = worldOf(c, true, true);
+    Object.assign(world.template.Resources.P!, { DeletionPolicy: 'Retain' });
+    expect(rowOf(await tree(world), 'Out')?.newValueKnownAfterDeploy).toBe(true);
+  });
+
+  it('a failure the deploy does not explain omits the section beside a pending output', async () => {
+    const missing = { 'Fn::ImportValue': 'no-such-export' };
+    const c = CASES.find((one) => one.move.includes('new logical ID') && one.shape === 'whole')!;
+    const broken: Record<string, unknown>[] = [
+      { Value: missing },
+      { Value: 'x', Export: { Name: missing } },
+    ];
+    for (const output of broken) {
+      warnings.length = 0;
+      const world = worldOf(c, true, true);
+      world.template.Outputs!.Broken = output as never;
+      expect((await tree(world)).outputChanges).toEqual([]);
+      expect(omitted()).toHaveLength(1);
+    }
+  });
+
+  it('an output the walk finds unmoved, yet unresolved, omits the section', async () => {
+    const c = CASES.find((one) => one.move.includes('nested') && one.shape === 'whole')!;
+    const world = worldOf(c, true, true);
+    world.children = { Child: childTemplate('v1') };
+    world.template.Outputs!.Gone = { Value: { 'Fn::GetAtt': ['Child', 'Outputs.Gone'] } };
+    expect((await tree(world)).outputChanges).toEqual([]);
   });
 
   it('beside an output that cannot resolve, the warning counts the moved one', async () => {

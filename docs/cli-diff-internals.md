@@ -37,12 +37,12 @@ never had a rollback orphan anything pays nothing for it.
 
 ## Outputs previewed instead of omitted
 
-An output that fails to resolve only because it reads something this deploy
-moves (a resource it creates or replaces, an attribute it updates, a parameter
+An output that fails to resolve and reads something this deploy moves
+(a resource it creates or replaces, an attribute it updates, a parameter
 the parent moves, an export another stack of the run moves) is not a failure:
-it is listed as `(known after deploy)`. In a stack whose template holds a
-secret reference its previous value is withheld, because the diff has no new
-value to judge it by. The rest of this section is about outputs that fail for
+it is listed as `(known after deploy)`. Its previous value is never shown,
+because the diff has no new value to judge it by. The rest of this section is
+about outputs that fail for
 any other reason.
 
 One such case is previewed instead of omitted: **no resource changes, and every
@@ -209,6 +209,7 @@ These refusal gates decide this:
 | Template-declared dynamic reference | The template declares the output's value as a dynamic reference. Also covers an output that was condition-skipped, which has no template side left to compare. | Record-wide |
 | Unaccountable stored key | A stored key today's template cannot account for — no declared output name, no literal `Export.Name`, not in the resolved bag — i.e. an output deleted from the template. Skipped when the stored record holds a plain `ssm` reference, which only a cdkd that redacts every secret writes (or a `cdkd scrub` that kept an undeclared key beside it — one it rewrote only in part, one that may be a live export alias, one another stack still reads, every one when the other stacks' state could not be read, or one whose name holds a secret — the caveat below); a `secretsmanager` reference alone does not prove that. | Per-key |
 | Stored secret beside other text | The stored value holds a `{{resolve:...}}` secret reference beside other text in a shape the expression rule above rejects (in any string leaf of an array or object) — what an older deploy wrote around a plaintext. One whole reference is never withheld here. Checked for every key, whatever the record's other evidence or the template says. | Per-key |
+| No new value to compare | The output fails to resolve because the deploy moves what it reads, or it reads a moved value and another stack's output. `cdkd scrub` does not lift this one. | Per-key |
 | Carried value in the merge preview | The no-change merge preview carried a value from state for a failed output, an alias included, that is not one whole secret reference. | Record-wide |
 
 The first two are record-wide because a record holding any such key was written

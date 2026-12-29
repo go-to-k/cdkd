@@ -65,8 +65,11 @@ an output that reads:
 
 The row can turn out to be unchanged, when the attribute ends up with the
 value it had. Without `--recursive` the diff does not look inside nested
-stacks, so it lists every output that reads an output of a changed nested
-stack.
+stacks, so it lists every output that reads a changed nested stack.
+
+When the diff cannot work out a new value at all, as for an output that reads a
+resource the deploy creates, it does not show the old value either. See
+[cdkd diff: secrets and NoEcho values](cli-diff-secrets.md).
 
 ## When the Outputs section is missing
 

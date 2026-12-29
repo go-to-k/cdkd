@@ -209,7 +209,6 @@ export async function previewOutputChanges({
     const readsMoved = movedValueReader({ ...plannedMoves, nestedOutputs });
     const waits = (name: string): boolean =>
       readsMoved(outputTemplateValues[name]) || readsUnknownRunValue(outputTemplateValues[name]);
-    const pending = [...resolved.owners].filter(([, owner]) => resolved.pendingOutputs.has(owner));
     const movedKeys = new Set(
       [...resolved.owners]
         .filter(([, owner]) =>
@@ -221,19 +220,25 @@ export async function previewOutputChanges({
     );
     const against = diffOutputsAgainst.bind(undefined, {
       movedKeys,
-      unprovenKeys: new Set(templateHasSecretReference ? pending.map(([key]) => key) : []),
+      unprovenKeys: new Set(
+        [...resolved.owners]
+          .filter(
+            ([key, owner]) =>
+              resolved.pendingOutputs.has(owner) ||
+              (movedKeys.has(key) && readsOtherStack(outputTemplateValues[owner]))
+          )
+          .map(([key]) => key)
+      ),
     });
     if (!resolved.failedOtherwise && [...resolved.pendingOutputs].every(waits)) {
       const desired = Object.assign(Object.create(null), resolved.outputs) as Record<
         string,
         unknown
       >;
-      const exportNames = new Set(resolved.exportNames);
-      for (const [key, owner] of pending) {
-        desired[key] = undefined;
-        if (key !== owner) exportNames.add(key);
+      for (const [key, owner] of resolved.owners) {
+        if (resolved.pendingOutputs.has(owner)) desired[key] = undefined;
       }
-      return against(desired, exportNames);
+      return against(desired, new Set([...resolved.exportNames, ...resolved.pendingExportNames]));
     }
     return outputChangesAfterResolutionFailure({
       diffCalculator,
@@ -261,4 +266,9 @@ export async function previewOutputChanges({
     outputTemplateValues,
     compareNoEchoOutputs,
   };
+}
+
+/** This stack's masks do not know what another stack's record holds in plaintext. */
+function readsOtherStack(value: unknown): boolean {
+  return /"Fn::(ImportValue|GetStackOutput)":/.test(JSON.stringify(value) ?? '');
 }

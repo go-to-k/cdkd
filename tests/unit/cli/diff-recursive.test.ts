@@ -3317,8 +3317,14 @@ describe('Outputs-only change (issue #1921)', () => {
     };
     const { outputChanges } = await diffFor(stateWith({ Pending: 'stale' }), tpl);
     expect(outputChanges).toMatchObject([
-      { name: 'Pending', changeType: 'MODIFY', oldValue: 'stale', newValueKnownAfterDeploy: true },
+      {
+        name: 'Pending',
+        changeType: 'MODIFY',
+        oldValueRedacted: true,
+        newValueKnownAfterDeploy: true,
+      },
     ]);
+    expect(JSON.stringify(outputChanges)).not.toContain('stale');
     const messages = warn.mock.calls.map((c) => String(c[0]));
     expect(messages.filter((m) => m.includes('could not be resolved'))).toEqual([]);
   });

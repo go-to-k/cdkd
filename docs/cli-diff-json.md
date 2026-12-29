@@ -154,7 +154,7 @@ Each entry describes one changed stack output:
 | `newValue` | The value the deploy would publish. Absent on a `REMOVE`, and when `newValueKnownAfterDeploy` is `true`. |
 | `newValueKnownAfterDeploy` | `true` when the output reads something this deploy changes, so only the deploy knows the value. Absent otherwise. |
 | `export` | Whether the row is an export name. |
-| `oldValueRedacted` | `true` when the old value is withheld. |
+| `oldValueRedacted` | `true` when the old value is withheld, as it is for an output the diff cannot resolve before the deploy. |
 | `nameRedacted` | `true` when the name is masked or withheld. |
 
 cdkd withholds an old value, or masks a name, when it may hold a secret. In
