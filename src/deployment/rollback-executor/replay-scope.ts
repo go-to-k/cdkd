@@ -165,8 +165,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    finish: () => Promise<void>,
-    keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
+    finish: () => Promise<boolean>,
+    keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined,
+    keepUnlisted: (reason: string, remedy: string) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;

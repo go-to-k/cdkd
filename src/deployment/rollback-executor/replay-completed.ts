@@ -112,8 +112,7 @@ import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
-import { leftLiveNewCopies } from './left-live-new-copies.js';
-import type { HeldCredentialReaders } from '../../types/state.js';
+import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
 export { replaySingle } from './replay-single.js';
 
 export async function replayRollbackUnbound(
@@ -259,10 +258,7 @@ export async function replayRollbackUnbound(
   );
   const pendingNewDeletes = new Map<
     CompletedOperation,
-    {
-      finish: () => Promise<void>;
-      keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined;
-    }
+    PendingNewCopy
   >();
   const recreatedAhead = new Set<CompletedOperation>();
   const failedOps = new Set<CompletedOperation>();
@@ -432,10 +428,9 @@ export async function replayRollbackUnbound(
   const leftLive = leftLiveNewCopies({
     queue: movedIdCleanups,
     newCopies,
-    ctx,
-    result,
     settledReadersOf,
     failedReadersOf,
+    listedReadersOf: (op) => listedReadersOf(op),
   });
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
@@ -813,14 +808,17 @@ export async function replayRollbackUnbound(
         postpone: () => {
           postponed = true;
         },
-        defer: (finish, keep) => {
+        defer: (finish, keep, keepUnlisted) => {
           pendingNewDeletes.set(op, {
             finish: async () => {
-              await finish();
+              const gone = await finish();
               if (typeof newId === 'string') pendingNewIds.delete(newId);
+              return gone;
             },
             keep,
+            keepUnlisted,
           });
+          if (keep === undefined) leftLive.track(op);
           if (typeof newId === 'string') pendingNewIds.add(newId);
         },
         onSuperseded,
@@ -856,12 +854,10 @@ export async function replayRollbackUnbound(
               : 'a resource that references it did not revert',
           readers.credentialHold?.()
         );
-      } else if (
-        pending === undefined ||
-        pending.keep !== undefined ||
-        !leftLive.holdOrWait(op, pending)
-      ) {
-        await pending?.finish();
+      } else if (pending !== undefined) {
+        if (pending.keep !== undefined || !(await leftLive.holdOrWait(op, pending))) {
+          await leftLive.finish(op, pending);
+        }
       }
       continue;
     }
@@ -880,8 +876,8 @@ export async function replayRollbackUnbound(
         'the rollback was interrupted',
         newCopyReaders(op, true).credentialHold?.()
       );
-    } else if (!leftLive.holdOrWait(op, pending)) {
-      await pending.finish();
+    } else if (!(await leftLive.holdOrWait(op, pending))) {
+      await leftLive.finish(op, pending);
       // A reader the interrupt left unrun still names the copy no entry could keep.
       for (const id of [...pendingOps].sort()) {
         if (stateResources[id]?.dependencies?.includes(op.logicalId) !== true) continue;

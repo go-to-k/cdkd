@@ -481,7 +481,11 @@ export async function finishReverseReplacement(
     return survivorReason === undefined;
   };
   let entryRecorded = recordSuperseded;
-  const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
+  const keep = async (
+    reason: string,
+    held?: HeldCredentialReaders,
+    unlistedRemedy?: string
+  ): Promise<void> => {
     noteNewCopyKept(op);
     s.moves?.noteKnown?.(current.physicalId);
     if (!entryRecorded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
@@ -495,7 +499,7 @@ export async function finishReverseReplacement(
         ? heldCopyRemedy(current, superseded.heldForCredentialReaders)
         : recordSuperseded
           ? supersededKeptRemedy('not-sent')
-          : UNVERIFIED_COPY_REMEDY;
+          : (unlistedRemedy ?? UNVERIFIED_COPY_REMEDY);
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
@@ -591,8 +595,10 @@ export async function finishReverseReplacement(
         }
         // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();
+        return gone;
       },
-      canKeep || mustKeep ? keep : undefined
+      canKeep || mustKeep ? keep : undefined,
+      (reason, remedy) => keep(reason, undefined, remedy)
     );
     return;
   }

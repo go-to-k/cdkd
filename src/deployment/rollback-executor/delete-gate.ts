@@ -33,6 +33,8 @@ export interface GatedDeleteTarget {
   readonly physicalId: string;
   /** `moved-off`: the record that held the id, whose attributes the revert changed. */
   readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
+  /** `moved-off`: the record the revert restored; an attribute it shares is no needle. */
+  readonly restored?: Pick<ResourceState, 'attributes'> | undefined;
 }
 
 /** The run's left-live registry and the cleanup's queue: every queue of a run shares the first. */
@@ -43,21 +45,22 @@ export const EMPTY_DELETE_REGISTRY: DeleteRegistry = { leftLiveReaders: [], pend
 export interface RegistryHolders {
   /** Copies this run left live in AWS, recorded nowhere, that read the target. */
   readonly leftLive: readonly string[];
-  /** Unlisted moved-off ids still queued for the cleanup that read the target. */
+  /** Moved-off ids still queued for the cleanup that read the target. */
   readonly queued: readonly string[];
 }
 
-function containsLeaf(value: unknown, needle: string): boolean {
-  if (typeof value === 'string') return value.includes(needle);
+function holdsLeaf(value: unknown, needle: string): boolean {
+  if (typeof value === 'string') return value === needle;
   if (typeof value !== 'object' || value === null) return false;
-  return Object.values(value).some((v) => containsLeaf(v, needle));
+  return Object.values(value).some((v) => holdsLeaf(v, needle));
 }
 
 /**
- * The one registry verdict of every rollback delete; the plan asks it with
- * `EMPTY_DELETE_REGISTRY`. A new copy or a created resource is read by dependency, the leaving
- * copies policy-kept, attempts and saved reads aside (CloudFormation deletes under a Retain-kept
- * reader); a moved-off id by `movedIdReaders`; what a failed create made by its physical id.
+ * The one registry verdict of every rollback delete. A new copy or a created resource is read by
+ * dependency, copies a policy kept, attempts and saved reads aside (CloudFormation deletes under a
+ * Retain-kept reader; a failed op's own revert decides for it); a moved-off id, or the copy a
+ * revert's in-update replacement deletes, by `movedIdReaders`; what a failed create made by a
+ * dependency whose record holds its exact physical id.
  */
 export function registryHolders(
   target: GatedDeleteTarget,
@@ -76,26 +79,46 @@ export function registryHolders(
         supersededAt: 0,
         state: p.sent,
       }));
+      const restored: Record<string, ResourceState> =
+        target.restored === undefined
+          ? {}
+          : {
+              [target.logicalId]: {
+                physicalId: '',
+                resourceType: '',
+                properties: {},
+                ...target.restored,
+              },
+            };
       return {
-        leftLive: movedIdReaders(target.logicalId, moved, {}, [], registry.leftLiveReaders),
-        queued: movedIdReaders(target.logicalId, moved, {}, rows, []),
+        leftLive: movedIdReaders(target.logicalId, moved, restored, [], registry.leftLiveReaders),
+        queued: movedIdReaders(target.logicalId, moved, restored, rows, []),
       };
     }
     case 'recreate-leftover':
     case 'failed-create': {
       const needle = target.physicalId;
       if (needle.trim() === '') return { leftLive: [], queued: [] };
+      const reads = (logicalId: string, record: ResourceState | undefined): boolean =>
+        logicalId !== target.logicalId &&
+        Array.isArray(record?.dependencies) &&
+        record.dependencies.includes(target.logicalId) &&
+        holdsLeaf(record.properties, needle);
       return {
         leftLive: sorted(
           registry.leftLiveReaders
             .filter(
-              (r) => r.record?.physicalId !== needle && containsLeaf(r.record?.properties, needle)
+              (r) =>
+                r.attempt === undefined &&
+                r.saved === undefined &&
+                r.byPolicy === undefined &&
+                reads(r.logicalId, r.record)
             )
             .map((r) => r.logicalId)
         ),
         queued: sorted(
           registry.pending
-            .filter((p) => p.sent.physicalId !== needle && containsLeaf(p.sent.properties, needle))
+            .filter((p) => reads(p.logicalId, p.sent))
             .map((p) => p.logicalId)
         ),
       };

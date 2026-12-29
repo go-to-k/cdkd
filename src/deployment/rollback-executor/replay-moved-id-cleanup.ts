@@ -203,8 +203,8 @@ export function noteLeftLiveCopy(
 
 /**
  * The logical ids whose copy, live in AWS and recorded nowhere, depends on `targetId`: `leftLive`,
- * a copy this pass noted, and `queued`, an unlisted moved-off id the cleanup deletes last unless a
- * reader keeps it. A failed op's attempt and a saved read are not copies: the failed op's own
+ * a copy this pass noted, and `queued`, a moved-off id (listed or not) the cleanup deletes last
+ * unless a reader keeps it. A failed op's attempt and a saved read are not copies: the failed op's own
  * revert decides for it, and an attempt is never settled.
  */
 export function leftLiveCopyReaders(
@@ -227,9 +227,7 @@ export function leftLiveCopyReaders(
           reads(r.logicalId, r.record)
       )
     ),
-    queued: ids(
-      queue.pending.filter((p) => p.superseded === undefined && reads(p.logicalId, p.sent))
-    ),
+    queued: ids(queue.pending.filter((p) => reads(p.logicalId, p.sent))),
   };
 }
 
@@ -599,6 +597,8 @@ export async function runMovedIdCleanups(
         )
       );
       result.warnings++;
+      // That record's properties say nothing of what the handler made under the id reads.
+      if (superseded === undefined) noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
       await settle();
       continue;
     }

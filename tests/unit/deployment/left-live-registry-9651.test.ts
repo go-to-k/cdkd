@@ -292,9 +292,20 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
       X: record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
       Bkt: { ...cur },
     };
+    const events: Array<{ eventType: string; logicalId?: string; reason?: string }> = [];
+    ctx.recordEvent = (e) => void events.push(e as never);
     await replayRollback([x, replaced('Bkt', S3, old, cur)], state, 'S', ctx, segmentCleanupOptions(true, host()));
     expect(calls).toContain('delete Bkt bkt-new');
     expect(calls).not.toContain('delete X x-new');
+    // The kept copy's op ends with its own terminal event, naming the keep.
+    expect(
+      events.some(
+        (e) =>
+          e.eventType === 'ROLLBACK_RESOURCE_SUCCEEDED' &&
+          e.logicalId === 'X' &&
+          e.reason?.includes('was not deleted') === true
+      )
+    ).toBe(true);
     expect(
       printed.warn.some((l) => l.includes('Bkt, left in AWS by this rollback without a record, still uses it'))
     ).toBe(true);
@@ -329,6 +340,95 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
       expect(calls.includes('delete R2 r2-2')).toBe(!kept);
       expect(calls.includes('delete X x-new')).toBe(!kept);
       expect(printed.warn.some((l) => l.includes('left in AWS by this rollback without a record'))).toBe(kept);
+    });
+  }
+
+  it("a new copy waiting for the cleanup holds the moved-off id it reads (Codex hole 1)", async () => {
+    const noEcho = { noEchoLeaves: [['Secret']] };
+    reverted.set('R2', 'r2-1');
+    reverted.set('R3', 'r3-1');
+    reverted.set('Y', 'y-1');
+    // X's new copy reads Y's forward id; Y's revert moves Y off it.
+    const x = replaced(
+      'X',
+      CR,
+      record('x-old', { ServiceToken: TOKEN, V: 'y-1' }, { ...noEcho, dependencies: ['Y'] }),
+      record('x-new', { ServiceToken: TOKEN, V: 'y-2' }, { ...noEcho, dependencies: ['Y'] })
+    );
+    const y = moved('Y', 'y-1', 'y-2', (id) => ({ ServiceToken: TOKEN, Name: id }));
+    const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+      dependencies: ['X'],
+      ...noEcho,
+    });
+    const r3 = moved('R3', 'r3-1', 'r3-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r3-2' ? 'r2-2' : 'r2-1' }), {
+      dependencies: ['R2'],
+      updateReplacePolicy: 'Retain',
+    });
+    const state: Record<string, ResourceState> = {
+      Y: { ...y.current },
+      X: record('x-new', { ServiceToken: TOKEN, V: 'y-2' }, { ...noEcho, dependencies: ['Y'] }),
+      R2: { ...r2.current },
+      R3: { ...r3.current },
+    };
+    await replayRollback([y.op, x, r2.op, r3.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(calls).not.toContain('delete X x-new');
+    expect(calls).not.toContain('delete Y y-2');
+  });
+
+  for (const sameType of [false, true]) {
+    it(`a moved-off id kept because a record of ${sameType ? 'its own' : 'another'} type names it still holds a new copy it reads (Codex hole 3)`, async () => {
+      const noEcho = { noEchoLeaves: [['Secret']] };
+      reverted.set('R2', 'r2-1');
+      const x = replaced(
+        'X',
+        CR,
+        record('x-old', { ServiceToken: TOKEN, V: 'a' }, noEcho),
+        record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho)
+      );
+      const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+        dependencies: ['X'],
+        ...noEcho,
+      });
+      const state: Record<string, ResourceState> = {
+        X: record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
+        R2: { ...r2.current },
+        P: record('r2-2', { Type: 'String', Value: 'v' }, { resourceType: sameType ? CR : SSM }),
+      };
+      await replayRollback([x, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+      // The other record's properties do not show what R2's handler made under r2-2 reads.
+      expect(calls).not.toContain('delete R2 r2-2');
+      expect(calls).not.toContain('delete X x-new');
+    });
+  }
+
+  for (const kept of [false, true]) {
+    it(`an unlistable new copy a listed moved-off id reads is ${kept ? 'kept when the cleanup keeps that id' : 'deleted after the cleanup deletes it'} (Codex hole 4)`, async () => {
+      const noEcho = { noEchoLeaves: [['Secret']] };
+      reverted.set('R2', 'r2-1');
+      reverted.set('R3', 'r3-1');
+      const x = replaced(
+        'X',
+        CR,
+        record('x-old', { ServiceToken: TOKEN, V: 'a' }, noEcho),
+        record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho)
+      );
+      // Listable: R2 has no NoEcho value, so its moved-off id is listed while queued.
+      const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+        dependencies: ['X'],
+      });
+      const r3 = moved('R3', 'r3-1', 'r3-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r3-2' ? 'r2-2' : 'r2-1' }), {
+        dependencies: ['R2'],
+        updateReplacePolicy: 'Retain',
+      });
+      const state: Record<string, ResourceState> = {
+        X: record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
+        R2: { ...r2.current },
+        ...(kept && { R3: { ...r3.current } }),
+      };
+      await replayRollback([x, r2.op, ...(kept ? [r3.op] : [])], state, 'S', ctx, segmentCleanupOptions(true, host()));
+      expect(calls.includes('delete R2 r2-2')).toBe(!kept);
+      expect(calls.includes('delete X x-new')).toBe(!kept);
+      expect(printed.warn.some((l) => l.includes('R2, a moved-off id this rollback keeps listed'))).toBe(kept);
     });
   }
 

@@ -17,6 +17,7 @@ import { canRecordSuperseded } from '../superseded-resources.js';
 import { keptCopyIdentity } from './replaced-survivor.js';
 import { replayReplaceHooks } from './replay-delete-marks.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import { deleteHeldError, holdsAny, registryHolders } from './delete-gate.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { RollbackExecutorContext } from './types.js';
 import { redactRollbackRecord } from './replay-secrets.js';
@@ -103,24 +104,35 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   });
   const retains = rollbackRetainsNewResource(current);
   const replaceHooks = replayReplaceHooks(marks, logicalId, input.onReplace);
+  const repoints = marks !== undefined || record !== undefined || retains;
   let createdFirst = false;
+  // The provider deletes the record's copy itself: the delete gate decides it first.
+  const refuseIfHeld = (copy?: ReplacementCopy): void => {
+    const target = {
+      kind: 'moved-off' as const,
+      logicalId,
+      physicalId: current.physicalId,
+      record: current,
+      ...(copy?.attributes !== undefined && { restored: { attributes: copy.attributes } }),
+    };
+    const holders = registryHolders(target, input.hooks);
+    if (holdsAny(holders)) throw deleteHeldError(target, holders);
+  };
   return {
     hooks: {
-      ...replaceHooks,
-      ...(retains && {
-        retainOldOnReplace: true,
-        beforeReplace: async (order: 'create-first' | 'delete-first', change?: ReplaceChange) => {
-          if (order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
-            throw retainedDeleteFirstRefusal(logicalId);
-          }
-          createdFirst = order === 'create-first';
-          await replaceHooks.beforeReplace?.(order);
-        },
-      }),
-      // With neither a marker, a superseded list nor a Retain refusal, the hook would do nothing.
-      ...((marks !== undefined || record !== undefined || retains) && {
-        beforeOldDelete: (copy: ReplacementCopy) => repoint.beforeOldDelete(copy),
-      }),
+      ...(retains && { retainOldOnReplace: true }),
+      beforeReplace: async (order: 'create-first' | 'delete-first', change?: ReplaceChange) => {
+        if (retains && order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
+          throw retainedDeleteFirstRefusal(logicalId);
+        }
+        if (order === 'delete-first') refuseIfHeld();
+        createdFirst = order === 'create-first';
+        await replaceHooks.beforeReplace?.(order);
+      },
+      beforeOldDelete: async (copy: ReplacementCopy) => {
+        refuseIfHeld(copy);
+        if (repoints) await repoint.beforeOldDelete(copy);
+      },
     },
     repoint: retains
       ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
