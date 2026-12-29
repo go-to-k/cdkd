@@ -110,9 +110,13 @@ export function seedMayBeLive(
   // A copy is its logical id's id and type: that logical id's record of it is its record.
   // `oldRecord`: the record may be the copy a delete-first replacement deleted under the same id,
   // so what the op journaled adds to it, and with nothing journaled its reads are unknown.
-  const seedCopy = (logicalId: string, copy: Copy, journaled: unknown, oldRecord = false): void => {
+  const seedCopy = (logicalId: string, copy: Copy, journaled: unknown, mayBeDead = false): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     const known = isReadList(journaled);
+    // A record holding exactly the bag the op sent is the new copy's, not the dead one's.
+    const oldRecord =
+      mayBeDead &&
+      JSON.stringify(record?.properties ?? {}) !== JSON.stringify(copy.properties ?? {});
     if (record !== undefined && mayNameCopy(record, copy)) {
       // Only a record that may be the dead copy, or is not proven this copy's, says less than the
       // op: otherwise it is the copy's own record, and a failed attempt's sends are `attemptReader`'s.

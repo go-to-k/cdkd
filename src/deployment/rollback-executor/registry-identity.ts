@@ -19,11 +19,11 @@ const isRecord = (value: unknown): value is ResourceState =>
   (value as ResourceState).physicalId !== '';
 
 // A bag with no scope in it may be a fallback that knows nothing: it tells no copy apart.
+// A Glue connection's id is its name; only its route tells two apart, which the identity compares.
 export const scopeless = (copy: CopyRef): boolean =>
-  copy.resourceType === 'AWS::Glue::Connection' || EQUAL_ID_HOOK_TYPES.has(copy.resourceType)
-    ? Object.keys(copy.properties ?? {}).length === 0 ||
-      (equalIdScopeOf(copy.resourceType, copy.properties) ?? []).every((v) => v === undefined)
-    : false;
+  EQUAL_ID_HOOK_TYPES.has(copy.resourceType) &&
+  (Object.keys(copy.properties ?? {}).length === 0 ||
+    (equalIdScopeOf(copy.resourceType, copy.properties) ?? []).every((v) => v === undefined));
 
 /**
  * The registry's identity: a copy is its logical id's physical id of a type; an id scope only tells

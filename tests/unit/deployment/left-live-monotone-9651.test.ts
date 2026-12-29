@@ -654,7 +654,7 @@ describe('round 7: peers, scopes and moved-off aliases (#9651)', () => {
 describe('round 8: provenance and identity edges (#9651)', () => {
   it("a failed delete-first replacement's copy reads its journaled reads beside the old record's", () => {
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
-    const state = { X: rec('same', {}, ['Old']) };
+    const state = { X: rec('same', { Value: 'old' }, ['Old']) };
     seedMayBeLive(queue, state, {
       failed: [
         {
@@ -663,9 +663,9 @@ describe('round 8: provenance and identity edges (#9651)', () => {
           resourceType: SSM,
           provisionedBy: 'sdk',
           physicalId: 'same',
-          previousState: rec('same', {}, ['Old']),
+          previousState: rec('same', { Value: 'old' }, ['Old']),
           oldDeletedBeforeCreate: true,
-          attemptedProperties: {},
+          attemptedProperties: { Value: 'new' },
           reads: ['U'],
         },
       ],
@@ -742,7 +742,7 @@ describe('round 8: provenance and identity edges (#9651)', () => {
 describe('round 9: a copy whose reads are unknown is never recorded (#9651)', () => {
   it('an older journal\'s failed delete-first copy under its dead record still holds', () => {
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
-    const state = { A: rec('a-same', {}, ['Q']), T: rec('t-1') };
+    const state = { A: rec('a-same', { Value: 'old' }, ['Q']), T: rec('t-1') };
     seedMayBeLive(queue, state, {
       failed: [
         {
@@ -751,9 +751,9 @@ describe('round 9: a copy whose reads are unknown is never recorded (#9651)', ()
           resourceType: SSM,
           provisionedBy: 'sdk',
           physicalId: 'a-same',
-          previousState: rec('a-same', {}, ['Q']),
+          previousState: rec('a-same', { Value: 'old' }, ['Q']),
           oldDeletedBeforeCreate: true,
-          attemptedProperties: {},
+          attemptedProperties: { Value: 'new' },
         },
       ],
     });
@@ -875,11 +875,11 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
 
 
   it("a completed delete-first replacement under the same id beside the dead record still reads what it journaled", () => {
-    const dead = rec('x', {}, ['Old']);
+    const dead = rec('x', { Value: 'old' }, ['Old']);
     const state = { X: dead };
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
     seedMayBeLive(queue, state, {
-      completed: [{ logicalId: 'X', changeType: 'UPDATE', resourceType: SSM, physicalId: 'x', properties: {}, previousState: dead, wasReplaced: true, oldResourceRetained: false, oldDeletedBeforeCreate: true, reads: ['U'] }],
+      completed: [{ logicalId: 'X', changeType: 'UPDATE', resourceType: SSM, physicalId: 'x', properties: { Value: 'new' }, previousState: dead, wasReplaced: true, oldResourceRetained: false, oldDeletedBeforeCreate: true, reads: ['U'] }],
     });
     expect(held('created', { ...queue, pending: [], records: state }, 'U', 'u-1')).toEqual(['X']);
   });
@@ -1051,5 +1051,42 @@ describe("a custom resource's id is its handler's (#9651)", () => {
     expect(registryHolders(target, registry).leftLive).toEqual(['R2']);
     confirmGone(registry, 'R1', cr('arn:aws:lambda:us-east-1:123456789012:function:a'));
     expect(registry.leftLiveReaders).toHaveLength(1);
+  });
+});
+
+describe('round 12 test gaps (#9651)', () => {
+  it("an older journal's copy beside a record it is not proven to be reads anything", () => {
+    const state = { S: rec('prod', { RestApiId: 'api-1', StageName: 'prod' }, [], STAGE) };
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, state, {
+      completed: [{ logicalId: 'S', changeType: 'CREATE', resourceType: STAGE, physicalId: 'prod', properties: {} }],
+    });
+    expect(held('created', { ...queue, pending: [], records: state }, 'U', 'u-1')).toEqual(['S']);
+  });
+
+  it("a failed re-create's leftover is not deleted while a schedule record with an empty bag may hold its id", async () => {
+    const SCHEDULE = 'AWS::Scheduler::Schedule';
+    const del = vi.fn(async () => undefined);
+    const queue = { leftLiveReaders: [] as LeftLiveReader[], pending: [] };
+    const error = markCreatedBeforeFailure(new Error('boom'), 'S', SCHEDULE, 'sched');
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const deleted = await deleteMarkedRecreate(error, {
+      op: { logicalId: 'S', changeType: 'UPDATE', resourceType: SCHEDULE, physicalId: 'sched2', previousState: rec('sched', { GroupName: 'g' }, [], SCHEDULE) },
+      oldType: SCHEDULE,
+      provider: { delete: del },
+      properties: { GroupName: 'g' },
+      deletionPolicy: undefined,
+      // An empty bag reads as the default group, yet it may be any group's fallback.
+      stateResources: { Other: rec('sched', {}, [], SCHEDULE) },
+      region: 'us-east-1',
+      logger,
+      mask: (t: string) => t,
+      isInterrupted: () => false,
+      ctx: { region: 'us-east-1', logger },
+      secrets: {},
+      movedIdCleanups: queue,
+    } as never);
+    expect(deleted).toBe(false);
+    expect(del).not.toHaveBeenCalled();
   });
 });
