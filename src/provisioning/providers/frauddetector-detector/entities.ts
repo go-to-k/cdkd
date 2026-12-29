@@ -20,6 +20,7 @@ import {
 } from './api.js';
 import {
   entityKey,
+  entityTagHolders,
   eventTypeKey,
   inlineEntities,
   namedEntities,
@@ -28,6 +29,8 @@ import {
   type DetectorModel,
   type EventTypeModel,
 } from './model.js';
+import { noteFreshTags } from '../../tag-list.js';
+import { planningTagsOf, tagHolderAt } from '../../tag-sends.js';
 import { confirmAttempts, nameIsSecret, shownKeys, type Attempts } from './ownership.js';
 
 export interface EntityChange {
@@ -72,8 +75,11 @@ export async function settleInlineEntities(
       continue;
     }
     const live = await readEntity(change.api, entity.kind, entity.name);
-    if (live === undefined) await createEntity(entity, change);
-    else {
+    const holders = entityTagHolders(model, entity);
+    if (live === undefined) {
+      await createEntity(entity, change);
+      planningTagsOf(holders, () => noteFreshTags(entity.declared['Tags']));
+    } else {
       if (before?.inline !== true && refusesExisting(entity.kind) && !change.isOwned(key, live)) {
         if (before === undefined && masked.has(entity.kind) && nameIsSecret(key, change.mask)) {
           untold += 1;
@@ -81,7 +87,7 @@ export async function settleInlineEntities(
         }
         change.refuseExisting(entity);
       }
-      await updateEntity(entity, before, live, change);
+      await planningTagsOf(holders, () => updateEntity(entity, before, live, change));
     }
   }
   if (untold > 0) {
@@ -188,16 +194,20 @@ export async function settleEventType(model: DetectorModel, change: EntityChange
       })
     );
   }
+  const holder = tagHolderAt('EventType');
   if (live === undefined) {
+    planningTagsOf([holder], () => noteFreshTags(eventType.tags));
     change.attempts.set(eventTypeKey(eventType.name), 'made');
     await confirmAttempts(api, change.attempts, change.onCreated);
     return;
   }
-  await applyTags(
-    api,
-    live.arn,
-    previous?.eventType.tags,
-    eventType.tags,
-    change.resend || previous === undefined
+  await planningTagsOf([holder], () =>
+    applyTags(
+      api,
+      live.arn,
+      previous?.eventType.tags,
+      eventType.tags,
+      change.resend || previous === undefined
+    )
   );
 }

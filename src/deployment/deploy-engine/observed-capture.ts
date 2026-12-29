@@ -401,6 +401,7 @@ export class ObservedCapture {
             settle,
             kept,
             journaled,
+            sent?.tagSends,
             sent?.leftOut
           );
         } else {
@@ -437,7 +438,7 @@ export class ObservedCapture {
             prior,
             observed,
             () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
-            sent && mark?.tagsNotSent
+            sent && { noted: mark?.tagsNotSent, sends: sent.tagSends }
           );
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
