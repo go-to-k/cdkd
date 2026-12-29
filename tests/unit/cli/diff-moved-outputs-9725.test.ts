@@ -563,6 +563,7 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     expect(rowOf(node, 'x-old')).toMatchObject({ changeType: 'REMOVE', oldValueRedacted: true });
     expect(rowOf(node, 'Other')).toMatchObject({ changeType: 'REMOVE', oldValue: 'made-up-other' });
     expect(JSON.stringify(diffTreeToJson(node)) + text(node).join('\n')).not.toContain(stored);
+    expect(text(node).join('\n')).not.toContain('cdkd scrub');
   });
 
   it('a moved output that also reads another stack does not show its old value', async () => {

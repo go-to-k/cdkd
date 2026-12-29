@@ -15,6 +15,8 @@ export interface OutputChange {
   isExport: boolean;
   /** Never emit `oldValue` (renderers or `--json`) when set: it may be legacy secret plaintext. */
   oldValueRedacted?: boolean;
+  /** Withheld because no desired value says whether it holds a secret; `cdkd scrub` is no remedy. */
+  oldValueUnproven?: true;
   /**
    * Set only when not `safe`. Renderers print this verdict's text, never a separately sanitised
    * copy of the key.

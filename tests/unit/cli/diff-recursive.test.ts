@@ -3321,6 +3321,7 @@ describe('Outputs-only change (issue #1921)', () => {
         name: 'Pending',
         changeType: 'MODIFY',
         oldValueRedacted: true,
+        oldValueUnproven: true,
         newValueKnownAfterDeploy: true,
       },
     ]);

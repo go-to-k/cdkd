@@ -314,7 +314,7 @@ export function renderOutputChangeLines(
   const renderOld = (change: OutputChange): string =>
     !change.oldValueRedacted
       ? render(change.oldValue)
-      : change.newValueKnownAfterDeploy && change.newValue === undefined
+      : change.oldValueUnproven
         ? '<not shown: this diff cannot tell whether it holds a secret>'
         : redactedLegacyPlaintext();
 

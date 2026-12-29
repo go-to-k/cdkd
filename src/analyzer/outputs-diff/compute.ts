@@ -168,17 +168,18 @@ export function computeOutputsDiff(
 
   const push = (change: OutputChange): void => {
     const shown: OutputChange = { ...change, ...nameDisplay(change.name) };
-    if (change.changeType === 'MODIFY' && unaccountableScan.unprovenKeys?.has(change.name)) {
+    const unproven =
+      change.changeType === 'REMOVE'
+        ? holdsUnprovenValue(change.oldValue)
+        : unaccountableScan.unprovenKeys?.has(change.name) === true;
+    if (unproven) {
       const { oldValue: _old, newValue: _new, ...rest } = shown;
-      changes.push({ ...rest, oldValueRedacted: true });
+      changes.push({ ...rest, oldValueRedacted: true, oldValueUnproven: true });
       return;
     }
     if (
       change.changeType !== 'ADD' &&
-      (legacyRecord ||
-        unaccountable(change.name) ||
-        ownValueHidesSecret(change.name) ||
-        (change.changeType === 'REMOVE' && holdsUnprovenValue(change.oldValue)))
+      (legacyRecord || unaccountable(change.name) || ownValueHidesSecret(change.name))
     ) {
       const { oldValue: _dropped, ...rest } = shown;
       changes.push({ ...rest, oldValueRedacted: true });
