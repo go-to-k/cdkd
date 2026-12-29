@@ -12,6 +12,7 @@
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
      src/deployment/rollback-executor/listed-copy-readers.ts
+     src/deployment/rollback-executor/delete-gate.ts
 
    Each copy has TRUTH (`*Live`: it exists in AWS) apart from VISIBILITY
    (`*Tracked`: in state, listed, or held by the replay's queue).  Decisions
@@ -29,8 +30,11 @@
      Untracked = "after"  a copy reading X stops being tracked only after X's
                        step decided (the environment: an unverifiable keep, a
                        failed delete no entry could list, a segment boundary).
-     Untracked = "any"    also before X's step, and R's copy too: main's own
-                       checks never see such a copy (#9651).
+     Untracked = "any"    also before X's step, and R's copy too.
+
+     Registry = TRUE   every check also reads the run's registry of copies left
+                       live (delete-gate.ts `registryHolders`, #9651), so a copy
+                       live and out of state is still seen; FALSE: before it.
 
      TakeR       another record answers R's moved-off id: it owns that id, so
                  R's copy no longer reads anything (listed-copy-readers.ts
@@ -45,12 +49,12 @@
    Witnesses: `Q-prefix` (Mode = "Main") violates NoUnusedKept (#9641);
    `Q-release-prefix` (Mode = "Release") violates NoDeleteUnderReader: B is
    kept tracked at X's step, then left live untracked, and the release
-   deletes X under it; `A-prefix` (Mode = "D", Untracked = "any") violates
-   NoDeleteUnderReader, #9651's class, which only a registry of every copy
-   left live (live and not in state implies tracked) closes. *)
+   deletes X under it; `A-prefix` (Mode = "D", Untracked = "any", no
+   registry) violates NoDeleteUnderReader, #9651's class; `Q-registry` (the
+   same with the registry) holds it. *)
 EXTENDS Naturals
 
-CONSTANTS Mode, Untracked
+CONSTANTS Mode, Untracked, Registry
 
 VARIABLES phase, rReadsX, rReadsC, cReadsX, bReadsX, rLive, rTracked, rQueued, rTaken,
   cLive, cFate, xLive, xFate, bLive, bTracked, interrupted
@@ -77,7 +81,7 @@ Init ==
   /\ interrupted = FALSE
 
 \* R's copy, as the steps' reader check sees it, and as AWS holds it.
-RSeen(readsIt) == readsIt /\ rLive /\ rTracked /\ ~rTaken
+RSeen(readsIt) == readsIt /\ rLive /\ (rTracked \/ Registry) /\ ~rTaken
 RReads(readsIt) == readsIt /\ rLive /\ ~rTaken
 
 \* B's own step: deleted, or kept in state (tracked).
@@ -111,7 +115,8 @@ StepC ==
   /\ phase' = "stepX"
   /\ UNCHANGED <<reads, rVars, xVars, bVars, interrupted>>
 
-XSeen == RSeen(rReadsX) \/ (cReadsX /\ cLive) \/ (bReadsX /\ bLive /\ bTracked)
+BSeen == bReadsX /\ bLive /\ (bTracked \/ Registry)
+XSeen == RSeen(rReadsX) \/ (cReadsX /\ cLive) \/ BSeen
 
 StepX ==
   /\ phase = "stepX" /\ ~interrupted
@@ -143,8 +148,7 @@ Release ==
   /\ phase = "release"
   /\ LET cGo == cFate = "kept" /\ ~RSeen(rReadsC)
          cLiveNext == IF cGo THEN FALSE ELSE cLive
-         xGo == xFate = "kept" /\ ~(RSeen(rReadsX) \/ (cReadsX /\ cLiveNext)
-                                    \/ (bReadsX /\ bLive /\ bTracked))
+         xGo == xFate = "kept" /\ ~(RSeen(rReadsX) \/ (cReadsX /\ cLiveNext) \/ BSeen)
      IN /\ cLive' = cLiveNext
         /\ cFate' = IF cGo THEN "released" ELSE cFate
         /\ xLive' = IF xGo THEN FALSE ELSE xLive

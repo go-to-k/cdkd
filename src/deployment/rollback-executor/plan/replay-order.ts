@@ -281,11 +281,6 @@ export function orderReplaySteps(
       }
       edge(from, at, !userFirst);
     }
-    if (userFirst) return;
-    for (const reader of readersThroughMoves(node.op.logicalId)) {
-      const from = leaveNewOf(reader);
-      if (from !== undefined && from !== at) edge(from, at, false);
-    }
   });
 
   flush();
@@ -353,13 +348,26 @@ export function orderReplaySteps(
   flush();
 
   // A reversal that cannot keep its new copy refuses over a dependent whose revert failed, so that
-  // revert runs first unless its write needs the re-create. Last, so a cycle drops only these edges.
+  // revert runs first unless its write needs the re-create. Late, so a cycle drops only these edges
+  // or the cleanup's below.
   nodes.forEach((node, at) => {
     if (!node.early) return;
     for (const dependent of dependents.get(node.op.logicalId) ?? []) {
       for (const by of nodesOf(dependent)) {
         if (by.leaveNew) edge(indexOf.get(by)!, at, false);
       }
+    }
+  });
+
+  flush();
+
+  // Only an ordering of the moved-id cleanup, whose fallback is main's keep: a cycle drops these
+  // first, never an edge above.
+  nodes.forEach((node, at) => {
+    if (!node.deletesNew || !nodesOf(node.op.logicalId).includes(node)) return;
+    for (const reader of readersThroughMoves(node.op.logicalId)) {
+      const from = leaveNewOf(reader);
+      if (from !== undefined && from !== at) edge(from, at, false);
     }
   });
 

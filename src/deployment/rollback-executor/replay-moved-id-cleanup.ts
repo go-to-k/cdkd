@@ -737,8 +737,8 @@ export async function queueMovedIdCleanup(
   });
   scope.ctx.logger.info(
     mask(
-      `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete once the ` +
-        `rollback completes, unless another resource still reads it`
+      `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete once nothing ` +
+        `left to roll back or still in AWS reads it, by the end of the rollback at the latest`
     )
   );
 }

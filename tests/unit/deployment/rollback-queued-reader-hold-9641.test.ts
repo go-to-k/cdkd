@@ -303,6 +303,31 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(result.warnings).toBe(0);
   });
 
+  it('an unlisted split new copy reading the moved-off id is deleted before that id', async () => {
+    const world = splitWorld();
+    world.state.X = {
+      ...world.state.X!,
+      dependencies: ['R'],
+      properties: { Tag: 'new', Peer: 'r-fwd' },
+      noEchoLeaves: [['Secret']],
+    };
+    world.ops[0] = { ...world.ops[0]!, properties: world.state.X.properties } as CompletedOperation;
+    world.state.R = reader('r-fwd', 'none', CR, []);
+    world.ops.unshift({
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'r-fwd',
+      properties: world.state.R.properties,
+      previousState: reader('r-fwd', 'old', CR, []),
+    } as unknown as CompletedOperation);
+    await replay(world);
+    const r = world.deleted.indexOf('R:r-fwd');
+    if (r >= 0) expect(r).toBeGreaterThan(world.deleted.indexOf('X:x-new-2'));
+    expect(world.deleted.indexOf('X:x-new-2')).toBeGreaterThanOrEqual(0);
+  });
+
   it('an unlisted moved-off copy reading the moved-off id goes first', async () => {
     const world = oneStepWorld();
     world.state.S = {

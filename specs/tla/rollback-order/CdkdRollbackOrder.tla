@@ -595,9 +595,9 @@ UEdges(ns) ==
                /\ IF ns[q[2]].a = "dfReverse" THEN Fix9465Order ELSE Fix9531
                /\ ns[q[2]].r # ns[q[1]].r
                /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
-      \* #9641: ... and after the steps of the readers of a dependent whose revert may move it off
-      \* its id (a custom resource), whose moved-off copy waits for them (replay-order.ts
-      \* `readersThroughMoves`; one level here, a chain in the code).
+      \* #9641, the last class, so a cycle drops only these: ... and after the steps of the readers
+      \* of a dependent whose revert may move it off its id (a custom resource), whose moved-off copy
+      \* waits for them (replay-order.ts `readersThroughMoves`; one level here, a chain in the code).
       T5 == {<<l, i>> : <<i, l>> \in
                {q \in (1..K) \X (1..K) :
                   /\ Fix9641 /\ Fix9641Order /\ IsDelete(ns[q[1]]) /\ IsLeaveNew(ns[q[2]])
@@ -606,7 +606,7 @@ UEdges(ns) ==
                        /\ kind[m] = "moved" /\ m # ns[q[2]].r /\ m # ns[q[1]].r
                        /\ m \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))
                        /\ ns[q[1]].r \in Nearest(m, CurDepsF, SetOf(done))}}
-  IN <<Intrinsic, T1, T2 \cup T5, T3, T4>>
+  IN <<Intrinsic, T1, T2, T3, T4, T5>>
 \* Each edge unless it closes a cycle, class by class; within a class the
 \* edges along the base order first (replay-order.ts `flush`), each ascending.
 RECURSIVE AddEach(_, _, _)
@@ -627,8 +627,8 @@ RKahn(ns, G, rem, out) ==
 UGraph ==
   LET K == Len(UNodes)
       Es == UEdges(UNodes)
-  IN AddEdges(AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K), Es[4], K),
-              Es[5], K)
+  IN AddEdges(AddEdges(AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K),
+                                Es[4], K), Es[5], K), Es[6], K)
 UnifiedPlan == RKahn(UNodes, UGraph, 1..Len(UNodes), <<>>)
 
 Plan == IF Fix7556 THEN UnifiedPlan ELSE PlanBefore7556

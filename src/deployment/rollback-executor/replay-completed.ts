@@ -273,6 +273,8 @@ export async function replayRollbackUnbound(
   );
   const pendingNewDeletes = new Map<CompletedOperation, PendingNewCopy>();
   const recreatedAhead = new Set<CompletedOperation>();
+  // A split reversal's new copy, live in AWS and in no state record until its delete step.
+  const deferredNewCopies = new Map<CompletedOperation, ResourceState>();
   const failedOps = new Set<CompletedOperation>();
   // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
   const failedReverts = new Set<CompletedOperation>();
@@ -775,10 +777,14 @@ export async function replayRollbackUnbound(
         ...[...stepsLeft].filter(([, left]) => left > 0).map(([op]) => op),
         ...lateQueue,
         ...(options.failedOperations ?? []),
-      ].flatMap((op) => [
-        { logicalId: op.logicalId, record: ownRecord(stateResources, op.logicalId) },
-        { logicalId: op.logicalId, record: op.previousState },
-      ]),
+      ]
+        .flatMap((op) => [
+          { logicalId: op.logicalId, record: ownRecord(stateResources, op.logicalId) },
+          { logicalId: op.logicalId, record: op.previousState },
+        ])
+        .concat(
+          [...deferredNewCopies].map(([op, record]) => ({ logicalId: op.logicalId, record }))
+        ),
     });
   for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
@@ -843,7 +849,8 @@ export async function replayRollbackUnbound(
         continue;
       }
       recreatedAhead.add(op);
-      const newId = stateResources[op.logicalId]?.physicalId;
+      const newRecord = ownRecord(stateResources, op.logicalId);
+      const newId = newRecord?.physicalId;
       let postponed = false;
       await runOp(op, {
         postpone: () => {
@@ -861,6 +868,7 @@ export async function replayRollbackUnbound(
           });
           if (keep === undefined) leftLive.track(op);
           if (typeof newId === 'string') pendingNewIds.add(newId);
+          if (newRecord !== undefined) deferredNewCopies.set(op, newRecord);
         },
         onSuperseded,
         onSupersededSettled: options.onSupersededSettled,
@@ -875,6 +883,7 @@ export async function replayRollbackUnbound(
     if (part === 'delete-new' && recreatedAhead.has(op)) {
       const pending = pendingNewDeletes.get(op);
       pendingNewDeletes.delete(op);
+      deferredNewCopies.delete(op);
       if (pending !== undefined && leftLive.queuedOnly(op)) {
         leftLive.wait(op, pending);
       } else if (pending?.keep !== undefined && usedByFailedRevert(op)) {

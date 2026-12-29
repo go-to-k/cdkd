@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   newMovedIdCleanupQueue,
   runReadyMovedIdCleanups,
+  type LeftLiveReaders,
   type UnreplayedRecord,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
@@ -23,6 +24,9 @@ interface Setup {
   unreplayed?: UnreplayedRecord[];
   others?: Array<{ logicalId: string; sent: ResourceState }>;
   interrupted?: boolean;
+  /** Ctrl-C lands once this many deletes returned. */
+  interruptAfter?: number;
+  leftLive?: LeftLiveReaders;
 }
 
 async function run(setup: Setup): Promise<string[]> {
@@ -36,7 +40,10 @@ async function runFull(setup: Setup): Promise<{ deleted: string[]; pending: stri
       deleted.push(`${logicalId}:${physicalId}`);
     }),
   };
-  const queue = newMovedIdCleanupQueue({ listedCopies: () => setup.listed ?? [] });
+  const queue = newMovedIdCleanupQueue({
+    listedCopies: () => setup.listed ?? [],
+    leftLiveReaders: setup.leftLive ?? [],
+  });
   const entry = (logicalId: string, sent: ResourceState) => ({
     logicalId,
     sent,
@@ -55,7 +62,9 @@ async function runFull(setup: Setup): Promise<{ deleted: string[]; pending: stri
     ctx: { region: 'us-east-1', logger } as never,
     result: { warnings: 0, failures: 0 } as never,
     afterOp: undefined,
-    isInterrupted: () => setup.interrupted === true,
+    isInterrupted: () =>
+      setup.interrupted === true ||
+      (setup.interruptAfter !== undefined && deleted.length >= setup.interruptAfter),
     unreplayed: setup.unreplayed ?? [],
   });
   return { deleted, pending: queue.pending.map((p) => p.logicalId) };
@@ -80,6 +89,10 @@ describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
       { unreplayed: [{ logicalId: 'Q', record: rec('q', { T: 'r-fwd' }, ['R']) }] },
     ],
     ['a queued copy under the same id', { others: [{ logicalId: 'S', sent: rec('r-fwd') }] }],
+    [
+      'a copy UpdateReplacePolicy: Retain left live reading the id',
+      { leftLive: [{ logicalId: 'Q', record: rec('q-old', { T: 'r-fwd' }, ['R']), byPolicy: true }] },
+    ],
   ])('leaves it to the end under %s', async (_, setup) => {
     const { deleted, pending } = await runFull(setup);
     expect(deleted).not.toContain('R:r-fwd');
@@ -91,6 +104,15 @@ describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
       'S:s-fwd',
       'R:r-fwd',
     ]);
+  });
+
+  it('a Ctrl-C between two ready ids leaves the second queued', async () => {
+    const { deleted, pending } = await runFull({
+      others: [{ logicalId: 'S', sent: rec('s-fwd') }],
+      interruptAfter: 1,
+    });
+    expect(deleted).toEqual(['R:r-fwd']);
+    expect(pending).toEqual(['S']);
   });
 
   it("an unreplayed record of the id's own logical id that only reads it does not hold it", async () => {

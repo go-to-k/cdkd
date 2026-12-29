@@ -185,8 +185,10 @@ deferred is still in AWS, so it is re-adopted instead), and the new resource is 
 `UpdateReplacePolicy: Retain` says otherwise (see below). A custom resource whose
 `Update` handler answered a new physical id is the exception: its old id was
 never deleted, so the rollback sends the new id an `Update` with the old
-properties instead, as CloudFormation does, and once the rollback has completed
-deletes the id the handler moved it off. A journal written by an
+properties instead, as CloudFormation does, and deletes the id the handler moved
+it off as soon as nothing left to replay and no live resource reads it, before
+the steps that delete what that id reads; anything else waits for the end of the
+rollback. A journal written by an
 older cdkd lacks the mark that says so and keeps the re-create. The default order is
 create-first; when a user-supplied physical name is still held by the new
 resource, cdkd falls back to delete-new-first with a bounded name-release retry.
