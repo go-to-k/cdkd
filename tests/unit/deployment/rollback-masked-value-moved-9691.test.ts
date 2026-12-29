@@ -115,6 +115,10 @@ describe('a completed update whose records compare equal under the mask', () => 
     ['x,?y', 'x,z', 'skip-already-done'],
     ['?y,x', '?y,z', 'revert'],
     ['?y,x', 'x,?y', 'skip-already-done'],
+    ['@k:a', '@k:b', 'revert'],
+    ['x', '@k:b,x', 'skip-already-done'],
+    ['@j:a,x', '@k:b,x', 'skip-already-done'],
+    ['x', '@k:b,z', 'revert'],
   ])('reads reference texts %s and %s as %s', (before, now, expected) => {
     expect(verdict(spelledAs(before), spelledAs(now))).toBe(expected);
     expect(verdict(spelledAs(now), spelledAs(before))).toBe(expected);

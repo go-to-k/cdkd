@@ -10,7 +10,7 @@ import {
   splitInputFingerprint,
 } from './core.js';
 import { isPlainObject } from './input-walk.js';
-import { isUnnamed, type SpelledTexts } from './nested-outputs.js';
+import { isUnnamed, outputKeyOf, type SpelledTexts } from './nested-outputs.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -88,11 +88,18 @@ export async function spelledReferencesVerdict(
 export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
   const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
   if (one === undefined || other === undefined) return false;
-  const texts = (entry: string, unnamed: boolean): string =>
-    [...new Set(digestsOf(entry).filter((digest) => isUnnamed(digest) === unnamed))]
-      .sort()
-      .join(',');
-  return texts(one, true) === texts(other, true) && texts(one, false) !== texts(other, false);
+  // An entry of an earlier cdkd has no digest for a nested stack's output.
+  const comparable = (entry: string, against: string): string[] => {
+    const outputs = digestsOf(against).map(outputKeyOf);
+    return digestsOf(entry).filter((digest) => {
+      const output = outputKeyOf(digest);
+      return output === undefined || outputs.includes(output);
+    });
+  };
+  const texts = (digests: string[], unnamed: boolean): string =>
+    [...new Set(digests.filter((digest) => isUnnamed(digest) === unnamed))].sort().join(',');
+  const [mine, theirs] = [comparable(one, other), comparable(other, one)];
+  return texts(mine, true) === texts(theirs, true) && texts(mine, false) !== texts(theirs, false);
 }
 
 /** Whether the record names every reference the property reads now, and no other input moved. */

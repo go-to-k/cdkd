@@ -2472,8 +2472,9 @@ CloudFormation does.
   written because their value holds a `{{resolve:...}}` reference: a
   parameter, a `Mappings` entry, a cross-stack value recorded as a reference,
   or a nested stack's output whose recorded text was checked as for
-  `wholeReferenceOutputs`. It holds one hash per such input, of its template node with that
-  TEXT, so a parameter pointed at another secret is sent. Every input counts,
+  `wholeReferenceOutputs`. It holds one hash per such input, of its template
+  node with that TEXT, so a parameter pointed at another secret is sent, and
+  so is a nested stack's output whose text changed. Every input counts,
   also one the property does not take (the other `Fn::If` branch, a skipped
   `Fn::Select` element, an unused `Fn::Sub` variable or `DefaultValue`); the
   comparison then asks only about those it takes, so the entry does not tell
@@ -2489,9 +2490,10 @@ CloudFormation does.
   secret was sent: the property counts as unchanged, `cdkd diff` and the
   deploy warn that a retarget made since the last deploy is not sent, and that
   deploy records the entry. Where the plan updates the resource anyway, that
-  update sends the retarget and records the entry. Later retargets are sent. A nested stack's output has its hash behind `@`, a hash of
-  its template node and a `:`, so an entry written before cdkd compared these
-  counts as not telling either (issue #9736). An older cdkd ignores
+  update sends the retarget and records the entry. Later retargets are sent.
+  The hash of a nested stack's output stands behind `@`, a hash of its
+  template node and a `:`, so an entry written before cdkd compared these
+  outputs counts as not telling either (issue #9736). An older cdkd ignores
   the field.
 
 Secrets stay in their template form and never reach the hash, decided by

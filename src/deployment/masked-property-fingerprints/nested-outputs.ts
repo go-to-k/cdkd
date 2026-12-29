@@ -407,6 +407,10 @@ const UNNAMED_DIGEST = '?';
 const OUTPUT_DIGEST = '@';
 export const isUnnamed = (digest: string): boolean => digest.startsWith(UNNAMED_DIGEST);
 
+/** Which nested stack's output a digest is of; `undefined` for any other input. */
+export const outputKeyOf = (digest: string): string | undefined =>
+  digest.startsWith(OUTPUT_DIGEST) ? digest.slice(0, digest.indexOf(':') + 1) : undefined;
+
 export async function maskedInputFingerprint(
   templateValue: unknown,
   sources: MaskedInputSources
