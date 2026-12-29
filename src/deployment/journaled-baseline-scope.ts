@@ -1,3 +1,6 @@
+import type { S3StateBackend } from '../state/s3-state-backend.js';
+import { withGuardReadRetry } from './guard-read-retry.js';
+import { markNonRetryable } from './retryable-errors/marks.js';
 import { type ReadResource, withEarlierBaselines } from '../provisioning/last-good-baseline.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { ResourceState, StackState } from '../types/state.js';
@@ -30,6 +33,19 @@ function recordOf(
   return same.find(([id]) => id === logicalId) ?? same[0];
 }
 
+/** The `load` of {@link withJournaledBaselines}: it keeps the first answer, so a throttle must not be it. */
+export function loadJournalRetryingThrottles(
+  stateBackend: Pick<S3StateBackend, 'loadRollbackJournal'>,
+  stackName: string,
+  region: string
+): ReturnType<S3StateBackend['loadRollbackJournal']> {
+  return withGuardReadRetry(
+    () => stateBackend.loadRollbackJournal(stackName, region),
+    'rollback journal',
+    { silent: true }
+  );
+}
+
 /**
  * For a command that does not load the journal itself: `load` runs at most once, and only when AWS
  * left a required property out of the read of a resource whose record has no baseline.
@@ -44,9 +60,12 @@ export function withJournaledBaselines<T>(
     const [logicalId, record] = recordOf(state.resources, resource) ?? [resource.logicalId];
     if (record?.observedProperties !== undefined) return record;
     const journal = await (loaded ??= load().catch((error: unknown) => {
-      throw new Error(
-        `the stack's rollback journal, which may hold what this resource last looked like, could not be read (${describeAwsFailure(error).summary})`,
-        { cause: error }
+      // `load` has retried: a caller retrying its resource read would only wait for the same answer.
+      throw markNonRetryable(
+        new Error(
+          `the stack's rollback journal, which may hold what this resource last looked like, could not be read (${describeAwsFailure(error).summary})`,
+          { cause: error }
+        )
       );
     }));
     return journaledRecordOf({ ...resource, logicalId }, state, journal?.segments);

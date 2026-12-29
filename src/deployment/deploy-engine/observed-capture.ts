@@ -1,3 +1,5 @@
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
 import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import { settleUnreadKeysAtCapture } from '../../provisioning/unread-keys.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
@@ -190,11 +192,21 @@ export class ObservedCapture {
 
     const readCurrentState = provider.readCurrentState.bind(provider);
     const missed = { value: false };
-    const unread = new Set<string>();
-    const readContext = { ...context, unreadKeys: unread };
+    let unread = new Set<string>();
+    const notes = new Map<string, unknown>();
     const read = (): Promise<Record<string, unknown> | undefined> => {
-      unread.clear();
-      return readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext).then(
+      return withGuardReadRetry(
+        () => {
+          // A read a failed attempt left running still writes to that attempt's set.
+          unread = new Set();
+          const readContext = { ...context, unreadKeys: unread };
+          return withTakenWriteNotes(notes, () =>
+            readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext)
+          );
+        },
+        logicalId,
+        { silent: true }
+      ).then(
         (readback) => {
           if (readback === RESOURCE_NOT_FOUND) {
             missed.value = true;
@@ -241,7 +253,7 @@ export class ObservedCapture {
     this.observedCaptureTasks.set(logicalId, promise);
     this.rereads.set(promise, {
       missed,
-      unread,
+      unread: () => unread,
       read: () => (secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read)),
     });
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
@@ -313,7 +325,7 @@ export class ObservedCapture {
               keysMissingFromIncompleteRead({ ...target, logicalId }, read, {
                 baseline: prior?.observedProperties,
                 baselineFromCloudControl: prior?.provisionedBy === 'cc-api',
-                unreadKeys: again.unread,
+                unreadKeys: again.unread(),
               })
           );
           if (missing.length === 0) return;
@@ -446,7 +458,7 @@ export class ObservedCapture {
           ]);
           settleUnreadKeysAtCapture(
             target,
-            this.rereads.get(entries[i]![1])?.unread ?? new Set(),
+            this.rereads.get(entries[i]![1])?.unread() ?? new Set(),
             since
           );
           await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed, mask);
@@ -679,7 +691,7 @@ const REREAD_DELAY_MS = 1000;
 
 interface Reread {
   missed: { value: boolean };
-  unread: ReadonlySet<string>;
+  unread: () => ReadonlySet<string>;
   read: () => Promise<Record<string, unknown> | undefined>;
 }
 

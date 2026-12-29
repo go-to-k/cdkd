@@ -129,6 +129,9 @@ import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { getLogger, releaseStdoutForPayload } from '../../../src/utils/logger.js';
 import { resetAwsClientDefaults } from '../../../src/utils/aws-client-defaults.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+guardReadRetryDelays.sleep = async () => {};
 
 interface Streams {
   stdout: string;
