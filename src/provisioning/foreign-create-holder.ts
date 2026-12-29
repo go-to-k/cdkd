@@ -9,6 +9,7 @@ import { maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
 import { isAccessDeniedError } from './name-lookup.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 
 /**
  * Refuse a create that lands on an existing object unless this stack or its own prior attempt
@@ -136,7 +137,7 @@ export async function refuseExistingOutsideStack(input: {
       `Failed to create ${logicalId}: ${input.what} already exists. Nothing was sent: no record ` +
         `of this stack names it, and AWS would answer an identical create with it, so a later ` +
         `destroy would delete it. Delete the existing one first if it is no longer used, or ` +
-        `adopt it with 'cdkd import'.`
+        `adopt it with ${proseQuoted(cdkdRemedy('cdkd import'))}.`
     ),
     resourceType,
     logicalId

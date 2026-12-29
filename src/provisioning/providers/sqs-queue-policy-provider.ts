@@ -262,6 +262,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
             false
           );
           if (shared !== 'clear') return;
+          throwIfDeadlineExpired();
           await this.clearQueuePolicy(
             queueUrl,
             resourceType,

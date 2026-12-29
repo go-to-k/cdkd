@@ -330,9 +330,9 @@ describe('every bag sent to a provider is converted through the one helper (go-t
         } else if (
           ts.isCallExpression(node) &&
           isDeleteAccess(node.expression) &&
-          file === GATE_FILE
+          (file === GATE_FILE || file === 'deployment/same-id-holder.ts')
         ) {
-          // Counted at each gated send above.
+          // Forwards its caller's bag: counted at each send that goes through it.
         } else if (
           ts.isCallExpression(node) &&
           isDeleteAccess(node.expression) &&
