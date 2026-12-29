@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import type { NestedTemplate } from '../../../src/deployment/masked-property-fingerprints/input-walk.js';
 import { markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
+import { cutSecretParameters } from '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js';
 import { spellsWholeReferences } from '../../../src/deployment/nested-output-spelling.js';
 
 const T = '{{resolve:secretsmanager:app:SecretString:pw::}}';
@@ -131,6 +132,23 @@ describe('spellsWholeReferences', () => {
     expect(judged({ Ref: 'Clear' }, 'pub')).toBe(true);
   });
 
+  it('refuses a parameter this stack was passed as a piece too short to find in its text', () => {
+    const inherited = new Map([['plain-secret', T]]);
+    const judged = (): boolean =>
+      judge({ 'Fn::Sub': '${X}|${Plain}' }, `pie|${T}`, {
+        own: { inherited, parameters: { Own: 'pie' } },
+        given: { X: { Ref: 'Own' }, Plain: T },
+        parameters: { X: 'pie', Plain: T },
+      });
+    expect(judged()).toBe(true);
+    cutSecretParameters.set(inherited, new Set(['Own']));
+    expect(judged()).toBe(false);
+  });
+
+  it('reads a parameter as bound without its edge whitespace', () => {
+    expect(judge(X, `u:${T}:w`, { given: { X: ` u:${T}:w\n` }, parameters: { X: `u:${T}:w` } })).toBe(true);
+  });
+
   it('refuses a piece the row passes, whatever its record holds', () => {
     const bound = `${T}|${PIECE}`;
     const given = { X: { 'Fn::Join': ['|', [T, { 'Fn::Select': [1, { 'Fn::Split': ['-', T] }] }]] } };
@@ -150,7 +168,7 @@ describe('spellsWholeReferences', () => {
 
   it('gives up on a text that doubles at every step', () => {
     let value: unknown = X;
-    for (let i = 0; i < 20; i++) value = { 'Fn::Sub': ['${V}${V}', { V: value }] };
+    for (let i = 0; i < 40; i++) value = { 'Fn::Sub': ['${V}${V}', { V: value }] };
     expect(judge(value, `u:${T}`)).toBe(false);
   });
 });
