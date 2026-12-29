@@ -1,3 +1,4 @@
+import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { CdkdError } from '../../utils/error-handler.js';
@@ -295,10 +296,17 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     deleteWithRollbackRetry(provider, attempt, target.logicalId, req.retry);
   return async () => {
     refuseIfHeld();
-    const answer =
-      req.marks === undefined
-        ? await retried()
-        : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
+    let answer: DeleteAnswer;
+    try {
+      answer =
+        req.marks === undefined
+          ? await retried()
+          : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
+    } catch (error) {
+      // The copy the record named is gone: another resource holds the name now.
+      if (oldCopyGoneCause(error, target.resourceType) !== undefined) retire(registry, target);
+      throw error;
+    }
     if (confirmsRemoval(answer)) retire(registry, target);
     return answer;
   };

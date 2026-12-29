@@ -8,7 +8,7 @@ import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy } from '../replay-scope.js';
-import { confirmGone, isDeleteHeld, sendGatedDelete } from '../delete-gate.js';
+import { isDeleteHeld, sendGatedDelete } from '../delete-gate.js';
 import {
   noteDeletedCopy,
   stillNamingNewCopy,
@@ -410,11 +410,6 @@ export async function finishReverseReplacement(
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {
-          confirmGone(s.movedIdCleanups, {
-            logicalId: op.logicalId,
-            physicalId: current.physicalId,
-            resourceType: current.resourceType,
-          });
           noteDeletedCopy(stateResources, op, 'gone');
           logger.warn(
             mask(

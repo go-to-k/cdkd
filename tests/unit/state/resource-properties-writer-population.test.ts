@@ -202,9 +202,14 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     why: "A deferred new copy's fallback record as a reader the left-live registry holds, never saved.",
   },
   'src/deployment/rollback-executor/left-live-seed.ts#seedMayBeLive': {
+    sites: 2,
+    kind: 'transient',
+    why: 'A copy the journal says may be live, as the left-live registry seeds it, never saved.',
+  },
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#noteRetainedCreate': {
     sites: 1,
     kind: 'transient',
-    why: "A failed create's attempt as a copy the left-live registry seeds, never saved.",
+    why: 'A Retain-kept failed CREATE with no record, as a policy copy of the registry, never saved.',
   },
   'src/deployment/rollback-executor/delete-gate.ts#registryHolders': {
     sites: 1,

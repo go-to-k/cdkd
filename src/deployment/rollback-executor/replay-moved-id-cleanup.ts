@@ -23,7 +23,7 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { replayStackMask } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
-import { confirmGone, sendGatedDelete } from './delete-gate.js';
+import { sendGatedDelete } from './delete-gate.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
@@ -834,11 +834,6 @@ export async function runMovedIdCleanups(
     } catch (deleteError) {
       const goneCause = oldCopyGoneCause(deleteError, sent.resourceType);
       if (goneCause !== undefined) {
-        confirmGone(queue, {
-          logicalId,
-          physicalId: sent.physicalId,
-          resourceType: sent.resourceType,
-        });
         logger.warn(
           mask(
             `  ⚠ Rollback: the ${sent.resourceType} ${shownLogicalId(logicalId)} moved off (${shown}) ` +

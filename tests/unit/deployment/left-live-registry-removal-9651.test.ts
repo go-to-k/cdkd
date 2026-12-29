@@ -20,25 +20,10 @@ const GATE = 'src/deployment/rollback-executor/delete-gate.ts';
  * under: the nearest enclosing `if` condition, or the early-exit `if` just before it.
  */
 const CONFIRMED: Record<string, { count: number; guard: string; why: string }> = {
-  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': {
-    count: 1,
-    guard: 'goneCause !== undefined',
-    why: "the moved-off id's delete answered gone",
-  },
-  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': {
-    count: 1,
-    guard: 'goneCause !== undefined',
-    why: "the new copy's delete answered gone",
-  },
   'src/deployment/rollback-executor/replay-reverse-replacement.ts': {
     count: 1,
     guard: "if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);",
     why: 'the survivor read found the old copy gone',
-  },
-  'src/deployment/rollback-executor/replay-failed.ts': {
-    count: 1,
-    guard: 'oldCopyGoneCause(error, op.resourceType) !== undefined',
-    why: "the failed CREATE's delete answered gone",
   },
   'src/deployment/rollback-executor/in-update-repoint.ts': {
     count: 1,

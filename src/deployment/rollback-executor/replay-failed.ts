@@ -1,4 +1,3 @@
-import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import { seedMayBeLive } from './left-live-seed.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
@@ -34,7 +33,7 @@ import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-cl
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
-import { confirmGone, gatedDeleteSend } from './delete-gate.js';
+import { gatedDeleteSend } from './delete-gate.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
@@ -534,42 +533,30 @@ export async function replayFailedOperationsUnbound(
             retry: { logger, isInterrupted: options.isInterrupted, mask, removeProtection },
             marks: { marks: failedCreateRecord && ctx.deleteMarks },
           });
-          const failedCreateDelete = await (
-            options.ownDeadline === true
-              ? withOwnDeleteDeadline(
-                  {
-                    logicalId: op.logicalId,
+          const failedCreateDelete = await (options.ownDeadline === true
+            ? withOwnDeleteDeadline(
+                {
+                  logicalId: op.logicalId,
+                  resourceType: op.resourceType,
+                  region: ctx.region,
+                  minTimeoutMs: deleteMinTimeoutMs({
+                    providerRegistry: ctx.providerRegistry,
+                    provider,
                     resourceType: op.resourceType,
-                    region: ctx.region,
-                    minTimeoutMs: deleteMinTimeoutMs({
-                      providerRegistry: ctx.providerRegistry,
-                      provider,
-                      resourceType: op.resourceType,
-                      provisionedBy: deleteProvisionedBy,
-                      context: {
-                        ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-                        ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-                        ...(removeProtection && { removeProtection: true }),
-                        deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
-                      },
-                    }),
-                    label: `Partially-created ${shownLogicalId(op.logicalId)}`,
-                    warn: (message) => logger.warn(mask(message)),
-                  },
-                  sendFailedCreateDelete
-                )
-              : sendFailedCreateDelete()
-          ).catch((error: unknown) => {
-            // AWS answered it absent: the seeded copy is gone, whatever the op's outcome.
-            if (oldCopyGoneCause(error, op.resourceType) !== undefined) {
-              confirmGone(options.movedIdCleanups, {
-                logicalId: op.logicalId,
-                physicalId: op.physicalId!,
-                resourceType: op.resourceType,
-              });
-            }
-            throw error;
-          });
+                    provisionedBy: deleteProvisionedBy,
+                    context: {
+                      ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+                      ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+                      ...(removeProtection && { removeProtection: true }),
+                      deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+                    },
+                  }),
+                  label: `Partially-created ${shownLogicalId(op.logicalId)}`,
+                  warn: (message) => logger.warn(mask(message)),
+                },
+                sendFailedCreateDelete
+              )
+            : sendFailedCreateDelete());
           throwIfDeleteSkipped(
             failedCreateDelete,
             op.logicalId,
