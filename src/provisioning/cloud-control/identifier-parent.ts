@@ -59,12 +59,12 @@ export function identifierParentsOf(resourceType: string): IdentifierParent[] {
   });
 }
 
-/** Whole-token match: neither `prod-2` nor `prod.v2` names `prod`, but `prod.` ending a sentence does. */
+/** Whether the text holds the value as a word of its own, not as part of a longer id or path. */
 function names(text: string, value: string): boolean {
   for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1)) {
-    const before = text.slice(0, at);
-    const after = text.slice(at + value.length);
-    if (!/[\w-][.]?$/.test(before) && !/^[.]?[\w-]/.test(after)) return true;
+    const opens = /(?:^|[\s'"`([{<=,])$/.test(text.slice(0, at));
+    const closes = /^(?:$|[\s'"`)\]}>,;]|[.:](?:\s|$))/.test(text.slice(at + value.length));
+    if (opens && closes) return true;
   }
   return false;
 }
@@ -89,7 +89,7 @@ export async function namedParentIsGone(
   for (const { index, parentType } of identifierParentsOf(resourceType)) {
     const parentId = segments[index]!;
     if (parentId === '' || !names(handlerMessage, parentId)) continue;
-    if (segments.some((own, i) => i !== index && (own === '' || names(handlerMessage, own)))) {
+    if (segments.some((own, i) => i !== index && (own === '' || handlerMessage.includes(own)))) {
       continue;
     }
     try {

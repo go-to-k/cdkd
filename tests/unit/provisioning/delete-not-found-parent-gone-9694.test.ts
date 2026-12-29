@@ -93,6 +93,10 @@ describe('a maintenance window task whose window was deleted by hand', () => {
     ['names nothing', 'Not found (Service: Ssm)', 'Task'],
     ['names a longer id', `Maintenance window ${WINDOW_ID}ff does not exist`, 'Task'],
     ['names a dotted id', `Maintenance window ${WINDOW_ID}.v2 does not exist`, 'Task'],
+    ['names a path below the id', `Maintenance window "${WINDOW_ID}/a" does not exist`, 'Task'],
+    ['names a path ending in the id', `Maintenance window "/a/${WINDOW_ID}" does not exist`, 'Task'],
+    ['names the id inside an ARN', `arn:aws:ssm:us-east-1::window:${WINDOW_ID} does not exist`, 'Task'],
+    ['names the id before two dots', `Maintenance window ${WINDOW_ID}..v2 does not exist`, 'Task'],
     ['quotes the whole identifier', `Resource with identifier '${TASK_ID}' was not found.`, 'Task'],
     ['is about the task in the window', `Task ${TASK_ID.split('|')[1]} not in ${WINDOW_ID}`, 'Task'],
     ['names it only through the logical id', 'Not found (Service: Ssm)', WINDOW_ID],
@@ -139,7 +143,7 @@ describe('every composite identifier that names a parent', () => {
   );
 
   it('covers the population the registry gives', () => {
-    expect(children.length).toBeGreaterThanOrEqual(145);
+    expect(children.length).toBeGreaterThanOrEqual(152);
     expect(children).toContainEqual({ type: TASK, index: 0, parentType: WINDOW });
   });
 
