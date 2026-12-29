@@ -111,8 +111,13 @@ describe('a completed update whose records compare equal under the mask', () => 
     });
   });
 
-  it('takes an unnamed reference text as no evidence', () => {
-    expect(verdict(spelledAs('x,?y'), spelledAs('x,z'))).toBe('skip-already-done');
+  it.each([
+    ['x,?y', 'x,z', 'skip-already-done'],
+    ['?y,x', '?y,z', 'revert'],
+    ['?y,x', 'x,?y', 'skip-already-done'],
+  ])('reads reference texts %s and %s as %s', (before, now, expected) => {
+    expect(verdict(spelledAs(before), spelledAs(now))).toBe(expected);
+    expect(verdict(spelledAs(now), spelledAs(before))).toBe(expected);
   });
 
   it('takes one moved parameter of several, and none from another MAC key', () => {
