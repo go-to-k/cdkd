@@ -91,7 +91,10 @@ export async function runCleanupPhase(
   const retryCarried =
     sendable.length === 0
       ? undefined
-      : carriedSupersededRetrier(engine, host, resources, { waitInUse: releasedSomething });
+      : carriedSupersededRetrier(engine, host, resources, {
+          waitInUse: releasedSomething,
+          stackName,
+        });
   const stillListed = (entry: SupersededResourceRecord): boolean =>
     supersededResourcesOf(host).some((row) => sameSuperseded(row, entry));
   const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => {

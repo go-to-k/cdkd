@@ -6,6 +6,7 @@ export interface StackRecordsView {
   readonly stackName?: string;
   /** A rollback: the stacks end with the records they started from. */
   readonly replaying?: true;
+  readonly destroying?: true;
   readonly ccCreateKeys?: CcCreateKeys;
   /** Only the current create-first call may match this unsettled holder. */
   readonly replacing?: readonly [string, ResourceState];
@@ -279,6 +280,7 @@ export function destroyStackRecordsView(records: Record<string, ResourceState>):
   // Bound around the delete of a nested stack: a rollback destroys the one it had created.
   const replaying = getStackRecords()?.replaying;
   return {
+    destroying: true,
     ...(replaying === true && { replaying }),
     runKey: records,
     live: () => Object.entries(records),

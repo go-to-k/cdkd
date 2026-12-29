@@ -7,6 +7,7 @@ import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   deployStackRecordsView,
   destroyStackRecordsView,
+  getStackRecords,
   replayStackRecordsView,
   type StackRecordsView,
   withStackRecords,
@@ -204,5 +205,100 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
     const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record(ENTRY, 'a') });
     const saved = new Proxy({}, { get: () => { throw new Error('unreadable'); } });
     await expect(deleteFrom({ saved, views: { P: parent } }, 'P', parent, ENTRY, 'a')).rejects.toThrow('unreadable');
+  });
+
+  it('finds the holder below a nested stack that is still being updated', async () => {
+    const moved = { Moved: record(ASSOCIATION, 'rtbassoc-1') };
+    const root = { C: row('P~C') };
+    const child = deploying({ G: row('P~C~G') }, { G: row('P~C~G'), ...moved });
+    const updating = deployStackRecordsView(root, root, new Set(), () => true);
+    const registered = { P: updating, 'P~C': child, 'P~C~G': deploying(moved, {}) };
+    const one = await deleteFrom({ saved: {}, views: registered }, 'P~C', child, ASSOCIATION, 'rtbassoc-1');
+    expect(one.sent).toBe(false);
+    const { 'P~C~G': _ran, ...others } = registered;
+    const two = await deleteFrom({ saved: { 'P~C~G': moved }, views: others }, 'P~C', child, ASSOCIATION, 'rtbassoc-1');
+    expect(two).toEqual({ sent: false, read: ['P~C~G'] });
+  });
+
+  it('asks a nested stack whose row is being updated before its own deploy registered', async () => {
+    const both = { C: row('P~C'), Moved: record(ASSOCIATION, 'rtbassoc-1') };
+    const parent = deployStackRecordsView(both, both, new Set(), () => true);
+    const tree = { saved: { 'P~C': { Moved: both.Moved } }, views: { P: parent } };
+    expect((await deleteFrom(tree, 'P', parent, ASSOCIATION, 'rtbassoc-1')).sent).toBe(false);
+  });
+
+  it('asks a nested stack being created, which no record names yet', async () => {
+    const moved = { Moved: record(ASSOCIATION, 'rtbassoc-1') };
+    const parent = deployStackRecordsView({ ...moved }, moved, new Set(), () => true);
+    const views = { P: parent, 'P~New': deploying(moved, {}) };
+    expect((await deleteFrom({ saved: {}, views }, 'P', parent, ASSOCIATION, 'rtbassoc-1')).sent).toBe(false);
+  });
+
+  it('does not ask a nested stack this deploy removes, whose row is still recorded', async () => {
+    const moved = { Moved: record(ENTRY, 'a') };
+    const before = { C: row('P~C'), ...moved };
+    const parent = deployStackRecordsView({ ...before }, before, new Set(['C', 'Moved']));
+    const tree = { saved: { 'P~C': moved }, views: { P: parent } };
+    expect(await deleteFrom(tree, 'P', parent, ENTRY, 'a')).toEqual({ sent: true, read: [] });
+  });
+
+  it('leaves an old copy a nested stack took over when a deploy without changes retries its delete', async () => {
+    const moved = { Moved: record(ENTRY, 'a') };
+    const retry: StackRecordsView = { stackName: 'P', live: () => [], survivors: () => [['C', row('P~C')]] };
+    const result = await deleteFrom({ saved: { 'P~C': moved }, noDeploy: true }, 'P', retry, ENTRY, 'a');
+    expect(result).toEqual({ sent: false, read: ['P~C'] });
+  });
+
+  it("asks the root's records for a nested stack's old copy retried in the root's context", async () => {
+    const root = deploying({ C: row('P~C'), Moved: record(ENTRY, 'a') }, { C: row('P~C') });
+    const retry: StackRecordsView = { stackName: 'P~C', live: () => [], survivors: () => [] };
+    const result = await deleteFrom({ saved: {}, views: { P: root } }, 'P', retry, ENTRY, 'a');
+    expect(result.sent).toBe(false);
+  });
+
+  it('reads a saved state again at each step of a rollback, which changes it', async () => {
+    const saved: Record<string, Bag> = { 'P~C': { Moved: record(ENTRY, 'a') } };
+    const view = replayStackRecordsView({ C: row('P~C') });
+    expect((await deleteFrom({ saved, noDeploy: true }, 'P', view, ENTRY, 'a')).sent).toBe(false);
+    saved['P~C'] = {};
+    expect((await deleteFrom({ saved, noDeploy: true }, 'P', view, ENTRY, 'a')).sent).toBe(true);
+  });
+
+  it("answers whether another stack's holder was written by this deploy", async () => {
+    const TYPE = 'AWS::SQS::QueuePolicy';
+    const bag = { Moved: record(TYPE, 'q') };
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), ...bag });
+    const child = { ...deploying(bag, {}), writtenFreshThisRun: (lid: string) => lid === 'Moved' };
+    const fresh: unknown[] = [];
+    await deleteFrom({ saved: {}, views: { P: parent, 'P~C': child } }, 'P', parent, TYPE, 'q', () => {
+      const view = getStackRecords();
+      for (const id of ['P~C/Moved', 'P~C/Other', 'P~D/Moved']) fresh.push(view?.writtenFreshThisRun?.(id));
+    });
+    expect(fresh).toEqual([true, false, false]);
+  });
+
+  it('does not read a nested stack for a plain destroy, and reads again after a failed read', async () => {
+    const whole = destroyStackRecordsView({ C: { ...row('P~C'), deletionPolicy: 'Retain' }, Moved: record(ENTRY, 'a') });
+    const saved = { 'P~C': { Moved: record(ENTRY, 'a') } };
+    expect(await deleteFrom({ saved, noDeploy: true }, 'P', whole, ENTRY, 'a')).toEqual({ sent: true, read: [] });
+
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record(ENTRY, 'a') });
+    const getState = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('SlowDown'))
+      .mockResolvedValue({ state: { resources: saved['P~C'] }, etag: 'e' });
+    const context = { parentStackName: 'P', parentRegion: 'us-east-1', stateBackend: { getState } };
+    const queue = new NestedCleanupQueue();
+    queue.tree.views.set('P', parent);
+    const provider = { delete: vi.fn() } as unknown as ResourceProvider;
+    const send = (): Promise<unknown> =>
+      withNestedStackContext(context as unknown as NestedStackProviderContext, () =>
+        withNestedCleanupQueue(queue, () =>
+          withStackRecords(parent, () => leavingSharedIds(provider, {}).delete('Moved', 'a', ENTRY, {}))
+        )
+      );
+    await expect(send()).rejects.toThrow('SlowDown');
+    await expect(send()).resolves.toMatchObject({ handedOver: true });
+    expect(provider.delete).not.toHaveBeenCalled();
   });
 });

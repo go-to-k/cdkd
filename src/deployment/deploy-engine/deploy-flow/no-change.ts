@@ -180,7 +180,8 @@ export async function deployWithoutChanges(
             currentState.resources,
             currentState
           ),
-          currentState.resources
+          currentState.resources,
+          { stackName }
         );
       }
     )
@@ -195,7 +196,8 @@ export async function deployWithoutChanges(
             currentState.resources,
             currentState
           ),
-          currentState.resources
+          currentState.resources,
+          { stackName }
         );
     // The held-credential check may drop a row without a delete.
     const rowsAfter = supersededResourcesOf(currentState);

@@ -6,13 +6,13 @@ import { getStackRecords, type StackRecordsView } from './stack-records-scope.js
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-const savedByReplay = new WeakMap<object, Map<string, Promise<Records>>>();
-
-function savedStatesOf(replay: StackRecordsView): Map<string, Promise<Records>> {
-  const key = replay.runKey ?? replay;
-  const saved = savedByReplay.get(key) ?? new Map<string, Promise<Records>>();
-  savedByReplay.set(key, saved);
-  return saved;
+/** Includes the row of a nested stack still being written, whose own stacks already hold records. */
+function nestedStacksOf(stack: string, records: Records, view?: StackRecordsView): string[] {
+  const removed = new Set([...(view?.removing?.() ?? [])].map(([logicalId]) => logicalId));
+  const written = [...(view?.recorded?.() ?? [])].filter(([logicalId]) => !removed.has(logicalId));
+  return [...records, ...written]
+    .filter(([, record]) => record.resourceType === NESTED_STACK_TYPE)
+    .map(([logicalId]) => `${stack}~${logicalId}`);
 }
 
 /**
@@ -25,11 +25,11 @@ async function otherStacksRecords(): Promise<Records> {
   const own = getStackRecords();
   if (context === undefined || own === undefined) return [];
   const tree = getNestedCleanupQueue()?.tree;
-  // A replay without a deploy around it has only the saved states.
-  if (tree === undefined && own.replaying !== true) return [];
+  if (tree === undefined && own.destroying === true && own.replaying !== true) return [];
   const self = own.stackName ?? context.parentStackName;
   const views = tree?.views ?? new Map<string, StackRecordsView>();
-  const saved = tree?.saved ?? savedStatesOf(own);
+  // Without a deploy around it, a replay changes the saved states as it goes: read them each time.
+  const saved = tree?.saved ?? new Map<string, Promise<Records>>();
 
   const recordsOf = (stack: string): Promise<Records> => {
     const view = stack === self ? own : views.get(stack);
@@ -50,19 +50,19 @@ async function otherStacksRecords(): Promise<Records> {
   };
 
   const out: Array<readonly [string, ResourceState]> = [];
+  const seen = new Set<string>();
   const walk = async (stack: string): Promise<void> => {
+    if (seen.has(stack)) return;
+    seen.add(stack);
     const records = await recordsOf(stack);
     if (stack !== self) {
       // A moved construct can keep its logical id.
       for (const [logicalId, record] of records) out.push([`${stack}/${logicalId}`, record]);
     }
-    await Promise.all(
-      records
-        .filter(([, record]) => record.resourceType === NESTED_STACK_TYPE)
-        .map(([logicalId]) => walk(`${stack}~${logicalId}`))
-    );
+    const view = stack === self ? own : views.get(stack);
+    await Promise.all(nestedStacksOf(stack, records, view).map(walk));
   };
-  await walk(self.split('~')[0]!);
+  await Promise.all([self.split('~')[0]!, ...views.keys()].map(walk));
   return out;
 }
 
@@ -77,5 +77,14 @@ export async function treeRecordsFor(resourceType: string): Promise<StackRecords
   }
   const others = await otherStacksRecords();
   if (others.length === 0) return own;
-  return { ...own, survivors: () => [...own.survivors(), ...others] };
+  const views = getNestedCleanupQueue()?.tree.views;
+  return {
+    ...own,
+    survivors: () => [...own.survivors(), ...others],
+    writtenFreshThisRun: (holder) => {
+      const at = holder.indexOf('/');
+      const view = at < 0 ? own : views?.get(holder.slice(0, at));
+      return view?.writtenFreshThisRun?.(holder.slice(at + 1)) === true;
+    },
+  };
 }
