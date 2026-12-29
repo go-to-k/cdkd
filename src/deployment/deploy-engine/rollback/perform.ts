@@ -207,7 +207,10 @@ async function performRollbackBody(
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState, {
     failedOperations,
-    journaled: journaledCopiesOf([{ operations: completedOperations, failedOperations }]),
+    journaled: journaledCopiesOf([
+      ...(deps.ccCreateSegments?.() ?? []),
+      { operations: completedOperations, failedOperations },
+    ]),
     mayHold: (logicalId) =>
       unsettledRevert !== undefined &&
       (unsettledRevert.stillRunning(logicalId) !== undefined ||

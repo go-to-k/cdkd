@@ -147,7 +147,7 @@ describe('the automatic rollback holds what an unreverted failed update reads (#
 });
 
 /** X's revert is sent but AWS still reads back what the attempt sent, so X stays unproven. */
-async function savedReads(replacedT: boolean): Promise<LeftLiveRead[]> {
+async function savedReads(replacedT: boolean, olderSegment = false): Promise<LeftLiveRead[]> {
   const provider = {
     create: vi.fn(async () => ({ physicalId: 't-re', attributes: {} })),
     delete: vi.fn(async () => undefined),
@@ -171,6 +171,20 @@ async function savedReads(replacedT: boolean): Promise<LeftLiveRead[]> {
     {},
     'us-east-1'
   );
+  // `olderSegment`: the spelled copy is a failed CREATE of T only an earlier pending segment names.
+  if (olderSegment) {
+    engine.replacementRun.ccCreateSegments = [
+      {
+        timestamp: 1,
+        reason: 'no-rollback-failure',
+        initialDeploy: false,
+        operations: [],
+        failedOperations: [
+          { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 't-older' },
+        ],
+      },
+    ] as never;
+  }
   const param = (physicalId: string): ResourceState => ({
     physicalId,
     resourceType: TYPE,
@@ -209,9 +223,9 @@ async function savedReads(replacedT: boolean): Promise<LeftLiveRead[]> {
     provisionedBy: 'sdk',
     physicalId: 'x-1',
     previousState: x('a', []),
-    attemptedProperties: { Type: 'String', Value: replacedT ? 't-old' : 'b' },
+    attemptedProperties: { Type: 'String', Value: olderSegment ? 't-older' : replacedT ? 't-old' : 'b' },
     acceptedWrite: true,
-    reads: replacedT ? [] : ['T'],
+    reads: replacedT || olderSegment ? [] : ['T'],
   };
   const stateResources: Record<string, ResourceState> = {
     T: param(t.physicalId!),
@@ -258,5 +272,9 @@ describe('the automatic rollback saves the reads of a failed update it leaves un
 
   it('saves the resource whose copy, named only by the journal, the sent value spells', async () => {
     expect(await savedReads(true)).toContainEqual(readOfT);
+  });
+
+  it('saves the resource whose copy only an earlier pending segment names, when the sent value spells it', async () => {
+    expect(await savedReads(false, true)).toContainEqual(readOfT);
   });
 });
