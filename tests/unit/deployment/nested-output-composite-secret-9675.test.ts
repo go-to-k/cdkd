@@ -177,6 +177,33 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
   });
 });
 
+describe("an older cdkd's row that holds the output as the mask", () => {
+  it('refuses an unchanged deploy, sends nothing it cannot compare, then follows the output', async () => {
+    const shape = 'a grandchild output';
+    const w = older(shape);
+    const refused = (await w.deploy(templateOf(w, shape))) as Error;
+    expect((refused.cause as Error).message).toContain('holds only the redaction mask');
+    const { out, spelled } = SHAPES[shape]!;
+    const text = spelled.replaceAll(TOKEN, PLAIN);
+    const before = structuredClone(sentTo(w, 'K'));
+    const deployWith = async (added: string): Promise<void> => {
+      SHAPES[shape]!.out = { 'Fn::Join': ['', [added, out]] };
+      try {
+        expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
+      } finally {
+        SHAPES[shape]!.out = out;
+      }
+    };
+    await deployWith('new-');
+    expect(sentTo(w, 'K')).toEqual(before);
+    expect(variablesOf(w)['B']).toBe('***');
+    await deployWith('newer-');
+    expect(sentTo(w, 'K')['B']).toBe(`newer-${text}`);
+    expect(variablesOf(w)['B']).toBe(`newer-${spelled}`);
+    expect(await readRoot(w)).toBe(`newer-${text}`);
+  });
+});
+
 describe('a deploy that fails before it changes the nested stack', () => {
   it('leaves the outputs of the row readable for the template it replaced', async () => {
     const shape = 'text around a passed text';
