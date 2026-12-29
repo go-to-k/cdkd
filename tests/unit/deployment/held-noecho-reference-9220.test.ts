@@ -554,6 +554,33 @@ describe('a custom resource', () => {
     expect(warnings()).toEqual([]);
   });
 
+  it('is journaled as an update that sent nothing', async () => {
+    const world = await deployed(SECRET);
+    const template = custom(SECRET);
+    (template['Resources'] as Bag)['Fails'] = { Type: FUNCTION, Properties: { Role: 'r' } };
+    const update = vi.fn();
+    const run = await deployOnce({
+      template,
+      resources: world.state!.resources,
+      options: { noRollback: true },
+      provider: {
+        // After R, which the same level runs, is done.
+        create: async () => {
+          await new Promise((done) => setTimeout(done, 100));
+          throw new Error('refused by AWS');
+        },
+        update,
+        readCurrentState: async () => undefined,
+      },
+    });
+    expect(String(run.thrown)).toContain('Fails');
+    expect(update).not.toHaveBeenCalled();
+    const ops = run.journal
+      .flat()
+      .flatMap((arg) => ((arg as { operations?: Bag[] } | undefined)?.operations ?? []) as Bag[]);
+    expect(ops.filter((op) => op['logicalId'] === 'R')).toMatchObject([{ nothingSent: true }]);
+  });
+
   it('is refused when it changes', async () => {
     const world = await deployed(SECRET);
     const run = await world.deploy(custom(SECRET, { Other: 'new' }));

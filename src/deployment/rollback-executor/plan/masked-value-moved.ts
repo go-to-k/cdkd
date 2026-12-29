@@ -2,8 +2,11 @@ import type { ResourceState } from '../../../types/state.js';
 import {
   maskedPropertyFingerprintsOf,
   maskedPropertyInputFingerprintsOf,
+  splitReferenceFingerprint,
 } from '../../masked-property-fingerprints/records.js';
-import { noEchoValueMacsOf, parseNoEchoMac } from '../../noecho-value-macs.js';
+import { maskedPropertyReferenceFingerprintsOf } from '../../masked-property-fingerprints/public-references.js';
+import { spelledReferencesDiffer } from '../../masked-property-fingerprints/spelled-references.js';
+import { noEchoValueMacsOf, parseNoEchoMac, passedSecretMacsOf } from '../../noecho-value-macs.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 
 type Evidence = Pick<
@@ -11,8 +14,24 @@ type Evidence = Pick<
   | 'properties'
   | 'maskedPropertyFingerprints'
   | 'maskedPropertyInputFingerprints'
+  | 'maskedPropertyReferenceFingerprints'
+  | 'maskedPropertySpelledFingerprints'
   | 'noEchoValueMacs'
 >;
+
+const EVIDENCE: ReadonlyArray<(record: Evidence, key: string) => string | undefined> = [
+  (record, key) => maskedPropertyFingerprintsOf(record).get(key),
+  (record, key) => maskedPropertyInputFingerprintsOf(record).get(key),
+  (record, key) =>
+    splitReferenceFingerprint(maskedPropertyReferenceFingerprintsOf(record).get(key) ?? '')?.digest,
+];
+
+const MACS: ReadonlyArray<
+  (record: Evidence, key: string) => ReadonlyMap<string, string> | undefined
+> = [
+  (record, key) => noEchoValueMacsOf(record).get(key),
+  (record, key) => passedSecretMacsOf(record).get(key)?.macs,
+];
 
 /**
  * Whether two records whose properties compare equal were sent different values under a mask.
@@ -20,22 +39,17 @@ type Evidence = Pick<
  * that as a move would replay it on every resume.
  */
 export function maskedValueMoved(current: Evidence, previous: Evidence): boolean {
-  const masked = Object.entries(current.properties ?? {}).flatMap(([key, value]) =>
-    mentionsMask(value) ? [key] : []
-  );
-  if (masked.length === 0) return false;
-  const texts = [maskedPropertyFingerprintsOf(current), maskedPropertyFingerprintsOf(previous)];
-  const inputs = [
-    maskedPropertyInputFingerprintsOf(current),
-    maskedPropertyInputFingerprintsOf(previous),
-  ];
-  const [macsNow, macsBefore] = [noEchoValueMacsOf(current), noEchoValueMacsOf(previous)];
-  return masked.some(
-    (key) =>
-      [texts, inputs].some(([now, before]) => bothDiffer(now!.get(key), before!.get(key))) ||
-      [...(macsNow.get(key) ?? [])].some(([parameter, mac]) =>
-        macsDiffer(mac, macsBefore.get(key)?.get(parameter))
-      )
+  return Object.entries(current.properties ?? {}).some(
+    ([key, value]) =>
+      mentionsMask(value) &&
+      (EVIDENCE.some((of) => bothDiffer(of(current, key), of(previous, key))) ||
+        spelledReferencesDiffer(current, previous, key) ||
+        MACS.some((of) => {
+          const before = of(previous, key);
+          return [...(of(current, key) ?? [])].some(([parameter, mac]) =>
+            macsDiffer(mac, before?.get(parameter))
+          );
+        }))
   );
 }
 

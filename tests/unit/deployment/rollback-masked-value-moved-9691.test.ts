@@ -25,6 +25,9 @@ const inputs = (value: string, of: string): string => `inputs-sha256:${value}+${
 
 interface Sent {
   text?: string;
+  refs?: string;
+  spelled?: string;
+  passed?: Record<string, string>;
   inputs?: string;
   macs?: Record<string, string>;
 }
@@ -41,7 +44,24 @@ const record = (sent: Sent, properties: Record<string, unknown>): ResourceState 
     ...(sent.inputs !== undefined && {
       maskedPropertyInputFingerprints: { Data: inputs(sent.inputs, sent.text ?? '') },
     }),
-    ...(sent.macs !== undefined && { noEchoValueMacs: { Data: sent.macs } }),
+    ...(sent.refs !== undefined && {
+      maskedPropertyReferenceFingerprints: { Data: `refs-sha256:${sent.refs}+${text(sent.text!)}` },
+    }),
+    ...(sent.spelled !== undefined && {
+      maskedPropertySpelledFingerprints: {
+        Data: `spelled-sha256:${sent.spelled}+${inputs(sent.inputs!, sent.text!)}`,
+      },
+    }),
+    ...((sent.macs ?? sent.passed) !== undefined && {
+      noEchoValueMacs: {
+        Data: {
+          ...sent.macs,
+          ...(sent.passed && {
+            'cdkd:passed': { fingerprint: inputs('i', 't'), macs: sent.passed },
+          }),
+        },
+      },
+    }),
   }) as ResourceState;
 
 const masked = { Name: 'n', Data: { Kind: 'k', UserData: '***' } };
@@ -57,9 +77,13 @@ const opOf = (previous: ResourceState) => ({
 const verdict = (before: Sent, now: Sent, properties: Record<string, unknown> = masked) =>
   classifyRollbackOp(opOf(record(before, properties)), { R: record(now, properties) }, new Set());
 
-const values: Record<'text' | 'inputs' | 'macs', { one: Sent; other: Sent }> = {
+const spelledAs = (spelled: string): Sent => ({ text: 'a', inputs: '1', spelled });
+const values: Record<'text' | 'inputs' | 'refs' | 'spelled' | 'macs' | 'passed', { one: Sent; other: Sent }> = {
   text: { one: { text: 'a' }, other: { text: 'b' } },
   inputs: { one: { text: 'a', inputs: '1' }, other: { text: 'a', inputs: '2' } },
+  refs: { one: { text: 'a', refs: '1' }, other: { text: 'a', refs: '2' } },
+  spelled: { one: spelledAs('x,y'), other: spelledAs('x,z') },
+  passed: { one: { passed: { Tok: mac('old') } }, other: { passed: { Tok: mac('new') } } },
   macs: { one: { macs: { Tok: mac('old') } }, other: { macs: { Tok: mac('new') } } },
 };
 
@@ -76,9 +100,19 @@ describe('a completed update whose records compare equal under the mask', () => 
       expect(verdict(one, {})).toBe('skip-already-done');
       expect(verdict({}, other)).toBe('skip-already-done');
     });
+    it('is already reverted where the deploy sent nothing', () => {
+      const op = { ...opOf(record(one, masked)), nothingSent: true as const };
+      expect(classifyRollbackOp(op, { R: record(other, masked) }, new Set())).toBe(
+        'skip-already-done'
+      );
+    });
     it('is already reverted where no property holds a mask', () => {
       expect(verdict(one, other, { Name: 'n', Data: { Kind: 'k' } })).toBe('skip-already-done');
     });
+  });
+
+  it('takes an unnamed reference text as no evidence', () => {
+    expect(verdict(spelledAs('x,?y'), spelledAs('x,z'))).toBe('skip-already-done');
   });
 
   it('takes one moved parameter of several, and none from another MAC key', () => {
@@ -120,7 +154,11 @@ describe('replaying it', () => {
   });
 
   it('leaves the value AWS holds, and a resumed run does not replay it', async () => {
-    const { result, state, op } = await replay({ Name: 'n', Data: { Kind: 'k', UserData: 'live-value-9691' } });
+    const live = { Name: 'n', Data: { Kind: 'k', UserData: 'live-value-9691' } };
+    const { provider, result, state, op } = await replay(live);
+    expect(provider.update).toHaveBeenCalledOnce();
+    const [, , , desired, before] = provider.update.mock.calls[0] as unknown[];
+    expect([desired, before]).toEqual([live, live]);
     expect(result.failures).toBe(0);
     expect(JSON.stringify(state)).not.toContain('live-value-9691');
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-already-done');

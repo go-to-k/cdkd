@@ -439,7 +439,7 @@ export function classifyRollbackOp(
       withoutChildRecordMark(op.resourceType, op.previousState.properties)
     ) &&
     unsettledPropertiesOf(current).size === 0 &&
-    !maskedValueMoved(current, op.previousState) &&
+    (op.nothingSent === true || !maskedValueMoved(current, op.previousState)) &&
     !childMovedUnderSameRow(op, op.previousState)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';

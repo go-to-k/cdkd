@@ -61,7 +61,7 @@ cleanup() {
   set +eu
   if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] \
     && aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes \
       || echo "    cleanup: 'state destroy ${STACK}' failed; its state file is kept" >&2
   fi
   set -eu
@@ -141,7 +141,7 @@ assert_equal "Phase 4: Plain's user data" "made-up-token-one" "$(live_user_data 
 assert_equal "Phase 4: Script's user data" "$(script_text one made-up-token-one)" "$(live_user_data "${SCRIPT}")"
 
 echo "==> Phase 5: destroy"
-run_cdkd destroy --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for id in "${PLAIN}" "${SCRIPT}"; do
   assert_gone "launch template ${id} still exists after destroy" \
     aws ec2 describe-launch-templates --launch-template-ids "${id}" --region "${REGION}"
