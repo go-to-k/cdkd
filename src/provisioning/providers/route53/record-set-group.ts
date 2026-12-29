@@ -365,7 +365,7 @@ async function applyRecordSetGroupUpdate(
       if (JSON.stringify(before) !== JSON.stringify(desired)) {
         if (
           context?.replayingState === true &&
-          (await leftToKeptHolder(this, logicalId, resourceType, hostedZoneId, record))
+          (await leftToKeptHolder(desired, this, logicalId, resourceType, hostedZoneId, record))
         ) {
           continue;
         }

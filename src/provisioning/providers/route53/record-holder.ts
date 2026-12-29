@@ -169,6 +169,7 @@ async function nameInRollback(
  * declares something else.
  */
 export async function leftToKeptHolder(
+  restored: ResourceRecordSet,
   ...args: Parameters<typeof nameInRollback>
 ): Promise<boolean> {
   const { keptByReplay, revertedByReplay } = getStackRecords() ?? {};
@@ -177,8 +178,7 @@ export async function leftToKeptHolder(
     ...args,
     (lid) => keptByReplay(lid) && revertedByReplay?.(lid) !== true
   );
-  const [provider, logicalId, , , record] = args;
-  const restored = provider.buildResourceRecordSet(recordBag(record));
+  const [provider, logicalId] = args;
   // A zone known only as a mask is no proof that it is the same record.
   const keeper = holders.find(
     ([, { properties = {} }]) =>

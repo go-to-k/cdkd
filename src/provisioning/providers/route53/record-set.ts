@@ -186,47 +186,47 @@ export async function updateRecordSet(
   );
   // A state-borne update writes to the id's zone: re-resolving a name could only refuse or guess.
   const recordedComposite = parseRecordSetCompositeId(physicalId);
-  const hostedZoneId =
-    stateBorne &&
-    recordedComposite &&
-    !zoneReferenceChanged(previousProperties, properties) &&
-    this.compositeAgreesWithTemplate(recordedComposite, previousProperties)
-      ? recordedComposite.hostedZoneId
-      : await this.resolveHostedZoneId(properties, logicalId, resourceType, physicalId, {
-          requireUnambiguousZoneName: true,
-        }).catch((error: unknown) => {
-          throw beforeAnyWrite(logicalId, error);
-        });
-
-  // Switching HostedZoneName/HostedZoneId is not a replacement; another zone here would leave the
-  // old record live and untracked.
-  if (zoneReferenceChanged(previousProperties, properties)) {
-    const parsed = parseRecordSetCompositeId(physicalId);
-    const recordedZone =
-      parsed && this.compositeAgreesWithTemplate(parsed, previousProperties)
-        ? parsed.hostedZoneId
-        : await recordedZoneForSwitch(
-            this,
-            previousProperties,
-            logicalId,
-            resourceType,
-            physicalId,
-            'Record set'
-          ).catch((error: unknown) => {
-            throw beforeAnyWrite(logicalId, error);
+  let hostedZoneId: string;
+  try {
+    hostedZoneId =
+      stateBorne &&
+      recordedComposite &&
+      !zoneReferenceChanged(previousProperties, properties) &&
+      this.compositeAgreesWithTemplate(recordedComposite, previousProperties)
+        ? recordedComposite.hostedZoneId
+        : await this.resolveHostedZoneId(properties, logicalId, resourceType, physicalId, {
+            requireUnambiguousZoneName: true,
           });
-    if (bareHostedZoneId(recordedZone) !== bareHostedZoneId(hostedZoneId)) {
-      const refusal = new ProvisioningError(
-        `Record set ${logicalId}: the template's hosted zone (${hostedZoneId}) is not the one ` +
-          `the record is in (${recordedZone}). Moving a record to another zone replaces it: ` +
-          `name the new zone with the key the record already uses (HostedZoneId or ` +
-          `HostedZoneName) so cdkd plans the replacement.`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-      throw beforeAnyWrite(logicalId, refusal);
+
+    // Switching HostedZoneName/HostedZoneId is not a replacement; another zone here would leave the
+    // old record live and untracked.
+    if (zoneReferenceChanged(previousProperties, properties)) {
+      const parsed = parseRecordSetCompositeId(physicalId);
+      const recordedZone =
+        parsed && this.compositeAgreesWithTemplate(parsed, previousProperties)
+          ? parsed.hostedZoneId
+          : await recordedZoneForSwitch(
+              this,
+              previousProperties,
+              logicalId,
+              resourceType,
+              physicalId,
+              'Record set'
+            );
+      if (bareHostedZoneId(recordedZone) !== bareHostedZoneId(hostedZoneId)) {
+        throw new ProvisioningError(
+          `Record set ${logicalId}: the template's hosted zone (${hostedZoneId}) is not the one ` +
+            `the record is in (${recordedZone}). Moving a record to another zone replaces it: ` +
+            `name the new zone with the key the record already uses (HostedZoneId or ` +
+            `HostedZoneName) so cdkd plans the replacement.`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
     }
+  } catch (error) {
+    throw beforeAnyWrite(logicalId, error);
   }
 
   const recordName = properties['Name'] as string;
@@ -300,7 +300,14 @@ export async function updateRecordSet(
     if (
       context?.replayingState === true &&
       !identityChanged &&
-      (await leftToKeptHolder(this, logicalId, resourceType, hostedZoneId, properties))
+      (await leftToKeptHolder(
+        resourceRecordSet,
+        this,
+        logicalId,
+        resourceType,
+        hostedZoneId,
+        properties
+      ))
     ) {
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }

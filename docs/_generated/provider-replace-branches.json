@@ -6,8 +6,8 @@
     "replacement": 70,
     "conditional": 4,
     "providerMarked": 7,
-    "exempt": 13,
-    "gap": 10,
+    "exempt": 23,
+    "gap": 0,
     "underived": 0,
     "disposed": 5
   },
@@ -554,29 +554,39 @@
       "triggers": [
         {
           "property": "AZAffinity",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "AliasTarget",
           "verdict": "exempt",
           "exemption": "not-a-trigger",
-          "rationale": "an alias change updates the record in place; the alias is read only to recognise the record this resource's own unfinished rename already wrote"
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "CidrRoutingConfig",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "Failover",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "GeoLocation",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "HealthCheckId",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "HostedZoneId",
@@ -588,7 +598,9 @@
         },
         {
           "property": "MultiValueAnswer",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "Name",
@@ -596,11 +608,15 @@
         },
         {
           "property": "Region",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "ResourceRecords",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "SetIdentifier",
@@ -610,7 +626,9 @@
         },
         {
           "property": "TTL",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "Type",
@@ -620,10 +638,12 @@
         },
         {
           "property": "Weight",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         }
       ],
-      "status": "gap"
+      "status": "ok"
     },
     {
       "key": "AWS::SNS::Subscription src/provisioning/providers/sns-subscription-provider.ts:replace own-create#1",
