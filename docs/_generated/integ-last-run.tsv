@@ -625,6 +625,7 @@ remove-protection-compensation	2026-12-28T08:28:52Z	PASS	297	verify.sh	PR 9578 a
 remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok, orph clean, own prefix
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
+rendered-definition-secrets	2026-12-28T22:04:47Z	PASS	1213	verify.sh	PR #9640 sha ec3fe7235 plus #9653 (#9626 #9652 phases 2e, 2f); rc=0, orph clean
 replace-delete-first-failed-rollback	2026-12-28T15:10:44Z	PASS	570	verify.sh	rc ok, orph clean
 replace-predelete-snapshot-failed-rollback	2026-12-23T17:37:57Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean

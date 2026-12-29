@@ -216,7 +216,11 @@ describe('SSMDocumentProvider', () => {
         { ...REQUIRING, Tags: [{ Key: 'k2', Value: 'v2' }] },
         REQUIRING
       );
-      expect(result).toEqual({ physicalId: 'my-doc', wasReplaced: false });
+      expect(result).toEqual({
+        physicalId: 'my-doc',
+        wasReplaced: false,
+        leftOutProperties: ['Content'],
+      });
       expect(sentOf(RemoveTagsFromResourceCommand)[0]!.input).toEqual({
         ResourceType: 'Document',
         ResourceId: 'my-doc',
@@ -247,9 +251,10 @@ describe('SSMDocumentProvider', () => {
           Content: JSON.stringify(CONTENT),
           Tags: [{ Key: 'k1', Value: 'v2' }],
         };
-        await provider.update('Doc', 'my-doc', TYPE, desired, previous, {
+        const result = await provider.update('Doc', 'my-doc', TYPE, desired, previous, {
           changedProperties: new Set(['Tags']),
         });
+        expect(result.leftOutProperties).toEqual(['Content']);
         expect(sentOf(AddTagsToResourceCommand)[0]!.input.Tags).toEqual([{ Key: 'k1', Value: 'v2' }]);
         expect(sentOf(UpdateDocumentCommand)).toHaveLength(0);
 
@@ -258,7 +263,7 @@ describe('SSMDocumentProvider', () => {
         mockSend.mockResolvedValue({ DocumentDescription: { Status: 'Active' } });
         const direct = provider.update('Doc', 'my-doc', TYPE, desired, previous);
         if (method === 'Replace') await expect(direct).rejects.toThrow(/a change to Content/);
-        else await direct;
+        else expect((await direct).leftOutProperties).toBeUndefined();
       }
     );
 

@@ -378,7 +378,11 @@ export async function applyTypeTags(
     });
     return type.arn ? { ...result, model: raw() } : result;
   };
-  if (onlyTags) return apply();
+  if (onlyTags) {
+    const names = rest.map((op) => parsePointer(op.path)?.[0]);
+    const leftOut = names.filter((name) => name !== undefined);
+    return { ...(await apply()), leftOut: [...new Set(leftOut)] };
+  }
   desiredServiceTags(tagInput);
   const patch = rest.filter((op) => !alreadyLanded(op, before, input));
   // AWS took these properties from the update before this one: not a resource left as it was.

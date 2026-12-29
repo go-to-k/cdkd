@@ -375,9 +375,8 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
-  it('does NOT classify a mask in a readback-only key beside a templated reference', async () => {
-    // The ancestor OBJECT carries a reference in a SIBLING key; that is no
-    // evidence about `EXTRA`, which a NoEcho value could equally occupy.
+  it('classifies an unlisted mask in a readback-only key beside a templated reference', async () => {
+    // A deploy places it where it cannot tell the text from an earlier value of the secret (#9626).
     mockGetState.mockResolvedValueOnce(
       makeState({
         Task: {
@@ -393,10 +392,10 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     const { output } = await runDrift(['TestStack', '--json']);
 
     const payload = JSON.parse(output) as DriftJson[];
-    expect(payload[0]!.drifted[0]!.changes.map((c) => c.path)).toEqual(['Env.Variables.EXTRA']);
-    expect(payload[0]!.notCompared).toEqual([]);
+    expect(payload[0]!.drifted).toEqual([]);
+    expect(payload[0]!.notCompared.map((n) => n.cause)).toEqual(['uncertifiedBaseline']);
     expect(output).not.toContain('live-extra-value');
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
   it('leaves a properties-fallback baseline alone (no observed baseline, no fail-closed mask)', async () => {
@@ -753,10 +752,8 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     expect(output).toContain('1 only PARTIALLY compared (a baseline position cdkd could not certify)');
   });
 
-  it('keeps a readback-only DOTTED key beside a reference as drifted', async () => {
-    // `properties` has no dotted key, so only the BASELINE shows the path is
-    // ambiguous; without that check the walk would reach the string `k` and
-    // read a sibling reference as evidence.
+  it('classifies an unlisted mask in a readback-only DOTTED key beside a reference', async () => {
+    // Found by the segments of the masked position, which no dot makes ambiguous.
     mockGetState.mockResolvedValueOnce(
       makeState({
         Task: {
@@ -772,10 +769,10 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     const { output } = await runDrift(['TestStack', '--json']);
 
     const payload = JSON.parse(output) as DriftJson[];
-    expect(payload[0]!.drifted.map((d) => d.logicalId)).toEqual(['Task']);
-    expect(payload[0]!.notCompared).toEqual([]);
+    expect(payload[0]!.drifted).toEqual([]);
+    expect(payload[0]!.notCompared.map((n) => n.cause)).toEqual(['uncertifiedBaseline']);
     expect(output).not.toContain('live-dotted-value');
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
   it('withholds the revert plan tag list when resolution was REFUSED', async () => {

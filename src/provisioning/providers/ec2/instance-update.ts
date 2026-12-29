@@ -122,6 +122,7 @@ export async function updateInstance(
       physicalId,
       wasReplaced: false,
       attributes: describedInstanceAttributes(physicalId, instance),
+      ...(memberPlan.leftOut !== undefined && { leftOutProperties: memberPlan.leftOut }),
       ...(memberPlan.deleteOnTerminationWithheld !== undefined && {
         withheld: [{ path: 'BlockDeviceMappings', reason: memberPlan.deleteOnTerminationWithheld }],
       }),
@@ -235,6 +236,7 @@ export function planInstanceMemberUpdates(
     const after = properties[key];
     if (after === undefined && !removed(key)) return false;
     if (context?.changedProperties !== undefined && !context.changedProperties.has(key)) {
+      (plan.leftOut ??= []).push(key);
       return false;
     }
     if (isDeepStrictEqual(before, after)) {

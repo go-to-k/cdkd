@@ -101,6 +101,7 @@ describe('CloudControlProvider.update of a type Cloud Control cannot update (#88
       { maskSecrets, changedProperties: new Set(['Tags']) }
     );
     expect(result).toMatchObject({ physicalId: ARN, wasReplaced: false, sentTopLevelKeys: ['Tags'] });
+    expect(result.leftOutProperties).toEqual(['ProviderConfigurationInput']);
     expect(result.leftUnsettled).toBeUndefined();
     expect(updates()).toEqual([]);
     expect(live).toEqual({ a: 'new', 'aws:cloudformation:stack-name': 'S' });

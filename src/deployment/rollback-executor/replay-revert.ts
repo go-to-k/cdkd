@@ -695,6 +695,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         routedTo: revertVia,
         providerRegistry: ctx.providerRegistry,
         op,
+        leftOut: revertResult?.leftOutProperties,
         desiredProps: reverted.template,
         sentBeside: reverted.beside,
         restored: restoreBase,

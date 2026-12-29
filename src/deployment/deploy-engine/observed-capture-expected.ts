@@ -13,7 +13,7 @@ import { markSameGenerationBag } from '../secret-redaction.js';
 import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
-import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
@@ -29,7 +29,8 @@ export async function installExpectedBaseline(
   prior?: ResourceState,
   settle?: SettleBaseline,
   keptInAws: readonly ResourceState[] = [],
-  journaled?: JournaledBaseline
+  journaled?: JournaledBaseline,
+  leftOut?: readonly string[]
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -81,7 +82,8 @@ export async function installExpectedBaseline(
       }),
     });
   };
-  const unsentNow = prior && unsentSince(prior);
+  const unsentNow =
+    prior && withLeftOutKeys(unsentSince(prior), leftOut, prior.properties, target.properties);
   let expected: ExpectedBaseline;
   if (journaled === undefined || prior?.observedProperties !== undefined) {
     expected = await install(read, prior, unsentNow, true);

@@ -835,6 +835,7 @@ export async function replayFailedOperationsUnbound(
                     providerRegistry: ctx.providerRegistry,
                     op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
+                    leftOut: revertFailedResult?.leftOutProperties,
                     desiredProps: reverted.template,
                     sentBeside: reverted.beside,
                     restored: prev,

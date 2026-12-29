@@ -72,6 +72,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'superseded record\'s own stored bag with each leaf at a position its `properties` hold a ' +
       'secret reference at put back on that reference text or masked: it adds no other value.',
   },
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts': {
+    sites: 1,
+    why:
+      '`replaceUnheldBaselineSecrets` (go-to-k/cdkd#9626) — the last pass over a redacted bag: puts what ' +
+      'the earlier record held, the reference text or a mask where the read lacks the secret.',
+  },
   'src/deployment/secret-redaction/redact-state/scrub-record.ts': {
     sites: 1,
     why:
@@ -353,8 +359,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(58);
-    expect(Object.keys(EXPECTED)).toHaveLength(35);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(59);
+    expect(Object.keys(EXPECTED)).toHaveLength(36);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
@@ -369,14 +375,14 @@ describe('observedProperties write population (issue #2828)', () => {
     for (const { path, line, text } of assignments) {
       if (path in UNREDACTED_AT_SITE) continue;
       expect(
-        /observedProperties[ \t]*(?:\?\?|\|\||&&)?=[ \t]*(?:redactSecretsForState|redactForState|redactAtProvenance)\(/.test(text),
+        /observedProperties[ \t]*(?:\?\?|\|\||&&)?=[ \t]*(?:redactSecretsForState|redactForState|redactAtProvenance|withUnheldSecretsReplaced)\(/.test(text),
         `${path}:${line} assigns observedProperties without redactForState — ` +
           'this is the issue #2828 / #1926 class. Redact at the site, or add an ' +
           'UNREDACTED_AT_SITE entry naming where the redaction actually happens.'
       ).toBe(true);
     }
 
-    expect(assignments.length).toBe(7);
+    expect(assignments.length).toBe(8);
   });
 
   it('the allow-list stays at exactly its entries, and names files that still exist', () => {
