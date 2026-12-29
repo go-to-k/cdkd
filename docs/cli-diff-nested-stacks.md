@@ -61,7 +61,8 @@ A parameter can read a value the same deploy changes, such as the `Value` of
 an SSM parameter the parent updates, the ARN of a topic it replaces, or an
 output that changes in another nested stack. The nested stack's readers of such
 a parameter are then listed as changes, with a reference to the parameter,
-`{"Ref":"<parameter>"}`, in place of the value only the deploy knows.
+`{"Ref":"<parameter>"}`, in place of the value only the deploy knows. The nested stack's outputs that
+read it show `(known after deploy)`.
 `--fail-on=broadening` and `--fail-on=destructive` count them.
 
 A nested stack whose `Parameters` pass a key to an

@@ -1843,6 +1843,7 @@
         "cognito-resource-server",
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
+        "drift-mirrored-values",
         "drift-no-snapshot-spellings",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
@@ -1919,6 +1920,9 @@
         ],
         "cognito-userpool-user-ref": [
           "l2"
+        ],
+        "drift-mirrored-values": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l2"

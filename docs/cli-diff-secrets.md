@@ -45,10 +45,11 @@ log.
 | `***` | A `NoEcho` parameter supplied the value. |
 | `(previous NoEcho value)` | The old value is hidden. |
 | A placeholder that points at `cdkd scrub` | An output's old value is withheld. |
+| `<not shown: this diff cannot tell whether it holds a secret>` | An output's old value is withheld because its new one is not known yet. |
 | `app-*** (name masked: it contains a secret)` | An export name contains a secret. |
 | `<name withheld: contains a secret>` | An export name is hidden entirely. |
 
-The three in the middle need a sentence each:
+These need a sentence each:
 
 - `(previous NoEcho value)` appears as the old side of a change when the state
   record was written before state schema `version: 11`. Such a record still
@@ -57,6 +58,9 @@ The three in the middle need a sentence each:
   secret plaintext that an older cdkd wrote. The change is still reported.
   Running [`cdkd scrub`](cli-scrub.md)
   repairs the state record, and the value is shown again.
+- `<not shown: this diff cannot tell whether it holds a secret>` appears as the
+  old side of an output whose new value the diff cannot work out before the
+  deploy, or that reads another stack. `cdkd scrub` does not change it.
 - An export name is withheld entirely when masking part of it would not hide
   the secret.
 

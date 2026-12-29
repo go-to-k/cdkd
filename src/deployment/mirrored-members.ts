@@ -3,6 +3,7 @@
  * its replica's. The template declares it under the one, so at the other, where AWS holds what the
  * template says, the difference from an earlier baseline is cdkd's own write (go-to-k/cdkd#9060).
  */
+import { MIRRORED_TOP_LEVEL_VALUES } from '../provisioning/mirrored-values.js';
 import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
 import type { MirroredMember } from '../types/resource.js';
 
@@ -52,6 +53,33 @@ function withMember(value: unknown, live: unknown, path: readonly Step[]): unkno
   return out.length === 0 && live === undefined ? undefined : out;
 }
 
+const isSet = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
+
+/** The copies of the top-level values the write sent, or removed. */
+export function mirroredTopLevelValues(
+  resourceType: string,
+  declared: Bag,
+  sentFrom: readonly Bag[]
+): MirroredMember[] {
+  if (!hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return [];
+  return Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!).flatMap(([parent, members]) =>
+    Object.entries(members)
+      .filter(
+        ([member, source]) =>
+          !isSet(child(child(declared, parent), member)) &&
+          [declared, ...sentFrom].some((bag) => isSet(child(bag, source)))
+      )
+      .map(([member, source]) => ({
+        path: [parent, member],
+        removed: !isSet(child(declared, source)),
+        holdsDeclared: (live: unknown): boolean => {
+          const own = child(declared, source);
+          return isSet(own) ? String(live) === String(own) : !isSet(live);
+        },
+      }))
+  );
+}
+
 export function withMirroredMembers(
   earlier: Bag,
   read: Bag,
@@ -59,10 +87,11 @@ export function withMirroredMembers(
   keys: ReadonlySet<string>
 ): Bag {
   let out = earlier;
-  for (const { path, holdsDeclared } of mirrored) {
+  for (const { path, holdsDeclared, removed } of mirrored) {
     const [key] = path;
     if (typeof key !== 'string' || !keys.has(key) || !hasOwnKey(earlier, key)) continue;
     if (holdsDeclared(path.reduce<unknown>(child, read))) out = withMember(out, read, path) as Bag;
+    else if (removed === true) out = withMember(out, {}, path) as Bag;
   }
   return out;
 }

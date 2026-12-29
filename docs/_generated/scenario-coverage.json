@@ -1618,6 +1618,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-mirrored-values",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-nested-unset-members",
       "annotated": false,
       "scenarios": []
@@ -5813,6 +5818,7 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
     "drift-revert-autoscaling",

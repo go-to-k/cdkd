@@ -257,7 +257,7 @@ describe('a patch completed from the live model never goes out incomplete (go-to
             );
           expect(sent, `${type} ${key}`).toBeUndefined();
           expect((error as Error | undefined)?.message, `${type} ${key}`).toContain(
-            'remove the read-back spelling'
+            'remove the other spelling'
           );
           arms++;
         }

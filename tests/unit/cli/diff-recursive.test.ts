@@ -2860,10 +2860,7 @@ describe('Outputs-only change (issue #1921)', () => {
     expect(treeHasChanges(node)).toBe(false);
   });
 
-  it('an output referencing a not-yet-created resource suppresses the delta, not the diff', async () => {
-    // Best-effort resolution: the reference cannot resolve until the CREATE
-    // lands, so reporting it would be a phantom the apply never writes. The
-    // resource CREATE is still reported.
+  it('an output referencing a not-yet-created resource is an ADD only the deploy knows the value of', async () => {
     const tpl: CloudFormationTemplate = {
       Resources: {
         A: { Type: 'AWS::SSM::Parameter', Properties: { Value: 'x' } },
@@ -2873,7 +2870,9 @@ describe('Outputs-only change (issue #1921)', () => {
     };
     const { changes, outputChanges } = await diffFor(stateWith({}), tpl);
     expect(changes.get('New')!.changeType).toBe('CREATE');
-    expect(outputChanges).toEqual([]);
+    expect(outputChanges).toMatchObject([
+      { name: 'Pending', changeType: 'ADD', newValueKnownAfterDeploy: true },
+    ]);
   });
 
   it('renders a human Outputs section, marking the export row', async () => {
@@ -3304,11 +3303,9 @@ describe('Outputs-only change (issue #1921)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('does NOT warn when the suppressed delta is only the pending output itself', async () => {
-    // The regression this pins: this resolver DROPS an unresolved key (deploy
-    // keeps it as `undefined`), so a naive diff reads it as a REMOVE and the
-    // suppression warning fires on the ordinary, expected pending-resource case
-    // -- including the first diff of a never-deployed stack.
+  it('reports a stored output that now reads a pending resource, and never as a REMOVE', async () => {
+    // This resolver DROPS an unresolved key (deploy keeps it as `undefined`), so
+    // a naive diff reads it as a REMOVE.
     const warn = vi.mocked(getLogger().warn);
     warn.mockClear();
     const tpl: CloudFormationTemplate = {
@@ -3319,7 +3316,16 @@ describe('Outputs-only change (issue #1921)', () => {
       Outputs: { Pending: { Value: { 'Fn::GetAtt': ['New', 'Arn'] } } },
     };
     const { outputChanges } = await diffFor(stateWith({ Pending: 'stale' }), tpl);
-    expect(outputChanges).toEqual([]);
+    expect(outputChanges).toMatchObject([
+      {
+        name: 'Pending',
+        changeType: 'MODIFY',
+        oldValueRedacted: true,
+        oldValueUnproven: true,
+        newValueKnownAfterDeploy: true,
+      },
+    ]);
+    expect(JSON.stringify(outputChanges)).not.toContain('stale');
     const messages = warn.mock.calls.map((c) => String(c[0]));
     expect(messages.filter((m) => m.includes('could not be resolved'))).toEqual([]);
   });
@@ -3333,7 +3339,7 @@ describe('Outputs-only change (issue #1921)', () => {
         New: { Type: 'AWS::SSM::Parameter', Properties: { Value: 'y' } },
       },
       Outputs: {
-        Pending: { Value: { 'Fn::GetAtt': ['New', 'Arn'] } },
+        Broken: { Value: { 'Fn::GetAtt': ['Gone', 'Arn'] } },
         Real: { Value: 'changed' },
       },
     };
