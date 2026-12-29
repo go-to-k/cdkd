@@ -36,6 +36,8 @@ ROLE="cdkd-integ-rrmt-role"
 PROFILE="cdkd-integ-rrmt-profile"
 TABLE="cdkd-integ-rrmt-table"
 MARKER_KEY="cdkd:rollback-recreate"
+# The write floors the stack declares.
+TABLE_SCALED="${TABLE}=1,gsi=2"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -83,6 +85,13 @@ if ! gone_probe aws iam get-role --role-name "${ROLE}" \
   exit 1
 fi
 
+LEFTOVER_TARGETS=$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+  --resource-ids "table/${TABLE}" "table/${TABLE}/index/gsi" --query 'length(ScalableTargets)' --output text)
+if [ "${LEFTOVER_TARGETS}" != "0" ]; then
+  echo "[verify] FAIL: ${LEFTOVER_TARGETS} scalable target(s) of ${TABLE} already exist before the run — nothing was touched" >&2
+  exit 1
+fi
+
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -125,7 +134,7 @@ later_write() { # what calls after the creating one set: the profile's roles; th
       recovery=$(aws dynamodb describe-continuous-backups --table-name "${TABLE}" --query ContinuousBackupsDescription.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus --output text) || return 1
       scaled=$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
         --resource-ids "table/${TABLE}" "table/${TABLE}/index/gsi" --output json) || return 1
-      jq -r --arg recovery "${recovery}" '"\($recovery) \([.ScalableTargets[] | .MinCapacity] | sort | map(tostring) | join(","))"' <<<"${scaled}"
+      jq -r --arg recovery "${recovery}" '"\($recovery) \([.ScalableTargets[] | "\(.ResourceId | split("/") | last)=\(.MinCapacity)"] | sort | join(","))"' <<<"${scaled}"
       ;;
   esac
 }
@@ -140,7 +149,7 @@ echo "[verify] phase 1: baseline deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes </dev/null
 expect_eq "baseline: the profile's role" "$(later_write Profile)" "${ROLE}"
-expect_eq "baseline: the table's recovery and scaling" "$(later_write Table)" "ENABLED 1,2"
+expect_eq "baseline: the table's recovery and scaling" "$(later_write Table)" "ENABLED ${TABLE_SCALED}"
 echo "[verify] phase 1 ok"
 
 # usage: killed_rollback <logical id> <type> <template mode> <create action> <name> <before> <after>
@@ -230,7 +239,7 @@ killed_rollback() {
 }
 
 killed_rollback Profile AWS::IAM::InstanceProfile profile CreateInstanceProfile "${PROFILE}" "" "${ROLE}"
-killed_rollback Table AWS::DynamoDB::GlobalTable table CreateTable "${TABLE}" "DISABLED " "ENABLED 1,2"
+killed_rollback Table AWS::DynamoDB::GlobalTable table CreateTable "${TABLE}" "DISABLED " "ENABLED ${TABLE_SCALED}"
 
 echo "[verify] destroy ${STACK}"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null
