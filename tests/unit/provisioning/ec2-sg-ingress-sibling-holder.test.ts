@@ -553,6 +553,13 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       expect(revokes()).toHaveLength(0);
     });
 
+    it('sends no description the record holds only masked', async () => {
+      await withStackRecords(view({ ExplicitRule: ingressRecord({ ...EXPLICIT_RULE, Description: '***' }) }), () =>
+        provider.delete('ProxyRule', PHYSICAL_ID, TYPE, PROXY_RULE, { recordedAttributes: { Id: RULE_ID } })
+      );
+      expect(mockSend.mock.calls).toHaveLength(0);
+    });
+
     it("revokes nothing while the group's own record declares the rule inline", async () => {
       const group = {
         physicalId: GROUP_ID,

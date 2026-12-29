@@ -23,7 +23,10 @@ import {
   ID_NOT_WHOLE_TYPES,
   PROVIDER_SETTLED_SHARED_TYPES,
 } from '../../../src/deployment/shared-id-types.js';
+import { EQUAL_ID_HOOK_TYPES } from '../../../src/deployment/type-change-guard.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import {
+  awaitInFlightSibling,
   withStackRecords,
   type InFlightWrite,
   type StackRecordsView,
@@ -102,6 +105,29 @@ describe('a delete leaves the object another surviving record names', () => {
     ]) {
       expect((await deletes(type, other)).sent).toBe(true);
     }
+  });
+
+  describe('under two parents, one id names two resources', () => {
+    const PARENTS: Record<string, [string, Bag, Bag]> = {
+      'AWS::Glue::Table': ['a|b|c', { DatabaseName: 'a' }, { DatabaseName: 'a|b' }],
+      'AWS::Lambda::Permission': ['id-1', { FunctionName: 'f' }, { FunctionName: 'g' }],
+      'AWS::ApiGateway::Stage': ['prod', { RestApiId: 'a' }, { RestApiId: 'b' }],
+      'AWS::ApiGatewayV2::Stage': ['prod', { ApiId: 'a' }, { ApiId: 'b' }],
+      'AWS::Scheduler::Schedule': ['s', { GroupName: 'a' }, { GroupName: 'b' }],
+    };
+    it('has a case for every such type the engine decides', () => {
+      expect(Object.keys(PARENTS).sort()).toEqual([...EQUAL_ID_HOOK_TYPES].filter((t) => !toProvider(t)).sort());
+    });
+    it.each(Object.keys(PARENTS))('%s', async (type) => {
+      const [id, old, now] = PARENTS[type]!;
+      for (const [properties, sent] of [[now, true], [old, false]] as const) {
+        const send = vi.fn(async () => undefined);
+        await withStackRecords(view({ New: record(type, properties, id) }), () =>
+          leavingSharedIds({ delete: send } as unknown as ResourceProvider, { properties: old }).delete('Old', id, type, old)
+        );
+        expect(send.mock.calls.length > 0).toBe(sent);
+      }
+    });
   });
 
   it('sends the delete of a custom resource, whose handler may give every one the same id', async () => {
@@ -194,6 +220,28 @@ describe('a record being written at that moment', () => {
     ]);
     // CloudFormation scalars: the same request may spell a number as text.
     expect((await deletes('AWS::Glue::Job', records, { properties: { Name: 'j', N: '1' } })).sent).toBe(sent);
+  });
+});
+
+describe('writes that wait for each other', () => {
+  it.each([2, 3, 5])('a cycle of %i ends', async (n) => {
+    const settle: Array<() => void> = [];
+    const writes = Array.from({ length: n }, (_, i): InFlightWrite => ({
+      logicalId: `W${i}`,
+      resourceType: 'AWS::X::Y',
+      properties: () => ({}),
+      settled: new Promise((resolve) => settle.push(() => resolve(true))),
+    }));
+    const records = view({}, writes);
+    const answers = await Promise.all(
+      writes.map(async (w, i) => {
+        const answer = await awaitInFlightSibling(records, w.logicalId, writes[(i + 1) % n]!);
+        settle[i]!();
+        return answer;
+      })
+    );
+    // One goes on; the others wait for it through the chain.
+    expect(answers.filter((a) => a === undefined)).toHaveLength(1);
   });
 });
 
@@ -330,7 +378,7 @@ const RAW_DELETES: Readonly<Record<string, string>> = {
 };
 
 describe('every delete the engine sends goes through the check', () => {
-  it('has no raw provider delete outside the reviewed list', () => {
+  it('has no raw provider delete outside the reviewed list', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
     const root = join(import.meta.dirname, '../../..');
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>

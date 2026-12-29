@@ -180,3 +180,41 @@ describe.each(Object.keys(CASES))('create of %s', (type) => {
     expect(sent).not.toContain(c.create);
   });
 });
+
+describe('an update that moves a route to another destination', () => {
+  const type = 'AWS::EC2::Route';
+  const at = (cidr: string): Bag => ({ RouteTableId: 'rtb-1', DestinationCidrBlock: cidr, GatewayId: 'igw-1' });
+  const record = (cidr: string): ResourceState =>
+    ({ physicalId: `rtb-1|${cidr}`, resourceType: type, properties: at(cidr), attributes: {}, dependencies: [] }) as unknown as ResourceState;
+  let sent: string[];
+  let routes: Bag[];
+  beforeEach(() => {
+    sent = [];
+    routes = [];
+    aws.send = async (command) => {
+      if (command instanceof DescribeRouteTablesCommand) return { RouteTables: [{ Routes: routes }] };
+      sent.push((command as object).constructor.name);
+      return { Return: true };
+    };
+  });
+  const move = (records: StackRecordsView): Promise<unknown> =>
+    withStackRecords(records, () =>
+      new EC2Provider().update('Mine', 'rtb-1|10.1.0.0/16', type, at('10.2.0.0/16'), at('10.1.0.0/16'))
+    );
+
+  it('deletes the old route, unless another record names it', async () => {
+    await move(view({}));
+    expect(sent).toEqual(['DeleteRouteCommand', 'CreateRouteCommand']);
+    sent = [];
+    await move(view({ live: { Other: record('10.1.0.0/16') } }));
+    expect(sent).toEqual(['CreateRouteCommand']);
+  });
+
+  it('is refused, unsent, when a route no record names is there', async () => {
+    routes = [{ DestinationCidrBlock: '10.2.0.0/16', GatewayId: 'igw-9', Origin: 'CreateRoute' }];
+    await expect(move(view({}))).rejects.toThrow(/already exists/);
+    expect(sent).toEqual([]);
+    await move(view({ live: { Other: record('10.2.0.0/16') } }));
+    expect(sent).toContain('CreateRouteCommand');
+  });
+});
