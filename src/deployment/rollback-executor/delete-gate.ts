@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../same-id-holder.js';
 import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -278,7 +279,7 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
   const attempt = (): Promise<DeleteAnswer> => {
     req.beforeSend?.();
     return withReplayDeletePrinting(req.printing, () =>
-      provider.delete(
+      leavingSharedIds(provider, target).delete(
         target.logicalId,
         target.physicalId,
         req.resourceType,

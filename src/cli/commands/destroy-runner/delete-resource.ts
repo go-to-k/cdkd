@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../../../deployment/same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
@@ -391,7 +392,7 @@ export async function deleteStackResource(
               collectNestedChildUnaddressed(
                 () =>
                   withStackRecords(destroyStackRecordsView(state.resources), () =>
-                    provider.delete(
+                    leavingSharedIds(provider, resource).delete(
                       logicalId,
                       resource.physicalId,
                       resource.resourceType,

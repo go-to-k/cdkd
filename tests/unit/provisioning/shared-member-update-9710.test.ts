@@ -1,0 +1,233 @@
+/**
+ * go-to-k/cdkd#9710: records that add a member to a shared object (a group's user, a queue's or a
+ * topic's policy, a route table's propagation, a listener's certificate) swap members while they are updated side by side.
+ * Whatever finishes first, AWS ends with what the new template declares.
+ */
+import {
+  AddUserToGroupCommand,
+  RemoveUserFromGroupCommand,
+} from '@aws-sdk/client-iam';
+import {
+  DisableVgwRoutePropagationCommand,
+  EnableVgwRoutePropagationCommand,
+} from '@aws-sdk/client-ec2';
+import {
+  AddListenerCertificatesCommand,
+  RemoveListenerCertificatesCommand,
+} from '@aws-sdk/client-elastic-load-balancing-v2';
+import { SetQueueAttributesCommand } from '@aws-sdk/client-sqs';
+import { SetTopicAttributesCommand } from '@aws-sdk/client-sns';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const aws = vi.hoisted(() => ({
+  send: (() => Promise.resolve({})) as (command: unknown) => Promise<unknown>,
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const client = {
+    send: (command: unknown) => aws.send(command),
+    config: { region: () => Promise.resolve('us-east-1') },
+  };
+  return { getAwsClients: () => new Proxy({}, { get: () => client }) };
+});
+vi.mock('../../../src/utils/logger.js', () => {
+  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
+  return { getLogger: () => logger };
+});
+
+import {
+  withStackRecords,
+  type InFlightWrite,
+  type StackRecordsView,
+} from '../../../src/deployment/stack-records-scope.js';
+import { EC2VPNGatewayRoutePropagationProvider } from '../../../src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.js';
+import { ELBv2ListenerCertificateProvider } from '../../../src/provisioning/providers/elbv2-listener-certificate-provider.js';
+import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
+import { SNSTopicPolicyProvider } from '../../../src/provisioning/providers/sns-topic-policy-provider.js';
+import { SQSQueuePolicyProvider, WRITTEN_QUEUES_KEY } from '../../../src/provisioning/providers/sqs-queue-policy-provider.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+type Bag = Record<string, unknown>;
+const doc = (owner: string): Bag => ({ Version: '2012-10-17', Statement: [{ Sid: owner, Effect: 'Allow' }] });
+const queue = (m: string): string => `https://sqs.us-east-1.amazonaws.com/123456789012/${m}`;
+const topic = (m: string): string => `arn:aws:sns:us-east-1:123456789012:${m}`;
+
+interface Case {
+  provider: () => ResourceProvider;
+  properties: (members: string[], owner: string) => Bag;
+  physicalId: (owner: string, members: string[]) => string;
+  /** What the call does to `live`, a map of member to the record that owns what it holds. */
+  apply: (command: unknown, live: Map<string, string>) => void;
+  /** Whether what a member holds says which record wrote it. */
+  owned: boolean;
+}
+
+const ownerOf = (policy: string): string | undefined =>
+  (JSON.parse(policy) as { Statement: Array<{ Sid: string }> }).Statement[0]?.Sid;
+
+const CASES: Record<string, Case> = {
+  'AWS::IAM::UserToGroupAddition': {
+    provider: () => new IAMUserGroupProvider(),
+    properties: (members) => ({ GroupName: 'g', Users: members }),
+    physicalId: (owner) => owner,
+    apply: (command, live) => {
+      if (command instanceof AddUserToGroupCommand) live.set(command.input.UserName!, '');
+      if (command instanceof RemoveUserFromGroupCommand) live.delete(command.input.UserName!);
+    },
+    owned: false,
+  },
+  'AWS::EC2::VPNGatewayRoutePropagation': {
+    provider: () => new EC2VPNGatewayRoutePropagationProvider(),
+    properties: (members) => ({ VpnGatewayId: 'vgw-1', RouteTableIds: members }),
+    physicalId: (owner) => owner,
+    apply: (command, live) => {
+      if (command instanceof EnableVgwRoutePropagationCommand) live.set(command.input.RouteTableId!, '');
+      if (command instanceof DisableVgwRoutePropagationCommand) live.delete(command.input.RouteTableId!);
+    },
+    owned: false,
+  },
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate': {
+    provider: () => Object.assign(new ELBv2ListenerCertificateProvider(), { elbv2Client: { send: (c: unknown) => aws.send(c) } }),
+    properties: (members) => ({ ListenerArn: 'l', Certificates: members.map((m) => ({ CertificateArn: m })) }),
+    physicalId: (owner) => owner,
+    apply: (command, live) => {
+      if (command instanceof AddListenerCertificatesCommand) live.set(command.input.Certificates![0]!.CertificateArn!, '');
+      if (command instanceof RemoveListenerCertificatesCommand) live.delete(command.input.Certificates![0]!.CertificateArn!);
+    },
+    owned: false,
+  },
+  'AWS::SQS::QueuePolicy': {
+    provider: () => new SQSQueuePolicyProvider(),
+    properties: (members, owner) => ({ Queues: members.map(queue), PolicyDocument: doc(owner) }),
+    physicalId: (_owner, members) => queue(members[0]!),
+    apply: (command, live) => {
+      if (!(command instanceof SetQueueAttributesCommand)) return;
+      const name = command.input.QueueUrl!.split('/').at(-1)!;
+      const policy = command.input.Attributes!['Policy']!;
+      if (policy === '') live.delete(name);
+      else live.set(name, ownerOf(policy)!);
+    },
+    owned: true,
+  },
+  'AWS::SNS::TopicPolicy': {
+    provider: () => new SNSTopicPolicyProvider(),
+    properties: (members, owner) => ({ Topics: members.map(topic), PolicyDocument: doc(owner) }),
+    physicalId: (_owner, members) => members.map(topic).join(','),
+    apply: (command, live) => {
+      if (!(command instanceof SetTopicAttributesCommand)) return;
+      const name = command.input.TopicArn!.split(':').at(-1)!;
+      const owner = ownerOf(command.input.AttributeValue!);
+      if (owner === undefined || !/^P\d$/.test(owner)) live.delete(name);
+      else live.set(name, owner);
+    },
+    owned: true,
+  },
+};
+
+type Members = Record<string, string[]>;
+
+/** Runs every update at once, as the engine does for records that do not depend on each other. */
+async function update(
+  type: string,
+  before: Members,
+  after: Members,
+  next: () => number
+): Promise<{ live: Map<string, string>; wanted: Map<string, string> }> {
+  const { provider: make, properties, physicalId, apply, owned } = CASES[type]!;
+  const live = new Map<string, string>();
+  const wanted = new Map<string, string>();
+  for (const [owner, members] of Object.entries(before)) for (const m of members) live.set(m, owned ? owner : '');
+  for (const [owner, members] of Object.entries(after)) for (const m of members) wanted.set(m, owned ? owner : '');
+  const pause = (upTo = 4): Promise<void> => new Promise((r) => setTimeout(r, Math.floor(next() * upTo)));
+  aws.send = async (command) => {
+    await pause();
+    apply(command, live);
+    await pause();
+    return {};
+  };
+  const recordOf = (owner: string, members: string[], attributes: Bag): ResourceState =>
+    ({
+      physicalId: physicalId(owner, members),
+      resourceType: type,
+      properties: properties(members, owner),
+      attributes,
+      dependencies: [],
+    }) as unknown as ResourceState;
+  const records = new Map(Object.entries(before).map(([owner, members]) => [owner, recordOf(owner, members, { [WRITTEN_QUEUES_KEY]: members.map(queue).join(',') })]));
+  const inFlight = new Map<string, InFlightWrite>();
+  const survivors = () => [...records].filter(([id]) => !inFlight.has(id));
+  const view = {
+    live: survivors,
+    survivors,
+    inFlight: () => inFlight.values(),
+    waiting: new Map(),
+  } as unknown as StackRecordsView;
+  const provider = make();
+  await Promise.all(
+    Object.entries(after).map(async ([owner, members]) => {
+      // A record can start while another's removal is on its way.
+      await pause(16);
+      let resolved: Bag | undefined;
+      let settle!: (ok: boolean) => void;
+      inFlight.set(owner, {
+        logicalId: owner,
+        resourceType: type,
+        properties: () => resolved,
+        settled: new Promise((r) => (settle = r)),
+      });
+      await pause();
+      resolved = properties(members, owner);
+      const old = records.get(owner)!;
+      const result = await withStackRecords(view, () =>
+        provider.update(owner, old.physicalId, type, resolved!, old.properties, {
+          recordedAttributes: old.attributes,
+        })
+      );
+      records.set(owner, recordOf(owner, members, result.attributes ?? {}));
+      inFlight.delete(owner);
+      settle(true);
+    })
+  );
+  return { live, wanted };
+}
+
+const random = (seed: number) => () => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed / 2147483648;
+};
+
+describe.each(Object.keys(CASES))('%s', (type) => {
+  beforeEach(() => {
+    aws.send = () => Promise.resolve({});
+  });
+
+  it.each<[string, Members, Members]>([
+    ['the first entry removed', { P0: ['a'], P1: ['b'] }, { P0: ['b'], P1: ['c'] }],
+    ['two swapped', { P0: ['a'], P1: ['b'] }, { P0: ['b'], P1: ['a'] }],
+    ['three rotated', { P0: ['d'], P1: ['b'], P2: ['c'] }, { P0: ['c'], P1: ['d'], P2: ['b'] }],
+    ['one moved between lists', { P0: ['a', 'b'], P1: ['c'] }, { P0: ['a'], P1: ['b', 'c'] }],
+  ])('%s', async (_name, before, after) => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const { live, wanted } = await update(type, before, after, random(seed * 7919));
+      expect(Object.fromEntries([...live].sort()), `seed ${seed}`).toEqual(Object.fromEntries([...wanted].sort()));
+    }
+  });
+
+  it('any split of the members, before and after', async () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const next = random(seed * 104729);
+      const split = (): Members => {
+        const out: Members = { P0: [], P1: [], P2: [] };
+        const members = ['a', 'b', 'c', 'd', 'e', 'f'].sort(() => next() - 0.5);
+        // Every record keeps a member: an empty list is refused.
+        members.slice(0, 3 + Math.floor(next() * 4)).forEach((m, i) => out[i < 3 ? `P${i}` : `P${Math.floor(next() * 3)}`]!.push(m));
+        return out;
+      };
+      const [before, after] = [split(), split()];
+      const { live, wanted } = await update(type, before, after, next);
+      expect(Object.fromEntries([...live].sort()), JSON.stringify({ seed, before, after })).toEqual(
+        Object.fromEntries([...wanted].sort())
+      );
+    }
+  });
+});

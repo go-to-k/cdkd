@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../../same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
@@ -266,7 +267,7 @@ export async function replaceFallbackFor(
     engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       fallbackDeleteResult = await withPrintingSecrets(updateSecrets, () =>
-        updateProvider.delete(
+        leavingSharedIds(updateProvider, currentResource).delete(
           logicalId,
           currentResource.physicalId,
           resourceType,

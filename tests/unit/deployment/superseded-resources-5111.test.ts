@@ -415,7 +415,7 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     expect(printed.warn.some((l) => l.includes('Failed to delete old resource Tg'))).toBe(false);
   });
 
-  it('never records a deferred delete whose resource another record of its type names', async () => {
+  it('leaves a replaced resource another record of its type names, and records nothing', async () => {
     const { state, changes } = replacingDeploy();
     // A later run must never delete the resource that record names.
     state.resources['Other'] = record(OLD_TG, TG, {});
@@ -430,10 +430,8 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     await run(state, changes).catch(() => undefined);
 
     expect(saved.some((s) => s.supersededResources !== undefined)).toBe(false);
-    // Not recorded at all, so the warning does not claim state keeps it.
-    const warned = printed.warn.filter((l) => l.includes(`Failed to delete old resource Tg`));
-    expect(warned).toHaveLength(1);
-    expect(warned[0]).not.toContain('cdkd keeps it in state');
+    expect(vi.mocked(provider.delete).mock.calls.map((c) => c[1])).not.toContain(OLD_TG);
+    expect(printed.warn.filter((l) => l.includes('Failed to delete old resource Tg'))).toEqual([]);
   });
 
   // go-to-k/cdkd#9244: a record of another type only shares the id.

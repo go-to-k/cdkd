@@ -433,6 +433,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`iam-secret-derived-principals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-secret-derived-principals/)
 - [`iam-sibling-managed-policy-drift`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-sibling-managed-policy-drift/)
 - [`iam-user-group-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-user-group-fix-forward-orphan/)
+- [`identical-create-rename`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/identical-create-rename/)
 - [`imagebuilder-infra-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/imagebuilder-infra-update/)
 - [`immutable-type-planned-replacement`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/immutable-type-planned-replacement/)
 - [`import-noecho-parameter`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/import-noecho-parameter/)

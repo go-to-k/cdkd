@@ -2661,6 +2661,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
@@ -2961,6 +2962,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -3716,6 +3720,7 @@
         "ec2-vpc",
         "foreign-holder-creates",
         "held-key-rename",
+        "identical-create-rename",
         "import-migrate-vpc",
         "migrate-from-cfn",
         "tags-propagation"
@@ -3744,6 +3749,9 @@
         "held-key-rename": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-vpc": [
           "l2"
         ],
@@ -3763,6 +3771,7 @@
         "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "migrate-from-cfn"
       ],
       "signals": {
@@ -3782,6 +3791,9 @@
         "getatt-vpc-managed-policy": [
           "l1",
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "migrate-from-cfn": [
           "l1",
@@ -3866,6 +3878,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "iot-ecs-daemon-default-name",
@@ -4153,6 +4166,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -4420,6 +4436,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "iot-ecs-daemon-default-name",
@@ -4716,6 +4733,9 @@
         "getatt-vpc-managed-policy": [
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-vpc": [
           "l2"
         ],
@@ -4964,6 +4984,7 @@
         "fsx-lustre",
         "generated-name-security-group",
         "getatt-cache-kinesis-lambda-ec2",
+        "identical-create-rename",
         "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
@@ -5186,6 +5207,9 @@
         "getatt-cache-kinesis-lambda-ec2": [
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "iot-ecs-daemon-default-name": [
           "l2"
         ],
@@ -5347,6 +5371,7 @@
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "export",
+        "identical-create-rename",
         "recreate-sdk-generated-name-readers",
         "rollback-replay-effective-props",
         "sg-circular-dependency",
@@ -5377,6 +5402,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "recreate-sdk-generated-name-readers": [
@@ -5505,6 +5533,7 @@
         "getatt-rds-docdb-attributes",
         "getatt-vpc-managed-policy",
         "held-key-rename",
+        "identical-create-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
@@ -5876,6 +5905,9 @@
         "held-key-rename": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-final": [
           "l1"
         ],
@@ -6228,6 +6260,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "iot-ecs-daemon-default-name",
@@ -6507,6 +6540,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -6819,6 +6855,7 @@
         "getatt-rds-docdb-attributes",
         "getatt-vpc-managed-policy",
         "held-key-rename",
+        "identical-create-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
@@ -7269,6 +7306,9 @@
         "held-key-rename": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-final": [
           "l1"
         ],
@@ -7658,6 +7698,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
@@ -7956,6 +7997,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -9261,6 +9305,7 @@
         "eventbridge-archive",
         "eventbus-policy",
         "getatt-asg-arn-rule-name",
+        "identical-create-rename",
         "import-rule-event-bus",
         "local-aws-emulator",
         "logs-delivery",
@@ -9313,6 +9358,9 @@
         ],
         "getatt-asg-arn-rule-name": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-rule-event-bus": [
           "l1",
@@ -9580,6 +9628,7 @@
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "glue-update-hardening",
+        "identical-create-rename",
         "schema-scalar-coerce"
       ],
       "signals": {
@@ -9601,6 +9650,9 @@
           "l1"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "schema-scalar-coerce": [
@@ -9648,7 +9700,8 @@
       "integs": [
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
-        "glue-update-hardening"
+        "glue-update-hardening",
+        "identical-create-rename"
       ],
       "signals": {
         "drift-revert-readback-placeholders": [
@@ -9658,6 +9711,9 @@
           "l1"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ]
       }
@@ -9719,6 +9775,7 @@
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
         "iam-user-group-fix-forward-orphan",
+        "identical-create-rename",
         "import-attribute-readback-misc",
         "infra-security"
       ],
@@ -9761,6 +9818,9 @@
           "literal"
         ],
         "iam-user-group-fix-forward-orphan": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "import-attribute-readback-misc": [
@@ -10218,6 +10278,7 @@
         "iam-role-prefixed-name-update",
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
+        "identical-create-rename",
         "imagebuilder-infra-update",
         "import-attribute-readback",
         "import-attribute-readback-final",
@@ -10695,6 +10756,9 @@
           "l2",
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "imagebuilder-infra-update": [
           "l2"
         ],
@@ -11069,6 +11133,7 @@
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
         "iam-user-group-fix-forward-orphan",
+        "identical-create-rename",
         "import-attribute-readback-misc",
         "import-heal-prefix-record",
         "infra-security",
@@ -11137,6 +11202,9 @@
         "iam-user-group-fix-forward-orphan": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-misc": [
           "l1"
         ],
@@ -11165,6 +11233,7 @@
         "iam-recreate-reattach",
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
+        "identical-create-rename",
         "infra-security"
       ],
       "signals": {
@@ -11188,6 +11257,9 @@
         "iam-sibling-managed-policy-drift": [
           "l1",
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "infra-security": [
           "literal"
@@ -11771,6 +11843,7 @@
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "iam-role-prefixed-name-update",
+        "identical-create-rename",
         "import-attribute-readback",
         "import-attribute-readback-misc",
         "import-deployed-parameter-secret",
@@ -12147,6 +12220,9 @@
         "iam-role-prefixed-name-update": [
           "l2",
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-attribute-readback": [
           "l2"
@@ -12595,6 +12671,7 @@
         "cognito-lambda-triggers",
         "export",
         "export-imported-bucket-notification",
+        "identical-create-rename",
         "local-aws-emulator",
         "local-start-alb-from-state",
         "migrate-from-cfn",
@@ -12627,6 +12704,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l1",
@@ -12760,6 +12840,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
+        "identical-create-rename",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -12771,6 +12852,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "logs-delivery": [
           "l1",
@@ -12789,6 +12873,7 @@
         "cc-update-read-back-defaults",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
+        "identical-create-rename",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -12807,6 +12892,9 @@
           "l1",
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "logs-delivery": [
           "l1",
           "literal"
@@ -12822,6 +12910,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
+        "identical-create-rename",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -12831,6 +12920,9 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "logs-delivery": [
@@ -12887,6 +12979,7 @@
         "generated-name-lifecycle",
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
+        "identical-create-rename",
         "import-attributes",
         "import-migrate-cfn-drift",
         "lambda-vpc-pending-consumers",
@@ -13056,6 +13149,9 @@
           "l2"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "import-attributes": [
@@ -14504,6 +14600,7 @@
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
         "iam-propagation-stress",
+        "identical-create-rename",
         "import-attribute-readback",
         "import-migrate-removed-resource",
         "importvalue-chain",
@@ -14693,6 +14790,9 @@
         ],
         "iam-propagation-stress": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-attribute-readback": [
           "l2"
@@ -14914,6 +15014,7 @@
         "drift-verbatim-readback",
         "export-common-shapes",
         "iam-propagation-stress",
+        "identical-create-rename",
         "local-aws-emulator",
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
@@ -14939,6 +15040,9 @@
         ],
         "iam-propagation-stress": [
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "local-aws-emulator": [
           "literal"
@@ -15055,6 +15159,7 @@
         "iam-access-key",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
+        "identical-create-rename",
         "import-migrate-cfn-drift",
         "import-migrate-cross-stack-protect",
         "import-migrate-custom-resource-stackid",
@@ -15458,6 +15563,9 @@
           "l1",
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-cfn-drift": [
           "l2",
           "literal"
@@ -15846,6 +15954,7 @@
         "drift-verbatim-readback",
         "export-common-shapes",
         "iam-propagation-stress",
+        "identical-create-rename",
         "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "local-aws-emulator",
@@ -15871,6 +15980,9 @@
         ],
         "iam-propagation-stress": [
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-custom-resource-stackid": [
           "literal"

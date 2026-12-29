@@ -37,7 +37,12 @@ import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { markNonRetryable, markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
-import { settleSharedPolicyTarget, type SharedPolicySettlement } from '../surviving-holders.js';
+import {
+  membersDeclaredInFlight,
+  settleSharedPolicyTarget,
+  type SharedPolicySettlement,
+} from '../surviving-holders.js';
+import { inMemberTurn } from '../member-turn.js';
 import {
   isSnsTopicArnList,
   splitTopicArns,
@@ -136,9 +141,11 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     try {
       for (const topicArn of topics) {
         throwIfDeadlineExpired();
-        await this.setTopicPolicy(
-          topicArn,
-          policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
+        await inMemberTurn(resourceType, topicArn, () =>
+          this.setTopicPolicy(
+            topicArn,
+            policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
+          )
         );
         applied.push(topicArn);
       }
@@ -212,23 +219,45 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     try {
       for (const topicArn of topics) {
         throwIfDeadlineExpired();
-        await this.setTopicPolicy(
-          topicArn,
-          policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
+        await inMemberTurn(resourceType, topicArn, () =>
+          this.setTopicPolicy(
+            topicArn,
+            policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
+          )
         );
       }
 
       // Reset dropped topics only after the new set holds the policy.
       for (const topicArn of removed) {
         throwIfDeadlineExpired();
-        await this.resetTopicPolicy(
-          topicArn,
-          resourceType,
-          logicalId,
-          context?.expectedRegion,
-          'not-found',
-          mask
-        );
+        await inMemberTurn(resourceType, topicArn, async () => {
+          const writer = membersDeclaredInFlight(resourceType, logicalId, listedTopics).get(
+            topicArn
+          );
+          if (writer !== undefined) {
+            this.logger.info(
+              safeMsg`SNS topic policy ${logicalId}: ${writer} of this stack is writing the policy of ${topicArn}, so it was left in place`
+            );
+            return;
+          }
+          const shared = await this.settleSharedTopic(
+            topicArn,
+            logicalId,
+            resourceType,
+            previousProperties['PolicyDocument'],
+            { ...(context?.expectedRegion && { expectedRegion: context.expectedRegion }) },
+            false
+          );
+          if (shared !== 'clear') return;
+          await this.resetTopicPolicy(
+            topicArn,
+            resourceType,
+            logicalId,
+            context?.expectedRegion,
+            'not-found',
+            mask
+          );
+        });
       }
 
       this.logger.debug(`Successfully updated SNS topic policy ${logicalId}`);

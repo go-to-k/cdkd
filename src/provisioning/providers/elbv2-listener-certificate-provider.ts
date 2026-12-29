@@ -19,7 +19,8 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
-import { membersHeldBySurvivors } from '../surviving-holders.js';
+import { memberHeldElsewhere, membersHeldBySurvivors } from '../surviving-holders.js';
+import { inMemberTurn } from '../member-turn.js';
 import {
   recordNamesAnother,
   SKIPPED_OTHER_COPY_REMEDY,
@@ -48,6 +49,14 @@ const LISTENER_NOT_FOUND = 'ListenerNotFoundException';
 
 function certificateKey(listenerArn: string, certificateArn: string): string {
   return JSON.stringify([listenerArn, certificateArn]);
+}
+
+function declaredCertificates(properties: Record<string, unknown>): string[] {
+  const listener = properties['ListenerArn'];
+  if (typeof listener !== 'string') return [];
+  return (readCertificateArns(properties['Certificates']) ?? []).map((arn) =>
+    certificateKey(listener, arn)
+  );
 }
 
 export function readCertificateArns(value: unknown): string[] | undefined {
@@ -214,7 +223,9 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     try {
       for (const certificateArn of certificates) {
         throwIfDeadlineExpired();
-        await this.addCertificate(listenerArn, certificateArn);
+        await inMemberTurn(TYPE, certificateKey(listenerArn, certificateArn), () =>
+          this.addCertificate(listenerArn, certificateArn)
+        );
         added = true;
       }
       this.logger.debug(safeMsg`Successfully created ListenerCertificate ${logicalId}`);
@@ -280,11 +291,18 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
       // Adds go first, so no certificate the template keeps is ever missing.
       for (const certificateArn of additions) {
         throwIfDeadlineExpired();
-        await this.addCertificate(listenerArn, certificateArn);
+        await inMemberTurn(TYPE, certificateKey(listenerArn, certificateArn), () =>
+          this.addCertificate(listenerArn, certificateArn)
+        );
       }
       for (const certificateArn of removals) {
         throwIfDeadlineExpired();
-        await this.removeCertificate(listenerArn, certificateArn);
+        const key = certificateKey(listenerArn, certificateArn);
+        await inMemberTurn(TYPE, key, async () => {
+          const holder = memberHeldElsewhere(TYPE, logicalId, key, declaredCertificates);
+          if (holder === undefined) await this.removeCertificate(listenerArn, certificateArn);
+          else this.logKept(logicalId, holder, certificateArn, context?.maskSecrets);
+        });
       }
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
@@ -328,23 +346,15 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     this.logger.debug(safeMsg`Deleting ListenerCertificate ${logicalId}`);
     // Add succeeds on a certificate already held, so two records can share one: keep any
     // certificate a surviving record names.
-    const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
-      const listener = record.properties?.['ListenerArn'];
-      if (typeof listener !== 'string') return [];
-      return (readCertificateArns(record.properties?.['Certificates']) ?? []).map((arn) =>
-        certificateKey(listener, arn)
-      );
-    });
+    const held = membersHeldBySurvivors(resourceType, logicalId, (record) =>
+      declaredCertificates(record.properties ?? {})
+    );
     let removedAny = false;
     try {
       for (const certificateArn of certificates) {
         const holder = held.get(certificateKey(listenerArn, certificateArn));
         if (holder !== undefined) {
-          this.logger.info(
-            maskerOrIdentity(context?.maskSecrets)(
-              safeMsg`ListenerCertificate ${logicalId}: ${holder} of this stack also adds ${certificateArn} to the listener, so it was left in place`
-            )
-          );
+          this.logKept(logicalId, holder, certificateArn, context?.maskSecrets);
           continue;
         }
         throwIfDeadlineExpired();
@@ -377,6 +387,19 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
       );
       throw removedAny ? markDeleteStarted(failure) : failure;
     }
+  }
+
+  private logKept(
+    logicalId: string,
+    holder: string,
+    certificateArn: string,
+    maskSecrets: MaskerFn | undefined
+  ): void {
+    this.logger.info(
+      maskerOrIdentity(maskSecrets)(
+        safeMsg`ListenerCertificate ${logicalId}: ${holder} of this stack also adds ${certificateArn} to the listener, so it was left in place`
+      )
+    );
   }
 
   private async readListenerCertificates(listenerArn: string): Promise<Set<string> | undefined> {

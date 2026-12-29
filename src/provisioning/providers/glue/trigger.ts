@@ -58,7 +58,7 @@ import {
   runSwap,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
-import { triggerReadResourceAbsence } from './absence.js';
+import { refuseGlueNameOutsideStack, triggerReadResourceAbsence } from './absence.js';
 import { TRIGGER_KEYS } from './readback-keys.js';
 
 /** Must match the keys UpdateTrigger's TriggerUpdate carries. */
@@ -153,6 +153,15 @@ export async function triggerCreate(
     properties,
     context
   );
+  if (properties['Name'] !== undefined) {
+    await refuseGlueNameOutsideStack(this, {
+      logicalId,
+      resourceType: 'AWS::Glue::Trigger',
+      name,
+      replayingState: context?.replayingState === true,
+      maskSecrets: log.mask,
+    });
+  }
   try {
     await this.getCreateClient().send(
       new CreateTriggerCommand({

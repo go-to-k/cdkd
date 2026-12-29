@@ -2474,6 +2474,11 @@
       "scenarios": []
     },
     {
+      "name": "identical-create-rename",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "imagebuilder-infra-update",
       "annotated": false,
       "scenarios": []
@@ -5903,6 +5908,7 @@
     "iam-secret-derived-principals",
     "iam-sibling-managed-policy-drift",
     "iam-user-group-fix-forward-orphan",
+    "identical-create-rename",
     "imagebuilder-infra-update",
     "immutable-type-planned-replacement",
     "import-noecho-parameter",

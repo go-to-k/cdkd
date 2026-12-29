@@ -43,6 +43,37 @@ export function membersHeldBySurvivors(
   return held;
 }
 
+/** Members a record being written right now declares; ask inside `inMemberTurn`. */
+export function membersDeclaredInFlight(
+  resourceType: string,
+  logicalId: string,
+  members: (properties: Record<string, unknown>) => readonly string[]
+): Map<string, string> {
+  const declared = new Map<string, string>();
+  for (const sibling of getStackRecords()?.inFlight?.() ?? []) {
+    if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
+    const properties = sibling.properties();
+    if (properties === undefined) continue;
+    const named = members(scalarText(properties) as Record<string, unknown>);
+    for (const key of named) if (!declared.has(key)) declared.set(key, sibling.logicalId);
+  }
+  return declared;
+}
+
+export function memberHeldElsewhere(
+  resourceType: string,
+  logicalId: string,
+  member: string,
+  members: (properties: Record<string, unknown>) => readonly string[]
+): string | undefined {
+  return (
+    membersDeclaredInFlight(resourceType, logicalId, members).get(member) ??
+    membersHeldBySurvivors(resourceType, logicalId, (record) =>
+      members(record.properties ?? {})
+    ).get(member)
+  );
+}
+
 export function recordSurvivorMovedId(
   logicalId: string,
   physicalId: string,

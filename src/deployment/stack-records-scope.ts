@@ -9,13 +9,16 @@ export interface StackRecordsView {
   readonly live: () => Iterable<readonly [string, ResourceState]>;
   /** Unlike live(), includes a record whose own update is still running. */
   readonly recorded?: () => Iterable<readonly [string, ResourceState]>;
+  /** The records as the deploy found them. */
+  readonly previous?: () => Iterable<readonly [string, ResourceState]>;
   /**
    * Excludes records this operation is concurrently deleting, or two deletes of a shared rule
    * would each leave it to the other.
    */
   readonly survivors: () => Iterable<readonly [string, ResourceState]>;
   readonly inFlight?: () => Iterable<InFlightWrite>;
-  readonly waiting?: Set<string>;
+  /** Each waiting write and the one it waits for. */
+  readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;
   readonly runKey?: object;
   readonly journaledWrites?: () => Iterable<JournaledWrite>;
@@ -175,8 +178,8 @@ export interface InFlightWrite {
 }
 
 /**
- * The waiting check and mark must stay one synchronous step, or two twin writes can wait on each
- * other forever.
+ * `undefined` when the sibling waits, through any chain, for this write. That check and the mark
+ * must stay one synchronous step, or the writes of a cycle wait on each other forever.
  */
 export async function awaitInFlightSibling(
   view: StackRecordsView,
@@ -184,8 +187,11 @@ export async function awaitInFlightSibling(
   sibling: InFlightWrite
 ): Promise<boolean | undefined> {
   const waiting = view.waiting;
-  if (waiting === undefined || waiting.has(sibling.logicalId)) return undefined;
-  waiting.add(self);
+  if (waiting === undefined) return undefined;
+  for (let at: string | undefined = sibling.logicalId; at !== undefined; at = waiting.get(at)) {
+    if (at === self) return undefined;
+  }
+  waiting.set(self, sibling.logicalId);
   try {
     return await sibling.settled;
   } finally {
@@ -236,7 +242,7 @@ export function deployStackRecordsView(
   const ccCreateKeys = new CcCreateKeys(records, deletedBeforeCreate, history, before);
   return {
     ccCreateKeys,
-    ...(inFlight && { inFlight, waiting: new Set<string>() }),
+    ...(inFlight && { inFlight, waiting: new Map<string, string>() }),
     ...(writtenFresh && { writtenFreshThisRun: writtenFresh }),
     // Own runKey, not the bag: the auto-rollback replays over the same bag and must re-read
     // identities.
@@ -246,6 +252,7 @@ export function deployStackRecordsView(
     recordObservedEntriesDropped: observedEntriesDropper(records, pendingObservedEntriesDropped),
     live: settled,
     recorded: () => Object.entries(records),
+    previous: () => Object.entries(before),
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
       Object.hasOwn(before, lid) &&

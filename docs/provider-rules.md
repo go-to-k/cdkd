@@ -839,6 +839,7 @@ sending another SDK command fails CI until its row is re-read (issue
 
 | Kind of create | Types | What the delete leaves |
 | --- | --- | --- |
+| Identical create answered with the existing object | Route, network ACL entry, subnet route table association, Glue job and trigger, Logs delivery | the object a surviving record names, decided by the engine |
 | Same object, same id | Listener, ECS service (same cluster), VPN gateway attachment | the object a surviving record names |
 | Upsert keyed on the id | Lambda EventInvokeConfig, CloudWatch AnomalyDetector | the slot, or the surviving record's settings put back |
 | Member added | VPN route propagation, listener certificate, IAM group membership | each member a surviving record adds |
@@ -846,6 +847,21 @@ sending another SDK command fails CI until its row is re-read (issue
 | Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
 | Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
 | Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot sections](_generated/held-key-creates.md) classify every Cloud Control type with a composite identifier, a create handler that sends no create action of its own service, or one that also puts, sets, associates or otherwise writes something that may exist ([#8076](https://github.com/go-to-k/cdkd/issues/8076), [#8105](https://github.com/go-to-k/cdkd/issues/8105), [#8241](https://github.com/go-to-k/cdkd/issues/8241)) |
+
+A `refuses` row rests on the same create sent twice: an API that refuses a
+create with other settings may still answer an identical one with success. For
+every type whose provider does not settle a shared object itself, the engine
+asks before each delete whether another surviving record names the same physical
+id (`src/deployment/same-id-holder.ts`), and leaves the resource if one does. A
+Route, Glue Job, Glue Trigger or Logs Delivery that exists and that no record of
+the stack names is refused at create, as CloudFormation refuses it (issue
+[#9709](https://github.com/go-to-k/cdkd/issues/9709)).
+
+An `update()` that removes a member of a shared object asks the same question,
+of the settled records and of the ones being written beside it, and takes one
+turn per member (`src/provisioning/member-turn.ts`): re-indexing a list swaps
+members between records that are updated at once (issue
+[#9710](https://github.com/go-to-k/cdkd/issues/9710)).
 
 A separate child resource and a property of its parent can also describe one
 object (`AWS::SNS::Subscription` and the topic's `Subscription`). The child's

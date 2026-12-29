@@ -1,3 +1,4 @@
+import { leavingSharedIds } from './same-id-holder.js';
 import { LATTICE_TARGETS_HELD } from './retryable-errors/dependent-release.js';
 import { literalUsersOfAccessKeyRecord } from '../analyzer/access-key-user-edge.js';
 import type { DeleteContext } from '../provisioning/region-check.js';
@@ -560,7 +561,7 @@ export async function deleteSupersededEntry(
       ...(input.removeProtection === true && { removeProtection: true }),
     };
     const send = (): Promise<void | ResourceDeleteResult> =>
-      input.provider.delete(
+      leavingSharedIds(input.provider, record).delete(
         entry.logicalId,
         record.physicalId,
         record.resourceType,

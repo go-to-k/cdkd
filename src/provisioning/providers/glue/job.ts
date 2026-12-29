@@ -47,7 +47,7 @@ import {
   asRecord,
   withoutReadbackPlaceholders,
 } from './shared.js';
-import { jobReadResourceAbsence } from './absence.js';
+import { jobReadResourceAbsence, refuseGlueNameOutsideStack } from './absence.js';
 import { JOB_KEYS } from './readback-keys.js';
 import {
   jobCanonicalizeDriftPair,
@@ -139,6 +139,15 @@ export async function jobCreate(
     properties,
     context
   );
+  if (properties['Name'] !== undefined) {
+    await refuseGlueNameOutsideStack(this, {
+      logicalId,
+      resourceType: 'AWS::Glue::Job',
+      name,
+      replayingState: context?.replayingState === true,
+      maskSecrets: log.mask,
+    });
+  }
   try {
     await this.getCreateClient().send(
       new CreateJobCommand({
