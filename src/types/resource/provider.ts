@@ -224,6 +224,12 @@ export interface ResourceProvider {
   ): Promise<ReadonlySet<string>>;
 
   /**
+   * The status keeping a just created resource from being ready, `undefined` once it is: what
+   * `create()` waits for, asked of a copy whose create was cut off.
+   */
+  createPendingStatus?(physicalId: string, resourceType: string): Promise<string | undefined>;
+
+  /**
    * 'different' deletes the journaled resource: answer it only on AWS evidence (not differing id
    * strings); any doubt is 'unknown'.
    */

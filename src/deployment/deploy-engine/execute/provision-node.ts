@@ -12,6 +12,7 @@ import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
 import type { FailedOperation } from '../../rollback-executor.js';
+import { recreateTokenField } from '../../rollback-executor/recreate-token.js';
 import {
   isRefusedBeforeApplying,
   markRefusedBeforeApplying,
@@ -288,6 +289,7 @@ export async function provisionCreateUpdateNode(
       ...(change.changeType === 'UPDATE' &&
         engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
           oldDeletedBeforeCreate: true,
+          ...recreateTokenField(),
         }),
       ...(change.changeType === 'UPDATE' && engine.replacementRun.updateAttemptFields(logicalId)),
       ...(attemptedGeneration !== undefined && {

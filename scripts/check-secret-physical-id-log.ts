@@ -86,6 +86,12 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
+    file: 'src/deployment/rollback-executor/recreate-marker.ts',
+    fn: 'completeMarkedCopy',
+    count: 1,
+    reason: 'the raw id is an ARGUMENT of createPendingStatus, which reads that id from AWS',
+  },
+  {
     file: 'src/cli/commands/drift/revert-apply.ts',
     fn: 'applyRevertUpdateInScope',
     count: 1,

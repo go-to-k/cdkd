@@ -595,6 +595,14 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     return READBACK_KEYS;
   }
 
+  async createPendingStatus(physicalId: string): Promise<string | undefined> {
+    const { DBProxyEndpoints: endpoints } = await this.getClient().send(
+      new DescribeDBProxyEndpointsCommand({ DBProxyEndpointName: physicalId })
+    );
+    const status = endpoints?.[0]?.Status;
+    return status === 'available' ? undefined : (status ?? 'unknown');
+  }
+
   async readCurrentState(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound> {
     const client = this.getClient();
     let ep: unknown;

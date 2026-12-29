@@ -431,7 +431,9 @@ seed_8448_state() { # usage: seed_8448_state <jq filter over the original state>
     || { rm -f "${seeded}"; fail_8448 "could not upload the seeded state (issue #8448)"; }
   rm -f "${seeded}"
 }
-seed_8448_state '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass = "STANDARD"'
+# Both sides: with only the baseline moved, AWS holds what the deploy sent and the revert is refused for that.
+seed_8448_state '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass = "STANDARD"
+  | .resources.IcebergTable.properties.StorageClassConfiguration.StorageClass = "STANDARD"'
 set +e
 DRIFT_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 DRIFT_8448_RC=$?
