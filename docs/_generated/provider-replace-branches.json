@@ -2,12 +2,12 @@
   "summary": {
     "sites": 19,
     "types": 10,
-    "triggers": 94,
+    "triggers": 104,
     "replacement": 70,
     "conditional": 4,
     "providerMarked": 7,
     "exempt": 13,
-    "gap": 0,
+    "gap": 10,
     "underived": 0,
     "disposed": 5
   },
@@ -553,10 +553,30 @@
       "signal": "was-replaced",
       "triggers": [
         {
+          "property": "AZAffinity",
+          "verdict": "gap"
+        },
+        {
           "property": "AliasTarget",
           "verdict": "exempt",
           "exemption": "not-a-trigger",
           "rationale": "an alias change updates the record in place; the alias is read only to recognise the record this resource's own unfinished rename already wrote"
+        },
+        {
+          "property": "CidrRoutingConfig",
+          "verdict": "gap"
+        },
+        {
+          "property": "Failover",
+          "verdict": "gap"
+        },
+        {
+          "property": "GeoLocation",
+          "verdict": "gap"
+        },
+        {
+          "property": "HealthCheckId",
+          "verdict": "gap"
         },
         {
           "property": "HostedZoneId",
@@ -567,8 +587,20 @@
           "verdict": "conditional"
         },
         {
+          "property": "MultiValueAnswer",
+          "verdict": "gap"
+        },
+        {
           "property": "Name",
           "verdict": "provider-marked"
+        },
+        {
+          "property": "Region",
+          "verdict": "gap"
+        },
+        {
+          "property": "ResourceRecords",
+          "verdict": "gap"
         },
         {
           "property": "SetIdentifier",
@@ -577,13 +609,21 @@
           "rationale": "CloudFormation shows an update; the record is swapped in one atomic change batch, so the name never stops resolving"
         },
         {
+          "property": "TTL",
+          "verdict": "gap"
+        },
+        {
           "property": "Type",
           "verdict": "exempt",
           "exemption": "cfn-update",
           "rationale": "CloudFormation shows an update; the record is swapped in one atomic change batch, so the name never stops resolving"
+        },
+        {
+          "property": "Weight",
+          "verdict": "gap"
         }
       ],
-      "status": "ok"
+      "status": "gap"
     },
     {
       "key": "AWS::SNS::Subscription src/provisioning/providers/sns-subscription-provider.ts:replace own-create#1",

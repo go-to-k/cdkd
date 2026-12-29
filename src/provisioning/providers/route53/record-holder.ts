@@ -163,17 +163,28 @@ async function nameInRollback(
     : 'taken';
 }
 
-/** Whether a value-only revert must leave the record: another one, kept by this rollback, names it. */
+/**
+ * Whether a value-only revert must leave the record: another one, kept by this rollback, names it and
+ * declares something else.
+ */
 export async function leftToKeptHolder(
   ...args: Parameters<typeof nameInRollback>
 ): Promise<boolean> {
-  const kept = getStackRecords()?.keptByReplay;
-  if (kept === undefined) return false;
-  const holders = await recordSetHolders(...args, kept);
+  const { keptByReplay, revertedByReplay } = getStackRecords() ?? {};
+  if (keptByReplay === undefined) return false;
+  const holders = await recordSetHolders(
+    ...args,
+    (lid) => keptByReplay(lid) && revertedByReplay?.(lid) !== true
+  );
+  const [provider, logicalId, , , record] = args;
+  const restored = provider.buildResourceRecordSet(recordBag(record));
   // A zone known only as a mask is no proof that it is the same record.
-  const keeper = holders.find(([, { properties }]) => properties?.['HostedZoneId'] !== SECRET_MASK);
+  const keeper = holders.find(
+    ([, { properties = {} }]) =>
+      properties['HostedZoneId'] !== SECRET_MASK &&
+      !sameRecordSet(provider.buildResourceRecordSet(recordBag(properties)), restored)
+  );
   if (keeper === undefined) return false;
-  const [provider, logicalId] = args;
   provider.logger.warn(
     safeMsg`Route 53 record set ${logicalId}: ${keeper[0]} names the same record set and this rollback keeps it, so the record was left as it is.`
   );

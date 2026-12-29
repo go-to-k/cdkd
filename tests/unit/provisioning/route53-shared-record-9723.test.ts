@@ -543,19 +543,37 @@ describe('review findings (#9723)', () => {
     expect(live()).toBe('unrelated');
   });
 
+  it.each([true, false])('a re-create does not write over a Retain record the deploy updated (renamed: %s)', async (wasReplaced) => {
+    put(member('two'));
+    const taker = { ...state('Taker', { type: RECORD }, member('two')), deletionPolicy: 'Retain' } as ResourceState;
+    const op = { logicalId: 'Taker', changeType: 'UPDATE', resourceType: RECORD, wasReplaced };
+    const back = gone(RECORD, 'one');
+    await expect(
+      withStackRecords(
+        replayStackRecordsView({ Taker: taker }, new Set(), [], { completedOps: [op] } as never),
+        () => new Route53Provider().create('Back', RECORD, back.properties, { replayingState: true } as never)
+      )
+    ).rejects.toThrow();
+    expect(live()).toBe('two');
+  });
+
   describe.each([RECORD, GROUP] as const)('a value-only revert of a %s beside a holder', (type) => {
     const update = (operation: string) => ({
-      completedOps: [{ logicalId: 'Taker', changeType: operation, resourceType: RECORD }],
+      completedOps: [
+        { logicalId: 'Taker', changeType: operation.split(' ')[0], resourceType: RECORD, wasReplaced: operation.endsWith('renamed') },
+      ],
     });
     it.each([
       ['kept by --orphan', ['Taker'], undefined, undefined, 'two'],
       ['created under Retain', [], 'Retain', update('CREATE'), 'two'],
       ['updated under Retain, reverted by its own step', [], 'Retain', update('UPDATE'), 'one'],
+      ['renamed onto the name under Retain, so left live', [], 'Retain', update('UPDATE renamed'), 'two'],
       ['deleted by its own step', [], undefined, update('CREATE'), 'one'],
-    ])('%s', async (_name, orphaned, deletionPolicy, history, expected) => {
+      ['untouched under Retain, declaring the restored value', [], 'Retain', undefined, 'one', 'one'],
+    ])('%s', async (_name, orphaned, deletionPolicy, history, expected, declares = 'two') => {
       put(member('two'));
       const taker = {
-        ...state('Taker', { type: RECORD }, member('two')),
+        ...state('Taker', { type: RECORD }, member(declares as string)),
         ...(deletionPolicy !== undefined && { deletionPolicy }),
       } as ResourceState;
       const back = gone(type, 'one');
