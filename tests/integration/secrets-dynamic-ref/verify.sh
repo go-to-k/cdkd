@@ -4360,9 +4360,10 @@ fi
 # WHICH ARMS DISCRIMINATE. On `origin/main` before this fix, PUBLIC_URL takes the
 # expression and SSM_VALUE takes its parameter's expression too (the refused
 # leaf LEARNED a needle from the public value and the scan propagated it). Both
-# arms below assert the opposite, so both are red there. The observed side of
-# both keys is STAMPED with a sentinel first, so a refresh that wrote nothing
-# cannot pass them by leaving the earlier resolved values in place. DB_URL is
+# arms below assert the opposite, so both are red there. The observed side is
+# STAMPED with a sentinel first, at PUBLIC_URL and at a key the template does not
+# declare (SSM_VALUE would keep a recorded value that AWS holds differently), so
+# a refresh that wrote nothing cannot pass by leaving earlier values in place. DB_URL is
 # the NEGATIVE CONTROL in the same run: a SecureString mixed leaf, asked about
 # the same way, must still take its expression — the proof must never admit a
 # `SecureString`.
@@ -4392,7 +4393,7 @@ fi
 jq --arg lid "${F3_LID}" --arg expr "${EXPECTED_PUBLIC_URL_EXPR}" --arg s "${F3_SENTINEL}" \
   '.resources[$lid].properties.Environment.Variables.PUBLIC_URL = $expr
    | .resources[$lid].observedProperties.Environment.Variables.PUBLIC_URL = $s
-   | .resources[$lid].observedProperties.Environment.Variables.SSM_VALUE = $s' \
+   | .resources[$lid].observedProperties.CdkdStaleSentinel = $s' \
   "${F3_BEFORE}" > "${F3_STAMPED}"
 if ! grep -qF "${EXPECTED_PUBLIC_URL_EXPR}" "${F3_STAMPED}" \
    || [ "$(grep -oF "${F3_SENTINEL}" "${F3_STAMPED}" | wc -l | tr -d ' ')" != "2" ]; then
