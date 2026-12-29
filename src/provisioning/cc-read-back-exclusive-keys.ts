@@ -1,4 +1,5 @@
 import type { UpdateContext } from '../types/resource/contexts.js';
+import { withMirroredCopiesRemoved } from './cc-mirrored-values.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
 export interface CcReadBackExclusiveKey {
@@ -45,12 +46,21 @@ export async function withCcReadBackExclusiveKeyRemovals(
   resourceType: string,
   patch: JsonPatchOp[],
   desired: Record<string, unknown>,
-  readLiveModel: () => Promise<Record<string, unknown> | undefined>,
+  readLiveModel: (requireModel: boolean) => Promise<Record<string, unknown> | undefined>,
   context?: Pick<
     UpdateContext,
     'desiredFromAwsReadback' | 'declaredEmptyProperties' | 'declaredSetProperties'
-  >
+  >,
+  previous?: Record<string, unknown>
 ): Promise<JsonPatchOp[]> {
+  patch = await withMirroredCopiesRemoved(
+    resourceType,
+    patch,
+    desired,
+    readLiveModel,
+    context,
+    previous
+  );
   const pairs = hasCcReadBackExclusiveKeys(resourceType)
     ? CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!
     : [];
@@ -78,7 +88,7 @@ export async function withCcReadBackExclusiveKeyRemovals(
       ) && !removing.some(({ readBack }) => touchesTopLevelKey(op.path, readBack))
   );
   if (removing.length === 0) return kept.length === patch.length ? patch : kept;
-  const liveModel = await readLiveModel();
+  const liveModel = await readLiveModel(false);
   if (liveModel === undefined) return kept.length === patch.length ? patch : kept;
   const extra: JsonPatchOp[] = removing
     .filter(({ readBack }) => Object.prototype.hasOwnProperty.call(liveModel, readBack))

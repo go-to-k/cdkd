@@ -66,7 +66,7 @@ cc-api-fallback-transitions	2026-12-28T12:49:09Z	PASS	142	verify.sh	PR #9597: rc
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
-cc-cognito-removals	2026-12-24T17:56:47Z	PASS	1289	verify.sh	us-east-1, PR #9157; rc ok, orph clean
+cc-cognito-removals	2026-12-29T17:21:18Z	PASS	1137	verify.sh	rc ok, orph clean; us-east-1
 cc-datasync-object-storage-subdirectory	2026-12-23T03:59:54Z	PASS	807	verify.sh	PR 8974 at ece43d6a; rc ok, orph clean; own bucket
 cc-declared-read-only-create	2026-12-23T22:46:00Z	PASS	262	verify.sh	PR 9062 at 157d21810f, eu-west-3 (refusing Region); rc ok, orph clean
 cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-east-1 rc ok, orph clean
@@ -145,7 +145,7 @@ codebuild-project	2026-12-28T05:38:08Z	PASS	276	verify.sh	#9559; rc ok, orph cle
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-23T06:29:38Z	PASS	195	verify.sh	PR 8984 at 4d89617d; rc ok, orph clean; own bucket
 codedeploy-lambda-deployment-group	2026-12-25T06:43:34Z	PASS	1489	verify.sh	rc ok, orph clean; Phase 2b drift after deployment (#9282)
-cognito	2026-12-28T08:35:24Z	PASS	330	verify.sh	PR #9577; rc ok, orph clean
+cognito	2026-12-29T17:21:18Z	PASS	336	verify.sh	rc ok, orph clean; us-east-1
 cognito-client-replace	2026-12-29T19:01:16Z	PASS	372	verify.sh	rc ok, orph clean
 cognito-custom-attribute-add	2026-12-25T07:33:30Z	PASS	361	verify.sh	PR 9292 at 9f3aba7ef4; rc ok, orph clean
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
@@ -230,9 +230,10 @@ drift-cross-stack-writers	2026-12-28T08:35:24Z	PASS	556	verify.sh	PR #9577; rc o
 drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
+drift-mirrored-values	2026-12-29T18:23:00Z	PASS	461	verify.sh	rc ok, orph clean; us-west-2, own bucket (#9684, #9692)
 drift-nested-unset-members	2026-12-29T07:34:01Z	PASS	461	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 drift-no-snapshot-spellings	2026-12-28T13:48:45Z	PASS	1622	verify.sh	issue 9600; rc ok, orph clean
-drift-revert	2026-12-28T05:38:08Z	PASS	1017	verify.sh	#9559; rc ok, orph clean
+drift-revert	2026-12-29T17:21:18Z	PASS	1078	verify.sh	rc ok, orph clean; us-east-1
 drift-revert-arrays	2026-12-28T18:19:55Z	PASS	537	verify.sh	PR #9619 sha 20e344192 (#9606 #9607); rc=0, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -661,7 +662,7 @@ rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547
 rollback-masked-user-data	2026-12-29T15:41:14Z	PASS	75	verify.sh	PR 9693 at d1d8bcf8c1: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-29T15:35:23Z	PASS	606	verify.sh	PR 9679 at 0c51103c5: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-29T17:17:50Z	PASS	855	verify.sh	us-east-2, PR #9680 at 9598d6e4da; rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-29T18:23:00Z	PASS	556	verify.sh	rc ok, orph clean; us-west-2, own bucket (a peer ran it in us-east-1)
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreate-marker-types	2026-12-29T16:25:55Z	PASS	205	verify.sh	rc ok, orph clean; #9677
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

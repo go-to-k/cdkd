@@ -118,6 +118,7 @@ import { withReadOnlyElementPaths } from './declared-read-only.js';
 import {
   carryPurpose,
   requireFeatureKeysModel,
+  exclusiveKeysModel,
   requireModelBeforeSend,
   updateLiveModelOf,
   writeOnlyPropertiesOrRefuse,
@@ -510,14 +511,7 @@ export async function applyUpdateInIdLogScope(
         }
       );
     }
-    const why = 'remove the read-back spelling Cloud Control refuses beside the written one';
-    patch = await withCcReadBackExclusiveKeyRemovals(
-      resourceType,
-      patch,
-      cleanProperties,
-      () => live.readRequired(why),
-      context
-    );
+    patch = await withCcReadBackExclusiveKeyRemovals(resourceType, patch, cleanProperties, exclusiveKeysModel(live, idLog), context, cleanPreviousProperties); // prettier-ignore
     patch = await shapeKeyRemovals(resourceType, patch, cleanProperties, readLiveModel, context);
     patch = withNatGatewayRulesRemoved(resourceType, physicalId, patch, cleanPreviousProperties, cleanProperties, context); // prettier-ignore
     patch = withDeclaredTokenLifetimes(resourceType, patch, cleanProperties);

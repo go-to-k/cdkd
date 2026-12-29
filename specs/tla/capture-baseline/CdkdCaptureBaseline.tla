@@ -76,7 +76,7 @@
      Moved     mirrored-members.ts#withMirroredMembers, inside Kept: AWS may read one
                value back under a second property, so the write that moved it moves
                the read at a key it did not send too (`mirrored`).  At the members
-               the provider names, the baseline takes AWS's value where that is
+               the provider or the table of values read twice names, the baseline takes AWS's value where that is
                what the template makes it (MovesFollowed), else drift reports
                cdkd's own write.  An outside change to another value stays `oob`;
                one to the template's own value is accepted, as at any declared key.
