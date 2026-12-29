@@ -133,7 +133,7 @@ export async function attachDeclaredStreamTags(
       return;
     }
     // Left out: `completeDeclaredReplicaMembers` then leaves it out of the baseline too.
-    noteUnreadDeclaredMember(context, 'Replicas', `stream Tags, ${region}`);
+    noteUnreadDeclaredMember(context, 'Replicas', `${STREAM}.Tags`, `Region=${region}`);
     this.logger.warn(
       safeMsg`The stream tags of the ${region} replica of ${tableName} were not read (${unreadCause(err, 'dynamodb:ListTagsOfResource')}), so they are not compared.`
     );

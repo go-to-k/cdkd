@@ -33,8 +33,7 @@ export function pairedLiveItems(
   if (!Array.isArray(live)) return undefined;
   if (acceptForcedSingleton && send.length === 1 && live.length === 1) return live;
   const key = readbackIdentityKeyFor(send, live, scopedIdentityKeys);
-  // A Region tells which value to hide, never which one to send.
-  if (key !== undefined && key !== 'Region') {
+  if (key !== undefined) {
     const byIdentity = new Map<unknown, unknown>();
     for (const item of live) byIdentity.set((item as Record<string, unknown>)[key], item);
     // An identity that is itself a token or mask is never paired on: a live element can literally

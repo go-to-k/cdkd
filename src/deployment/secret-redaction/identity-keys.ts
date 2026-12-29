@@ -6,7 +6,7 @@ import { associationForSource, certifiedListForLeaf } from './certified-position
  * Add only true identity fields. A pairing may only rewrite matched leaves, never delete or
  * reorder.
  */
-const ARRAY_IDENTITY_KEYS = ['Name', 'Key', 'Region'] as const;
+const ARRAY_IDENTITY_KEYS = ['Name', 'Key'] as const;
 
 export const METHOD_RESPONSE_PATHS = [
   ['MethodResponses'],
@@ -49,6 +49,18 @@ export function statusCodeKeyedListAt(
     )
     ? ['StatusCode']
     : [];
+}
+
+/** The keys that tell the items of this one list apart in a readback. */
+export function readbackKeysAt(
+  resourceType: string | undefined,
+  path: readonly (string | number)[]
+): readonly string[] {
+  return resourceType === 'AWS::DynamoDB::GlobalTable' &&
+    path.length === 1 &&
+    path[0] === 'Replicas'
+    ? ['Region']
+    : statusCodeKeyedListAt(resourceType, path);
 }
 
 function isUniquelyKeyedBy(items: readonly unknown[], key: string, coerceNumber = false): boolean {

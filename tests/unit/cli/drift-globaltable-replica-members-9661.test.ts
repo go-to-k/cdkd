@@ -213,6 +213,8 @@ const streamTags = (region: string): Tag[] =>
 const setStreamTags = (region: string, ...tags: Tag[]): void => {
   world.regions[region]!.tags.set(streamArn(region), tags);
 };
+const streamTagsIn = (replica: Bag): Tag[] =>
+  ((replica['ReplicaStreamSpecification'] as Bag | undefined)?.['Tags'] as Tag[] | undefined) ?? [];
 const byKey = (tags: Tag[]): Tag[] => [...tags].sort((a, b) => a.Key.localeCompare(b.Key));
 
 describe.each(Object.keys(BASELINES) as Baseline[])('%s', (baseline) => {
@@ -272,7 +274,7 @@ describe.each(Object.keys(BASELINES) as Baseline[])('%s', (baseline) => {
           : undefined;
       const { code: exitCode, out } = await drift();
       expect(exitCode).toBe(2);
-      expect(out).toContain(`Replicas (declared stream Tags, ${region})`);
+      expect(out).toContain(`Replicas (declared ReplicaStreamSpecification.Tags, Region=${region})`);
       expect(logged.lines.join('\n')).toContain('allow dynamodb:ListTagsOfResource');
       const wrote = world.calls.length;
       await drift('--revert', '--yes');
@@ -596,9 +598,15 @@ describe.each(Object.keys(BASELINES) as Baseline[])('the capture after a write: 
     await write('deploy', wanted, previous);
     expect(world.mode).toBe(wanted[MODE] === 'ENABLED' ? 'ENABLED' : undefined);
     const declared = (wanted['ReplicaStreamSpecification'] as Bag | undefined)?.['Tags'] as Tag[] | undefined;
-    // Only what a template declared leaves AWS.
-    expect(spelled(streamTags(LOCAL))).toEqual(spelled([...(declared ?? []), ...byHand]));
-    if (isAdded) return;
+    // A tag only the failed update sent stays, like one added by hand, and is drift.
+    const isLeft = ({ Key }: Tag): boolean => !declared!.some((one) => one.Key === Key);
+    const left = change === 'one more stream tag' && next === 'from' ? streamTagsIn(to).filter(isLeft) : [];
+    expect(spelled(streamTags(LOCAL))).toEqual(spelled([...(declared ?? []), ...left, ...byHand]));
+    if (left.length > 0) {
+      expect(await code()).toBe(1);
+      expect(await code('--revert', '--yes')).toBe(0);
+      expect(spelled(streamTags(LOCAL))).toEqual(spelled(declared!));
+    } else if (isAdded) return;
     expect(await code()).toBe(0);
     if (declared === undefined) return;
     setStreamTags(LOCAL, tag('team', 'later'));
@@ -787,5 +795,24 @@ describe('a member the record says nothing certain about', () => {
     expect(await code()).toBe(0);
     setStreamTags(LOCAL, tag('team', 'hand'));
     expect(await code()).toBe(1);
+  });
+
+  it.each([
+    ['an accepted tag', [...plain, tag('extra', 'hand')]],
+    ['an accepted value', [tag('team', 'hand')]],
+    ['an accepted removal', []],
+  ])('a denied read of refresh-observed keeps %s', async (_what, accepted) => {
+    await start(withStreamTags(plain), 'a baseline');
+    setStreamTags(LOCAL, ...accepted);
+    expect(await code('--accept', '--yes')).toBe(0);
+    world.refuse = (_region, name, input) =>
+      name === 'ListTagsOfResourceCommand' && input['ResourceArn'] === streamArn(LOCAL)
+        ? Object.assign(new Error('no'), { name: 'AccessDeniedException' })
+        : undefined;
+    await refreshObserved();
+    world.refuse = undefined;
+    expect(await code()).toBe(0);
+    expect(await code('--revert', '--yes')).toBe(0);
+    expect(streamTags(LOCAL)).toEqual(accepted);
   });
 });
