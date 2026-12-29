@@ -1,4 +1,5 @@
-import { leavingSharedIds } from '../same-id-holder.js';
+import { deleteHandedOver } from '../delete-outcome.js';
+import { leavingSharedIds, survivorNamingSameResource } from '../same-id-holder.js';
 import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -311,6 +312,12 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
       for (const listener of [...(removalListeners.get(registry.leftLiveReaders) ?? [])]) {
         listener(target.logicalId, copyOf(target));
       }
+    } else if (
+      deleteHandedOver(answer) &&
+      survivorNamingSameResource(target.logicalId, target) !== undefined
+    ) {
+      // Another record names this very object, so it is not a copy left without a record.
+      retire(registry, copyOf(target), true);
     }
     return answer;
   };
