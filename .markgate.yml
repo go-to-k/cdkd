@@ -292,6 +292,7 @@ gates:
       - "src/deployment/rollback-executor/in-update-repoint.ts"
       - "src/deployment/rollback-executor/replay-delete-marks.ts"
       - "src/deployment/rollback-executor/delete-gate.ts"
+      - "src/deployment/rollback-executor/left-live-seed.ts"
       - "src/deployment/rollback-executor/replay-failed-skips.ts"
       - "src/deployment/rollback-executor/recreate-stamp.ts"
       - "src/deployment/rollback-executor/recreated-copy-read.ts"

@@ -26,6 +26,7 @@
      src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
      src/deployment/rollback-executor/delete-gate.ts
      src/deployment/rollback-executor/in-update-repoint.ts
+     src/deployment/rollback-executor/left-live-seed.ts
 
    The fix (replay-moved-id-cleanup.ts `runMovedIdCleanups`, through
    `movedIdReaders`): before the Delete, a record in state, a listed copy, or a
