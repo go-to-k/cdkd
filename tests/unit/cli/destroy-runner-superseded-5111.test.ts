@@ -376,20 +376,231 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
     }
   );
 
-  it('never deletes an entry another TYPE of record names, and warns', async () => {
-    mockProviderDelete.mockResolvedValue(undefined);
-    const state = makeState(
-      { Fn: res([], { physicalId: OLD_TG, resourceType: 'AWS::Lambda::Function' }) },
-      { supersededResources: [entry] }
-    );
+  describe('an entry another TYPE of record names (go-to-k/cdkd#9676)', () => {
+    const holder = (extra: Partial<ResourceState> = {}, dependencies: string[] = []) =>
+      makeState(
+        { Pol: res(dependencies, { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy', ...extra }) },
+        { supersededResources: [entry] }
+      );
+    const sameIdWarnings = () =>
+      warnSpy.mock.calls.filter((c) =>
+        String(c[0]).includes('record of this stack has the same physical id')
+      ).length;
 
-    await runDestroyForStack('TestStack', state, makeCtx(state));
+    it.each([[[]], [['Tg']]])('is deleted after that record, depending on %j', async (deps) => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const state = holder({}, deps);
 
-    expect(mockProviderDelete.mock.calls.map((c) => c[1])).toEqual([OLD_TG]);
-    expect(mockProviderDelete.mock.calls[0]![0]).toBe('Fn');
-    expect(
-      warnSpy.mock.calls.some((c) => String(c[0]).includes('record of this stack has the same physical id'))
-    ).toBe(true);
+      const result = await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+        ['Pol', OLD_TG],
+        ['Tg', OLD_TG],
+      ]);
+      expect(sameIdWarnings()).toBe(0);
+      expect(result.deletedCount).toBe(2);
+      expect(mockDeleteState).toHaveBeenCalled();
+    });
+
+    it('is not deleted, with a warning, when that record is retained', async () => {
+      const state = holder({ deletionPolicy: 'Retain' });
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete).not.toHaveBeenCalled();
+      expect(sameIdWarnings()).toBe(1);
+    });
+
+    // The entry's slot follows Reader, one level before the record that holds its id.
+    it('waits for that record where its own turn comes first', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const waiting = { ...entry, state: { ...entry.state, dependencies: ['Reader'] } };
+      const state = makeState(
+        {
+          Base: res([], { physicalId: 'base', resourceType: 'AWS::Test::Base' }),
+          Pol: res(['Base'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+          Reader: res(['Pol'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
+        },
+        { supersededResources: [waiting] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['Reader', 'Pol', 'Base', 'Tg']);
+      expect(sameIdWarnings()).toBe(0);
+      expect(mockDeleteState).toHaveBeenCalled();
+    });
+
+    it.each([[['Handler']], [undefined]])('of a custom resource is deleted right after that record, before the handler, depending on %j', async (dependencies) => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: { ...entry.state, resourceType: 'Custom::A', ...(dependencies && { dependencies }) },
+      };
+      const state = makeState(
+        {
+          Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
+          B: res(['Handler'], { physicalId: OLD_TG, resourceType: 'Custom::B' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'Handler']);
+    });
+
+    it('of a custom resource goes before what its handler needs, which its record does not name', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: { ...entry.state, resourceType: 'Custom::A', dependencies: ['Handler'] },
+      };
+      const state = makeState(
+        {
+          Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
+          Grant: res(['Handler'], { physicalId: 'grant', resourceType: 'AWS::Test::Grant' }),
+          P: res(['Grant'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Parameter' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['P', 'A', 'Grant', 'Handler']);
+    });
+
+    it('goes last when nothing it uses is recorded and it is no custom resource', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const state = makeState(
+        {
+          Base: res([], { physicalId: 'base', resourceType: 'AWS::Test::Base' }),
+          Pol: res(['Base'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+        },
+        { supersededResources: [entry] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['Pol', 'Base', 'Tg']);
+    });
+
+    it('of a custom resource goes before its handler where another old copy depends on it', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const copy = (logicalId: string, physicalId: string, resourceType: string, dependencies: string[]) => ({
+        ...entry,
+        logicalId,
+        state: { ...entry.state, physicalId, resourceType, dependencies },
+      });
+      const state = makeState(
+        {
+          Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
+          Late: res(['X', 'Handler'], { physicalId: 'late', resourceType: 'AWS::Test::Late' }),
+          B: res(['Late'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+        },
+        {
+          supersededResources: [
+            copy('A', OLD_TG, 'Custom::A', ['Handler']),
+            copy('X', 'x-old', 'AWS::Test::X', ['A']),
+          ],
+        }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'Late', 'X', 'A', 'Handler']);
+    });
+
+    it.each([
+      ['Custom::B', ['HandlerA']],
+      ['AWS::Test::Policy', ['HandlerA']],
+      ['Custom::B', ['HandlerA', 'B']],
+    ])('goes before what it depends on, which nothing ties to the %s record: %j', async (type, dependencies) => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: {
+          ...entry.state,
+          resourceType: type === 'Custom::B' ? 'Custom::A' : entry.state.resourceType,
+          dependencies,
+        },
+      };
+      const state = makeState(
+        {
+          Base: res([], { physicalId: 'base', resourceType: 'AWS::Test::Base' }),
+          B: res(['Base'], { physicalId: OLD_TG, resourceType: type }),
+          HandlerA: res(['Base'], { physicalId: 'fn-a', resourceType: 'AWS::Lambda::Function' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'HandlerA', 'Base']);
+    });
+
+    it.each([true, false])('stays recorded while a resource that needs its logical id could not be deleted, the policy still there: %s', async (policy) => {
+      mockProviderDelete.mockImplementation(async (id: string) => {
+        if (id === 'Reader') throw new Error('denied');
+      });
+      const state = makeState(
+        {
+          Tg: res([], { physicalId: 'tg-new' }),
+          ...(policy && { Pol: res(['Tg'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }) }),
+          Reader: res(['Tg'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
+        },
+        { supersededResources: [entry] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.some((c) => c[1] === OLD_TG && c[0] === 'Tg')).toBe(false);
+      const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
+      expect(saved.supersededResources).toEqual([entry]);
+    });
+
+    it.each([['of that record', 'B', ['B', 'Other']], ['of the copy itself', 'A', ['A', 'B', 'Other']]])('keeps what it depends on when the delete %s fails', async (_what, failing, sent) => {
+      mockProviderDelete.mockImplementation(async (id: string) => {
+        if (id === failing) throw new Error('denied');
+      });
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: { ...entry.state, resourceType: 'Custom::A', dependencies: ['HandlerA', 'Gone'] },
+      };
+      const state = makeState(
+        {
+          Role: res([], { physicalId: 'role', resourceType: 'AWS::IAM::Role' }),
+          Other: res([], { physicalId: 'other', resourceType: 'AWS::Test::Other' }),
+          B: res([], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+          HandlerA: res(['Role'], { physicalId: 'fn-a', resourceType: 'AWS::Lambda::Function' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect([...new Set(mockProviderDelete.mock.calls.map((c) => c[0]))].sort()).toEqual(sent);
+      const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
+      expect(saved.supersededResources).toEqual([old]);
+      expect(Object.keys(saved.resources).sort()).toEqual([...(failing === 'B' ? ['B'] : []), 'HandlerA', 'Role']);
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('deletes it once that record is gone'))).toBe(failing === 'B');
+    });
+
+    it('stays recorded when the delete of that record fails', async () => {
+      mockProviderDelete.mockRejectedValue(new Error('denied'));
+      const state = holder();
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.every((c) => c[0] === 'Pol')).toBe(true);
+      expect(mockDeleteState).not.toHaveBeenCalled();
+      const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
+      expect(saved.supersededResources).toEqual([entry]);
+    });
   });
 
   // go-to-k/cdkd#6463: a deferred create-first replacement of a

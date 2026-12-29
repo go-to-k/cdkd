@@ -8,6 +8,8 @@ type Bag = Record<string, unknown>;
 /** A snapshot from before an earlier deploy, and the bags of the deploys after it. */
 export interface PriorBaseline {
   readonly snapshot: Bag;
+  /** The template the snapshot was read beside. */
+  readonly declared: Bag;
   readonly later: readonly Bag[];
   /** Another route read it, which can spell the same settings otherwise. */
   readonly otherRoute: boolean;
@@ -47,6 +49,7 @@ export function priorBaselineOf(
     snapshot: Object.fromEntries(
       Object.entries(snapshot).filter(([key]) => !found.mayRepeat.includes(key))
     ),
+    declared: found.record.properties ?? {},
     later: [found.record.properties ?? {}, ...found.later].filter(
       (bag) => !undone.some((own) => deepEqualJsonValue(own, bag))
     ),

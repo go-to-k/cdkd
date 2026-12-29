@@ -4048,6 +4048,11 @@
       ]
     },
     {
+      "name": "rollback-respelled-values",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-same-id-recreate",
       "annotated": true,
       "scenarios": [
@@ -6096,6 +6101,7 @@
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
+    "rollback-respelled-values",
     "rollback-skip-delete-first",
     "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",

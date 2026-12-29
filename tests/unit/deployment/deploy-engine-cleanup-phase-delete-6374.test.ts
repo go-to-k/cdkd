@@ -203,6 +203,8 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
       endpointHoldsOldId?: boolean;
       /** go-to-k/cdkd#9244: Endpoint's type; the revision's own type makes it a record of the same resource. */
       endpointType?: string;
+      /** A record the template no longer has. */
+      removed?: Record<string, ResourceState>;
     } = {}
   ): Promise<{ completedOperations: CompletedOperation[]; state: StackState }> {
     const engine = opts.engine ?? makeEngine();
@@ -245,6 +247,7 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
           FunctionName: 'todo-api',
           RevisionId: 'rev-old',
         }),
+        ...opts.removed,
       },
       outputs: {},
       lastModified: 0,
@@ -274,6 +277,10 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
           ],
         } as unknown as ResourceChange,
       ],
+      ...Object.entries(opts.removed ?? {}).map(([logicalId, { resourceType }]): [string, ResourceChange] => [
+        logicalId,
+        { logicalId, changeType: 'DELETE', resourceType, currentProperties: {} } as unknown as ResourceChange,
+      ]),
       ...(opts.orphanCreate === true
         ? ([
             [
@@ -341,6 +348,29 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
       true
     );
     expect(printed.warn).toEqual([]);
+  });
+
+  it.each([
+    ['Custom::Revision', 'fails', ['rev-old'], true],
+    ['Custom::Revision', 'succeeds', ['rev-old', 'handler-1'], false],
+    [REVISION, 'fails', ['rev-old', 'handler-1'], false],
+  ])('the delete of an old %s that %s decides on what it uses', async (revisionType, how, sent, kept) => {
+    if (how === 'fails') refuse.set('rev-old', () => awsError('AccessDenied', 'not now'));
+    const handler = {
+      physicalId: 'handler-1',
+      resourceType: 'AWS::SQS::Queue',
+      properties: {},
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    } as ResourceState;
+    const { state } = await deploy({
+      revisionType,
+      oldRecord: { dependencies: ['Handler'] },
+      removed: { Handler: handler },
+    });
+    expect([...new Set(order.filter((o) => o.startsWith('delete')))]).toEqual(sent.map((id) => `delete ${id}`));
+    expect(Object.hasOwn(state.resources, 'Handler')).toBe(kept);
   });
 
   it('records the old revision on the live state at the replaced row save, before any delete (crash safety)', async () => {

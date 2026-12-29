@@ -46,12 +46,16 @@ export interface CarriedOldCopy extends CleanupTarget {
   properties: Record<string, unknown>;
   retainedRefs?: ReadonlySet<string>;
   remove: () => Promise<void>;
+  /** Removals of the records this copy waits for. */
+  readonly follows?: readonly string[];
 }
 
 export interface CleanupRemovals {
   readonly removals: readonly CleanupRemoval[];
   readonly order: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unsent: (logicalIds: readonly string[]) => void;
+  /** Called once the delete of an old copy this deploy replaced was tried. */
+  readonly oldCopyTried?: (logicalId: string) => void;
 }
 
 export interface NestedCleanups extends NestedCleanupRows {
@@ -177,6 +181,7 @@ async function runCleanupDag(
       properties: copy.properties,
       ...projectCleanupTarget(copy),
       ...(copy.retainedRefs !== undefined && { retainedRefs: copy.retainedRefs }),
+      ...(copy.follows !== undefined && { follows: copy.follows }),
     });
   });
   for (const removal of removals?.removals ?? []) {
@@ -209,7 +214,8 @@ async function runCleanupDag(
       return job.removal.remove(job.waitedFor);
     }
     pending.delete(job.logicalId);
-    return retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    await retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    removals?.oldCopyTried?.(job.logicalId);
   };
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),

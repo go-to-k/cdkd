@@ -32,6 +32,7 @@ import {
   stampUndeclaredWrittenKeys,
   undeclaredWrittenKeysOf,
 } from '../../provisioning/undeclared-unset-recapture.js';
+import { settledWithDropped } from './dropped-before.js';
 import type { ResourceState } from '../../types/state.js';
 import { scalingOwnedPaths } from '../../provisioning/sibling-owned-members/scaling-owned.js';
 import { withClusterDecidedValues } from '../../provisioning/db-cluster-member-baseline.js';
@@ -193,7 +194,12 @@ export async function withRefreshedObservedBaseline(
     const known =
       carriedOf(record, refresh).length > 0 ||
       (refresh.applied === true && prior !== undefined && bags?.forwardRead !== undefined);
-    if (bags === undefined || !(known || canLeaveBehind(bags))) {
+    const again = prior !== undefined &&
+      bags !== undefined && { ...bags, earlier: refresh.desiredProps ?? {} };
+    if (
+      bags === undefined ||
+      !(known || canLeaveBehind(bags) || (again !== false && canLeaveBehind(again)))
+    ) {
       return unread(unreadRecord, refresh);
     }
   }
@@ -571,9 +577,14 @@ function leftoversIn(
   const newer = stillLeft(carriedOf(record, refresh), bags, own);
   const { provider } = refresh;
   const canonicalize = provider.canonicalizeDriftProperties?.bind(provider, record.resourceType);
-  return [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
-    (left) => !isEarlierSpelling(live, left, canonicalize)
+  const all = [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
+    (one) => !isEarlierSpelling(live, one, canonicalize)
   );
+  if (prior === undefined) return all;
+  return settledWithDropped(all, bags, {
+    ...{ before: prior.declared, later: prior.later, after: record.properties ?? {} },
+    onCloudControl: refresh.routedTo === 'cc-api',
+  });
 }
 
 /** What the reverts of newer deploys left, per run: the state bag is one object through it. */

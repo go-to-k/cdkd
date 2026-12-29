@@ -144,6 +144,9 @@
          only surplus is scalars AWS filled in as d, where no update since
          AWS last held the record's value named them (attemptsKnown, #9303;
          cloud-control/filled-list-members.ts, tested over its input space).
+         On a revert it also takes the exact value the last read before the
+         failed deploy showed for d (restoredShownNames, #9672): AWS's own
+         spelling of d, so still equality on what AWS holds.
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a

@@ -403,10 +403,15 @@ describe('a name and the ARN of the same resource', () => {
   });
 
   const lists = Object.entries(ARN_LIST_READ_AS_NAMES).flatMap(([type, paths]) =>
-    paths.map(({ path, prefix }) => ({ type, path: path.slice(0, -1), prefix }))
+    paths.map(({ path, prefix }) => {
+      const end = path.lastIndexOf('*');
+      return { type, path: path.slice(0, end), member: path[end + 1], prefix };
+    })
   );
-  it.each(lists)('$type $path: ARNs read back as names', ({ type, path, prefix }) => {
-    const list = (...values: string[]) => bag(path, values, { Marker: 'kept' });
+  it.each(lists)('$type $path: ARNs read back as names', ({ type, path, member, prefix }) => {
+    const items = (values: string[]) =>
+      member === undefined ? values : values.map((value) => ({ [member]: value }));
+    const list = (...values: string[]) => bag(path, items(values), { Marker: 'kept' });
     const [a, b] = [arn(`${prefix}/a`), arn(`${prefix}/b`)];
     expect(drift(type, list(a, `${b}:*`), list('/a', '/b'), [])).toEqual([]);
     expect(drift(type, list(a), list('/b'), [])).not.toEqual([]);
