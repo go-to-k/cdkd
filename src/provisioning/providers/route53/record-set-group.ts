@@ -25,6 +25,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import {
   heldRecordSet,
+  leftToKeptHolder,
   ownEarlierWriteMayHold,
   settleHeldRecordSet,
   takesBackRecordSet,
@@ -362,6 +363,12 @@ async function applyRecordSetGroupUpdate(
       }
       const before = this.buildResourceRecordSet(recordBag(recorded));
       if (JSON.stringify(before) !== JSON.stringify(desired)) {
+        if (
+          context?.replayingState === true &&
+          (await leftToKeptHolder(this, logicalId, resourceType, hostedZoneId, record))
+        ) {
+          continue;
+        }
         changes.push({ Action: 'UPSERT', ResourceRecordSet: desired });
       }
     }

@@ -163,14 +163,21 @@ async function nameInRollback(
     : 'taken';
 }
 
-/** A record this rollback leaves in AWS that names the same record set, zone proven. */
-export async function keptHolder(
+/** Whether a value-only revert must leave the record: another one, kept by this rollback, names it. */
+export async function leftToKeptHolder(
   ...args: Parameters<typeof nameInRollback>
-): Promise<string | undefined> {
+): Promise<boolean> {
   const kept = getStackRecords()?.keptByReplay;
-  if (kept === undefined) return undefined;
+  if (kept === undefined) return false;
   const holders = await recordSetHolders(...args, kept);
-  return holders.find(([, { properties }]) => properties?.['HostedZoneId'] !== SECRET_MASK)?.[0];
+  // A zone known only as a mask is no proof that it is the same record.
+  const keeper = holders.find(([, { properties }]) => properties?.['HostedZoneId'] !== SECRET_MASK);
+  if (keeper === undefined) return false;
+  const [provider, logicalId] = args;
+  provider.logger.warn(
+    safeMsg`Route 53 record set ${logicalId}: ${keeper[0]} names the same record set and this rollback keeps it, so the record was left as it is.`
+  );
+  return true;
 }
 
 export async function takesBackRecordSet(

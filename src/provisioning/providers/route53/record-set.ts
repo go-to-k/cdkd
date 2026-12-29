@@ -58,7 +58,7 @@ import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { recordSetCreatePreflight } from './create-preflight.js';
 import {
   heldRecordSet,
-  keptHolder,
+  leftToKeptHolder,
   newNameAction,
   settleHeldRecordSet,
   takesBackRecordSet,
@@ -296,14 +296,11 @@ export async function updateRecordSet(
       );
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
-    const keeper =
-      context?.replayingState === true && !identityChanged
-        ? await keptHolder(this, logicalId, resourceType, hostedZoneId, properties)
-        : undefined;
-    if (keeper !== undefined) {
-      this.logger.warn(
-        safeMsg`Record set ${logicalId}: ${keeper} names the same record set and this rollback keeps it, so the record was left as it is.`
-      );
+    if (
+      context?.replayingState === true &&
+      !identityChanged &&
+      (await leftToKeptHolder(this, logicalId, resourceType, hostedZoneId, properties))
+    ) {
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
     // Under Retain a CREATE, never an UPSERT: the new name may be a record Retain kept earlier.

@@ -289,6 +289,7 @@ export function replayStackRecordsView(
   failedOps: ReadonlyArray<{
     resourceType: string;
     logicalId?: string;
+    changeType?: string;
     oldDeletedBeforeCreate?: boolean | undefined;
     previousState?: Pick<ResourceState, 'resourceType'> | undefined;
     physicalId?: string | undefined;
@@ -302,6 +303,17 @@ export function replayStackRecordsView(
   const kept = Object.entries(records).filter(
     ([lid, record]) => record.deletionPolicy === 'Retain' || orphanLogicalIds.has(lid)
   );
+  // Retain keeps what a rolled-back CREATE made; an updated record is reverted like any other.
+  const onlyUpdated = (lid: string): boolean => {
+    const own = [
+      ...failedOps,
+      ...(history?.completedOps ?? []),
+      ...(history?.segments ?? []).flatMap((s) => [...s.operations, ...(s.failedOperations ?? [])]),
+    ].filter((op) => op.logicalId === lid);
+    return (
+      own.some((op) => op.changeType === 'UPDATE') && !own.some((op) => op.changeType === 'CREATE')
+    );
+  };
   const deleted = new Set<string>();
   for (const op of failedOps) {
     if (!op.oldDeletedBeforeCreate || op.logicalId === undefined) continue;
@@ -327,7 +339,8 @@ export function replayStackRecordsView(
     recordObservedDropped: observedDropper(records),
     recordObservedEntriesDropped: observedEntriesDropper(records),
     live: () => Object.entries(records),
-    keptByReplay: (lid) => kept.some(([held]) => held === lid),
+    keptByReplay: (lid) =>
+      orphanLogicalIds.has(lid) || (kept.some(([held]) => held === lid) && !onlyUpdated(lid)),
     survivors: () => [
       ...Object.entries(records),
       ...kept.filter(([lid]) => !Object.hasOwn(records, lid)),

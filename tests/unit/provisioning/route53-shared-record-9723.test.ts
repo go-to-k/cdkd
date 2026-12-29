@@ -543,21 +543,29 @@ describe('review findings (#9723)', () => {
     expect(live()).toBe('unrelated');
   });
 
-  it.each([
-    ['kept by --orphan', ['Taker'], 'two'],
-    ['reverted by its own step', [], 'one'],
-  ])('a value-only revert beside a holder %s', async (_name, orphaned, expected) => {
-    put(member('two'));
-    const back = gone(RECORD, 'one');
-    await withStackRecords(
-      replayStackRecordsView(
-        { Taker: state('Taker', { type: RECORD }, member('two')) },
-        new Set(orphaned)
-      ),
-      () =>
-        new Route53Provider().update('Gone', back.physicalId, RECORD, back.properties, back.properties, { replayingState: true } as never)
-    );
-    expect(live()).toBe(expected);
+  describe.each([RECORD, GROUP] as const)('a value-only revert of a %s beside a holder', (type) => {
+    const update = (operation: string) => ({
+      completedOps: [{ logicalId: 'Taker', changeType: operation, resourceType: RECORD }],
+    });
+    it.each([
+      ['kept by --orphan', ['Taker'], undefined, undefined, 'two'],
+      ['created under Retain', [], 'Retain', update('CREATE'), 'two'],
+      ['updated under Retain, reverted by its own step', [], 'Retain', update('UPDATE'), 'one'],
+      ['deleted by its own step', [], undefined, update('CREATE'), 'one'],
+    ])('%s', async (_name, orphaned, deletionPolicy, history, expected) => {
+      put(member('two'));
+      const taker = {
+        ...state('Taker', { type: RECORD }, member('two')),
+        ...(deletionPolicy !== undefined && { deletionPolicy }),
+      } as ResourceState;
+      const back = gone(type, 'one');
+      await withStackRecords(
+        replayStackRecordsView({ Taker: taker }, new Set(orphaned), [], history as never),
+        () =>
+          new Route53Provider().update('Gone', back.physicalId, type, back.properties, gone(type, 'two').properties, { replayingState: true } as never)
+      );
+      expect(live()).toBe(expected);
+    });
   });
 
   it('a value change looks for no other holder', async () => {
