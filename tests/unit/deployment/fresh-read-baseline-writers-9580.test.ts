@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
 const SEEDERS = /\b(baselineHoldingExpected|seedExpected|installExpectedBaseline)\(/;
-const READ = /\.readCurrentState\(|\breadCurrentState\(/;
+const READ = /\breadCurrentState!?\(/;
 const BASELINE_WRITE = /observedProperties\s*=(?!=)|observedProperties:\s*[\w{(]/;
 
 /** Modules that store a read on purpose without the seeder, with the reason. */
