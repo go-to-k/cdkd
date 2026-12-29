@@ -251,9 +251,9 @@ completion still waiting on a reply you already sent crossed it: resend it
   Each runs `vp test run <its own suite>` in gotchas.md's guarded form: quote
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
   each reviewer's (#7683). `--changed` misses fences that READ files
-  (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`,
-  `tests/unit/{deployment/deadline-loop-population,state/{malformed-resources-bag,resource-properties-writer-population}}.test.ts`
-  (#8568) and every test naming a changed `src/` path, any ANCESTOR directory
+  (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061,changelog-entry-uniqueness,observed-properties-redaction}.test.ts`,
+  `tests/unit/{deployment/{deadline-loop-population,fresh-read-baseline-writers-9580},provisioning/verbatim-readback-population-9238,state/{malformed-resources-bag,resource-properties-writer-population}}.test.ts`
+  (#8568, #9677) and every test naming a changed `src/` path, any ANCESTOR directory
   of it, or a function it changes or calls more (`grep -rlF` over `tests/unit`, then each
   test importing a hit `_*.ts` helper: path-pinning fences; #9294). Before
   EVERY push run `vp run gen:all-matrices` and
