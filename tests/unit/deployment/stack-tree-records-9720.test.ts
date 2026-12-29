@@ -5,6 +5,15 @@ import {
 } from '../../../src/deployment/nested-cleanup-scope.js';
 import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
 import { isResourceDeadlineStop, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { detachKeptNestedChild } from '../../../src/deployment/retained-nested-child.js';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import {
+  FakeDetachBackend,
+  NESTED_ROW,
+  NO_EXPORTS,
+  TABLE,
+  childRecord,
+} from '../provisioning/_nested-detach-backend.js';
 import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   deployStackRecordsView,
@@ -252,6 +261,31 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
       expect((await deleting).sent).toBe(false);
     }
   );
+
+  it('is left when the nested stack that holds it was kept and moved to a name of its own', async () => {
+    const kept = new FakeDetachBackend();
+    kept.put(childRecord('P~C', { ...TABLE, G: NESTED_ROW }));
+    kept.put(childRecord('P~C~G', { Moved: record(ENTRY, 'a') }));
+    const own = { G: row('P~C~G'), Moved: record(ENTRY, 'a') };
+    const remove = vi.fn(async () => undefined);
+    const provider = { delete: remove } as unknown as ResourceProvider;
+    const context = {
+      parentStackName: 'P~C',
+      parentRegion: REGION,
+      stateBackend: kept,
+    } as unknown as NestedStackProviderContext;
+    await withNestedStackContext(context, () =>
+      withNestedCleanupQueue(new NestedCleanupQueue(), async () => {
+        await detachKeptNestedChild(kept as unknown as S3StateBackend, NO_EXPORTS, 'P~C', 'G', REGION);
+        expect(kept.read('P~C~G', REGION)).toBeUndefined();
+        await withStackRecords(
+          { ...deploying({ G: own.G }, own), stackName: 'P~C', destroying: true },
+          () => leavingSharedIds(provider, {}).delete('Moved', 'a', ENTRY, {})
+        );
+      })
+    );
+    expect(remove).not.toHaveBeenCalled();
+  });
 
   it('sends nothing once its deadline passed while a state was read', async () => {
     const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record(ENTRY, 'a') });

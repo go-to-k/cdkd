@@ -73,10 +73,16 @@ export type Records = ReadonlyArray<readonly [string, ResourceState]>;
 export interface StackTreeRecords {
   readonly views: Map<string, StackRecordsView>;
   readonly saved: Map<string, Promise<Records>>;
+  /** The names a `Retain` nested stack and those below it go on under, by their old names. */
+  readonly keptAs: Map<string, string>;
 }
 
 export class NestedCleanupQueue {
-  readonly tree: StackTreeRecords = { views: new Map(), saved: new Map() };
+  readonly tree: StackTreeRecords = {
+    views: new Map(),
+    saved: new Map(),
+    keptAs: new Map(),
+  };
   private readonly entries: QueuedNestedCleanup[] = [];
   private open = true;
   private abandonCause: CleanupAbandonCause | undefined;
