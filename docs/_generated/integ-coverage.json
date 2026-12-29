@@ -16111,6 +16111,7 @@
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-leftover-settings",
+        "rollback-masked-user-data",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
         "rollback-regenerated-secret",
@@ -16643,6 +16644,9 @@
           "literal"
         ],
         "rollback-leftover-settings": [
+          "l1"
+        ],
+        "rollback-masked-user-data": [
           "l1"
         ],
         "rollback-minted-id-survivor": [

@@ -341,6 +341,9 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   if (o['cfnUpdatesInPlace'] !== undefined && o['cfnUpdatesInPlace'] !== true) {
     fail('cfnUpdatesInPlace', o['cfnUpdatesInPlace'], 'true when present');
   }
+  if (o['nothingSent'] !== undefined && o['nothingSent'] !== true) {
+    fail('nothingSent', o['nothingSent'], 'true when present');
+  }
   if (o['copyDeleted'] !== undefined && o['copyDeleted'] !== true) {
     fail('copyDeleted', o['copyDeleted'], 'true when present');
   }
