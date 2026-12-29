@@ -69,7 +69,9 @@ export function seedMayBeLive(
       properties: op.properties ?? {},
       dependencies: stateResources[op.logicalId]?.dependencies ?? [],
     };
-    if (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op)) {
+    // An earlier pass's landed delete of the new copy: its fate is closed.
+    const gone = op.reversal?.newCopyDeleted !== undefined;
+    if (!gone && (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op))) {
       seed(op.logicalId, copyRecord(stateResources, op.logicalId, op.physicalId, sent));
     }
     const prev = op.previousState;

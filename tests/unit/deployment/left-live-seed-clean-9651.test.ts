@@ -142,4 +142,21 @@ describe('a rollback where nothing fails holds nothing (#9651 seeded registry)',
     const ids = new Set(built.map((b) => b.deletes));
     expect(leftLiveReadersOf(host).filter((r) => ids.has(r.record.physicalId))).toEqual([]);
   });
+
+  it('a re-run after an earlier pass deleted a new copy holds nothing for it', async () => {
+    const y = build('replace', 'Y', undefined, { old: 'none', neu: 'none' });
+    const x = build('replace', 'X', 'Y', { old: 'y-old', neu: 'y-new' });
+    // The earlier pass reversed X: its step save stamped the delete of x-new as landed.
+    const xDone: CompletedOperation = {
+      ...x.op,
+      reversal: { newCopy: 'deleted', newCopyId: 'x-new', oldCopy: 'recreated', newCopyDeleted: 'after' },
+    };
+    const state: Record<string, ResourceState> = {
+      Y: { ...y.record },
+      X: { ...x.op.previousState!, physicalId: 'x-old' },
+    };
+    await replayRollback([y.op, xDone], state, 'S', ctx, segmentCleanupOptions(true, {}));
+    expect(calls).toContain('delete Y y-new');
+    expect(warns.filter((w) => /left in AWS by this rollback/.test(w))).toEqual([]);
+  });
 });

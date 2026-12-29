@@ -183,7 +183,9 @@ function targetNeedles(target: GatedDeleteTarget, registry: DeleteRegistry): str
 /** The only removal from the registry: AWS no longer holds the copy. */
 function retire(
   registry: DeleteRegistry,
-  target: Pick<GatedDeleteTarget, 'logicalId' | 'physicalId'>
+  target: Pick<GatedDeleteTarget, 'logicalId' | 'physicalId'>,
+  /** A type change can keep the physical name: only that type's copy went. */
+  resourceType?: string
 ): void {
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
@@ -191,7 +193,8 @@ function retire(
       r.attempt === undefined &&
       r.saved === undefined &&
       r.logicalId === target.logicalId &&
-      r.record?.physicalId === target.physicalId
+      r.record?.physicalId === target.physicalId &&
+      (resourceType === undefined || r.record.resourceType === resourceType)
     ) {
       registry.leftLiveReaders.splice(i, 1);
     }
@@ -290,7 +293,7 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
       req.marks === undefined
         ? await retried()
         : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
-    if (deleteSkipReason(answer) === undefined) retire(registry, target);
+    if (deleteSkipReason(answer) === undefined) retire(registry, target, req.resourceType);
     return answer;
   };
 }
