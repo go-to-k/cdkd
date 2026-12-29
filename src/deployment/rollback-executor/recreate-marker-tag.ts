@@ -16,9 +16,8 @@ export function withoutRecreateMarkerTag(
   token: string,
   unmarked?: Record<string, unknown>
 ): Record<string, unknown> {
-  const own = withoutOwnTag(bag, token, unmarked);
-  const replicas = own['Replicas'];
-  if (!Array.isArray(replicas)) return own;
+  const replicas = bag['Replicas'];
+  if (!Array.isArray(replicas)) return withoutOwnTag(bag, token, unmarked);
   const before = Array.isArray(unmarked?.['Replicas']) ? unmarked['Replicas'] : [];
   const stripped = replicas.map((replica: unknown) => {
     if (!isPlainObject(replica)) return replica;
@@ -32,8 +31,8 @@ export function withoutRecreateMarkerTag(
     );
   });
   return stripped.some((replica, i) => replica !== replicas[i])
-    ? { ...own, Replicas: stripped }
-    : own;
+    ? { ...withoutOwnTag(bag, token, unmarked), Replicas: stripped }
+    : withoutOwnTag(bag, token, unmarked);
 }
 
 function withoutOwnTag(
