@@ -469,3 +469,14 @@ describe('every delete the engine sends goes through the check', () => {
     expect(wrapped).toBe(8);
   });
 });
+
+it('hands the provider the bag its caller passed, not the recorded copy it compares with', async () => {
+  const send = vi.fn(() => Promise.resolve());
+  const sent = { Name: 'coerced' };
+  const context = {};
+  await withStackRecords(view({}), () =>
+    leavingSharedIds({ delete: send } as unknown as ResourceProvider, { properties: { Name: 'raw' } })
+      .delete('Old', 'id-1', 'AWS::Glue::Job', sent, context)
+  );
+  expect(send).toHaveBeenCalledWith('Old', 'id-1', 'AWS::Glue::Job', sent, context);
+});
