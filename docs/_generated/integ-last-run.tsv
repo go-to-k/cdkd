@@ -229,7 +229,7 @@ drift-cross-stack-writers	2026-12-28T08:35:24Z	PASS	556	verify.sh	PR #9577; rc o
 drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-nested-unset-members	2026-12-25T07:29:50Z	PASS	496	verify.sh	PR 9292 at 8a1543902f; rc ok, orph clean
+drift-nested-unset-members	2026-12-29T07:34:01Z	PASS	461	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 drift-no-snapshot-spellings	2026-12-28T13:48:45Z	PASS	1622	verify.sh	issue 9600; rc ok, orph clean
 drift-revert	2026-12-28T05:38:08Z	PASS	1017	verify.sh	#9559; rc ok, orph clean
 drift-revert-arrays	2026-12-28T18:19:55Z	PASS	537	verify.sh	PR #9619 sha 20e344192 (#9606 #9607); rc=0, orph clean
@@ -366,11 +366,11 @@ globaltable-absent-billing-mode	2026-12-22T21:12:54Z	PASS	3241	verify.sh	PR 8933
 globaltable-delete-protection-preflight	2026-12-23T05:55:04Z	PASS	501	verify.sh	PR 8979 at c74010bd; rc ok, orph clean; own bucket
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-24T12:02:29Z	PASS	141	verify.sh	PR #9136; rc ok, orph clean
-globaltable-replicas-sent-shown	2026-12-29T06:35:28Z	PASS	331	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
+globaltable-replicas-sent-shown	2026-12-29T07:34:01Z	PASS	366	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
 globaltable-template-baseline-drift	2026-12-25T06:54:01Z	PASS	964	verify.sh	PR 9281: rc ok, orph clean
 glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c780251; rc ok, orph clean
-glue-update-hardening	2026-12-26T14:57:10Z	PASS	511	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
+glue-update-hardening	2026-12-29T07:34:01Z	PASS	531	verify.sh	PR #9666 sha 964cd4a03 (#9665); rc=0, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-25T02:33:27Z	PASS	321	verify.sh	#9231 at 467719491a; rc ok, orph clean
@@ -658,7 +658,7 @@ rollback-leftover-settings	2026-12-26T06:09:16Z	PASS	922	verify.sh	us-east-1, PR
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-26T19:38:30Z	PASS	496	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-26T06:03:54Z	PASS	878	verify.sh	us-east-1, PR #9376; rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-29T07:34:01Z	PASS	732	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-29T06:35:28Z	PASS	371	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
@@ -709,7 +709,7 @@ schema-v5-to-v6-migration	2026-11-29T12:49:13Z	PASS	62	verify.sh	rc ok, orph cle
 schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v8-to-v9-migration	2026-12-26T09:30:10Z	PASS	156	verify.sh	rc ok, orph clean; #9249 run at 9833b57fd, us-east-2 own bucket
-schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
+schema-v9-to-v10-migration	2026-12-29T07:34:01Z	PASS	215	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 scrub-nested-child	2026-12-28T06:37:26Z	PASS	175	verify.sh	PR 9546: rc ok, orph clean
 sdk-ccapi-crossref	2026-12-28T03:05:09Z	PASS	147	verify.sh	rc ok, orph clean
 sdk-to-cc-autoroute	2026-12-16T20:47:27Z	PASS	301	verify.sh	rc ok, orph clean (PR #8478)

@@ -489,7 +489,8 @@ fetch_state "v10 deploy (auto-refresh)"
 assert_version_by_shape "v10 deploy (auto-refresh)"
 assert_marker "v10 deploy (auto-refresh)" "${MARKED_LOGICAL_ID}" true
 assert_observed_present "v10 deploy (auto-refresh)" "${MARKED_LOGICAL_ID}" false
-assert_observed_value "v10 deploy (auto-refresh control)" "${CONTROL_LOGICAL_ID}" "${CONTROL_LIVE_C}"
+# The baseline is back, at the declared value: drift reports the outside change.
+assert_observed_value "v10 deploy (auto-refresh control)" "${CONTROL_LOGICAL_ID}" "${CONTROL_TEMPLATE_VALUE}"
 assert_no_plaintext "v10 deploy (auto-refresh)"
 
 echo "==> Phase 9: the CLEAR — a deploy that genuinely UPDATES the marked resource"

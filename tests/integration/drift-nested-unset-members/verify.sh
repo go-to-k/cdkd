@@ -232,10 +232,15 @@ expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept 
 aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
   --patch-operations 'op=replace,path=/variables/second,value=b' 'op=replace,path=/variables/oob,value=c' </dev/null >/dev/null
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
-grep -F "/RestStage (AWS::ApiGateway::Stage): not reverted — cdkd withheld it" "${LOG}" | grep -qF "refresh-observed" \
+grep -F "/RestStage (AWS::ApiGateway::Stage): refused to revert Variables" "${LOG}" | grep -qF "drift --accept" \
   || { echo "[verify] FAIL: the kept stage variable was not reported with its remedy"; exit 1; }
 aws apigateway get-stage --rest-api-id "${REST}" --stage-name live --output json </dev/null \
-  | expect_json "the stage variables differ" '.variables == {"first":"a","second":"b"}'
+  | expect_json "the declared variable was reverted" '.variables == {"first":"a","second":"b","oob":"c"}'
+aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
+  --patch-operations 'op=remove,path=/variables/second' </dev/null >/dev/null
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+aws apigateway get-stage --rest-api-id "${REST}" --stage-name live --output json </dev/null \
+  | expect_json "the stage variables differ" '.variables == {"first":"a"}'
 
 echo "[verify] step 9: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
