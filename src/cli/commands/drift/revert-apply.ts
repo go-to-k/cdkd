@@ -237,6 +237,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         );
       }
     }
+    const declaredBag =
+      args.routedThroughCloudControl === true && stateResource.properties !== undefined
+        ? await convertReplayedScalars(outcome.resourceType, stateResource.properties, [secrets])
+        : undefined;
     const updateResult = await withRetry(
       () =>
         provider.update(
@@ -257,6 +261,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             ...(unsettledPropertiesOf(stateResource).size === 0 &&
               stateResource.properties && {
                 declaredMembers: declaredMembers(stateResource.properties),
+                declaredBag,
               }),
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(

@@ -30,6 +30,8 @@ export function parseRegisteredTypes(source: string): Set<string> {
 export interface TypeInput {
   readonly type: string;
   readonly attributes: readonly string[];
+  /** `Fn::GetAtt` attributes that are writable properties: they move only when edited. */
+  readonly propertyAttributes?: readonly string[];
   readonly properties: Readonly<Record<string, string | undefined>>;
   readonly primaryIdentifier?: readonly string[];
   readonly arnTemplate?: string;
@@ -69,9 +71,8 @@ export function typeInputFromSpec(
     properties[name] =
       typeof prop?.causesReplacement === 'string' ? prop.causesReplacement : undefined;
   }
-  const attributes = Object.keys((resource.attributes ?? {}) as object)
-    .filter((a) => !Object.hasOwn(properties, a))
-    .sort();
+  const readable = Object.keys((resource.attributes ?? {}) as object).sort();
+  const attributes = readable.filter((a) => !Object.hasOwn(properties, a));
   const rawPid = (resource as { primaryIdentifier?: unknown }).primaryIdentifier;
   const primaryIdentifier = Array.isArray(rawPid)
     ? rawPid.filter((p): p is string => typeof p === 'string')
@@ -80,6 +81,7 @@ export function typeInputFromSpec(
   return {
     type,
     attributes,
+    propertyAttributes: readable.filter((a) => Object.hasOwn(properties, a)),
     properties,
     primaryIdentifier,
     ...(typeof rawTemplate === 'string' && { arnTemplate: rawTemplate }),
@@ -117,6 +119,7 @@ export type RuleName =
   | 'identifier-arn-member'
   | 'update-marker'
   | 'parent-fixed'
+  | 'create-only-reference'
   | 'operational-status';
 
 export const MOVING_RULES: ReadonlySet<RuleName> = new Set([
@@ -170,6 +173,24 @@ export const REVISIONED_ARN_TYPES: ReadonlySet<string> = new Set([
   'AWS::Batch::JobDefinition',
 ]);
 const OWN_IDENTITY = /^(.*?)(Arn|ARN|Id|ID|Uuid|UUID)$/;
+
+const REFERENCE = /^(.+?)(Arn|ARN|Id|ID|Identifier|Name)$/;
+
+/**
+ * Another spelling of a reference the resource takes create-only (`CollaborationArn` beside
+ * `CollaborationIdentifier`). Not when an in-place property names the same thing.
+ */
+function spellsCreateOnlyReference(input: TypeInput, attribute: string): boolean {
+  const named = REFERENCE.exec(attribute)?.[1];
+  if (named === undefined || VERSIONED.test(attribute)) return false;
+  const typeName = input.type.split('::')[2]!;
+  if (typeName.toLowerCase().endsWith(named.toLowerCase())) return false;
+  const same = Object.entries(input.properties).filter(([name]) => name.startsWith(named));
+  return (
+    same.some(([name, replaces]) => replaces === 'yes' && REFERENCE.exec(name)?.[1] === named) &&
+    same.every(([, replaces]) => replaces === 'yes')
+  );
+}
 
 /** An update timestamp or status is left out under no-in-place-update: a tag edit may change it. */
 export function classifyByRule(input: TypeInput, attribute: string): RuleName | undefined {
@@ -253,6 +274,7 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
     primaryIdentifier.includes(attribute) &&
     !(isArn && templateNamesWritable) &&
     !(isArn && input.arnTemplate === undefined && ((mutableName && versioned) || !ownNameOnly));
+  if (spellsCreateOnlyReference(input, attribute)) return 'create-only-reference';
   const m = OWN_IDENTITY.exec(attribute);
   const prefix = m?.[1]!.toLowerCase();
   const own = prefix !== undefined && (prefix === '' || typeName.toLowerCase().endsWith(prefix));
@@ -347,6 +369,13 @@ export interface Report {
   readonly ccHand: readonly SdkRow[];
   readonly ccMoving: Readonly<Record<string, readonly string[]>>;
   readonly ccBaseline: Readonly<Record<string, readonly string[]>>;
+  /** Attributes of an SDK-provider type only the registry lists. */
+  readonly registryOnly: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Settled pairs the runtime would take for unknown: outside the type's registry read-only paths,
+   * or under a pair of `ccBaseline`.
+   */
+  readonly fixedOutsidePaths: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface Findings {
@@ -362,6 +391,9 @@ export interface BuildInput {
   readonly classification: Readonly<Record<string, Readonly<Record<string, InPlaceAttrVerdict>>>>;
   readonly baseline: Readonly<Record<string, readonly string[]>>;
   readonly specVersion: string;
+  readonly registryOnly: Readonly<Record<string, readonly string[]>>;
+  /** The registry's read-only paths per type, dotted. */
+  readonly readOnlyPaths: ReadonlyMap<string, readonly string[]>;
 }
 
 export function buildReport(input: BuildInput): { report: Report; findings: Findings } {
@@ -387,8 +419,10 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
     'identifier-arn-member': 0,
     'update-marker': 0,
     'parent-fixed': 0,
+    'create-only-reference': 0,
     'operational-status': 0,
   };
+  const fixed: Array<readonly [string, string]> = [];
   let ccTypes = 0;
   let ccPairs = 0;
   const sdkTypes = new Set<string>();
@@ -414,6 +448,7 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
   };
 
   for (const t of [...input.types].sort((a, b) => (a.type < b.type ? -1 : 1))) {
+    for (const attribute of t.propertyAttributes ?? []) fixed.push([t.type, attribute]);
     if (t.attributes.length === 0) continue;
     if (input.registered.has(t.type)) {
       sdkTypes.add(t.type);
@@ -424,6 +459,9 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
         const row = handRow(t.type, byAttr, attribute);
         if (row === undefined) findings.unclassifiedSdk.push(`${t.type}.${attribute}`);
         else sdk.push(row);
+        if (row?.verdict === 'never' || row?.verdict === 'moved-by') {
+          fixed.push([t.type, attribute]);
+        }
       }
       continue;
     }
@@ -434,6 +472,7 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
       const hand = handRow(t.type, byAttr, attribute);
       if (hand !== undefined) {
         ccHand.push(hand);
+        if (hand.verdict === 'never' || hand.verdict === 'moved-by') fixed.push([t.type, attribute]);
         continue;
       }
       let rule = classifyByRule(t, attribute);
@@ -446,6 +485,7 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
       if (rule !== undefined) {
         ccByRule[rule]++;
         if (MOVING_RULES.has(rule)) (ccMoving[t.type] ??= []).push(attribute);
+        else fixed.push([t.type, attribute]);
         continue;
       }
       unsettledCc.add(`${t.type}\0${attribute}`);
@@ -472,6 +512,14 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
   for (const list of Object.values(findings)) list.sort();
 
   const baselineCount = Object.values(ccBaseline).reduce((n, a) => n + a.length, 0);
+  const under = (paths: readonly string[] | undefined, attribute: string): boolean =>
+    paths?.some((p) => attribute === p || attribute.startsWith(`${p}.`)) === true;
+  const fixedOutsidePaths: Record<string, string[]> = {};
+  for (const [type, attribute] of fixed) {
+    const unsettled = [...(ccBaseline[type] ?? []), ...(input.registryOnly[type] ?? [])];
+    if (under(input.readOnlyPaths.get(type), attribute) && !under(unsettled, attribute)) continue;
+    (fixedOutsidePaths[type] ??= []).push(attribute);
+  }
   const report: Report = {
     specVersion: input.specVersion,
     summary: {
@@ -488,6 +536,8 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
     ccHand,
     ccMoving,
     ccBaseline,
+    registryOnly: input.registryOnly,
+    fixedOutsidePaths,
   };
   return { report, findings };
 }
@@ -518,8 +568,8 @@ export function renderMarkdown(report: Report): string {
     '',
     'Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue ' +
       '[#7001](https://github.com/go-to-k/cdkd/issues/7001)). A moving attribute ' +
-      'needs its row in `src/analyzer/diff-calculator/shared.ts`, or a reader of it ' +
-      'keeps the old value after the deploy.',
+      'needs its row in `src/analyzer/diff-calculator/shared.ts`. A pair in the ' +
+      'baseline counts as one that may move, so its readers are resolved again.',
     '',
     `Source: \`@aws-cdk/aws-service-spec\` ${report.specVersion}; create-only properties from ` +
       'the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.',
@@ -587,13 +637,31 @@ export function renderSrc(report: Report): string {
     '',
     'export const CC_IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, readonly string[]>> = {',
   ];
-  for (const [type, attrs] of Object.entries(report.ccMoving)) {
+  const row = (type: string, attrs: readonly string[]): void => {
     const one = `  '${type}': [${attrs.map((a) => `'${a}'`).join(', ')}],`;
     if (one.length <= 100) {
       lines.push(one);
-      continue;
+      return;
     }
     lines.push(`  '${type}': [`, ...attrs.map((a) => `    '${a}',`), '  ],');
+  };
+  for (const [type, attrs] of Object.entries(report.ccMoving)) row(type, attrs);
+  lines.push(
+    '};',
+    '',
+    '/** Pairs nothing settles: an in-place update may move them (go-to-k/cdkd#9627). */',
+    'export const UNMEASURED_IN_PLACE_ATTRS: Readonly<Record<string, readonly string[]>> = {'
+  );
+  const unmeasured = { ...report.ccBaseline, ...report.registryOnly };
+  for (const type of Object.keys(unmeasured).sort()) row(type, unmeasured[type]!);
+  lines.push(
+    '};',
+    '',
+    '/** Settled pairs `READ_ONLY_PATHS_SNAPSHOT` lacks, or that sit under a pair above. */',
+    'export const FIXED_ATTRS_OUTSIDE_READ_ONLY_PATHS: Readonly<Record<string, readonly string[]>> = {'
+  );
+  for (const type of Object.keys(report.fixedOutsidePaths).sort()) {
+    row(type, report.fixedOutsidePaths[type]!);
   }
   lines.push('};', '');
   return lines.join('\n');
@@ -647,7 +715,51 @@ export function loadInputs(): Omit<BuildInput, 'baseline' | 'classification'> {
     }
     types.push(t);
   }
-  return { types, registered, specVersion: version };
+  const readOnly = registryTypes('read-only-paths');
+  const topLevel = registryTypes('top-level-properties');
+  const identifiers = registryTypes('primary-identifiers');
+  const registryOnly: Record<string, string[]> = {};
+  const byType = new Map(types.map((t, i) => [t.type, i] as const));
+  for (const [type, rawPaths] of readOnly) {
+    const paths = (rawPaths as string[][]).filter((p) => !p.includes('*')).map((p) => p.join('.'));
+    const at = byType.get(type);
+    if (at === undefined) {
+      const fixed = createOnly.get(type) ?? new Set<string>();
+      const names = ((topLevel.get(type) ?? []) as string[][])
+        .map((p) => p[0]!)
+        .filter((n) => !paths.includes(n));
+      types.push({
+        type,
+        attributes: paths.sort(),
+        properties: Object.fromEntries(names.map((n) => [n, fixed.has(n) ? 'yes' : undefined])),
+        primaryIdentifier: ((identifiers.get(type) ?? []) as string[]).map((p) =>
+          p.replace('/properties/', '')
+        ),
+      });
+      continue;
+    }
+    const t = types[at]!;
+    const extra = paths.filter((a) => !t.attributes.includes(a) && !Object.hasOwn(t.properties, a));
+    if (extra.length === 0) continue;
+    if (registered.has(type)) registryOnly[type] = extra.sort();
+    else types[at] = { ...t, attributes: [...t.attributes, ...extra].sort() };
+  }
+  return {
+    types,
+    registered,
+    specVersion: version,
+    registryOnly,
+    readOnlyPaths: new Map(
+      [...readOnly].map(([type, paths]) => [type, (paths as string[][]).map((p) => p.join('.'))])
+    ),
+  };
+}
+
+function registryTypes(name: string): ReadonlyMap<string, readonly unknown[]> {
+  const path = resolve(repoRoot, `tests/fixtures/cfn-registry-${name}.json`);
+  const parsed = JSON.parse(readFileSync(path, 'utf8')) as { types?: Record<string, unknown[]> };
+  if (!parsed.types || Object.keys(parsed.types).length === 0) throw new Error(`${path}: no types`);
+  return new Map(Object.entries(parsed.types));
 }
 
 function atomicWrite(path: string, content: string): void {

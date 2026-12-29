@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as servicecatalog from 'aws-cdk-lib/aws-servicecatalog';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 class QueueProduct extends servicecatalog.ProductStack {
@@ -14,6 +15,8 @@ class QueueProduct extends servicecatalog.ProductStack {
  * covers: AWS::ServiceCatalog::Portfolio
  * covers: AWS::ServiceCatalog::CloudFormationProduct
  * covers: AWS::ServiceCatalog::PortfolioProductAssociation
+ * covers: AWS::ServiceCatalog::ServiceAction
+ * covers: AWS::ServiceCatalog::ServiceActionAssociation
  */
 export class ServicecatalogProductStackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -22,14 +25,20 @@ export class ServicecatalogProductStackStack extends cdk.Stack {
     const update = process.env.CDKD_TEST_UPDATE === 'true';
 
     const portfolio = new servicecatalog.Portfolio(this, 'Portfolio', {
-      displayName: `${this.stackName}-pf`,
+      displayName: `${this.stackName}-pf${update ? '2' : ''}`,
       providerName: 'cdkd-integ',
     });
-    (portfolio.node.defaultChild as cdk.CfnResource).overrideLogicalId('Portfolio');
+    const cfnPortfolio = portfolio.node.defaultChild as cdk.CfnResource;
+    cfnPortfolio.overrideLogicalId('Portfolio');
+    // An attribute the in-place audit has not settled.
+    new ssm.CfnParameter(this, 'NameReader', {
+      type: 'String',
+      value: cfnPortfolio.getAtt('PortfolioName').toString(),
+    }).overrideLogicalId('NameReader');
 
     const versions: servicecatalog.CloudFormationProductVersion[] = [
       {
-        productVersionName: 'v1',
+        productVersionName: process.env.CDKD_TEST_FIRST_VERSION ?? 'v1',
         cloudFormationTemplate: servicecatalog.CloudFormationTemplate.fromProductStack(
           new QueueProduct(this, 'QueueProductV1', 3600)
         ),
@@ -58,6 +67,30 @@ export class ServicecatalogProductStackStack extends cdk.Stack {
     }
 
     portfolio.addProduct(product);
+
+    const artifactIds = cfnProduct.getAtt('ProvisioningArtifactIds').toString();
+    const reader = new ssm.CfnParameter(this, 'ArtifactReader', {
+      type: 'String',
+      value: artifactIds,
+    });
+    reader.overrideLogicalId('ArtifactReader');
+    const action = new servicecatalog.CfnServiceAction(this, 'Action', {
+      name: `${this.stackName}-action`,
+      definitionType: 'SSM_AUTOMATION',
+      definition: [
+        { key: 'Name', value: 'AWS-RestartEC2Instance' },
+        { key: 'Version', value: '1' },
+        { key: 'Parameters', value: '[{"Name":"InstanceId","Type":"TARGET"}]' },
+      ],
+    });
+    // Create-only on the artifact. Gone once the product has two, whose order AWS picks.
+    if (!update) {
+      new servicecatalog.CfnServiceActionAssociation(this, 'ActionAssociation', {
+        productId: product.productId,
+        provisioningArtifactId: cdk.Fn.select(0, cdk.Fn.split('|', artifactIds)),
+        serviceActionId: action.ref,
+      });
+    }
 
     new cdk.CfnOutput(this, 'ProductId', { value: product.productId });
     new cdk.CfnOutput(this, 'PortfolioId', { value: portfolio.portfolioId });

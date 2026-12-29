@@ -136,6 +136,7 @@ describe('moved-attribute lifetimes (#7673)', () => {
       'AWS::RolesAnywhere::CRL.AliasArn',
       'AWS::RolesAnywhere::Profile.AliasArn',
       'AWS::RolesAnywhere::TrustAnchor.AliasArn',
+      'AWS::ServiceCatalog::CloudFormationProduct.ProvisioningArtifactIds',
     ]);
   });
 

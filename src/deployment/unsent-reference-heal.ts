@@ -141,19 +141,20 @@ function referenceReads(
   return out;
 }
 
-/**
- * Refuses, before anything changes, a custom resource this deploy would call with a secret that a
- * parameter or a mapping refers to. The check of the template's own text cannot see those.
- */
-export async function refuseSecretsHeldForCustomResources(input: {
+interface HeldSecretInput {
   changes: ReadonlyMap<string, ResourceChange>;
   template: CloudFormationTemplate;
   conditions: Record<string, boolean> | undefined;
   /** NoEcho parameters that hold a reference to a secret. */
   heldNoEcho: ReadonlySet<string>;
   resolve: Resolve;
-}): Promise<void> {
-  const lines: string[] = [];
+}
+
+/** The custom resources of the plan that read such a secret, with the properties that do. */
+export async function customResourcesHeldSecrets(
+  input: HeldSecretInput
+): Promise<Array<{ logicalId: string; paths: string[] }>> {
+  const found: Array<{ logicalId: string; paths: string[] }> = [];
   for (const [logicalId, change] of input.changes) {
     const { changeType, resourceType } = change;
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
@@ -176,8 +177,19 @@ export async function refuseSecretsHeldForCustomResources(input: {
         }
       }
     }
-    if (paths.length > 0) lines.push(safeMsg`  - ${logicalId}: ${paths.join(', ')}`);
+    if (paths.length > 0) found.push({ logicalId, paths });
   }
+  return found;
+}
+
+/**
+ * Refuses, before anything changes, a custom resource this deploy would call with a secret that a
+ * parameter or a mapping refers to. The check of the template's own text cannot see those.
+ */
+export async function refuseSecretsHeldForCustomResources(input: HeldSecretInput): Promise<void> {
+  const lines = (await customResourcesHeldSecrets(input)).map(
+    ({ logicalId, paths }) => safeMsg`  - ${logicalId}: ${paths.join(', ')}`
+  );
   if (lines.length === 0) return;
   throw markNonRetryable(
     new Error(
