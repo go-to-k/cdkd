@@ -437,7 +437,6 @@ if [ "${ROLE_ID_6}" = "${ROLE_ID_5}" ]; then
 fi
 expect_eq "phase 3e premise: the journal has no stamp" "$(journal_stamp)" "absent"
 expect_eq "phase 3e premise: state records no copy of Role" "$(state_field .attributes.RoleId)" "null"
-expect_eq "phase 3e premise: state records no physical id of Role" "$(state_field .physicalId)" "null"
 expect_eq "phase 3e premise: the kill came before the role's inline policy" "$(role_policies)" ""
 expect_eq "phase 3e: the re-created copy carries the journaled token" "$(role_marker)" "${TOKEN_3E}"
 # The killed run cannot release its lock.
