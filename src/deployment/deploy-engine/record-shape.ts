@@ -61,6 +61,24 @@ export function extractAllDependencies(
   return deps.length > 0 ? deps : undefined;
 }
 
+/** The `DependsOn` ids no property, metadata value or implicit edge reads: ordering, no value. */
+export function orderingOnlyDependencies(
+  template: CloudFormationTemplate | undefined,
+  logicalId: string
+): string[] {
+  if (!template?.Resources) return [];
+  const parser = new TemplateParser();
+  const resource = parser.getResource(template, logicalId);
+  if (!resource?.DependsOn) return [];
+  const read = parser.extractReferences([resource.Properties, resource.Metadata]);
+  for (const id of acceptedImplicitDependencies(template, logicalId, parser)) read.add(id);
+  const ordered = Array.isArray(resource.DependsOn) ? resource.DependsOn : [resource.DependsOn];
+  return [...new Set(ordered)].filter(
+    (id): id is string =>
+      typeof id === 'string' && !read.has(id) && Object.hasOwn(template.Resources, id)
+  );
+}
+
 const moversByReader = new WeakMap<CloudFormationTemplate, Map<string, string[]>>();
 
 function moversReadBy(

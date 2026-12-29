@@ -50,14 +50,7 @@ const failedOp = (o: Op): FailedOperation =>
   }) as unknown as FailedOperation;
 
 /** The oracle, from the ops alone: which failed UPDATEs may still read `target`. */
-function expected(
-  ops: readonly Op[],
-  landed: ReadonlySet<string>,
-  target: string,
-  kind: GatedDeleteKind
-): string[] {
-  // A moved id reaches AWS only in a sent value: the journaled reads count only when unknown.
-  const moved = kind === 'moved-off' || kind === 'in-update-old';
+function expected(ops: readonly Op[], landed: ReadonlySet<string>, target: string): string[] {
   return [
     ...new Set(
       ops
@@ -68,7 +61,7 @@ function expected(
             (o.held !== 'none' || ops.some((p) => p.logicalId === o.logicalId && p.held === 'run')) &&
             o.logicalId !== target &&
             !landed.has(o.logicalId) &&
-            (o.reads === undefined || (!moved && o.reads.includes(target)) || o.spells === target)
+            (o.reads === undefined || o.reads.includes(target) || o.spells === target)
         )
         .map((o) => o.logicalId)
     ),
@@ -99,7 +92,7 @@ describe('a failed update holds what its attempt may read until its revert lands
             { kind, logicalId: target, physicalId: idOf(target), resourceType: SSM, properties: { Value: 'v' } },
             registry
           );
-          expect(holders.attempting).toEqual(expected(ops, landed, target, kind));
+          expect(holders.attempting).toEqual(expected(ops, landed, target));
         }
       ),
       { numRuns: 500 }
@@ -107,9 +100,9 @@ describe('a failed update holds what its attempt may read until its revert lands
   });
 });
 
-describe('a moved id is held only by what the attempt sent', () => {
-  // Gate depends on Holder (DependsOn) and sends nothing naming Holder's moved-off id.
-  const gate = (attemptedProperties: Record<string, unknown>, held: Record<string, unknown>): FailedOperation =>
+describe('a read only a DependsOn names holds nothing; a value read holds every kind', () => {
+  // Gate sends nothing spelling Holder's ids; `orderingOnly` says its read of Holder is a DependsOn.
+  const gate = (held: Record<string, unknown>, orderingOnly?: string[]): FailedOperation =>
     ({
       logicalId: 'Gate',
       changeType: 'UPDATE',
@@ -117,8 +110,9 @@ describe('a moved id is held only by what the attempt sent', () => {
       provisionedBy: 'sdk',
       physicalId: 'gate-1',
       previousState: { physicalId: 'gate-1', resourceType: 'Custom::Gate', properties: { Fail: 'no' }, attributes: {}, dependencies: ['Holder'] },
-      attemptedProperties,
+      attemptedProperties: { Fail: 'yes', Encoded: 'aG9sZGVyLTk=' },
       reads: ['Holder'],
+      ...(orderingOnly !== undefined && { orderingOnly }),
       ...held,
     }) as unknown as FailedOperation;
   const holders = (op: FailedOperation, kind: GatedDeleteKind) => {
@@ -129,15 +123,12 @@ describe('a moved id is held only by what the attempt sent', () => {
     ).attempting;
   };
   for (const held of [{ acceptedWrite: true }, { ownUpdateMarked: true }, { pendingCloudControlRequest: { requestToken: 'r' } }]) {
-    for (const kind of ['moved-off', 'in-update-old'] as const) {
-      it(`${kind}, ${Object.keys(held)[0]}: a dependency alone does not hold it; a spelled or masked value does`, () => {
-        expect(holders(gate({ Fail: 'yes' }, held), kind)).toEqual([]);
-        expect(holders(gate({ Fail: 'yes', Note: 'holder-9' }, held), kind)).toEqual(['Gate']);
-        expect(holders(gate({ Fail: 'yes', Secret: '***' }, held), kind)).toEqual(['Gate']);
+    for (const kind of KINDS) {
+      it(`${kind}, ${Object.keys(held)[0]}`, () => {
+        expect(holders(gate(held, ['Holder']), kind)).toEqual([]);
+        // A value derived from Holder's id (Fn::Base64 of its Ref) spells nothing, so the read holds.
+        expect(holders(gate(held), kind)).toEqual(['Gate']);
       });
     }
-    it(`created, ${Object.keys(held)[0]}: the journaled dependency still holds it`, () => {
-      expect(holders(gate({ Fail: 'yes' }, held), 'created')).toEqual(['Gate']);
-    });
   }
 });

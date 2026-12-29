@@ -331,6 +331,20 @@ describe('a copy no record names reads what its op journaled (#9651)', () => {
     expect(journaledReads(template as never, 'Z')).toEqual({});
   });
 
+  it('marks a read only a DependsOn names as ordering; a value read through Fn::Base64 stays a read', () => {
+    const template = {
+      Resources: {
+        A: { Type: SSM, Properties: { Value: 'a' } },
+        H: { Type: SSM, Properties: { Value: 'h' } },
+        G: { Type: SSM, Properties: { Value: { 'Fn::Base64': { Ref: 'A' } } }, DependsOn: ['A', 'H', 'Missing'] },
+      },
+    };
+    const journaled = journaledReads(template as never, 'G');
+    expect(journaled.reads?.slice().sort()).toEqual(['A', 'H']);
+    expect(journaled.orderingOnly).toEqual(['H']);
+    expect(journaledReads(template as never, 'A')).not.toHaveProperty('orderingOnly');
+  });
+
   for (const [label, reads, holds] of [
     ['journaled reads', ['U'], ['U']],
     ['no journaled reads (an older journal)', undefined, ['U', 'V']],

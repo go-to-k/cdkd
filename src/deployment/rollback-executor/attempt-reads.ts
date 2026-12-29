@@ -12,7 +12,7 @@ const isReadList = (value: unknown): value is readonly string[] =>
  * `reads` (unknown without them), and any id its sent leaves spell. Only that landed revert removes it.
  */
 export function attemptReadsReader(
-  op: AttemptSource & Pick<FailedOperation, 'reads'>,
+  op: AttemptSource & Pick<FailedOperation, 'reads' | 'orderingOnly'>,
   heldByRun = false,
   journaled: readonly JournaledCopy[] = []
 ): LeftLiveReader | undefined {
@@ -26,6 +26,7 @@ export function attemptReadsReader(
   // Its sent leaves that differ from the old record; none still reads what `reads` journaled.
   const sent = attemptReader(op, true)?.record.properties ?? {};
   const known = isReadList(op.reads);
+  const ordering = isReadList(op.orderingOnly) ? op.orderingOnly : [];
   const leaves = stringLeaves(sent);
   // A copy only the journal names, spelled: a re-run must hold it once the journal has gone.
   const spells = [
@@ -43,7 +44,7 @@ export function attemptReadsReader(
       physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
       resourceType: op.resourceType,
       properties: sent,
-      dependencies: known ? [...op.reads!] : [],
+      dependencies: known ? op.reads!.filter((id) => !ordering.includes(id)) : [],
     },
     ...(!known && { readsUnknown: true as const }),
     ...(spells.length > 0 && { spells }),

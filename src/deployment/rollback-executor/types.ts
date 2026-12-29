@@ -33,6 +33,8 @@ export interface CompletedOperation {
    * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
    */
   reads?: readonly string[] | undefined;
+  /** The `reads` only a `DependsOn` names: an attempt sends no value of them. */
+  orderingOnly?: readonly string[] | undefined;
   /**
    * Set on EVERY completed UPDATE, true only for deliberate Retain; absent means an older journal
    * (fall back to previousState's policy).
@@ -129,6 +131,8 @@ export interface FailedOperation {
    * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
    */
   reads?: readonly string[] | undefined;
+  /** The `reads` only a `DependsOn` names: an attempt sends no value of them. */
+  orderingOnly?: readonly string[] | undefined;
   /**
    * true: orphan proven created by the failed CREATE; false: may be owned by later activity, never
    * delete; absent: older journal, skip.
