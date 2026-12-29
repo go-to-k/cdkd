@@ -434,6 +434,23 @@ export async function replayRollbackUnbound(
       ),
     ].sort();
   }
+  /** No entry can list `op`'s new copy, and a copy no record names reads it: it stays, untracked. */
+  const keepUntracked = (op: CompletedOperation): void => {
+    const holders = leftLiveOf(op).leftLive;
+    const copy = newCopies.get(op.logicalId) ?? {
+      physicalId: op.physicalId ?? '',
+      resourceType: op.resourceType,
+      properties: op.properties ?? {},
+    };
+    noteLeftLiveCopy(movedIdCleanups, op.logicalId, copy, 'unrecorded');
+    ctx.logger.warn(
+      safeMsg`  ⚠ Rollback: old ${shownLogicalId(op.logicalId)} re-created, but its new resource was not deleted: ` +
+        safeMsg`${holders.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, ` +
+        safeMsg`still ${holders.length === 1 ? 'uses' : 'use'} it. It is no longer tracked by cdkd; delete it manually once nothing uses it.`
+    );
+    result.warnings++;
+  };
+  const afterCleanup: Array<[CompletedOperation, () => Promise<void>]> = [];
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
@@ -852,20 +869,9 @@ export async function replayRollbackUnbound(
           readers.credentialHold?.()
         );
       } else if (pending !== undefined && pending.keep === undefined && leftLiveHolds(op)) {
-        // No entry can list this copy, and a copy no record names reads it: it stays, untracked.
-        const holders = [...new Set(Object.values(leftLiveOf(op)).flat())].sort();
-        const copy = newCopies.get(op.logicalId) ?? {
-          physicalId: op.physicalId ?? '',
-          resourceType: op.resourceType,
-          properties: op.properties ?? {},
-        };
-        noteLeftLiveCopy(movedIdCleanups, op.logicalId, copy, 'unrecorded');
-        ctx.logger.warn(
-          safeMsg`  ⚠ Rollback: old ${shownLogicalId(op.logicalId)} re-created, but its new resource was not deleted: ` +
-            safeMsg`${holders.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, ` +
-            safeMsg`still ${holders.length === 1 ? 'uses' : 'use'} it. It is no longer tracked by cdkd; delete it manually once nothing uses it.`
-        );
-        result.warnings++;
+        // An unlisted moved-off id reading it may still go: decide once the cleanup has run.
+        if (leftLiveOf(op).leftLive.length > 0) keepUntracked(op);
+        else afterCleanup.push([op, pending.finish]);
       } else {
         await pending?.finish();
       }
@@ -900,6 +906,10 @@ export async function replayRollbackUnbound(
   pendingNewDeletes.clear();
 
   await runCleanups();
+  for (const [op, finish] of afterCleanup) {
+    if (leftLiveOf(op).leftLive.length > 0) keepUntracked(op);
+    else await finish();
+  }
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
 

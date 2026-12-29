@@ -300,6 +300,38 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     ).toBe(true);
   });
 
+  for (const kept of [false, true]) {
+    it(`an unlistable new copy an unlisted moved-off id reads is ${kept ? 'kept once the cleanup keeps that id' : 'deleted after the cleanup deletes that id'}`, async () => {
+      const noEcho = { noEchoLeaves: [['Secret']] };
+      reverted.set('R2', 'r2-1');
+      reverted.set('R3', 'r3-1');
+      const x = replaced(
+        'X',
+        CR,
+        record('x-old', { ServiceToken: TOKEN, V: 'a' }, noEcho),
+        record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho)
+      );
+      const r2 = moved('R2', 'r2-1', 'r2-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r2-2' ? 'x-new' : 'x-old' }), {
+        dependencies: ['X'],
+        ...noEcho,
+      });
+      // R3's Retain-kept moved-off copy reads R2's, so the cleanup keeps r2-2.
+      const r3 = moved('R3', 'r3-1', 'r3-2', (id) => ({ ServiceToken: TOKEN, Up: id === 'r3-2' ? 'r2-2' : 'r2-1' }), {
+        dependencies: ['R2'],
+        updateReplacePolicy: 'Retain',
+      });
+      const state: Record<string, ResourceState> = {
+        X: record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho),
+        R2: { ...r2.current },
+        ...(kept && { R3: { ...r3.current } }),
+      };
+      await replayRollback([x, r2.op, ...(kept ? [r3.op] : [])], state, 'S', ctx, segmentCleanupOptions(true, host()));
+      expect(calls.includes('delete R2 r2-2')).toBe(!kept);
+      expect(calls.includes('delete X x-new')).toBe(!kept);
+      expect(printed.warn.some((l) => l.includes('left in AWS by this rollback without a record'))).toBe(kept);
+    });
+  }
+
   it("a newer segment's failed re-create leftover keeps the id an older segment moved off", async () => {
     // The newer deploy replaced W, whose old configuration (the older deploy's) reads name-2.
     const old = record('w-old', { Up: 'name-2' }, { resourceType: SSM, dependencies: ['Res'] });
