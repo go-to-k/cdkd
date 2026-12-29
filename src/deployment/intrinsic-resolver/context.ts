@@ -136,6 +136,8 @@ export interface ResolverContext {
   provenanceSink?: RecordedSecretValues;
   provenanceCapture?: true;
   referencePins?: ReadonlyMap<string, string>;
+  /** Recorded references a parameter bound trimmed, and the side it cut. */
+  referenceTrims?: import('../trimmed-references.js').ReferenceTrims;
   /**
    * A `read` resolution records these, not the lookup's version, which differs when the pin could
    * not be read.

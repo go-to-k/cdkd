@@ -24,6 +24,11 @@ import {
   noEchoCoordinatesOf,
 } from '../../secret-redaction.js';
 import { withDefinitionsMasked } from '../../secret-redaction/off-template-echo.js';
+import {
+  collectTrimmedAt,
+  type TrimmedAtByToken,
+  withTrimmedAt,
+} from '../../trimmed-references.js';
 import type { RollbackDeps } from './deps.js';
 
 export function redactOperationsForJournal<T extends CompletedOperation | FailedOperation>(
@@ -76,6 +81,10 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
             }),
         true
       );
+      const trims: TrimmedAtByToken = new Map();
+      collectTrimmedAt(next.attemptedProperties, attempted, '/properties', [ownSecrets], trims);
+      const provenance = withTrimmedAt(undefined, trims);
+      if (provenance !== undefined) next.attemptedReferenceProvenance = provenance;
     }
     if (next.forwardUnsettledValues) {
       const forward = next.forwardUnsettledValues;

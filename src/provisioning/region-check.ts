@@ -56,6 +56,7 @@ export interface DeleteContext extends SecretMaskingContext {
         producerRegionsIncomplete?: boolean;
         retryMemo?: SecretPrincipalRetryMemo;
         recordedRegions?: ReadonlyMap<string, string>;
+        recordedTrims?: import('../deployment/trimmed-references.js').ReferenceTrims;
       }
     | undefined;
 

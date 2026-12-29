@@ -93,6 +93,7 @@ vi.mock('../../../src/utils/aws-clients.js', async () => {
 });
 
 import { buildCrossStackResolver } from '../../../src/cli/commands/local-state-loader.js';
+import { substituteEnvVarsJudgedAsync } from '../../../src/local/cross-stack-watch.js';
 import { producerSecretCheckOf } from '../../../src/local/cross-stack-secrets.js';
 import {
   applyCrossStackResolverToTask,
@@ -329,6 +330,38 @@ describe('buildCrossStackResolver', () => {
       // Both index lookup AND fallback list-stacks ran.
       expect(mocks.lookupMock).toHaveBeenCalledTimes(1);
       expect(mocks.listStacksMock).toHaveBeenCalledTimes(1);
+      dispose();
+    });
+
+    it.each(['index', 'scan', 'output'])('a value the producer sent trimmed reaches the container trimmed (%s)', async (route) => {
+      const { resolver, dispose } = await makeResolver();
+      const token = '{{resolve:secretsmanager:app:SecretString:pw::}}';
+      const state = {
+        stackName: 'P',
+        resources: {},
+        outputs: { Cut: token, Whole: token },
+        exportNames: ['Cut', 'Whole'],
+        outputReferenceProvenance: { Cut: { [token]: { trimmedAt: { '': 'both' } } } },
+      };
+      mocks.lookupMock.mockImplementation(async () =>
+        route === 'index' ? { value: token, producerStack: 'P', producerRegion: 'us-east-1' } : undefined
+      );
+      mocks.listStacksMock.mockResolvedValue([{ stackName: 'P', region: 'us-east-1' }]);
+      mocks.getStateMock.mockResolvedValue({ state, etag: 'e' });
+      const read = (key: string): unknown =>
+        route === 'output'
+          ? { 'Fn::GetStackOutput': { StackName: 'P', Region: 'us-east-1', OutputName: key } }
+          : { 'Fn::ImportValue': key };
+      const { env } = await substituteEnvVarsJudgedAsync(
+        { CUT: read('Cut'), WHOLE: read('Whole') },
+        {
+          resources: {},
+          consumerRegion: 'us-east-1',
+          crossStackResolver: resolver,
+          resolveDynamicReferences: async (value) => value.replaceAll(token, ' pw\n'),
+        }
+      );
+      expect(env).toEqual({ CUT: 'pw', WHOLE: ' pw\n' });
       dispose();
     });
 

@@ -391,7 +391,9 @@ export async function deleteUserToGroupAddition(
           regions: optIn.importedProducerRegions,
           complete: optIn.producerRegionsIncomplete !== true,
         },
-        optIn.recordedRegions
+        optIn.recordedRegions,
+        undefined,
+        optIn.recordedTrims
       ));
     if (resolved && memo) memo.resolved = resolved;
     if (resolved?.lists['Users'] !== undefined) {

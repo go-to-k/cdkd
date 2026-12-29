@@ -433,6 +433,15 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     expect(messageOf(journalWith([op], [{ ...op, attemptedProperties: null }]))).toContain(
       'segments[0].failedOperations[0].attemptedProperties must be an object when present (got null).'
     );
+    for (const [bad, k] of [
+      ['abc', 'string'],
+      [[], 'array'],
+      [null, 'null'],
+    ] as const) {
+      expect(messageOf(journalWith([op], [{ ...op, attemptedReferenceProvenance: bad }]))).toContain(
+        `segments[0].failedOperations[0].attemptedReferenceProvenance must be an object when present (got ${k}).`
+      );
+    }
     // `properties` is the completed-op twin, same provider argument position.
     for (const [bad, k] of [
       ['abc', 'string'],

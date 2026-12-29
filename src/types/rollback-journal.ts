@@ -283,6 +283,13 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   ) {
     fail('attemptedProperties', attempted, 'an object when present');
   }
+  const provenance: unknown = o['attemptedReferenceProvenance'];
+  if (
+    provenance !== undefined &&
+    (typeof provenance !== 'object' || provenance === null || Array.isArray(provenance))
+  ) {
+    fail('attemptedReferenceProvenance', provenance, 'an object when present');
+  }
   const forward: unknown = o['forwardUnsettledValues'];
   if (
     forward !== undefined &&

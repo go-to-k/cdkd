@@ -79,6 +79,7 @@ import {
   keptForAnotherHolder,
 } from './messages.js';
 import {
+  attemptedRecordOf,
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
@@ -529,7 +530,7 @@ export async function replayFailedOperationsUnbound(
                     failedCreateTableId: op.createdResourceIdentity,
                   }),
                 resolveAttemptedProperties: () =>
-                  resolveReplayProps(op.attemptedProperties, resolver, secrets, ctx, op.logicalId),
+                  resolveReplayProps(op.attemptedProperties, resolver, secrets, ctx, op.logicalId, attemptedRecordOf(op)), // prettier-ignore
                 ...(ctx.writtenThisRun !== undefined && { writtenThisRun: ctx.writtenThisRun }),
               }),
               maskSecrets: mask,
@@ -665,14 +666,7 @@ export async function replayFailedOperationsUnbound(
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
           const noEcho = await substituteMarkedNoEchoLeaves({
-            desired: await resolveReplayProps(
-              sending.properties,
-              resolver,
-              secrets,
-              ctx,
-              op.logicalId,
-              sending
-            ),
+            desired: await resolveReplayProps(sending.properties, resolver, secrets, ctx, op.logicalId, sending), // prettier-ignore
             baseline: sending,
             live: current,
             logicalId: op.logicalId,
@@ -684,7 +678,7 @@ export async function replayFailedOperationsUnbound(
           const resolvedProps = noEcho.desired;
           refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
           const undone = attemptedBag ?? current.properties;
-          const undoneRecord = attemptedBag === undefined ? current : undefined;
+          const undoneRecord = attemptedBag === undefined ? current : attemptedRecordOf(op);
           const resolvedPrevious = await withUnsentReferences(
             op.resourceType,
             noEcho.onPreviousSide(

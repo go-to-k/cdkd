@@ -158,6 +158,7 @@ export function withRefreshedReadVersions(
       ...(before?.region !== undefined && { region: before.region }),
       versions,
       readVersions: [...served].sort(),
+      ...(before?.trimmedAt !== undefined && { trimmedAt: before.trimmedAt }),
     });
     if (next !== undefined) out[token] = next;
   }

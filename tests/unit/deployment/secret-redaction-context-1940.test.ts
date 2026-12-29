@@ -584,6 +584,7 @@ const CARRY_ALL: LiveScopePolicy = {
   'public-proofs': 'carry',
   'secret-consumption': 'carry',
   'leaf-resolutions': 'carry',
+  'cross-stack-reads': 'carry',
 };
 
 /**
