@@ -96,6 +96,16 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
         const name = n.name.text;
         if (MUTATORS.has(name)) removals.push(`${path}#${enclosingFunction(n, source)}:${name}`);
       }
+      // Any other name for the array would escape the name match above.
+      if (
+        ts.isVariableDeclaration(n) &&
+        n.initializer !== undefined &&
+        ts.isPropertyAccessExpression(n.initializer) &&
+        n.initializer.name.text === 'leftLiveReaders' &&
+        !(ts.isIdentifier(n.name) && REGISTRY.test(n.name.text))
+      ) {
+        removals.push(`${path}#${enclosingFunction(n, source)}:alias`);
+      }
       if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const left = n.left.getText(source);
         if (REGISTRY.test(left)) removals.push(`${path}#${enclosingFunction(n, source)}:assign`);
