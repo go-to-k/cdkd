@@ -6,8 +6,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  replayFailedOperations,
   replayRollback,
   type CompletedOperation,
+  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import {
@@ -141,6 +143,51 @@ describe('a rollback where nothing fails holds nothing (#9651 seeded registry)',
     // Every copy the replay deleted left the registry with it.
     const ids = new Set(built.map((b) => b.deletes));
     expect(leftLiveReadersOf(host).filter((r) => ids.has(r.record.physicalId))).toEqual([]);
+  });
+
+  // A failed in-place update reading the chain's last copy, reverted first, holds nothing after.
+  it.each(chains)('a reverted failed update reading %s <- %s <- %s holds nothing', async (...kinds) => {
+    const built: Built[] = [];
+    kinds.forEach((kind, i) => {
+      const prev = built[i - 1];
+      built.push(
+        build(kind, `R${i}`, prev?.op.logicalId, {
+          old: prev?.op.previousState?.physicalId ?? prev?.record.physicalId ?? 'none',
+          neu: prev?.record.physicalId ?? 'none',
+        })
+      );
+    });
+    const last = built[built.length - 1]!;
+    const x = (value: string, up: string): ResourceState => ({
+      physicalId: 'x-1',
+      resourceType: SSM,
+      properties: { Type: 'String', Value: value, Up: up },
+      attributes: {},
+      dependencies: [last.op.logicalId],
+      provisionedBy: 'sdk',
+    });
+    const failed: FailedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'x-1',
+      previousState: x('a', last.op.previousState?.physicalId ?? 'none'),
+      attemptedProperties: x('b', last.record.physicalId).properties,
+      acceptedWrite: true,
+      reads: [last.op.logicalId],
+    };
+    const state: Record<string, ResourceState> = {
+      ...Object.fromEntries(built.map((b) => [b.op.logicalId, { ...b.record }])),
+      X: x('a', last.op.previousState?.physicalId ?? 'none'),
+    };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    const cleanup = segmentCleanupOptions(true, host, undefined, { failedOperations: [failed] });
+    await replayFailedOperations([failed], state, 'S', ctx, cleanup);
+    expect(cleanup.leftLiveReaders.filter((r) => r.revertOf !== undefined)).toEqual([]);
+    await replayRollback(built.map((b) => b.op), state, 'S', ctx, cleanup);
+    for (const b of built) expect(calls, b.op.logicalId).toContain(`delete ${b.op.logicalId} ${b.deletes}`);
+    expect(warns.filter((w) => /did not send the Delete|left in AWS by this rollback|is not sent a Delete|may still use it/.test(w))).toEqual([]);
   });
 
   it('a re-run after an earlier pass deleted a new copy holds nothing for it', async () => {

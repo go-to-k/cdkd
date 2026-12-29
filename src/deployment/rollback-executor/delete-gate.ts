@@ -1,11 +1,13 @@
 import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
+import type { FailedOperation } from './types.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markDeleteChangedNothing } from '../../provisioning/delete-started.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { shownLogicalId } from './messages.js';
+import { ATTEMPTING, shownLogicalId } from './messages.js';
+import { attemptHolds } from './attempt-reads.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import { withReplayDeletePrinting } from './replay-scope.js';
 import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
@@ -17,6 +19,7 @@ import {
   namesCopy,
   provesCopy,
   type CopyRef,
+  type LeftLiveReader,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 
@@ -60,13 +63,15 @@ export interface RegistryHolders {
   readonly leftLive: readonly string[];
   /** Moved-off ids still queued for the cleanup that read the target. */
   readonly queued: readonly string[];
+  /** Failed UPDATEs whose attempt may read the target and whose revert has not landed. */
+  readonly attempting: readonly string[];
 }
 
 /**
  * The one registry verdict of every rollback delete. A new copy or a created resource is read by
  * dependency, copies a policy kept, attempts and saved reads aside, but not a saved read of a copy
- * a failure left (CloudFormation deletes under a Retain-kept reader; a failed op's own revert
- * decides for it); a moved-off id, or the copy a
+ * a failure left (CloudFormation deletes under a Retain-kept reader); every kind by a failed
+ * UPDATE whose revert has not landed (`attempting`); a moved-off id, or the copy a
  * revert's in-update replacement deletes, by `movedIdReaders`; what a failed create made likewise
  * by dependency.
  */
@@ -84,11 +89,12 @@ export function registryHolders(
       return leftLiveCopyReaders(registry, copyOf(target));
     case 'moved-off':
     case 'in-update-old': {
+      const attempts = holding.filter(attemptHolds);
       // A provider's own in-update replacement is a new copy's delete to CloudFormation: a copy a
       // policy left, an attempt or a saved read does not hold it, but a saved failure's copy does.
       const leftLiveReaders =
         target.kind === 'moved-off'
-          ? holding
+          ? holding.filter((r) => r.revertOf === undefined)
           : holding.filter(
               (r) =>
                 r.attempt === undefined &&
@@ -143,6 +149,7 @@ export function registryHolders(
           ],
           aliases
         ),
+        attempting: movedIdReaders(target.logicalId, moved, restored, [], attempts, aliases),
       };
     }
   }
@@ -197,6 +204,36 @@ function retire(
   }
 }
 
+/**
+ * The one removal that is no delete: `op`'s revert landed whole (`reverted`), so AWS holds its
+ * previous record, which state carries, and no attempt of its logical id. Those attempt-reads
+ * entries go, and, when the revert wrote that resource back (`wroteBack`), a read an earlier pass
+ * saved for it; nothing else.
+ */
+export function settleRevertedAttempt(
+  registry: Pick<DeleteRegistry, 'leftLiveReaders'>,
+  op: Pick<FailedOperation, 'logicalId' | 'physicalId' | 'resourceType' | 'previousState'>,
+  reverted: boolean,
+  wroteBack = false
+): void {
+  if (!reverted) return;
+  const resource = {
+    physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
+    resourceType: op.resourceType,
+    properties: op.previousState?.properties ?? {},
+  };
+  const reverts = (r: LeftLiveReader): boolean =>
+    r.logicalId === op.logicalId &&
+    (r.revertOf !== undefined ||
+      (wroteBack && r.saved === true && r.failed === true && namesCopy(r.record, resource)));
+  for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
+    const r = registry.leftLiveReaders[i]!;
+    if (reverts(r)) {
+      registry.leftLiveReaders.splice(i, 1);
+    }
+  }
+}
+
 /** A delete answered gone (NotFound), or a provider's own replacement deleted the old copy. */
 export function confirmGone(registry: DeleteRegistry, logicalId: string, target: CopyRef): void {
   retire(registry, { ...target, logicalId });
@@ -211,7 +248,7 @@ export function confirmsRemoval(answer: DeleteAnswer): boolean {
 }
 
 export function holdsAny(holders: RegistryHolders): boolean {
-  return holders.leftLive.length > 0 || holders.queued.length > 0;
+  return holders.leftLive.length > 0 || holders.queued.length > 0 || holders.attempting.length > 0;
 }
 
 export const ROLLBACK_DELETE_HELD = 'ROLLBACK_DELETE_HELD';
@@ -222,7 +259,7 @@ export function isDeleteHeld(error: unknown): boolean {
 
 /** A refusal the gate raises before anything is sent: a failed delete to every caller. */
 export function deleteHeldError(target: GatedDeleteTarget, holders: RegistryHolders): CdkdError {
-  const { leftLive, queued } = holders;
+  const { leftLive, queued, attempting } = holders;
   const parts = [
     ...(leftLive.length === 0
       ? []
@@ -233,6 +270,12 @@ export function deleteHeldError(target: GatedDeleteTarget, holders: RegistryHold
       ? []
       : [
           safeMsg`${queued.map(shownLogicalId).join(', ')}, ${queued.length === 1 ? 'an unlisted id' : 'unlisted ids'} this rollback moved off and has not decided yet, may still read it`,
+        ]),
+    ...(attempting.length === 0
+      ? []
+      : [
+          safeMsg`${attempting.map(shownLogicalId).join(', ')}, ` +
+            `${ATTEMPTING}, may still use it`,
         ]),
   ];
   return markDeleteChangedNothing(

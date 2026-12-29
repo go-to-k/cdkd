@@ -353,6 +353,7 @@ export async function replayRollbackUnbound(
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
         ...leftLiveOf(target).leftLive,
+        ...leftLiveOf(target).attempting,
         // Unlisted moved-off ids the cleanup still deletes: only the deferred delete waits on them.
         ...leftLiveOf(target).queued,
       ]),
@@ -408,6 +409,7 @@ export async function replayRollbackUnbound(
       settledListedQueued: [...listedReadersOf(target, true), ...leftLiveOf(target).queued],
       settledKept: keptCreatesOf(target),
       settledLeftLive: leftLiveOf(target).leftLive,
+      settledAttempting: leftLiveOf(target).attempting,
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
@@ -856,6 +858,7 @@ export async function replayRollbackUnbound(
           ...(readers.settledListed ?? []),
           ...(readers.settledKept ?? []),
           ...(readers.settledLeftLive ?? []),
+          ...(readers.settledAttempting ?? []),
         ];
         await pending.keep(
           orphaned.length > 0
