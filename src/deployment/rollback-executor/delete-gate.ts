@@ -132,6 +132,10 @@ export function holdsAny(holders: RegistryHolders): boolean {
 
 export const ROLLBACK_DELETE_HELD = 'ROLLBACK_DELETE_HELD';
 
+export function isDeleteHeld(error: unknown): boolean {
+  return error instanceof CdkdError && error.code === ROLLBACK_DELETE_HELD;
+}
+
 /** A refusal the gate raises before anything is sent: a failed delete to every caller. */
 export function deleteHeldError(target: GatedDeleteTarget, holders: RegistryHolders): CdkdError {
   const { leftLive, queued } = holders;

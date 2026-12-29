@@ -8,7 +8,7 @@ import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy } from '../replay-scope.js';
-import { sendGatedDelete } from '../delete-gate.js';
+import { isDeleteHeld, sendGatedDelete } from '../delete-gate.js';
 import {
   noteDeletedCopy,
   stillNamingNewCopy,
@@ -425,7 +425,7 @@ export async function finishReverseReplacement(
                 `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
                 (recordSuperseded
                   ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
-                  : `${unrecordedOldCopyRemedy(deleteError, 'Delete it manually — it is no longer tracked in state')}.`)
+                  : `${unrecordedOldCopyRemedy(deleteError, isDeleteHeld(deleteError) ? 'It is no longer tracked in state; delete it manually once nothing uses it' : 'Delete it manually — it is no longer tracked in state')}.`)
             )
           );
           // This reason is persisted: name an AWS failure by its class, not its text.
