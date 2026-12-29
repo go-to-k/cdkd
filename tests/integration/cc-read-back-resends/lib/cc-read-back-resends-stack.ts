@@ -271,5 +271,25 @@ export class CcReadBackResendsStack extends cdk.Stack {
       },
     });
     child.addDependency(parent);
+    // Only its tags change, while an entity uses it.
+    const used = new cdk.CfnResource(this, 'TwinUsed', {
+      type: 'AWS::IoTTwinMaker::ComponentType',
+      properties: {
+        WorkspaceId: workspace.ref,
+        ComponentTypeId: 'cdkd.used',
+        PropertyDefinitions: { own: { ...text, DefaultValue: { StringValue: 'x' } } },
+        Tags: phase === 'untagged' ? undefined : { Probe: phase },
+      },
+    });
+    used.overrideLogicalId('TwinUsed');
+    const entity = new cdk.CfnResource(this, 'TwinEntity', {
+      type: 'AWS::IoTTwinMaker::Entity',
+      properties: {
+        WorkspaceId: workspace.ref,
+        EntityName: 'uses-cdkd-used',
+        Components: { c: { ComponentTypeId: 'cdkd.used' } },
+      },
+    });
+    entity.addDependency(used);
   }
 }

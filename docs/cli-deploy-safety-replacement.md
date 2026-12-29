@@ -118,7 +118,27 @@ deploy fails after its retries, as CloudFormation's does, with the old
 attachment kept. Until the new one exists,
 the VPC has no internet gateway, or the subnet uses the VPC's main route table.
 An `AWS::LakeFormation::DataLakeSettings` is replaced in the same order, because
-the old and the new one share the Region's settings. Why these cases delete early, and what a
+the old and the new one share the Region's settings. So are a network interface
+attachment, a transit gateway route table association, a Route 53 profile
+association, an EKS identity provider configuration, a License Manager license
+server endpoint and a CloudWatch Logs account policy, when the new one asks for
+the place the old one holds: AWS allows one there at a time. One that moves to
+another place, such as a profile association on another VPC, is created first.
+
+For about 100 more types, CloudFormation deletes the old resource first (their
+registry schema states `replacementStrategy: delete_then_create`). Examples are
+a transit gateway route, a subnet CIDR reservation, a Route 53 query logging
+configuration and a Lake Formation permission. cdkd still creates first, and
+when AWS refuses the second copy it deletes the old one and creates again, with
+no flag. A stateful type still needs `--force-stateful-recreation`. cdkd deletes
+only when the old resource holds what the new one asks for: the same name, or
+the same zone, route or address range. When the template changes that too, or
+cdkd cannot tell, the collision may be with another resource, so nothing is
+deleted and the deploy fails. A CIDR reservation made wider can also meet
+another reservation in the added part; the rollback then creates the old one
+again.
+
+Why these cases delete early, and what a
 rollback then does, is
 on [cdkd rollback: limitations](cli-rollback-limitations.md#reversing-a-replacement).
 

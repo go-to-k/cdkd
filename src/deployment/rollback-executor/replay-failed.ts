@@ -380,8 +380,7 @@ export async function replayFailedOperationsUnbound(
             pending.add(op);
             break;
           }
-          // Must precede the final snapshot and `deleting` line: a kept resource is neither
-          // snapshotted nor announced.
+          // Must precede the final snapshot and `deleting` line: a kept resource gets neither.
           const orphanDeleteChecked =
             op.physicalIdRecoveredFromError === true &&
             ctx.foreignHolder !== undefined &&

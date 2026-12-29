@@ -556,7 +556,8 @@ gates:
       # ecs-protection/CdkdEcsProtection.tla (#9123).
       - "src/provisioning/providers/asg/delete.ts"
       - "src/provisioning/providers/asg/ecs-managed-protection.ts"
-      # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
+      # generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9704).
+      - "src/deployment/delete-first-replacement-types.ts"
       - "src/deployment/replacement-name-holder/rewritten.ts"
       - "src/deployment/replacement-name-holder/holder-probe.ts"
       - "src/deployment/replacement-name-holder/holder.ts"
