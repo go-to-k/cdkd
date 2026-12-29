@@ -1,3 +1,4 @@
+import { holderShown } from '../../surviving-holders.js';
 import {
   RevokeSecurityGroupIngressCommand,
   type RevokeSecurityGroupIngressCommandInput,
@@ -532,7 +533,7 @@ export async function deleteSecurityGroupIngress(
     );
     if (holder !== undefined) {
       this.logger.info(
-        safeMsg`SecurityGroupIngress ${logicalId}: its rule on ${groupId} is also held by ${holder} of this stack, so it was left in place`
+        safeMsg`SecurityGroupIngress ${logicalId}: its rule on ${groupId} is also held by ${holderShown(holder)}, so it was left in place`
       );
       await this.describeRuleAs(holder, logicalId, groupId);
       context?.onNothingRemoved?.();

@@ -26,7 +26,7 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
-import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
+import { holderShown, survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isEc2NotFoundCode, isNamedError } from './common.js';
 import {
   EC2_VPC_GATEWAY_ATTACHMENT_ID_FORMAT,
@@ -635,7 +635,7 @@ export async function deleteVpcGatewayAttachment(
       : survivingHolderOfPhysicalId(resourceType, logicalId, physicalId);
   if (holder !== undefined) {
     this.logger.info(
-      safeMsg`VPCGatewayAttachment ${logicalId}: ${holder[0]} of this stack names the same attachment, so it was left in place`
+      safeMsg`VPCGatewayAttachment ${logicalId}: ${holderShown(holder[0])} names the same attachment, so it was left in place`
     );
     return;
   }

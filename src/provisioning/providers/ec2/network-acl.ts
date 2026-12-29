@@ -42,7 +42,11 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { EC2_NETWORK_ACL_ENTRY_ID_FORMAT, networkAclEntryRuleParams } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import type { ResourceState } from '../../../types/state.js';
-import { otherSurvivingRecordsOfType, recordSurvivorMovedId } from '../../surviving-holders.js';
+import {
+  holderShown,
+  otherSurvivingRecordsOfType,
+  recordSurvivorMovedId,
+} from '../../surviving-holders.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 
 /** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old ACL. */
@@ -784,7 +788,7 @@ async function settleHeldSubnetAssociation(
   const holderAcl = record.properties?.['NetworkAclId'];
   if (typeof holderAcl !== 'string' || !holderAcl.startsWith('acl-')) {
     this.logger.warn(
-      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, but its recorded NetworkAclId is not usable, so the subnet was left on its network ACL: associate it with the ACL this stack declares by hand.`
+      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderShown(holderId)} also associates subnet ${subnetId}, but its recorded NetworkAclId is not usable, so the subnet was left on its network ACL: associate it with the ACL this stack declares by hand.`
     );
     return;
   }
@@ -793,7 +797,7 @@ async function settleHeldSubnetAssociation(
     (holderAcl === recordedAclId && getStackRecords()?.writtenFreshThisRun?.(holderId) === true)
   ) {
     this.logger.info(
-      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId} with ${holderAcl}, so it was left there`
+      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderShown(holderId)} also associates subnet ${subnetId} with ${holderAcl}, so it was left there`
     );
     return;
   }
@@ -806,7 +810,7 @@ async function settleHeldSubnetAssociation(
     minted !== '' &&
     recordSurvivorMovedId(holderId, minted, { AssociationId: minted });
   this.logger.info(
-    safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, so the subnet was moved to ${holderAcl}, which ${holderId} declares` +
+    safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderShown(holderId)} also associates subnet ${subnetId}, so the subnet was moved to ${holderAcl}, which ${holderId} declares` +
       (moved ? safeMsg`, and ${holderId} now records the association` : '')
   );
 }

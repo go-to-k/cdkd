@@ -20,7 +20,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
-import { memberHeldElsewhere, membersHeldBySurvivors } from '../surviving-holders.js';
+import { holderShown, memberHeldElsewhere, membersHeldBySurvivors } from '../surviving-holders.js';
 import { inMemberTurn } from '../member-turn.js';
 import {
   recordNamesAnother,
@@ -329,7 +329,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
           const holder = memberHeldElsewhere(resourceType, logicalId, member, declaredPropagations);
           if (holder === undefined) return this.disable(disableGateway, routeTableId);
           this.logger.info(
-            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holder} of this stack also propagates the gateway to ${routeTableId}, so it was left in place`
+            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holderShown(holder)} also propagates the gateway to ${routeTableId}, so it was left in place`
           );
         });
       }
@@ -393,7 +393,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
         const holder = held.get(propagationKey(gatewayId, routeTableId));
         if (holder !== undefined) {
           this.logger.info(
-            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holder} of this stack also propagates the gateway to ${routeTableId}, so it was left in place`
+            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holderShown(holder)} also propagates the gateway to ${routeTableId}, so it was left in place`
           );
           continue;
         }

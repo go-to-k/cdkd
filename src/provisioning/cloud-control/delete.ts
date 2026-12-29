@@ -38,7 +38,7 @@ import { awaitTargetsDrained } from './lattice-draining-targets.js';
 import { isReplaceMode } from '../providers/lakeformation-data-lake-settings/settings-merge.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
-import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
+import { holderShown, survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { SG_EGRESS_TYPE } from '../sg-egress-holders.js';
 import { readParentSlot } from './parent-slot.js';
 import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
@@ -202,7 +202,7 @@ export async function deleteInIdLogScope(
   if (holder !== undefined) {
     // Logical ids only: the identifier can spell a secret-derived name.
     this.logger.info(
-      safeMsg`  ${logicalId}: ${holder[0]} of this stack names the same resource, so it was left in place`
+      safeMsg`  ${logicalId}: ${holderShown(holder[0])} names the same resource, so it was left in place`
     );
     return { outcome: 'deleted', handedOver: true, stillRecorded: true };
   }

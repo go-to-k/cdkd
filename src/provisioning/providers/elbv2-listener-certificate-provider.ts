@@ -19,7 +19,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
-import { memberHeldElsewhere, membersHeldBySurvivors } from '../surviving-holders.js';
+import { holderShown, memberHeldElsewhere, membersHeldBySurvivors } from '../surviving-holders.js';
 import { inMemberTurn } from '../member-turn.js';
 import {
   recordNamesAnother,
@@ -403,7 +403,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
   ): void {
     this.logger.info(
       maskerOrIdentity(maskSecrets)(
-        safeMsg`ListenerCertificate ${logicalId}: ${holder} of this stack also adds ${certificateArn} to the listener, so it was left in place`
+        safeMsg`ListenerCertificate ${logicalId}: ${holderShown(holder)} also adds ${certificateArn} to the listener, so it was left in place`
       )
     );
   }
