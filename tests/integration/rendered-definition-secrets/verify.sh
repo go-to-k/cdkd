@@ -46,6 +46,7 @@ TEXT_ARN=""
 FILLED_ARN=""
 FLOW_ID=""
 DOC_NAME=""
+API_ID=""
 # The state as cdkd saved it, before a phase seeds a record that holds the values.
 STATE_SAVED=""
 
@@ -71,6 +72,9 @@ cleanup() {
   fi
   if [ -n "${DOC_NAME}" ]; then
     aws ssm delete-document --name "${DOC_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${API_ID}" ]; then
+    aws apigatewayv2 delete-api --api-id "${API_ID}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
   for name in pin long; do
     aws secretsmanager delete-secret --secret-id "${RDS_SECRET_PREFIX}-${name}" \
@@ -177,9 +181,22 @@ observed_result() { # usage: observed_result <logical id> <member>
 }
 DRIFT_RC=0
 DRIFT_OUT=""
-drift() { # usage: drift [flags...]; sets DRIFT_RC and DRIFT_OUT
+DRIFT_JSON=""
+drift() { # usage: drift [flags...]; sets DRIFT_RC, DRIFT_OUT (all output) and DRIFT_JSON (stdout alone)
+  local stderr_file stderr
+  stderr_file="$(mktemp)"
   DRIFT_RC=0
-  DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" 2>&1)" || DRIFT_RC=$?
+  DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" 2>"${stderr_file}")" || DRIFT_RC=$?
+  stderr="$(cat "${stderr_file}")"
+  rm -f "${stderr_file}"
+  DRIFT_OUT="${DRIFT_JSON}"$'\n'"${stderr}"
+  case " $* " in *" --json "*)
+    if [ -n "${stderr}" ]; then
+      assert_no_secret "cdkd drift --json stderr" "${stderr}"
+      printf '    cdkd drift --json said on stderr: %s\n' "${stderr}"
+    fi
+    ;;
+  esac
 }
 assert_drift() { # usage: assert_drift "<phase>" <exit code>; every form of the command, and what each prints
   local form
@@ -193,7 +210,7 @@ assert_drift() { # usage: assert_drift "<phase>" <exit code>; every form of the 
 assert_drifted() { # usage: assert_drifted "<phase>" <logical id> <path>...; reads the last `drift --json`
   local phase="$1" id="$2" path paths
   shift 2
-  paths="$(jq -r --arg id "${id}" '.[].drifted[] | select(.logicalId == $id) | .changes[].path' <<<"${DRIFT_OUT}")"
+  paths="$(jq -r --arg id "${id}" '.[].drifted[] | select(.logicalId == $id) | .changes[].path' <<<"${DRIFT_JSON}")"
   for path in "$@"; do
     if ! grep -qxF -- "${path}" <<<"${paths}"; then
       echo "FAIL: ${phase} drift does not report ${path} of ${id}; it reports: ${paths}" >&2
@@ -257,6 +274,9 @@ node "${LOCAL_DIST}" synth "${STACK}" --output "${ASSEMBLY}" --region "${REGION}
 RETAGGED_ASSEMBLY="${ASSEMBLY%/cdk.out}/retagged"
 CDKD_TEST_DOC_TAG=v2 node "${LOCAL_DIST}" synth "${STACK}" --output "${RETAGGED_ASSEMBLY}" --region "${REGION}" >/dev/null
 
+DROPPED_ASSEMBLY="${ASSEMBLY%/cdk.out}/dropped"
+CDKD_TEST_DROP_STAGE_VARIABLES=true node "${LOCAL_DIST}" synth "${STACK}" --output "${DROPPED_ASSEMBLY}" --region "${REGION}" >/dev/null
+
 echo "==> [${SECONDS}s] Phase 0: create the secrets outside the stack"
 aws secretsmanager create-secret --name "${RDS_SECRET_PREFIX}-pin" --secret-string "${PIN}" --region "${REGION}" >/dev/null
 aws secretsmanager create-secret --name "${RDS_SECRET_PREFIX}-long" --secret-string "${LONG}" --region "${REGION}" >/dev/null
@@ -272,10 +292,12 @@ TEXT_ARN="$(physical_id TextMachine)"
 FILLED_ARN="$(physical_id FilledMachine)"
 FLOW_ID="$(physical_id FilledFlow)"
 DOC_NAME="$(physical_id Doc)"
+API_ID="$(physical_id Api)"
 assert_nonempty "Phase 1 TextMachine physicalId" "${TEXT_ARN}"
 assert_nonempty "Phase 1 FilledMachine physicalId" "${FILLED_ARN}"
 assert_nonempty "Phase 1 FilledFlow physicalId" "${FLOW_ID}"
 assert_nonempty "Phase 1 Doc physicalId" "${DOC_NAME}"
+assert_nonempty "Phase 1 Api physicalId" "${API_ID}"
 assert_holds "Phase 1 live definition of TextMachine (pin)" "$(machine_definition "${TEXT_ARN}")" "x-${PIN}-y"
 assert_holds "Phase 1 live definition of TextMachine (long)" "$(machine_definition "${TEXT_ARN}")" "x-${LONG}-y"
 assert_holds "Phase 1 live definition of FilledMachine (piece)" "$(machine_definition "${FILLED_ARN}")" "x-${PIECE}-y"
@@ -324,7 +346,7 @@ set_default_document_version "${EDITED_VERSION}" "edited-by-hand"
 assert_drift "Phase 2c" 1
 for id in TextMachine FilledMachine; do
   assert_drifted "Phase 2c" "${id}" "Definition.States.A.Result.plain"
-  assert_holds "Phase 2c drift report of ${id}" "$(jq -c --arg id "${id}" '.[].drifted[] | select(.logicalId == $id)' <<<"${DRIFT_OUT}")" "edited-by-hand"
+  assert_holds "Phase 2c drift report of ${id}" "$(jq -c --arg id "${id}" '.[].drifted[] | select(.logicalId == $id)' <<<"${DRIFT_JSON}")" "edited-by-hand"
 done
 assert_drifted "Phase 2c" Doc "Content.description"
 set_definition "${FILLED_ARN}" "${FILLED_BEFORE}"
@@ -432,6 +454,54 @@ tag_deploy "${ASSEMBLY}" v1
 drift
 assert_eq "Phase 2e drift exit code with the edit undone" "0" "${DRIFT_RC}"
 
+echo "==> [${SECONDS}s] Phase 2f: a map with a secret that AWS keeps after the template drops it is not drift (go-to-k/cdkd#9652)"
+live_stage() { # usage: live_stage <JMESPath>
+  aws apigatewayv2 get-stage --api-id "${API_ID}" --stage-name kept --region "${REGION}" --query "$1" --output text
+}
+deploy_stage() { # usage: deploy_stage <assembly>
+  DEPLOY_OUT="$(node "${LOCAL_DIST}" deploy "${STACK}" --app "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || {
+    echo "FAIL: Phase 2f deploy exited non-zero" >&2
+    exit 1
+  }
+  assert_no_secret "Phase 2f deploy output" "${DEPLOY_OUT}"
+}
+assert_stage_kept() { # usage: assert_stage_kept "<when>"; AWS still has the variables, and state only their mask
+  assert_holds "Phase 2f $1, the live variable" "$(live_stage StageVariables.db)" "x-${LONG}-y"
+  assert_no_secret "Phase 2f $1, state.json" "$(state_json)"
+  assert_eq "Phase 2f $1, the observed variables" '{"db":"***","mode":"***"}' \
+    "$(state_json | jq -cS '.resources.Stage.observedProperties.StageVariables')"
+  assert_eq "Phase 2f $1, the masked positions" '[["StageVariables"]]' \
+    "$(state_json | jq -c '.resources.Stage.observedMaskedLeaves')"
+}
+stage_in_drift() { # the last `drift --json`: how it lists the stage
+  jq -c '[.[] | (.drifted[] | select(.logicalId == "Stage") | .changes[].path), (.notCompared[] | select(.logicalId == "Stage") | .cause)]' <<<"${DRIFT_JSON}"
+}
+deploy_stage "${DROPPED_ASSEMBLY}"
+assert_stage_kept "after the drop"
+assert_drift "Phase 2f" 0
+assert_eq "Phase 2f how drift lists the stage" '["maskedEcho"]' "$(stage_in_drift)"
+set_secrets "${PIN}" "cdkdinteg-${NEW_PIECE}"
+drift --json
+assert_no_secret "Phase 2f drift after a rotation" "${DRIFT_OUT}"
+assert_eq "Phase 2f how drift lists the stage after a rotation" '["maskedEcho"]' "$(stage_in_drift)"
+set_secrets "${PIN}" "${LONG}"
+aws apigatewayv2 update-stage --api-id "${API_ID}" --stage-name kept --description edited-by-hand --region "${REGION}" >/dev/null
+drift --json
+assert_eq "Phase 2f drift exit code after an edit of the description" "1" "${DRIFT_RC}"
+assert_drifted "Phase 2f" Stage Description
+assert_eq "Phase 2f how drift lists the edited stage" '["Description","maskedEcho"]' "$(stage_in_drift)"
+drift --revert --yes
+assert_eq "Phase 2f drift --revert exit code" "0" "${DRIFT_RC}"
+assert_no_secret "Phase 2f drift --revert" "${DRIFT_OUT}"
+assert_eq "Phase 2f live description after the revert" "as-is" "$(live_stage Description)"
+assert_stage_kept "after the revert"
+drift
+assert_eq "Phase 2f drift exit code after the revert" "0" "${DRIFT_RC}"
+deploy_stage "${ASSEMBLY}"
+drift
+assert_eq "Phase 2f drift exit code with the variables declared again" "0" "${DRIFT_RC}"
+assert_no_version_holds_a_secret "Phase 2f"
+
 echo "==> [${SECONDS}s] Phase 3: after a rotation drift shows neither the old nor the new value"
 set_secrets "${NEW_PIN}" "cdkdinteg-${NEW_PIECE}"
 assert_drift "Phase 3" 1
@@ -490,6 +560,7 @@ for arn in "${TEXT_ARN}" "${FILLED_ARN}"; do
 done
 assert_gone "flow ${FLOW_ID} still exists after destroy" aws cloudcontrol get-resource --type-name AWS::Bedrock::Flow --identifier "${FLOW_ID}" --region "${REGION}"
 assert_gone "document ${DOC_NAME} still exists after destroy" aws ssm describe-document --name "${DOC_NAME}" --region "${REGION}"
+assert_gone "API ${API_ID} still exists after destroy" aws apigatewayv2 get-api --api-id "${API_ID}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
@@ -505,4 +576,4 @@ done
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "rendered-definition-secrets state teardown"
 
-echo "[verify] PASS — a secret in a rendered definition reaches neither state nor the drift report, also after a rotation and a tag-only deploy, and scrub removes one an older cdkd saved (${SECONDS}s) (issues #9221, #9237, #9626)"
+echo "[verify] PASS — a secret in a rendered definition reaches neither state nor the drift report, also after a rotation and a tag-only deploy, and scrub removes one an older cdkd saved (${SECONDS}s) (issues #9221, #9237, #9626, #9652)"

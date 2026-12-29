@@ -346,7 +346,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     baseline
   );
   const echoPartitioned = useObserved
-    ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline)
+    ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline, aws)
     : { kept: noEchoPartitioned.kept, maskedEchoPaths: [] };
   const derivedPartitioned = partitionDerivedSecretChanges(
     echoPartitioned.kept,
