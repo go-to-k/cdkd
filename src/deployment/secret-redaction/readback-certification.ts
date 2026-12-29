@@ -318,21 +318,23 @@ export function refuseUncertifiedReadbackPositions(
   if (Array.isArray(bag) && Array.isArray(source)) {
     const key = identityKeyFor(bag, source, listKeys);
     if (key === undefined) {
-      const order = unkeyedArrayPairsByAnchors(bag, source)
-        ? source.map((_, i) => i)
-        : pairListByContent(bag, source);
+      const isAnchored = unkeyedArrayPairsByAnchors(bag, source);
+      const order = isAnchored ? source.map((_, i) => i) : pairListByContent(bag, source);
       if (order === undefined) return refuseAgainstSource(bag, source, failClosed, mark);
-      return bag.map((item, i) =>
-        refuseUncertifiedReadbackPositions(
+      return bag.map((item, i) => {
+        const partner = source[order.indexOf(i)];
+        const walked = refuseUncertifiedReadbackPositions(
           item,
-          source[order.indexOf(i)],
+          partner,
           secrets,
           failClosed,
           learn,
           mark,
           listKeys
-        )
-      );
+        );
+        // A text the item does not declare can be a secret from before a rotation.
+        return isAnchored ? walked : refuseAgainstSource(walked, partner, failClosed, mark);
+      });
     }
     const sourceByIdentity = new Map<string, unknown>();
     for (const item of source) {

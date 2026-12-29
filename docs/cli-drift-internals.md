@@ -508,8 +508,8 @@ writes `***` there instead of the value AWS reported. Shapes that reach it:
   any order and beside any member AWS adds. Items that differ only in their
   secrets, or a neighbouring literal value that AWS normalised or someone
   changed, leave the list unmatched;
-- a member the template does not declare, in such a matched list, whose text
-  contains the value of one of its secrets;
+- a text the template does not declare, in an item of such a matched list: it can
+  be a secret from before a rotation;
 - the record's properties hold a raw `Fn::Join` / `Fn::Sub` **object** where the
   readback holds a string, which is what `cdkd import` writes when a reference
   names a resource outside the imported set (it warns when it does).

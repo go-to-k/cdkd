@@ -14,6 +14,7 @@ import {
 } from '../../../src/deployment/secret-redaction/off-template-echo.js';
 
 const REF = '{{resolve:secretsmanager:s:SecretString:token}}';
+const MASK = '***';
 
 type Bag = Record<string, unknown>;
 
@@ -54,9 +55,25 @@ describe('a secret in a list AWS returns in another order (go-to-k/cdkd#9730)', 
       });
     }
   }
+
+  it('masks what an item does not declare: it can be a secret from before a rotation', () => {
+    const list = [
+      { ...readPath('/orders*'), Old: 'old-secret-value', In: { Deep: ['old-secret-value'] } },
+      { ...readHeader('a-long-secret-of-25-chars'), Prev: 'old-secret-value' },
+    ];
+    const want = [
+      { ...readPath('/orders*'), Old: MASK, In: { Deep: [MASK] } },
+      { ...readHeader(REF), Prev: MASK },
+    ];
+    const declared = { Conditions: [path('/orders*'), header(REF)] };
+    for (const flip of [(items: unknown[]) => items, (items: unknown[]) => [...items].reverse()]) {
+      expect(saved(declared, { Conditions: flip(list) })['observedProperties']).toEqual({
+        Conditions: flip(want),
+      });
+    }
+  });
 });
 
-const MASK = '***';
 const REF_2 = '{{resolve:secretsmanager:s:SecretString:other}}';
 const SECRET = 'a-long-secret-of-25-chars';
 const rule = { Conditions: [path('/orders*'), header(REF)] };
@@ -380,16 +397,17 @@ describe('the class: a list without a Name or a Key, captured with no plaintext 
         it(`${shape}, told apart by ${idKey}, ${secret.length} characters`, () => {
           for (const order of permutations(3)) {
             for (const added of [{}, { Default: 'aws-default' }]) {
-              const itemsOf = (own: unknown): Bag[] =>
+              const itemsOf = (own: unknown, extra: Bag = added): Bag[] =>
                 order.map((i) => ({
                   [idKey]: idOf(i),
                   V: i === 1 ? own : `public-${i}`,
-                  ...added,
+                  ...extra,
                 }));
               const out = saved(properties, { L: itemsOf(live(secret)) });
               // A number alone is no evidence of which item is which.
               const isTold = idKey !== 'Priority' || shape === 'an inner list';
-              if (isTold) expect(out['observedProperties']).toEqual({ L: itemsOf(live(REF)) });
+              const kept = 'Default' in added ? { Default: MASK } : {};
+              if (isTold) expect(out['observedProperties']).toEqual({ L: itemsOf(live(REF), kept) });
               else expect(JSON.stringify(out['observedProperties'])).not.toContain('resolve:');
               expect(JSON.stringify(out)).not.toContain(secret);
 
