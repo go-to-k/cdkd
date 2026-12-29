@@ -378,13 +378,14 @@ break a consumer — was hidden the same way.
   The deploy's save-time re-check of the mixed-generation refusal, run after
   its observed-capture drain, is not reproduced, so a row shown here can still
   be kept back by the deploy.
-- Everywhere else a partially-resolved bag reports no delta at all. With a
-  resource change pending the deploy's changed-resources branch has no gate,
-  correctly, since by then every resource exists, and usually nothing is lost,
-  since an output usually fails to resolve because it references a resource
-  this deploy has yet to CREATE, which the resource side already shows.
-  A suppressed delta is WARNED about when a difference survives the failed-key
-  filter; when none does, an absent Outputs section is silent.
+- An output that fails only because it reads what the plan moves (decided by
+  `movedValueReader`, the rule every reader outside the stack's own resources
+  uses) is not a failure: it is an ADD or MODIFY row marked
+  `newValueKnownAfterDeploy`, settled again once the nested stacks are walked.
+- Everywhere else a partially-resolved bag reports no delta at all. A
+  suppressed delta is WARNED about when a difference survives the failed-key
+  filter, or when a stored output reads what the plan moves; otherwise an
+  absent Outputs section is silent.
 - Because this is the first code path that **displays** a stored output value,
   it withholds an `oldValue` that is legacy secret plaintext. Two signals
   identify such a record: the desired side still being a secret-bearing dynamic

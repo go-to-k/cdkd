@@ -48,9 +48,13 @@ With `--fail`, a change to outputs alone makes the diff exit `1`.
 
 ### Outputs that read a changing resource
 
-When the deploy replaces a resource, or updates the attribute an output reads,
-only the deploy knows the output's new value. The same holds for an output that
-reads an output of a nested stack that the deploy moves:
+When the deploy creates or replaces a resource, or updates the attribute an
+output reads, only the deploy knows the output's new value. The same holds for
+an output that reads:
+
+- an output of a nested stack that the deploy changes
+- a parameter the parent stack passes a changing value to
+- an export of another stack in the same run that changes
 
 ```text
   Outputs:
@@ -67,14 +71,14 @@ stack.
 ## When the Outputs section is missing
 
 The diff shows the Outputs section only when it can work out every output's
-value. It resolves the values against current state, with the same code
-`cdkd deploy` uses. When one output cannot be resolved, the whole section is
-left out.
+value, or can tell that only the deploy knows it. It resolves the values
+against current state, with the same code `cdkd deploy` uses. When an output
+fails for any other reason, the whole section is left out.
 
-The usual reason is an output that refers to a resource this deploy has yet
-to create, so its value does not exist. If some other output also differs, or
-an output already in state reads something this deploy changes, the diff prints
-a warning that says the section was omitted.
+Two common reasons are an import of an export that does not exist, and an
+attribute the resource does not have. If some other output also differs, the
+diff prints a warning that says the section was omitted. `--verbose` names the
+output that failed.
 
 There are cases where the diff shows the outputs that did resolve and leaves
 out only the rest. The exact rules are in

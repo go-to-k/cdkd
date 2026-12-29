@@ -37,7 +37,15 @@ never had a rollback orphan anything pays nothing for it.
 
 ## Outputs previewed instead of omitted
 
-One case is previewed instead of omitted: **no resource changes, and every
+An output that fails to resolve only because it reads something this deploy
+moves (a resource it creates or replaces, an attribute it updates, a parameter
+the parent moves, an export another stack of the run moves) is not a failure:
+it is listed as `(known after deploy)`. In a stack whose template holds a
+secret reference its previous value is withheld, because the diff has no new
+value to judge it by. The rest of this section is about outputs that fail for
+any other reason.
+
+One such case is previewed instead of omitted: **no resource changes, and every
 output that failed did so with a signal the deploy also records** (the resolver threw, or
 returned nothing for the whole value). The deploy then persists the outputs
 that did resolve, as described below, so the diff shows that — a row
@@ -101,10 +109,9 @@ exactly as they will be saved. A kept value is not repositioned onto a reference
 from today's template; the ordinary secret scan still redacts it.
 
 The diff never fetches secrets, so it cannot reproduce the first failure at
-all. The second it does reproduce — an attribute it cannot build is unresolved
-for the diff too — but it cannot tell that case from an output simply waiting
-on a resource this deploy will create, and before this field either one made
-it drop the whole Outputs section. So the deploy records the skipped key
+all. The second it does reproduce, since an attribute it cannot build is
+unresolved for the diff too, and an output that fails that way drops the whole
+Outputs section. So the deploy records the skipped key
 with a digest of its template inputs (`skippedOutputs` in
 [state](state-management-schema-versions.md#an-output-the-deploy-could-not-resolve)), and
 the diff previews the key as absent — no row, while its sibling outputs are
@@ -123,21 +130,13 @@ resource edit would discard the record. `cdkd diff` handles it from the other
 side — an output whose `Value` or `Export.Name` references a logical id this
 run's resource diff reports as changing does **not** use the record, because
 the deploy that follows re-resolves every output and may publish that key.
-Such an output falls back to how it behaved before this field existed: the
-diff usually still cannot compute it from today's state, so the Outputs
-section is omitted, with the "could not be resolved" warning when some other
-output also differs. What you do not get is the record's silent "nothing to
-do" over a key the deploy is about to publish.
+Such an output is then judged like any other. One that reads what the deploy
+moves is listed as `(known after deploy)`. One that still fails for another
+reason drops the Outputs section, with the "could not be resolved" warning
+when some other output also differs. What you do not get is the record's
+silent "nothing to do" over a key the deploy is about to publish.
 
-How much of that you SEE depends on whether the output can be resolved at
-diff time at all. An output reading an attribute of a resource that does not
-exist yet stays unresolvable in both readings, so with no sibling output
-differing the two print the same thing — an empty Outputs section — and the
-rule moves the VERDICT, not the row; where a sibling does differ, it trades
-the record's silent "nothing to do" for the "could not be resolved" warning
-over the whole section, the sibling's row included. An output the diff CAN
-resolve is the other case, and there the row is the difference: an output
-whose `Fn::Sub` reads an SSM parameter's name, say, renders its `ADD` as soon
+An output the diff CAN resolve gets its ordinary row: an output whose `Fn::Sub` reads an SSM parameter's name, say, renders its `ADD` as soon
 as the record stops binding, with no sibling involved.
 
 That rule is deliberately coarse: it cannot tell a resource edit that repairs

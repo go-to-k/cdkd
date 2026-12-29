@@ -108,7 +108,7 @@ export function outputChangesAfterResolutionFailure({
           (merge?.kind === 'kept'
             ? keptWholeReasonText(merge.reason)
             : resourcesChange
-              ? `It is usually an output referencing a resource this deploy has yet to create.`
+              ? `Run the diff with --verbose to see which output failed and why.`
               : `The stack has no resource change; this diff cannot preview what the deploy does with the outputs that failed here.`)
       );
     }
