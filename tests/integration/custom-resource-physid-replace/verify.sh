@@ -590,6 +590,7 @@ BM_OUT=$(CDKD_TEST_UPDATE=bucket-move node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --no-rollback \
+  --force-stateful-recreation \
   --yes 2>&1)
 BM_RC=$?
 set -e
@@ -603,9 +604,18 @@ if [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" !
   echo "FAIL: PREMISE not met — state does not record ${BKT_ID} on ${BKT_PREFIX}-b and ${CR_ID} on ${NAME_8}" >&2
   exit 1
 fi
+# The deploy defers the old bucket's delete to its cleanup pass, which a failed deploy never runs.
+if [ "$(state_json | jq -r --arg b "${BKT_PREFIX}-a" '[(.supersededResources // [])[] | select(.state.physicalId == $b)] | length')" != "1" ]; then
+  echo "FAIL: PREMISE not met — state does not list ${BKT_PREFIX}-a for the deferred delete" >&2
+  exit 1
+fi
+# Gone before the rollback: the reversal re-creates the old bucket instead of re-adopting it.
+aws s3api delete-bucket --bucket "${BKT_PREFIX}-a" --region "${REGION}"
+assert_gone "${BKT_PREFIX}-a survived its out-of-band delete" \
+  aws s3api head-bucket --bucket "${BKT_PREFIX}-a" --region "${REGION}"
 # An object keeps the new bucket's Delete from completing (BucketNotEmpty).
 aws s3api put-object --bucket "${BKT_PREFIX}-b" --key keep --region "${REGION}" >/dev/null || exit 1
-echo "    OK: PREMISE — ${BKT_ID} on ${BKT_PREFIX}-b (not empty), ${CR_ID} on ${NAME_8}"
+echo "    OK: PREMISE — ${BKT_ID} on ${BKT_PREFIX}-b (not empty), ${BKT_PREFIX}-a gone, ${CR_ID} on ${NAME_8}"
 
 echo "==> Phase 2h: cdkd rollback keeps ${NAME_8}, which the new bucket it cannot delete still reads"
 set +e
@@ -628,6 +638,12 @@ fi
 # The route under test: the reversal re-created the old bucket and could not delete the new one.
 if ! grep -qF "old ${BKT_ID} re-created, but deleting the new resource" <<<"${BR_TXT}"; then
   echo "FAIL: PREMISE not met — the rollback did not leave ${BKT_PREFIX}-b behind a failed Delete" >&2
+  exit 1
+fi
+# Unlisted: no entry records the new bucket, so only the run's left-live registry knows it.
+if [ "$(state_json | jq -r --arg b "${BKT_PREFIX}-b" '[(.supersededResources // [])[] | select(.state.physicalId == $b)] | length')" != "0" ] ||
+  [ "$(state_json | jq -r --arg id "${BKT_ID}" '.resources[$id].physicalId')" != "${BKT_PREFIX}-a" ]; then
+  echo "FAIL: PREMISE not met — ${BKT_PREFIX}-b is listed, or state does not record the re-created ${BKT_PREFIX}-a" >&2
   exit 1
 fi
 if param_present "deleted/${NAME_8}"; then
