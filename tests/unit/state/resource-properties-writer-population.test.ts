@@ -216,11 +216,6 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: "A gated delete's target as the registry compares it, never saved.",
   },
-  'src/deployment/rollback-executor/replay-failed.ts#replayFailedOperationsUnbound': {
-    sites: 1,
-    kind: 'transient',
-    why: 'A failed CREATE read as gone, retired from the left-live registry, never saved.',
-  },
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#noteRetainedCreate': {
     sites: 1,
     kind: 'transient',

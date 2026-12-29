@@ -83,9 +83,7 @@ export function equalIdScopesAgree(input: {
   if (type === 'AWS::Lambda::Permission') {
     const name = (props: Record<string, unknown> | undefined): string | undefined => {
       const fn = props?.['FunctionName'];
-      return typeof fn === 'string' && !holdsMaskLeaf(fn)
-        ? parseLambdaFunctionAddress(fn)?.name
-        : undefined;
+      return isUsableIdentityValue(fn) ? parseLambdaFunctionAddress(fn)?.name : undefined;
     };
     return agree(name(a), name(b));
   }
@@ -99,11 +97,7 @@ export function equalIdScopesAgree(input: {
   }
   const parentKey = STAGE_PARENT_KEYS[type];
   if (parentKey !== undefined) return agree(a?.[parentKey], b?.[parentKey]);
-  const db = (props: Record<string, unknown> | undefined): unknown => {
-    const value = props?.['DatabaseName'];
-    return typeof value === 'string' && !holdsMaskLeaf(value) ? value : undefined;
-  };
-  return agree(db(a), db(b));
+  return agree(a?.['DatabaseName'], b?.['DatabaseName']);
 }
 
 /**

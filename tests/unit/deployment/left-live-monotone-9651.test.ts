@@ -15,8 +15,10 @@ import {
   type GatedDeleteKind,
 } from '../../../src/deployment/rollback-executor/delete-gate.js';
 import {
+  aliasesOf,
   leftLiveReadsOf,
   movedIdReaders,
+  noteRetainedCreate,
   noteLeftLive,
   type LeftLiveReader,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
@@ -124,10 +126,26 @@ describe('a copy no record names reads anything (#9651)', () => {
     expect(queue.leftLiveReaders).toEqual([
       expect.objectContaining({ logicalId: 'X', readsUnknown: true, record: expect.objectContaining({ resourceType: 'AWS::SQS::Queue' }) }),
     ]);
-    // An in-place update's copy is the previous record's resource: nothing new to seed.
+    // An in-place update's copy is the previous record's resource: nothing new to seed, whatever
+    // scope the attempt sent, or with no attempted bag at all.
     const inPlace = { leftLiveReaders: [] as LeftLiveReader[] };
     seedMayBeLive(inPlace, {}, { failed: [{ ...failed, resourceType: 'AWS::SNS::Topic' }] });
     expect(inPlace.leftLiveReaders).toEqual([]);
+    const permission = (attempted?: Record<string, unknown>): FailedOperation => ({
+      logicalId: 'P',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::Lambda::Permission',
+      provisionedBy: 'sdk',
+      physicalId: 'perm-1',
+      previousState: rec('perm-1', { FunctionName: 'fn-old' }, ['Fn'], 'AWS::Lambda::Permission'),
+      reads: ['Fn'],
+      ...(attempted !== undefined && { attemptedProperties: attempted }),
+    });
+    for (const attempted of [{ FunctionName: 'fn-new' }, undefined]) {
+      const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+      seedMayBeLive(queue, {}, { failed: [permission(attempted)] });
+      expect(queue.leftLiveReaders).toEqual([]);
+    }
   });
 });
 
@@ -397,6 +415,37 @@ describe('failed ops of one segment are no readers of each other (#9651)', () =>
     expect(calls.sort()).toEqual(['delete A a-1', 'delete B b-1']);
   });
 
+  it("a failed in-place UPDATE's resource is still read by a record from before the deploy", () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const inPlace: FailedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'x-1',
+      previousState: rec('x-1'),
+      attemptedProperties: {},
+    };
+    const y: CompletedOperation = {
+      logicalId: 'Y',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'y-new',
+      properties: {},
+      previousState: rec('y-old', {}, ['X']),
+      wasReplaced: true,
+      oldResourceRetained: true,
+    };
+    const state = { Y: rec('y-new', {}, ['X']) };
+    seedMayBeLive(queue, state, { failed: [inPlace] });
+    seedMayBeLive(queue, state, { completed: [y], alongside: [inPlace] });
+    const registry = { ...queue, pending: [], records: state };
+    for (const kind of [...COPY_KINDS, 'in-update-old'] as const) {
+      expect(held(kind, registry, 'X', 'x-1'), kind).toEqual(['Y']);
+    }
+  });
+
   it('a failed CREATE beside a failed replacement UPDATE whose new copy has no record: both go', () => {
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
     const update: FailedOperation = {
@@ -480,5 +529,107 @@ describe('the registry widens on a merge, and only a proven identity narrows it 
     const state: Record<string, ResourceState> = { Res: rec('name-2', { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' }, [], 'Custom::Thing') };
     const reads = leftLiveReadsOf([{ logicalId: 'C', readsUnknown: true, record: rec('c-1') }], state);
     expect(reads).toEqual([{ logicalId: 'Res', physicalId: 'name-2', readers: ['C'] }]);
+  });
+});
+
+describe('round 7: peers, scopes and moved-off aliases (#9651)', () => {
+  it("a completed copy with no record is no reader of a failed op's copy of its segment", () => {
+    const failed: FailedOperation = {
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      attemptedProperties: {},
+    };
+    const created: CompletedOperation = { logicalId: 'C', changeType: 'CREATE', resourceType: SSM, physicalId: 'c-1', properties: {} };
+    for (const [alongside, want] of [[[failed], []], [[], ['C']]] as const) {
+      const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+      seedMayBeLive(queue, {}, { completed: [created], alongside });
+      expect(held('failed-create', { ...queue, pending: [] }, 'A', 'a-1')).toEqual([...want]);
+    }
+  });
+
+  it('a failed delete-first UPDATE under the old id is a copy its replacement made', () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, {}, {
+      failed: [
+        {
+          logicalId: 'X',
+          changeType: 'UPDATE',
+          resourceType: SSM,
+          provisionedBy: 'sdk',
+          physicalId: 'same',
+          previousState: rec('same'),
+          oldDeletedBeforeCreate: true,
+          attemptedProperties: {},
+          reads: ['U'],
+        },
+      ],
+    });
+    expect(held('new-copy', { ...queue, pending: [] }, 'U', 'u-1')).toEqual(['X']);
+  });
+
+  it('a rollback with no failures deletes an ingress rule whose source has no readable scope, and its group', async () => {
+    const calls: string[] = [];
+    const provider = {
+      delete: vi.fn(async (logicalId: string, physicalId: string) => void calls.push(`delete ${logicalId} ${physicalId}`)),
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    const ingress = { GroupId: 'sg-1', SourceSecurityGroupName: 'legacy', IpProtocol: 'tcp' };
+    const state: Record<string, ResourceState> = {
+      G: rec('sg-1', {}, [], 'AWS::EC2::SecurityGroup'),
+      I: rec('sgr-1', ingress, ['G'], 'AWS::EC2::SecurityGroupIngress'),
+    };
+    await replayRollback(
+      [
+        { logicalId: 'G', changeType: 'CREATE', resourceType: 'AWS::EC2::SecurityGroup', provisionedBy: 'sdk', physicalId: 'sg-1', properties: {}, reads: [] },
+        { logicalId: 'I', changeType: 'CREATE', resourceType: 'AWS::EC2::SecurityGroupIngress', provisionedBy: 'sdk', physicalId: 'sgr-1', properties: ingress, reads: ['G'] },
+      ],
+      state,
+      'S',
+      ctx,
+      segmentCleanupOptions(true, {})
+    );
+    expect(calls.sort()).toEqual(['delete G sg-1', 'delete I sgr-1']);
+  });
+
+  it('a moved-off delete is held through an alias, by a listed row by dependency, and never by the target itself', () => {
+    const moved = { physicalId: 'shared', attributes: {}, resourceType: SSM, properties: {} };
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [
+        { logicalId: 'L', record: rec('l-1', {}, ['A']) },
+        { logicalId: 'Y', seeded: true, readsUnknown: true, record: rec('shared') },
+      ],
+      pending: [],
+      listedCopies: () => [{ logicalId: 'A', supersededAt: 0, state: rec('shared') }],
+    };
+    const aliases = aliasesOf(registry, { ...moved, logicalId: 'B' });
+    expect(movedIdReaders('B', moved, {}, [], registry.leftLiveReaders, aliases)).toEqual(['L']);
+    const listed = [{ logicalId: 'K', supersededAt: 0, state: rec('k-1', { Bucket: 'part' }, ['B']) }];
+    expect(movedIdReaders('B', moved, {}, listed, [])).toEqual(['K']);
+  });
+
+  it('a Retain-kept failed CREATE with no record marks the seeded copy of its route as kept by policy', () => {
+    const op: FailedOperation = {
+      logicalId: 'C',
+      changeType: 'CREATE',
+      resourceType: 'AWS::Glue::Connection',
+      provisionedBy: 'cc-api',
+      physicalId: '1|conn',
+      attemptedProperties: { CatalogId: '1', ConnectionInput: { Name: 'conn' } },
+    };
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, {}, { failed: [op] });
+    noteRetainedCreate(queue.leftLiveReaders, op, undefined);
+    expect(queue.leftLiveReaders.filter((r) => r.attempt === undefined)).toEqual([
+      expect.objectContaining({ logicalId: 'C', byPolicy: true }),
+    ]);
   });
 });

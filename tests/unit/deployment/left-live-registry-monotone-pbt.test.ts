@@ -26,7 +26,6 @@ const RESOURCES = [
   { physicalId: 'p-1', resourceType: SSM, properties: {} },
   { physicalId: 'p-2', resourceType: SSM, properties: {} },
 ];
-const UNSCOPED = 2;
 const resource = fc.integer({ min: 0, max: RESOURCES.length - 1 });
 
 const record = (index: number, dependencies: string[]): ResourceState => ({
@@ -73,7 +72,7 @@ describe('the registry reads and matches monotonically (#9651)', () => {
           (c) =>
             c.logicalId !== target.logicalId &&
             c.resource !== target.resource &&
-            (records[c.logicalId] !== c.resource || c.resource === UNSCOPED) &&
+            records[c.logicalId] !== c.resource &&
             (c.unknown || (c.reads.includes(target.resource) && namedBy(target.resource).length > 0))
         );
         for (const kind of ['new-copy', 'created', 'failed-create'] as const) {
@@ -94,7 +93,8 @@ describe('the registry reads and matches monotonically (#9651)', () => {
           pending: [],
         };
         confirmGone(registry, RESOURCES[target.resource]!);
-        const proven = (index: number): boolean => index === target.resource && index !== UNSCOPED;
+        // The unscoped stage's own bag proves itself; it is never proven the scoped ones.
+        const proven = (index: number): boolean => index === target.resource;
         expect(registry.leftLiveReaders.map((r) => r.record)).toEqual(
           copies.filter((c) => !proven(c.resource)).map((c) => record(c.resource, []))
         );

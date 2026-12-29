@@ -1,4 +1,4 @@
-import { seedMayBeLive } from './left-live-seed.js';
+import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
@@ -394,12 +394,7 @@ export async function replayFailedOperationsUnbound(
               break;
             }
             if (verdict === 'gone') {
-              confirmGone(options.movedIdCleanups, {
-                physicalId: op.physicalId!,
-                resourceType: op.resourceType,
-                properties: op.attemptedProperties ?? {},
-                provisionedBy: op.provisionedBy,
-              });
+              confirmGone(options.movedIdCleanups, failedCopyOf(op));
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`
               );

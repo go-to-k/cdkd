@@ -1,7 +1,6 @@
 import type { ResourceState } from '../../types/state.js';
 import {
   mayNameCopy,
-  namesCopy,
   noteLeftLive,
   type LeftLiveReader,
   type MovedIdCleanupQueue,
@@ -25,7 +24,7 @@ const copyOf = (op: CompletedOperation): Copy => ({
   ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
 });
 
-const failedCopyOf = (op: FailedOperation): Copy => ({
+export const failedCopyOf = (op: FailedOperation): Copy => ({
   physicalId: op.physicalId ?? '',
   resourceType: op.resourceType,
   properties: op.attemptedProperties ?? {},
@@ -60,9 +59,18 @@ export function seedMayBeLive(
       .map(([, record]) => record),
   ];
   // A failed op's copy: no op of its segment waited on it, so no copy of the segment names it.
-  const failedCopies = [...(ops.failed ?? []), ...(ops.alongside ?? [])].flatMap((op) =>
-    typeof op.physicalId === 'string' && op.changeType !== 'DELETE' ? [failedCopyOf(op)] : []
-  );
+  const failedOps = [...(ops.failed ?? []), ...(ops.alongside ?? [])];
+  // Only what a failed op made: its in-place copy is the resource a record from before names.
+  const failedCopies = failedOps
+    .flatMap((op) =>
+      typeof op.physicalId === 'string' && op.changeType !== 'DELETE' ? [failedCopyOf(op)] : []
+    )
+    .filter(
+      (copy) =>
+        ![...before, ...failedOps.flatMap((op) => op.previousState ?? [])].some((record) =>
+          mayNameCopy(record, copy)
+        )
+    );
   // A delete-first replacement made its copy even under the old one's name: the old one was gone.
   const made = completed
     .filter(makesCopy)
@@ -93,7 +101,8 @@ export function seedMayBeLive(
   // of what this one reads, and a journal from before the field says nothing at all.
   const seedCopy = (logicalId: string, copy: Copy, journaled: unknown): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
-    if (record !== undefined && namesCopy(record, copy)) seed(logicalId, record);
+    // Its own logical id's record of that id and type is its record unless the scopes differ.
+    if (record !== undefined && mayNameCopy(record, copy)) seed(logicalId, record);
     else if (isReadList(journaled)) seed(logicalId, { ...copy, dependencies: [...journaled] });
     else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });
   };
@@ -126,8 +135,19 @@ export function seedMayBeLive(
   for (const op of ops.failed ?? []) {
     if (typeof op.physicalId !== 'string' || op.changeType === 'DELETE') continue;
     const copy = failedCopyOf(op);
-    // An in-place update's copy is the previous record's resource, which the record names.
-    if (op.changeType === 'UPDATE' && namesCopy(op.previousState, copy)) continue;
+    // A failed UPDATE journals the record's own id: an in-place copy is the previous record's
+    // resource, whatever scope its attempt sent; a copy its replacement made is journaled apart,
+    // unless the replacement deleted the old one first: the id then names a copy it made.
+    if (
+      op.changeType === 'UPDATE' &&
+      op.oldDeletedBeforeCreate !== true &&
+      mayNameCopy(op.previousState, {
+        physicalId: copy.physicalId,
+        resourceType: copy.resourceType,
+      })
+    ) {
+      continue;
+    }
     seedCopy(op.logicalId, copy, op.reads);
   }
   noteLeftLive(queue.leftLiveReaders, seeds);

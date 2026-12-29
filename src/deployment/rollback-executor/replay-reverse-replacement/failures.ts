@@ -16,7 +16,11 @@ import { keepRetainedAccessKeys, keptKeyWriterBound } from '../../stack-access-k
 import { CdkdError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import type { ResourceState } from '../../../types/state.js';
-import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
+import {
+  namesCopy,
+  noteLeftLiveCopy,
+  type MovedIdCleanupQueue,
+} from '../replay-moved-id-cleanup.js';
 import { seedCreated } from '../left-live-seed.js';
 
 export interface MarkedRecreateScope {
@@ -79,22 +83,23 @@ export async function deleteMarkedRecreate(
   if (madeId === undefined) return false;
   const shown = `${shownLogicalId(s.op.logicalId)} (${refusalResourceType(s.oldType)})`;
   const id = s.mask(madeId);
-  if (
-    Object.values(s.stateResources).some(
-      (r) =>
-        r?.resourceType === s.oldType &&
-        typeof r.physicalId === 'string' &&
-        samePhysicalId(s.oldType, r.physicalId, madeId)
-    )
-  ) {
-    return false;
-  }
   const made: ResourceState = {
     physicalId: madeId,
     resourceType: s.oldType,
     properties: s.properties ?? {},
     dependencies: s.op.previousState?.dependencies ?? [],
   };
+  if (
+    Object.values(s.stateResources).some(
+      (r) =>
+        r?.resourceType === s.oldType &&
+        typeof r.physicalId === 'string' &&
+        samePhysicalId(s.oldType, r.physicalId, madeId) &&
+        namesCopy(r, made)
+    )
+  ) {
+    return false;
+  }
   // A create this rollback issued: in the registry until a confirmed delete.
   seedCreated(s.movedIdCleanups, s.op.logicalId, made);
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {

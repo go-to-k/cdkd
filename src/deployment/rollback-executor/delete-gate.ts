@@ -12,6 +12,7 @@ import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-mark
 import {
   holdingEntries,
   leftLiveCopyReaders,
+  aliasesOf,
   movedIdReaders,
   namesCopy,
   type CopyRef,
@@ -93,7 +94,8 @@ export function registryHolders(
                 r.byPolicy === undefined &&
                 r.waiting === undefined
             );
-      const moved = target.record ?? { physicalId: target.physicalId };
+      const moved = { ...(target.record ?? { physicalId: target.physicalId }), ...copyOf(target) };
+      const aliases = aliasesOf(registry, copyOf(target));
       // A queued moved-off id is a copy left live until the cleanup decides it: read like one.
       const queuedCopies = registry.pending.map((p) => ({
         logicalId: p.logicalId,
@@ -113,7 +115,7 @@ export function registryHolders(
       return {
         leftLive: [
           ...new Set([
-            ...movedIdReaders(target.logicalId, moved, restored, [], leftLiveReaders),
+            ...movedIdReaders(target.logicalId, moved, restored, [], leftLiveReaders, aliases),
             // A provider's own delete has no listed-reader check of its own: a listed copy holds.
             ...(target.kind === 'in-update-old'
               ? movedIdReaders(
@@ -121,7 +123,8 @@ export function registryHolders(
                   moved,
                   restored,
                   registry.listedCopies?.() ?? [],
-                  []
+                  [],
+                  aliases
                 )
               : []),
           ]),
@@ -134,7 +137,8 @@ export function registryHolders(
           [
             ...queuedCopies,
             ...(target.kind === 'moved-off' ? [] : holding.filter((r) => r.waiting === true)),
-          ]
+          ],
+          aliases
         ),
       };
     }
