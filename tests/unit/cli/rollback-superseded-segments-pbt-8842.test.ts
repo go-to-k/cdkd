@@ -156,6 +156,8 @@ function forward(plan: Plan): World {
         provisionedBy: 'sdk',
         physicalId: next.physicalId,
         properties: next.properties,
+        // As the engine journals it: the template dependencies the new copy may read.
+        reads: [],
       };
       if (old === undefined) {
         operations.push({ ...base, changeType: 'CREATE' } as CompletedOperation);

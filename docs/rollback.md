@@ -89,8 +89,11 @@ still waiting stays tracked. A copy is the AWS resource it names (type,
 physical id and, for a type whose id is shared, its scope, such as an API
 Gateway stage's API): two copies of one logical ID stay apart, and a delete of
 a resource lets go every copy naming it. A tracked copy reads what its own
-record depends on; one whose record never landed is taken to read every other
-resource of the stack until it is gone. It is also checked against the
+record depends on, or, when its record never landed, the template dependencies
+the journal saved with its operation; a copy a failed operation made reads
+nothing another failed operation of that deploy made. A copy from a journal an
+older cdkd wrote, with neither, is taken to read every other resource of the
+stack until it is recorded or gone. It is also checked against the
 moved-off ids the rollback has not yet decided. When one of
 them still reads what would be deleted, the delete is not sent: the rollback
 keeps that resource and warns, naming the reader. A copy a `Retain` or

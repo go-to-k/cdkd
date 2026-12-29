@@ -2,7 +2,7 @@ import { type DeployEngine } from '../../deploy-engine.js';
 import { CLASSIC_ELB_EVIDENCE_PATHS } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
-import { extractTemplateAttributes } from '../record-shape.js';
+import { extractAllDependencies, extractTemplateAttributes } from '../record-shape.js';
 import { dropFailedUpdateMacs } from '../noecho-macs.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
@@ -170,6 +170,17 @@ export async function settleReportedCreates(
   }
 }
 
+/** What a journaled op's copy may read: a re-run's registry holds by it (left-live-seed.ts). */
+export function journaledReads(
+  template: CloudFormationTemplate | undefined,
+  logicalId: string
+): { reads?: string[] } {
+  const reads = extractAllDependencies(template, logicalId);
+  return reads === undefined && template?.Resources?.[logicalId] === undefined
+    ? {}
+    : { reads: reads ?? [] };
+}
+
 export function replacementOrphanOpFor(
   engine: DeployEngine,
   template: CloudFormationTemplate,
@@ -186,6 +197,7 @@ export function replacementOrphanOpFor(
     resourceType,
     provisionedBy,
     physicalId: createdId,
+    ...journaledReads(template, logicalId),
     physicalIdRecoveredFromError: true,
     deletionPolicy: journaledOrphanPolicy(
       extractTemplateAttributes(template, logicalId).deletionPolicy

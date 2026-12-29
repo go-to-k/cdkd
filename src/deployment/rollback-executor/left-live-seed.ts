@@ -1,5 +1,6 @@
 import type { ResourceState } from '../../types/state.js';
 import {
+  mayNameCopy,
   namesCopy,
   noteLeftLive,
   type LeftLiveReader,
@@ -7,6 +8,9 @@ import {
 } from './replay-moved-id-cleanup.js';
 import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
+
+const isReadList = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((id) => typeof id === 'string' && id !== '');
 
 const makesCopy = (op: CompletedOperation): boolean =>
   typeof op.physicalId === 'string' &&
@@ -59,9 +63,15 @@ export function seedMayBeLive(
   const failedCopies = [...(ops.failed ?? []), ...(ops.alongside ?? [])].flatMap((op) =>
     typeof op.physicalId === 'string' && op.changeType !== 'DELETE' ? [failedCopyOf(op)] : []
   );
+  // A delete-first replacement made its copy even under the old one's name: the old one was gone.
   const made = completed
-    .flatMap((op) => (makesCopy(op) ? [copyOf(op)] : []))
-    .filter((copy) => !before.some((record) => namesCopy(record, copy)));
+    .filter(makesCopy)
+    .filter(
+      (op) =>
+        op.oldDeletedBeforeCreate === true ||
+        !before.some((record) => mayNameCopy(record, copyOf(op)))
+    )
+    .map(copyOf);
   const seed = (
     logicalId: string,
     record: ResourceState,
@@ -69,7 +79,7 @@ export function seedMayBeLive(
   ): void => {
     if (typeof record.physicalId !== 'string' || record.physicalId === '') return;
     const namesNone = [...(extra.namesNone ?? []), ...failedCopies].filter(
-      (c) => !namesCopy(record, c)
+      (c) => !mayNameCopy(record, c)
     );
     seeds.push({
       logicalId,
@@ -79,10 +89,12 @@ export function seedMayBeLive(
       ...(namesNone.length > 0 && { namesNone }),
     });
   };
-  // The copy's own record, or none: a record of another copy says nothing of what this one reads.
-  const seedCopy = (logicalId: string, copy: Copy): void => {
+  // The copy's own record, else the reads its op journaled; a record of another copy says nothing
+  // of what this one reads, and a journal from before the field says nothing at all.
+  const seedCopy = (logicalId: string, copy: Copy, journaled: unknown): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     if (record !== undefined && namesCopy(record, copy)) seed(logicalId, record);
+    else if (isReadList(journaled)) seed(logicalId, { ...copy, dependencies: [...journaled] });
     else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });
   };
   for (const op of completed) {
@@ -94,11 +106,15 @@ export function seedMayBeLive(
       : undefined;
     // An earlier pass's landed delete of the new copy: its fate is closed.
     const gone = op.reversal?.newCopyDeleted !== undefined;
-    // A created resource another copy's record replaced went with a later segment's step; one with
-    // no record at all (its save never landed) may still be live.
-    const createdOpen =
-      op.changeType !== 'CREATE' || record === undefined || namesCopy(record, copy);
-    if (!gone && createdOpen && makesCopy(op)) seedCopy(op.logicalId, copy);
+    // Open while this rollback reversed it, the record still names it or its old copy, or a
+    // created one's save never landed. A record of a third copy, or none for a replaced one, is a
+    // later segment's step: that copy went with it.
+    const open =
+      op.reversal !== undefined ||
+      (record === undefined
+        ? op.changeType === 'CREATE'
+        : mayNameCopy(record, copy) || (prev !== undefined && mayNameCopy(record, prev)));
+    if (!gone && open && makesCopy(op)) seedCopy(op.logicalId, copy, op.reads);
     if (
       prev !== undefined &&
       isReplacementOp(op) &&
@@ -112,7 +128,7 @@ export function seedMayBeLive(
     const copy = failedCopyOf(op);
     // An in-place update's copy is the previous record's resource, which the record names.
     if (op.changeType === 'UPDATE' && namesCopy(op.previousState, copy)) continue;
-    seedCopy(op.logicalId, copy);
+    seedCopy(op.logicalId, copy, op.reads);
   }
   noteLeftLive(queue.leftLiveReaders, seeds);
 }

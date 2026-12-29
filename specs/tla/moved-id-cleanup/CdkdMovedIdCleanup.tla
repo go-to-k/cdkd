@@ -118,36 +118,64 @@
    (RegistryComplete = FALSE, `M-forget`) still holds; `M-registry-prefix` and
    `M-registry-x-prefix` are the unseeded polarity.
 
-   The registry's relations are monotone (#9651).  READS: W is a copy no record names (a created
-   resource whose save never landed); it may read x, through a value no needle spots (wNeedle =
-   FALSE).  With UnknownReads it reads anything while live and holds x (left-live-seed.ts
-   `seedMayBeLive`, `readsUnknown`); UnknownReads = FALSE (`M-needle-prefix`) is a read only a
-   needle finds, and x goes under W.  IDENTITY: Y1 and Y2 are two copies of one logical id (two
-   API stages of one id on two APIs), Y2 reading x; Y1's confirmed delete retires only the entries
-   naming its resource (delete-gate.ts `retire`, `namesCopy`).  L reads the resource s through A,
-   while B, another logical id, names s too: B's delete of s is a delete of what L reads
-   (replay-moved-id-cleanup.ts `leftLiveCopyReaders`).  ResourceIdentity = FALSE
-   (`M-row-prefix`) matches by logical id: Y1's delete drops Y2's entry, and B's delete is not one
-   of A's. *)
+   The registry's relations are monotone (#9651), modelled once the cleanup is over as a second
+   machine over registry entries (RegDelete): each entry is a copy, its logical id, the resource it
+   names, the logical ids its record depends on, or no record (unknown reads), and whether a failed
+   op made it.  A delete of a resource sends unless an entry, live, reads it; a delete that lands
+   retires the entries matching it (delete-gate.ts `retire`).  Match and reads follow the code:
+   ResourceIdentity matches by resource and reads through every logical id whose record names the
+   target (replay-moved-id-cleanup.ts `namesCopy`, `leftLiveCopyReaders`), else by logical id;
+   UnknownReads lets a copy with no record read anything (left-live-seed.ts `readsUnknown`), else
+   only what a needle spots in its bag; PeerProvenance: a failed op's copy reads no copy another
+   failed op of its segment made (`namesNone`).  Y1 and Y2 are two copies of one logical id, Y2
+   reading X's copy z; L reads s through A while B names s too; W, made by a failed op with no
+   record, may read z; V is another failed op's copy.  Witnesses: `M-needle-prefix`
+   (NoRegistryDeleteUnderReader), `M-row-prefix` (NoRegistryDeleteUnderReader), `M-peer-prefix`
+   (NoPeerDeadlock). *)
 EXTENDS Naturals
 
 CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete,
           RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed,
-          UnknownReads, ResourceIdentity
+          UnknownReads, ResourceIdentity, PeerProvenance
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
-          kQueued, intr, uLive, uDone, wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked,
-          sLive, bDone
+          kQueued, intr, uLive, uDone, live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ
 
 vars == <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
-          kQueued, intr, uLive, uDone, wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked,
-          sLive, bDone>>
+          kQueued, intr, uLive, uDone, live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
 
-kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, wLive, wReadsX,
-           wNeedle, wDone, y1Done, y2Reads, y2Tracked, sLive, bDone>>
-mVars == <<wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked, sLive, bDone>>
+mVars == <<live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
+kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, live, reg,
+           regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
+
+Entry(n, l, r, d, u, f) == [name |-> n, lid |-> l, res |-> r, deps |-> d, unknown |-> u, failed |-> f]
+Entries(y2) ==
+  { Entry("Y1", "Y", "r1", {}, FALSE, FALSE),
+    Entry("Y2", "Y", "r2", IF y2 THEN {"X"} ELSE {}, FALSE, FALSE),
+    Entry("L", "L", "l", {"A"}, FALSE, FALSE), Entry("W", "W", "w", {}, TRUE, TRUE),
+    Entry("V", "V", "v", {}, TRUE, TRUE) }
+\* Each logical id's state record, by the resource it names.
+Records == [X |-> "z", A |-> "s", B |-> "s"]
+Targets ==
+  { [lid |-> "X", res |-> "z", failed |-> FALSE], [lid |-> "Y", res |-> "r1", failed |-> FALSE],
+    [lid |-> "B", res |-> "s", failed |-> FALSE], [lid |-> "W", res |-> "w", failed |-> TRUE],
+    [lid |-> "V", res |-> "v", failed |-> TRUE] }
+Match(e, t) == IF ResourceIdentity THEN e.res = t.res ELSE e.lid = t.lid
+Aliases(t) == {t.lid} \cup (IF ResourceIdentity
+                             THEN {l \in DOMAIN Records : Records[l] = t.res} ELSE {})
+\* What the gate reads: never its own logical id or resource, never a peer failed copy.
+Reads(e, t) ==
+  /\ e.lid # t.lid /\ ~Match(e, t)
+  /\ ~(PeerProvenance /\ e.failed /\ t.failed)
+  /\ IF e.unknown THEN UnknownReads \/ (e.name = "W" /\ wReadsZ /\ wNeedle /\ t.res = "z")
+     ELSE e.deps \cap Aliases(t) # {}
+\* What AWS holds: Y2 reads z, L reads s, W reads z when wReadsZ.
+TruthReads(e, r) ==
+  \/ e.name = "Y2" /\ r = "z" /\ y2ReadsZ
+  \/ e.name = "L" /\ r = "s"
+  \/ e.name = "W" /\ r = "z" /\ wReadsZ
 
 Init ==
   /\ aAt = "b" /\ bLive = TRUE
@@ -164,10 +192,9 @@ Init ==
   /\ xLive = TRUE /\ xDone = FALSE
   /\ kQueued = FALSE /\ intr = FALSE
   /\ uLive = TRUE /\ uDone = FALSE
-  \* W may exist, may read x, and a needle may or may not spot the read.
-  /\ wLive \in BOOLEAN /\ wReadsX \in BOOLEAN /\ wNeedle \in BOOLEAN /\ wDone = FALSE
-  /\ y1Done = FALSE /\ y2Reads \in BOOLEAN /\ y2Tracked = TRUE
-  /\ sLive = TRUE /\ bDone = FALSE
+  /\ y2ReadsZ \in BOOLEAN
+  /\ live = {"z", "r1", "r2", "s", "l", "w", "v"} /\ reg = Entries(y2ReadsZ) /\ regDone = {}
+  /\ heldBy = {} /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
 
 StepN ==
   /\ ~nDone /\ ~cleaned /\ ~intr
@@ -276,9 +303,7 @@ LeaveLiveUntracked ==
 StepX ==
   /\ ~xDone /\ kDone /\ ~crashed
   /\ kQueued => (intr /\ ~QueuedRead)
-  /\ LET wHolds == wLive /\ (UnknownReads \/ (wReadsX /\ wNeedle))
-         yHolds == y2Reads /\ y2Tracked
-     IN xLive' = (xLive /\ (kInState \/ (RegistryRead /\ (kTracked \/ wHolds \/ yHolds))))
+  /\ xLive' = (xLive /\ (kInState \/ (RegistryRead /\ kTracked)))
   /\ xDone' = TRUE
   /\ UNCHANGED <<kLive, kInState, kTracked, kDone, kQueued, uLive, uDone>>
   /\ UNCHANGED mVars
@@ -297,30 +322,21 @@ StepU ==
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
-\* W's own delete: confirmed gone, or failed and left live (still in the registry).
-StepW ==
-  /\ ~wDone /\ wLive /\ ~intr
-  /\ wLive' \in BOOLEAN /\ wDone' = TRUE
-  /\ UNCHANGED <<wReadsX, wNeedle, y1Done, y2Reads, y2Tracked, sLive, bDone>>
-  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
-  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
-                 fAt, fDone, fNoted, fSeg, crashed, intr>>
-
-\* Y1's confirmed delete: only an entry naming its resource leaves (ResourceIdentity).
-StepY1 ==
-  /\ ~y1Done /\ ~intr
-  /\ y1Done' = TRUE /\ y2Tracked' = (y2Tracked /\ ResourceIdentity)
-  /\ UNCHANGED <<wLive, wReadsX, wNeedle, wDone, y2Reads, sLive, bDone>>
-  /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
-  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
-                 fAt, fDone, fNoted, fSeg, crashed, intr>>
-
-\* B's delete of s, the resource A's record names too: L, tracked and reading A, holds it only
-\* when the gate reads by resource.
-StepB ==
-  /\ ~bDone /\ ~intr
-  /\ sLive' = (RegistryRead /\ ResourceIdentity) /\ bDone' = TRUE
-  /\ UNCHANGED <<wLive, wReadsX, wNeedle, wDone, y1Done, y2Reads, y2Tracked>>
+\* The second machine, once the cleanup is over: a delete the gate sends or holds.  A sent one
+\* lands (retiring every entry it matches) or fails (nothing leaves).
+RegDelete ==
+  /\ cleaned
+  /\ \E t \in Targets :
+       /\ t \notin regDone
+       /\ regDone' = regDone \cup {t}
+       /\ LET holders == {e \in reg : e.res \in live /\ Reads(e, t)}
+          IN IF holders # {}
+               THEN /\ heldBy' = heldBy \cup {<<e.name, t.lid>> : e \in holders}
+                    /\ UNCHANGED <<live, reg>>
+               ELSE /\ UNCHANGED heldBy
+                    /\ \/ live' = live \ {t.res} /\ reg' = {e \in reg : ~Match(e, t)}
+                       \/ UNCHANGED <<live, reg>>
+  /\ UNCHANGED <<wReadsZ, wNeedle, y2ReadsZ>>
   /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
@@ -334,11 +350,10 @@ RemoveTracked ==
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
-Done == cleaned /\ UNCHANGED vars
+Done == cleaned /\ regDone = Targets /\ UNCHANGED vars
 
 Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
-        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ StepW \/ StepY1
-        \/ StepB \/ Done
+        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ RegDelete \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
         /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
         /\ WF_vars(CleanupInterrupted)
@@ -352,16 +367,20 @@ TypeOK ==
   /\ kLive \in BOOLEAN /\ kInState \in BOOLEAN /\ kTracked \in BOOLEAN /\ kDone \in BOOLEAN
   /\ xLive \in BOOLEAN /\ xDone \in BOOLEAN /\ kQueued \in BOOLEAN /\ intr \in BOOLEAN
   /\ uLive \in BOOLEAN /\ uDone \in BOOLEAN
-  /\ wLive \in BOOLEAN /\ wReadsX \in BOOLEAN /\ wNeedle \in BOOLEAN /\ wDone \in BOOLEAN
-  /\ y1Done \in BOOLEAN /\ y2Reads \in BOOLEAN /\ y2Tracked \in BOOLEAN
-  /\ sLive \in BOOLEAN /\ bDone \in BOOLEAN
+  /\ live \subseteq {"z", "r1", "r2", "s", "l", "w", "v"}
+  /\ reg \subseteq Entries(TRUE) \cup Entries(FALSE) /\ y2ReadsZ \in BOOLEAN
+  /\ regDone \subseteq Targets /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
 
 \* NoReaderOnDeletedId (#9470, #9515): b is never deleted while a live reader names it.
 NoReaderOnDeletedId == ~bLive => mReads # "b" /\ ~nLive /\ fAt # "b" /\ ~kLive
 \* NoDeleteUnderReader (#9651): X's new copy is never deleted while K, live, reads it.
-NoDeleteUnderReader == ~xLive => ~kLive /\ ~(wLive /\ wReadsX) /\ ~y2Reads
-\* NoAliasDeleteUnderReader (#9651): s is never deleted under L, which reads it through A.
-NoAliasDeleteUnderReader == sLive
+NoDeleteUnderReader == ~xLive => ~kLive
+\* NoRegistryDeleteUnderReader (#9651): no resource goes while a live copy reads it.
+NoRegistryDeleteUnderReader ==
+  \A r \in {"z", "s"} :
+    r \notin live => \A e \in Entries(y2ReadsZ) : ~(e.res \in live /\ TruthReads(e, r))
+\* NoPeerDeadlock (#9651): two failed ops' copies never hold each other's delete.
+NoPeerDeadlock == ~(<<"W", "V">> \in heldBy /\ <<"V", "W">> \in heldBy)
 \* NoInUpdateDeleteUnderReader (#9651): nor U's copy, deleted inside a provider's update().
 NoInUpdateDeleteUnderReader == ~uLive => ~kLive
 \* RegistryHolds (#9651), the class: a copy live in AWS and out of state is tracked.

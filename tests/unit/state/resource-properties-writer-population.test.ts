@@ -201,10 +201,25 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: "A deferred new copy's fallback record as a reader the left-live registry holds, never saved.",
   },
-  'src/deployment/rollback-executor/left-live-seed.ts#seedMayBeLive': {
-    sites: 2,
+  'src/deployment/rollback-executor/left-live-seed.ts#copyOf': {
+    sites: 1,
     kind: 'transient',
-    why: 'A copy the journal says may be live, as the left-live registry seeds it, never saved.',
+    why: "A completed op's copy as the left-live registry seeds it, never saved.",
+  },
+  'src/deployment/rollback-executor/left-live-seed.ts#failedCopyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's copy as the left-live registry seeds it, never saved.",
+  },
+  'src/deployment/rollback-executor/delete-gate.ts#copyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A gated delete's target as the registry compares it, never saved.",
+  },
+  'src/deployment/rollback-executor/replay-failed.ts#replayFailedOperationsUnbound': {
+    sites: 1,
+    kind: 'transient',
+    why: 'A failed CREATE read as gone, retired from the left-live registry, never saved.',
   },
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#noteRetainedCreate': {
     sites: 1,

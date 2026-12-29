@@ -15,11 +15,15 @@ import {
   type GatedDeleteKind,
 } from '../../../src/deployment/rollback-executor/delete-gate.js';
 import {
+  leftLiveReadsOf,
+  movedIdReaders,
   noteLeftLive,
   type LeftLiveReader,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { journaledReads } from '../../../src/deployment/deploy-engine/execute/helpers.js';
 import { seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
 import {
+  replayFailedOperations,
   replayRollback,
   type CompletedOperation,
   type RollbackExecutorContext,
@@ -275,4 +279,206 @@ describe('only a confirmed removal stamps the new copy deleted (#9651)', () => {
       });
     }
   }
+});
+
+describe('a copy no record names reads what its op journaled (#9651)', () => {
+  it('the engine journals an op\'s template dependencies, and nothing for a resource it lacks', () => {
+    const template = {
+      Resources: {
+        A: { Type: SSM, Properties: { Value: 'a' } },
+        B: { Type: SSM, Properties: { Value: { Ref: 'A' } }, DependsOn: ['C'] },
+        C: { Type: SSM, Properties: { Value: 'c' } },
+      },
+    };
+    expect(journaledReads(template as never, 'B').reads?.slice().sort()).toEqual(['A', 'C']);
+    expect(journaledReads(template as never, 'A')).toEqual({ reads: [] });
+    expect(journaledReads(template as never, 'Z')).toEqual({});
+  });
+
+  for (const [label, reads, holds] of [
+    ['journaled reads', ['U'], ['U']],
+    ['no journaled reads (an older journal)', undefined, ['U', 'V']],
+    ['malformed journaled reads', [1], ['U', 'V']],
+  ] as const) {
+    it(`a completed CREATE whose record never landed, with ${label}, holds only what that says`, () => {
+      const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+      seedMayBeLive(queue, {}, {
+        completed: [
+          {
+            logicalId: 'C',
+            changeType: 'CREATE',
+            resourceType: SSM,
+            physicalId: 'c-1',
+            properties: {},
+            ...(reads !== undefined && { reads: reads as unknown as string[] }),
+          },
+        ],
+      });
+      const holding = ['U', 'V'].filter((id) => held('created', { ...queue, pending: [] }, id, `${id}-1`).includes('C'));
+      expect(holding).toEqual([...holds]);
+    });
+  }
+
+  it('a new copy whose delete left a part behind re-seeds with the reads its op journaled', () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, { X: rec('x-old') }, {
+      completed: [
+        {
+          logicalId: 'X',
+          changeType: 'UPDATE',
+          resourceType: SSM,
+          physicalId: 'x-new',
+          properties: {},
+          previousState: rec('x-old'),
+          wasReplaced: true,
+          oldResourceRetained: false,
+          reads: ['U'],
+          reversal: { newCopy: 'deleted', newCopyId: 'x-new', oldCopy: 'recreated' },
+        },
+      ],
+    });
+    const registry = { ...queue, pending: [], records: { X: rec('x-old') } };
+    expect(held('created', registry, 'U', 'u-1')).toEqual(['X']);
+    expect(held('created', registry, 'V', 'v-1')).toEqual([]);
+  });
+
+  it('a replaced copy whose record a later segment moved to a third copy is not seeded', () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, { X: rec('x-2') }, {
+      completed: [
+        {
+          logicalId: 'X',
+          changeType: 'UPDATE',
+          resourceType: SSM,
+          physicalId: 'x-1',
+          properties: {},
+          previousState: rec('x-0'),
+          wasReplaced: true,
+          oldResourceRetained: false,
+        },
+      ],
+    });
+    expect(queue.leftLiveReaders).toEqual([]);
+  });
+});
+
+describe('failed ops of one segment are no readers of each other (#9651)', () => {
+  let calls: string[];
+  let ctx: RollbackExecutorContext;
+  beforeEach(() => {
+    calls = [];
+    const provider = {
+      create: vi.fn(async () => ({ physicalId: 'x-old', attributes: {} })),
+      update: vi.fn(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false })),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => void calls.push(`delete ${logicalId} ${physicalId}`)),
+      readCurrentState: vi.fn(async (physicalId: string) => ({ physicalId })),
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    ctx = {
+      region: 'us-east-1',
+      logger: logger as unknown as RollbackExecutorContext['logger'],
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as unknown as RollbackExecutorContext['providerRegistry'],
+      recordEvent: vi.fn(),
+    };
+  });
+
+  const failedCreate = (id: string): FailedOperation => ({
+    logicalId: id,
+    changeType: 'CREATE',
+    resourceType: 'AWS::SQS::Queue',
+    provisionedBy: 'sdk',
+    physicalId: `${id.toLowerCase()}-1`,
+    physicalIdRecoveredFromError: true,
+    attemptedProperties: {},
+  });
+
+  it('two failed CREATEs with no record, from an older journal, are both deleted', async () => {
+    await replayFailedOperations([failedCreate('A'), failedCreate('B')], {}, 'S', ctx, segmentCleanupOptions(true, {}));
+    expect(calls.sort()).toEqual(['delete A a-1', 'delete B b-1']);
+  });
+
+  it('a failed CREATE beside a failed replacement UPDATE whose new copy has no record: both go', () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    const update: FailedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'x-new',
+      previousState: rec('x-old'),
+      attemptedProperties: {},
+    };
+    seedMayBeLive(queue, { X: rec('x-old') }, { failed: [failedCreate('A'), update] });
+    const registry = { ...queue, pending: [], records: { X: rec('x-old') } };
+    expect(registryHolders({ kind: 'failed-create', logicalId: 'A', physicalId: 'a-1', resourceType: 'AWS::SQS::Queue' }, registry).leftLive).toEqual([]);
+    expect(held('new-copy', registry, 'X', 'x-new')).toEqual([]);
+    // Still a reader of a completed op's copy, which it may name.
+    expect(held('new-copy', registry, 'U', 'u-1')).toEqual(['A', 'X']);
+  });
+});
+
+describe('the registry widens on a merge, and only a proven identity narrows it (#9651)', () => {
+  const stage = (api: unknown, deps: string[] = []): ResourceState =>
+    rec('prod', { StageName: 'prod', ...(api !== undefined && { RestApiId: api }) }, deps, STAGE);
+
+  it('a second note of one copy widens it: unknown reads, dependencies, and only the shared namesNone', () => {
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [
+      { logicalId: 'L', seeded: true, record: rec('l-1', {}, ['A']), namesNone: [rec('a-new'), rec('b-new')] },
+    ]);
+    noteLeftLive(leftLive, [
+      { logicalId: 'L', seeded: true, readsUnknown: true, record: rec('l-1', {}, ['B']), namesNone: [rec('a-new')] },
+    ]);
+    expect(leftLive).toHaveLength(1);
+    expect(leftLive[0]!.readsUnknown).toBe(true);
+    expect(leftLive[0]!.record.dependencies).toEqual(['A', 'B']);
+    expect(leftLive[0]!.namesNone?.map((c) => c.physicalId)).toEqual(['a-new']);
+    noteLeftLive(leftLive, [{ logicalId: 'L', record: rec('l-1') }]);
+    expect(leftLive[0]!.namesNone).toBeUndefined();
+  });
+
+  it('a stage with no readable API is never proven to be another: kept, unmerged, still a reader', () => {
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [
+      { logicalId: 'S', record: stage(undefined, ['T']) },
+      { logicalId: 'S', record: stage('api-a', ['T']) },
+    ]);
+    expect(leftLive).toHaveLength(2);
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, stage('api-a'));
+    expect(leftLive.map((r) => r.record.properties['RestApiId'])).toEqual([undefined]);
+    // Its delete under another logical id does not take the scope-less copy for itself.
+    const registry: DeleteRegistry = { leftLiveReaders: [{ logicalId: 'L', record: stage('***', ['B']) }], pending: [] };
+    expect(registryHolders({ kind: 'new-copy', logicalId: 'B', physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: 'api-b' } }, registry).leftLive).toEqual(['L']);
+  });
+
+  it("a listed row of another logical id does not record a copy", () => {
+    const listedAs = (logicalId: string): DeleteRegistry => ({
+      leftLiveReaders: [{ logicalId: 'L', record: rec('shared', {}, ['T']) }],
+      pending: [],
+      listedCopies: () => [{ logicalId, supersededAt: 0, state: rec('shared') }],
+    });
+    expect(held('new-copy', listedAs('P'))).toEqual(['L']);
+    expect(held('new-copy', listedAs('L'))).toEqual([]);
+  });
+
+  it('a listed row naming the target makes its logical id an alias a copy reads through', () => {
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [{ logicalId: 'L', record: rec('l-1', {}, ['A']) }],
+      pending: [],
+      listedCopies: () => [{ logicalId: 'A', supersededAt: 0, state: rec('shared') }],
+    };
+    expect(held('new-copy', registry, 'B', 'shared')).toEqual(['L']);
+  });
+
+  it('a copy left live holds a moved-off id it depends on, however its bag spells it', () => {
+    // A `Select(0, Split('|', Ref Res))` leaves only part of the id in the bag.
+    const leftLive: LeftLiveReader[] = [{ logicalId: 'K', record: rec('k-1', { Bucket: 'name' }, ['Res']) }];
+    expect(movedIdReaders('Res', { physicalId: 'name|2', attributes: {} }, {}, [], leftLive)).toEqual(['K']);
+  });
+
+  it('a copy no record names saves a read of every custom resource id for a re-run', () => {
+    const state: Record<string, ResourceState> = { Res: rec('name-2', { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' }, [], 'Custom::Thing') };
+    const reads = leftLiveReadsOf([{ logicalId: 'C', readsUnknown: true, record: rec('c-1') }], state);
+    expect(reads).toEqual([{ logicalId: 'Res', physicalId: 'name-2', readers: ['C'] }]);
+  });
 });

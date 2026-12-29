@@ -33,7 +33,7 @@ import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-cl
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
-import { gatedDeleteSend } from './delete-gate.js';
+import { confirmGone, gatedDeleteSend } from './delete-gate.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
@@ -394,6 +394,12 @@ export async function replayFailedOperationsUnbound(
               break;
             }
             if (verdict === 'gone') {
+              confirmGone(options.movedIdCleanups, {
+                physicalId: op.physicalId!,
+                resourceType: op.resourceType,
+                properties: op.attemptedProperties ?? {},
+                provisionedBy: op.provisionedBy,
+              });
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`
               );

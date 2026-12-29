@@ -125,6 +125,7 @@ const N_CREATE = {
   provisionedBy: 'sdk',
   physicalId: '/app/n',
   properties: { Value: 'name-2' },
+  reads: ['Res'],
 };
 
 const segment = (timestamp: number, extra: Partial<RollbackJournalSegment>): RollbackJournalSegment =>
@@ -268,8 +269,8 @@ describe('cdkd rollback feeds every reader route to the moved-id cleanup (#9515)
         segment(2, {
           operations: [
             structuredClone(N_CREATE),
-            { ...structuredClone(N_CREATE), logicalId: 'P', physicalId: '/app/p' },
-            { ...structuredClone(N_CREATE), logicalId: 'Q', physicalId: '/app/q' },
+            { ...structuredClone(N_CREATE), logicalId: 'P', physicalId: '/app/p', properties: { Value: 'p' }, reads: [] },
+            { ...structuredClone(N_CREATE), logicalId: 'Q', physicalId: '/app/q', properties: { Value: 'q' }, reads: [] },
           ] as never,
         }),
       ]
@@ -283,9 +284,9 @@ describe('cdkd rollback feeds every reader route to the moved-id cleanup (#9515)
     await rollback({ orphan: ['N'] });
     expect(state.resources['Res']?.physicalId).toBe('name-1');
     expect(deleted()).toBe(false);
+    // N's op is still journaled, with the reads its create journaled: N is named as a reader,
+    // and the line promises no "nothing to do".
     expect(keptFor('N')).toBe(true);
-    // Only the journal knew N this time: the line says so, and promises no "nothing to do".
-    expect(printed.warn.some((l) => l.includes('an earlier, stopped pass of this rollback left N in AWS, which may still read it'))).toBe(true);
     expect(printed.warn.some((l) => l.includes('no action is needed'))).toBe(false);
   });
 

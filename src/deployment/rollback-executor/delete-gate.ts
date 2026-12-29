@@ -1,6 +1,6 @@
 import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
-import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
+import type { ResourceState } from '../../types/state.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markDeleteChangedNothing } from '../../provisioning/delete-started.js';
@@ -94,10 +94,10 @@ export function registryHolders(
                 r.waiting === undefined
             );
       const moved = target.record ?? { physicalId: target.physicalId };
-      const rows: SupersededResourceRecord[] = registry.pending.map((p) => ({
+      // A queued moved-off id is a copy left live until the cleanup decides it: read like one.
+      const queuedCopies = registry.pending.map((p) => ({
         logicalId: p.logicalId,
-        supersededAt: 0,
-        state: p.sent,
+        record: p.sent,
       }));
       const restored: Record<string, ResourceState> =
         target.restored === undefined
@@ -130,8 +130,11 @@ export function registryHolders(
           target.logicalId,
           moved,
           restored,
-          rows,
-          target.kind === 'moved-off' ? [] : holding.filter((r) => r.waiting === true)
+          [],
+          [
+            ...queuedCopies,
+            ...(target.kind === 'moved-off' ? [] : holding.filter((r) => r.waiting === true)),
+          ]
         ),
       };
     }

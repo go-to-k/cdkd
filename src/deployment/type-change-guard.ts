@@ -62,6 +62,51 @@ export function equalIdNamesDifferentResources(input: {
 }
 
 /**
+ * The opposite polarity of `equalIdNamesDifferentResources`: true only when the id's scope is
+ * known on both sides and agrees, so an unreadable or masked scope never proves one resource.
+ */
+export function equalIdScopesAgree(input: {
+  resourceType: string;
+  physicalId: string | undefined;
+  oldProperties: Record<string, unknown> | undefined;
+  newProperties: Record<string, unknown> | undefined;
+  oldLayer?: 'sdk' | 'cc-api' | undefined;
+  newLayer?: 'sdk' | 'cc-api' | undefined;
+}): boolean {
+  const { resourceType: type, oldProperties: a, newProperties: b } = input;
+  if (type === 'AWS::Glue::Connection') {
+    return (input.oldLayer === 'cc-api') === (input.newLayer === 'cc-api');
+  }
+  if (!EQUAL_ID_HOOK_TYPES.has(type)) return true;
+  const agree = (x: unknown, y: unknown): boolean =>
+    isUsableIdentityValue(x) && isUsableIdentityValue(y) && x === y;
+  if (type === 'AWS::Lambda::Permission') {
+    const name = (props: Record<string, unknown> | undefined): string | undefined => {
+      const fn = props?.['FunctionName'];
+      return typeof fn === 'string' && !holdsMaskLeaf(fn)
+        ? parseLambdaFunctionAddress(fn)?.name
+        : undefined;
+    };
+    return agree(name(a), name(b));
+  }
+  if (type === 'AWS::EC2::SecurityGroupIngress') {
+    return agree(ingressRuleSourceKey(a), ingressRuleSourceKey(b));
+  }
+  if (type === 'AWS::Scheduler::Schedule') {
+    if (a === undefined || b === undefined) return false;
+    const group = (props: Record<string, unknown>): unknown => props['GroupName'] ?? 'default';
+    return agree(group(a), group(b));
+  }
+  const parentKey = STAGE_PARENT_KEYS[type];
+  if (parentKey !== undefined) return agree(a?.[parentKey], b?.[parentKey]);
+  const db = (props: Record<string, unknown> | undefined): unknown => {
+    const value = props?.['DatabaseName'];
+    return typeof value === 'string' && !holdsMaskLeaf(value) ? value : undefined;
+  };
+  return agree(db(a), db(b));
+}
+
+/**
  * `1|x` is the SDK id of the connection `1|x`, and the Cloud Control id of `x` in catalog `1`. The
  * routes alone prove nothing: an in-place update can change the route and keep the recorded id.
  */

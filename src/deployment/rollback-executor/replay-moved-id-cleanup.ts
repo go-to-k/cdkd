@@ -29,6 +29,7 @@ import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } f
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
+import { equalIdScopesAgree } from '../type-change-guard.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -238,13 +239,13 @@ export function leftLiveCopyReaders(
   const aliases = new Set([
     target.logicalId,
     ...Object.entries(queue.records ?? {})
-      .filter(([, record]) => namesCopy(record, target))
+      .filter(([, record]) => mayNameCopy(record, target))
       .map(([id]) => id),
     ...queue.leftLiveReaders
-      .filter((r) => isCopy(r) && namesCopy(r.record, target))
+      .filter((r) => isCopy(r) && mayNameCopy(r.record, target))
       .map((r) => r.logicalId),
     ...(queue.listedCopies?.() ?? [])
-      .filter((row) => namesCopy(row.state, target))
+      .filter((row) => mayNameCopy(row.state, target))
       .map((row) => row.logicalId),
   ]);
   const reads = (
@@ -287,14 +288,29 @@ export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
   Partial<Pick<ResourceState, 'properties' | 'provisionedBy'>>;
 
 /**
- * The one identity match of the registry: the AWS resource (type, physical id, id scope), never
- * the logical id or the row that noted it.
+ * The registry's identity: the AWS resource (type, physical id, id scope), never the logical id or
+ * the row that noted it. `namesCopy` answers true only when that is proven (it may let a copy go,
+ * merge two, or count one recorded); `mayNameCopy` also when the scope is unknown (it only adds a
+ * reader).
  */
-export function namesCopy(record: unknown, copy: CopyRef): boolean {
+export function mayNameCopy(record: unknown, copy: CopyRef): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const named = record as ResourceState;
   if (typeof named.physicalId !== 'string' || named.physicalId === '') return false;
   return namesSameResource(named, copy as ResourceState);
+}
+
+export function namesCopy(record: unknown, copy: CopyRef): boolean {
+  if (!mayNameCopy(record, copy)) return false;
+  const named = record as ResourceState;
+  return equalIdScopesAgree({
+    resourceType: named.resourceType,
+    physicalId: named.physicalId,
+    oldProperties: named.properties,
+    newProperties: copy.properties,
+    oldLayer: named.provisionedBy,
+    newLayer: copy.provisionedBy,
+  });
 }
 
 /** One note of one copy: the same logical id naming the same resource. */

@@ -46,6 +46,7 @@ import {
   journaledOrphanPolicy,
   recordUnsettledMarks,
   NO_REPLACEMENT_ORPHAN_TYPES,
+  journaledReads,
   replacementOrphanOpFor,
 } from './helpers.js';
 import { markRowOfUnsettledChild } from './unsettled-child.js';
@@ -275,6 +276,7 @@ export async function provisionCreateUpdateNode(
       }),
       ...(previousState && { previousState }),
       physicalId: createdId ?? statePhysicalId,
+      ...journaledReads(template, logicalId),
       ...(createdId !== undefined && {
         physicalIdRecoveredFromError: true,
         deletionPolicy: journaledOrphanPolicy(
@@ -439,6 +441,7 @@ export async function provisionCreateUpdateNode(
     previousState,
     physicalId: newResources[logicalId]?.physicalId,
     properties: newResources[logicalId]?.properties,
+    ...journaledReads(template, logicalId),
     // Set on every UPDATE, false included: an absent field means an old journal and triggers the
     // legacy inference.
     ...(change.changeType === 'UPDATE' && {
@@ -627,6 +630,7 @@ export function pendingReplacementOpFor(
     resourceType,
     provisionedBy: 'cc-api',
     pendingCloudControlRequest: { requestToken, abandonedAt: Date.now() },
+    ...journaledReads(template, logicalId),
     pendingReplacementOf: {
       physicalId: record.physicalId,
       resourceType: record.resourceType,

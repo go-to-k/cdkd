@@ -67,10 +67,13 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
     case 'moved-off':
       // An attempt's leaves may land on any resource: its dependencies say nothing.
       if (shape === 'attempt') return read === 'names-id' || read === 'both';
-      return read === 'both';
+      // A copy left live reads what it depends on, however its bag spells it; a saved read names
+      // the id it holds.
+      if (shape === 'saved') return read === 'both';
+      return read === 'depends' || read === 'both';
     case 'in-update-old':
       // A provider's in-update delete is CloudFormation's new-copy delete: failures only.
-      return shape === 'unrecorded' && read === 'both';
+      return shape === 'unrecorded' && (read === 'depends' || read === 'both');
   }
 }
 

@@ -25,6 +25,11 @@ const CONFIRMED: Record<string, { count: number; guard: string; why: string }> =
     guard: "if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);",
     why: 'the survivor read found the old copy gone',
   },
+  'src/deployment/rollback-executor/replay-failed.ts': {
+    count: 1,
+    guard: "verdict === 'gone'",
+    why: "the failed CREATE's own read found what it made gone",
+  },
   'src/deployment/rollback-executor/in-update-repoint.ts': {
     count: 1,
     guard:
@@ -146,7 +151,7 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
     expect(counts).toEqual(Object.fromEntries(Object.entries(CONFIRMED).map(([p, r]) => [p, r.count])));
   });
 
-  it('every registry identity match goes through namesCopy (the resource: type, id, scope)', () => {
+  it('every registry identity match goes through namesCopy or mayNameCopy (the resource: type, id, scope)', () => {
     // Every file that touches the registry, found by name rather than listed.
     const touching = sources.filter(({ source }) =>
       /\b(leftLiveReaders|LeftLiveReader|holdingEntries|noteLeftLive)\b/.test(source.text)
@@ -213,6 +218,26 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
       };
       bind(source);
       bind(source);
+      // A local function that hands back an id or a type: a comparison of its call is one of that.
+      const getters = new Set<string>();
+      const findGetters = (n: ts.Node): void => {
+        const fn =
+          ts.isVariableDeclaration(n) && n.initializer !== undefined && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+            ? { name: n.name, body: n.initializer.body }
+            : ts.isFunctionDeclaration(n) && n.name !== undefined && n.body !== undefined
+              ? { name: n.name, body: n.body }
+              : undefined;
+        if (fn !== undefined && ts.isIdentifier(fn.name)) {
+          const returned = ts.isBlock(fn.body)
+            ? fn.body.statements.flatMap((st) => (ts.isReturnStatement(st) && st.expression ? [st.expression] : []))
+            : [fn.body];
+          if (returned.some((e) => IDENTITY.test(e.getText(source)))) getters.add(fn.name.text);
+        }
+        ts.forEachChild(n, findGetters);
+      };
+      findGetters(source);
+      const viaGetter = (e: ts.Expression): boolean =>
+        ts.isCallExpression(e) && ts.isIdentifier(e.expression) && getters.has(e.expression.text);
       const visit = (n: ts.Node): void => {
         if (
           ts.isBinaryExpression(n) &&
@@ -222,9 +247,11 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
           !literal(n.right)
         ) {
           const sides = [n.left, n.right];
-          const entry = sides.some((e) => bound.has(scoped(e, rootOf(e))) && IDENTITY.test(e.getText(source)));
+          const entry = sides.some(
+            (e) => (bound.has(scoped(e, rootOf(e))) && IDENTITY.test(e.getText(source))) || viaGetter(e)
+          );
           const recordForm = sides.some((e) => /\.(record|state)\??\.(physicalId|resourceType)$/.test(e.getText(source)));
-          if ((entry || recordForm) && enclosingFunction(n, source) !== 'namesCopy') {
+          if ((entry || recordForm) && !['namesCopy', 'mayNameCopy'].includes(enclosingFunction(n, source))) {
             blind.push(`${path}#${enclosingFunction(n, source)}: ${n.getText(source)}`);
           }
         }
