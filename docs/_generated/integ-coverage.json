@@ -9259,6 +9259,7 @@
       "resourceType": "AWS::Events::EventBus",
       "integs": [
         "appsync",
+        "cc-getatt-readback",
         "cc-patch-read-back-paths",
         "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-common-types-12",
@@ -9281,6 +9282,9 @@
       ],
       "signals": {
         "appsync": [
+          "l1"
+        ],
+        "cc-getatt-readback": [
           "l1"
         ],
         "cc-patch-read-back-paths": [
@@ -17540,6 +17544,7 @@
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
     "AWS::IoTTwinMaker::ComponentType",
+    "AWS::IoTTwinMaker::Entity",
     "AWS::IoTTwinMaker::Workspace",
     "AWS::KMS::ReplicaKey",
     "AWS::KinesisAnalyticsV2::Application",
@@ -17568,6 +17573,8 @@
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
     "AWS::MediaLive::EventBridgeRuleTemplate",
     "AWS::MediaLive::EventBridgeRuleTemplateGroup",
+    "AWS::MediaLive::Input",
+    "AWS::MediaLive::InputSecurityGroup",
     "AWS::MediaPackage::PackagingConfiguration",
     "AWS::MediaPackageV2::Channel",
     "AWS::MediaPackageV2::ChannelGroup",
@@ -17606,6 +17613,8 @@
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
     "AWS::Route53::QueryLoggingConfig",
+    "AWS::Route53Profiles::Profile",
+    "AWS::Route53Profiles::ProfileAssociation",
     "AWS::Route53RecoveryControl::ControlPanel",
     "AWS::Route53Resolver::FirewallDomainList",
     "AWS::Route53Resolver::FirewallRuleGroup",

@@ -15,7 +15,11 @@ import {
   isSupersededHeldBySameType,
   supersededResourcesOf,
 } from '../deployment/superseded-resources.js';
-import { replacesDeleteFirst } from '../deployment/delete-first-replacement-types.js';
+import {
+  deletesFirstOnCollision,
+  replacesDeleteFirst,
+  type ReplacementBags,
+} from '../deployment/delete-first-replacement-types.js';
 import { keptKeyOwnerTest } from '../deployment/rollback-executor/credential-hold.js';
 import {
   plannedEarlyDeleteNote,
@@ -71,7 +75,9 @@ export function findDestructiveChanges(
     const constructPath = constructPathOf(template, change.logicalId) ?? recorded;
     const earlyDelete =
       impact === 'WILL_REPLACE' ||
-      (impact === 'MAY_REPLACE' && replacesDeleteFirst(resourceType, change.resourceType))
+      (impact === 'MAY_REPLACE' &&
+        (replacesDeleteFirst(resourceType, change.resourceType, bagsOf(change)) ||
+          deletesFirstOnCollision(resourceType, change.resourceType, bagsOf(change))))
         ? plannedEarlyDelete(change, resourceType, template, recreateTargets)
         : undefined;
     found.push({
@@ -185,6 +191,12 @@ function destructiveImpactOf(
   }
 }
 
+const bagsOf = (change: ResourceChange): ReplacementBags => ({
+  recorded: change.currentProperties,
+  desired: change.desiredProperties,
+  planned: true,
+});
+
 function plannedEarlyDelete(
   change: ResourceChange,
   oldType: string,
@@ -201,8 +213,14 @@ function plannedEarlyDelete(
   if (recreateTargets.has(change.logicalId)) {
     return keepsOld ? undefined : 'recreate';
   }
-  if (replacesDeleteFirst(oldType, change.resourceType)) {
+  if (replacesDeleteFirst(oldType, change.resourceType, bagsOf(change))) {
     return keepsOld ? undefined : 'before-create';
+  }
+  if (
+    change.updateUnsupported === undefined &&
+    deletesFirstOnCollision(oldType, change.resourceType, bagsOf(change))
+  ) {
+    return keepsOld ? undefined : 'on-collision';
   }
   if (change.providerReplacement === undefined || oldType !== change.resourceType) return undefined;
   if (change.updateUnsupported !== undefined) {

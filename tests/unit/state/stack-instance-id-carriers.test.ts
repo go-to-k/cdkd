@@ -111,7 +111,7 @@ function bracePairs(text: string): Map<number, number> {
       skipTemplate();
       continue;
     }
-    if (c === '/' && (lastSignificant === '' || '(,=:[!&|?{};'.includes(lastSignificant))) {
+    if (c === '/' && (lastSignificant === '' || '(,=>:[!&|?{};'.includes(lastSignificant))) {
       // A regex literal.
       i++;
       let inClass = false;
