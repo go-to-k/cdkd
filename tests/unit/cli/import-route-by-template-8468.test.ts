@@ -478,3 +478,24 @@ it.each(['sdk', 'cc-api'] as const)('retries a throttled lookup (%s)', async (pr
   expect(row).toMatchObject({ outcome: 'imported', physicalId: 'q' });
   expect(calls).toBeGreaterThanOrEqual(2);
 });
+
+it('sends each lookup once after five in a row stayed throttled', async () => {
+  guardReadRetryDelays.sleep = async () => {};
+  let calls = 0;
+  const provider = {
+    import: async () => {
+      calls++;
+      throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+    },
+  };
+  const own = {
+    hasProvider: () => true,
+    getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    getProvider: () => provider,
+    ccRouteUnavailableReason: () => undefined,
+  } as unknown as ProviderRegistry;
+  for (let i = 0; i < 8; i++) {
+    expect((await run('AWS::SQS::Queue', {}, { override: 'q', registry: own })).outcome).toBe('failed');
+  }
+  expect(calls).toBe(5 * 5 + 3);
+});

@@ -65,8 +65,10 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
   "src/deployment/unsettled-convergence.ts#isGone#readCurrentState":
     "a failed read answers \"not gone\": the wait goes on, and the refusal keeps its other wording",
   // Detection and the operation itself, not a guard in front of a write.
+  "src/cli/commands/import/import-one.ts#importOne#import":
+    "`cdkd import`'s lookup: retried through `boundedReadRetry`; its failure is the row's error, not a refusal",
   "src/cli/commands/drift/detect.ts#runDriftForStack#readCurrentState":
-    "`cdkd drift` detection: retried by its own `readRetryingThrottles`, which stops retrying once five reads in a row stay throttled",
+    "`cdkd drift` detection: retried through `boundedReadRetry`",
   // Reads that already retry a throttle by other means.
   "src/deployment/deploy-engine/create.ts#refuseTakenCreateName#import":
     "inside engine.withRetry, whose default schedule retries a throttle",

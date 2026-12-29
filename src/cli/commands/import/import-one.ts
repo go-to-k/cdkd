@@ -1,4 +1,4 @@
-import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
+import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -33,6 +33,18 @@ function shownPhysicalId(
   if (!hasMaskableValues(bag)) return {};
   const shown = maskSecretsInText(physicalId, bag);
   return shown === physicalId ? {} : { physicalIdShown: shown };
+}
+
+/** Keyed by the command's registry: lookups run one after another across its stacks. */
+const lookupRetries = new WeakMap<object, BoundedReadRetry>();
+const THROTTLED_LOOKUPS_BEFORE_SINGLE_TRIES = 5;
+
+function lookupRetryOf(providerRegistry: object): BoundedReadRetry {
+  const held = lookupRetries.get(providerRegistry);
+  if (held !== undefined) return held;
+  const retry = boundedReadRetry(THROTTLED_LOOKUPS_BEFORE_SINGLE_TRIES);
+  lookupRetries.set(providerRegistry, retry);
+  return retry;
 }
 
 export async function importOne(task: ImportTask): Promise<ImportRow> {
@@ -143,7 +155,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         sdkProvider.import === undefined
           ? null
           : await withPrintingSecrets(readBag, () =>
-              withGuardReadRetry(() => sdkProvider.import!(input), logicalId, { silent: true })
+              lookupRetryOf(providerRegistry)(() => sdkProvider.import!(input), logicalId)
             );
       if (!found) return notFoundRow(logicalId, resource.Type);
       readBag = printingBagWith(found.physicalId);
@@ -152,7 +164,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     let result: ResourceImportResult | null;
     try {
       result = await withPrintingSecrets(readBag, () =>
-        withGuardReadRetry(() => provider.import!(ccInput), logicalId, { silent: true })
+        lookupRetryOf(providerRegistry)(() => provider.import!(ccInput), logicalId)
       );
     } catch (error) {
       if (!bridged) throw error;

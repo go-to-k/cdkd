@@ -67,3 +67,26 @@ export async function withGuardReadRetry<T>(
     watch.dispose();
   }
 }
+
+export type BoundedReadRetry = <T>(read: () => Promise<T>, label: string) => Promise<T>;
+
+/**
+ * For reads made one after another: once `limit` in a row stay throttled, the next ones are sent
+ * once each until one answers, or every resource would wait out the whole backoff.
+ */
+export function boundedReadRetry(limit: number): BoundedReadRetry {
+  let throttledInARow = 0;
+  return async (read, label) => {
+    try {
+      const answer =
+        throttledInARow < limit
+          ? await withGuardReadRetry(read, label, { silent: true })
+          : await read();
+      throttledInARow = 0;
+      return answer;
+    } catch (error) {
+      throttledInARow = isThrottlingError(error) ? throttledInARow + 1 : 0;
+      throw error;
+    }
+  };
+}
