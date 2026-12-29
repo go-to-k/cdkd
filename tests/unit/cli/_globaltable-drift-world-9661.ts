@@ -104,6 +104,9 @@ export async function answer(world: World, region: string, command: Command): Pr
       if (typeof input[MODE] === 'string') {
         world.mode = input[MODE] === 'DISABLED' ? undefined : input[MODE];
       }
+      if ((input['StreamSpecification'] as Bag | undefined)?.['StreamEnabled'] === true) {
+        for (const [name, one] of Object.entries(world.regions)) one.stream ??= streamArn(name, 'two');
+      }
       return {};
     default:
       return {};

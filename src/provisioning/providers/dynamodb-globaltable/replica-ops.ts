@@ -43,7 +43,7 @@ import {
   SETTING_MEMBER,
   type ReplicaSettingOp,
 } from '../../dynamodb-replica-settings.js';
-import { markUnsettled } from './projection.js';
+import { markAttemptedItems, markUnsettled } from './projection.js';
 import {
   GLOBAL_TABLE_ACTIVE_WAIT_ATTEMPTS,
   REPLICA_COPY_RELEASE_POLLS,
@@ -404,6 +404,10 @@ export async function sendReplicaSettingOp(
         arn,
         op.tags.map(({ Key, Value }) => [Key, Value] as const),
         []
+      );
+      markAttemptedItems(
+        `Replicas[${region}].ReplicaStreamSpecification.Tags`,
+        op.tags.map(({ Key }) => Key)
       );
       break;
     }

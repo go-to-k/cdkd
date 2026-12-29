@@ -6,7 +6,7 @@ import { associationForSource, certifiedListForLeaf } from './certified-position
  * Add only true identity fields. A pairing may only rewrite matched leaves, never delete or
  * reorder.
  */
-const ARRAY_IDENTITY_KEYS = ['Name', 'Key'] as const;
+const ARRAY_IDENTITY_KEYS = ['Name', 'Key', 'Region'] as const;
 
 export const METHOD_RESPONSE_PATHS = [
   ['MethodResponses'],

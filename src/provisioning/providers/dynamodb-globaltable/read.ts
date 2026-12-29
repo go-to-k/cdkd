@@ -376,10 +376,12 @@ export async function readCurrentState(
             context,
             notRead
           );
-          attachDeclaredReplicationMode(
+          attachDeclaredReplicationMode.call(
+            this,
             entry,
             table.GlobalTableSettingsReplicationMode,
-            properties
+            properties,
+            context
           );
           await attachDeclaredStreamTags.call(this, entry, {
             client,

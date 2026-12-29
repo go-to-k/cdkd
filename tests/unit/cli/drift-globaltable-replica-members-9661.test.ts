@@ -208,7 +208,8 @@ async function deployed(replicas: Bag[], baseline: Baseline): Promise<void> {
     observedProperties: JSON.parse(text.replaceAll('plain-secret-1', PW)) as Bag,
   } as unknown as ResourceState);
 }
-const streamTags = (region: string): Tag[] => world.regions[region]!.tags.get(streamArn(region)) ?? [];
+const streamTags = (region: string): Tag[] =>
+  world.regions[region]!.tags.get(world.regions[region]!.stream ?? '') ?? [];
 const setStreamTags = (region: string, ...tags: Tag[]): void => {
   world.regions[region]!.tags.set(streamArn(region), tags);
 };
@@ -271,7 +272,7 @@ describe.each(Object.keys(BASELINES) as Baseline[])('%s', (baseline) => {
           : undefined;
       const { code: exitCode, out } = await drift();
       expect(exitCode).toBe(2);
-      expect(out).toContain(`Replicas (stream Tags, ${region})`);
+      expect(out).toContain(`Replicas (declared stream Tags, ${region})`);
       expect(logged.lines.join('\n')).toContain('allow dynamodb:ListTagsOfResource');
       const wrote = world.calls.length;
       await drift('--revert', '--yes');
@@ -342,9 +343,13 @@ it.each(Object.keys(BASELINES) as Baseline[])('stores no secret of a stream tag:
   expect(await code()).toBe(0);
   setStreamTags(LOCAL, tag('team', 'hand'), tag('token', 'plain-secret-1'));
   const shown = await drift();
-  expect(shown.code).toBe(1);
+  const isCompared = baseline === 'a baseline';
+  expect(shown.code).toBe(isCompared ? 1 : 0);
+  if (!isCompared) expect(logged.lines.join('\n')).toContain('stream tags of the us-east-1 replica is not compared');
   expect(await code('--revert', '--yes')).toBe(0);
-  expect(byKey(streamTags(LOCAL))).toEqual([tag('team', 'core'), tag('token', 'plain-secret-1')]);
+  expect(byKey(streamTags(LOCAL))).toEqual([
+    tag('team', isCompared ? 'core' : 'hand'), tag('token', 'plain-secret-1'),
+  ]);
   setStreamTags(LOCAL, tag('team', 'hand'), tag('token', 'plain-secret-1'));
   expect(await code('--accept', '--yes')).toBe(0);
   expect(JSON.stringify([state, shown.out, logged.lines])).not.toContain('plain-secret-1');
@@ -420,7 +425,7 @@ describe('the baseline after an update', () => {
       expect(replicaIn(live, LOCAL)[MODE]).toBe('ENABLED');
       // As for the tags of a replica, the record's stay.
       expect(replicaIn(live, LOCAL)['ReplicaStreamSpecification']).toEqual(
-        recorded!['ReplicaStreamSpecification']
+        recorded!['ReplicaStreamSpecification'] ?? {}
       );
     }
   });
@@ -454,7 +459,8 @@ describe('the baseline after an update', () => {
     });
     it('one of an older cdkd says nothing, so the template does', () => {
       const expected = [tag('extra', 'x'), tag('team', 'core')];
-      expect(baselineOf(replicas('red'))).toEqual(expected);
+      expect(baselineOf(replicas('red'))).toEqual(declared);
+      // Without a baseline nothing says that the other tag is new.
       expect(baselineOf(undefined)).toEqual(expected);
     });
   });
@@ -477,6 +483,7 @@ describe.each(Object.keys(BASELINES) as Baseline[])('the capture after a write: 
     'the last stream tags and mode': [
       local('red', { ...withStreamTags(two), [MODE]: 'ENABLED' }), local('red', {}),
     ],
+    'one more stream tag': [local('red', withStreamTags([two[1]!])), local('red', withStreamTags(two))],
     'an empty list of stream tags': [local('red', withStreamTags(two)), local('red', withStreamTags([]))],
     'the mode turned off': [local('red', { [MODE]: 'ENABLED' }), local('red', { [MODE]: 'DISABLED' })],
     'a mode of no value': [local('red', { [MODE]: 'DISABLED' }), local('blue', { [MODE]: 'DISABLED' })],
@@ -543,8 +550,8 @@ describe.each(Object.keys(BASELINES) as Baseline[])('the capture after a write: 
       const declared = (to['ReplicaStreamSpecification'] as Bag | undefined)?.['Tags'] as Tag[] | undefined;
       const left = declared !== undefined && hand === 'a stream tag added';
       expect(streamTags(LOCAL).some(({ Key }) => Key === 'extra')).toBe(hand === 'a stream tag added');
-      // Only an earlier read of declared tags says that a tag no template names is new.
-      const isKnown = baseline === 'a baseline' && from['ReplicaStreamSpecification'] !== undefined;
+      // Tags the template declared before say that one it does not name is new.
+      const isKnown = from['ReplicaStreamSpecification'] !== undefined;
       expect(await code()).toBe(left && isKnown ? 1 : 0);
       if (declared === undefined && to[MODE] === undefined) return;
       const expected = [...(declared ?? []), ...(left && !isKnown ? [tag('extra', 'x')] : [])];
@@ -561,32 +568,224 @@ describe.each(Object.keys(BASELINES) as Baseline[])('the capture after a write: 
   });
 
   /**
+   * With the first members and nothing that says what was sent, cdkd warns that they may stay.
+   *
    * The failed update reached AWS; the next deploy has the template of either side. A change of the
    * replica's own tags is left out: its journal says which were attempted.
    */
   const failed = Object.keys(CHANGES).filter((change) => !['another tag', 'a mode of no value'].includes(change)).flatMap((change) => (['from', 'to'] as const).map((next) => [change, next] as const));
-  it.each(failed)('after a failed update of %s, a deploy of "%s" settles', async (change, next) => {
+  it.each(failed.flatMap((row) => (row[1] === 'from' ? [false, true] : [false]).flatMap((isAdded) => [true, false].filter((isSentKnown) => isSentKnown || !row[0].startsWith('the first')).map((isSentKnown) => [...row, isAdded, isSentKnown] as const))))('after a failed update of %s, a deploy of "%s" settles (a tag added by hand: %s, what it sent is known: %s)', async (change, next, isAdded, isSentKnown) => {
     const [from, to] = CHANGES[change]!;
     const wanted = next === 'from' ? from : to;
-    await start(from, () => undefined);
+    const byHand = isAdded ? [tag('extra', 'x')] : [];
+    await start(from, () => setStreamTags(LOCAL, ...streamTags(LOCAL), ...byHand));
     const provider = new DynamoDBGlobalTableProvider();
-    await provider.update('T', 'gt', TYPE, templateOf([to]), templateOf([from]));
+    const attemptedItems = new Map<string, Set<string>>();
+    await provider.update('T', 'gt', TYPE, templateOf([to]), templateOf([from]), {
+      markAttempted: (path: string, items: readonly string[]) =>
+        void attemptedItems.set(path, new Set([...(attemptedItems.get(path) ?? []), ...items])),
+    } as never);
     const record = state.resources['T']!;
     record.unsettledProperties = ['Replicas'];
     const previous = await settleUnsettledPrevious({
       ...{ provider, logicalId: 'T', physicalId: 'gt', resourceType: TYPE },
       ...{ recordedProperties: record.properties!, previous: record.properties! },
-      ...{ names: new Set(['Replicas']), sent: [templateOf([to])], desired: templateOf([wanted]) },
+      ...{ names: new Set(['Replicas']), sent: isSentKnown ? [templateOf([to])] : [], desired: templateOf([wanted]) },
+      attemptedItems,
     });
     await write('deploy', wanted, previous);
     expect(world.mode).toBe(wanted[MODE] === 'ENABLED' ? 'ENABLED' : undefined);
     const declared = (wanted['ReplicaStreamSpecification'] as Bag | undefined)?.['Tags'] as Tag[] | undefined;
-    if (declared !== undefined) expect(spelled(streamTags(LOCAL))).toEqual(spelled(declared));
+    // Only what a template declared leaves AWS.
+    expect(spelled(streamTags(LOCAL))).toEqual(spelled([...(declared ?? []), ...byHand]));
+    if (isAdded) return;
     expect(await code()).toBe(0);
     if (declared === undefined) return;
     setStreamTags(LOCAL, tag('team', 'later'));
     expect(await code()).toBe(1);
     expect(await code('--revert', '--yes')).toBe(0);
     expect(await code()).toBe(0);
+  });
+});
+
+/** What a record keeps in the place of a secret, on every route that stores a baseline or sends tags. */
+describe('a stream tag the record keeps as a secret', () => {
+  const SECRETS = ['plain-secret-1', 'rotated-secret-0', 'noecho-secret-9', 'hand-secret-5'];
+  const FORMS: Record<string, { declared: string; live: string }> = {
+    'a plain value': { declared: 'dev', live: 'dev' },
+    'a reference': { declared: PW, live: 'plain-secret-1' },
+    'text around a reference': { declared: `x-${PW}`, live: 'x-plain-secret-1' },
+    'a NoEcho parameter': { declared: '***', live: 'noecho-secret-9' },
+    'a NoEcho parameter without its place': { declared: '***', live: 'noecho-secret-9' },
+    'a reference to a rotated secret': { declared: PW, live: 'rotated-secret-0' },
+  };
+  const HAND: Record<string, (region: string, live: string) => void> = {
+    nothing: () => undefined,
+    'a plain tag edited': (region, live) => setStreamTags(region, tag('zone', 'hand'), tag('token', live)),
+    'the secret tag edited': (region) => setStreamTags(region, tag('zone', 'a'), tag('token', 'hand-secret-5')),
+    'the secret tag removed': (region) => setStreamTags(region, tag('zone', 'a')),
+    'a tag of the other replica edited': () =>
+      setStreamTags(REMOTE, tag('zone', 'hand')),
+    'a plain tag of each replica edited': (region, live) => {
+      for (const one of [LOCAL, REMOTE]) setOwnTags(one, tag('zone', 'hand'), tag('token', live));
+      setStreamTags(region, tag('zone', 'hand'), tag('token', live));
+    },
+    'a tag of each replica added': (region, live) => {
+      for (const one of [LOCAL, REMOTE]) setOwnTags(one, tag('added', 'x'), tag('zone', 'a'), tag('token', live));
+      setStreamTags(region, tag('added', 'x'), tag('zone', 'a'), tag('token', live));
+    },
+    'the stream turned off': () => {
+      for (const one of Object.values(world.regions)) one.stream = undefined;
+    },
+  };
+  let ownTagKeys: Record<string, string[] | undefined> = {};
+  const setOwnTags = (region: string, ...tags: Tag[]): void => {
+    const keys = ownTagKeys[region];
+    if (keys === undefined) return;
+    const isOwn = ({ Key }: Tag): boolean => Key !== 'token' || keys.includes(Key);
+    world.regions[region]!.tags.set(tableArn(region), tags.filter(isOwn));
+  };
+  const RECORDS = ['a baseline', 'a baseline of an older cdkd', 'a baseline without tags', 'no baseline'] as const;
+  const COMMANDS: Record<string, () => Promise<{ code: number; out: string }>> = {
+    drift: () => drift(),
+    '--accept': () => drift('--accept', '--yes'),
+    '--revert': () => drift('--revert', '--yes'),
+    'refresh-observed': () => refreshObserved(),
+  };
+
+  /** The own tags of the replica the template lists first and AWS last. */
+  const LAYOUTS: Record<string, (tags: Tag[]) => Tag[] | undefined> = {
+    'both with the secret': (tags) => tags,
+    'one with the secret': () => [tag('zone', 'a')],
+    'one with tags': () => undefined,
+    'only stream tags': () => undefined,
+    'only own tags': () => [tag('zone', 'a')],
+  };
+
+  async function start(form: string, record: (typeof RECORDS)[number], layout: string): Promise<string> {
+    const { declared, live } = FORMS[form]!;
+    world = newWorld([LOCAL, REMOTE]);
+    setStreamTags(REMOTE, tag('zone', 'a'));
+    // The template lists neither the replicas nor the tags in the order AWS does.
+    const tags = [tag('token', declared), tag('zone', 'a')];
+    setStreamTags(LOCAL, tag('zone', 'a'), tag('token', live));
+    const remote = LAYOUTS[layout]!(tags);
+    const keysOf = (own: Tag[] | undefined): string[] | undefined => own?.map(({ Key }) => Key);
+    ownTagKeys = {
+      [LOCAL]: layout === 'only stream tags' ? undefined : keysOf(tags),
+      [REMOTE]: keysOf(remote),
+    };
+    for (const region of [LOCAL, REMOTE]) setOwnTags(region, tag('zone', 'a'), tag('token', live));
+    await deployed(
+      [
+        {
+          ...{ Region: REMOTE, ...(remote && { Tags: remote }) },
+          ...(layout !== 'only own tags' && withStreamTags([tag('zone', 'a')])),
+        },
+        {
+          ...{ Region: LOCAL, ...(layout !== 'only stream tags' && { Tags: tags }) },
+          ...(layout !== 'only own tags' && withStreamTags(tags)),
+        },
+      ],
+      record === 'a baseline of an older cdkd' ? record : 'a baseline'
+    );
+    const held = state.resources['T']!;
+    held.observedProperties = JSON.parse(
+      SECRETS.reduce((text, one) => text.replaceAll(one, declared.replace('x-', '')), JSON.stringify(held.observedProperties))
+    ) as Bag;
+    if (form === 'a NoEcho parameter') {
+      held.noEchoLeaves = [
+        ...(layout.startsWith('both') ? [0, 1] : [1]).map((at) => ['Replicas', at, 'Tags', 0, 'Value']),
+        ['Replicas', 1, 'ReplicaStreamSpecification', 'Tags', 0, 'Value'],
+      ] as never;
+    }
+    if (record === 'no baseline') delete held.observedProperties;
+    if (record === 'a baseline without tags') {
+      for (const replica of held.observedProperties!['Replicas'] as Bag[]) delete replica['Tags'];
+    }
+    return live;
+  }
+
+  const rows = Object.keys(FORMS).flatMap((form) =>
+    RECORDS.flatMap((record) =>
+      Object.keys(HAND).flatMap((hand) =>
+        [false, true].flatMap((denied) =>
+          Object.keys(COMMANDS).flatMap((command) =>
+            Object.keys(LAYOUTS)
+              .filter((layout) => command === 'refresh-observed' || layout.startsWith('both'))
+              .map((layout) => [form, record, hand, denied ? 'denied' : 'answered', command, layout] as const)
+          )
+        )
+      )
+    )
+  );
+  it.each(rows)('%s, %s, by hand: %s, read %s, %s, %s', async (form, record, hand, answer_, command, layout) => {
+    const live = await start(form, record, layout);
+    HAND[hand]!(LOCAL, live);
+    if (answer_ === 'denied') {
+      world.refuse = (_region, name, input) =>
+        name === 'ListTagsOfResourceCommand' && input['ResourceArn'] === streamArn(LOCAL)
+          ? Object.assign(new Error('no'), { name: 'AccessDeniedException' })
+          : undefined;
+    }
+    world.calls.length = 0;
+    const first = await COMMANDS[command]!();
+    const sent = world.calls.filter(({ name }) => /^(Tag|Untag|Update)/.test(name));
+    world.refuse = undefined;
+    const after = await drift();
+    const text = JSON.stringify([state.resources, first.out, after.out, logged.lines]);
+    const problems = [
+      ...(form === 'a plain value' ? [] : SECRETS).filter((one) => text.includes(one)).map((one) => `shows or stores ${one}`),
+      ...sent.flatMap(({ name, region, input }) => {
+        const said = JSON.stringify(input);
+        return [
+          ...(/resolve:|\*\*\*|rotated|noecho|hand/.test(said) ? [`sends ${name} ${said}`] : []),
+          ...(answer_ === 'denied' && region === LOCAL && said.includes(streamArn(LOCAL)) ? [`writes unread ${said}`] : []),
+        ];
+      }),
+    ];
+    expect(problems).toEqual([]);
+  });
+});
+
+describe('a member the record says nothing certain about', () => {
+  const plain = [tag('team', 'core')];
+  const start = async (replica: Bag, baseline: Baseline): Promise<void> => {
+    world = newWorld([LOCAL]);
+    setStreamTags(LOCAL, ...plain);
+    await deployed([{ Region: LOCAL, ...replica }], baseline);
+    world.calls.length = 0;
+  };
+
+  it('a replication mode by reference, with a baseline of an older cdkd, is neither compared nor sent', async () => {
+    await start({ [MODE]: PW }, 'a baseline of an older cdkd');
+    expect(await code()).toBe(0);
+    expect(logged.lines.join('\n')).toContain('replication mode of the us-east-1 replica is not compared');
+    expect(await code('--revert', '--yes')).toBe(0);
+    expect(world.calls.filter(({ name }) => /^(Tag|Untag|Update)/.test(name))).toEqual([]);
+  });
+
+  it.each(Object.keys(BASELINES) as Baseline[])('a stream turned off by hand comes back with its declared tags: %s', async (baseline) => {
+    await start(withStreamTags(plain), baseline);
+    world.regions[LOCAL]!.stream = undefined;
+    expect(await code()).toBe(1);
+    expect(await code('--revert', '--yes')).toBe(0);
+    expect(world.regions[LOCAL]!.stream).toBe(streamArn(LOCAL, 'two'));
+    expect(streamTags(LOCAL)).toEqual(plain);
+    expect(await code()).toBe(0);
+  });
+
+  it.each(Object.keys(BASELINES) as Baseline[])('stream tags are compared again once they can be read: %s', async (baseline) => {
+    await start(withStreamTags(plain), baseline);
+    world.refuse = (_region, name, input) =>
+      name === 'ListTagsOfResourceCommand' && input['ResourceArn'] === streamArn(LOCAL)
+        ? Object.assign(new Error('no'), { name: 'AccessDeniedException' })
+        : undefined;
+    expect(await code()).toBe(2);
+    await refreshObserved();
+    world.refuse = undefined;
+    expect(await code()).toBe(0);
+    setStreamTags(LOCAL, tag('team', 'hand'));
+    expect(await code()).toBe(1);
   });
 });

@@ -493,6 +493,8 @@ declares them. A stream that was turned off and on again outside the stack is a
 new one without tags, so its declared tags are reported and `--revert` adds them.
 Drift reads stream tags with `dynamodb:ListTagsOfResource`; where that call fails,
 they are listed as not compared.
+Where the declared value holds a secret and the baseline was written by an older
+cdkd, the member is not compared until a deploy that changes the table records it.
 
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,

@@ -34,6 +34,20 @@ export function noteUnreadElement(
   noteUnreadKeys(context, [`${key}[${member}=${value}]`]);
 }
 
+const DECLARED_MEMBER = ' (declared ';
+
+/**
+ * A declared member the provider compares with the template where the baseline lacks it, so a capture
+ * that could not read it leaves no mark.
+ */
+export function noteUnreadDeclaredMember(
+  context: Pick<ReadCurrentStateContext, 'unreadKeys'> | undefined,
+  key: string,
+  member: string
+): void {
+  noteUnreadKeys(context, [`${key}${DECLARED_MEMBER}${member})`]);
+}
+
 interface ElementNote {
   key: string;
   member: string;
@@ -124,6 +138,7 @@ export function settleUnreadKeysAtCapture(
     hasOwnKey(before, key) &&
     JSON.stringify(prior?.properties?.[key]) === JSON.stringify(record.properties?.[key]);
   for (const key of [...unread].sort()) {
+    if (key.includes(DECLARED_MEMBER)) continue;
     const note = elementNoteOf(key);
     if (note !== undefined) {
       if (stillHolds(note.key) && !unreadBefore.includes(key))

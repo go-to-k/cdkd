@@ -127,12 +127,16 @@ export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
     if (!showsNestedTags(resourceType, address, live)) return holder;
     const then = was!.get(address);
     const wasDeclared = before.every((bag) => hasOwnKey(bag, 'Tags') && bag['Tags'] != null);
+    const isShown = showsNestedTags(resourceType, address, then, wasDeclared);
+    // A baseline that lacks declared tags did not read them: they were the template's.
+    const fromTemplate =
+      earlier !== undefined && wasDeclared ? { Tags: before[0]!['Tags'] } : undefined;
     return withUnsentTagsOfOne(holder, {
       key: 'Tags',
       read: live,
       before,
       after: declared,
-      earlier: showsNestedTags(resourceType, address, then, wasDeclared) ? then : undefined,
+      earlier: isShown ? then : fromTemplate,
       holder: address,
       sends: args.sends,
     });
