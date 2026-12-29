@@ -706,6 +706,10 @@
       "verdict": "unmeasured",
       "detail": "account-wide singleton per region"
     },
+    "AWS::Connect::AnalyticsDashboard.OwnerId": {
+      "verdict": "notGenerated",
+      "detail": "owner label, not a name; an un-named create in us-east-1 left it absent (go-to-k/cdkd#9678)"
+    },
     "AWS::Connect::DataLakeAssociation.TargetAccountId": {
       "verdict": "notGenerated",
       "detail": "account id reference, not a name"
