@@ -81,6 +81,9 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
     // go-to-k/cdkd#9730: a CloudFront origin check, whose secret stands in a list AWS reorders and
     // extends. RuleE's secret is too short to search for.
     const secretName = process.env['CDKD_TEST_HEADER_SECRET'];
+    // The rules that declare the header first: AWS returns each rule's conditions in an order of
+    // its own, and verify.sh wants the template to differ from it.
+    const headerFirst = (process.env['CDKD_TEST_SECRET_HEADER_FIRST'] ?? '').split(',');
     const secretPriority = Number(process.env['CDKD_TEST_SECRET_RULE_PRIORITY'] ?? '40');
     for (const [i, [id, field]] of (secretName
       ? ([
@@ -89,15 +92,16 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
         ] as const)
       : []
     ).entries()) {
+      const conditions = [
+        elbv2.ListenerCondition.pathPatterns([`/${field}*`]),
+        elbv2.ListenerCondition.httpHeader('X-Origin-Verify', [
+          `{{resolve:secretsmanager:${secretName}:SecretString:${field}}}`,
+        ]),
+      ];
       new elbv2.ApplicationListenerRule(this, id, {
         listener,
         priority: secretPriority + i,
-        conditions: [
-          elbv2.ListenerCondition.pathPatterns([`/${field}*`]),
-          elbv2.ListenerCondition.httpHeader('X-Origin-Verify', [
-            `{{resolve:secretsmanager:${secretName}:SecretString:${field}}}`,
-          ]),
-        ],
+        conditions: headerFirst.includes(field) ? conditions.reverse() : conditions,
         action: elbv2.ListenerAction.fixedResponse(200, {
           contentType: 'text/plain',
           messageBody: field,
