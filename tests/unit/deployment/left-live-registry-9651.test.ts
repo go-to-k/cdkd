@@ -642,6 +642,29 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     expect(calls).toContain('delete Bkt bkt-new');
     expect(calls).toContain('delete Res name-2');
   });
+
+  it('a replay that throws after a confirmed delete still writes that copy\'s stamp', async () => {
+    const created = (logicalId: string): CompletedOperation =>
+      ({ logicalId, changeType: 'CREATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: `${logicalId}-1`, properties: {}, reads: [] }) as CompletedOperation;
+    const state = {
+      P: record('P-1', {}, { resourceType: SSM }),
+      Q: record('Q-1', {}, { resourceType: SSM }),
+    };
+    const stamped: string[] = [];
+    const replay = replayRollback([created('Q'), created('P')], state, 'S', ctx, {
+      ...segmentCleanupOptions(true, host()),
+      recordCopyDeleted: async (op) => {
+        stamped.push(op.logicalId);
+      },
+      isInterrupted: () => {
+        if (calls.length > 0) throw new Error('boom after the first delete');
+        return false;
+      },
+    });
+    await expect(replay).rejects.toThrow('boom');
+    expect(calls).toHaveLength(1);
+    expect(stamped).toEqual([calls[0]!.split(' ')[1]]);
+  });
 });
 
 describe('a left-live reader in the new-copy verdicts (#9651)', () => {

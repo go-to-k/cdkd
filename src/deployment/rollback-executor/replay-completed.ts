@@ -117,6 +117,7 @@ import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.j
 import { copyDeletedStamps, seedMayBeLive } from './left-live-seed.js';
 export { replaySingle } from './replay-single.js';
 
+/** `closing`: run by the caller once the replay settles, thrown or not. */
 export async function replayRollbackUnbound(
   journaled: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -159,7 +160,8 @@ export async function replayRollbackUnbound(
       /** The completed operations an op waits for, where its dependencies do not say it. */
       awaits?: ReadonlyMap<FailedOperation, ReadonlySet<string>>;
     };
-  } = {}
+  } = {},
+  closing: Array<() => Promise<void>> = []
 ): Promise<RollbackReplayResult> {
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
   // Includes the automatic rollback's own listed copies, which it holds outside state.
@@ -197,6 +199,7 @@ export async function replayRollbackUnbound(
     alongside: options.failedOperations,
   });
   const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
+  closing.push(copyStamps.close);
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =
@@ -223,7 +226,6 @@ export async function replayRollbackUnbound(
     ctx.logger.info('No completed operations to roll back.');
     await runCleanups();
     await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
-    await copyStamps.close();
     return result;
   }
 
@@ -979,7 +981,6 @@ export async function replayRollbackUnbound(
     revisionMoves,
     leftNewCopies(operations, stateResources, (op) => failedOps.has(op as CompletedOperation))
   );
-  await copyStamps.close();
   return result;
 }
 

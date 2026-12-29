@@ -73,10 +73,23 @@ export {
   type ReplaySecretRegionVerdict,
 } from './secret-region-classification.js';
 
+/** A replay that throws still writes the copy-deleted stamps it collected. */
 export async function replayRollback(
   ...args: Parameters<typeof replayRollbackUnbound>
 ): ReturnType<typeof replayRollbackUnbound> {
-  return await withRegeneratedSecrets(() =>
+  const closing: Array<() => Promise<void>> = [];
+  try {
+    return await replayRollbackBound(args, closing);
+  } finally {
+    for (const close of closing) await close();
+  }
+}
+
+function replayRollbackBound(
+  args: Parameters<typeof replayRollbackUnbound>,
+  closing: Array<() => Promise<void>>
+): ReturnType<typeof replayRollbackUnbound> {
+  return withRegeneratedSecrets(() =>
     withProducerRegions(
       () => replayProducerRegionEvidence(args[3]),
       () =>
@@ -87,7 +100,7 @@ export async function replayRollback(
           }),
           () =>
             withReplayedBaselines(args[0], args[1], args[3].ccCreateHistory, () =>
-              replayRollbackUnbound(...args)
+              replayRollbackUnbound(args[0], args[1], args[2], args[3], args[4], closing)
             )
         )
     )
