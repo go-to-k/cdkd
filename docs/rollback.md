@@ -89,8 +89,8 @@ still waiting stays tracked. A copy is a logical ID's physical ID of a type;
 for a type whose ID is shared, its recorded scope (such as an API Gateway
 stage's API) only tells two copies apart. A confirmed delete lets go that
 logical ID's copy, and another logical ID's copy of the same resource only when
-both record the same readable scope. A copy whose scope is recorded masked is
-never let go by a record or a delete: the rollback keeps what it reads, warning
+both record the same readable scope. A copy whose scope is recorded masked, or not
+recorded at all, is never let go by a record or a delete: the rollback keeps what it reads, warning
 that it still uses it. A tracked copy reads what its own
 record depends on, or, when its record never landed, the template dependencies
 the journal saved with its operation; no copy of a deploy reads one a failed
@@ -99,9 +99,11 @@ older cdkd wrote, with neither, is taken to read every other resource of the
 stack until it is gone. It is also checked against the
 moved-off ids the rollback has not yet decided. When one of
 them still reads what would be deleted, the delete is not sent: the rollback
-keeps that resource and warns, naming the reader. A copy a `Retain` or
-`Snapshot` policy left does not hold a replacement's new copy or a created
-resource, as in CloudFormation.
+keeps that resource and warns, naming the reader. A copy only a `Retain` or
+`Snapshot` policy left (every note of it is the policy's) does not hold a
+replacement's new copy or a created resource, as in CloudFormation; the
+in-update `UpdateReplacePolicy: Retain` keep, which also reports its copy left
+live, does hold them.
 
 When the rollback does not restore a replaced resource (its reversal failed or
 was refused, a copy the rollback keeps still reads its new one, or `--orphan`

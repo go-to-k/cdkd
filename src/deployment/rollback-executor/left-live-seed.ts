@@ -114,10 +114,12 @@ export function seedMayBeLive(
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     const known = isReadList(journaled);
     if (record !== undefined && mayNameCopy(record, copy)) {
-      // Only a record that may be the dead copy says less than the op: otherwise it is the copy's
-      // own record, and what a failed attempt sent is its attempt's (`attemptReader`).
+      // Only a record that may be the dead copy, or is not proven this copy's, says less than the
+      // op: otherwise it is the copy's own record, and a failed attempt's sends are `attemptReader`'s.
       const extra =
-        oldRecord && known ? journaled.filter((id) => !depsOf(record).includes(id)) : [];
+        (oldRecord || !namesCopy(record, copy)) && known
+          ? journaled.filter((id) => !depsOf(record).includes(id))
+          : [];
       seed(
         logicalId,
         extra.length === 0 ? record : { ...record, dependencies: [...depsOf(record), ...extra] },

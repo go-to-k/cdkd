@@ -859,7 +859,7 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
     }
   });
 
-  it("a failed in-place stage UPDATE is its record's copy: its attempt's reads are its own revert's", () => {
+  it("a failed in-place stage UPDATE over a masked API, never proven its record's copy, reads both", () => {
     const prev = stage('***', ['Old']);
     const state = { S: prev };
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
@@ -867,8 +867,9 @@ describe('structural: a copy is its logical id\'s id and type, and a merge only 
       failed: [{ logicalId: 'S', changeType: 'UPDATE', resourceType: STAGE, provisionedBy: 'sdk', physicalId: 'prod', previousState: prev, attemptedProperties: { RestApiId: '***', StageName: 'prod' }, reads: ['New'] }],
     });
     const registry = { ...queue, pending: [], records: state };
-    expect(held('created', registry, 'New', 'new-1')).toEqual([]);
-    // Its masked API never proves the record its own, so it keeps what the record reads.
+    // Its masked API never proves the record its own (the accepted trade-off): what it journaled
+    // and what the record reads both hold.
+    expect(held('created', registry, 'New', 'new-1')).toEqual(['S']);
     expect(held('created', registry, 'Old', 'old-1')).toEqual(['S']);
   });
 
