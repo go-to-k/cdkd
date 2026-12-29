@@ -1,4 +1,5 @@
 import { natSecondaryReadback } from './nat-secondary-readback.js';
+import { MIRRORED_TOP_LEVEL_VALUES } from '../../../provisioning/mirrored-values.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { holdsPrincipalForm } from '../../../analyzer/drift-principal-normalize.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -509,6 +510,74 @@ const DERIVED_ECHO_MEMBERS: Readonly<
   ],
 };
 
+const isSetIn = (bag: Record<string, unknown>, key: string): boolean =>
+  hasOwnKey(bag, key) && bag[key] !== undefined && bag[key] !== null && bag[key] !== '';
+
+/**
+ * Never by comparing the two sides, so an outside change cannot decide what is compared. A bag to
+ * send keeps an undeclared top-level value, at the declared member's: a provider may send both.
+ */
+export function withoutMirroredValues(
+  resourceType: string,
+  bag: Record<string, unknown>,
+  declared: Record<string, unknown> | undefined,
+  isSent = false
+): Record<string, unknown> {
+  if (declared === undefined || !hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return bag;
+  const nodeOf = (from: Record<string, unknown>, key: string): Record<string, unknown> => {
+    const node = hasOwnKey(from, key) ? from[key] : undefined;
+    return typeof node === 'object' && node !== null && !Array.isArray(node)
+      ? (node as Record<string, unknown>)
+      : {};
+  };
+  let out = bag;
+  for (const [parent, members] of Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!)) {
+    const own = nodeOf(declared, parent);
+    const kept = Object.entries(nodeOf(bag, parent)).filter(([member]) => {
+      const source = hasOwnKey(members, member) ? members[member]! : undefined;
+      if (source === undefined || (hasOwnKey(own, member) && own[member] != null)) return true;
+      if (isSetIn(declared, source)) return false;
+      // AWS never reads back a copy without its source, so an earlier write left this one in the record.
+      return isSetIn(bag, source);
+    });
+    if (kept.length !== Object.keys(nodeOf(bag, parent)).length) {
+      out = { ...out, [parent]: Object.fromEntries(kept) };
+    }
+    for (const [member, source] of Object.entries(members)) {
+      if (!isSetIn(own, member) || isSetIn(declared, source) || !hasOwnKey(out, source)) continue;
+      const { [source]: _copy, ...rest } = out;
+      const value = nodeOf(out, parent)[member];
+      if (!isSent) out = rest;
+      else if (value !== undefined) out = { ...rest, [source]: value };
+    }
+  }
+  return out;
+}
+
+/** A kept copy goes in with its source: a copy alone reads as a stale one. */
+export function recordMirrorSources(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  kept: readonly (string | readonly string[])[],
+  from: Record<string, unknown>
+): void {
+  if (!hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return;
+  for (const [parent, members] of Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!)) {
+    for (const [member, source] of Object.entries(members)) {
+      const node = baseline[parent];
+      const holdsCopy = typeof node === 'object' && node !== null && hasOwnKey(node, member);
+      const isKept = kept.some((address) =>
+        [parent, `${parent}.${member}`].includes(
+          typeof address === 'string' ? address : address.join('.')
+        )
+      );
+      if (holdsCopy && isKept && !isSetIn(baseline, source) && isSetIn(from, source)) {
+        baseline[source] = structuredClone(from[source]);
+      }
+    }
+  }
+}
+
 /**
  * An echo without its source is the configured value and is kept. Never mutate `bag`; return it by
  * identity when nothing is stripped.
@@ -517,8 +586,9 @@ export function stripDerivedEchoMembers(
   resourceType: string,
   bag: Record<string, unknown>,
   declared?: Record<string, unknown>,
-  options?: { undeclaredOnlyRules?: boolean }
+  options?: { undeclaredOnlyRules?: boolean; isSent?: boolean }
 ): Record<string, unknown> {
+  bag = withoutMirroredValues(resourceType, bag, declared, options?.isSent);
   const rules = DERIVED_ECHO_MEMBERS[resourceType];
   // A NAT gateway echo can be the only field AWS returns, and it is also omitted on the previous
   // side of the patch.

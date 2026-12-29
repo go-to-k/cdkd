@@ -45,10 +45,10 @@ BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollbac
 # #9531: the split re-create of a reversal whose new copy no entry can list, over a failed reader.
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9531"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
-# cognito-removals/CdkdCognitoRemovals.tla (#8325 and #8326).
+# cognito-removals/CdkdCognitoRemovals.tla (#8325, #8326 and #9692).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"
-BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
+BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-removals/D-prefix:NoSiblingLoss"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"

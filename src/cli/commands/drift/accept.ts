@@ -54,7 +54,7 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
-import { otherPhysicalIds } from './baseline-keys.js';
+import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
@@ -323,6 +323,12 @@ export async function runAccept(
           );
           accepted.push(change);
         }
+        recordMirrorSources(
+          outcome.resourceType,
+          newBaseline,
+          accepted.map(changeAddress),
+          outcome.awsProperties
+        );
         if (outcome.withheld?.startsBaseline) {
           onlySiblingMembers = true;
           continue;
