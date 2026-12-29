@@ -16,7 +16,7 @@ import { FEATURE_GROUP_TYPE, showsFeatures } from './feature-group-second-call.j
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { withoutDrainingTargets } from './lattice-draining-targets.js';
-import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
+import { holdsStandIn, sameUncutValue, showsDesired, showsRestored } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES, withListedTags } from './service-tag-types.js';
 import {
@@ -197,8 +197,9 @@ function showsSent(
     }
   }
   return (
-    sentListShown(resourceType, name, sent, live, previous, context) ??
-    showsDesired(sent, live[name])
+    showsRestored(name, live, context) ||
+    (sentListShown(resourceType, name, sent, live, previous, context) ??
+      showsDesired(sent, live[name]))
   );
 }
 

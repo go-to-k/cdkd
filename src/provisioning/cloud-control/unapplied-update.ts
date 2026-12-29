@@ -7,6 +7,7 @@ import {
 import { sentAsRead } from './kms-key-spelling.js';
 import { withoutNeverApplied } from './never-applied-updates.js';
 import { accountKey } from '../policy-document-content.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import type { JsonPatchGenerator, JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource/contexts.js';
 export const CC_SILENT_NOOP_TAG = '[cc-silent-noop]';
@@ -271,6 +272,29 @@ export function sameUncutValue(a: unknown, b: unknown): boolean {
   return normalized(a) === normalized(b);
 }
 
+/**
+ * On a rollback, whether AWS shows what it showed for the restored value before the failed deploy.
+ * Exact: another value can differ from it in letter case alone.
+ */
+export function showsRestored(
+  name: string,
+  live: Readonly<Record<string, unknown>> | undefined,
+  context:
+    | Pick<UpdateContext, 'replayingState' | 'restoredShownNames' | 'restoredObservedProperties'>
+    | undefined
+): boolean {
+  if (context?.replayingState !== true || context.restoredShownNames?.has(name) !== true) {
+    return false;
+  }
+  const restored = context.restoredObservedProperties?.[name];
+  return (
+    restored !== undefined &&
+    !holdsStandIn(restored) &&
+    !isRedactedRecordedValue(restored) &&
+    isDeepStrictEqual(restored, live?.[name])
+  );
+}
+
 export function holdsStandIn(value: unknown): boolean {
   return valueMentionsDynamicReference(value) || mentionsMaskedIdSegment(value);
 }
@@ -373,7 +397,9 @@ export function unappliedDeclaredPaths(
     ...args
   }: Parameters<typeof unappliedUpdatePaths>[0] & {
     physicalId?: string | undefined;
-    update?: Parameters<typeof withoutNeverApplied>[3];
+    update?: Omit<Parameters<typeof withoutNeverApplied>[3], 'context'> & {
+      context: UpdateContext | undefined;
+    };
   }
 ): ReturnType<typeof unappliedUpdatePaths> {
   const { physicalId, live } = args;
@@ -384,5 +410,7 @@ export function unappliedDeclaredPaths(
       desired: sentAsRead(resourceType, physicalId, args.desired, live),
     })
   );
-  return update === undefined ? paths : withoutNeverApplied(resourceType, paths, args, update);
+  if (update === undefined) return paths;
+  const unshown = paths.filter((path) => !showsRestored(path[0]!, live, update.context));
+  return withoutNeverApplied(resourceType, unshown, args, update);
 }

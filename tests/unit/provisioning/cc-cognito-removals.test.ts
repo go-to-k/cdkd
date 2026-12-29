@@ -414,3 +414,25 @@ describe('UserPool read failures and repeated changes', () => {
     }
   );
 });
+
+describe('a user pool client sends its token lifetimes together', () => {
+  it('sends the declared unit with a changed validity', async () => {
+    const previous = {
+      UserPoolId: 'p',
+      AccessTokenValidity: 30,
+      TokenValidityUnits: { AccessToken: 'minutes' },
+    };
+    wireCloudControl('p|c', { ...previous, ClientId: 'c' });
+    await provider.update(
+      'Client',
+      'p|c',
+      'AWS::Cognito::UserPoolClient',
+      { ...previous, AccessTokenValidity: 45 },
+      previous
+    );
+    expect(patchSent()).toEqual([
+      { op: 'add', path: '/AccessTokenValidity', value: 45 },
+      { op: 'add', path: '/TokenValidityUnits', value: { AccessToken: 'minutes' } },
+    ]);
+  });
+});

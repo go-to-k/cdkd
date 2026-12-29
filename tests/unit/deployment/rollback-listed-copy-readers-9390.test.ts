@@ -196,6 +196,15 @@ describe('listedCopyReaders', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ['waits for a record of another type', {}, ['L']],
+    ['is given up under a retained record of another type', { deletionPolicy: 'Retain' as const }, []],
+  ])('counts a listed copy that %s: %j', (_what, extra, expected) => {
+    const policy = { ...rec('l-new'), resourceType: 'AWS::Test::Policy' };
+    const held = { ...state, P: policy, Q: { ...policy, ...extra } };
+    expect(listedCopyReaders('T', [row('L', 'l-new', ['T'])], held, new Map())).toEqual(expected);
+  });
+
   it('reads no dependency from a malformed list', () => {
     expect(
       listedCopyReaders('T', [row('L', 'l-new', 'T'), row('M', 'm-new', null)], state, new Map())

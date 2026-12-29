@@ -66,6 +66,14 @@ describe('listedReadersOfDeletedCopies (#9399)', () => {
     expect(listedReadersOfDeletedCopies(ops, copies, [credential], after)).toEqual([]);
   });
 
+  it('names a listed copy waiting for a record of another type that has its id', () => {
+    const { ops, copies, after } = scene();
+    const held = { ...after, P: { ...rec('l-new'), resourceType: 'AWS::Test::Policy' } };
+    expect(listedReadersOfDeletedCopies(ops, copies, [row('L', rec('l-new', ['T']))], held)).toEqual([
+      ['L', 'T'],
+    ]);
+  });
+
   it('not for a row the failed deploy did not make', () => {
     const { ops, copies, after } = scene();
     expect(listedReadersOfDeletedCopies(ops, copies, [row('L', rec('l-earlier', ['T']))], after)).toEqual([]);

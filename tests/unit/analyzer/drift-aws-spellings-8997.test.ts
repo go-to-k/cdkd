@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import {
+  ARN_LIST_READ_AS_NAMES,
   FILLED_LIST_ELEMENTS,
   FILLED_WHEN_EMPTY,
   LOCAL_ONLY_TYPES,
@@ -514,6 +515,22 @@ describe('every value measured against AWS on an untouched stack', () => {
   });
 });
 
+describe('the target groups of a VPC Lattice listener and rule (#9672)', () => {
+  const group = (id: string, own = '123456789012') => `arn:aws:vpc-lattice:us-east-1:${own}:targetgroup/${id}`;
+  const forward = (TargetGroupIdentifier: string) => ({ Forward: { TargetGroups: [{ TargetGroupIdentifier, Weight: 1 }] } });
+
+  it.each([
+    ['AWS::VpcLattice::Listener', 'DefaultAction'],
+    ['AWS::VpcLattice::Rule', 'Action'],
+  ])('%s %s: an ARN is read back as the id', (resourceType, key) => {
+    const ownArns = ['arn:aws:vpc-lattice:us-east-1:123456789012:service/svc-1/listener/listener-1'];
+    const drift = (sent: string, read: string) =>
+      calculateResourceDrift({ [key]: forward(sent) }, { [key]: forward(read) }, { resourceType, ownArns });
+    expect(drift(group('tg-1'), 'tg-1')).toEqual([]);
+    expect(drift(group('tg-1'), 'tg-2')).toHaveLength(1);
+  });
+});
+
 describe('the template of a Resilience Hub app', () => {
   const type = 'AWS::ResilienceHub::App';
   const common = {
@@ -736,5 +753,20 @@ describe('the measured pairs', () => {
         distribution({ Origins: [{ ...origin, OriginCustomHeaders: { Quantity: 0 } }] })
       )
     ).toBe(true);
+  });
+});
+
+describe('an ARN in a list AWS reads back as the name', () => {
+  const rows = Object.entries(ARN_LIST_READ_AS_NAMES).flatMap(([type, paths]) =>
+    paths.map(({ path, prefix }) => ({ type, path: path.join('.'), prefix }))
+  );
+  const bagAt = ([key, ...rest]: string[], value: unknown): unknown =>
+    key === undefined ? value : key === '*' ? [bagAt(rest, value)] : { [key]: bagAt(rest, value) };
+
+  it.each(rows)('$type $path', ({ type, path, prefix }) => {
+    const at = (value: string): Bag => bagAt(path.split('.'), value) as Bag;
+    const arn = `arn:aws:svc:us-east-1:111122223333:${prefix}one`;
+    expect(drifted(type, at(arn), at('one'))).toBe(false);
+    expect(drifted(type, at(arn), at('two'))).toBe(true);
   });
 });

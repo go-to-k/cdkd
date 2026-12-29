@@ -32,7 +32,10 @@ export async function unchangedBehindSecretReference(
 
 let registry: ReplacementRulesRegistry | undefined;
 
-async function engineReplacesOnAnyChange(resourceType: string, key: string): Promise<boolean> {
+export async function engineReplacesOnAnyChange(
+  resourceType: string,
+  key: string
+): Promise<boolean> {
   registry ??= new ReplacementRulesRegistry();
   if (registry.isClassified(resourceType, key)) {
     return (
@@ -54,6 +57,13 @@ export function onlySecretReferencesDiffer(
   maskSecrets: MaskerFn | undefined
 ): boolean {
   return compare(desired, previous, maskerOrIdentity(maskSecrets)) === 'references-only';
+}
+
+/** Whether `value` is `template` itself, or `template` with its references resolved to anything. */
+export function resolvesTo(template: unknown, value: unknown): boolean {
+  // `compare` takes only a string its masker changes, so another reference is no resolved value.
+  const resolvedOnly: MaskerFn = (text) => (dynamicReferenceTokens(text).length > 0 ? text : '');
+  return compare(value, template, resolvedOnly) !== 'differs';
 }
 
 type Verdict = 'equal' | 'references-only' | 'differs';

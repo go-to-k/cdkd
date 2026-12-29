@@ -416,6 +416,7 @@ gates:
       - "src/deployment/rollback-executor/replay-props.ts"
       - "src/deployment/rollback-executor/replay-secrets.ts"
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"
+      - "src/deployment/rollback-executor/prior-baseline.ts"
       - "src/deployment/rollback-executor/replay-orphan-delete.ts"
       - "src/deployment/rollback-executor/replay-retry.ts"
       - "src/deployment/retry.ts"
