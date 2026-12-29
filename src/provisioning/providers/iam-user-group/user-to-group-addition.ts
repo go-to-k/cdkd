@@ -54,8 +54,8 @@ const MEMBERSHIP_OWNER: PolicyOwner = {
   resourceType: 'AWS::IAM::UserToGroupAddition',
   membership: true,
 };
-const membershipKey = (group: string, user: string): string =>
-  JSON.stringify([group.toLowerCase(), user.toLowerCase()]);
+const membershipKey = (group: string | undefined, user: string): string =>
+  JSON.stringify([group?.toLowerCase(), user.toLowerCase()]);
 
 const membership = (group: string, user: string): MembershipPrincipals => [
   ['group', group],

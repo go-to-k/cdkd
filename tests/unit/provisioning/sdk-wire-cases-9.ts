@@ -527,6 +527,9 @@ const JOB_CASE: TypeCase = {
   provider: () => new GlueJobProvider(),
   physicalId: 'job',
   createOnly: createOnlyOf('AWS::Glue::Job'),
+  // Without a name the create sees no job of that name; the rest still feeds the read-back.
+  arm: (_id, bag) =>
+    setOutputOverrides({ GetJobCommand: () => ({ Job: { Role: ROLE, MaxRetries: 1, ...bag, Name: undefined } }) }),
   wholeFromNext: { keys: (key) => key !== 'Tags', reason: WHOLE_FROM_NEXT },
   exempt: {},
   targets: [
@@ -819,6 +822,9 @@ const TRIGGER_CASE: TypeCase = {
   provider: () => new GlueTriggerProvider(),
   physicalId: 'trig',
   createOnly: createOnlyOf('AWS::Glue::Trigger'),
+  // As for a job.
+  arm: (_id, bag) =>
+    setOutputOverrides({ GetTriggerCommand: () => ({ Trigger: { ...bag, Name: undefined } }) }),
   wholeFromNext: {
     keys: (key) => key !== 'Tags' && key !== 'StartOnCreation',
     reason: WHOLE_FROM_NEXT,

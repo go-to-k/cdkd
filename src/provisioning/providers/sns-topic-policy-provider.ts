@@ -256,6 +256,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
             false
           );
           if (shared !== 'clear') return;
+          throwIfDeadlineExpired();
           await this.resetTopicPolicy(
             topicArn,
             resourceType,

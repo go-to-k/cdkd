@@ -1,3 +1,4 @@
+import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import { isAmbiguousOutcomeError } from '../deployment/retryable-errors/transient.js';
 import { getStackRecords } from '../deployment/stack-records-scope.js';
 import { injectiveKey } from '../state/record-keys.js';
@@ -22,6 +23,7 @@ export async function inMemberTurn<T>(
   const { ahead, leave } = members.join(new Set([injectiveKey(resourceType, member)]));
   try {
     await ahead;
+    throwIfDeadlineExpired();
     const run = getStackRecords()?.waiting;
     if (writer === undefined || run === undefined) return await write();
     let sent = written.get(run);
