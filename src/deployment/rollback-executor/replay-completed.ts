@@ -933,10 +933,12 @@ export async function replayRollbackUnbound(
 
   // An id only waiting copies read is decided once they are.
   await runCleanups(true);
-  await leftLive.settle(() => {
+  const interruptedNow = (): boolean => {
     if (options.isInterrupted?.() === true) result.interrupted = true;
     return result.interrupted;
-  });
+  };
+  await leftLive.settle(interruptedNow);
+  interruptedNow();
   if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
