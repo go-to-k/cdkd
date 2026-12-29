@@ -36,6 +36,8 @@ ROLE="cdkd-integ-rdffr-role"
 STOP_ROLE="cdkd-integ-rdffr-stop-role"
 STOP_PROFILE="cdkd-integ-rdffr-stop-profile"
 BREAKER_ROLE="cdkd-integ-rdffr-breaker-role"
+PROBE_POLICY="cdkd-integ-rdffr-probe"
+MARKER_KEY="cdkd:rollback-recreate"
 REV_PATH="/cdkd-9452/"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 FAIL_PATH="/cdkd-7340/"
@@ -59,6 +61,7 @@ cleanup() {
   set +eu
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
     --region "${REGION}" --yes >/dev/null 2>&1 || true
+  aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${PROBE_POLICY}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
   aws iam remove-role-from-instance-profile --instance-profile-name "${STOP_PROFILE}" \
     --role-name "${STOP_ROLE}" >/dev/null 2>&1 || true
@@ -390,8 +393,102 @@ assert_gone "rollback-journal.json survived phase 3d's last rollback" \
 MARK_3D="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '(.destroyUnsettled.inFlight // []) | index("Role") != null')"
 expect_eq "phase 3d: destroyUnsettled names Role after the last rollback" "${MARK_3D}" "false"
 echo "[verify] phase 3d ok: ${ROLE} (${ROLE_ID_5}) was refused unsaved, recognised saved, and created once"
-# Phase 3c starts from the copy phase 3d left.
 ROLE_ID_4="${ROLE_ID_5}"
+
+echo "[verify] phase 3e: a cdkd rollback killed between AWS's answer to ${ROLE}'s re-create and its save, then again (#9625)"
+role_marker() { # prints the re-create tag's value on Role, or "absent"
+  local tags
+  tags=$(aws iam list-role-tags --role-name "${ROLE}" --output json) || return 1
+  jq -r --arg key "${MARKER_KEY}" '[.Tags[]? | select(.Key == $key) | .Value] | first // "absent"' <<<"${tags}" || return 1
+}
+role_policies() { # prints Role's inline policy names, or an empty line
+  local names
+  names=$(aws iam list-role-policies --role-name "${ROLE}" --output json) || return 1
+  jq -r '.PolicyNames | sort | join(" ")' <<<"${names}" || return 1
+}
+expect_eq "phase 3e premise: no earlier re-create left its tag on Role" "$(role_marker)" "absent"
+set +e
+g_out=$(CDKD_TEST_UPDATE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --replace --no-rollback </dev/null 2>&1)
+g_rc=$?
+set -e
+g_out="$(printf '%s' "${g_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${g_out}" | sed 's/^/  /'
+assert_forward_premise "${g_out}" "${g_rc}" "phase 3e's failing --replace --no-rollback deploy"
+assert_gone "${ROLE} survived phase 3e's --no-rollback delete-first deploy" aws iam get-role --role-name "${ROLE}"
+J_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)
+TOKEN_3E=$(jq -r '[.segments[-1].failedOperations[]? | select(.logicalId == "Role") | .recreateToken] | first // "absent"' <<<"${J_BODY}")
+if [ "${TOKEN_3E}" = "absent" ] || [ -z "${TOKEN_3E}" ]; then
+  echo "[verify] FAIL: phase 3e: the failed deploy journaled no recreateToken for Role (#9625)" >&2
+  exit 1
+fi
+set +e
+rg1_out=$(CDKD_INTEG_KILL_ROLE="${ROLE}" NODE_OPTIONS="--import ${PWD}/kill-after-create-role.mjs" \
+  node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+rg1_rc=$?
+set -e
+printf '%s\n' "${rg1_out}" | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^/  /'
+expect_eq "phase 3e premise: the first cdkd rollback was killed (128+9)" "${rg1_rc}" "137"
+ROLE_ID_6="$(role_field RoleId)"
+if [ "${ROLE_ID_6}" = "${ROLE_ID_5}" ]; then
+  echo "[verify] FAIL: phase 3e premise: ${ROLE} keeps RoleId ${ROLE_ID_5}; the killed rollback never re-created it" >&2
+  exit 1
+fi
+expect_eq "phase 3e premise: the journal has no stamp" "$(journal_stamp)" "absent"
+expect_eq "phase 3e premise: state still names the deleted copy" "$(state_field .attributes.RoleId)" "${ROLE_ID_5}"
+expect_eq "phase 3e premise: the kill came before the role's inline policy" "$(role_policies)" ""
+expect_eq "phase 3e: the re-created copy carries the journaled token" "$(role_marker)" "${TOKEN_3E}"
+# The killed run cannot release its lock.
+node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes </dev/null
+# Under another token the same copy is not this op's: refused, untouched.
+aws iam tag-role --role-name "${ROLE}" --tags "Key=${MARKER_KEY},Value=another-token"
+set +e
+rg2_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+rg2_rc=$?
+set -e
+rg2_plain="$(printf '%s' "${rg2_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${rg2_plain}" | sed 's/^/  /'
+if [ "${rg2_rc}" -eq 0 ] || ! grep -qF -- "Cannot re-create Role (AWS::IAM::Role) under its old id" <<<"${rg2_plain}"; then
+  echo "[verify] FAIL: phase 3e: a copy tagged with another token was not refused (rc=${rg2_rc}) (#9625)" >&2
+  exit 1
+fi
+expect_eq "phase 3e: the refusal left the foreign tag" "$(role_marker)" "another-token"
+expect_eq "phase 3e: the refusal wrote no inline policy" "$(role_policies)" ""
+aws iam tag-role --role-name "${ROLE}" --tags "Key=${MARKER_KEY},Value=${TOKEN_3E}"
+set +e
+rg3_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+rg3_rc=$?
+set -e
+rg3_plain="$(printf '%s' "${rg3_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${rg3_plain}" | sed 's/^/  /'
+if [ "${rg3_rc}" -ne 0 ]; then
+  echo "[verify] FAIL: phase 3e: the re-run over the killed rollback's own copy exited ${rg3_rc} (#9625)" >&2
+  exit 1
+fi
+if ! grep -qF -- "Rollback: Role (AWS::IAM::Role) was already re-created by an earlier rollback that stopped before recording it" <<<"${rg3_plain}"; then
+  echo "[verify] FAIL: phase 3e: the re-run did not recognise the killed rollback's own copy by its tag (#9625)" >&2
+  exit 1
+fi
+if grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role)" <<<"${rg3_plain}"; then
+  echo "[verify] FAIL: phase 3e: the re-run sent a second create (#9625)" >&2
+  exit 1
+fi
+expect_eq "phase 3e: Role kept the copy the killed rollback made" "$(role_field RoleId)" "${ROLE_ID_6}"
+expect_eq "phase 3e: the re-run wrote the inline policy the kill cut off" "$(role_policies)" "${PROBE_POLICY}"
+expect_eq "phase 3e: the re-run removed its tag" "$(role_marker)" "absent"
+expect_eq "phase 3e: state RoleId after the re-run" "$(state_field .attributes.RoleId)" "${ROLE_ID_6}"
+expect_eq "phase 3e: state never names the tag" \
+  "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg key "${MARKER_KEY}" 'tostring | contains($key)')" "false"
+assert_gone "rollback-journal.json survived phase 3e's re-run" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+MARK_3E="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '(.destroyUnsettled.inFlight // []) | index("Role") != null')"
+expect_eq "phase 3e: destroyUnsettled names Role after the re-run" "${MARK_3E}" "false"
+echo "[verify] phase 3e ok: ${ROLE} (${ROLE_ID_6}) was recognised by its tag, completed, and created once"
+# Phase 3c starts from the copy phase 3e left.
+ROLE_ID_4="${ROLE_ID_6}"
 
 echo "[verify] phase 3c: a cdkd rollback that stops after reversing a COMPLETED delete-first replacement of ${ROLE}, then again (#9452)"
 set +e
@@ -503,4 +600,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
 
 trap - EXIT INT TERM
-echo "[verify] PASS — a failed --replace delete-first replacement of a custom-named IAM role was re-created by the automatic rollback and by cdkd rollback, once across a stopped rollback and its re-run, and a completed delete-first replacement's reversal stamped across one"
+echo "[verify] PASS — a failed --replace delete-first replacement of a custom-named IAM role was re-created by the automatic rollback and by cdkd rollback, once across a stopped rollback and its re-run and once across a killed one, and a completed delete-first replacement's reversal stamped across one"

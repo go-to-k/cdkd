@@ -3860,6 +3860,7 @@
         "pipes-fix-forward-orphan",
         "rds-fix-forward-orphan",
         "remove-protection-compensation",
+        "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "rollback-command",
         "s3-fix-forward-orphan",

@@ -330,6 +330,10 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   if (o['forwardCopyLeft'] !== undefined && typeof o['forwardCopyLeft'] !== 'boolean') {
     fail('forwardCopyLeft', o['forwardCopyLeft'], 'a boolean when present');
   }
+  const token: unknown = o['recreateToken'];
+  if (token !== undefined && !(typeof token === 'string' && token !== '')) {
+    fail('recreateToken', token, 'a non-empty string when present');
+  }
   const recreated: unknown = o['recreatedPhysicalId'];
   if (recreated !== undefined && !(typeof recreated === 'string' && recreated !== '')) {
     fail('recreatedPhysicalId', recreated, 'a non-empty string when present');

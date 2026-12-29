@@ -1,5 +1,5 @@
 ----------------------- MODULE CdkdDestroyInterrupt ------------------------
-(* go-to-k/cdkd#9194, #9207, #9227, #9242, #9464, #9514, #9452, #9548. `cdkd destroy`, and a deploy's cleanup pass
+(* go-to-k/cdkd#9194, #9207, #9227, #9242, #9464, #9514, #9452, #9548, #9625. `cdkd destroy`, and a deploy's cleanup pass
    deleting the resources removed from its template, drop a resource's record
    only after its delete returns; a deploy replacing a resource by deleting the
    old one before its successor's record is saved (Op = "replace") rewrites the
@@ -23,6 +23,7 @@
      src/deployment/deploy-engine/replacement/delete-marker.ts
      src/deployment/deploy-engine/execute/provision-node.ts
      src/deployment/rollback-executor/replay-delete-marks.ts
+     src/deployment/rollback-executor/recreate-marker.ts
      src/deployment/rollback-executor/replay-single.ts
      src/deployment/rollback-executor/revert-write-marks.ts
      src/deployment/deploy-engine/rollback/step-saves.ts
@@ -130,7 +131,14 @@
                    copy collides. Unstamped, the re-run first reads the id
                    (recreated-copy-read.ts#readRecreatedCopy): a copy whose
                    identity the saved record holds is restored, any other
-                   copy refuses the create.
+                   copy refuses the create. The create carries the op's journaled
+                   token as a tag (recreate-marker.ts#withRecreateMarker).
+     CAdopt(r)     a re-run finds the token on the live copy: an earlier run made
+                   it and stopped before its save. It is completed, not created
+                   (recreate-marker.ts#completeMarkedCopy), and CSave follows.
+     CUntag(r)     the tag leaves once the journal's stamp or the saved identity
+                   proves the copy without it
+                   (recreate-marker.ts#removeRecreateMarker); it may never run.
      CSave(r)      the step's save: the record names the live copy; the id is
                    noted while the marker names it (replay-delete-marks.ts#noteRecreatedRecord).
                    For a resource in Same the journal stamp follows the landed save
@@ -195,6 +203,12 @@
    create may leave its own copy under the old id; "forwardRead" takes the
    identity it leaves in the record for a re-create's (main before #9548's
    `forwardCopyLeft` journal fact).
+   "noMarker" is main before #9625 (no tag: a kill between a re-create under the
+   old id and its save makes every re-run refuse the rollback's own copy);
+   "adoptAny" takes any copy at the old id for the rollback's own; "untagFirst"
+   may remove the tag before the step's save. A create AWS refuses for its tag
+   is sent again without it, and a type with no tag in its create call never has
+   one: both behave as "noMarker" and are not modelled in "fixed".
    Op = "cliRev" is Op = "cli" with resource 1 a completed reversal
    (replay-reverse-replacement/finish.ts) instead of a failed op: never stripped,
    done on a re-run once its record names the old copy, and noted again only by
@@ -220,11 +234,11 @@ Res == 1..N
 VARIABLES aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew,
           done, saved, val, recVal, unsettled, outcome,
           journaled, segment, noted, runs, failedRun, stamp, sinceAfter,
-          jStamp, collided, made, rvStamp
+          jStamp, collided, made, rvStamp, tagged
 rbVars == <<done, saved, val, recVal, unsettled, outcome>>
 \* jStamp: ops the journal stamps re-created; collided: a create sent over a live copy; made: this
-\* run's creates.
-cliVars == <<journaled, segment, noted, runs, failedRun, stamp, sinceAfter, jStamp, collided, made, rvStamp>>
+\* run's creates and adoptions; tagged: copies carrying the op's token, never read while gone.
+cliVars == <<journaled, segment, noted, runs, failedRun, stamp, sinceAfter, jStamp, collided, made, rvStamp, tagged>>
 vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew, rbVars, cliVars>>
 
 CliRuns == 3
@@ -263,6 +277,7 @@ Init ==
   /\ sinceAfter = FALSE
   /\ jStamp = {}
   /\ rvStamp = {}
+  /\ tagged = {}
   /\ collided = FALSE
   /\ made = {}
   /\ copy = [r \in Res |-> FALSE]
@@ -500,9 +515,11 @@ Done ==
 
 \* Modes with the read before an unstamped re-create under the old id (#9548).
 ReadsFirst == Mode \notin {"none", "noStamp", "noRead"}
+\* Modes whose re-create carries the journaled token (#9625).
+Tags == Mode \in {"fixed", "untagFirst"}
 
-cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, made, rvStamp>>
-cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, rvStamp>>
+cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, made, rvStamp, tagged>>
+cliAws == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, jStamp, collided, rvStamp, tagged>>
 
 \* What a run reads to know the copy is restored: the record's new id, or under its old id the stamp
 \* or, with the read, AWS holding the copy whose identity the saved record names.
@@ -546,13 +563,30 @@ CRecreate(r) ==
             /\ UNCHANGED collided
        ELSE /\ collided' = TRUE
             /\ UNCHANGED <<aws, done, made>>
+  /\ tagged' = IF r \in Same /\ Tags THEN tagged \cup {r} ELSE tagged
   /\ UNCHANGED <<marked, suspect, phase, saved, journaled, segment, noted, runs, failedRun,
                  stamp, sinceAfter, jStamp, rvStamp, rec, inFlight, notGone, copy, recNew, val, recVal,
                  unsettled, outcome>>
 
+CAdopt(r) ==
+  /\ phase = "cliRun"
+  /\ r \in journaled \cap Same /\ ~Restored(r) /\ r \notin made
+  /\ aws[r] = "live" /\ (r \in tagged \/ Mode = "adoptAny")
+  /\ made' = made \cup {r}
+  /\ UNCHANGED <<marked, suspect, phase, aws, done, saved, journaled, segment, noted, runs, failedRun,
+                 stamp, sinceAfter, cliAws>>
+
+CUntag(r) ==
+  /\ phase = "cliRun" /\ r \in tagged
+  /\ Restored(r) \/ Mode = "untagFirst"
+  /\ tagged' = tagged \ {r}
+  /\ UNCHANGED <<marked, suspect, phase, aws, done, saved, journaled, segment, noted, runs, failedRun,
+                 stamp, sinceAfter, jStamp, rvStamp, rec, inFlight, notGone, copy, recNew, val, recVal,
+                 unsettled, outcome, collided, made>>
+
 CSave(r) ==
   /\ phase = "cliRun"
-  /\ r \in journaled /\ done[r] /\ ~saved[r]
+  /\ r \in journaled /\ (done[r] \/ (Mode = "adoptAny" /\ r \in made)) /\ ~saved[r]
   \* Under its old id the record already names the copy: only this run's create has a step to save.
   /\ r \in Same => r \in made
   /\ saved' = [saved EXCEPT ![r] = TRUE]
@@ -562,7 +596,7 @@ CSave(r) ==
                    THEN jStamp \cup {r} ELSE jStamp
   /\ rvStamp' = IF r \in Reversed /\ Mode # "noRevStamp" THEN rvStamp \cup {r} ELSE rvStamp
   /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun,
-                 rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, collided, made>>
+                 rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, collided, made, tagged>>
 
 CRecognise(r) ==
   /\ phase = "cliRun" /\ Mode # "none"
@@ -585,7 +619,8 @@ CStrip ==
   \* A completed op is never stripped: it stays until the pop.
   /\ journaled' = (journaled \cap Reversed) \cup
                    CASE Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread",
-                                  "noRevStamp", "noRead", "forwardRead"}
+                                  "noRevStamp", "noRead", "forwardRead",
+                                  "noMarker", "adoptAny", "untagFirst"}
                         -> {r \in journaled : r \in noted}
                      [] Mode = "noStamp" -> {r \in journaled : r \in noted /\ r \notin Same}
                      [] OTHER -> {}
@@ -662,7 +697,7 @@ CDone ==
 Next ==
   \/ MarkAll \/ Kill \/ ForceQuit \/ Finish \/ FinishR \/ Deploy \/ Done
   \/ CStart \/ CFail \/ CMarkOther \/ CStrip \/ CSettle \/ CPop \/ CEndFailed \/ CKill \/ CRetry \/ CDone
-  \/ \E r \in Res : CRecreate(r) \/ CSave(r) \/ CRecognise(r) \/ COutsideDelete(r) \/ CDeployDelete(r)
+  \/ \E r \in Res : CRecreate(r) \/ CAdopt(r) \/ CUntag(r) \/ CSave(r) \/ CRecognise(r) \/ COutsideDelete(r) \/ CDeployDelete(r)
   \/ \E r \in Res : Send(r) \/ Settle(r) \/ Abandon(r)
   \/ \E r \in Res : MarkR(r) \/ SendR(r) \/ CreateR(r) \/ SaveR(r)
   \/ BeginB \/ FinishB
@@ -698,6 +733,7 @@ TypeOK ==
   /\ rvStamp \subseteq Res
   /\ collided \in BOOLEAN
   /\ made \subseteq Res
+  /\ tagged \subseteq Res
 
 \* A record naming a gone resource is always a suspect while the run is
 \* stopped: the deploy can find it.
@@ -726,6 +762,13 @@ NoCreateOverLive == ~collided
 
 \* Op = "cli": a popped segment's op under its old id was restored by a rollback's own create.
 RestoredByRollback == (IsCli /\ phase = "cliStopped" /\ ~segment) => \A r \in Same : done[r]
+
+\* Op = "cli": a re-run recognises a copy an earlier run re-created under the old id, wherever that
+\* run stopped, and so never refuses it.
+OwnCopyRecognised ==
+  phase = "cliRun" =>
+    \A r \in Same \cap journaled :
+      (done[r] /\ aws[r] = "live" /\ r \notin made) => (Restored(r) \/ r \in tagged)
 
 \* Op = "cli": a record naming a deleted resource is always a suspect, so a
 \* settle drops only what the rollback re-created.

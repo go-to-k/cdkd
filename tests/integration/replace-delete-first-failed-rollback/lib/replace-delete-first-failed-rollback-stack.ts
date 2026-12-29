@@ -31,6 +31,16 @@ export class ReplaceDeleteFirstFailedRollbackStack extends cdk.Stack {
         ),
       }),
     });
+    // Written by a call after CreateRole, so a run killed in between leaves the role without it (#9625).
+    (role.node.defaultChild as iam.CfnRole).policies = [
+      {
+        policyName: 'cdkd-integ-rdffr-probe',
+        policyDocument: {
+          Version: '2012-10-17',
+          Statement: [{ Effect: 'Allow', Action: 'sts:GetCallerIdentity', Resource: '*' }],
+        },
+      },
+    ];
     role.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     // Logical id must stay `Role`: verify.sh matches cdkd output and state by it.
     (role.node.defaultChild as iam.CfnRole).overrideLogicalId('Role');

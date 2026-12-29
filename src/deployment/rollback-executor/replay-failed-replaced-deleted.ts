@@ -58,7 +58,17 @@ import {
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
-import { readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
+import { readMarker, readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
+import {
+  completeMarkedCopy,
+  recreateMarkerOf,
+  refusedForItsMarker,
+  removeRecreateMarker,
+  withoutRecreateMarker,
+  withRecreateMarker,
+  type MarkedCopyScope,
+} from './recreate-marker.js';
+import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
 
@@ -133,7 +143,7 @@ export async function replayReplacedDeleted(
     );
     return undefined;
   }
-  const verdict = await readRecreatedCopy({
+  const { verdict, identity } = await readRecreatedCopy({
     op: s.op,
     record: Object.hasOwn(s.stateResources, s.op.logicalId)
       ? s.stateResources[s.op.logicalId]
@@ -146,11 +156,55 @@ export async function replayReplacedDeleted(
     s.ctx.logger.info(
       safeMsg`  Rollback: ${shownLogicalId(s.op.logicalId)} (${refusalResourceType(s.op.previousState?.resourceType ?? s.op.resourceType)}) was already re-created by an earlier rollback: AWS holds the copy its state record names, so it is not created again`
     );
+    await removeLeftoverMarker(s);
     return 'restored';
   }
   if (verdict === 'held') throw recreatedCopyHeldRefusal(s);
-  await recreateFailedReplacedDeleted(s);
+  await recreateFailedReplacedDeleted(
+    s,
+    'replacement',
+    verdict === 'marked' ? { identity } : undefined
+  );
   return undefined;
+}
+
+/** A run stopped between its journal stamp and its tag removal leaves the tag on a restored copy. */
+export async function removeLeftoverMarker(
+  s: Omit<ReplacedDeletedScope, 'newCopy' | 'keepPending'>
+): Promise<void> {
+  const { op, ctx, secrets, mask } = s;
+  const prev = op.previousState;
+  if (s.options.forDestroy === true || prev === undefined || op.physicalId === undefined) return;
+  const oldType = prev.resourceType;
+  const token = recreateMarkerOf(op, oldType, prev.provisionedBy);
+  const record = Object.hasOwn(s.stateResources, op.logicalId)
+    ? s.stateResources[op.logicalId]
+    : undefined;
+  if (token === undefined || record?.physicalId !== op.physicalId) return;
+  if (record.resourceType !== oldType || s.options.isInterrupted?.() === true) return;
+  if (!(await readMarker(s, oldType, op.physicalId, token))) return;
+  const properties =
+    (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
+  const desired = await convertReplayedScalars(oldType, properties, [
+    secrets,
+    ctx.logOnlyNeedlesFor?.(op.logicalId),
+  ]);
+  await removeRecreateMarker(
+    {
+      op,
+      oldType,
+      physicalId: op.physicalId,
+      provider: ctx.providerRegistry.getProvider(oldType),
+      desired,
+      prev,
+      stackName: s.stackName,
+      secrets,
+      ctx,
+      mask,
+      isInterrupted: s.options.isInterrupted,
+    },
+    token
+  );
 }
 
 export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?: string): void {
@@ -173,7 +227,9 @@ export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?:
 
 export async function recreateFailedReplacedDeleted(
   s: ReplacedDeletedScope,
-  cause: 'replacement' | 'own-update' | 'schema-update' = 'replacement'
+  cause: 'replacement' | 'own-update' | 'schema-update' = 'replacement',
+  /** A copy an earlier run made and never recorded: completed instead of created. */
+  markedCopy?: { identity: string | undefined }
 ): Promise<void> {
   const { op, stateResources, ctx, mask, secrets } = s;
   const { logger } = ctx;
@@ -191,12 +247,14 @@ export async function recreateFailedReplacedDeleted(
   }
   const oldType = prev.resourceType;
   logger.info(
-    safeMsg`  Rollback: re-creating ${shownLogicalId(op.logicalId)} (${refusalResourceType(oldType)}): ` +
-      (cause === 'own-update'
-        ? `the failed update removed it before it failed (AWS reports it gone)`
-        : cause === 'schema-update'
-          ? `it is gone from AWS, which deletes a resolver when a schema change removes its field`
-          : `its replacement deleted the old resource before the new one's create failed`)
+    markedCopy !== undefined
+      ? safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} (${refusalResourceType(oldType)}) was already re-created by an earlier rollback that stopped before recording it: AWS holds the copy with this rollback's own tag, so it is recorded and not created again`
+      : safeMsg`  Rollback: re-creating ${shownLogicalId(op.logicalId)} (${refusalResourceType(oldType)}): ` +
+          (cause === 'own-update'
+            ? `the failed update removed it before it failed (AWS reports it gone)`
+            : cause === 'schema-update'
+              ? `it is gone from AWS, which deletes a resolver when a schema change removes its field`
+              : `its replacement deleted the old resource before the new one's create failed`)
   );
   const resolvedPrevProps =
     (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
@@ -233,37 +291,69 @@ export async function recreateFailedReplacedDeleted(
       ? applyDefaultNameForFallback(op.logicalId, oldType, sentPrevProps)
       : sentPrevProps),
   });
+  const token = cause === 'replacement' ? recreateMarkerOf(op, oldType, provisionedBy) : undefined;
+  let markedProps = token === undefined ? undefined : withRecreateMarker(sentPrevProps, token);
+  const markedScope = (physicalId: string): MarkedCopyScope => ({
+    op,
+    oldType,
+    physicalId,
+    provider,
+    desired: sentPrevProps,
+    prev,
+    stackName: s.stackName,
+    secrets,
+    ctx,
+    mask,
+    isInterrupted: s.options.isInterrupted,
+  });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
+  const sendCreate = (properties: Record<string, unknown>): ReturnType<typeof provider.create> =>
+    inOriginalPrefix(() =>
+      withCurrentResourceSecrets(secrets, () =>
+        provider.create(
+          op.logicalId,
+          oldType,
+          properties,
+          replayingStateCreateContext(
+            secrets,
+            prev.typedPayloadLeaves,
+            prev.customResourceStackId,
+            prev.observedProperties
+          )
+        )
+      )
+    );
   let createResult: Awaited<ReturnType<typeof provider.create>>;
   try {
-    createResult = await createWithRollbackRetry(
-      provider,
-      () =>
-        inOriginalPrefix(() =>
-          withCurrentResourceSecrets(secrets, () =>
-            provider.create(
-              op.logicalId,
-              oldType,
-              createProps(),
-              replayingStateCreateContext(
-                secrets,
-                prev.typedPayloadLeaves,
-                prev.customResourceStackId,
-                prev.observedProperties
-              )
-            )
+    createResult =
+      markedCopy !== undefined
+        ? await inOriginalPrefix(() =>
+            completeMarkedCopy(markedScope(prev.physicalId), markedCopy.identity)
           )
-        ),
-      op.logicalId,
-      logger,
-      s.options.isInterrupted,
-      mask,
-      {
-        isRetryable: isRecreateRetryableError,
-        interruptedMessage: 'Rollback interrupted while re-creating the deleted old resource',
-        resourceType: oldType,
-      }
-    );
+        : await createWithRollbackRetry(
+            provider,
+            async () => {
+              if (markedProps === undefined) return await sendCreate(createProps());
+              try {
+                return await sendCreate({ ...markedProps });
+              } catch (error) {
+                if (!refusedForItsMarker(error, op.logicalId, oldType)) throw error;
+                // Refused again without the tag, the next attempt carries it once more.
+                const untagged = await sendCreate(createProps());
+                markedProps = undefined;
+                return untagged;
+              }
+            },
+            op.logicalId,
+            logger,
+            s.options.isInterrupted,
+            mask,
+            {
+              isRetryable: isRecreateRetryableError,
+              interruptedMessage: 'Rollback interrupted while re-creating the deleted old resource',
+              resourceType: oldType,
+            }
+          );
   } catch (createError) {
     // A key the failed create made is kept or deleted by its policy, never left unrecorded.
     if (oldType === 'AWS::IAM::AccessKey') {
@@ -368,9 +458,15 @@ export async function recreateFailedReplacedDeleted(
       }
     );
   }
-  logger.info(
-    safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} re-created as ${mask(String(displayPhysicalId(oldType, createResult.physicalId)))}`
+  stateResources[op.logicalId] = withoutRecreateMarker(
+    stateResources[op.logicalId]!,
+    Object.hasOwn(prev.properties, 'Tags')
   );
+  if (markedCopy === undefined) {
+    logger.info(
+      safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} re-created as ${mask(String(displayPhysicalId(oldType, createResult.physicalId)))}`
+    );
+  }
   if (s.options.revisionMoves !== undefined) {
     noteRecreatedCopy(
       s.options.revisionMoves,
@@ -394,12 +490,27 @@ export async function recreateFailedReplacedDeleted(
   await s.options.afterOp?.(op.logicalId);
   // Under its old id only the journal's stamp tells a re-run the copy is restored; it follows the
   // save, so a stamped op always has a record naming the copy's attributes.
+  let stamped: boolean | undefined;
   if (sameId && cause === 'replacement') {
-    const stamped = await s.options.recordRecreate?.(op, createResult.physicalId);
+    stamped = await s.options.recordRecreate?.(op, createResult.physicalId);
     // A stamp held only in memory rides the driver's next rewrite of the segment, or the op leaves.
     if (stamped === true || op.recreatedPhysicalId === createResult.physicalId) {
       noteRecreatedRecord(ctx.deleteMarks, op.logicalId, { op, result: s.result });
     }
+  }
+  // The tag stays while it can be the copy's only proof: no stamp in the journal, and no saved
+  // identity a re-run would recognise.
+  const provenWithoutTag =
+    s.options.recordRecreate === undefined ||
+    !sameId ||
+    stamped === true ||
+    (op.recreatedPhysicalId === createResult.physicalId &&
+      op.forwardCopyLeft === false &&
+      recordedIdentityId(oldType, {
+        recordedAttributes: stateResources[op.logicalId]?.attributes,
+      }) !== undefined);
+  if (token !== undefined && markedProps !== undefined && provenWithoutTag) {
+    await inOriginalPrefix(() => removeRecreateMarker(markedScope(createResult.physicalId), token));
   }
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',

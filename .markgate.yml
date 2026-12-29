@@ -296,6 +296,7 @@ gates:
       - "src/deployment/rollback-executor/registry-identity.ts"
       - "src/deployment/rollback-executor/replay-failed-skips.ts"
       - "src/deployment/rollback-executor/recreate-stamp.ts"
+      - "src/deployment/rollback-executor/recreate-marker.ts"
       - "src/deployment/rollback-executor/recreated-copy-read.ts"
       - "src/deployment/rollback-executor/reversal-stamp.ts"
       - "src/deployment/rollback-executor/retained-copies.ts"

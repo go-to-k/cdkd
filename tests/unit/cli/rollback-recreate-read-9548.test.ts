@@ -36,6 +36,7 @@ const provider = vi.hoisted(() => ({
   delete: vi.fn(),
   readCurrentState: vi.fn(),
   resourceIdentity: vi.fn(),
+  import: vi.fn(),
 }));
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
@@ -91,11 +92,15 @@ const OLD_ROLE_ID = 'rid-old';
 const rec = (roleId: string) => ({
   physicalId: ID,
   resourceType: TYPE,
-  properties: { RoleName: ID, AssumeRolePolicyDocument: {} },
+  properties: { RoleName: ID, AssumeRolePolicyDocument: {}, Description: 'v1' },
   attributes: { RoleId: roleId, Arn: `arn:aws:iam::111111111111:role/${ID}` },
   dependencies: [],
   provisionedBy: 'sdk' as const,
 });
+
+const TOKEN = 'token-1';
+const MARKER = 'cdkd:rollback-recreate';
+let journalsToken = false;
 
 const deleteFirstOp = (): FailedOperation => ({
   logicalId: 'R',
@@ -107,13 +112,18 @@ const deleteFirstOp = (): FailedOperation => ({
   attemptedProperties: { RoleName: ID, Description: 'v2' },
   oldDeletedBeforeCreate: true,
   forwardCopyLeft: false,
+  ...(journalsToken && { recreateToken: TOKEN }),
 });
+
+type Bag = Record<string, unknown>;
 
 interface World {
   state: StackState;
   segments: Array<Record<string, unknown>>;
   /** The RoleId AWS holds under the name, if any. */
   live: string | undefined;
+  tags: Array<{ Key: string; Value: string }>;
+  description: string | undefined;
   collisions: number;
   minted: number;
 }
@@ -123,6 +133,8 @@ interface Snapshot {
   state: StackState;
   segments: Array<Record<string, unknown>>;
   live: string | undefined;
+  tags: Array<{ Key: string; Value: string }>;
+  description: string | undefined;
 }
 
 let world: World;
@@ -135,6 +147,8 @@ const snap = (after: string): void => {
     state: structuredClone(world.state),
     segments: structuredClone(world.segments),
     live: world.live,
+    tags: structuredClone(world.tags),
+    description: world.description,
   });
 };
 
@@ -151,6 +165,8 @@ function install(): void {
     } as StackState,
     segments: [{ runId: 'run-1', timestamp: 1, operations: [], failedOperations: [deleteFirstOp()] }],
     live: undefined,
+    tags: [],
+    description: undefined,
     collisions: 0,
     minted: 0,
   };
@@ -161,6 +177,8 @@ function restore(s: Snapshot): void {
   world.state = structuredClone(s.state);
   world.segments = structuredClone(s.segments);
   world.live = s.live;
+  world.tags = structuredClone(s.tags);
+  world.description = s.description;
 }
 
 function wire(): void {
@@ -265,7 +283,8 @@ const warned = (): string =>
 beforeEach(() => {
   vi.clearAllMocks();
   failRewrites = 0;
-  provider.create.mockImplementation(async (logicalId: string) => {
+  journalsToken = false;
+  provider.create.mockImplementation(async (logicalId: string, _type: string, props: Bag) => {
     if (world.live !== undefined) {
       world.collisions++;
       throw new ProvisioningError(
@@ -281,14 +300,43 @@ beforeEach(() => {
     }
     world.minted++;
     world.live = `rid-new-${world.minted}`;
+    world.tags = structuredClone((props['Tags'] as World['tags'] | undefined) ?? []);
+    // AWS holds the role before the provider's later calls: a kill here leaves it half made.
     snap('create');
+    world.description = props['Description'] as string | undefined;
+    snap('created');
     return { physicalId: ID, attributes: { RoleId: world.live, Arn: rec(world.live).attributes.Arn } };
   });
   provider.delete.mockResolvedValue(undefined);
   provider.readCurrentState.mockImplementation(async () =>
-    world.live !== undefined ? { RoleName: ID } : RESOURCE_NOT_FOUND
+    world.live !== undefined
+      ? {
+          RoleName: ID,
+          AssumeRolePolicyDocument: {},
+          ...(world.description !== undefined && { Description: world.description }),
+          Tags: structuredClone(world.tags),
+        }
+      : RESOURCE_NOT_FOUND
   );
   provider.resourceIdentity.mockImplementation(async () => world.live ?? RESOURCE_NOT_FOUND);
+  provider.import.mockImplementation(async () => ({
+    physicalId: ID,
+    attributes: { RoleId: world.live, Arn: rec('x').attributes.Arn },
+  }));
+  // The provider's own tag diff: what `previous` names and `desired` lacks is removed.
+  provider.update.mockImplementation(
+    async (_l: string, id: string, _t: string, desired: Bag, previous: Bag) => {
+      const keys = (bag: Bag): string[] =>
+        ((bag['Tags'] as World['tags'] | undefined) ?? []).map((tag) => tag.Key);
+      const gone = keys(previous).filter((key) => !keys(desired).includes(key));
+      world.tags = world.tags.filter((tag) => !gone.includes(tag.Key));
+      if (desired['Description'] !== previous['Description']) {
+        world.description = desired['Description'] as string | undefined;
+      }
+      snap(gone.length > 0 ? 'untag' : 'update');
+      return { physicalId: id, wasReplaced: false };
+    }
+  );
 });
 
 describe('a re-run reads the old id before re-creating an unstamped copy (#9548)', () => {
@@ -310,7 +358,8 @@ describe('a re-run reads the old id before re-creating an unstamped copy (#9548)
       expect(created).toBeGreaterThanOrEqual(0);
       const points = snapshots.slice(created);
       expect(points[0]!.after).toBe('create');
-      expect(points[1]!.after).toBe('save');
+      expect(points[1]!.after).toBe('created');
+      expect(points[2]!.after).toBe('save');
       for (const point of points) {
         restore(point);
         if (world.segments.length === 0) continue;
@@ -326,7 +375,7 @@ describe('a re-run reads the old id before re-creating an unstamped copy (#9548)
           collisions: 0,
         });
         expect(provider.create).not.toHaveBeenCalled();
-        if (point.after === 'create') {
+        if (point.after === 'create' || point.after === 'created') {
           // The record still names the deleted old copy: the copy is not proven this stack's.
           expect(error).toBeInstanceOf(Error);
           // The integration test's needle.
@@ -376,5 +425,184 @@ describe('a re-run reads the old id before re-creating an unstamped copy (#9548)
     );
     expect(await run()).toBeUndefined();
     expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a re-run proves a copy by the tag its re-create carried (#9625)', () => {
+  const carriesMarker = (): boolean => world.tags.some((tag) => tag.Key === MARKER);
+  const infos = (): string =>
+    vi
+      .mocked(logger['info'] as (m: string) => void)
+      .mock.calls.map((c) => String(c[0]))
+      .join('\n');
+
+  beforeEach(() => {
+    journalsToken = true;
+  });
+
+  it('a clean run creates once, tagged, and leaves neither the tag nor a record of it', async () => {
+    install();
+    expect(await run()).toBeUndefined();
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(provider.create.mock.calls[0]![2]).toMatchObject({
+      Tags: [{ Key: MARKER, Value: TOKEN }],
+    });
+    expect(world.tags).toEqual([]);
+    expect(JSON.stringify(world.state)).not.toContain(MARKER);
+    // The tag outlives every step that still needs it.
+    const after = snapshots.map((s) => s.after);
+    expect(after.indexOf('untag')).toBeGreaterThan(after.indexOf('stamp'));
+  });
+
+  for (const stampFailures of [0, 1, 2]) {
+    it(`a run stopped at any write converges on the re-run (${stampFailures} stamp write failures)`, async () => {
+      install();
+      failRewrites = stampFailures;
+      await run();
+      const points = snapshots.slice(snapshots.findIndex((s) => s.after === 'create'));
+      expect(points.map((p) => p.after)).toEqual(expect.arrayContaining(['create', 'created', 'save']));
+      for (const point of points) {
+        restore(point);
+        if (world.segments.length === 0) continue;
+        const { live } = world;
+        world.collisions = 0;
+        failRewrites = 0;
+        provider.create.mockClear();
+        const error = await run();
+        expect({ after: point.after, error }).toEqual({ after: point.after, error: undefined });
+        expect(provider.create).not.toHaveBeenCalled();
+        expect({
+          after: point.after,
+          live: world.live,
+          recorded: world.state.resources['R']?.attributes?.['RoleId'],
+          description: world.description,
+          segments: world.segments,
+          marked: markNames('R'),
+          tagged: carriesMarker(),
+          inState: JSON.stringify(world.state).includes(MARKER),
+        }).toEqual({
+          after: point.after,
+          live,
+          recorded: live,
+          description: 'v1',
+          segments: [],
+          marked: false,
+          tagged: false,
+          inState: false,
+        });
+      }
+    });
+  }
+
+  it('completes a half-made copy with only what it lacks, and says it was not created again', async () => {
+    install();
+    await run();
+    restore(snapshots.find((s) => s.after === 'create')!);
+    provider.update.mockClear();
+    vi.mocked(logger['info'] as () => void).mockClear();
+    expect(await run()).toBeUndefined();
+    const [, id, , desired, previous] = provider.update.mock.calls[0]!;
+    expect(id).toBe(ID);
+    expect(desired).toMatchObject({ Description: 'v1' });
+    expect(previous).toEqual({ RoleName: ID, AssumeRolePolicyDocument: {} });
+    // The integration test's needle.
+    expect(infos()).toContain(
+      'Rollback: R (AWS::IAM::Role) was already re-created by an earlier rollback that stopped before recording it'
+    );
+    expect(infos()).not.toContain('Rollback: re-creating R');
+  });
+
+  it('sends no completing update for a complete copy', async () => {
+    install();
+    await run();
+    restore(snapshots.find((s) => s.after === 'created')!);
+    provider.update.mockClear();
+    expect(await run()).toBeUndefined();
+    // Only the tag removal.
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(world.tags).toEqual([]);
+  });
+
+  for (const [name, tags] of [
+    ['untagged', []],
+    ["tagged by another op's token", [{ Key: MARKER, Value: 'token-2' }]],
+    ["tagged with the token under another key", [{ Key: 'other', Value: TOKEN }]],
+  ] as const) {
+    it(`refuses a copy that is ${name}, sending nothing`, async () => {
+      install();
+      world.live = 'rid-foreign';
+      world.tags = [...tags];
+      expect(await run()).toBeInstanceOf(Error);
+      expect(warned()).toContain('Cannot re-create R (AWS::IAM::Role) under its old id');
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(provider.update).not.toHaveBeenCalled();
+      expect(world.tags).toEqual([...tags]);
+      expect(journaled()).toHaveLength(1);
+    });
+  }
+
+  it('refuses, keeping the journal, when completing the copy fails, and the next run finishes', async () => {
+    install();
+    await run();
+    restore(snapshots.find((s) => s.after === 'create')!);
+    provider.update.mockRejectedValueOnce(
+      Object.assign(new Error('bad'), { name: 'ValidationError', $metadata: { httpStatusCode: 400 } })
+    );
+    provider.create.mockClear();
+    expect(await run()).toBeInstanceOf(Error);
+    expect(journaled()).toHaveLength(1);
+    expect(world.tags).toHaveLength(1);
+    expect(await run()).toBeUndefined();
+    expect(world.description).toBe('v1');
+    expect(provider.create).not.toHaveBeenCalled();
+  });
+
+  it('re-creates without the tag when the caller may not tag', async () => {
+    install();
+    const make = provider.create.getMockImplementation()!;
+    provider.create.mockImplementation(async (logicalId: string, type: string, props: Bag) => {
+      if (props['Tags'] !== undefined) {
+        throw new ProvisioningError(
+          'not authorized to perform: iam:TagRole',
+          TYPE,
+          logicalId,
+          ID,
+          Object.assign(new Error('denied'), {
+            name: 'AccessDenied',
+            $metadata: { httpStatusCode: 403 },
+          })
+        );
+      }
+      return await make(logicalId, type, props);
+    });
+    expect(await run()).toBeUndefined();
+    expect(provider.create).toHaveBeenCalledTimes(2);
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(world.segments).toEqual([]);
+  });
+
+  it('does not resend a create refused for another reason', async () => {
+    install();
+    provider.create.mockRejectedValue(
+      new ProvisioningError(
+        'bad',
+        TYPE,
+        'R',
+        ID,
+        Object.assign(new Error('bad'), { name: 'MalformedPolicyDocument', $metadata: { httpStatusCode: 400 } })
+      )
+    );
+    expect(await run()).toBeInstanceOf(Error);
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed tag removal only warns', async () => {
+    install();
+    provider.update.mockRejectedValue(
+      Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } })
+    );
+    expect(await run()).toBeUndefined();
+    expect(world.segments).toEqual([]);
+    expect(warned()).toContain(`could not remove the tag ${MARKER} from the re-created R`);
   });
 });

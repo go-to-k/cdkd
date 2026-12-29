@@ -123,6 +123,8 @@ describe("a provider's delete-first re-create whose create fails after the delet
     await expect(h.deploy({ entry: 'provider-delete-first' })).rejects.toThrow();
     const op = failedLink(h);
     expect(op.oldDeletedBeforeCreate).toBe(true);
+    // go-to-k/cdkd#9625: the token its re-create is tagged with, durable before any rollback.
+    expect(journalRoundTrip(op).recreateToken).toMatch(/^[0-9a-f-]{36}$/);
     expect(op.updatedViaSdk).toBeUndefined();
     expect(op.replacementAttempt).toBeUndefined();
   });

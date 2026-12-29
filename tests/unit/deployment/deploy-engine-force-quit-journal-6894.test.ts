@@ -615,6 +615,7 @@ describe('inFlightOperationsAsFailed', () => {
       // Its replacement already deleted the old resource: `--revert-failed`
       // takes the skip-failed-replaced-deleted path, not an update to it.
       oldDeletedBeforeCreate: true,
+      recreateToken: expect.stringMatching(/^[0-9a-f-]{36}$/),
       replacementAttempt: 'old-delete-sent',
     });
     expect(deleted).not.toHaveProperty('replacementAttempt');
