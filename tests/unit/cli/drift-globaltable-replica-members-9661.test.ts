@@ -152,13 +152,21 @@ beforeEach(() => {
 });
 afterEach(() => exit.mockRestore());
 
-async function run(command: ReturnType<typeof createDriftCommand>, args: string[]) {
-  command.exitOverride();
-  return exitOf(exit as never, () =>
-    command.parseAsync([...args, '--state-bucket', 'b', '--region', LOCAL], { from: 'user' })
-  );
+const COMMON = ['--state-bucket', 'b', '--region', LOCAL];
+async function drift(...mode: string[]) {
+  const cmd = createDriftCommand();
+  cmd.exitOverride();
+  return exitOf(exit as never, async () => {
+    await cmd.parseAsync(['TestStack', ...COMMON, ...mode], { from: 'user' });
+  });
 }
-const drift = (...mode: string[]) => run(createDriftCommand(), ['TestStack', ...mode]);
+async function refreshObserved() {
+  const cmd = createStateCommand();
+  cmd.exitOverride();
+  return exitOf(exit as never, async () => {
+    await cmd.parseAsync(['refresh-observed', 'TestStack', '--stack-region', LOCAL, '--yes', ...COMMON], { from: 'user' });
+  });
+}
 const code = async (...mode: string[]): Promise<number> => (await drift(...mode)).code;
 
 const MODE = 'GlobalTableSettingsReplicationMode';
@@ -247,13 +255,11 @@ describe.each(Object.keys(BASELINES) as Baseline[])('%s', (baseline) => {
     });
 
     it('are read by state refresh-observed, which keeps an edit in sight', async () => {
-      const refresh = () =>
-        run(createStateCommand(), ['refresh-observed', 'TestStack', '--stack-region', LOCAL, '--yes']);
-      expect((await refresh()).code).toBe(0);
+      expect((await refreshObserved()).code).toBe(0);
       expect(observedIn(region)).toMatchObject(withStreamTags(byKey(declared)));
       expect(await code()).toBe(0);
       setStreamTags(region, tag('team', 'hand'));
-      expect((await refresh()).code).toBe(0);
+      expect((await refreshObserved()).code).toBe(0);
       expect(await code()).toBe(1);
     });
 
