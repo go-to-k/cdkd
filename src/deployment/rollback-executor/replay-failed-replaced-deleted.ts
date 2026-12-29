@@ -64,10 +64,10 @@ import {
   recreateMarkerOf,
   refusedForItsMarker,
   removeRecreateMarker,
-  withoutRecreateMarker,
   withRecreateMarker,
   type MarkedCopyScope,
 } from './recreate-marker.js';
+import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
@@ -307,22 +307,6 @@ export async function recreateFailedReplacedDeleted(
     isInterrupted: s.options.isInterrupted,
   });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
-  const sendCreate = (properties: Record<string, unknown>): ReturnType<typeof provider.create> =>
-    inOriginalPrefix(() =>
-      withCurrentResourceSecrets(secrets, () =>
-        provider.create(
-          op.logicalId,
-          oldType,
-          properties,
-          replayingStateCreateContext(
-            secrets,
-            prev.typedPayloadLeaves,
-            prev.customResourceStackId,
-            prev.observedProperties
-          )
-        )
-      )
-    );
   let createResult: Awaited<ReturnType<typeof provider.create>>;
   try {
     createResult =
@@ -333,6 +317,24 @@ export async function recreateFailedReplacedDeleted(
         : await createWithRollbackRetry(
             provider,
             async () => {
+              const sendCreate = (
+                properties: Record<string, unknown>
+              ): ReturnType<typeof provider.create> =>
+                inOriginalPrefix(() =>
+                  withCurrentResourceSecrets(secrets, () =>
+                    provider.create(
+                      op.logicalId,
+                      oldType,
+                      properties,
+                      replayingStateCreateContext(
+                        secrets,
+                        prev.typedPayloadLeaves,
+                        prev.customResourceStackId,
+                        prev.observedProperties
+                      )
+                    )
+                  )
+                );
               if (markedProps === undefined) return await sendCreate(createProps());
               try {
                 return await sendCreate({ ...markedProps });
@@ -404,8 +406,10 @@ export async function recreateFailedReplacedDeleted(
     observedCaptureMissed: _staleCaptureMissed,
     ...prevRecord
   } = prev;
-  const restoredProperties =
-    recordedPropertiesAfterReplayCreate(prevRecord, createResult) ?? prev.properties;
+  const restoredProperties = withoutRecreateMarkerTag(
+    recordedPropertiesAfterReplayCreate(prevRecord, createResult) ?? prev.properties,
+    Object.hasOwn(prev.properties, 'Tags')
+  );
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(
       redactRollbackRecord(
@@ -458,10 +462,6 @@ export async function recreateFailedReplacedDeleted(
       }
     );
   }
-  stateResources[op.logicalId] = withoutRecreateMarker(
-    stateResources[op.logicalId]!,
-    Object.hasOwn(prev.properties, 'Tags')
-  );
   if (markedCopy === undefined) {
     logger.info(
       safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} re-created as ${mask(String(displayPhysicalId(oldType, createResult.physicalId)))}`

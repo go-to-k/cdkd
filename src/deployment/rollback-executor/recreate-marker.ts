@@ -27,10 +27,10 @@ import {
   rerunRollbackPhrase,
   shownLogicalId,
 } from './messages.js';
+import { isRecreateMarkerTag, RECREATE_MARKER_TAG_KEY } from './recreate-marker-tag.js';
 import { updateWithRollbackRetry } from './replay-retry.js';
+import { restoredObservedContext } from './restored-observed-context.js';
 import type { FailedOperation, RollbackExecutorContext } from './types.js';
-
-export const RECREATE_MARKER_TAG_KEY = 'cdkd:rollback-recreate';
 
 const MAX_TAGS = 50;
 
@@ -85,34 +85,6 @@ export function withRecreateMarker(
   return { ...properties, Tags: [...tags, { Key: RECREATE_MARKER_TAG_KEY, Value: token }] };
 }
 
-/** `declares`: whether the template's own bag has the key; without it an emptied list is dropped. */
-function withoutMarkerTag(
-  bag: Record<string, unknown>,
-  declares: boolean
-): Record<string, unknown> {
-  const tags = bag['Tags'];
-  if (!Array.isArray(tags) || !tags.some(isMarkerTag)) return bag;
-  const { Tags: _marked, ...rest } = bag;
-  const kept = tags.filter((tag) => !isMarkerTag(tag));
-  return kept.length > 0 || declares ? { ...rest, Tags: kept } : rest;
-}
-
-/** The marker is cdkd's own and short-lived: neither the record nor its drift baseline names it. */
-export function withoutRecreateMarker(record: ResourceState, declaresTags: boolean): ResourceState {
-  const { observedProperties } = record;
-  return {
-    ...record,
-    properties: withoutMarkerTag(record.properties, declaresTags),
-    ...(observedProperties !== undefined && {
-      observedProperties: withoutMarkerTag(observedProperties, true),
-    }),
-  };
-}
-
-function isMarkerTag(tag: unknown): boolean {
-  return (tag as { Key?: unknown } | null)?.Key === RECREATE_MARKER_TAG_KEY;
-}
-
 /** Whether the live resource carries `token`. Any read that cannot say answers false: no proof. */
 export async function carriesRecreateMarker(
   provider: ResourceProvider,
@@ -133,7 +105,7 @@ export async function carriesRecreateMarker(
       : undefined;
   return (
     Array.isArray(tags) &&
-    tags.some((tag) => isMarkerTag(tag) && (tag as { Value?: unknown }).Value === token)
+    tags.some((tag) => isRecreateMarkerTag(tag) && (tag as { Value?: unknown }).Value === token)
   );
 }
 
@@ -240,13 +212,19 @@ const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Code']);
 
 async function inTransition(s: MarkedCopyScope, names: ReadonlySet<string>): Promise<boolean> {
   const { provider, physicalId, op, oldType, desired } = s;
-  const read =
-    provider.unsettledInTransition !== undefined
-      ? () => provider.unsettledInTransition!(physicalId, op.logicalId, oldType, names, desired)
-      : provider.ownUpdateInTransition !== undefined
-        ? () => provider.ownUpdateInTransition!(physicalId, oldType, names)
-        : undefined;
-  return read !== undefined && (await withGuardReadRetry(read, op.logicalId)).size > 0;
+  if (provider.unsettledInTransition !== undefined) {
+    const moving = await withGuardReadRetry(
+      () => provider.unsettledInTransition!(physicalId, op.logicalId, oldType, names, desired),
+      op.logicalId
+    );
+    return moving.size > 0;
+  }
+  if (provider.ownUpdateInTransition === undefined) return false;
+  const moving = await withGuardReadRetry(
+    () => provider.ownUpdateInTransition!(physicalId, oldType, names),
+    op.logicalId
+  );
+  return moving.size > 0;
 }
 
 /** The attributes the old record held, read again: the copy's can differ from the deleted one's. */
@@ -255,15 +233,19 @@ async function liveAttributes(
   identity: string | undefined
 ): Promise<Record<string, unknown>> {
   const { provider, physicalId, oldType, op, prev } = s;
-  const found = await withCurrentResourceSecrets(s.secrets, async () =>
-    provider.import?.({
-      logicalId: op.logicalId,
-      resourceType: oldType,
-      stackName: s.stackName,
-      region: s.ctx.region,
-      properties: s.desired,
-      knownPhysicalId: physicalId,
-    })
+  const found = await withCurrentResourceSecrets(s.secrets, () =>
+    withGuardReadRetry(
+      async () =>
+        provider.import?.({
+          logicalId: op.logicalId,
+          resourceType: oldType,
+          stackName: s.stackName,
+          region: s.ctx.region,
+          properties: s.desired,
+          knownPhysicalId: physicalId,
+        }),
+      op.logicalId
+    )
   );
   const attributes: Record<string, unknown> =
     found?.physicalId === physicalId ? { ...found.attributes } : {};
@@ -284,26 +266,28 @@ function sendUpdate(
   desired: Record<string, unknown>,
   previous: Record<string, unknown>
 ): ReturnType<typeof updateWithRollbackRetry> {
+  const { op, ctx } = s;
   return updateWithRollbackRetry(
     s.provider,
     [
-      s.op.logicalId,
+      op.logicalId,
       s.physicalId,
       s.oldType,
       desired,
       previous,
       {
         maskSecrets: createSecretMasker(s.secrets),
-        expectedRegion: s.ctx.region,
+        expectedRegion: ctx.region,
         replayingState: true,
+        ...restoredObservedContext(s.prev),
       },
     ],
-    s.op.logicalId,
-    s.ctx.logger,
+    op.logicalId,
+    ctx.logger,
     s.isInterrupted,
     s.secrets,
     s.mask,
-    s.ctx.logOnlyNeedlesFor?.(s.op.logicalId)
+    ctx.logOnlyNeedlesFor?.(op.logicalId)
   );
 }
 

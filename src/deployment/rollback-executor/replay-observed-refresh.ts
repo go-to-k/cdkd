@@ -1,3 +1,4 @@
+import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import {
   withDeclaredTagsWhereNeverRead,
   settleUnreadKeysAtCapture,
@@ -206,7 +207,7 @@ export async function withRefreshedObservedBaseline(
   const unreadIn = new WeakMap<object, ReadonlySet<string>>();
   const readLive = async (): Promise<Read> => {
     readContext.unreadKeys?.clear();
-    const answer = await withCurrentResourceSecrets(refresh.secrets, () =>
+    const live = await withCurrentResourceSecrets(refresh.secrets, () =>
       refresh.inScope(() =>
         readCurrentState(
           record.physicalId,
@@ -226,6 +227,10 @@ export async function withRefreshedObservedBaseline(
         )
       )
     );
+    const answer =
+      refresh.recreated === true && typeof live === 'object'
+        ? withoutRecreateMarkerTag(live, true)
+        : live;
     if (typeof answer === 'object') unreadIn.set(answer, new Set(readContext.unreadKeys));
     return answer;
   };

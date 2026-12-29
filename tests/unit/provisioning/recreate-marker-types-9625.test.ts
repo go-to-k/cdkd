@@ -43,10 +43,10 @@ import { CASES_IAM_SECRETS } from './sdk-wire-cases-iam-secrets.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
 import {
   carriesRecreateMarker,
-  RECREATE_MARKER_TAG_KEY,
   RECREATE_MARKER_TYPES,
   withRecreateMarker,
 } from '../../../src/deployment/rollback-executor/recreate-marker.js';
+import { RECREATE_MARKER_TAG_KEY } from '../../../src/deployment/rollback-executor/recreate-marker-tag.js';
 
 const TOKEN = '0b7c2f1e-token';
 
