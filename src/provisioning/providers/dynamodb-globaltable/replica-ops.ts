@@ -62,6 +62,7 @@ import {
   waitForKinesisPrecisionSettled,
   waitForKinesisUpdatable,
 } from '../dynamodb-settle-waits.js';
+import { recordTagWrite } from '../../tags-own-write-baseline.js';
 
 export async function deleteOldStreamPolicy(
   this: DynamoDBGlobalTableProvider,
@@ -392,11 +393,18 @@ export async function sendReplicaSettingOp(
       await send(() =>
         client.send(new UntagResourceCommand({ ResourceArn: arn, TagKeys: op.keys }))
       );
+      recordTagWrite('AWS::DynamoDB::GlobalTable', arn, [], op.keys);
       break;
     }
     case 'tagStream': {
       const arn = await arnFor('streamArn');
       await send(() => client.send(new TagResourceCommand({ ResourceArn: arn, Tags: op.tags })));
+      recordTagWrite(
+        'AWS::DynamoDB::GlobalTable',
+        arn,
+        op.tags.map(({ Key, Value }) => [Key, Value] as const),
+        []
+      );
       break;
     }
   }

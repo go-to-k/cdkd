@@ -119,7 +119,7 @@ export async function update(
     ...declaredReplicaRegions(previousProperties),
   ]);
   clearTagWrites('AWS::DynamoDB::GlobalTable', (arn) =>
-    isDynamoDBTableArnIn(arn, physicalId, replicaRegions)
+    isDynamoDBTableArnIn(arn.split('/stream/')[0]!, physicalId, replicaRegions)
   );
   const left = { names: new Set<string>(), items: new Map<string, Set<string>>() };
   // Async-local scope: only sends inside this update mark unsettled keys, and concurrent updates

@@ -417,7 +417,9 @@ export function planReplicaSettingOps(
     const hadTags =
       options.streamReplaced === true ? { kind: 'tags' as const, tags: [] } : readStreamTags(prev);
     const plan = planTagDiff(hadTags.kind === 'tags' ? hadTags.tags : [], wantTags.tags);
-    if (plan.remove.length > 0 && removes('streamTags')) {
+    const stream = desired?.[REPLICA_STREAM_KEY];
+    const listed = isPlainObject(stream) && Array.isArray(stream['Tags']);
+    if (plan.remove.length > 0 && (listed || removes('streamTags'))) {
       ops.push({ kind: 'untagStream', keys: plan.remove });
     }
     if (plan.set.size > 0) {
