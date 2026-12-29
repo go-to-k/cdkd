@@ -43,24 +43,23 @@ aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identit
           r=substr(n,1,RLENGTH); if (!(r in g)) {o[++c]=r; d[r]=$1}
           g[r]=g[r]" "substr(n,RLENGTH+1)}
          END {for (i=1; i<=c; i++) print d[o[i]], o[i]":"g[o[i]]}'   # one line per run
-gh issue list --state all --label bug --search "hunt in:body created:>=${SINCE} sort:created-desc" --limit 100
-gh pr list --state all --search "hunt in:body created:>=${SINCE} sort:created-desc" --limit 100
-gh pr list --state merged --search "fix in:title" --limit 50
+gh issue list --state all --label bug --search "hunt in:body created:>=${SINCE} sort:created-desc" --limit 500
+gh pr list --state all --search "hunt in:body created:>=${SINCE} sort:created-desc" --limit 500
+gh pr list --state merged --search "fix in:title sort:created-desc" --limit 50
 ```
 
-**Start with 3–5 distinct ways cdkd could fail per round.** Honor the area
-hint. For at least two, read the relevant implementation or a recent fix.
-Name the code path, the assumption it makes, a common app or operation
-order that could break it and the symptom you expect. Try another caller
-of a patched path, or challenge a promise in `docs/`.
+**Plan 3–5 common, untested patterns per round.** Honor the area hint.
+For each, name a code path, its assumption, what could break it and the
+expected symptom. Ground at least two in source or a recent patch. Try a
+different caller of a fix or challenge a promise in `docs/`.
 
-**Count each assumption once**, even across types. Before scaffolding,
-write the state transitions that trigger each suspected failure. Ignore
-cosmetic changes to services, values or flags, routine checks and §4
-probes. Update → hand edit → revert or accept counts once. Unless the
-hint fixes the sequence, replace repeats within and across rounds until
-3–5 distinct sequences remain. Vary families and avoid recent family/path
-pairs where the hint allows.
+**Each pattern needs a distinct assumption and triggering sequence.**
+Before scaffolding, compare state transitions within and across rounds.
+Ignore cosmetic service, value or flag changes, routine checks and
+mandatory §4 probes. Update → hand edit → revert or accept counts once.
+Keep focused probes across types together. Replace repeats until 3–5
+remain. A hint can fix the sequence. Where it allows, vary
+families and operations from recent hunts and avoid repeating their pairs.
 
 Prioritize deploy, destroy, `diff` and `drift --revert`. Check
 `node dist/cli.js --help` and each command's `--help` for unused options.
@@ -186,9 +185,9 @@ anything found during destroy. Finish §5 (`verify` then `clear`) every round.
 - **No confirmed bug after three rounds** ends the hunt. Report coverage
   and results.
 - **Otherwise** repeat §§1–5 in this session. Change hypotheses and tactics
-  based on what passed. After a clean replacement, try failing a dependent
-  mid-deploy. Keep the run id, synthesize fresh assemblies and register
-  new stacks before deploy.
+  based on what passed. For example, after a clean replacement, fail a
+  dependent mid-deploy. Keep the run id, synthesize fresh assemblies and
+  register new stacks before deploy.
 
 **A finding, an exposure included, is a bug only if all three hold** (policy:
 [What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):
