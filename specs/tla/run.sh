@@ -286,9 +286,9 @@ BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-
 # created-replay/CdkdCreatedReplay.tla (#9344).
 CI_CONFIGS="$CI_CONFIGS created-replay/R"
 BUG_CONFIGS="$BUG_CONFIGS created-replay/R-prefix:NoResendOverOwn"
-# generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133).
+# generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133, #9704).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
-BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
+BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-strategy-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-moved-prefix:RefusedCreateKeepsOld generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"

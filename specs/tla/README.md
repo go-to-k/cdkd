@@ -579,10 +579,12 @@ the model changed so that an invariant that held on main no longer does.
 | `superseded-entries/E-destroy-prefix` | as E-destroy with `LiveHolders <- StartHolders` (main before #9676: the holders are the records the destroy started with) | DestroyLeavesNothing | **violated: #9676**, pre-fix witness |
 | `replacement-holder/H` | `Scoped = TRUE`. Only the replacing call can use its old record, and only if the old copy is still present, has the same type and is to be replaced | HolderScope | holds (CI) — #8236 fixed |
 | `replacement-holder/H-prefix` | `Scoped = FALSE`. The holder check sees only settled records | HolderScope | **violated: #8236**, pre-fix witness |
-| `generated-name-order/N` | all three switches `TRUE` (main): the old resource holds the current generated name, the next one, an imported one, or one ending in it (after any text, or after the catalog id); the next name free or taken | RefusedCreateKeepsOld, FailsOnlyWhenTaken | holds (CI) — #9017 fixed |
+| `generated-name-order/N` | all switches `TRUE` (main): the old resource holds the current generated name, the next one, an imported one, or one ending in it (after any text, or after the catalog id); the next name free or taken | RefusedCreateKeepsOld, FailsOnlyWhenTaken | holds (CI) — #9017 fixed |
 | `generated-name-order/N-prefix` | `SeesNested = FALSE`: a nested name was not seen to move, so the old resource was deleted first | RefusedCreateKeepsOld | **violated: #9017**, pre-fix witness |
 | `generated-name-order/N-order-prefix` | `OrderReadsWholeName = FALSE`: the order reads an id ending in the next name as holding it | RefusedCreateKeepsOld | **violated: #9017**, found in review |
 | `generated-name-order/N-holder-prefix` | `HolderReadsWholeName = FALSE`: `--replace` reads it so after a refused create-first | RefusedCreateKeepsOld | **violated: #9017**, found in review |
+| `generated-name-order/N-strategy-prefix` | `ReadsStrategy = FALSE`: a type CloudFormation deletes first, holding no name, is refused after its create-first collides with the old copy | FailsOnlyWhenTaken | **violated: #9704**, pre-fix witness |
+| `generated-name-order/N-slot-moved-prefix` | `SeesSlotMoved = FALSE`: such a type deletes the old copy although the template asks for a slot another resource holds | RefusedCreateKeepsOld | **violated**, the check left out |
 | `ecs-drain/D` | `Ordered = TRUE` (main) | NoStuckDrain | holds (CI) — #9128 fixed |
 | `ecs-drain/D-prefix` | `Ordered = FALSE` (main before #9128: the routes go beside the service) | NoStuckDrain | **violated: #9128**, pre-fix witness |
 | `ecs-protection/E` | `Fix = OwnerCheck = TaskCheck = TRUE` (main) | NoStuckGroup, NoKilledTask, NoStrippedProtection | holds (CI) — #9123 fixed |

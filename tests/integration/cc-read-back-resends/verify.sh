@@ -187,6 +187,11 @@ assert_read_model_resends() { # phase
   local keys='["inherited","own"]'
   [ "$1" != untagged ] || keys='["own"]'
   assert_model TwinChild ".Description == \$phase and (.PropertyDefinitions | keys) == ${keys}" --arg phase "$1"
+  local tags='{Probe: $phase}'
+  [ "$1" != untagged ] || tags='{}'
+  # The premise: the read model holds members the template does not declare.
+  assert_model TwinUsed "(.Tags // {}) == ${tags} and .IsSingleton == false and .PropertyDefinitions.own.IsTimeSeries == false" \
+    --arg phase "$1"
 }
 assert_feature_group() { # sorted features, throughput mode, each capacity or null
   local want live
@@ -213,7 +218,7 @@ update_with_second_call() { # phase, sent property; the output is shown either w
 unset CDKD_TEST_UPDATE
 echo "==> Create the pool and the stream, then move both to Cloud Control"
 deploy
-IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
+IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild TwinUsed; do state "${r}" | jq -er '.physicalId'; done)"
 INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 deploy --recreate-via-cc-api Pool --recreate-via-cc-api Stream --recreate-via-cc-api Resolver \
   --force-stateful-recreation
@@ -243,7 +248,7 @@ echo "==> Remove the tags and the inheritance: AWS refuses each update with the 
 update_with_second_call untagged ThroughputConfig
 assert_feature_group "added id ts" Provisioned 1
 assert_read_model_resends untagged
-KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
+KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild TwinUsed; do state "${r}" | jq -er '.physicalId'; done)"
 [ "${KEPT_IDS}" = "${IDS}" ] || fail "a resource was replaced: ${IDS} -> ${KEPT_IDS}"
 
 echo "==> Destroy and verify cleanup"
