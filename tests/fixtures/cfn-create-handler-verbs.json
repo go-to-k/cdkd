@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-24",
+  "generatedAt": "2026-12-29",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -427,6 +427,8 @@
     "AWS::Config::RemediationConfiguration": ["config:Put","iam:Create","iam:Pass"],
     "AWS::Config::StoredQuery": ["config:Put"],
     "AWS::Connect::AgentStatus": ["connect:Create"],
+    "AWS::Connect::AnalyticsDashboard": ["connect:Create"],
+    "AWS::Connect::AnalyticsWidget": ["connect:Create"],
     "AWS::Connect::ApprovedOrigin": ["connect:Associate"],
     "AWS::Connect::ContactFlow": ["connect:Create"],
     "AWS::Connect::ContactFlowModule": ["connect:Create"],

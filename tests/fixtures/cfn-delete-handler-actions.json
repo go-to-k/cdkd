@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-24",
+  "generatedAt": "2026-12-29",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -427,6 +427,8 @@
     "AWS::Config::RemediationConfiguration": ["config:DeleteRemediationConfiguration"],
     "AWS::Config::StoredQuery": ["config:DeleteStoredQuery","config:UntagResource"],
     "AWS::Connect::AgentStatus": [],
+    "AWS::Connect::AnalyticsDashboard": ["connect:DeleteAnalyticsDashboard","connect:UntagResource"],
+    "AWS::Connect::AnalyticsWidget": ["connect:DeleteAnalyticsWidget","connect:UntagResource"],
     "AWS::Connect::ApprovedOrigin": ["connect:DisassociateApprovedOrigin","connect:ListApprovedOrigins"],
     "AWS::Connect::ContactFlow": ["connect:DeleteContactFlow","connect:UntagResource"],
     "AWS::Connect::ContactFlowModule": ["connect:DeleteContactFlowModule","connect:UntagResource"],
@@ -588,7 +590,7 @@
     "AWS::DocDB::GlobalCluster": ["rds:DeleteGlobalCluster","rds:DescribeDBClusters","rds:DescribeGlobalClusters","rds:RemoveFromGlobalCluster"],
     "AWS::DocDBElastic::Cluster": ["docdb-elastic:DeleteCluster","docdb-elastic:GetCluster","ec2:DeleteVpcEndpoints","ec2:DescribeAvailabilityZones","ec2:DescribeSecurityGroups","ec2:DescribeSubnets","ec2:DescribeVpcAttribute","ec2:DescribeVpcEndpoints","ec2:DescribeVpcs","ec2:ModifyVpcEndpoint"],
     "AWS::DocDBElastic::ClusterSnapshot": ["docdb-elastic:DeleteClusterSnapshot","docdb-elastic:GetClusterSnapshot"],
-    "AWS::DynamoDB::GlobalTable": ["application-autoscaling:DeleteScalingPolicy","application-autoscaling:DeleteScheduledAction","application-autoscaling:DeregisterScalableTarget","application-autoscaling:Describe*","application-autoscaling:PutScalingPolicy","application-autoscaling:PutScheduledAction","application-autoscaling:RegisterScalableTarget","dynamodb:DeleteTable","dynamodb:Describe*"],
+    "AWS::DynamoDB::GlobalTable": ["application-autoscaling:DeleteScalingPolicy","application-autoscaling:DeleteScheduledAction","application-autoscaling:DeregisterScalableTarget","application-autoscaling:Describe*","application-autoscaling:PutScalingPolicy","application-autoscaling:PutScheduledAction","application-autoscaling:RegisterScalableTarget","dynamodb:DeleteGlobalTableWitness","dynamodb:DeleteTable","dynamodb:DeleteTableReplica","dynamodb:Describe*","dynamodb:UpdateTable"],
     "AWS::DynamoDB::Table": ["dynamodb:DeleteTable","dynamodb:DescribeTable"],
     "AWS::EC2::ApplicationStatusCheck": ["ec2:DeleteApplicationStatusCheck","ec2:DescribeApplicationStatusChecks","ec2:DescribeTags"],
     "AWS::EC2::CapacityManagerDataExport": ["ec2:DeleteCapacityManagerDataExport","ec2:DeleteTags","ec2:DescribeCapacityManagerDataExports"],
