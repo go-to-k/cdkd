@@ -644,6 +644,19 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(listed(result)).toEqual(left);
     });
 
+    it('keeps what that record does not need gone first when it goes after the turn of the copy', async () => {
+      const result = await deploy(makeEngine(), {
+        removed: ['D', 'H', 'Pol'],
+        deps: { D: ['Pol'] },
+        superseded: ['Pol-1'],
+        oldCopy: uses({ 'Pol-1': ['D', 'H'] }),
+      });
+      expect(deletes()).toEqual(['delete D', 'delete Pol']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept']);
+      expect(result.actualCounts['deleteSkipped']).toBe(1);
+      expect(listed(result)).toEqual(['Pol-1']);
+    });
+
     it("stays pending on a nested child's row when that record went after its turn", async () => {
       const queue = new NestedCleanupQueue();
       const result = await withNestedCleanupQueue(queue, () =>

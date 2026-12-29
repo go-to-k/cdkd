@@ -56,6 +56,8 @@ export interface CleanupRemovals {
   readonly unsent: (logicalIds: readonly string[]) => void;
   /** Whether this pass is done with the removal, deleted or not. */
   readonly finished: (logicalId: string) => boolean;
+  /** Called once the delete of an old copy this deploy replaced was tried. */
+  readonly oldCopyTried?: (logicalId: string) => void;
 }
 
 export interface NestedCleanups extends NestedCleanupRows {
@@ -214,7 +216,8 @@ async function runCleanupDag(
       return job.removal.remove(job.waitedFor);
     }
     pending.delete(job.logicalId);
-    return retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    await retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    removals?.oldCopyTried?.(job.logicalId);
   };
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),

@@ -109,11 +109,22 @@ export async function runCleanupPhase(
       remove: async () => {
         await retryCarried!(entry);
         if (removals !== undefined && stillListed(entry)) {
-          holdRemovalsOfRowLeft(entry, resources, removals);
+          holdRemovalsOfRowLeft(entry, resources, removals, waiting);
         }
       },
     };
   });
+  const oldCopyTried = (logicalId: string): void => {
+    const row = engine.replacementRun.supersededEntries.get(logicalId);
+    if (
+      row !== undefined &&
+      removals !== undefined &&
+      isCustomResourceType(row.state.resourceType)
+    ) {
+      holdRemovalsOfKeptRows([row], removals);
+    }
+  };
+  const waiting = new Set(carriedCopies.flatMap((copy) => copy.follows ?? []));
   try {
     await retryDeferredReplacedDeletes(
       engine.replacementRun,
@@ -121,7 +132,7 @@ export async function runCleanupPhase(
       stackName,
       counts,
       carriedCopies,
-      removals,
+      removals && { ...removals, oldCopyTried },
       below && {
         rows: below.rows,
         dependenciesOf: (id) => (Object.hasOwn(previous, id) ? dependenciesOf(previous[id]) : []),
@@ -155,7 +166,8 @@ function dependenciesOf(record: ResourceState | undefined): string[] {
  */
 export function holdRemovalsOfKeptRows(
   keptRows: readonly SupersededResourceRecord[],
-  removals: Omit<CleanupRemovals, 'finished'> & { held: Map<string, string> }
+  removals: Omit<CleanupRemovals, 'finished'> & { held: Map<string, string> },
+  except: ReadonlySet<string> = new Set()
 ): void {
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   for (const row of keptRows) {
@@ -187,26 +199,38 @@ export function holdRemovalsOfKeptRows(
         }
       }
     }
-    for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
+    for (const dep of uses) {
+      if (!removals.held.has(dep) && !except.has(dep)) removals.held.set(dep, row.logicalId);
+    }
   }
 }
 
 /**
- * Holds what an old copy left in state uses: one still waiting after the removals it waits for were
- * tried, or a custom resource whose own delete failed. A record that stays, or whose turn has not
- * come, holds nothing: that could keep both for good.
+ * Holds what an old copy left in state uses: one still waiting for a removal of this pass, or a
+ * custom resource whose own delete failed. Never what a removal some copy (`awaitedByAny`) still
+ * waits for needs gone first, and nothing for a record that stays: that could keep both for good.
  */
 function holdRemovalsOfRowLeft(
   row: SupersededResourceRecord,
   resources: Record<string, ResourceState>,
-  removals: CleanupRemovals & { held: Map<string, string> }
+  removals: CleanupRemovals & { held: Map<string, string> },
+  awaitedByAny: ReadonlySet<string>
 ): void {
   const awaited = supersededWaitsFor(row, resources);
+  const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   const holds =
     awaited.length > 0
-      ? awaited.every((id) => removals.finished(id))
+      ? awaited.every((id) => removed.has(id))
       : isCustomResourceType(row.state.resourceType);
-  if (holds) holdRemovalsOfKeptRows([row], removals);
+  if (!holds) return;
+  const neededGone = new Set<string>();
+  const queue = [...awaitedByAny].filter((id) => !removals.finished(id));
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    if (neededGone.has(id)) continue;
+    neededGone.add(id);
+    queue.push(...(removals.order.get(id) ?? []));
+  }
+  holdRemovalsOfKeptRows([row], removals, neededGone);
 }
 
 /**
