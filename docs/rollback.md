@@ -76,6 +76,15 @@ command if `cdkd drift` reports it.
 | Deleted the resource | Cannot restore it; warns and moves on |
 | Not touched the resource | Leaves it alone |
 
+Every delete the rollback sends is checked again just before it is sent
+against the copies this rollback left in AWS without a record (a new copy or
+a custom resource's moved-off id whose delete failed or was held, a failed
+re-create's leftover), and against a moved-off id it has not yet decided. When
+one of them still reads what would be deleted, the delete is not sent: the
+rollback keeps that resource and warns, naming the reader. A copy left by a
+`Retain` or `Snapshot` policy or by `--orphan` does not hold a replacement's
+new copy or a created resource, as in CloudFormation.
+
 When the rollback does not restore a replaced resource (its reversal failed or
 was refused, a copy the rollback keeps still reads its new one, or `--orphan`
 names it), a
