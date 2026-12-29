@@ -126,7 +126,7 @@ CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 # cc-update-settle/CdkdCcUpdateSettle.tla (#8748).
 CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
 BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
-BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete"
+BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete cc-delete-settle/D-parent-gone-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R in-update-replace/R-retain"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R-delete-first in-update-replace/R-retain-delete-first"

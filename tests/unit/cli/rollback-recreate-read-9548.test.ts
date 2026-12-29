@@ -519,6 +519,23 @@ describe('a re-run proves a copy by the tag its re-create carried (#9625)', () =
     expect(infos()).not.toContain('Rollback: re-creating R');
   });
 
+  it('records what the completing update could not finish as unsettled', async () => {
+    install();
+    await run();
+    restore(snapshots.find((s) => s.after === 'create')!);
+    const send = provider.update.getMockImplementation()!;
+    provider.update.mockImplementationOnce(async (...args: Parameters<typeof send>) => ({
+      ...(await send(...args)),
+      leftUnsettled: ['Description'],
+      leftUnsettledItems: { Description: ['part'] },
+    }));
+    expect(await run()).toBeUndefined();
+    expect(world.state!.resources['R']).toMatchObject({
+      unsettledProperties: ['Description'],
+      unsettledItems: { Description: ['part'] },
+    });
+  });
+
   it('sends no completing update for a complete copy', async () => {
     install();
     await run();

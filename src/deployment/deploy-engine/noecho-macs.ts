@@ -98,7 +98,8 @@ export async function passedSecretMacEntriesFor(
   engine: Pick<DeployEngine, 'noEchoRun'>,
   logicalId: string,
   fingerprinter: BindingFingerprinter | undefined,
-  stampable: Readonly<Record<string, string>> | undefined
+  stampable: Readonly<Record<string, string>> | undefined,
+  createKey = true
 ): Promise<void> {
   const run = engine.noEchoRun;
   run.passedSecretMacEntries.delete(logicalId);
@@ -108,10 +109,7 @@ export async function passedSecretMacEntriesFor(
   for (const [key, stamped] of Object.entries(stampable)) {
     const bound = await fingerprinter.passedSecretBinding(key).catch(() => undefined);
     if (bound?.fingerprint === undefined || bound.fingerprint !== stamped) continue;
-    const macs = noEchoValueMacsFor(
-      bound.parameters,
-      await run.noEchoMacs.macs({ createKey: true })
-    );
+    const macs = noEchoValueMacsFor(bound.parameters, await run.noEchoMacs.macs({ createKey }));
     if (macs !== undefined) entries.set(key, { fingerprint: bound.fingerprint, macs });
   }
   if (entries.size > 0) run.passedSecretMacEntries.set(logicalId, entries);

@@ -20,6 +20,7 @@ import {
 import {
   create,
   createPreflight,
+  planOutputs,
   update,
   revertFromChildJournal,
 } from './nested-stack/create-update.js';
@@ -170,7 +171,8 @@ export class NestedStackProvider implements ResourceProvider {
     childTemplate: CloudFormationTemplate,
     childParameters: Record<string, string>,
     grandchildTemplates: Record<string, string>,
-    rowTags?: unknown
+    rowTags?: unknown,
+    onOutputsPlanned?: (staying: ReadonlyMap<string, unknown>) => void
   ): Promise<number> {
     return runChildDeploy.call(
       this,
@@ -181,8 +183,17 @@ export class NestedStackProvider implements ResourceProvider {
       childTemplate,
       childParameters,
       grandchildTemplates,
-      rowTags
+      rowTags,
+      onOutputsPlanned
     );
+  }
+
+  planOutputs(
+    logicalId: string,
+    properties: Record<string, unknown>,
+    changesAlongside: boolean
+  ): Promise<ReadonlyMap<string, unknown> | undefined> {
+    return planOutputs.call(this, logicalId, properties, changesAlongside);
   }
 
   readChildOutputsAsAttributes(
