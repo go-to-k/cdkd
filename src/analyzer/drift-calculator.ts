@@ -7,6 +7,7 @@ import {
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { isBucketConfigurationList } from '../provisioning/positional-list-classification.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
@@ -133,7 +134,9 @@ export function calculateResourceDrift(
       ignore,
       union,
       unionPaths,
-      childNode(options?.sentScalarTypes, key)
+      childNode(options?.sentScalarTypes, key),
+      // S3 prefixes and IDs are literal even when they happen to parse as JSON.
+      isBucketConfigurationList(options?.resourceType, key) ? Object.is : undefined
     );
   }
   return drifts;
@@ -171,6 +174,7 @@ function diffAt(
   unionWalkObjects: boolean,
   unionWalkPaths: readonly string[],
   scalarNode: ScalarNode,
+  stringLeafEqual: ((a: string, b: string) => boolean) | undefined,
   shadow?: { readonly state: unknown; readonly aws: unknown }
 ): void {
   // JSON form so a readback `Date` equals the baseline's ISO string; pushed values stay the
@@ -181,12 +185,12 @@ function diffAt(
     stateForm = asStatementList(stateForm, awsForm);
     awsForm = asStatementList(awsForm, stateForm);
   }
-  if (deepEqual(stateForm, awsForm, undefined, scalarNode)) return;
+  if (deepEqual(stateForm, awsForm, stringLeafEqual, scalarNode)) return;
   if (
     !unionWalkObjects &&
     Array.isArray(stateForm) &&
     Array.isArray(awsForm) &&
-    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), undefined, scalarNode)
+    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), stringLeafEqual, scalarNode)
   ) {
     return;
   }
@@ -230,6 +234,7 @@ function diffAt(
         unionWalkObjects,
         unionWalkPaths,
         childNode(scalarNode, key),
+        stringLeafEqual,
         shadow === undefined ? undefined : childShadow(shadow, key)
       );
     }
