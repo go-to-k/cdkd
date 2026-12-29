@@ -17,6 +17,7 @@ import {
 } from '../../../analyzer/drift-calculator.js';
 import { METHOD_RESPONSE_PATHS } from '../../../deployment/secret-redaction/identity-keys.js';
 import { canonicalJson } from '../../../deployment/secret-redaction/noecho-leaves.js';
+import { hasPlainPrototype } from '../../../utils/own-keys.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import {
   readbackIdentityKeyFor,
@@ -217,23 +218,66 @@ export function derivedSecretPathsClause(record: ResourceState | undefined): str
   return pathsClause(record && unreadPositionsOf(record, derivedSecretCoordinatesOf(record)));
 }
 
+/** `*` for a masked or live scalar; lists as sets, since masked items have no order to compare. */
+function shapeOf(value: unknown, isLive: boolean): string {
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) => shapeOf(item, isLive))
+      .sort()
+      .join()}]`;
+  }
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'object' && hasPlainPrototype(value)) {
+    const members = Object.entries(value).filter(([, member]) => member !== undefined);
+    return `{${members
+      .map(([key, member]) => `${JSON.stringify(key)}:${shapeOf(member, isLive)}`)
+      .sort()
+      .join()}}`;
+  }
+  return isLive || isMaskLeaf(value) ? '*' : JSON.stringify(value);
+}
+
+/**
+ * Compares the read itself with the record: the steps before a comparison drop defaults and respell
+ * values on the live side only, as the recorded one is masked.
+ */
+function isReadAsRecorded(
+  change: PropertyDrift,
+  marked: readonly (readonly (string | number)[])[],
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): boolean {
+  if (change.stateValue !== undefined && !holdsMaskLeaf(change.stateValue)) return false;
+  const at = segmentsOf(change, marked);
+  if (!at || !marked.some((leaf) => leaf.every((segment, i) => segment === at[i]))) return false;
+  const recorded = valueAtCoordinate(baseline, at);
+  return (
+    holdsMaskLeaf(recorded) &&
+    shapeOf(recorded, false) === shapeOf(valueAtCoordinate(aws, at), true)
+  );
+}
+
 export function partitionMaskedEchoChanges(
   changes: PropertyDrift[],
   record: ResourceState,
-  baseline: Record<string, unknown>
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
 ): { kept: PropertyDrift[]; maskedEchoPaths: string[] } {
+  const marked = observedMaskedLeavesOf(record) ?? [];
+  const asRecorded = changes.filter((change) => isReadAsRecorded(change, marked, baseline, aws));
   const { kept, paths } = partitionMarkedMaskChanges(
-    changes,
-    observedMaskedLeavesOf(record),
+    changes.filter((change) => !asRecorded.includes(change)),
+    marked,
     record.properties ?? {},
     baseline,
     true
   );
-  return { kept, maskedEchoPaths: paths };
+  return { kept, maskedEchoPaths: [...asRecorded.map(({ path }) => path), ...paths] };
 }
 
+/** The position of a change at or above a marked one, or below one, which covers all it holds. */
 function segmentsOf(
-  path: string,
+  { path, keys = path.split('.') }: PropertyDrift,
   marked: readonly (readonly (string | number)[])[]
 ): (string | number)[] | undefined {
   for (const leaf of marked) {
@@ -243,6 +287,9 @@ function segmentsOf(
       if (typeof segment === 'number') break;
       spelled = k === 0 ? segment : `${spelled}.${segment}`;
       if (spelled === path) return leaf.slice(0, k + 1) as (string | number)[];
+    }
+    if (leaf.length < keys.length && leaf.every((segment, i) => segment === keys[i])) {
+      return [...keys];
     }
   }
   return undefined;
@@ -275,7 +322,7 @@ function partitionMarkedMaskChanges(
   const kept: PropertyDrift[] = [];
   const paths: string[] = [];
   for (const change of changes) {
-    const segmented = bySegments ? segmentsOf(change.path, marked) : undefined;
+    const segmented = bySegments ? segmentsOf(change, marked) : undefined;
     const coordinate: (string | number)[] = segmented ?? change.path.split('.');
     const touchesMarked =
       segmented !== undefined ||
@@ -285,6 +332,11 @@ function partitionMarkedMaskChanges(
           for (let i = 0; i < n; i++) if (leaf[i] !== coordinate[i]) return false;
           return true;
         }));
+    // Masks hide each text, not how many there are: an item or a key added below an entry is drift.
+    const hasShape =
+      segmented !== undefined &&
+      // A whole value masked as one text at the entry itself has no shape to compare.
+      isWithinMarked(isMaskLeaf(change.stateValue) ? segmented.slice(0, -1) : segmented);
     if (
       touchesMarked &&
       holdsMaskLeaf(change.stateValue) &&
@@ -296,7 +348,7 @@ function partitionMarkedMaskChanges(
         change.awsValue,
         SECRET_MASK,
         coordinate,
-        isMarked,
+        hasShape ? () => false : isMarked,
         isWithinMarked
       )
     ) {
