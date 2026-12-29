@@ -1236,7 +1236,7 @@ describe('a copy a stopped pass deleted is no copy left live on the re-run (#965
     expect(removed).toEqual(['P p-1']);
   });
 
-  it("a removed copy is the op's only under its own new id, its scope proven", () => {
+  it("a removed copy is a create's or a moved-off id's, its scope proven; a replacement's is its reversal's", () => {
     const stage = (api: string) => ({ physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: api, StageName: 'prod' } });
     const created = { logicalId: 'S', changeType: 'CREATE' as const, resourceType: STAGE, physicalId: 'prod', properties: { RestApiId: 'a', StageName: 'prod' } };
     expect(madeThisCopy(created, stage('a'))).toBe(true);
@@ -1249,6 +1249,7 @@ describe('a copy a stopped pass deleted is no copy left live on the re-run (#965
       wasReplaced: true,
     };
     expect(madeThisCopy(sameId, stage('a'))).toBe(false);
+    expect(madeThisCopy(movedOff, { physicalId: 'name-7', resourceType: CR, properties: { Name: 'name-7' } })).toBe(true);
   });
 });
 

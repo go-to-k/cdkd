@@ -8,6 +8,8 @@ import {
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
+import { onCopyRemoved, type DeleteRegistry } from './delete-gate.js';
+import type { RecordCopyDeleted } from './reversal-stamp.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 const depsOf = (record: ResourceState): string[] =>
@@ -27,13 +29,43 @@ export const makesCopy = (op: CompletedOperation): boolean =>
   (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op));
 
 /**
- * Whether a removed copy is the one this op made: an op under its old id may have made the copy
- * holding the id now, so only a copy of its own id, its scope proven, is the op's.
+ * Whether a removed copy is the one a created resource or a moved-off id names, its scope proven.
+ * A replacement's new copy has its reversal's stamp, and may share the old copy's id.
  */
 export const madeThisCopy = (op: CompletedOperation, copy: CopyRef): boolean =>
-  makesCopy(op) &&
-  op.physicalId !== op.previousState?.physicalId &&
+  (op.changeType === 'CREATE' || movedIdLeftForCleanup(op)) &&
+  typeof op.physicalId === 'string' &&
   namesCopy(madeCopyOf(op), copy);
+
+/**
+ * Stamps each op whose copy a gated delete of the run removes: queued, then written one at a time
+ * by `write` after the step's own journal writes, as a rewrite racing another could drop it.
+ */
+export function copyDeletedStamps(
+  registry: DeleteRegistry,
+  journaled: readonly CompletedOperation[],
+  record: RecordCopyDeleted | undefined
+): { write: () => Promise<void>; close: () => Promise<void> } {
+  const queued: CompletedOperation[] = [];
+  const unsubscribe =
+    record === undefined
+      ? undefined
+      : onCopyRemoved(registry, (logicalId, copy) => {
+          for (const op of journaled) {
+            if (op.logicalId === logicalId && madeThisCopy(op, copy)) queued.push(op);
+          }
+        });
+  const write = async (): Promise<void> => {
+    for (const op of queued.splice(0)) await record?.(op);
+  };
+  return {
+    write,
+    close: async () => {
+      unsubscribe?.();
+      await write();
+    },
+  };
+}
 
 type Copy = Pick<ResourceState, 'physicalId' | 'resourceType' | 'properties' | 'provisionedBy'>;
 

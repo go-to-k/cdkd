@@ -20,7 +20,7 @@ import {
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
-import { onCopyRemoved, type RegistryHolders } from './delete-gate.js';
+import type { RegistryHolders } from './delete-gate.js';
 import type {
   ResourceState,
   StackOrphanRecord,
@@ -114,7 +114,7 @@ import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
-import { madeThisCopy, seedMayBeLive } from './left-live-seed.js';
+import { copyDeletedStamps, seedMayBeLive } from './left-live-seed.js';
 export { replaySingle } from './replay-single.js';
 
 export async function replayRollbackUnbound(
@@ -196,25 +196,7 @@ export async function replayRollbackUnbound(
     completed: journaled,
     alongside: options.failedOperations,
   });
-  // Written after the step's own journal writes, one at a time: a journal rewrite racing another
-  // could drop what that one wrote.
-  const copyStamps: CompletedOperation[] = [];
-  const record = options.recordCopyDeleted;
-  const unsubscribe =
-    record === undefined
-      ? undefined
-      : onCopyRemoved(movedIdCleanups, (logicalId, copy) => {
-          for (const op of journaled) {
-            if (op.logicalId === logicalId && madeThisCopy(op, copy)) copyStamps.push(op);
-          }
-        });
-  const writeCopyStamps = async (): Promise<void> => {
-    for (const op of copyStamps.splice(0)) await record?.(op);
-  };
-  const closeStamps = async (): Promise<void> => {
-    unsubscribe?.();
-    await writeCopyStamps();
-  };
+  const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =
@@ -223,7 +205,7 @@ export async function replayRollbackUnbound(
       : async (logicalId: string): Promise<void> => {
           await options.afterOp!(logicalId);
           await stamps.flush();
-          await writeCopyStamps();
+          await copyStamps.write();
         };
   const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -241,7 +223,7 @@ export async function replayRollbackUnbound(
     ctx.logger.info('No completed operations to roll back.');
     await runCleanups();
     await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
-    await closeStamps();
+    await copyStamps.close();
     return result;
   }
 
@@ -922,7 +904,7 @@ export async function replayRollbackUnbound(
   if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
-  await writeCopyStamps();
+  await copyStamps.write();
 
   // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
   const listedNow = options.listedCopies?.() ?? [];
@@ -997,7 +979,7 @@ export async function replayRollbackUnbound(
     revisionMoves,
     leftNewCopies(operations, stateResources, (op) => failedOps.has(op as CompletedOperation))
   );
-  await closeStamps();
+  await copyStamps.close();
   return result;
 }
 

@@ -861,8 +861,7 @@ export async function runMovedIdCleanups(
           aliases,
           since
         );
-      // A seeded copy an earlier pass saved a read of this id by is that pass's: this one never saw
-      // it read.
+      // A seeded copy an earlier pass saved a read of this id by is that pass's.
       const savedBy = new Set(among((r) => r.saved === true));
       const reading = among(
         (r) =>
