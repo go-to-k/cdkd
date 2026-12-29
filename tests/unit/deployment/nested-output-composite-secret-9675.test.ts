@@ -178,14 +178,13 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
 });
 
 describe("an older cdkd's row that holds the output as the mask", () => {
-  it('refuses an unchanged deploy, sends nothing it cannot compare, then follows the output', async () => {
+  it('refuses an unchanged deploy, then follows the output, spelled once there is a text to compare', async () => {
     const shape = 'a grandchild output';
     const w = older(shape);
     const refused = (await w.deploy(templateOf(w, shape))) as Error;
     expect((refused.cause as Error).message).toContain('holds only the redaction mask');
     const { out, spelled } = SHAPES[shape]!;
     const text = spelled.replaceAll(TOKEN, PLAIN);
-    const before = structuredClone(sentTo(w, 'K'));
     const deployWith = async (added: string): Promise<void> => {
       SHAPES[shape]!.out = { 'Fn::Join': ['', [added, out]] };
       try {
@@ -195,12 +194,27 @@ describe("an older cdkd's row that holds the output as the mask", () => {
       }
     };
     await deployWith('new-');
-    expect(sentTo(w, 'K')).toEqual(before);
+    expect(sentTo(w, 'K')['B']).toBe(`new-${text}`);
     expect(variablesOf(w)['B']).toBe('***');
     await deployWith('newer-');
     expect(sentTo(w, 'K')['B']).toBe(`newer-${text}`);
     expect(variablesOf(w)['B']).toBe(`newer-${spelled}`);
     expect(await readRoot(w)).toBe(`newer-${text}`);
+  });
+
+  it('sends the readers nothing when another part of the nested stack changes', async () => {
+    const shape = 'a grandchild output';
+    const w = older(shape);
+    const { out } = SHAPES[shape]!;
+    SHAPES[shape]!.out = { 'Fn::Sub': ['${V}', { V: out }] };
+    try {
+      expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
+    } finally {
+      SHAPES[shape]!.out = out;
+    }
+    expect(w.sent.filter(({ id }) => ['K', 'L'].includes(id))).toEqual([]);
+    expect(variablesOf(w)).toEqual({ B: '***', Framed: '***', List: ['x', '***'] });
+    expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
   });
 });
 
