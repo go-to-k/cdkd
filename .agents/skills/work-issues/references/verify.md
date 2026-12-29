@@ -66,14 +66,14 @@ A split of a file THIS branch changes stales the marker and re-runs (#5873).
 ### 8-c. The live-test tiers
 
 Run `/verify-pr`, which adds a **live-test of the changed behavior** to
-`/check`; run `/check-docs` ONCE per PR, at the FINAL sha.
+`/check`.
 
 - **Deletion / DAG-order / state-cleanup change** → unmergeable until an
   integ's **destroy** step completes cleanly (`integ-destroy`); a CROSS-CUTTING
   change takes a BROAD-set fixture (multi-resource VPC / Lambda /
   Custom-Resource paths). A gate-only run's RED is a defect,
   never flake (#5699). Run it via **`/run-integ <name>`** (`/pick-integ`
-  picks) — never raw `cdkd deploy` / `cdkd destroy` or real-AWS work outside a fixture.
+  picks) — no real-AWS work outside a fixture.
 - **Non-deletion source change** → still live-test the fixed path end to end
   (deploy → the redeploy that reproduced it → destroy); a change on EVERY Cloud
   Control type's path adds a multi-type fixture such as
@@ -95,14 +95,14 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
   the rollback command (#7341). A mode behind an env flag `verify.sh` does not set itself
   (`grep -n 'CDKD_INTEG_[A-Z_]*:-' <fixture>/verify.sh`, `RUN_ID` aside) is its
   own run: a PR on its path runs the flag and the ledger NOTE names the mode
-  (#5577). A publish / upload path is SKIPPED when the destination already
+  (#5577). A publish / upload path is SKIPPED when the destination
   holds the object (the asset bucket persists across runs): take a fixture
   with a fresh destination and name the evidence the path ran (#6184).
 - **A change to what cdkd PRINTS or DECIDES** (a message's text or line split,
   a refuse / adopt outcome, a refusal now answering BEFORE another: `<old text>`
   is the pre-empted one's, #9353) → `grep -rlF --include='*.sh' --include='*.ts'
   --include='*.mjs' --exclude-dir=node_modules '<old text>' tests/integration`
-  (a top-level helper's hit means every fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
+  (a top-level helper's hit: every fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
   literal, so grep its error code and API call, in fixtures the PR never edits
   too (#5268). Run each fixture named before merge, whatever the tier (#5046).
   Before an AWS run, a fixture whose newest PASS in
@@ -119,7 +119,7 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
     never `git checkout -- <path>` / `git restore`. Drive the FAILURE
     direction too, and guard the fix's SHAPE with a test under
     `tests/unit/scripts/` or a case in the hook's `<name>.test.sh`.
-  - **It changes PROSE only** (a skill, a rule, a doc — including this file) →
+  - **It changes PROSE only** (a skill, a rule, a doc, this file too) →
     the CLAIMS are the artifact: resolve every gate, hook, skill, path, task
     and command it names against this repo, and RUN each command it sends.
 
@@ -149,9 +149,11 @@ cause (#5992); a refusal on either route is #5204's. A
 GREEN pre-fix run BLOCKS the merge: rework the arm so the symptom reaches AWS
 (#4927); a TIMING symptom (a cdkd wait racing an AWS-side duration) is made
 deterministic by shrinking that wait with a per-type `--resource-timeout
-'<Type>=<n>m'` on the fixture's command (a global value shrinks the competing
-resource's too), plus a verdict that the shrink took
-effect (#5975). An AWS-side window no flag shrinks goes to the maintainer via
+'<Type>=<n>m'` on the fixture's command (a global one shrinks its rival's
+too), plus a verdict it took effect (#5975). For an interrupt, a custom
+resource ordered before the one under test flags it waits on an SSM parameter;
+`verify.sh` sees the flag, interrupts, then sets the parameter (#9621). An
+AWS-side window no flag shrinks goes to the maintainer via
 `AskUserQuestion` with the GREEN counts (#7731), offering a
 unit-test proof AND a probabilistic arm with its measured pre-fix red rate
 up front (#7793). A NEEDLE (hint, retry regex,
@@ -180,8 +182,7 @@ done; git -C "$P" status --short'   # must list every ` M` src/ file of the diff
 git -C <MAIN_CHECKOUT> worktree remove --force <MAIN_CHECKOUT>/.claude/worktrees/probe-<PR>
 ```
 
-Run it UNNARROWED on the FINAL diff: a lane's file list is a hint, stale after a
-fix round. For §8-c's hook / CI
+Run it UNNARROWED on the FINAL diff: a lane's file list goes stale. For §8-c's hook / CI
 BEFORE tree, replace `src/` with the changed command's own paths. A file NEW in
 the PR stays, unimported by pre-fix code; one the fix DELETED or moved is
 restored by hand. The pre-fix run can mint resources the fixture's sweep cannot
@@ -213,8 +214,8 @@ predicate a poller waits on**: a line written only at the END
 (`grep -q "^suite_rc="` — unanchored, `test_rc=` matches `typecheck_test_rc=`)
 plus `kill -0 <YOUR run's PID>`, never `pgrep -f <name>` (it matches pollers
 and peers too); over a state prefix, read
-only `state.json` / `lock.json` (`deployments/` is always there). "Completed,
-exit 0" is the rc of what you BACKGROUNDED, so run the long job as that call's
+only `state.json` / `lock.json` (`deployments/` is always there). "exit 0" is
+the rc of what you BACKGROUNDED: run the long job as that call's
 SOLE command.
 
 ### 8-f. Fixture environment prechecks
@@ -237,7 +238,7 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
   `git grep`), and fix the prose.
 - **A COUNT is never repaired by recounting** — delete it (preferred), fence it
   with a floor AND a cap from a test that reads the code, or attribute it as a
-  dated measurement. A correction is itself a claim: RUN it, and re-derive
+  dated measurement. A correction is a claim too: RUN it; re-derive
   every `file:line` a fix round invalidated.
 
 ### 8-h. Reviewer findings are inputs, not verdicts

@@ -486,3 +486,127 @@ it.each([
     if (hasBaseline) expect(await verdictOf(current, 'Content')).toBe('clean');
   }
 });
+
+describe('AWS returns the secret again under a member the template lacks', () => {
+  const key = DOCUMENT[1];
+  const ECHOES: Readonly<Record<string, string>> = {
+    whole: PW,
+    embedded: `app --db ${PW}@h`,
+    'a short secret': `p${PIN}`,
+    'two secrets': `a:${PW} b:${PIN}`,
+  };
+  const PLACES: Readonly<Record<string, (text: string) => unknown>> = {
+    'a member': (text) => ({ Echo: text }),
+    'a deeper member': (text) => ({ Echo: { In: { Deep: text } } }),
+    'a list': (text) => ({ Echo: [text, text] }),
+  };
+  const LATER = {
+    'a tag': (value: unknown, tag: string) => templateOf(DOCUMENT, value, tag),
+    'another resource': (value: unknown, tag: string) => {
+      const { Resources } = templateOf(DOCUMENT, value, '1');
+      return { Resources: { ...Resources, Later: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: tag } } } };
+    },
+  };
+  const echoed = async (
+    [form, place, later, provider, baseline]: readonly string[],
+    text: (form: string) => string,
+    between: () => void = () => undefined
+  ) => {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    current.reportsLeftOut = provider === 'reports';
+    const value = { Label: 'l', Secret: ECHOES[form!]! };
+    const next = LATER[later as keyof typeof LATER];
+    expect(await current.deploy(next(value, '1'))).toBeUndefined();
+    between();
+    const echo = PLACES[place!]!(text(ECHOES[form!]!));
+    current.render = (live) => ({ ...live, [key]: { ...(live[key] as Bag), ...structuredClone(echo as Bag) } });
+    if (baseline === 'none') delete current.state.resources['R']!.observedProperties;
+    const verdicts: string[] = [];
+    for (const tag of ['2', '3']) {
+      expect(await current.deploy(next(value, tag))).toBeUndefined();
+      verdicts.push(await verdictOf(current, key));
+      expect(shownIn(current.saved)).toEqual([]);
+    }
+    return { verdicts, current, echo, value };
+  };
+  const cells = Object.keys(ECHOES).flatMap((form) =>
+    Object.keys(PLACES).flatMap((place) =>
+      Object.keys(LATER).flatMap((later) => ['reports', 'silent'].map((p) => [form, place, later, p] as const))
+    )
+  );
+
+  it.each(cells)('%s, in %s, a deploy that changes %s, a provider that is %s, no baseline: clean, or masked where no reference stands', async (...cell) => {
+    const { verdicts, current, value } = await echoed([...cell, 'none'], (text) => resolved(text) as string);
+    // Redaction leaves a secret of 3 characters inside a text, so no reference proves it the current one.
+    const isShort = value.Secret.includes(PIN);
+    expect(verdicts).toEqual(Array(2).fill(isShort ? 'not compared' : 'clean'));
+    const { observedProperties, observedMaskedLeaves } = current.state.resources['R']!;
+    const stored = isShort ? '***' : value.Secret;
+    expect(observedProperties![key]).toEqual({ ...value, ...(PLACES[cell[1]]!(stored) as Bag) });
+    if (!isShort) expect(observedMaskedLeaves).toBeUndefined();
+  });
+
+  it.each(cells)('%s, in %s, a deploy that changes %s, a provider that is %s: a baseline keeps its verdict', async (...cell) => {
+    const { verdicts } = await echoed([...cell, 'kept'], (text) => resolved(text) as string);
+    const before = verdicts[0]!;
+    expect(verdicts).toEqual([before, before]);
+    expect(before).not.toBe('not compared');
+  });
+
+  it.each(cells)('%s, in %s, a deploy that changes %s, a provider that is %s, rotated: the old secret is not stored', async (...cell) => {
+    for (const baseline of ['none', 'kept']) {
+      Object.assign(secret, FIRST);
+      const old = resolved(ECHOES[cell[0]]) as string;
+      const { verdicts, current } = await echoed([...cell, baseline], () => old, () => void Object.assign(secret, SECOND));
+      expect(shownIn(current.state)).toEqual([]);
+      expect(verdicts).not.toContain('clean');
+    }
+  });
+
+  it.each(cells)('%s, in %s, a deploy that changes %s, a provider that is %s: a text the template lacks stays unknown', async (...cell) => {
+    for (const other of [(text: string) => `other ${text}`, () => 'public', () => 'l']) {
+      const { verdicts, current } = await echoed([...cell, 'none'], (text) => other(resolved(text) as string));
+      expect(verdicts).toEqual(['not compared', 'not compared']);
+      expect(JSON.stringify(current.state.resources['R']!.observedProperties![key])).toContain('***');
+    }
+  });
+
+  it.each(Object.keys(PLACES))('in %s, a failed deploy that is rolled back, no baseline: clean', async (place) => {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    const value = { Label: 'l', Secret: PW };
+    const next = (tag: string) => {
+      const { Resources } = templateOf(DOCUMENT, value, tag);
+      const Later = { Type: 'AWS::SNS::Topic', Properties: { DisplayName: tag }, DependsOn: 'R' };
+      return { Resources: { ...Resources, Later } };
+    };
+    expect(await current.deploy(next('1'))).toBeUndefined();
+    const echo = PLACES[place]!(secret.pw) as Bag;
+    current.render = (live) => ({ ...live, [key]: { ...(live[key] as Bag), ...structuredClone(echo) } });
+    delete current.state.resources['R']!.observedProperties;
+    current.failsLater = true;
+    expect(await current.deploy(next('2'))).toBeInstanceOf(Error);
+    expect(shownIn(current.saved)).toEqual([]);
+    expect(await verdictOf(current, key)).toBe('clean');
+  });
+
+  it('the secret in the place of a public text is not taken for it', async () => {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    const value = { A: PW, B: 'plain' };
+    await current.deploy(templateOf(DOCUMENT, value, '1'));
+    current.live[key] = { A: secret.pw, B: secret.pw };
+    delete current.state.resources['R']!.observedProperties;
+    await current.deploy(templateOf(DOCUMENT, value, '2'));
+    expect(await verdictOf(current, key)).not.toBe('clean');
+  });
+
+  it('a declared text in the place of another secret is not taken for it', async () => {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    const value = { A: PW, B: `p${PIN}` };
+    await current.deploy(templateOf(DOCUMENT, value, '1'));
+    current.live[key] = { A: secret.pw, B: secret.pw };
+    delete current.state.resources['R']!.observedProperties;
+    await current.deploy(templateOf(DOCUMENT, value, '2'));
+    expect(current.state.resources['R']!.observedProperties![key]).toEqual(value);
+    expect(await verdictOf(current, key)).toBe('drifted');
+  });
+});

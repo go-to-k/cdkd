@@ -926,6 +926,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "go-to-k/cdkd#9626: keeps a place in the list of masked ones only while it still holds a mask; it never unmasks or prints a value",
   },
+  'src/state/newer-ids.ts#restoredFingerprint#mentionsMask(text)': {
+    count: 1,
+    why: 'a hit gives the record no digest, so an older rollback is refused; refusing more is the safe side, and it never prints anything',
+  },
+  'src/state/newer-ids.ts#restoredFingerprint#mentionsDynamicReference(text)': {
+    count: 1,
+    why: 'a hit gives the record no digest, so an older rollback is refused; refusing more is the safe side, and it never prints anything',
+  },
   "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
     count: 1,
     why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",

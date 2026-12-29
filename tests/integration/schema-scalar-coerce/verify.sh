@@ -31,15 +31,21 @@ RULE="${STACK}-rule"
 LOG_GROUP="/cdkd-integ/${STACK}"
 FILTER="${STACK}-filter"
 QUEUE="${STACK}-refused"
+MAP_NAME="${STACK}-map"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  [ -f "${LOCAL_DIST}" ] && CDKD_TEST_SCALAR_ARMS=sdk,cc node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  [ -f "${LOCAL_DIST}" ] && CDKD_TEST_SCALAR_ARMS=sdk,cc,map node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws events delete-rule --name "${RULE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws logs delete-metric-filter --log-group-name "${LOG_GROUP}" --filter-name "${FILTER}" --region "${REGION}" >/dev/null 2>&1 || true
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws lambda delete-function --function-name "${MAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  MACHINE_ARN="$(aws stepfunctions list-state-machines --region "${REGION}" --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn | [0]" --output text 2>/dev/null)"
+  [ -n "${MACHINE_ARN}" ] && [ "${MACHINE_ARN}" != "None" ] && aws stepfunctions delete-state-machine --state-machine-arn "${MACHINE_ARN}" --region "${REGION}" >/dev/null 2>&1
+  aws glue delete-job --job-name "${MAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws iam delete-role --role-name "${MAP_NAME}" >/dev/null 2>&1 || true
   QURL="$(aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
   [ -n "${QURL}" ] && [ "${QURL}" != "None" ] && aws sqs delete-queue --queue-url "${QURL}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -153,8 +159,77 @@ if grep -qF -- "UPDATE: MistypedRule (" <<<"${OUT}"; then
 fi
 echo "    OK: sent and recorded as the number 0, on Cloud Control; the unchanged rule planned no UPDATE"
 
+echo "==> Arm (d): Number parameters and mistyped literals in a Lambda environment map, a Glue job's arguments and a definition's substitutions (go-to-k/cdkd#9604)"
+if OUT="$(deploy_arms sdk,cc,map)"; then RC=0; else RC=$?; fi
+printf '%s\n' "${OUT}" | tail -20
+if [ "${RC}" -ne 0 ]; then
+  echo "FAIL: arm (d): the deploy failed (rc=${RC}); before go-to-k/cdkd#9604 Lambda (an environment variable) and Glue (DefaultArguments) refused a number with SerializationException" >&2
+  exit 1
+fi
+ENV_LIVE="$(aws lambda get-function-configuration --function-name "${MAP_NAME}" --region "${REGION}" \
+  --query 'Environment.Variables' --output json | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')"
+ENV_WANT='{"FLAG": "true", "LEVEL": "5", "LITERAL": "7", "PIN": "0960417", "RATIO": "1.50"}'
+if [ "${ENV_LIVE}" != "${ENV_WANT}" ]; then
+  echo "FAIL: arm (d): Lambda holds ${ENV_LIVE}, expected ${ENV_WANT}" >&2
+  exit 1
+fi
+ARGS_LIVE="$(aws glue get-job --job-name "${MAP_NAME}" --region "${REGION}" \
+  --query 'Job.DefaultArguments' --output json | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')"
+ARGS_WANT='{"--flag": "true", "--num": "7", "--param": "5"}'
+if [ "${ARGS_LIVE}" != "${ARGS_WANT}" ]; then
+  echo "FAIL: arm (d): Glue holds DefaultArguments ${ARGS_LIVE}, expected ${ARGS_WANT}" >&2
+  exit 1
+fi
+MACHINE_ARN="$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn | [0]" --output text)"
+RESULT_LIVE="$(aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE_ARN}" --region "${REGION}" \
+  --query definition --output text | python3 -c 'import json, sys; print(json.load(sys.stdin)["States"]["P"]["Result"])')"
+if [ "${RESULT_LIVE}" != '1.50|0120|7|true' ]; then
+  echo "FAIL: arm (d): the live definition holds '${RESULT_LIVE}', expected '1.50|0120|7|true'" >&2
+  exit 1
+fi
+for pair in 'LEVEL="5"' 'RATIO="1.50"' 'LITERAL="7"' 'FLAG="true"'; do
+  REC="$(state_property_json MapFunction "props[\"Environment\"][\"Variables\"][\"${pair%%=*}\"]")"
+  if [ "${REC}" != "${pair#*=}" ]; then
+    echo "FAIL: arm (d): cdkd recorded ${pair%%=*} as ${REC}, expected ${pair#*=}" >&2
+    exit 1
+  fi
+done
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+if grep -qF -- '960417' <<<"${STATE_JSON}"; then
+  echo "FAIL: arm (d): the state holds the NoEcho number in plaintext" >&2
+  exit 1
+fi
+if grep -qF -- '960417' <<<"${OUT}"; then
+  echo "FAIL: arm (d): the deploy printed the NoEcho number" >&2
+  exit 1
+fi
+map_modified_at() {
+  aws lambda get-function-configuration --function-name "${MAP_NAME}" --region "${REGION}" --query LastModified --output text
+}
+MODIFIED="$(map_modified_at)"
+if OUT="$(deploy_arms sdk,cc,map)"; then RC=0; else RC=$?; fi
+if [ "${RC}" -ne 0 ] || ! grep -qF -- 'No changes detected' <<<"${OUT}"; then
+  printf '%s\n' "${OUT}" | tail -20
+  echo "FAIL: arm (d): the unchanged re-deploy was not a no-op (rc=${RC})" >&2
+  exit 1
+fi
+MODIFIED_AFTER="$(map_modified_at)"
+if [ "${MODIFIED_AFTER}" != "${MODIFIED}" ]; then
+  echo "FAIL: arm (d): the unchanged re-deploy updated the function (${MODIFIED} -> ${MODIFIED_AFTER})" >&2
+  exit 1
+fi
+if OUT="$(CDKD_TEST_SCALAR_ARMS=sdk,cc,map node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"; then RC=0; else RC=$?; fi
+if [ "${RC}" -ne 0 ] || ! grep -qF -- 'no drift detected' <<<"${OUT}"; then
+  printf '%s\n' "${OUT}" | tail -20
+  echo "FAIL: arm (d): cdkd drift is not clean after the deploy (rc=${RC})" >&2
+  exit 1
+fi
+echo "    OK: sent and recorded as text, the NoEcho number hidden, no change and no drift afterwards"
+
 echo "==> Arm (c): AWS::SQS::Queue DelaySeconds: \"abc\" (refused before any AWS call)"
-if OUT="$(deploy_arms sdk,cc,refuse)"; then RC=0; else RC=$?; fi
+if OUT="$(deploy_arms sdk,cc,map,refuse)"; then RC=0; else RC=$?; fi
 printf '%s\n' "${OUT}" | tail -20
 if [ "${RC}" -eq 0 ]; then
   echo "FAIL: arm (c): a DelaySeconds CloudFormation refuses deployed" >&2
@@ -174,7 +249,7 @@ assert_gone "arm (c): the refused queue exists; something reached SQS" \
 echo "    OK: refused before any AWS call, naming the member and its type"
 
 echo "==> Destroy"
-CDKD_TEST_SCALAR_ARMS=sdk,cc node "${LOCAL_DIST}" destroy "${STACK}" \
+CDKD_TEST_SCALAR_ARMS=sdk,cc,map node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "rule still exists after destroy" aws events describe-rule --name "${RULE}" --region "${REGION}"
@@ -185,6 +260,22 @@ if grep -qxF -- "${LOG_GROUP}" <<<"$(tr '\t' '\n' <<<"${GROUPS_LEFT}")"; then
   echo "FAIL: log group ${LOG_GROUP} still exists after destroy" >&2
   exit 1
 fi
+assert_gone "function still exists after destroy" aws lambda get-function --function-name "${MAP_NAME}" --region "${REGION}"
+# A deleted state machine may read as DELETING for a while; a listing drops it.
+MACHINES_LEFT="$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn" --output text)"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  [ -z "${MACHINES_LEFT}" ] && break
+  sleep 10
+  MACHINES_LEFT="$(aws stepfunctions list-state-machines --region "${REGION}" \
+    --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn" --output text)"
+done
+if [ -n "${MACHINES_LEFT}" ]; then
+  echo "FAIL: state machine ${MAP_NAME} still exists after destroy" >&2
+  exit 1
+fi
+assert_gone "Glue job still exists after destroy" aws glue get-job --job-name "${MAP_NAME}" --region "${REGION}"
+assert_gone "role still exists after destroy" aws iam get-role --role-name "${MAP_NAME}"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: everything gone"
 echo ""

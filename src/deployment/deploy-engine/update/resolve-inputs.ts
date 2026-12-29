@@ -116,7 +116,7 @@ export async function resolveUpdateInputs(
       resourceType,
       properties,
       context.recordedSecretValues,
-      { template, desiredProps }
+      { template, desiredProps, given: context.givenNumberTexts }
     );
   const current = (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>;
   const held = await holdVersions(
@@ -238,11 +238,10 @@ export async function resolveUpdateInputs(
   if (parameterCoordinates.length > 0) {
     engine.noEchoRun.noEchoPositionedValues.set(
       logicalId,
-      new Set(
-        parameterCoordinates.map((coordinate) =>
-          keyOrderFreeJson(valueAtCoordinate(resolvedProps, coordinate))
-        )
-      )
+      parameterCoordinates.map((coordinate) => ({
+        coordinate,
+        value: valueAtCoordinate(resolvedProps, coordinate),
+      }))
     );
   }
   const fingerprintSources =

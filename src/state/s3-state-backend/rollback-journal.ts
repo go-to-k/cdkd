@@ -1,3 +1,6 @@
+import type { ResourceState } from '../../types/state.js';
+import { dropVoidProofs } from '../newer-ids.js';
+import type { RestoredRecords } from '../../types/rollback-journal.js';
 import { withSnapshotUnderDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import {
@@ -125,7 +128,9 @@ export async function appendRollbackJournalSegment(
   stackName: string,
   region: string,
   segment: RollbackJournalSegment,
-  settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+  settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
+  /** The stack's records as state saves them. */
+  saved?: () => Readonly<Record<string, ResourceState>>
 ): Promise<void> {
   const existing = await this.loadRollbackJournal(stackName, region);
   const held = keysBefore(existing);
@@ -136,6 +141,7 @@ export async function appendRollbackJournalSegment(
     region,
     segments: [],
   };
+  dropVoidProofs(journal.segments, segment, saved);
   journal.segments.push(segment);
   await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
@@ -312,6 +318,8 @@ export async function reduceRollbackJournalToFailedOperations(
       operations: [],
       failedOperations: failed,
     };
+    delete reduced.restoredRecords;
+    delete reduced.ownRestoredRecords;
     delete reduced.previousOutputs;
     delete reduced.previousCrossStackReads;
     delete reduced.previousNestedStackTags;
@@ -426,7 +434,11 @@ export async function addRollbackJournalEvidence(
     mergedMoves(segment.recreatedCopies, evidence.recreatedCopies),
     mergedHeld(segment.heldCopies, evidence.heldCopies)
   );
-  if (evidence.leftCopies !== undefined) segment.leftCopies = mergedHeld(evidence.leftCopies);
+  if (evidence.leftCopies !== undefined) {
+    segment.leftCopies = mergedHeld(evidence.leftCopies);
+    delete segment.ownRestoredRecords;
+    if (evidence.restored !== undefined) segment.ownRestoredRecords = { ...evidence.restored };
+  }
   setLeftLiveReads(segment, segment.leftLiveReads, evidence.leftLiveReads);
   await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
@@ -444,7 +456,9 @@ export async function popRollbackJournalSegment(
   /** Carried with them. */
   regeneratedSecrets: Iterable<string> = [],
   /** The copies the popped segment's ops left in the record, marked on the older segment. */
-  heldCopies?: HeldCopies
+  heldCopies?: HeldCopies,
+  /** The ids of the popped segment's ops whose record its rollback put back. */
+  restored: RestoredRecords = {}
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -453,7 +467,7 @@ export async function popRollbackJournalSegment(
   }
   const held = keysBefore(journal);
   const popped = journal.segments.pop()!;
-  carrySupersededIds(popped, journal.segments[journal.segments.length - 1]);
+  carrySupersededIds(popped, journal.segments[journal.segments.length - 1], restored);
   const older = journal.segments[journal.segments.length - 1];
   if (older !== undefined) {
     const regenerated = new Set([

@@ -152,7 +152,13 @@ function settledValue(
   const unsettled = earlier?.unsettledProperties;
   const isUnsettled = Array.isArray(unsettled) && unsettled.includes(key);
   return isSent || isUnsettled || stored === undefined || unmasks(was, held, key)
-    ? withKnownOnly(held, known, judge, false, key)
+    ? withKnownOnly(
+        held,
+        { ...known, declared: template.of(textsIn(source, parse)) },
+        judge,
+        false,
+        key
+      )
     : structuredClone(was);
 }
 
@@ -221,6 +227,13 @@ function settledStored(
   return settled(stored, source, name);
 }
 
+function textsIn(value: unknown, parse: (value: unknown) => unknown): unknown[] {
+  const document = parse(value);
+  return isNested(document)
+    ? [value, ...Object.values(document).flatMap((item: unknown) => textsIn(item, parse))]
+    : [value];
+}
+
 const isListOfOne = (value: unknown): value is [unknown] =>
   Array.isArray(value) && value.length === 1;
 
@@ -230,6 +243,7 @@ function tagsIn(value: unknown, name: string | undefined): Map<string, Bag> | un
   const tags = new Map<string, Bag>();
   for (const item of value) {
     if (!isPlainObject(item) || typeof item['Key'] !== 'string') return undefined;
+    if (!Object.hasOwn(item, 'Value')) return undefined;
     if (hasSecretText(item['Key']) || tags.has(item['Key'])) return undefined;
     tags.set(item['Key'], item);
   }
@@ -411,6 +425,8 @@ interface Known {
   readonly other: Texts;
   /** Where a mask stands for any text. */
   readonly open?: Texts;
+  /** The texts the template declares anywhere in the property. */
+  readonly declared?: Texts;
 }
 
 const below = (known: Known, step: (texts: Texts) => Texts): Known => ({
@@ -436,6 +452,16 @@ function isKnown(held: unknown, known: Known): boolean {
         below(known, (texts) => texts.member(key))
       )
     );
+  }
+  // A reference here stands for what this run resolved, so a declared text that AWS returns once
+  // more, where the template has nothing, holds no earlier value.
+  if (
+    own.values.length === 0 &&
+    known.declared !== undefined &&
+    dynamicReferenceTokens(String(held)).length > 0 &&
+    known.declared.has(held)
+  ) {
+    return true;
   }
   // In the place of a secret, or in a list with one, any other text can be its earlier value.
   if (!own.holdsSecret && other.has(held)) return true;

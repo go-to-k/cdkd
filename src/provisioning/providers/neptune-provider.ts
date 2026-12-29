@@ -580,12 +580,17 @@ export class NeptuneProvider implements ResourceProvider {
     return waitForClusterRolesSettled.call(this, logicalId, physicalId, attached, detached, mask);
   }
 
-  waitForApplied(logicalId: string, what: string, applied: () => Promise<boolean>): Promise<void> {
-    return waitForApplied.call(this, logicalId, what, applied);
+  waitForApplied(
+    logicalId: string,
+    what: string,
+    applied: () => Promise<boolean>,
+    maxWaitMs?: number
+  ): Promise<void> {
+    return waitForApplied.call(this, logicalId, what, applied, maxWaitMs);
   }
 
-  pollUntilSettled(settled: () => Promise<boolean>): Promise<boolean> {
-    return pollUntilSettled.call(this, settled);
+  pollUntilSettled(settled: () => Promise<boolean>, maxWaitMs?: number): Promise<boolean> {
+    return pollUntilSettled.call(this, settled, maxWaitMs);
   }
 
   describeDBCluster(dbClusterIdentifier: string) {

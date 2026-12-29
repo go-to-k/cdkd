@@ -40,7 +40,9 @@ describe('CDK L1 types against the shipped scalar table', () => {
     const db = loadAwsServiceSpecSync();
 
     const disagreements: string[] = [];
+    const missing: string[] = [];
     let compared = 0;
+    let maps = 0;
     const walk = (
       type: SpecPropertyType,
       tree: ScalarTypeTree | string | undefined,
@@ -48,7 +50,12 @@ describe('CDK L1 types against the shipped scalar table', () => {
       resourceType: string,
       depth: number
     ): void => {
-      if (tree === undefined || depth > 10) return;
+      if (depth > 10) return;
+      if (type.type === 'map' && type.element?.type === 'string') {
+        maps++;
+        if (typeof tree !== 'object' || tree['{}'] !== 's') missing.push(`${resourceType} ${path}`);
+      }
+      if (tree === undefined) return;
       if (type.type in KIND) {
         if (typeof tree !== 'string') return;
         compared++;
@@ -58,6 +65,8 @@ describe('CDK L1 types against the shipped scalar table', () => {
       if (typeof tree === 'string') return;
       if (type.type === 'array' && type.element) {
         walk(type.element, tree['[]'], `${path}[]`, resourceType, depth + 1);
+      } else if (type.type === 'map' && type.element) {
+        walk(type.element, tree['{}'], `${path}.{}`, resourceType, depth + 1);
       } else if (type.type === 'ref' && type.reference) {
         const def = db.get('typeDefinition', type.reference.$ref);
         for (const [name, prop] of Object.entries(def.properties)) {
@@ -74,6 +83,8 @@ describe('CDK L1 types against the shipped scalar table', () => {
       }
     }
 
+    expect(maps).toBeGreaterThan(400);
+    expect(missing.sort(), 'a map CDK types as strings, which the table lacks').toEqual([]);
     // Floor: the walk must reach the population, or "no disagreement" is vacuous.
     expect(compared).toBeGreaterThan(25_000);
     const reviewed = new Set([
@@ -82,6 +93,9 @@ describe('CDK L1 types against the shipped scalar table', () => {
     ]);
     expect(disagreements.filter((d) => !reviewed.has(d)).sort()).toEqual([]);
     // ...and no reviewed entry outlives the disagreement it was written for.
-    expect([...reviewed].filter((r) => !disagreements.includes(r)).sort()).toEqual([]);
+    // The nested stack's map agrees; its caller converts it.
+    expect([...reviewed].filter((r) => !disagreements.includes(r)).sort()).toEqual([
+      'AWS::CloudFormation::Stack Parameters.{}',
+    ]);
   });
 });

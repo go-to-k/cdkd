@@ -123,6 +123,24 @@ export class ApiGatewayV2UpdateRemovalStack extends cdk.Stack {
       },
     });
 
+    // The route moves to another authorizer of the same kind: only AuthorizerId changes (#9629).
+    const [jwtA, jwtB] = ['JwtA', 'JwtB'].map(
+      (id) =>
+        new apigwv2.CfnAuthorizer(this, id, {
+          apiId: flatApi.ref,
+          name: `${this.stackName}-${id}`,
+          authorizerType: 'JWT',
+          identitySource: ['$request.header.Authorization'],
+          jwtConfiguration: { audience: [id], issuer: 'https://accounts.google.com' },
+        })
+    );
+    new apigwv2.CfnRoute(this, 'SwitchRoute', {
+      apiId: flatApi.ref,
+      routeKey: 'GET /switch',
+      authorizationType: 'JWT',
+      authorizerId: (update ? jwtB : jwtA)!.ref,
+    });
+
     const authorizer = new apigwv2.CfnAuthorizer(this, 'Authorizer', {
       apiId: api.ref,
       name: `${this.stackName}-auth`,

@@ -240,6 +240,7 @@ export async function calculateDiff(
                 template: rawDesiredProps,
                 text: scalarConversion.parameterText,
                 ...(scalarConversion.conditions && { conditions: scalarConversion.conditions }),
+                given: scalarConversion.given,
               },
             }),
           })

@@ -10,6 +10,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import {
   type CleanupAbandonCause,
+  type CleanupsBelow,
   type NestedCleanupContext,
   type NestedCleanupOutcome,
   type NestedCleanupQueue,
@@ -56,6 +57,8 @@ export async function runCleanupPhase(
     resources,
     releasedSomething,
     removals,
+    below,
+    previous = {},
   }: {
     stackName: string;
     counts: { updated: number; updatePartial: number };
@@ -65,6 +68,9 @@ export async function runCleanupPhase(
     resources: Record<string, ResourceState>;
     releasedSomething: boolean;
     removals?: CleanupRemovals & { held: Map<string, string> };
+    below?: CleanupsBelow | undefined;
+    /** The records before the deploy. */
+    previous?: Readonly<Record<string, ResourceState>>;
   }
 ): Promise<void> {
   // A rotated key IAM reported gone is dropped unsent: it holds nothing any more.
@@ -103,15 +109,25 @@ export async function runCleanupPhase(
       stackName,
       counts,
       carriedCopies,
-      removals
+      removals,
+      below && {
+        rows: below.rows,
+        dependenciesOf: (id) => (Object.hasOwn(previous, id) ? dependenciesOf(previous[id]) : []),
+        run: below.run,
+      }
     );
   } finally {
+    // Before the caller saves what the nested stacks' passes settled.
+    await below?.runRest();
     restampReplacedVerdicts(engine, completedOperations);
   }
 }
 
-function recordDependencies(entry: SupersededResourceRecord): string[] {
-  const deps: unknown = entry.state.dependencies;
+const recordDependencies = (entry: SupersededResourceRecord): string[] =>
+  dependenciesOf(entry.state);
+
+function dependenciesOf(record: ResourceState | undefined): string[] {
+  const deps: unknown = record?.dependencies;
   return Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : [];
 }
 
@@ -199,10 +215,7 @@ export function restampReplacedVerdicts(
   }
 }
 
-/**
- * Descendants' queued cleanups run before the root's own: a child's old resource may use the
- * parent's old one.
- */
+/** Queues this stack's cleanup, or runs it (`runOwn`) with its nested stacks' queued ones. */
 export async function runOrQueueCleanups(
   engine: DeployEngine,
   stackName: string,
@@ -210,39 +223,48 @@ export async function runOrQueueCleanups(
   nestedCleanups: NestedCleanupQueue | undefined,
   actualCounts: { updatePartial: number; nestedUpdatePartial: number; deleteSkipped: number },
   pass: CleanupPass,
-  removals?: RemovalCleanup,
-  rootRecords?: Record<string, ResourceState>,
-  queuedBelow = 0
+  removals: RemovalCleanup | undefined,
+  rootRecords: Record<string, ResourceState>,
+  queuedBelow: number,
+  runOwn: (below?: CleanupsBelow) => Promise<void>
 ): Promise<boolean> {
   const held =
     engine.options.parentStackInfo === undefined ? engine.options.consumerCleanupQueue : undefined;
   if (nestedCleanups !== undefined && held !== undefined && nestedCleanups.size > 0) {
     nestedCleanups.drainInto(held);
-  } else if (nestedCleanups !== undefined) {
-    const { updatePartial, nestedUpdatePartial, deleteSkipped } = await nestedCleanups.runAll(
-      {
-        interrupted: () => engine.interrupted,
-        ...(rootRecords !== undefined && {
-          removalsSettled: (child: string, settled: number) =>
-            settleChildRemovals(rootRecords, stackName, child, settled),
-        }),
-      },
-      engine.logger,
-      engine.options.concurrency
-    );
-    actualCounts.updatePartial += updatePartial;
-    actualCounts.nestedUpdatePartial += nestedUpdatePartial;
-    actualCounts.deleteSkipped += deleteSkipped;
   }
-  return queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow, (kept) => {
-    actualCounts.deleteSkipped += kept;
-  });
+  if (
+    queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow, (kept) => {
+      actualCounts.deleteSkipped += kept;
+    })
+  ) {
+    return true;
+  }
+  if (nestedCleanups === undefined) {
+    await runOwn();
+    return false;
+  }
+  const { updatePartial, nestedUpdatePartial, deleteSkipped } = await nestedCleanups.runAll(
+    {
+      interrupted: () => engine.interrupted,
+      removalsSettled: (child: string, settled: number) =>
+        settleChildRemovals(rootRecords, stackName, child, settled),
+    },
+    engine.logger,
+    engine.options.concurrency,
+    { stackName, run: runOwn }
+  );
+  actualCounts.updatePartial += updatePartial;
+  actualCounts.nestedUpdatePartial += nestedUpdatePartial;
+  actualCounts.deleteSkipped += deleteSkipped;
+  return false;
 }
 
 export type CleanupPass = (
   stillOwed: (entry: SupersededResourceRecord) => boolean,
   counts: ProvisionCounts,
-  queued: QueuedRemovalMode
+  queued: QueuedRemovalMode,
+  below?: CleanupsBelow
 ) => Promise<void>;
 
 /**
@@ -284,16 +306,18 @@ export function queueNestedCleanup(
   onKept?: (kept: number) => void
 ): boolean {
   const nested = engine.options.parentStackInfo !== undefined;
-  if (!nested && engine.options.consumerCleanupQueue === undefined) return false;
+  const queue = nested ? getNestedCleanupQueue() : engine.options.consumerCleanupQueue;
+  if (!nested && queue === undefined) return false;
   if (
     (engine.replacementRun.deferredReplacedDeletes?.size ?? 0) === 0 &&
     supersededResourcesOf(host).length === 0 &&
     (removals?.count ?? 0) === 0 &&
-    queuedBelow === 0
+    queuedBelow === 0 &&
+    // With two rows queued below, this stack's pass orders them.
+    (queue?.rowsBelow(stackName).length ?? 0) < 2
   ) {
     return false;
   }
-  const queue = nested ? getNestedCleanupQueue() : engine.options.consumerCleanupQueue;
   if (queue === undefined) return false;
   // A producer's pass runs after its deploy returned, so restore its async context (name scope,
   // AWS clients, regions).
@@ -462,11 +486,13 @@ async function runQueuedNestedCleanup(
         false,
         () => {
           recordStackAccessKeys(read.state);
-          return pass(stillOwed, counts, queued);
+          return pass(stillOwed, counts, queued, context.below);
         },
         undefined,
         keptAccessKeyWriter(engine.stateBackend, stackName, region)
       );
+      // Before this stack's save, which records what they settled.
+      await context.below?.runRest();
       counts.deleteSkipped += run.refusedOldCopies - refusedBefore;
       // Compare by key, not identity: a delete that failed may swap its row for one without the
       // owed snapshot.
