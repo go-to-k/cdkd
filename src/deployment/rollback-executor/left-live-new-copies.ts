@@ -1,6 +1,6 @@
 import type { HeldCredentialReaders, ResourceState } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { shownLogicalId } from './messages.js';
+import { ATTEMPTING, shownLogicalId } from './messages.js';
 import {
   namesCopy,
   noteLeftLive,
@@ -55,8 +55,18 @@ export function leftLiveNewCopies(run: {
       resourceType: op.resourceType,
       properties: op.properties ?? {},
     };
-  const why = (holders: readonly string[], listed: readonly string[] = []): string =>
+  const why = (
+    holders: readonly string[],
+    listed: readonly string[] = [],
+    attempting: readonly string[] = []
+  ): string =>
     [
+      ...(attempting.length === 0
+        ? []
+        : [
+            safeMsg`${attempting.map(shownLogicalId).join(', ')}, ` +
+              `${ATTEMPTING}, may still use it`,
+          ]),
       ...(holders.length === 0
         ? []
         : [
@@ -108,8 +118,9 @@ export function leftLiveNewCopies(run: {
      */
     holdOrWait: async (op: CompletedOperation, pending: PendingNewCopy): Promise<boolean> => {
       const holders = of(op);
-      if (holders.leftLive.length > 0) await keepUntracked(op, pending, why(holders.leftLive));
-      else if (holders.queued.length > 0) wait(op, pending);
+      if (holders.leftLive.length + holders.attempting.length > 0) {
+        await keepUntracked(op, pending, why(holders.leftLive, [], holders.attempting));
+      } else if (holders.queued.length > 0) wait(op, pending);
       else return false;
       return true;
     },
@@ -134,21 +145,22 @@ export function leftLiveNewCopies(run: {
         const next: typeof left = [];
         for (const item of left) {
           const [op, pending, queued] = item;
-          const { leftLive, queued: undecided } = of(op);
+          const { leftLive, queued: undecided, attempting } = of(op);
           const waitingOn = undecided.filter((id) =>
             left.some(([other]) => other !== op && other.logicalId === id)
           );
           const listed = run.listedReadersOf(op);
           const keptListed = queued.filter((id) => listed.includes(id) && !leftLive.includes(id));
-          if (leftLive.length + keptListed.length === 0 && waitingOn.length > 0) {
+          const held = leftLive.length + keptListed.length + attempting.length;
+          if (held === 0 && waitingOn.length > 0) {
             next.push(item);
             continue;
           }
           progressed = true;
-          if (leftLive.length + keptListed.length === 0) await finish(op, pending);
+          if (held === 0) await finish(op, pending);
           else if (pending.keep === undefined) {
-            await keepUntracked(op, pending, why(leftLive, keptListed));
-          } else await pending.keep(why(leftLive, keptListed));
+            await keepUntracked(op, pending, why(leftLive, keptListed, attempting));
+          } else await pending.keep(why(leftLive, keptListed, attempting));
         }
         left = next;
       }

@@ -51,6 +51,7 @@ import {
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
+import { scheduleLateReverts } from '../../rollback-executor/attempt-reads.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import { journalRecreateStamp } from '../../rollback-executor/recreate-stamp.js';
@@ -379,6 +380,10 @@ async function performRollbackBody(
           deferred.add(i);
         }
       });
+      scheduleLateReverts(cleanup.leftLiveReaders, [
+        ...failedOperations.filter((_, i) => deferred.has(i) || awaitingIndexes.includes(i)),
+        ...lateOps,
+      ]);
       const unsettledFirst = await revertUnsettledFailedUpdates(
         deps,
         ctx,

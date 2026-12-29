@@ -32,7 +32,7 @@ import {
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
-import { confirmGone, gatedDeleteSend } from './delete-gate.js';
+import { confirmGone, gatedDeleteSend, settleRevertedAttempt } from './delete-gate.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
@@ -194,6 +194,7 @@ export async function replayFailedOperationsUnbound(
     let createRollbackRoute: 'sdk' | 'cc-api' | undefined;
     const recordBefore = ownRecord(stateResources, op.logicalId);
     const skippedBefore = result.skipped;
+    let landed = false;
     try {
       addRecordNames(opMasker, op, stateResources[op.logicalId]);
       refuseHeldBehindFailedOp(op, action, options.unrestoredReplacements, stackName, ctx);
@@ -205,7 +206,6 @@ export async function replayFailedOperationsUnbound(
         case 'skip-failed-mismatch':
           skipFailedMismatch(skipScope, op);
           break;
-
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
           const restored = await replayReplacedDeleted(action, {
@@ -932,6 +932,7 @@ export async function replayFailedOperationsUnbound(
             );
           } else {
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
+            landed = true;
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           if (stateResources[op.logicalId]?.physicalId !== current.physicalId) {
@@ -977,6 +978,8 @@ export async function replayFailedOperationsUnbound(
       await settleFailedOpRevertError(action, op, revertError, scope, pending);
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
+    const revertLanded = (landed || action === 'skip-failed-noop') && !pending.has(op);
+    settleRevertedAttempt(options.movedIdCleanups, op, revertLanded);
     newCopies.noteOutcome(op, action, result.skipped > skippedBefore);
     inlinePolicyWriters.noteOutcome(
       op,

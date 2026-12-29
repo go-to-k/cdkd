@@ -560,6 +560,94 @@ echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deplo
 aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
   --overwrite --region "${REGION}" >/dev/null
 
+echo "==> Phase 2i: --no-rollback redeploy creates AttemptTarget; ${READER_ID}'s update writes its name, then fails"
+ATTEMPT_ID=AttemptTarget
+ATTEMPT_NAME="${ROOT}/attempt-target"
+aws ssm put-parameter --name "${ROOT}/fail-reader-after" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+set +e
+AT_OUT=$(CDKD_TEST_UPDATE=attempt-created node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+AT_RC=$?
+set -e
+printf '%s\n' "${AT_OUT}"
+AT_TXT=$(printf '%s' "${AT_OUT}" | strip_ansi)
+aws ssm delete-parameter --name "${ROOT}/fail-reader-after" --region "${REGION}" >/dev/null
+if [ "${AT_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the deploy with ${READER_ID} failing succeeded" >&2
+  exit 1
+fi
+if ! grep -qF "cdkd-integ deliberate Reader failure after its write" <<<"${AT_TXT}"; then
+  echo "FAIL: PREMISE not met — ${READER_ID}'s update did not fail after its write" >&2
+  exit 1
+fi
+if [ "$(param_value reader)" != "${ATTEMPT_NAME}" ]; then
+  echo "FAIL: PREMISE not met — ${READER_ID} does not name ${ATTEMPT_NAME} after its failed update" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources[$id].physicalId')" != "${ATTEMPT_NAME}" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${ATTEMPT_ID} as ${ATTEMPT_NAME}" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — ${ATTEMPT_ID} created; ${READER_ID} names it in AWS after its failed update"
+
+echo "==> Phase 2i: cdkd rollback without --revert-failed keeps ${ATTEMPT_ID}, which the unreverted ${READER_ID} names"
+set +e
+RBA_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+RBA_RC=$?
+set -e
+printf '%s\n' "${RBA_OUT}"
+RBA_TXT=$(printf '%s' "${RBA_OUT}" | strip_ansi)
+if [ "${RBA_RC}" -ne 0 ] && [ "${RBA_RC}" -ne 2 ]; then
+  echo "FAIL: the rollback exited ${RBA_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if ! grep -qF "keeping created ${ATTEMPT_ID}" <<<"${RBA_TXT}"; then
+  echo "FAIL (#9667): the rollback never said it kept ${ATTEMPT_ID}" >&2
+  exit 1
+fi
+if ! grep -F "keeping created ${ATTEMPT_ID}" <<<"${RBA_TXT}" | grep -qF "${READER_ID}, whose failed update this rollback has not reverted"; then
+  echo "FAIL (#9667): the kept line for ${ATTEMPT_ID} does not name ${READER_ID}'s unreverted update" >&2
+  exit 1
+fi
+if ! param_present attempt-target; then
+  echo "FAIL (#9667): the rollback deleted ${ATTEMPT_NAME} while ${READER_ID} names it" >&2
+  exit 1
+fi
+echo "    OK: ${ATTEMPT_ID} kept and live while ${READER_ID}'s failed update names it"
+
+echo "==> Phase 2i: cdkd rollback --revert-failed reverts ${READER_ID}, then deletes ${ATTEMPT_ID}"
+set +e
+RBR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --revert-failed \
+  --force 2>&1)
+RBR_RC=$?
+set -e
+printf '%s\n' "${RBR_OUT}"
+if [ "${RBR_RC}" -ne 0 ]; then
+  echo "FAIL: the --revert-failed rollback exited ${RBR_RC}, expected 0" >&2
+  exit 1
+fi
+if [ "$(param_value reader)" != "${NAME_2}" ]; then
+  echo "FAIL (#9667): ${READER_ID} names '$(param_value reader)' after its revert, expected ${NAME_2}" >&2
+  exit 1
+fi
+assert_gone "${ATTEMPT_NAME} survived the rollback after ${READER_ID}'s revert landed (#9667)" \
+  aws ssm get-parameter --name "${ATTEMPT_NAME}" --region "${REGION}"
+if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources | has($id)')" != "false" ]; then
+  echo "FAIL (#9667): state still records ${ATTEMPT_ID} after the rollback deleted it" >&2
+  exit 1
+fi
+echo "    OK: ${READER_ID} back on ${NAME_2}; ${ATTEMPT_ID} deleted once its revert landed"
+
 echo "==> Phase 2h: ${HOLDER_ID}, a custom resource reading ${CR_ID}'s id, is created as ${HOLDER_2}"
 CDKD_TEST_UPDATE=holder-base node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

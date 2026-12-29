@@ -139,8 +139,8 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
     };
     const of = (logicalId: string, physicalId: string) =>
       registryHolders({ kind: 'failed-create', logicalId, physicalId, resourceType: 'Custom::Thing' }, registry);
-    expect(of('A', 'a-id')).toEqual({ leftLive: [], queued: [] });
-    expect(of('B', 'b-id')).toEqual({ leftLive: [], queued: [] });
+    expect(of('A', 'a-id')).toEqual({ leftLive: [], queued: [], attempting: [] });
+    expect(of('B', 'b-id')).toEqual({ leftLive: [], queued: [], attempting: [] });
   });
 
   it("a seeded reader holds a new copy it names by an attribute of the copy's own entry", () => {
@@ -177,7 +177,7 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
 
   it('the plan asks the same verdict over an empty registry', () => {
     for (const kind of KINDS) {
-      expect(registryHolders(target(kind), EMPTY_DELETE_REGISTRY)).toEqual({ leftLive: [], queued: [] });
+      expect(registryHolders(target(kind), EMPTY_DELETE_REGISTRY)).toEqual({ leftLive: [], queued: [], attempting: [] });
     }
   });
 });

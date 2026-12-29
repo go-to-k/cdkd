@@ -1,0 +1,103 @@
+/**
+ * Property twin of CdkdMovedIdCleanup.tla's NoAttemptReadDeleted (#9667): over random failed ops
+ * (change type, whether AWS may hold the write, journaled reads or none, what the attempt spells)
+ * random landed reverts, and reverts scheduled after the completed replay (which wait on what
+ * their old record reads), every rollback delete kind is held exactly while a failed UPDATE AWS
+ * may hold, whose revert has not landed, may read its target, and the hold names that update.
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import fc from 'fast-check';
+import {
+  registryHolders,
+  settleRevertedAttempt,
+  type GatedDeleteKind,
+} from '../../../src/deployment/rollback-executor/delete-gate.js';
+import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { scheduleLateReverts } from '../../../src/deployment/rollback-executor/attempt-reads.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
+
+const SSM = 'AWS::SSM::Parameter';
+const IDS = ['A', 'B', 'C', 'T'];
+const KINDS: GatedDeleteKind[] = ['new-copy', 'readopt', 'created', 'moved-off', 'in-update-old', 'recreate-leftover', 'failed-create'];
+const idOf = (logicalId: string): string => `${logicalId.toLowerCase()}-1`;
+
+const op = fc.record({
+  logicalId: fc.constantFrom(...IDS),
+  changeType: fc.constantFrom('UPDATE' as const, 'CREATE' as const, 'DELETE' as const),
+  held: fc.constantFrom('accepted', 'marked', 'running', 'none'),
+  reads: fc.option(fc.subarray(IDS), { nil: undefined }),
+  spells: fc.option(fc.constantFrom(...IDS), { nil: undefined }),
+  previous: fc.subarray(IDS),
+  late: fc.constantFrom('no', 'scheduled', 'left-unreverted'),
+});
+type Op = typeof op extends fc.Arbitrary<infer T> ? T : never;
+
+const failedOp = (o: Op): FailedOperation =>
+  ({
+    logicalId: o.logicalId,
+    changeType: o.changeType,
+    resourceType: SSM,
+    provisionedBy: 'sdk',
+    physicalId: idOf(o.logicalId),
+    previousState: { physicalId: idOf(o.logicalId), resourceType: SSM, properties: { Value: 'old' }, attributes: {}, dependencies: o.previous.filter((id) => id !== o.logicalId) },
+    attemptedProperties: { Value: o.spells === undefined ? 'new' : `ref:${idOf(o.spells)}` },
+    ...(o.held === 'accepted' && { acceptedWrite: true }),
+    ...(o.held === 'marked' && { ownUpdateMarked: true }),
+    ...(o.held === 'running' && { pendingCloudControlRequest: { requestToken: 'r' } }),
+    ...(o.reads !== undefined && { reads: o.reads.filter((id) => id !== o.logicalId) }),
+  }) as unknown as FailedOperation;
+
+/** The oracle, from the ops alone: which failed UPDATEs may still read `target`. */
+function expected(ops: readonly Op[], landed: ReadonlySet<string>, target: string): string[] {
+  return [
+    ...new Set(
+      ops
+        .filter(
+          (o) =>
+            o.changeType === 'UPDATE' &&
+            o.held !== 'none' &&
+            o.logicalId !== target &&
+            !landed.has(o.logicalId) &&
+            // A revert scheduled after the completed replay waits on what its old record reads.
+            !(ops.some((p) => p.logicalId === o.logicalId && p.late === 'scheduled') &&
+              !ops.some((p) => p.logicalId === o.logicalId && p.late === 'left-unreverted') &&
+              o.previous.includes(target)) &&
+            (o.reads === undefined || o.reads.includes(target) || o.spells === target)
+        )
+        .map((o) => o.logicalId)
+    ),
+  ].sort();
+}
+
+describe('a failed update holds what its attempt may read until its revert lands (#9667)', () => {
+  it('every delete kind is held exactly by the unreverted attempts that may read it', () => {
+    fc.assert(
+      fc.property(
+        fc.array(op, { maxLength: 4 }),
+        fc.subarray(IDS),
+        fc.constantFrom(...KINDS),
+        fc.constantFrom(...IDS),
+        (ops, landedIds, kind, target) => {
+          const failed = ops.map(failedOp);
+          const options = segmentCleanupOptions(true, {}, undefined, { failedOperations: failed });
+          const registry = { leftLiveReaders: options.leftLiveReaders, pending: [] };
+          scheduleLateReverts(
+            registry.leftLiveReaders,
+            failed.filter((_, i) => ops[i]!.late !== 'no')
+          );
+          for (const [i, f] of failed.entries()) {
+            if (ops[i]!.late === 'left-unreverted') settleRevertedAttempt(registry, f, false);
+          }
+          const landed = new Set(landedIds);
+          for (const f of failed) if (landed.has(f.logicalId)) settleRevertedAttempt(registry, f, true);
+          const holders = registryHolders(
+            { kind, logicalId: target, physicalId: idOf(target), resourceType: SSM, properties: { Value: 'v' } },
+            registry
+          );
+          expect(holders.attempting).toEqual(expected(ops, landed, target));
+        }
+      ),
+      { numRuns: 500 }
+    );
+  });
+});

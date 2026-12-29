@@ -15,6 +15,8 @@ import {
   seedsDeleteFirstGuard,
 } from '../../../deployment/rollback-executor/plan.js';
 import { handlerChanges } from '../../../deployment/rollback-executor/failed-after-completed.js';
+import { scheduleLateReverts } from '../../../deployment/rollback-executor/attempt-reads.js';
+import type { LeftLiveReaders } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
@@ -149,12 +151,13 @@ export function remainingAfterFailedReplay(
 
 /**
  * A failed UPDATE reading a secret that a completed op's revert regenerates must replay after the
- * completed ops, to see the new value.
+ * completed ops, to see the new value. Those, and the late ones, are scheduled in `leftLive`.
  */
 export function splitDeferredReaders(
   failedToReplay: readonly FailedOperation[],
   stateResources: Record<string, ResourceState>,
-  completedOps: readonly CompletedOperation[]
+  completedOps: readonly CompletedOperation[],
+  leftLive: LeftLiveReaders = []
 ): {
   now: FailedOperation[];
   deferred: FailedOperation[];
@@ -171,6 +174,7 @@ export function splitDeferredReaders(
       readsRegeneratingSecret(op.logicalId, stateResources, completedOps) &&
       !attemptUsesCompletedCreate(op.attemptedProperties, completedOps)
   );
+  scheduleLateReverts(leftLive, [...deferred, ...late]);
   return {
     now: failedToReplay.filter((op) => !deferred.includes(op) && !late.includes(op)),
     deferred,

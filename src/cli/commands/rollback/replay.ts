@@ -730,7 +730,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       orphanLogicalIds
                     ),
                     stateResources,
-                    completedOps
+                    completedOps,
+                    cleanup.leftLiveReaders
                   );
                   const newerHit = newerReaderHit({
                     operations: completedOps,
@@ -996,5 +997,3 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     }
   }
 }
-
-/** The access key ids `state` keeps for readers. */

@@ -1,7 +1,8 @@
 /**
  * go-to-k/cdkd#9651: the left-live registry is seeded with every copy that may be live, so a
  * forgotten note over-holds; the one way it can delete under a reader is an entry removed while
- * its copy is live. Removal is fenced: nothing outside the gate's `retire` takes an entry out,
+ * its copy is live. Removal is fenced: nothing outside the gate's `retire` (and, for a failed
+ * update's attempt, `settleRevertedAttempt` on its landed revert) takes an entry out,
  * `retire` runs only after a delete the gate sent succeeded or from `confirmGone`, and each
  * `confirmGone` call sits where AWS answered the copy gone or a provider's replacement deleted it.
  */
@@ -84,6 +85,8 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
   const removals: string[] = [];
   const retires: string[] = [];
   const confirms: Array<{ path: string; guard: string }> = [];
+  const releases: Array<{ path: string; guard: string }> = [];
+  const landedAs: string[] = [];
   let pushes = 0;
   for (const { path, source } of sources) {
     const visit = (n: ts.Node): void => {
@@ -112,6 +115,12 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
         if (n.expression.text === 'noteLeftLive') pushes++;
         if (n.expression.text === 'retire') retires.push(`${path}#${enclosingFunction(n, source)}`);
         if (n.expression.text === 'confirmGone' && path !== GATE) confirms.push({ path, guard: guards(n, source) });
+        if (n.expression.text === 'settleRevertedAttempt') {
+          releases.push({ path, guard: flat(n.arguments[2]?.getText(source) ?? '') });
+        }
+      }
+      if (ts.isVariableDeclaration(n) && n.name.getText(source) === 'revertLanded') {
+        landedAs.push(flat(n.initializer?.getText(source) ?? ''));
       }
       ts.forEachChild(n, visit);
     };
@@ -123,12 +132,18 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
     expect(retires.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("only the gate's retire takes an entry out", () => {
+  it("only the gate's retire, and a landed revert's release, take an entry out", () => {
     // `leftLiveReadersOf` creates a host's array the first time, when it holds nothing yet.
     expect(removals).toEqual([
       `${GATE}#retire:splice`,
+      `${GATE}#settleRevertedAttempt:splice`,
       'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#leftLiveReadersOf:assign',
     ]);
+  });
+
+  it("an attempt's reads leave only where its revert landed whole (#9667)", () => {
+    expect(releases).toEqual([{ path: 'src/deployment/rollback-executor/replay-failed.ts', guard: 'revertLanded' }]);
+    expect(landedAs).toEqual(["(landed || action === 'skip-failed-noop') && !pending.has(op)"]);
   });
 
   it('retire runs after a sent delete succeeded, or for confirmGone', () => {

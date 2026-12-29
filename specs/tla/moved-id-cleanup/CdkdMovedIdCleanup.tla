@@ -81,6 +81,12 @@
    skipped, CrashQueued) is saved by the pop, markLeft or failed-op strip that takes the journal
    entry seeding it (left-live-reads.ts `withLeftLiveReads`, deferred-readers.ts
    `failedOpsSetter`), or a second kill right after (PopKCrash) loses it: SaveSeededReads.
+   #9667: F's attempt also reads T, a resource the deploy created; with no revert of F (no
+   `--revert-failed`, a failed or partial one) T's rolled-back CREATE was deleted under it, as the
+   attempt was noted only as a reader of moved-off ids.  F's attempt-reads entry now holds every
+   delete it may read (moved-id-readers.ts `attemptReadsReader`, the gate's `attempting`) until its
+   revert lands (delete-gate.ts `settleRevertedAttempt`), and is saved like a seed when its
+   segment leaves the journal: AttemptHolds, StepT.
 
    History (Init): A is at b, and a is live (the forward deploy left it for its
    own cleanup).  M names b and is in state.  N names b and is in state, its
@@ -127,7 +133,8 @@
    a run deletes x under the seeded K; InUpdateRead = FALSE (`M-inupdate-prefix`): a provider
    that replaces inside its own update() deletes U's copy without the rollback's replace hook
    asking the gate; RemoveUnconfirmed = TRUE (`M-remove-prefix`): an entry leaves the registry
-   without a confirmed delete.  The registry is seeded (SeedRegistry): K is in it from the start
+   without a confirmed delete; AttemptHolds = FALSE (`M-attemptreads-prefix`), main before #9667:
+   T is deleted under F's unreverted attempt.  The registry is seeded (SeedRegistry): K is in it from the start
    and leaves only when it is deleted, so a leave-live site that forgets its note
    (RegistryComplete = FALSE, `M-forget`) still holds; `M-registry-prefix` and
    `M-registry-x-prefix` are the unseeded polarity.
@@ -153,17 +160,21 @@ EXTENDS Naturals
 CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete,
           RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed,
           UnknownReads, ResourceIdentity, PeerProvenance, MonotoneMerge, SaveCopyReads,
-          SaveSeededReads
+          SaveSeededReads, AttemptHolds
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
           kQueued, intr, uLive, uDone, live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ,
-          kPopped, kReseeded, crash2
+          kPopped, kReseeded, crash2, tLive, tDone, fHolds
 
 vars == <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
           kQueued, intr, uLive, uDone, live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ,
-          kPopped, kReseeded, crash2>>
+          kPopped, kReseeded, crash2, tLive, tDone, fHolds>>
+
+\* T, created by the deploy, which F's attempt reads when AWS took it; fHolds: F's attempt-reads
+\* entry, in the registry until F's revert lands.
+tVars == <<tLive, tDone, fHolds>>
 
 mVars == <<live, reg, regDone, heldBy, wReadsZ, wNeedle, y2ReadsZ>>
 kVars == <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, live, reg,
@@ -228,6 +239,7 @@ Init ==
   /\ y2ReadsZ \in BOOLEAN
   /\ live = {"z", "r1", "r2", "s", "l", "w", "v", "zr", "q"} /\ reg = Entries(y2ReadsZ) /\ regDone = {}
   /\ heldBy = {} /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
+  /\ tLive = TRUE /\ tDone = FALSE /\ fHolds = (AttemptHolds /\ fAt = "b")
 
 StepN ==
   /\ ~nDone /\ ~cleaned /\ ~intr
@@ -236,15 +248,19 @@ StepN ==
   /\ nInState' = FALSE /\ nDone' = TRUE
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, queued, cleaned, nSeg, fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED kVars
+  /\ UNCHANGED tVars
 
 StepF ==
   /\ ~fDone /\ ~cleaned /\ ~intr
   /\ fAt' \in (IF fAt = "a" THEN {"a"} ELSE {"a", "b"})
   /\ fNoted' = (fNoted /\ (fSeg = "same" \/ AcrossSegments))
   /\ fDone' = TRUE
+  \* Only a landed revert lets the attempt's reads go (delete-gate.ts `settleRevertedAttempt`).
+  /\ fHolds' = (fHolds /\ fAt' = "b")
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fSeg, crashed, intr>>
   /\ UNCHANGED kVars
+  /\ UNCHANGED <<tLive, tDone>>
 
 StepM ==
   /\ ~mDone /\ ~intr /\ (nSeg = "newer" => nDone) /\ (fSeg = "newer" => fDone)
@@ -252,6 +268,7 @@ StepM ==
   /\ UNCHANGED <<aAt, bLive, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED kVars
+  /\ UNCHANGED tVars
 
 \* Not while K is queued: the queue is memory only, and a re-run's view of it is #9656's.
 Crash ==
@@ -270,6 +287,7 @@ Crash ==
   /\ UNCHANGED kQueued
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kReseeded, crash2>>
   /\ UNCHANGED mVars
+  /\ UNCHANGED tVars
 
 \* Killed after K's revert saved its record, before its cleanup: K stays live, and the re-run
 \* seeds it from its still-journaled segment but queues no cleanup for it (its record is back).
@@ -284,6 +302,7 @@ CrashQueued ==
                  fAt, fDone, fSeg, intr>>
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kPopped, crash2>>
   /\ UNCHANGED mVars
+  /\ UNCHANGED tVars
 
 \* The re-run pops K's segment and is killed at once: the next run knows the seeded K only from
 \* a read the pop saved first (SaveSeededReads).
@@ -295,6 +314,7 @@ PopKCrash ==
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, kQueued, uLive, uDone, kReseeded>>
   /\ UNCHANGED mVars
+  /\ UNCHANGED tVars
 
 RevertA ==
   /\ aAt = "b" /\ ~intr /\ (nSeg = "newer" => nDone) /\ (fSeg = "newer" => fDone)
@@ -302,6 +322,7 @@ RevertA ==
   /\ UNCHANGED <<bLive, mReads, mDone, nLive, nInState, nDone, noted, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED kVars
+  /\ UNCHANGED tVars
 
 \* A queued K goes first (`dependentsFirst`: it reads b): deleted, or kept and noted.
 Cleanup ==
@@ -319,6 +340,7 @@ Cleanup ==
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED <<kInState, kDone, xLive, xDone, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
+  /\ UNCHANGED tVars
 
 \* An interrupted pass's cleanup sends nothing: a queued K stays live, noted as left.
 CleanupInterrupted ==
@@ -330,6 +352,7 @@ CleanupInterrupted ==
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
   /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED mVars
+  /\ UNCHANGED tVars
 
 Interrupt ==
   /\ ~intr /\ ~cleaned /\ ~crashed
@@ -337,6 +360,7 @@ Interrupt ==
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed>>
   /\ UNCHANGED kVars
+  /\ UNCHANGED tVars
 
 StepK ==
   /\ ~kDone /\ ~cleaned /\ ~intr
@@ -348,6 +372,7 @@ StepK ==
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
 
 \* The environment's move: a leave-live site that writes no registry entry.
 LeaveLiveUntracked ==
@@ -357,6 +382,7 @@ LeaveLiveUntracked ==
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
 
 \* The step, its interrupt flush, or the wait after the cleanup: a queued K makes it wait
 \* (QueuedRead), never send.  After a crash the re-run knows K only from the journal.
@@ -369,6 +395,7 @@ StepX ==
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
 
 \* U's revert replaces it inside the provider's update(), which deletes U's copy u that K reads.
 \* The rollback's replace hook asks the delete gate first (InUpdateRead); it cannot wait, so a
@@ -381,6 +408,7 @@ StepU ==
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
 
 \* Two notes of one copy (the same logical id, id and type) become one entry.
 RegMerge ==
@@ -392,6 +420,7 @@ RegMerge ==
   /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
 
 \* The second machine, once the cleanup is over: a delete the gate sends or holds.  A sent one
 \* lands (retiring every entry it matches) or fails (nothing leaves).
@@ -412,6 +441,7 @@ RegDelete ==
   /\ UNCHANGED <<kLive, kInState, kTracked, kDone, xLive, xDone, kQueued, uLive, uDone, kPopped, kReseeded, crash2>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
 
 \* A path that takes K's entry out without a confirmed delete (RemoveUnconfirmed).
 RemoveTracked ==
@@ -421,11 +451,22 @@ RemoveTracked ==
   /\ UNCHANGED mVars
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED tVars
+
+\* T's rolled-back CREATE: the gate sends its delete unless F's attempt-reads entry holds it.
+StepT ==
+  /\ ~tDone
+  /\ tLive' = (tLive /\ fHolds) /\ tDone' = TRUE
+  /\ UNCHANGED fHolds
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+  /\ UNCHANGED kVars
 
 Done == cleaned /\ regDone = Targets /\ UNCHANGED vars
 
 Next == StepN \/ StepF \/ StepM \/ Crash \/ CrashQueued \/ PopKCrash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
-        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ RegDelete \/ RegMerge \/ Done
+        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ RegDelete \/ RegMerge \/ StepT
+        \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
         /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
         /\ WF_vars(CleanupInterrupted)
@@ -443,6 +484,7 @@ TypeOK ==
   /\ live \subseteq {"z", "r1", "r2", "s", "l", "w", "v", "zr", "q"}
   /\ reg \subseteq Entries(TRUE) \cup Entries(FALSE) \cup {Merged} /\ y2ReadsZ \in BOOLEAN
   /\ regDone \subseteq Targets /\ wReadsZ \in BOOLEAN /\ wNeedle \in BOOLEAN
+  /\ tLive \in BOOLEAN /\ tDone \in BOOLEAN /\ fHolds \in BOOLEAN
 
 \* NoReaderOnDeletedId (#9470, #9515): b is never deleted while a live reader names it.
 NoReaderOnDeletedId == ~bLive => mReads # "b" /\ ~nLive /\ fAt # "b" /\ ~kLive
@@ -460,5 +502,9 @@ NoInUpdateDeleteUnderReader == ~uLive => ~kLive
 RegistryHolds == kLive /\ ~kInState /\ ~kQueued /\ ~crashed => kTracked
 \* NoNeedlessKeep: once nothing reads b and no failed attempt is noted, the cleanup deletes it.
 NoNeedlessKeep == cleaned /\ ~intr /\ mReads = "a" /\ ~nLive /\ fAt = "a" /\ ~fNoted /\ ~kLive => ~bLive
+\* NoAttemptReadDeleted (#9667): T is never deleted while F's attempt, live in AWS, reads it.
+NoAttemptReadDeleted == ~tLive => fAt # "b"
+\* NoHeldAfterLandedRevert (#9667): once F's revert landed, nothing of its attempt holds.
+NoHeldAfterLandedRevert == fDone /\ fAt = "a" => ~fHolds
 Converges == <>cleaned
 =============================================================================

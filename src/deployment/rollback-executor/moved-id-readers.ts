@@ -11,7 +11,7 @@ export const depsOf = (record: ResourceState | undefined): string[] =>
     ? record.dependencies.filter((d): d is string => typeof d === 'string')
     : [];
 
-function stringLeaves(value: unknown): string[] {
+export function stringLeaves(value: unknown): string[] {
   if (typeof value === 'string') return [value];
   if (typeof value !== 'object' || value === null) return [];
   return Object.values(value).flatMap(stringLeaves);
@@ -31,7 +31,7 @@ function readsMovedId(
   return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
 }
 
-type AttemptSource = Pick<
+export type AttemptSource = Pick<
   FailedOperation,
   | 'logicalId'
   | 'changeType'
@@ -149,7 +149,8 @@ export function movedIdReaders(
             movedCopy !== undefined && (left.namesNone ?? []).some((c) => provesCopy(c, movedCopy))
           ) &&
           (left.readsUnknown === true ||
-            ((isCopy(left) || left.failed === true) && dependsOnIt(left.record))),
+            ((isCopy(left) || left.failed === true || left.revertOf !== undefined) &&
+              dependsOnIt(left.record))),
       })),
   ].filter(
     ({ id, record, any, unknown }) =>

@@ -311,3 +311,28 @@ describe("a nested child's revert feeds the moved-id cleanup (#9515)", () => {
     expect(deleted()).toBe(false);
   });
 });
+
+describe("a nested child's revert holds what a failed update it does not revert reads (#9667)", () => {
+  it('keeps a created resource the failed update AWS took reads, naming that update', async () => {
+    const created = { logicalId: 'T', changeType: 'CREATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: '/app/t', properties: { Value: 't' } };
+    const x = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: '/app/x',
+      previousState: rec('/app/x', SSM, { Value: 'a' }),
+      attemptedProperties: { Value: 'b' },
+      acceptedWrite: true,
+      reads: ['T'],
+    };
+    await run([segment('r', 1, { operations: [created] as never, failedOperations: [x] as never })], {
+      T: rec('/app/t', SSM, { Value: 't' }),
+      X: rec('/app/x', SSM, { Value: 'a' }),
+    });
+    expect(calls.filter((c) => c.startsWith('delete T'))).toEqual([]);
+    expect(printed.warn).toContainEqual(
+      expect.stringContaining('X, whose failed update this rollback has not reverted')
+    );
+  });
+});

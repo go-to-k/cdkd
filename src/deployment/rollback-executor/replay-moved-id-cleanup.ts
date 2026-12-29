@@ -32,6 +32,7 @@ import { isCustomResourceType } from '../../provisioning/custom-resource-secure-
 import { EQUAL_ID_HOOK_TYPES, equalIdScopeBag } from '../type-change-guard.js';
 import { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
 import { attemptReader, depsOf, isCopy, movedIdReaders } from './moved-id-readers.js';
+import { attemptCopy, attemptHolds, attemptReadsReader, attemptSpells } from './attempt-reads.js';
 
 export { attemptReader, movedIdReaders } from './moved-id-readers.js';
 
@@ -56,6 +57,13 @@ export interface LeftLiveReader {
    * id for the run, a needless keep costing a warning and the next deploy's delete.
    */
   readonly attempt?: true;
+  /**
+   * The failed UPDATE whose attempt this entry is, read by its `dependencies` (`attemptReadsReader`):
+   * it holds every delete it may read until that op's revert lands (`settleRevertedAttempt`).
+   */
+  readonly revertOf?: FailedOperation;
+  /** Its revert runs later in this run, after the steps it waits on (`attemptHolds`). */
+  scheduled?: true;
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
   /** A saved read by a copy a failure left (`leftBy`), which `record` names: it holds a new copy. */
@@ -175,9 +183,10 @@ export function segmentCleanupOptions(
 } {
   const leftLiveReaders = leftLiveReadersOf(host);
   noteLeftLive(leftLiveReaders, [
-    ...(segment?.failedOperations ?? []).flatMap(
-      (op) => attemptReader(op, segment?.mayHold?.(op.logicalId) === true) ?? []
-    ),
+    ...(segment?.failedOperations ?? []).flatMap((op) => {
+      const held = segment?.mayHold?.(op.logicalId) === true;
+      return [attemptReader(op, held), attemptReadsReader(op, held)].filter((r) => r !== undefined);
+    }),
     ...savedReaders(segment?.leftLiveReads),
   ]);
   const lists = base === undefined ? [host] : [host, base];
@@ -261,15 +270,15 @@ export function aliasesOf(
  * a copy this pass noted, and `queued`, a moved-off id (listed or not) the cleanup deletes last
  * unless a reader keeps it, or a new copy whose deferred delete is still undecided. A copy reads
  * what its record's dependencies name, any logical id whose record or entry names the target's
- * resource included; one with no record reads anything but its own logical id. A failed op's
- * attempt and a saved read are not copies: the failed op's own revert decides for it. A saved
- * read of a copy a failure left holds as that copy did, or by naming the target's physical id.
+ * resource included; one with no record reads anything but its own logical id. `attempting`: a
+ * failed UPDATE whose revert has not landed, by what it journaled reading or its attempt spells. A
+ * saved read of a copy a failure left holds as that copy did, or by naming the target's physical id.
  */
 export function leftLiveCopyReaders(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'> &
     Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
   target: CopyRef & { readonly logicalId: string }
-): { leftLive: string[]; queued: string[] } {
+): { leftLive: string[]; queued: string[]; attempting: string[] } {
   const entries = holdingEntries(queue);
   const aliases = aliasesOf(queue, target);
   const reads = (
@@ -307,6 +316,17 @@ export function leftLiveCopyReaders(
           r.waiting === true && reads(r.logicalId, r.record, r.readsUnknown === true, r.namesNone)
       ),
     ]),
+    attempting: ids(
+      entries.filter(
+        (r) =>
+          attemptHolds(r, target.logicalId) &&
+          reads(
+            r.logicalId,
+            r.record,
+            r.readsUnknown === true || attemptSpells(r, target.physicalId)
+          )
+      )
+    ),
   };
 }
 
@@ -336,7 +356,7 @@ const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
  */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
-    JSON.stringify([r.logicalId, r.attempt ?? null, r.record]);
+    JSON.stringify([r.logicalId, r.attempt ?? null, r.revertOf !== undefined, r.record]);
   const seen = new Set(leftLive.map(key));
   for (const reader of readers) {
     const same = isCopy(reader) ? leftLive.find((r) => sameCopy(r, reader)) : undefined;
@@ -504,6 +524,12 @@ export function leftLiveReadsOf(
     // confirmed delete in this run would leave its read behind in the journal.
     const saveSeed = typeof seeded === 'function' ? seeded(reader.logicalId) : seeded;
     if (reader.waiting === true || (reader.seeded === true && !saveSeed)) continue;
+    // An unreverted attempt outlives its journal entry as the copy its op left: saved like a seed,
+    // as a landed revert later in the run would leave a stale read behind.
+    if (reader.revertOf !== undefined) {
+      if (saveSeed) out.push(...failureCopyReads(attemptCopy(reader), copies));
+      continue;
+    }
     if (isCopy(reader) && recordedNow({ records: stateResources }, reader)) continue;
     if (
       reader.seeded === true &&
