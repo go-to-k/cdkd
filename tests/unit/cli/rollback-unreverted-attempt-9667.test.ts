@@ -5,6 +5,7 @@
  *
  * NoAttemptReadDeleted (CdkdMovedIdCleanup.tla, AttemptHolds) -> the `keeps` cases.
  */
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -112,7 +113,7 @@ let calls: string[];
 let journal: { segments: RollbackJournalSegment[] };
 let state: StackState;
 let interruptOn: string | undefined;
-let failDelete: Set<string>;
+let failUpdate: Set<string>;
 // A process kill: once `killOn` fires, nothing else reaches the journal, the state or AWS.
 let killOn: ((event: string) => boolean) | undefined;
 let dead: boolean;
@@ -237,13 +238,13 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
     calls = [];
     printed.warn.length = 0;
     interruptOn = undefined;
-    failDelete = new Set();
+    failUpdate = new Set();
     killOn = undefined;
     dead = false;
     provider.update.mockImplementation(async (logicalId: string, physicalId: string) => {
       alive();
       calls.push(`update ${logicalId} ${physicalId}`);
-      if (failDelete.has(`update ${physicalId}`)) throw new Error('ValidationException: deliberate');
+      if (failUpdate.has(`update ${physicalId}`)) throw new ProvisioningError('ValidationException: deliberate', 'AWS::SSM::Parameter', 'X');
       return { physicalId, wasReplaced: false };
     });
     provider.delete.mockImplementation(async (logicalId: string, physicalId: string) => {
@@ -277,7 +278,7 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
 
   it('keeps it with --revert-failed when the revert fails', async () => {
     oneSegment();
-    failDelete.add('update x-1');
+    failUpdate.add('update x-1');
     await rollback({ revertFailed: true });
     expect(calls).toContain('update X x-1');
     expect(calls).not.toContain('delete T t-1');
@@ -313,6 +314,52 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
     calls = [];
     await rollback();
     expect(calls).not.toContain('delete T t-1');
+  });
+
+  it('keeps it on a re-run after a kill when only the sent value spells it (no journaled reads)', async () => {
+    install(
+      { X: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }), T: rec('t-1', SSM, { Name: 't-1' }) },
+      [
+        segment(1, { operations: [created('T', 't-1')] as never }),
+        segment(2, { operations: [], failedOperations: [failedX({ reads: [] })] as never }),
+      ]
+    );
+    killOn = (event) => event === 'pop';
+    await rollback();
+    dead = false;
+    killOn = undefined;
+    calls = [];
+    await rollback();
+    expect(calls).not.toContain('delete T t-1');
+  });
+
+  it("deletes it on a --revert-failed re-run whose revert lands, though an earlier pass saved the update's reads", async () => {
+    const y = {
+      ...failedX({ reads: [] }),
+      logicalId: 'Y',
+      physicalId: 'y-1',
+      previousState: rec('y-1', SSM, { Name: 'y-1', Value: 'old' }),
+      attemptedProperties: { Name: 'y-1', Value: 'new' },
+    };
+    install(
+      {
+        X: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }),
+        Y: rec('y-1', SSM, { Name: 'y-1', Value: 'old' }),
+        T: rec('t-1', SSM, { Name: 't-1' }),
+      },
+      [segment(1, { operations: [created('T', 't-1')] as never, failedOperations: [failedX(), y] as never })]
+    );
+    // Y's revert lands and leaves the journal, saving what X, still unreverted, reads.
+    failUpdate.add('update x-1');
+    await rollback({ revertFailed: true });
+    expect(calls).not.toContain('delete T t-1');
+    expect(journal.segments[0]?.leftLiveReads).toContainEqual(
+      expect.objectContaining({ logicalId: 'T', physicalId: 't-1' })
+    );
+    failUpdate.clear();
+    calls = [];
+    await rollback({ revertFailed: true });
+    expect(calls).toEqual(['update X x-1', 'delete T t-1']);
   });
 
   it('deletes it across segments with --revert-failed: the landed revert saves no read', async () => {

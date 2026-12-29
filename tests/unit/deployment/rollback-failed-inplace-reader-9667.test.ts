@@ -5,6 +5,7 @@
  *
  * NoAttemptReadDeleted (CdkdMovedIdCleanup.tla, AttemptHolds) -> every `keeps` case.
  */
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   replayFailedOperations,
@@ -109,12 +110,86 @@ describe('a failed UPDATE holds what its attempt reads until its revert lands (#
     if (revert) await replayFailedOperations([failed], state, 'S', ctx, cleanup);
     await replayRollback([createdT()], state, 'S', ctx, { ...cleanup, failedOperations: [failed] });
   }
-  const kept = (): boolean => !calls.includes('delete T t-1') && warned.some((l) => l.includes(HELD));
+  // Kept by the created delete's verdict, never as a delete the gate refused.
+  const kept = (): boolean =>
+    !calls.includes('delete T t-1') &&
+    warned.some((l) => l.includes(HELD)) &&
+    !warned.some((l) => l.includes('did not send the Delete'));
 
   it('keeps the created resource when no revert runs, naming the failed update', async () => {
     await rollback(failedX(), false);
     expect(kept()).toBe(true);
     expect(state['T']?.physicalId).toBe('t-1');
+  });
+
+  it('keeps it when the attempt changed no string, by its journaled reads', async () => {
+    const numeric = failedX({
+      previousState: rec('x-1', { Type: 'String', Value: 't-1', Tier: 1 }),
+      attemptedProperties: { Type: 'String', Value: 't-1', Tier: 2 },
+    });
+    await rollback(numeric, false);
+    expect(kept()).toBe(true);
+  });
+
+  it('keeps it when the automatic rollback only knows AWS may hold the write (mayHold)', async () => {
+    const live = failedX({ acceptedWrite: undefined });
+    const cleanup = segmentCleanupOptions(true, host, undefined, {
+      failedOperations: [live],
+      mayHold: (id) => id === 'X',
+    });
+    await replayRollback([createdT()], state, 'S', ctx, { ...cleanup, failedOperations: [live] });
+    expect(kept()).toBe(true);
+  });
+
+  it('keeps it when the revert could not prove the attempt gone', async () => {
+    const provider = {
+      update: vi.fn(async (logicalId: string, physicalId: string) => {
+        calls.push(`update ${logicalId} ${physicalId}`);
+        return { physicalId, wasReplaced: false };
+      }),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => void calls.push(`delete ${logicalId} ${physicalId}`)),
+      // AWS still reads back what the attempt sent.
+      readCurrentState: vi.fn(async () => ({ Type: 'String', Value: 't-1' })),
+    };
+    ctx = { ...ctx, providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } } as unknown as RollbackExecutorContext;
+    state['X'] = { ...state['X']!, unsettledProperties: ['Value'] };
+    await rollback(failedX({ ownUpdateMarked: true }), true);
+    expect(calls).toContain('update X x-1');
+    expect(state['X']?.unsettledProperties).toContain('Value');
+    expect(kept()).toBe(true);
+  });
+
+  it("keeps a replacement's new copy the unreverted update reads, re-creating the old one", async () => {
+    const provider = {
+      create: vi.fn(async (logicalId: string) => {
+        calls.push(`create ${logicalId}`);
+        return { physicalId: 't-old', attributes: {} };
+      }),
+      update: vi.fn(),
+      delete: vi.fn(async (logicalId: string, physicalId: string) => void calls.push(`delete ${logicalId} ${physicalId}`)),
+    };
+    ctx = { ...ctx, providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } } as unknown as RollbackExecutorContext;
+    const replaced: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 't-1',
+      properties: { Type: 'String', Value: 'v' },
+      previousState: rec('t-old', { Type: 'String', Value: 'u' }),
+      previousResourceType: SSM,
+      wasReplaced: true,
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: false,
+    };
+    const failed = failedX();
+    const cleanup = segmentCleanupOptions(true, host, undefined, { failedOperations: [failed] });
+    await replayRollback([replaced], state, 'S', ctx, { ...cleanup, failedOperations: [failed] });
+    expect(calls).not.toContain('delete T t-1');
+    expect(warned.some((l) => l.includes(HELD))).toBe(true);
+    expect(calls).toContain('create T');
+    // Kept as the reversal's verdict, not as a delete the gate refused.
+    expect(warned.filter((l) => l.includes('did not send the Delete'))).toEqual([]);
   });
 
   it('deletes it once the revert lands, holding nothing', async () => {
@@ -126,7 +201,7 @@ describe('a failed UPDATE holds what its attempt reads until its revert lands (#
 
   it('keeps it when the revert fails', async () => {
     update = async () => {
-      throw new Error('ValidationException: deliberate');
+      throw new ProvisioningError('ValidationException: deliberate', 'AWS::SSM::Parameter', 'X');
     };
     await rollback(failedX(), true);
     expect(calls).toContain('update X x-1');

@@ -11,6 +11,7 @@ import {
 import {
   replayRollback,
   type CompletedOperation,
+  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
@@ -952,6 +953,26 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
   };
   const reversal = (id: string, extra: Record<string, unknown> = {}) =>
     op(id, 'UPDATE', id.toLowerCase(), { previousState: record(`${id.toLowerCase()}0`, [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, ...extra });
+
+  it('a created resource an unreverted failed update reads is held; with --revert-failed, the run decides', () => {
+    const created = op('T', 'CREATE', 't');
+    const view = { T: record('t'), X: record('x', [], 'old') };
+    const x = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: (record('x') as { resourceType: string }).resourceType,
+      physicalId: 'x',
+      previousState: record('x', [], 'old'),
+      attemptedProperties: { Value: 't' },
+      acceptedWrite: true,
+      reads: ['T'],
+    } as unknown as FailedOperation;
+    const plan = planRollback([created], view, new Set());
+    const base = { plan, view, listed: [], journalOps: [created], failedOps: [x], orphanLogicalIds: new Set<string>(), nested: false };
+    expect(predictHolds(base).get(plan[0]!)).toBe('held');
+    expect(predictHolds({ ...base, revertFailed: true }).get(plan[0]!)).toBe('runtime');
+    expect(predictHolds({ ...base, failedOps: [{ ...x, acceptedWrite: undefined }] }).get(plan[0]!)).toBeUndefined();
+  });
 
   it('an IAM user while a held key row is listed is decided at run time', () => {
     const user = { ...reversal('U'), resourceType: 'AWS::IAM::User' } as CompletedOperation;

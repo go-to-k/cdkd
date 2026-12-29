@@ -608,11 +608,12 @@ if [ "${RBA_RC}" -ne 0 ] && [ "${RBA_RC}" -ne 2 ]; then
   echo "FAIL: the rollback exited ${RBA_RC}, expected 0 or 2" >&2
   exit 1
 fi
-if ! grep -qF "keeping created ${ATTEMPT_ID}" <<<"${RBA_TXT}"; then
+RBA_KEPT=$(grep -F "keeping created ${ATTEMPT_ID}" <<<"${RBA_TXT}" || true)
+if [ -z "${RBA_KEPT}" ]; then
   echo "FAIL (#9667): the rollback never said it kept ${ATTEMPT_ID}" >&2
   exit 1
 fi
-if ! grep -F "keeping created ${ATTEMPT_ID}" <<<"${RBA_TXT}" | grep -qF "${READER_ID}, whose failed update this rollback has not reverted"; then
+if ! grep -qF "${READER_ID}, whose failed update this rollback has not reverted" <<<"${RBA_KEPT}"; then
   echo "FAIL (#9667): the kept line for ${ATTEMPT_ID} does not name ${READER_ID}'s unreverted update" >&2
   exit 1
 fi

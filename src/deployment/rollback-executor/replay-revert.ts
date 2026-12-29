@@ -252,8 +252,10 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
                     (ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
                       ? `re-deploy the top-level stack to re-converge it.`
                       : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`)
-                  : `State and the rollback journal keep the new resource; re-running ` +
-                    `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
+                  : holders.every((id) => readers?.settledAttempting?.includes(id) === true)
+                    ? safeMsg`State and the rollback journal keep the new resource; re-running ${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`'))} reverts ${holders.map(shownLogicalId).join(', ')} first, then deletes it.`
+                    : `State and the rollback journal keep the new resource; re-running ` +
+                      `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
           refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
         'ROLLBACK_NEW_COPY_IN_USE'
       )

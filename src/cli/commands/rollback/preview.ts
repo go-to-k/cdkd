@@ -238,6 +238,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       journalOps,
       // The run's delete-first guard reads every failed op, replayed or not.
       failedOps: segment.failedOperations ?? [],
+      revertFailed: options.revertFailed === true,
       orphanLogicalIds,
       orphanedReaders,
       nested: false,

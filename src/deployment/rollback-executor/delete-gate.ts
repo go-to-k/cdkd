@@ -19,6 +19,7 @@ import {
   namesCopy,
   provesCopy,
   type CopyRef,
+  type LeftLiveReader,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 
@@ -206,17 +207,27 @@ function retire(
 /**
  * The one removal that is no delete: `op`'s revert landed whole (`reverted`), so AWS holds its
  * previous record, which state carries, and no attempt of its logical id. Those attempt-reads
- * entries go; nothing else. Unreverted, they hold every read again.
+ * entries go, and a read an earlier pass saved for that same resource; nothing else. Unreverted,
+ * they hold every read again.
  */
 export function settleRevertedAttempt(
   registry: Pick<DeleteRegistry, 'leftLiveReaders'>,
-  op: Pick<FailedOperation, 'logicalId'>,
+  op: Pick<FailedOperation, 'logicalId' | 'physicalId' | 'resourceType' | 'previousState'>,
   reverted: boolean
 ): void {
   if (!reverted) return unscheduleRevert(registry.leftLiveReaders, op);
+  const resource = {
+    physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
+    resourceType: op.resourceType,
+    properties: op.previousState?.properties ?? {},
+  };
+  const reverts = (r: LeftLiveReader): boolean =>
+    r.logicalId === op.logicalId &&
+    (r.revertOf !== undefined ||
+      (r.saved === true && r.failed === true && namesCopy(r.record, resource)));
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
-    if (r.revertOf !== undefined && r.logicalId === op.logicalId) {
+    if (reverts(r)) {
       registry.leftLiveReaders.splice(i, 1);
     }
   }

@@ -1,3 +1,4 @@
+import { settleRevertedAttempt } from '../../rollback-executor/delete-gate.js';
 import type { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -198,7 +199,17 @@ export async function revertUnsettledFailedUpdates(
       ready.push(candidate);
       return;
     }
-    if (verdict === 'none') return;
+    // The abandoned call returned failed and marked nothing: AWS holds no attempt of it.
+    if (verdict === 'none') {
+      if (options.cleanup?.leftLiveReaders !== undefined) {
+        settleRevertedAttempt(
+          { leftLiveReaders: options.cleanup.leftLiveReaders },
+          candidate.op,
+          true
+        );
+      }
+      return;
+    }
     if (verdict === 'interrupted') {
       out.interrupted = true;
       return;

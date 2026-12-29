@@ -115,6 +115,7 @@ import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './creden
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
 import { copyDeletedStamps, seedMayBeLive } from './left-live-seed.js';
+import { endLateReverts, unscheduleRevert } from './attempt-reads.js';
 export { replaySingle } from './replay-single.js';
 
 /** `closing`: run by the caller once the replay settles, thrown or not. */
@@ -747,6 +748,7 @@ export async function replayRollbackUnbound(
         );
         // Counted, so the caller keeps the journal entry that re-creates it.
         result.failures++;
+        unscheduleRevert(movedIdCleanups.leftLiveReaders, f);
       }
     }
     if (ready.length === 0) return;
@@ -882,6 +884,7 @@ export async function replayRollbackUnbound(
   if (lateQueue.length > 0 && options.isInterrupted?.()) result.interrupted = true;
   if (!result.interrupted) await runReadyLate(true);
   if (!result.interrupted) await sweepReaders();
+  endLateReverts(movedIdCleanups.leftLiveReaders);
   // A re-run reads this op as done and would never delete the pending new copy: record it as
   // superseded or delete it now.
   for (const [op, pending] of pendingNewDeletes) {

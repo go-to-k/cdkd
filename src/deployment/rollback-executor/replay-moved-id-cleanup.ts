@@ -293,6 +293,9 @@ export function leftLiveCopyReaders(
     (unknown || depsOf(record).some((d) => aliases.has(d)));
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
+  const attemptReads = (r: LeftLiveReader): boolean =>
+    attemptHolds(r, target.logicalId) &&
+    reads(r.logicalId, r.record, r.readsUnknown === true || attemptSpells(r, target.physicalId));
   return {
     leftLive: ids(
       entries.filter(
@@ -316,17 +319,7 @@ export function leftLiveCopyReaders(
           r.waiting === true && reads(r.logicalId, r.record, r.readsUnknown === true, r.namesNone)
       ),
     ]),
-    attempting: ids(
-      entries.filter(
-        (r) =>
-          attemptHolds(r, target.logicalId) &&
-          reads(
-            r.logicalId,
-            r.record,
-            r.readsUnknown === true || attemptSpells(r, target.physicalId)
-          )
-      )
-    ),
+    attempting: ids(entries.filter(attemptReads)),
   };
 }
 
@@ -356,7 +349,13 @@ const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
  */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
-    JSON.stringify([r.logicalId, r.attempt ?? null, r.revertOf !== undefined, r.record]);
+    JSON.stringify([
+      r.logicalId,
+      r.attempt ?? null,
+      r.revertOf !== undefined,
+      r.readsUnknown === true,
+      r.record,
+    ]);
   const seen = new Set(leftLive.map(key));
   for (const reader of readers) {
     const same = isCopy(reader) ? leftLive.find((r) => sameCopy(r, reader)) : undefined;
@@ -524,10 +523,10 @@ export function leftLiveReadsOf(
     // confirmed delete in this run would leave its read behind in the journal.
     const saveSeed = typeof seeded === 'function' ? seeded(reader.logicalId) : seeded;
     if (reader.waiting === true || (reader.seeded === true && !saveSeed)) continue;
-    // An unreverted attempt outlives its journal entry as the copy its op left: saved like a seed,
-    // as a landed revert later in the run would leave a stale read behind.
+    // An unreverted attempt is saved at every save: a pass may drop its op from the journal
+    // unreverted (a partial revert). Its landed revert releases the saved read on a re-run.
     if (reader.revertOf !== undefined) {
-      if (saveSeed) out.push(...failureCopyReads(attemptCopy(reader), copies));
+      out.push(...failureCopyReads(attemptCopy(reader, copies), copies));
       continue;
     }
     if (isCopy(reader) && recordedNow({ records: stateResources }, reader)) continue;

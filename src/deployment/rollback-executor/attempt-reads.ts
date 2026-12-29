@@ -1,4 +1,6 @@
 import type { FailedOperation } from './types.js';
+import type { ResourceState } from '../../types/state.js';
+import { unsettledItemsOf, unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { attemptReader, depsOf, stringLeaves, type AttemptSource } from './moved-id-readers.js';
 import type { LeftLiveReader, LeftLiveReaders } from './replay-moved-id-cleanup.js';
 
@@ -14,13 +16,25 @@ export function attemptReadsReader(
   heldByRun = false
 ): LeftLiveReader | undefined {
   if (op.changeType !== 'UPDATE') return undefined;
-  const attempt = attemptReader(op, heldByRun);
-  if (attempt === undefined) return undefined;
+  const mayHold =
+    heldByRun ||
+    op.acceptedWrite === true ||
+    op.ownUpdateMarked === true ||
+    op.pendingCloudControlRequest !== undefined;
+  if (!mayHold) return undefined;
+  // Its sent leaves that differ from the old record; none still reads what `reads` journaled.
+  const sent = attemptReader(op, true)?.record.properties ?? {};
   const known = isReadList(op.reads);
   return {
-    ...attempt,
+    logicalId: op.logicalId,
+    attempt: true,
     revertOf: op,
-    record: { ...attempt.record, dependencies: known ? [...op.reads!] : [] },
+    record: {
+      physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
+      resourceType: op.resourceType,
+      properties: sent,
+      dependencies: known ? [...op.reads!] : [],
+    },
     ...(!known && { readsUnknown: true as const }),
   };
 }
@@ -31,18 +45,16 @@ export const attemptSpells = (reader: LeftLiveReader, physicalId: string): boole
   stringLeaves(reader.record.properties).some((leaf) => leaf.includes(physicalId));
 
 /**
- * Whether an attempt-reads entry holds a delete of `logicalId`'s copy. A revert this run sends only
- * after that resource's step (`scheduleLateReverts`) restores a record reading it: holding the
- * step for the revert would hold both for good.
+ * Whether an attempt-reads entry holds the delete of `logicalId`'s copy. A scheduled revert waits
+ * for the step restoring a record its old configuration reads: holding that step would hold both
+ * for good. Every path that leaves it unreverted un-schedules it (`unscheduleRevert`,
+ * `endLateReverts`).
  */
 export const attemptHolds = (r: LeftLiveReader, logicalId: string): boolean =>
   r.revertOf !== undefined &&
   !(r.scheduled === true && depsOf(r.revertOf.previousState).includes(logicalId));
 
-/**
- * Failed ops whose revert this run sends after the completed replay's steps it waits on. Their
- * entries keep holding everything else, and all of it again once a pass leaves them unreverted.
- */
+/** Failed ops whose revert this run sends after the completed replay's steps it waits on. */
 export function scheduleLateReverts(
   leftLive: LeftLiveReaders,
   ops: readonly Pick<FailedOperation, 'logicalId'>[]
@@ -50,6 +62,11 @@ export function scheduleLateReverts(
   const ids = new Set(ops.map((op) => op.logicalId));
   for (const r of leftLive)
     if (r.revertOf !== undefined && ids.has(r.logicalId)) r.scheduled = true;
+}
+
+/** The completed replay's last decisions: an entry whose revert has not landed holds from here. */
+export function endLateReverts(leftLive: LeftLiveReaders): void {
+  for (const r of leftLive) delete r.scheduled;
 }
 
 /** A pass that reached `op` and left it unreverted: its entries hold every read again. */
@@ -61,15 +78,33 @@ export function unscheduleRevert(
     if (r.revertOf !== undefined && r.logicalId === op.logicalId) delete r.scheduled;
 }
 
-/** An attempt-reads entry as the copy it names: the failed op's resource, reading what it sent. */
-export const attemptCopy = (reader: LeftLiveReader): LeftLiveReader => ({
-  logicalId: reader.logicalId,
-  record: {
-    ...reader.record,
-    properties: reader.revertOf?.attemptedProperties ?? reader.record.properties,
-    ...(reader.revertOf?.provisionedBy !== undefined && {
-      provisionedBy: reader.revertOf.provisionedBy,
-    }),
-  },
-  ...(reader.readsUnknown === true && { readsUnknown: true as const }),
-});
+/** Whether a reverted record carries no name or item its revert left unproven. */
+export const noneUnsettled = (record: ResourceState | undefined): boolean =>
+  unsettledPropertiesOf(record).size === 0 && unsettledItemsOf(record).size === 0;
+
+/**
+ * An attempt-reads entry as the copy it names: the failed op's resource, reading what it sent,
+ * including each logical id one of whose known copies (`copies`) a sent value spells.
+ */
+export const attemptCopy = (
+  reader: LeftLiveReader,
+  copies: ReadonlyMap<string, ReadonlySet<string>>
+): LeftLiveReader => {
+  const spelled = [...copies]
+    .filter(
+      ([id, ids]) => id !== reader.logicalId && [...ids].some((p) => attemptSpells(reader, p))
+    )
+    .map(([id]) => id);
+  return {
+    logicalId: reader.logicalId,
+    record: {
+      ...reader.record,
+      properties: reader.revertOf?.attemptedProperties ?? reader.record.properties,
+      dependencies: [...new Set([...depsOf(reader.record), ...spelled])],
+      ...(reader.revertOf?.provisionedBy !== undefined && {
+        provisionedBy: reader.revertOf.provisionedBy,
+      }),
+    },
+    ...(reader.readsUnknown === true && { readsUnknown: true as const }),
+  };
+};

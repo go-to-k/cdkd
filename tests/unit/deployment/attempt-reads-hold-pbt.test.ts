@@ -24,7 +24,8 @@ const idOf = (logicalId: string): string => `${logicalId.toLowerCase()}-1`;
 const op = fc.record({
   logicalId: fc.constantFrom(...IDS),
   changeType: fc.constantFrom('UPDATE' as const, 'CREATE' as const, 'DELETE' as const),
-  held: fc.constantFrom('accepted', 'marked', 'running', 'none'),
+  held: fc.constantFrom('accepted', 'marked', 'running', 'run', 'none'),
+  numeric: fc.boolean(),
   reads: fc.option(fc.subarray(IDS), { nil: undefined }),
   spells: fc.option(fc.constantFrom(...IDS), { nil: undefined }),
   previous: fc.subarray(IDS),
@@ -40,7 +41,10 @@ const failedOp = (o: Op): FailedOperation =>
     provisionedBy: 'sdk',
     physicalId: idOf(o.logicalId),
     previousState: { physicalId: idOf(o.logicalId), resourceType: SSM, properties: { Value: 'old' }, attributes: {}, dependencies: o.previous.filter((id) => id !== o.logicalId) },
-    attemptedProperties: { Value: o.spells === undefined ? 'new' : `ref:${idOf(o.spells)}` },
+    // A numeric-only attempt changes no string the old record holds.
+    attemptedProperties: o.numeric && o.spells === undefined
+      ? { Value: 'old', Tier: 2 }
+      : { Value: o.spells === undefined ? 'new' : `ref:${idOf(o.spells)}` },
     ...(o.held === 'accepted' && { acceptedWrite: true }),
     ...(o.held === 'marked' && { ownUpdateMarked: true }),
     ...(o.held === 'running' && { pendingCloudControlRequest: { requestToken: 'r' } }),
@@ -55,7 +59,8 @@ function expected(ops: readonly Op[], landed: ReadonlySet<string>, target: strin
         .filter(
           (o) =>
             o.changeType === 'UPDATE' &&
-            o.held !== 'none' &&
+            // The automatic rollback's live view answers by logical id.
+            (o.held !== 'none' || ops.some((p) => p.logicalId === o.logicalId && p.held === 'run')) &&
             o.logicalId !== target &&
             !landed.has(o.logicalId) &&
             // A revert scheduled after the completed replay waits on what its old record reads.
@@ -79,7 +84,10 @@ describe('a failed update holds what its attempt may read until its revert lands
         fc.constantFrom(...IDS),
         (ops, landedIds, kind, target) => {
           const failed = ops.map(failedOp);
-          const options = segmentCleanupOptions(true, {}, undefined, { failedOperations: failed });
+          const options = segmentCleanupOptions(true, {}, undefined, {
+            failedOperations: failed,
+            mayHold: (id) => ops.some((o) => o.logicalId === id && o.held === 'run'),
+          });
           const registry = { leftLiveReaders: options.leftLiveReaders, pending: [] };
           scheduleLateReverts(
             registry.leftLiveReaders,
