@@ -553,18 +553,18 @@ echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deplo
 aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
   --overwrite --region "${REGION}" >/dev/null
 
-echo "==> Phase 2h: ${HOLDER_ID}, a NoEcho custom resource reading ${CR_ID}'s id, is created as ${HOLDER_2}"
+echo "==> Phase 2h: ${HOLDER_ID}, a custom resource reading ${CR_ID}'s id, is created as ${HOLDER_2}"
 CDKD_TEST_UPDATE=holder-base node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ] ||
-  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
-  echo "FAIL: PREMISE not met — state does not record ${HOLDER_ID} as ${HOLDER_2} with a NoEcho leaf" >&2
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" != "0" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${HOLDER_ID} as ${HOLDER_2} without a NoEcho leaf" >&2
   exit 1
 fi
 
-echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_9}); ${HOLDER_ID} moves to ${HOLDER_9}, reading ${NAME_9}"
+echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_9}); ${HOLDER_ID} moves to ${HOLDER_9} with a NoEcho Secret, reading ${NAME_9}"
 set +e
 HM_OUT=$(CDKD_TEST_UPDATE=holder-move node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -580,8 +580,9 @@ if [ "${HM_RC}" -eq 0 ]; then
 fi
 if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_9}" ] ||
   [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_9}" ] ||
-  [ "$(param_value "holder/${HOLDER_9}")" != "${NAME_9}" ]; then
-  echo "FAIL: PREMISE not met — ${HOLDER_ID} is not on ${HOLDER_9} reading ${NAME_9}" >&2
+  [ "$(param_value "holder/${HOLDER_9}")" != "${NAME_9}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_ID} is not on ${HOLDER_9} reading ${NAME_9} with a NoEcho leaf" >&2
   exit 1
 fi
 # The rollback's Delete of the id Holder moves off fails, so the id stays live.

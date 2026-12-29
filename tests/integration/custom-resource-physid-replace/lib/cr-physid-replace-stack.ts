@@ -180,13 +180,16 @@ exports.handler = async (event) => {
     gate.node.addDependency(res);
     gate.node.addDependency(reader);
     if (mode === 'holder-base' || mode === 'holder-move') {
-      // A NoEcho value keeps its moved-off id unlisted: no entry can carry the value its Delete
-      // needs, so only the run's left-live registry knows the id is still live.
-      const secret = new cdk.CfnParameter(this, 'HolderSecret', {
-        type: 'String',
-        noEcho: true,
-        default: 'cdkd-integ-holder-secret',
-      });
+      // NoEcho on the moved-to copy only keeps the id the revert moves off unlisted (no entry can
+      // carry the value its Delete needs); the reverted baseline holds no mask, so it is sent.
+      const secret =
+        mode === 'holder-move'
+          ? new cdk.CfnParameter(this, 'HolderSecret', {
+              type: 'String',
+              noEcho: true,
+              default: 'cdkd-integ-holder-secret',
+            }).valueAsString
+          : 'cdkd-integ-holder-plain';
       const holder = new cdk.CustomResource(this, 'Holder', {
         serviceToken: provider.serviceToken,
         resourceType: 'Custom::CdkdPhysidHolder',
@@ -194,7 +197,7 @@ exports.handler = async (event) => {
           Role: 'holder',
           Name: `${this.stackName}-holder-${version}`,
           Target: res.ref,
-          Secret: secret.valueAsString,
+          Secret: secret,
         },
       });
       gate.node.addDependency(holder);
