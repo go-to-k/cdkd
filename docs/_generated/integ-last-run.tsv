@@ -175,7 +175,7 @@ cross-stack-early-delete-consumer	2026-12-27T14:00:47Z	PASS	336	verify.sh	us-eas
 cross-stack-export-in-use	2026-12-29T16:46:27Z	PASS	270	verify.sh	PR 9699 at b54647b20d: us-west-2, rc ok, orph clean
 cross-stack-references	2026-12-27T04:36:59Z	PASS	26	standard	PR 9463 at 62b4cf651: deploy+destroy ok, 0 errors, us-west-1 own bucket
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-cross-stack-secret-import	2026-12-27T05:43:48Z	PASS	481	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket
+cross-stack-secret-import	2026-12-29T15:57:53Z	PASS	942	verify.sh	PR 9679 at 96e9b1308: rc ok, orph clean
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
@@ -536,6 +536,7 @@ nested-approval-order	2026-12-28T06:35:27Z	PASS	155	verify.sh	PR 9546: rc ok, or
 nested-child-first-deploy-failure	2026-12-28T18:17:21Z	PASS	659	verify.sh	PR 9644: rc ok, orph clean
 nested-cleanup-at-root	2026-12-28T17:41:04Z	PASS	358	verify.sh	PR 9644: rc ok, orph clean
 nested-old-copy-retry	2026-12-28T18:09:30Z	PASS	188	verify.sh	PR 9644: rc ok, orph clean
+nested-padded-secret	2026-12-29T15:35:23Z	PASS	551	verify.sh	PR 9679 at 0c51103c5: rc ok, orph clean
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-retained-child	2026-12-28T18:00:42Z	PASS	219	verify.sh	PR 9644: rc ok, orph clean
 nested-stack	2026-12-29T16:43:13Z	PASS	76	verify.sh	PR 9699 at b54647b20d: us-west-2, rc ok, orph clean
@@ -659,7 +660,7 @@ rollback-leftover-settings	2026-12-29T17:02:35Z	PASS	844	verify.sh	PR #9680 at 9
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-masked-user-data	2026-12-29T15:41:14Z	PASS	75	verify.sh	PR 9693 at d1d8bcf8c1: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-nested-cross-region-secret	2026-12-26T19:38:30Z	PASS	496	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
+rollback-nested-cross-region-secret	2026-12-29T15:35:23Z	PASS	606	verify.sh	PR 9679 at 0c51103c5: rc ok, orph clean
 rollback-observed-baseline-refresh	2026-12-29T17:17:50Z	PASS	855	verify.sh	us-east-2, PR #9680 at 9598d6e4da; rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreate-marker-types	2026-12-29T16:25:55Z	PASS	205	verify.sh	rc ok, orph clean; #9677

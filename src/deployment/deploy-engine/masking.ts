@@ -218,6 +218,7 @@ export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
   'public-proofs': 'carry',
   'secret-consumption': 'carry',
   'leaf-resolutions': 'carry',
+  'cross-stack-reads': 'carry',
 };
 
 export function redactOutputs(

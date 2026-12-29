@@ -16,6 +16,7 @@ import {
   parseBootstrapMarker,
   readBootstrapMarkerBody,
 } from '../../assets/asset-storage.js';
+import { outputTrimsOf } from '../../deployment/reference-provenance-record.js';
 import { importableOutputKeys, type StackState } from '../../types/state.js';
 import {
   hasReadableOutputs,
@@ -403,6 +404,12 @@ export async function buildCrossStackResolver(
           const served = servedOutputValue(value);
           return {
             value: served,
+            trims: await secrets.trimsIndexed(
+              entry.producerStack,
+              entry.producerRegion,
+              exportName,
+              value
+            ),
             ...(await secrets.judgeIndexed(
               entry.producerStack,
               entry.producerRegion,
@@ -431,7 +438,11 @@ export async function buildCrossStackResolver(
       let undeclared: { stackName: string; region: string; state: StackState } | undefined;
       const judgedOf = async (stackName: string, region: string, state: StackState) => {
         const served = servedOutputValue(state.outputs[exportName]);
-        return { value: served, ...(await secrets.judge(stackName, region, state, served)) };
+        return {
+          value: served,
+          trims: outputTrimsOf(state, exportName, state.outputs[exportName]),
+          ...(await secrets.judge(stackName, region, state, served)),
+        };
       };
       for (const ref of refs) {
         const region = ref.region ?? consumerRegion;
@@ -486,6 +497,7 @@ export async function buildCrossStackResolver(
         const served = servedOutputValue(outputs[outputName]);
         return {
           value: served,
+          trims: outputTrimsOf(got.state, outputName, outputs[outputName]),
           ...(await secrets.judge(producerStack, recordRegion, got.state, served)),
         };
       };

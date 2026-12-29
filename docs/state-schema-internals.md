@@ -1588,6 +1588,24 @@ of a region-less token instead of refusing it as ambiguous, through the stack
 resolver's producer-region guest; `cdkd scrub`
 keeps a rewritten record's entries for the tokens it still holds only.
 
+**Where the value was sent trimmed** (issue
+[#9413](https://github.com/go-to-k/cdkd/issues/9413)). A parameter binds its
+value without edge whitespace, as in CloudFormation, so a nested stack given a
+secret whose own value has some sends less than the secret holds, and records
+the same token. `trimmedAt` names those leaves: a JSON pointer from the record
+(`/properties/...`, `/attributes/Outputs.<Key>`; for an output, from its value)
+to the side that was cut (`lead`, `trail` or `both`). The save marks a leaf by
+comparing the stored text with the text sent, so a record holding one token
+both ways is exact; a leaf holding one token twice, cut differently, is not
+marked. It is written only for such a secret and needs no schema bump: an older
+binary drops it. `cdkd drift`, `drift --revert`, a rollback, a read of a nested
+stack's output, a cross-stack read (`cdkd local` too) and a destroy's IAM
+principal lists apply it (`src/deployment/trimmed-references.ts`). A failed
+operation in the rollback journal carries the same marks for its
+`attemptedProperties`, in `attemptedReferenceProvenance`. A record written before it was
+added gains it when the resource is next written: until then AWS may hold
+either text, so nothing is assumed.
+
 **Known residual: a secret rotated before the upgrade.** A resource deployed
 before v12 whose secret was rotated before the first v12 deploy, and never
 replaced since, keeps the name of the old value. The one-time capture cannot
@@ -3064,7 +3082,7 @@ interface ResourceState {
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
   provenDefinitionHash?: string                // optional, no bump: sha256 of the masked observed definition or documents (issue #9221)
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
-  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one), throughParameter? (no bump) }; absent = not known
+  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one), throughParameter? (no bump), trimmedAt? (no bump) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent
   maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***`, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)

@@ -5,6 +5,7 @@ import type { RolledBackCreate } from '../../state/name-generation.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { DeploymentEvent } from '../../types/deployment-events.js';
 import type {
+  ReferenceProvenance,
   ResourceState,
   StackOrphanRecord,
   SupersededResourceRecord,
@@ -185,6 +186,8 @@ export interface FailedOperation {
    * is empty.
    */
   attemptedProperties?: Record<string, unknown> | undefined;
+  /** Where attemptedProperties sent a reference's value trimmed. Absent: nowhere, or unknown. */
+  attemptedReferenceProvenance?: Record<string, ReferenceProvenance> | undefined;
   /**
    * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
    * so a revert must not read them as what AWS holds.
