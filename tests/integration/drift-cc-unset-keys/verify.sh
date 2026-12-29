@@ -221,6 +221,7 @@ echo "[verify] step 9: cdkd destroy"
 if aws sesv2 delete-contact-list --contact-list-name "${SES_NAME}" --region "${REGION}" >"${LOG}" 2>&1 </dev/null; then
   echo "[verify] FAIL: SES deleted a contact list a configuration set names"; exit 1
 fi
+grep -qF "is used by ConfigurationSet" "${LOG}" || { echo "[verify] FAIL: list delete failed for another reason: $(cat "${LOG}")"; exit 1; }
 echo "[verify] SES refused the list's delete: $(cat "${LOG}")"
 expect_exit 0 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 SET_LINE="$(grep -nF "AWS::SES::ConfigurationSet" "${LOG}" | grep -F deleted | cut -d: -f1)" || SET_LINE=""
