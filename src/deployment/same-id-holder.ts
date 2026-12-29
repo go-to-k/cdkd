@@ -70,17 +70,32 @@ export function survivorNamingSameResource(
   return undefined;
 }
 
-/** AWS hands an existing object only to an identical request, so only such a sibling can hold it. */
-async function awaitIdenticalInFlight(logicalId: string, copy: DeletedResource): Promise<void> {
+/**
+ * Waits for a write that may leave its record naming the object: an update of a record that names
+ * it now, or a request identical to it, the only kind AWS answers with an existing object.
+ */
+async function awaitHoldersInFlight(logicalId: string, copy: DeletedResource): Promise<void> {
   const view = getStackRecords();
-  if (view?.inFlight === undefined || !idIsWholeIdentity(copy)) return;
-  const asText = (bag: Record<string, unknown>): string =>
-    comparableProperties(copy.resourceType, bag);
+  const { physicalId, resourceType } = copy;
+  if (view?.inFlight === undefined || physicalId === '' || isCustomResourceType(resourceType)) {
+    return;
+  }
+  const whole = idIsWholeIdentity(copy);
+  if (!whole && copy.provisionedBy !== 'cc-api') return;
+  const id = comparableId(resourceType, physicalId);
+  const recorded = new Map(view.recorded?.() ?? []);
+  const asText = (bag: Record<string, unknown>): string => comparableProperties(resourceType, bag);
   const deleted = asText(copy.properties ?? {});
   for (const sibling of [...view.inFlight()]) {
-    if (sibling.logicalId === logicalId || sibling.resourceType !== copy.resourceType) continue;
-    const wanted = sibling.properties();
-    if (wanted !== undefined && asText(wanted) !== deleted) continue;
+    if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
+    const old = recorded.get(sibling.logicalId);
+    const namesIt =
+      old?.resourceType === resourceType && comparableId(resourceType, old.physicalId) === id;
+    if (!namesIt) {
+      if (!whole) continue;
+      const wanted = sibling.properties();
+      if (wanted !== undefined && asText(wanted) !== deleted) continue;
+    }
     await awaitInFlightSibling(view, logicalId, sibling);
   }
 }
@@ -101,7 +116,7 @@ export function leavingSharedIds(
         properties: copy.properties ?? properties,
         provisionedBy: copy.provisionedBy,
       };
-      await awaitIdenticalInFlight(logicalId, deleted);
+      await awaitHoldersInFlight(logicalId, deleted);
       throwIfDeadlineExpired();
       const holder = survivorNamingSameResource(logicalId, deleted);
       if (holder === undefined) {

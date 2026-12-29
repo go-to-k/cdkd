@@ -366,6 +366,22 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       expect(authorizes()).toBe(2);
     });
 
+    it('waits for the one still moving when two records held the rule', async () => {
+      const { records, settle } = moving();
+      const both = {
+        ...records,
+        previous: () => Object.entries({ Moved: ingressRecord(EXPLICIT_RULE), ExplicitRule: ingressRecord(EXPLICIT_RULE) }),
+      };
+      const creating = withStackRecords(both, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      for (let i = 0; i < 100 && !both.waiting!.has('ProxyRule'); i++) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      expect(both.waiting!.get('ProxyRule')).toBe('ExplicitRule');
+      settle(true);
+      await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(2);
+    });
+
     it('refuses when that record failed to move', async () => {
       const { records, settle } = moving();
       const creating = withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE));

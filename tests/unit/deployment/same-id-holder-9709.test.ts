@@ -223,6 +223,32 @@ describe('a record being written at that moment', () => {
   });
 });
 
+describe('an update, being written, of a record that names the object', () => {
+  it.each(['sdk', 'cc-api'] as const)('is waited for, though it asks for other settings (%s copy)', async (provisionedBy) => {
+    const type = 'AWS::Glue::Job';
+    const survivors: Record<string, ResourceState> = {};
+    const now = { ...record(type, { Name: 'j', Description: 'new' }), provisionedBy: 'sdk' as const };
+    let settle!: (ok: boolean) => void;
+    const write: InFlightWrite = {
+      logicalId: 'B',
+      resourceType: type,
+      properties: () => ({ Name: 'j', Description: 'new' }),
+      settled: new Promise((resolve) => (settle = resolve)),
+    };
+    const records = { ...view(survivors, [write]), recorded: () => [['B', now]] } as unknown as StackRecordsView;
+    const remove = vi.fn(async () => undefined);
+    const provider = provisionedBy === 'cc-api' ? new CloudControlProvider() : ({ delete: remove } as unknown as ResourceProvider);
+    const deleting = withStackRecords(records, () =>
+      leavingSharedIds(provider, { provisionedBy, properties: { Name: 'j' } }).delete('A', 'id-1', type, { Name: 'j' })
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    survivors['B'] = now;
+    settle(true);
+    expect(await deleting).toMatchObject({ handedOver: true, stillRecorded: true });
+    expect(remove).not.toHaveBeenCalled();
+  });
+});
+
 describe('writes that wait for each other', () => {
   it.each([2, 3, 5])('a cycle of %i ends', async (n) => {
     const settle: Array<() => void> = [];

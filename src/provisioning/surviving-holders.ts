@@ -1,10 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
-import { awaitInFlightSibling, getStackRecords } from '../deployment/stack-records-scope.js';
+import {
+  awaitInFlightSibling,
+  getStackRecords,
+  type InFlightWrite,
+} from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { holdsUnresolvedValue, policyContentKey } from './policy-document-content.js';
 import { comparableBag, scalarText } from './comparable-scalars.js';
-import { memberWrittenBy } from './member-turn.js';
+import { inMemberTurn, memberWrittenBy } from './member-turn.js';
 import { sgCidrKey } from './sg-rule-identity.js';
 
 /** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
@@ -54,24 +58,45 @@ export function membersHeldBySurvivors(
 }
 
 /**
- * Waits for a write not resolved yet whose record holds one of `members`. Never call it inside
- * `inMemberTurn`: that write may need the turn.
+ * Runs a removal in its member's turn, once no write whose record holds the member is unresolved.
+ * It waits outside the turn, which such a write may need, and looks again inside: one may have
+ * started since.
  */
-export async function settleUnresolvedHolders(
+export async function inRemovalTurn(
   resourceType: string,
   logicalId: string,
-  members: readonly string[],
-  membersOf: (properties: Record<string, unknown>) => readonly string[]
+  member: string,
+  members: (properties: Record<string, unknown>) => readonly string[],
+  remove: () => Promise<void>
 ): Promise<void> {
   const view = getStackRecords();
-  if (view === undefined || members.length === 0) return;
-  const recorded = new Map(view.recorded?.() ?? []);
-  for (const sibling of [...(view.inFlight?.() ?? [])]) {
-    if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
-    const old = recorded.get(sibling.logicalId);
-    if (sibling.properties() !== undefined || old?.resourceType !== resourceType) continue;
-    const held = membersOf(scalarText(old.properties ?? {}) as Record<string, unknown>);
-    if (members.some((m) => held.includes(m))) await awaitInFlightSibling(view, logicalId, sibling);
+  const waitedFor = new Set<string>();
+  const unresolvedHolder = (): InFlightWrite | undefined => {
+    const recorded = new Map(view?.recorded?.() ?? []);
+    return [...(view?.inFlight?.() ?? [])].find((sibling) => {
+      const old = recorded.get(sibling.logicalId);
+      return (
+        sibling.logicalId !== logicalId &&
+        sibling.resourceType === resourceType &&
+        !waitedFor.has(sibling.logicalId) &&
+        sibling.properties() === undefined &&
+        old?.resourceType === resourceType &&
+        members(scalarText(old.properties ?? {}) as Record<string, unknown>).includes(member)
+      );
+    });
+  };
+  for (let removed = false; !removed;) {
+    const holder = unresolvedHolder();
+    if (view !== undefined && holder !== undefined) {
+      waitedFor.add(holder.logicalId);
+      await awaitInFlightSibling(view, logicalId, holder);
+      continue;
+    }
+    removed = await inMemberTurn(resourceType, member, async () => {
+      if (unresolvedHolder() !== undefined) return false;
+      await remove();
+      return true;
+    });
   }
 }
 

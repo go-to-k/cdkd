@@ -1,3 +1,4 @@
+import { isAmbiguousOutcomeError } from '../deployment/retryable-errors/transient.js';
 import { getStackRecords } from '../deployment/stack-records-scope.js';
 import { injectiveKey } from '../state/record-keys.js';
 import { KeyedLine } from './keyed-line.js';
@@ -22,12 +23,18 @@ export async function inMemberTurn<T>(
   try {
     await ahead;
     const run = getStackRecords()?.waiting;
-    if (writer !== undefined && run !== undefined) {
-      let sent = written.get(run);
-      if (sent === undefined) written.set(run, (sent = new Set()));
-      sent.add(injectiveKey(resourceType, member, writer));
+    if (writer === undefined || run === undefined) return await write();
+    let sent = written.get(run);
+    if (sent === undefined) written.set(run, (sent = new Set()));
+    const key = injectiveKey(resourceType, member, writer);
+    const before = sent.has(key);
+    sent.add(key);
+    try {
+      return await write();
+    } catch (error) {
+      if (!before && !isAmbiguousOutcomeError(error)) sent.delete(key);
+      throw error;
     }
-    return await write();
   } finally {
     leave();
   }

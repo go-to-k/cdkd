@@ -257,23 +257,28 @@ export async function ruleOfMovingRecord(
 ): Promise<'released' | 'taken' | undefined> {
   const view = getStackRecords();
   if (view?.previous === undefined) return undefined;
-  const previous = [...view.previous()].filter(([, record]) => isIngressRecord(record));
   const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
-  const holder = stackIngressRuleHolder(previous, logicalId, groupId, desired, idCheck);
+  const holders = [...view.previous()].filter(
+    (entry) =>
+      isIngressRecord(entry[1]) &&
+      stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
+  );
+  const holder = holders[0]?.[0];
   if (holder === undefined) return undefined;
   const settledHolder = stackIngressRuleHolder(view.live(), logicalId, groupId, desired, idCheck);
   if (settledHolder !== undefined) return undefined;
-  const sibling = [...(view.inFlight?.() ?? [])].find((write) => write.logicalId === holder);
-  // The mover may have revoked the rule after AWS answered `Duplicate`.
-  if (existingRuleId === undefined && sibling === undefined) return 'released';
-  if (sibling !== undefined) {
+  const held = new Set(holders.map(([lid]) => lid));
+  // Any of them may revoke the rule when it moves off it.
+  let released = existingRuleId === undefined;
+  for (const sibling of [...(view.inFlight?.() ?? [])]) {
+    if (!held.has(sibling.logicalId)) continue;
     const settled = await awaitInFlightSibling(view, logicalId, sibling);
-    if (settled === true) return 'released';
     if (settled === false) return undefined;
-    if (existingRuleId === undefined) return 'released';
+    if (settled === true) released = true;
   }
-  const held = previous.find(([lid]) => lid === holder)?.[1].properties;
-  if (descriptionKey(held?.['Description']) !== descriptionKey(desired['Description'])) {
+  if (released) return 'released';
+  const wanted = descriptionKey(desired['Description']);
+  if (holders.some(([, record]) => descriptionKey(record.properties?.['Description']) !== wanted)) {
     await updateSgRuleDescription(this.ec2Client, groupId, 'ingress', {
       ...this.buildIpPermission(desired),
       IpProtocol: String(desired['IpProtocol']),

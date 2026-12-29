@@ -39,7 +39,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
 import {
   memberWriterInFlight,
-  settleUnresolvedHolders,
+  inRemovalTurn,
   settleSharedPolicyTarget,
   type SharedPolicySettlement,
 } from '../surviving-holders.js';
@@ -236,11 +236,10 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         );
       }
 
-      await settleUnresolvedHolders(resourceType, logicalId, removed, listedTopics);
       // Reset dropped topics only after the new set holds the policy.
       for (const topicArn of removed) {
         throwIfDeadlineExpired();
-        await inMemberTurn(resourceType, topicArn, async () => {
+        await inRemovalTurn(resourceType, logicalId, topicArn, listedTopics, async () => {
           const writer = memberWriterInFlight(resourceType, logicalId, topicArn);
           if (writer !== undefined) {
             this.logger.info(

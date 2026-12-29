@@ -39,6 +39,8 @@ import {
   type InFlightWrite,
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
+import { inMemberTurn, memberWrittenBy } from '../../../src/provisioning/member-turn.js';
+import { inRemovalTurn } from '../../../src/provisioning/surviving-holders.js';
 import { EC2VPNGatewayRoutePropagationProvider } from '../../../src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.js';
 import { ELBv2ListenerCertificateProvider } from '../../../src/provisioning/providers/elbv2-listener-certificate-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
@@ -266,6 +268,20 @@ describe.each(Object.keys(CASES))('%s', (type) => {
     }
   });
 
+  it('two members dropped, while a record that keeps one starts late and turns out unchanged', async () => {
+    for (let seed = 1; seed <= 48; seed++) {
+      const { live } = await update(
+        type,
+        { P1: ['b', 'y'], P0: ['a', 'x', 'y'] },
+        { P0: ['a'], P1: ['b', 'y'] },
+        random(seed * 7919),
+        { noop: 'P1' }
+      );
+      expect(live.has('x'), `seed ${seed}`).toBe(false);
+      expect(live.get('y'), `seed ${seed}`).toBe(CASES[type]!.owned ? 'P1' : '');
+    }
+  });
+
   it('one dropped while the record that now declares it fails before writing it', async () => {
     for (let seed = 1; seed <= 24; seed++) {
       const { live } = await update(
@@ -295,5 +311,55 @@ describe.each(Object.keys(CASES))('%s', (type) => {
         Object.fromEntries([...wanted].sort())
       );
     }
+  });
+});
+
+it('a removal looks again once its turn comes: a sibling may have started while it queued', async () => {
+  const type = 'AWS::SQS::QueuePolicy';
+  const names = (bag: Bag): string[] => bag['Queues'] as string[];
+  const order: string[] = [];
+  const inFlight: InFlightWrite[] = [];
+  const kept = { physicalId: 'q', resourceType: type, properties: { Queues: ['q'] }, attributes: {}, dependencies: [] };
+  const view = {
+    live: () => [],
+    survivors: () => [],
+    recorded: () => [['Late', kept]],
+    inFlight: () => inFlight,
+    waiting: new Map(),
+  } as unknown as StackRecordsView;
+  await withStackRecords(view, async () => {
+    let release!: () => void;
+    const ahead = inMemberTurn(type, 'q', () => new Promise<void>((r) => (release = r)));
+    await Promise.resolve();
+    const removal = inRemovalTurn(type, 'Mine', 'q', names, async () => {
+      order.push('removed');
+    });
+    let settle!: (ok: boolean) => void;
+    inFlight.push({
+      logicalId: 'Late',
+      resourceType: type,
+      properties: () => undefined,
+      settled: new Promise((r) => (settle = r)),
+    });
+    release();
+    await ahead;
+    await new Promise((r) => setTimeout(r, 5));
+    order.push('settled');
+    inFlight.length = 0;
+    settle(true);
+    await removal;
+  });
+  expect(order).toEqual(['settled', 'removed']);
+});
+
+it('a write AWS refused no longer counts as sent; one whose answer was lost does', async () => {
+  const view = { live: () => [], survivors: () => [], waiting: new Map() } as unknown as StackRecordsView;
+  await withStackRecords(view, async () => {
+    const fail = (member: string, error: Bag): Promise<unknown> =>
+      inMemberTurn('T', member, () => Promise.reject(Object.assign(new Error('x'), error)), 'W').catch(() => undefined);
+    await fail('refused', { name: 'ValidationError', $metadata: { httpStatusCode: 400 } });
+    await fail('lost', { name: 'InternalFailure', $metadata: { httpStatusCode: 500 } });
+    expect(memberWrittenBy('T', 'refused', 'W')).toBe(false);
+    expect(memberWrittenBy('T', 'lost', 'W')).toBe(true);
   });
 });
