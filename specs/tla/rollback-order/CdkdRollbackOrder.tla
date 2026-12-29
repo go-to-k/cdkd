@@ -600,7 +600,8 @@ UEdges(ns) ==
       \* waits for them (replay-order.ts `readersThroughMoves`; one level here, a chain in the code).
       T5 == {<<l, i>> : <<i, l>> \in
                {q \in (1..K) \X (1..K) :
-                  /\ Fix9641 /\ Fix9641Order /\ IsDelete(ns[q[1]]) /\ IsLeaveNew(ns[q[2]])
+                  /\ Fix9641 /\ Fix9641Order /\ IsLeaveNew(ns[q[2]])
+                  /\ (IsDelete(ns[q[1]]) \/ ns[q[1]].a = "dfReverse")
                   /\ ns[q[2]].r # ns[q[1]].r
                   /\ \E m \in SetOf(done) :
                        /\ kind[m] = "moved" /\ m # ns[q[2]].r /\ m # ns[q[1]].r

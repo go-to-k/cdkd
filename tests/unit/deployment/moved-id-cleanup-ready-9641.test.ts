@@ -88,6 +88,10 @@ describe('the moved-id cleanup ahead of the replay end (#9641)', () => {
       'an unreplayed record reading the id',
       { unreplayed: [{ logicalId: 'Q', record: rec('q', { T: 'r-fwd' }, ['R']) }] },
     ],
+    [
+      'an unreplayed record depending on it that spells only part of the id',
+      { unreplayed: [{ logicalId: 'D', record: rec('d', { T: 'fwd' }, ['R']) }] },
+    ],
     ['a queued copy under the same id', { others: [{ logicalId: 'S', sent: rec('r-fwd') }] }],
     [
       'a copy UpdateReplacePolicy: Retain left live reading the id',

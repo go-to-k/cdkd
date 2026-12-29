@@ -823,9 +823,14 @@ function sendableNow(
   if (readers.length > 0) return false;
   if (holdsAny(registryHolders(movedOffTarget(entry, stateResources), queue))) return false;
   const needles = movedIdNeedles(logicalId, sent, stateResources);
+  // A record still to replay may be left live reading the id however it spells it (a Retain-kept
+  // create deriving from it): its dependency alone holds it, as the registry's note of it would.
   return !unreplayed.some(
     ({ logicalId: id, record }) =>
-      holds(record) || (id !== logicalId && readsMovedId(record, logicalId, needles, false))
+      holds(record) ||
+      (id !== logicalId &&
+        (depsOf(record as ResourceState | undefined).includes(logicalId) ||
+          readsMovedId(record, logicalId, needles, false)))
   );
 }
 

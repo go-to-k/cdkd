@@ -364,7 +364,8 @@ export function orderReplaySteps(
   // Only an ordering of the moved-id cleanup, whose fallback is main's keep: a cycle drops these
   // first, never an edge above.
   nodes.forEach((node, at) => {
-    if (!node.deletesNew || !nodesOf(node.op.logicalId).includes(node)) return;
+    const deletesCopy = node.deletesNew || (node.early && node.op.oldDeletedBeforeCreate === true);
+    if (!deletesCopy || !nodesOf(node.op.logicalId).includes(node)) return;
     for (const reader of readersThroughMoves(node.op.logicalId)) {
       const from = leaveNewOf(reader);
       if (from !== undefined && from !== at) edge(from, at, false);

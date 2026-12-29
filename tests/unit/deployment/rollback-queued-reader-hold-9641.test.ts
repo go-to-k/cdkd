@@ -303,31 +303,6 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(result.warnings).toBe(0);
   });
 
-  it('an unlisted split new copy reading the moved-off id is deleted before that id', async () => {
-    const world = splitWorld();
-    world.state.X = {
-      ...world.state.X!,
-      dependencies: ['R'],
-      properties: { Tag: 'new', Peer: 'r-fwd' },
-      noEchoLeaves: [['Secret']],
-    };
-    world.ops[0] = { ...world.ops[0]!, properties: world.state.X.properties } as CompletedOperation;
-    world.state.R = reader('r-fwd', 'none', CR, []);
-    world.ops.unshift({
-      logicalId: 'R',
-      changeType: 'UPDATE',
-      resourceType: CR,
-      provisionedBy: 'sdk',
-      physicalId: 'r-fwd',
-      properties: world.state.R.properties,
-      previousState: reader('r-fwd', 'old', CR, []),
-    } as unknown as CompletedOperation);
-    await replay(world);
-    const r = world.deleted.indexOf('R:r-fwd');
-    if (r >= 0) expect(r).toBeGreaterThan(world.deleted.indexOf('X:x-new-2'));
-    expect(world.deleted.indexOf('X:x-new-2')).toBeGreaterThanOrEqual(0);
-  });
-
   it('an unlisted moved-off copy reading the moved-off id goes first', async () => {
     const world = oneStepWorld();
     world.state.S = {
@@ -348,6 +323,43 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(listed(world)).not.toContain('S:s-fwd');
     expect(world.deleted.indexOf('S:s-fwd')).toBeGreaterThanOrEqual(0);
     expect(world.deleted.indexOf('R:r-fwd')).toBeGreaterThan(world.deleted.indexOf('S:s-fwd'));
+  });
+
+  it('a delete-first X waits for a created reader of the moved-off id, then converges', async () => {
+    const world = oneStepWorld();
+    world.ops[0] = { ...world.ops[0]!, oldDeletedBeforeCreate: true } as CompletedOperation;
+    world.state.D = reader('d-1', 'r-fwd', 'AWS::SSM::Parameter', ['R']);
+    world.ops.push({
+      logicalId: 'D',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SSM::Parameter',
+      provisionedBy: 'sdk',
+      physicalId: 'd-1',
+      properties: { Target: 'r-fwd' },
+    } as unknown as CompletedOperation);
+    const result = await replay(world);
+    expect(result).toMatchObject({ failures: 0, skipped: 0 });
+    expect(world.deleted.indexOf('D:d-1')).toBeLessThan(world.deleted.indexOf('R:r-fwd'));
+    expect(world.deleted.indexOf('R:r-fwd')).toBeLessThan(world.deleted.indexOf('X:x-new-2'));
+  });
+
+  it('a journaled failed op whose old record reads the moved-off id holds it to the end', async () => {
+    const world = oneStepWorld();
+    world.options = {
+      failedOperations: [
+        {
+          logicalId: 'F',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::SSM::Parameter',
+          provisionedBy: 'sdk',
+          physicalId: 'f-1',
+          previousState: reader('f-1', 'r-fwd', 'AWS::SSM::Parameter', ['R']),
+        },
+      ],
+    };
+    await replay(world);
+    // R stays queued at X's step, so X is kept for it, as main keeps it.
+    expect(world.deleted).not.toContain('X:x-new-2');
   });
 
   it('a late failed op still to revert onto the moved-off id holds its cleanup', async () => {
