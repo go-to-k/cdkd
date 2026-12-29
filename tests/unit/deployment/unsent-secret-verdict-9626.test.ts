@@ -405,6 +405,38 @@ describe('a member beside the secret that the template does not set, or that `--
   });
 });
 
+describe('a variable changed by hand beside a secret the deploy changes, where it alone is sent (go-to-k/cdkd#9714)', () => {
+  const STAGE = ['AWS::ApiGateway::Stage', 'Variables'] as const;
+  const cells: [string, string, string][] = [
+    ['another reference', PW, PIN],
+    ['a plain text', PW, 'plain'],
+    ['the text beside it', `x ${PW}`, `y ${PW}`],
+    ['the text beside it, the secret rotated', `x ${PW}`, `y ${PW}`],
+  ];
+  it.each(cells)('%s', async (name, from, to) => {
+    const current = new UnsentSecretWorld(STAGE[0]);
+    const send = current.provider.update;
+    (current.provider as { update: unknown }).update = async (...args: Parameters<typeof send>) => {
+      const held = { ...(current.live['Variables'] as Bag) };
+      const result = await send(...args);
+      if (args[2] === STAGE[0]) {
+        const { DB } = current.live['Variables'] as Bag;
+        current.live['Variables'] = { ...held, DB };
+      }
+      return result;
+    };
+    await current.deploy(templateOf(STAGE, { DB: from, MODE: 'a' }, '1'));
+    Object.assign(current.live['Variables'] as Bag, { MODE: 'hand', NEW: 'hand' });
+    expect(await verdictOf(current, 'Variables')).toBe('drifted');
+    if (name.endsWith('rotated')) Object.assign(secret, SECOND);
+    expect(await current.deploy(templateOf(STAGE, { DB: to, MODE: 'a' }, '1'))).toBeUndefined();
+    expect((current.live['Variables'] as Bag)['MODE']).toBe('hand');
+    expect(await verdictOf(current, 'Variables')).toBe('drifted');
+    expect(current.state.resources['R']!.observedProperties!['Variables']).toMatchObject({ MODE: 'a' });
+    expect(shownIn(current.saved)).toEqual([]);
+  });
+});
+
 describe('a mask cdkd placed for a value it was not certain of', () => {
   const PLACED: Readonly<Record<string, readonly [unknown, Edit]>> = {
     'a member the template lacks': [{ A: PW }, (v) => ({ ...v, More: 'n' })],

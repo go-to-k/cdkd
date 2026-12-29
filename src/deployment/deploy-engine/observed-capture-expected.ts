@@ -18,14 +18,16 @@ import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-base
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
 import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
-import { changedMemberKeys, sameButSecrets, withUnsentMembers } from '../unsent-members.js';
+import { changedMemberKeys, withSecretsResolved, withUnsentMembers } from '../unsent-members.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import type { RecordedSecretValues } from '../secret-redaction/pairs.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 export async function installExpectedBaseline(
   deps: {
     logger: Pick<Logger, 'debug'> & Partial<Pick<Logger, 'warn'>>;
     providerRegistry: ProviderRegistry;
+    printingSecretsFor?: (logicalId: string) => RecordedSecretValues | undefined;
   },
   logicalId: string,
   target: ResourceState,
@@ -144,9 +146,13 @@ export async function installExpectedBaseline(
     const isWhole = (key: string): boolean =>
       unsentNow?.has(key) === true &&
       bags.every((bag) => deepEqualJsonValue(bag[key], bags[0]![key]));
-    // Where only a secret's text differs, the save keeps the earlier baseline.
+    // A record holds a secret by its reference. Where nothing else differs, the save keeps the
+    // earlier baseline.
+    const secrets = deps.printingSecretsFor?.(logicalId);
     const isUnchanged = (key: string): boolean =>
-      bags.every((bag) => sameButSecrets(bag[key], target.properties[key]));
+      bags.every((bag) =>
+        deepEqualJsonValue(withSecretsResolved(bag[key], secrets), target.properties[key])
+      );
     const keys = changedMemberKeys(bags, target.properties).filter(
       (key) => !skipped.has(key) && !isWhole(key) && !isUnchanged(key)
     );

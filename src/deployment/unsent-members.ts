@@ -3,6 +3,8 @@
  * change made outside cdkd at every other member. `unsent-baseline.ts` decides whole properties,
  * `unsent-tags.ts` tags; this decides each other member of a property the write changed.
  */
+import { type RecordedSecretValues, resolvedPlaintextOf } from './secret-redaction/pairs.js';
+import { dynamicReferenceTokens } from './secret-redaction/redact-path/reference-tokens.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { isTagListKey } from '../cli/commands/drift/revert-merge.js';
@@ -390,23 +392,25 @@ function inOrderOf(held: string[], names: string[], was: string[], own: string[]
   return out;
 }
 
-/** Whether only the texts of secrets differ, which a record holds by their reference. */
-export function sameButSecrets(start: unknown, declared: unknown): boolean {
-  if (same(start, declared)) return true;
-  if (Array.isArray(start) && Array.isArray(declared)) {
-    return (
-      start.length === declared.length &&
-      start.every((item, i) => sameButSecrets(item, declared[i]))
-    );
+/** `start` with each secret reference as this run resolved it; a reference it did not resolve stays. */
+export function withSecretsResolved(
+  start: unknown,
+  secrets: RecordedSecretValues | undefined
+): unknown {
+  if (secrets === undefined) return start;
+  if (typeof start === 'string') {
+    return dynamicReferenceTokens(start).reduce((text, token) => {
+      const plain =
+        resolvedPlaintextOf(secrets, token) ??
+        [...secrets].find(([, expression]) => expression === token)?.[0];
+      return plain === undefined ? text : text.replace(token, () => plain);
+    }, start);
   }
-  if (isBag(start) && isBag(declared)) {
-    const keys = Object.keys(start);
-    return (
-      keys.length === Object.keys(declared).length &&
-      keys.every((key) => hasOwnKey(declared, key) && sameButSecrets(start[key], declared[key]))
-    );
-  }
-  return typeof start === 'string' && isScalar(declared) && isSecret(start);
+  if (Array.isArray(start)) return start.map((item) => withSecretsResolved(item, secrets));
+  if (!isBag(start)) return start;
+  return Object.fromEntries(
+    Object.entries(start).map(([key, value]) => [key, withSecretsResolved(value, secrets)])
+  );
 }
 
 /** The declared properties, but tags, whose value a write changed from another list or object. */
