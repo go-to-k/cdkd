@@ -290,7 +290,7 @@ export function handOver(
         },
       })
     );
-    if (!written && getStackRecords()?.retainedLeaving?.(holder) !== true) {
+    if (!written && holder.includes('/')) {
       getLogger().warn(
         safeMsg`DataLakeSettings ${logicalId}: ${holder} declares settings ${logicalId} had added, so they were left in place, but its record could not take them over: a later destroy will not remove them. Remove them by hand once no stack needs them.`
       );

@@ -275,6 +275,13 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
       for (const id of ['P~C/Moved', 'P~C/Other', 'P~D/Moved']) fresh.push(view?.writtenFreshThisRun?.(id));
     });
     expect(fresh).toEqual([true, false, false]);
+    fresh.length = 0;
+    const before = { P: parent, 'P~C': { ...child, previous: () => Object.entries(bag) } };
+    const back = replayStackRecordsView({ C: row('P~C') });
+    await deleteFrom({ saved: {}, views: before }, 'P', back, TYPE, 'q', () => {
+      fresh.push(getStackRecords()?.writtenFreshThisRun?.('P~C/Moved'));
+    });
+    expect(fresh).toEqual([false]);
   });
 
   it('does not read a nested stack for a plain destroy, and reads again after a failed read', async () => {

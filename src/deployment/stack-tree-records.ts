@@ -83,7 +83,9 @@ export async function treeRecordsFor(resourceType: string): Promise<StackRecords
     survivors: () => [...own.survivors(), ...others],
     writtenFreshThisRun: (holder) => {
       const at = holder.indexOf('/');
-      const view = at < 0 ? own : views?.get(holder.slice(0, at));
+      if (at < 0) return own.writtenFreshThisRun?.(holder) === true;
+      // A rollback counts the record another stack goes back to, not the one this deploy wrote.
+      const view = own.replaying === true ? undefined : views?.get(holder.slice(0, at));
       return view?.writtenFreshThisRun?.(holder.slice(at + 1)) === true;
     },
   };
