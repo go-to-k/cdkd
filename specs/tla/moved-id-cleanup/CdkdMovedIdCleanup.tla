@@ -29,6 +29,8 @@
      src/deployment/rollback-executor/left-live-seed.ts
      src/deployment/rollback-executor/registry-identity.ts
      src/deployment/rollback-executor/moved-id-readers.ts
+     src/cli/commands/rollback/deferred-readers.ts
+     src/types/rollback-journal-left-live-reads.ts
 
    The fix (replay-moved-id-cleanup.ts `runMovedIdCleanups`, through
    moved-id-readers.ts `movedIdReaders`): before the Delete, a record in state, a listed copy, or a
