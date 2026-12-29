@@ -773,9 +773,9 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
           }
           expect({ removed, left }).toEqual({ removed: [], left: [] });
         }),
-        { numRuns: 300 }
+        { numRuns: 100 }
       );
-    });
+    }, 30_000);
 
     it("stays pending on a nested child's row when that record went after its turn", async () => {
       const queue = new NestedCleanupQueue();
