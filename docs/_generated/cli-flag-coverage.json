@@ -103,6 +103,7 @@
         "appsync",
         "asset-storage-ownership",
         "cc-update-read-back-defaults",
+        "cross-stack-export-in-use",
         "cross-stack-secret-import",
         "custom-resource-getatt-data",
         "dynamic-ref-cross-region",

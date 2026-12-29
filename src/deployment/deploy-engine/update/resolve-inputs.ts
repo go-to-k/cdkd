@@ -66,7 +66,9 @@ export async function resolveUpdateInputs(
   stackName: string,
   template?: CloudFormationTemplate,
   parameterValues?: Record<string, unknown>,
-  conditions?: Record<string, boolean>
+  conditions?: Record<string, boolean>,
+  /** The inputs of a plan: nothing in AWS may be created for them. */
+  { planOnly = false }: { planOnly?: boolean } = {}
 ) {
   const resourceType = change.resourceType;
   const existingState = stateResources[logicalId];
@@ -334,7 +336,8 @@ export async function resolveUpdateInputs(
     engine,
     logicalId,
     fingerprints,
-    fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId)
+    fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+    !planOnly
   );
   if (resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedNoEchoParameters(

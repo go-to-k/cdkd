@@ -98,6 +98,7 @@ import {
   type LateExportWatch,
   type UnmovedExport,
 } from '../../export-change-guard.js';
+import { mayReplace, nestedOutputPlans, stayingOutputs } from '../nested-output-plan.js';
 import { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 import { ExportInUseError } from '../../../utils/error-handler.js';
 import type { InUseExportChange } from '../../../utils/error-handler.js';
@@ -298,6 +299,7 @@ export async function refuseUnsafePlan(
     legacyMaskedReads,
     currentState,
     effectiveTemplate,
+    parameterValues,
     conditions,
     changes,
     diffResolverContext,
@@ -598,6 +600,7 @@ async function refuseInUseExportChanges(
     legacyMaskedReads,
     currentState,
     effectiveTemplate,
+    parameterValues,
     conditions,
     changes: planned,
     diffResolverContext,
@@ -607,6 +610,7 @@ async function refuseInUseExportChanges(
     legacyMaskedReads: LegacyMaskedReads | undefined;
     currentState: StackState;
     effectiveTemplate: CloudFormationTemplate;
+    parameterValues: Record<string, unknown>;
     conditions: Record<string, boolean>;
     changes: Map<string, ResourceChange>;
     diffResolverContext: ResolverContext;
@@ -634,9 +638,7 @@ async function refuseInUseExportChanges(
       recreateTargetIdsFor(engine.options.recreateTargets, stackName)?.has(logicalId) === true
     );
   };
-  const unmoved: UnmovedExport[] = [];
-  const found = await findAffectedExports({
-    unmoved,
+  const judged: Omit<Parameters<typeof findAffectedExports>[0], 'unmoved'> = {
     template: effectiveTemplate,
     conditions,
     changes,
@@ -653,6 +655,17 @@ async function refuseInUseExportChanges(
           change.propertyChanges?.some((pc) => pc.newValueKnownAfterDeploy === true) === true)
       );
     },
+  };
+  const nestedOutputsStay = nestedOutputPlans(engine, {
+    stackName,
+    template: effectiveTemplate,
+    parameterValues,
+    conditions,
+    currentState,
+    planned,
+    changes,
+    replaces,
+    diffResolverContext,
   });
   const reversible = (plan: ReadonlyMap<string, ResourceChange>): boolean =>
     deferralIsReversible(plan, replaces, {
@@ -660,14 +673,8 @@ async function refuseInUseExportChanges(
         engine.options.replace === true || engine.options.forceStatefulRecreation === true,
     });
   const deferrable = reversible(changes);
-  const unmeasured = found.filter((a) => a.unmeasured === true);
-  const warnOnly = unmeasured.length > 0 && !reversible(planned);
-  const deferred = [
-    ...(deferrable ? found.filter((a) => a.reason === 'deferred' && !a.unmeasured) : []),
-    ...unmeasured.map((a): AffectedExport => (warnOnly ? { ...a, warnOnly: true } : a)),
-  ];
-  try {
-    await refuseInUseExports(
+  const refuseUpFront = (found: readonly AffectedExport[]): Promise<void> =>
+    refuseInUseExports(
       engine,
       stackName,
       found
@@ -677,10 +684,42 @@ async function refuseInUseExportChanges(
         ),
       { ssmNameHeals, effectiveTemplate }
     );
+  let unmoved: UnmovedExport[] = [];
+  let found = await findAffectedExports({ ...judged, unmoved });
+  try {
+    try {
+      await refuseUpFront(found);
+    } catch (error) {
+      // Planning a nested stack costs reads, so only a deploy about to be refused pays them.
+      if (!(error instanceof ExportInUseError)) throw error;
+      const refusedNames = (list: readonly AffectedExport[]): number =>
+        list.filter((a) => a.reason === 'changed').length;
+      const replanned: UnmovedExport[] = [];
+      const again = await findAffectedExports({ ...judged, unmoved: replanned, nestedOutputsStay });
+      if (refusedNames(again) === refusedNames(found)) throw error;
+      unmoved = replanned;
+      found = again;
+      await refuseUpFront(found);
+    }
   } catch (error) {
     const hint = legacySpellingHint(changes, replaces, stackName, effectiveTemplate);
     if (error instanceof ExportInUseError && hint !== undefined) engine.logger.warn(hint);
     throw error;
+  }
+  const unmeasured = found.filter((a) => a.unmeasured === true);
+  const warnOnly = unmeasured.length > 0 && !reversible(planned);
+  const deferred = [
+    ...(deferrable ? found.filter((a) => a.reason === 'deferred' && !a.unmeasured) : []),
+    ...unmeasured.map((a): AffectedExport => (warnOnly ? { ...a, warnOnly: true } : a)),
+  ];
+  if (engine.options.onOutputsPlanned !== undefined) {
+    engine.options.onOutputsPlanned(
+      await stayingOutputs({
+        ...judged,
+        replaces: mayReplace(engine, planned, replaces),
+        nestedOutputsStay,
+      })
+    );
   }
   return {
     deferred,

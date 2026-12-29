@@ -267,6 +267,7 @@ export const SITES: Site[] = [
       ['src/cli/commands/diff-recursive/trust.ts', "'NO_CHANGE'"],
       ['src/deployment/create-only-credential-reads.ts', "change.changeType === 'NO_CHANGE'"],
       ['src/deployment/deploy-engine/deploy-flow/plan-checks.ts', "'NO_CHANGE'"],
+      ['src/deployment/deploy-engine/nested-output-plan.ts', "change.changeType === 'NO_CHANGE'"],
       ['src/deployment/deployment-approval.ts', "c.changeType !== 'NO_CHANGE'"],
       ['src/deployment/replace-resource-targets.ts', "change?.changeType === 'NO_CHANGE'"],
       ['src/analyzer/cross-stack-preview.ts', "if (change.changeType !== 'UPDATE') continue;"],

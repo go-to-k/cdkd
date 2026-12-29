@@ -45,6 +45,8 @@ const AUDITED_MEMBERS = [
   // Overwritten: only the row whose child this engine deploys may set it.
   'beforeFirstChange',
   'onApprovalSettled',
+  // Overwritten: each plan reports to the parent that asked for it, with `dryRun` beside it.
+  'onOutputsPlanned',
   'crossPrefixHolder',
   'eventRecorder',
   'consumerCleanupQueue',
@@ -223,6 +225,8 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
       'inheritedProducerRegions',
       'stackTags',
       'onApprovalSettled',
+      'onOutputsPlanned',
+      'dryRun',
       'parentStackInfo',
     ]);
   });

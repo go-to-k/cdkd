@@ -42,6 +42,8 @@ export interface AffectedExport {
   reason: 'removed' | 'changed' | 'deferred';
   /** Deferred only because no audit says whether the value moves: no ground for a refusal. */
   unmeasured?: true;
+  /** With `unmeasured`: a nested stack's own plan says every value read stays. */
+  planned?: true;
   /** The deploy cannot be fully rolled back once the value is known, so only warn. */
   warnOnly?: true;
   value?: unknown;
@@ -66,6 +68,14 @@ export interface LateExportWatch {
   replacedLate: boolean;
 }
 
+/** Whether an updating nested stack keeps the values of the `Outputs.` attributes in `reads`. */
+export type NestedOutputsStay = (
+  logicalId: string,
+  reads: ReadonlySet<string>,
+  /** The whole value the reads are part of. */
+  value?: unknown
+) => Promise<boolean>;
+
 // Never resolve a `{{resolve:...}}` here: this check must not issue a lookup or read a secret.
 export async function findAffectedExports({
   template,
@@ -77,6 +87,8 @@ export async function findAffectedExports({
   legacyMaskedReads,
   unmoved,
   mayMove = () => false,
+  nestedOutputsStay,
+  exact = false,
 }: {
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
@@ -88,6 +100,9 @@ export async function findAffectedExports({
   legacyMaskedReads?: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   /** Resources whose update only an unmeasured attribute brings into the plan. */
   mayMove?: (logicalId: string) => boolean;
+  nestedOutputsStay?: NestedOutputsStay | undefined;
+  /** Count a value that only changes its spelling as changed. */
+  exact?: boolean;
   /** Filled with every export not reported as `changed` or `removed`. */
   unmoved?: UnmovedExport[];
 }): Promise<AffectedExport[]> {
@@ -135,7 +150,9 @@ export async function findAffectedExports({
       currentState.resources,
       respelledRefs,
       compared,
-      mayMove
+      mayMove,
+      nestedOutputsStay,
+      exact
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -155,7 +172,8 @@ export async function findAffectedExports({
       affected.push({
         exportName,
         reason: 'deferred',
-        ...(verdict === 'unmeasured' && { unmeasured: true }),
+        ...((verdict === 'unmeasured' || verdict === 'planned') && { unmeasured: true }),
+        ...(verdict === 'planned' && { planned: true }),
         value: output.Value,
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
       });
@@ -175,9 +193,12 @@ async function valueMayChange(
   resources: StackState['resources'] | undefined,
   respelledRefs: Array<readonly [string, string]>,
   compared: { equal: boolean },
-  mayMove: (logicalId: string) => boolean
-): Promise<'changed' | 'deferred' | 'unmeasured' | 'unchanged'> {
+  mayMove: (logicalId: string) => boolean,
+  nestedOutputsStay: NestedOutputsStay | undefined,
+  exact: boolean
+): Promise<'changed' | 'deferred' | 'unmeasured' | 'planned' | 'unchanged'> {
   let unmeasured = false;
+  let planned = false;
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
   const legacyPlaintexts: string[] = [];
@@ -232,15 +253,25 @@ async function valueMayChange(
       conditions,
       resources?.[logicalId]?.attributes
     );
-    if (verdict === 'changed') return 'changed';
+    if (verdict === 'changed') {
+      if ((await nestedOutputsStay?.(logicalId, reads, read)) !== true) return 'changed';
+      planned = true;
+    }
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
     if (verdict === 'unmeasured') unmeasured = true;
   }
   unmeasured ||= [...referencedLogicalIds({ Value: read })].some(mayMove);
+  // A nested stack's plan lifts the refusal only when nothing else in the value is in doubt.
+  if (planned && (unmeasured || readsUpdatedCustomResource || mentionsMask(publishedValue))) {
+    return 'changed';
+  }
   // Nothing may be claimed about a value the later comparison cannot see.
-  const settled = (): 'deferred' | 'unmeasured' | 'unchanged' => {
+  const settled = (): 'deferred' | 'unmeasured' | 'planned' | 'unchanged' => {
     if (readsUpdatedCustomResource) return 'deferred';
-    return unmeasured && !mentionsMask(publishedValue) ? 'unmeasured' : 'unchanged';
+    if (mentionsMask(publishedValue)) return 'unchanged';
+    if (unmeasured) return 'unmeasured';
+    // Only a plan: the value is compared after the update too.
+    return planned ? 'planned' : 'unchanged';
   };
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it
@@ -262,6 +293,8 @@ async function valueMayChange(
     return touchesChangedResource ? 'changed' : 'unchanged';
   }
   if (desired === undefined) return touchesChangedResource ? 'changed' : 'unchanged';
+  // The tolerances below are for a value no update of this deploy touches.
+  if ((planned || exact) && !isDeepStrictEqual(desired, publishedValue)) return 'changed';
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
     const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);
@@ -400,7 +433,7 @@ export async function findChangedDeferredExports(
   return changed;
 }
 
-function inPlaceUpdateMayMove(
+export function inPlaceUpdateMayMove(
   change: ResourceChange,
   reads: ReadonlySet<string>,
   changes: ReadonlyMap<string, ResourceChange>,
