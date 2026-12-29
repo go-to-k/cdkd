@@ -9,6 +9,9 @@ const { wrap } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),
 }));
+vi.mock('@aws-sdk/client-application-auto-scaling', (orig) =>
+  wrap(orig, 'ApplicationAutoScalingClient')
+);
 vi.mock('@aws-sdk/client-cloudwatch-logs', (orig) => wrap(orig, 'CloudWatchLogsClient'));
 vi.mock('@aws-sdk/client-docdb', (orig) => wrap(orig, 'DocDBClient'));
 vi.mock('@aws-sdk/client-dynamodb', (orig) => wrap(orig, 'DynamoDBClient'));
@@ -49,6 +52,7 @@ import { CASES_12 } from './sdk-wire-cases-12.js';
 import { CASES_15 } from './sdk-wire-cases-15.js';
 import { CASES_16 } from './sdk-wire-cases-16.js';
 import { CASES_18 } from './sdk-wire-cases-18.js';
+import { CASES_18_GLOBAL_TABLE } from './sdk-wire-cases-18-globaltable.js';
 import { CASES_19 } from './sdk-wire-cases-19.js';
 import { CASES_GAMELIFT } from './sdk-wire-cases-gamelift.js';
 import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
@@ -98,6 +102,7 @@ const cases = [
   ...CASES_15,
   ...CASES_16,
   ...CASES_18,
+  ...CASES_18_GLOBAL_TABLE,
   ...CASES_19,
   ...LAMBDA_CASES,
   ...S3TABLES_CASES,
@@ -196,6 +201,13 @@ const TAG_READS = (type: string, id: string): Record<string, OutputOverride> => 
       return { ListRoleTagsCommand: () => ({ Tags: LIST, IsTruncated: false }) };
     case 'AWS::IAM::User':
       return { GetUserCommand: () => ({ User: { UserName: id, Arn: 'arn:u', Tags: LIST } }) };
+    case 'AWS::IAM::InstanceProfile':
+      return {
+        GetInstanceProfileCommand: () => ({
+          InstanceProfile: { InstanceProfileName: id, Arn: 'arn:ip', InstanceProfileId: 'AIPAX', Roles: [], Tags: LIST },
+        }),
+      };
+    case 'AWS::DynamoDB::GlobalTable':
     case 'AWS::DynamoDB::Table':
       return { ListTagsOfResourceCommand: () => ({ Tags: LIST }) };
     case 'AWS::Kinesis::Stream':
@@ -547,6 +559,19 @@ async function withoutWaits<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** What a copy killed right after its creating call was made with, for an arm that answers from it. */
+const bareBag = (type: string, { Replicas, ...bag }: Bag): Bag =>
+  type === 'AWS::DynamoDB::GlobalTable'
+    ? {
+        ...Object.fromEntries(
+          Object.entries(bag).filter(([key]) =>
+            /^(TableName|KeySchema|AttributeDefinitions|BillingMode|LocalSecondaryIndexes|GlobalSecondaryIndexes|StreamSpecification)$/.test(key)
+          )
+        ),
+        Replicas: [{ Region: 'us-east-1' }],
+      }
+    : {};
+
 const quiet = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 const scopeOf = (
   provider: ResourceProvider,
@@ -613,7 +638,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
           const name = `${type} (${b.name}, ${tagged ? 'its own tags' : 'no tags'})`;
 
           it(`${name}: the creating call carries the marker`, async () => {
-            const marked = withRecreateMarker(bag, TOKEN)!;
+            const marked = withRecreateMarker(type, 'us-east-1', bag, TOKEN)!;
             const provider = c.provider();
             const outcome = await record(() => {
               armFor(arm as TypeCase, {});
@@ -636,7 +661,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
             const { creating, later } = await writesOfCreate(provider, type, arm, bag);
             const completed = await withoutWaits(() =>
               record(() => {
-                armFor(arm as TypeCase, {});
+                armFor(arm as TypeCase, bareBag(type, bag));
                 addOutputOverrides(TAG_READS(type, c.physicalId));
                 addOutputOverrides(BARE_COPY_READS(type, c.physicalId, bag));
                 return completeMarkedCopy(scopeOf(provider, type, c.physicalId, bag), undefined);
@@ -650,7 +675,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
           });
 
           it(`${name}: removing the marker writes only that tag`, async () => {
-            const marked = withRecreateMarker(bag, TOKEN)!;
+            const marked = withRecreateMarker(type, 'us-east-1', bag, TOKEN)!;
             const provider = c.provider();
             const outcome = await record(() => {
               armFor(arm as TypeCase, marked);
@@ -688,6 +713,42 @@ describe('the re-create marker through every listed provider (#9625)', () => {
       }
     }
   }
+
+  it('a cross-region replica that lacks only its settings is not added again', async () => {
+    const type = 'AWS::DynamoDB::GlobalTable';
+    const c = cases.find((candidate) => candidate.resourceType === type)!;
+    const { bag } = c.bags[0]!;
+    const done = await withoutWaits(() =>
+      record(() => {
+        const bare = bareBag(type, bag);
+        armFor({ physicalId: c.physicalId, arm: c.arm } as TypeCase, {
+          ...bare,
+          Replicas: [...(bare['Replicas'] as Bag[]), { Region: 'us-west-2' }],
+        });
+        return completeMarkedCopy(scopeOf(c.provider(), type, c.physicalId, bag), undefined);
+      })
+    );
+    expect(done, JSON.stringify(done)).toMatchObject({ threw: false });
+    const wrote = inputsOfOutcome(done).join('\n');
+    expect(wrote).toContain('"RegionName":"us-west-2"');
+    expect(wrote).not.toMatch(/"Create":\{[^}]*"RegionName":"us-west-2"/);
+  });
+
+  it("an instance profile sends and reads no tag but cdkd's own", async () => {
+    const type = 'AWS::IAM::InstanceProfile';
+    const c = cases.find((candidate) => candidate.resourceType === type)!;
+    const own = [{ Key: 'team', Value: 'x' }];
+    const made = await record(() => {
+      armFor(c, {});
+      return c.provider().create('L', type, { ...c.bags[0]!.bag, Tags: own }, { replayingState: true });
+    });
+    expect(inputsOfOutcome(made).join('')).not.toContain('team');
+    armFor(c, {});
+    addOutputOverrides({
+      GetInstanceProfileCommand: () => ({ InstanceProfile: { InstanceProfileName: 'ip', Roles: [], Tags: own } }),
+    });
+    expect(await c.provider().readCurrentState!('ip', 'L', type, {})).not.toHaveProperty('Tags');
+  });
 
   it.each<[string, string, Bag, Record<string, OutputOverride>]>([
     [
@@ -794,6 +855,7 @@ describe('the re-create marker through every listed provider (#9625)', () => {
           const made = await provider.create('L', type, structuredClone(bag), { replayingState: true });
           created = made.attributes ?? {};
           physicalId = made.physicalId;
+          if (type === 'AWS::DynamoDB::GlobalTable') armFor(arm, bareBag(type, bag));
           addOutputOverrides(TAG_READS(type, made.physicalId));
           addOutputOverrides(FINISHED_READS(type, made.physicalId, bag));
           addOutputOverrides(BARE_COPY_READS(type, made.physicalId, bag));
@@ -832,9 +894,11 @@ describe('the re-create marker through every listed provider (#9625)', () => {
     expect([...writesLater].sort()).toMatchInlineSnapshot(`
       [
         "AWS::DocDB::DBCluster",
+        "AWS::DynamoDB::GlobalTable",
         "AWS::DynamoDB::Table",
         "AWS::ECR::Repository",
         "AWS::Events::EventBus",
+        "AWS::IAM::InstanceProfile",
         "AWS::IAM::ManagedPolicy",
         "AWS::IAM::Role",
         "AWS::IAM::User",

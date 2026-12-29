@@ -244,7 +244,12 @@ export async function withRefreshedObservedBaseline(
     );
     const answer =
       refresh.recreateToken !== undefined && typeof live === 'object'
-        ? withoutRecreateMarkerTag(live, refresh.recreateToken, true)
+        ? withoutRecreateMarkerTag(
+            live,
+            refresh.recreateToken,
+            // Its read names `Tags` only for the marker.
+            refresh.op.resourceType === 'AWS::IAM::InstanceProfile' ? {} : undefined
+          )
         : live;
     if (typeof answer === 'object') unreadIn.set(answer, readContext.unreadKeys ?? new Set());
     return answer;
