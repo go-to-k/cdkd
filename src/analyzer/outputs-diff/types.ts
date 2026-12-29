@@ -7,6 +7,11 @@ export interface OutputChange {
   changeType: OutputChangeType;
   oldValue?: unknown;
   newValue?: unknown;
+  /**
+   * The deploy moves what the output reads. `newValue` is then the value current state gives: it
+   * decides what to mask, and is never printed.
+   */
+  newValueKnownAfterDeploy?: true;
   isExport: boolean;
   /** Never emit `oldValue` (renderers or `--json`) when set: it may be legacy secret plaintext. */
   oldValueRedacted?: boolean;

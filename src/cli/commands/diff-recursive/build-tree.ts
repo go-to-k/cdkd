@@ -128,6 +128,7 @@ import {
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
+import { outputRowsAfterWalk } from './moved-outputs.js';
 import {
   cutParametersFedBy,
   inOuterCutScope,
@@ -441,7 +442,6 @@ export async function buildDiffTree(args: {
   const {
     changes,
     securityDiff,
-    outputChanges,
     adoptedOrphans,
     adoptedRecords,
     blocking,
@@ -486,6 +486,7 @@ export async function buildDiffTree(args: {
     ssmNameHeal === 'pending'
       ? []
       : ownNameHolderWarnings(stackName, changes.values(), stateAfterAdoption);
+  const settleOutputRows = outputRowsAfterWalk(stackDiff, template, passedSecretNames);
   const node: DiffTreeNode = {
     stackName,
     displayName,
@@ -507,7 +508,7 @@ export async function buildDiffTree(args: {
       passedSecretNames
     ),
     ccApiRoutes,
-    outputChanges: maskPassedSecretOutputs(outputChanges, template, passedSecretNames),
+    outputChanges: maskPassedSecretOutputs(stackDiff.outputChanges, template, passedSecretNames),
     adoptedOrphans,
     blocking: maskPassedSecretReasons(
       isNestedChild ? blocking : [...deployRefusals, ...adoptedDeployRefusals, ...blocking],
@@ -862,6 +863,7 @@ export async function buildDiffTree(args: {
     if (childNode.settledOutput) stackDiff.noteNestedOutputs(logicalId, childNode.settledOutput);
   }
   for (const logicalId of templateChildIds) node.children.push(childNodes.get(logicalId)!);
+  await settleOutputRows(node, movedNestedOutputs);
   onMovedOutputs?.(
     stackDiff.movedOutputs(movedNestedOutputs, parentRow ?? { changedParameters: new Set() })
   );

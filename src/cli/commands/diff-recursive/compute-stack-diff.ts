@@ -94,7 +94,7 @@ import { trustedResourceNames } from './trust.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
 import { createSecretReaders } from './secret-readers.js';
 import { namingJudges, recordNoEchoParameterNeedles } from './naming-judges.js';
-import { maskedForDisplay } from './masked-for-display.js';
+import { maskedForDisplay, maskedOutputChanges } from './masked-for-display.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { previewStackPseudoFields } from '../../../state/nested-stack-name.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
@@ -812,8 +812,17 @@ async function stackDiffOf(
       warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
-  const { resolved, outputChanges, outputTemplateValues, compareNoEchoOutputs } =
+  const plannedMoves: MovedValueInput = {
+    changes,
+    template: effectiveTemplate,
+    state: stateForDiff,
+    ...(knownConditions !== undefined && { conditions: knownConditions }),
+    ...(settledConditions !== undefined && { settledConditions }),
+    ...(movedInputs && { movedInputs }),
+  };
+  const { resolved, outputTemplateValues, compareNoEchoOutputs, ...outputRows } =
     await previewOutputChanges({
+      plannedMoves,
       outputsDigestSource,
       currentState,
       stateForDiff,
@@ -848,14 +857,6 @@ async function stackDiffOf(
       stackName,
     });
 
-  const plannedMoves: MovedValueInput = {
-    changes,
-    template: effectiveTemplate,
-    state: stateForDiff,
-    ...(knownConditions !== undefined && { conditions: knownConditions }),
-    ...(settledConditions !== undefined && { settledConditions }),
-    ...(movedInputs && { movedInputs }),
-  };
   const holdsSecret = (text: string): boolean => printing.mask(text) !== text;
   const ownOutputs = {
     planned: plannedMoves,
@@ -908,7 +909,7 @@ async function stackDiffOf(
   const printingSecrets = printing.corpus();
   const shown = maskedForDisplay({
     changes,
-    outputChanges,
+    outputChanges: outputRows.outputChanges,
     blocking,
     deployRefusals,
     printing,
@@ -952,6 +953,8 @@ async function stackDiffOf(
     ),
     ...permissionReads,
     outputChanges: shown.outputChanges,
+    outputChangesAfter: async (nestedOutputs) =>
+      maskedOutputChanges(await outputRows.outputChangesAfter(nestedOutputs), printing),
     adoptedOrphans,
     adoptedRecords,
     blocking: shown.blocking,

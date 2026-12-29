@@ -1,16 +1,19 @@
 import {
   type CrossStackPreview,
   markProducerTaint,
+  type MovedNestedOutputs,
   type MovedValueInput,
   movedValueReader,
   previewProducerValues,
   recordProducerPreview,
 } from '../../../analyzer/cross-stack-preview.js';
+import { inOuterCutScope } from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { unknownConditionNames } from './parameters-conditions.js';
-import type { StackDiffResult } from './types.js';
+import { maskPassedSecretOutputs } from './passed-secret-display.js';
+import type { DiffTreeNode, StackDiffResult } from './types.js';
 
 const printable = (value: unknown): string =>
   typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -95,5 +98,19 @@ export function movedOutputsReader(
       }
     }
     return moved;
+  };
+}
+
+/** Rewrites a node's output rows once its nested stacks are walked; bound to the stack's scope. */
+export function outputRowsAfterWalk(
+  stackDiff: Pick<StackDiffResult, 'outputChangesAfter'>,
+  template: CloudFormationTemplate,
+  passedSecretNames: ReadonlySet<string>
+): (node: DiffTreeNode, nestedOutputs: MovedNestedOutputs) => Promise<void> {
+  const rowsAfter = inOuterCutScope(stackDiff.outputChangesAfter);
+  return async (node, nestedOutputs) => {
+    if (nestedOutputs.size === 0) return;
+    const rows = await rowsAfter(nestedOutputs);
+    node.outputChanges = maskPassedSecretOutputs(rows, template, passedSecretNames);
   };
 }

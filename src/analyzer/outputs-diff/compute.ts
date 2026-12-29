@@ -34,7 +34,9 @@ export function computeOutputsDiff(
     refusedNoEchoExportNames?: readonly string[];
     exportNameReadsNoEcho?: boolean;
     storedExportNames?: readonly string[] | undefined;
-  } = {}
+  } = {},
+  /** Keys whose value the plan moves, so a value equal to the stored one is no proof. */
+  movedKeys: ReadonlySet<string> = new Set()
 ): OutputChange[] {
   const changes: OutputChange[] = [];
   const currentBag: Record<string, unknown> =
@@ -166,19 +168,21 @@ export function computeOutputsDiff(
 
   for (const [name, newValue] of Object.entries(desired)) {
     const isExport = exportNames.has(name);
+    const moved = movedKeys.has(name) ? { newValueKnownAfterDeploy: true as const } : {};
     if (!Object.prototype.hasOwnProperty.call(currentBag, name)) {
       changes.push({
         name,
         changeType: 'ADD',
         newValue,
+        ...moved,
         isExport,
         ...nameDisplay(name),
       });
       continue;
     }
     const oldValue = currentBag[name];
-    if (!valuesEqual(oldValue, newValue)) {
-      push({ name, changeType: 'MODIFY', oldValue, newValue, isExport });
+    if (movedKeys.has(name) || !valuesEqual(oldValue, newValue)) {
+      push({ name, changeType: 'MODIFY', oldValue, newValue, ...moved, isExport });
     }
   }
 

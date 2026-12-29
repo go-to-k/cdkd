@@ -38,10 +38,31 @@ the export.
 - An output that has an `Export.Name` gets a second line marked `[export]`.
   That line shows the export name, which is the string another stack's
   `Fn::ImportValue` looks up.
+- An output that reads something this deploy changes shows
+  `new: (known after deploy)`. See
+  [Outputs that read a changing resource](#outputs-that-read-a-changing-resource).
 - Outputs have a totals line of their own. They never add to the create,
   update and delete counts for resources.
 
 With `--fail`, a change to outputs alone makes the diff exit `1`.
+
+### Outputs that read a changing resource
+
+When the deploy replaces a resource, or updates the attribute an output reads,
+only the deploy knows the output's new value. The same holds for an output that
+reads an output of a nested stack that the deploy moves:
+
+```text
+  Outputs:
+    [~] QueueArn
+          old: "arn:aws:sqs:us-east-1:123456789012:orders-v1"
+          new: (known after deploy)
+```
+
+The row can turn out to be unchanged, when the attribute ends up with the
+value it had. Without `--recursive` the diff does not look inside nested
+stacks, so it lists every output that reads an output of a changed nested
+stack.
 
 ## When the Outputs section is missing
 
@@ -51,8 +72,9 @@ value. It resolves the values against current state, with the same code
 left out.
 
 The usual reason is an output that refers to a resource this deploy has yet
-to create, so its value does not exist. If some other output also differs,
-the diff prints a warning that says the section was omitted.
+to create, so its value does not exist. If some other output also differs, or
+an output already in state reads something this deploy changes, the diff prints
+a warning that says the section was omitted.
 
 There are cases where the diff shows the outputs that did resolve and leaves
 out only the rest. The exact rules are in

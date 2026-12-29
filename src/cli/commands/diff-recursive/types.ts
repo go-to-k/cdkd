@@ -101,7 +101,10 @@ export interface StackDiffResult {
   readsSecret: (value: unknown) => boolean;
   /** Reads UNMASKED changes; nothing unmasked may leave except through this node's printing mask. */
   securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
+  /** Before a nested stack is walked, every output of an updated one counts as moved. */
   outputChanges: OutputChange[];
+  /** The same rows once every nested stack is walked. */
+  outputChangesAfter: (nestedOutputs: MovedNestedOutputs) => Promise<OutputChange[]>;
   adoptedOrphans: string[];
   adoptedRecords: Record<string, ResourceState>;
   blocking: string[];

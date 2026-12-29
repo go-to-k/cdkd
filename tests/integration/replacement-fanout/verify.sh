@@ -180,6 +180,21 @@ if ! grep -qF "${TOPIC_ARN_A}" <<<"${OBJ_OLD}" || ! grep -qF '"phase"' <<<"${OBJ
   exit 1
 fi
 echo "    OwnChangeObjectDependent preview: old side keeps the recorded topic ARN"
+OUT_BLOCK=$(printf '%s\n' "${DIFF_OUT}" | awk '/\[~\] BaseTopicArn/{f=1; print; next} f && /\[[-+~]\]/{f=0} f')
+if ! grep -qF "${TOPIC_ARN_A}" <<<"$(grep -F 'old:' <<<"${OUT_BLOCK}")" ||
+  ! grep -qF 'new: (known after deploy)' <<<"${OUT_BLOCK}"; then
+  echo "FAIL: the BaseTopicArn output reads the replaced topic, so its row must go from ${TOPIC_ARN_A} to (known after deploy); got:" >&2
+  printf '%s\n' "${DIFF_OUT}" >&2
+  exit 1
+fi
+OUT_JSON=$(node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  -c phase=b --json 2>/dev/null)
+if ! jq -e '[.[].outputChanges[] | select(.name == "BaseTopicArn" and .changeType == "MODIFY" and .newValueKnownAfterDeploy == true and (has("newValue") | not))] | length == 1' <<<"${OUT_JSON}" >/dev/null; then
+  echo "FAIL: diff --json must carry BaseTopicArn with newValueKnownAfterDeploy and no newValue; got:" >&2
+  jq '[.[].outputChanges]' <<<"${OUT_JSON}" >&2
+  exit 1
+fi
+echo "    BaseTopicArn output preview: known after deploy, in text and --json"
 
 echo "==> Phase b: redeploy with -c phase=b (forces base topic replacement)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
