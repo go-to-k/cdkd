@@ -216,7 +216,14 @@ export async function doDeployWithPrefetch(
       ssmNameHeals.push(...healed.heals);
     };
     healSsmNames();
-    const legacyMaskedReads = maskLegacyTaintedRowOutputs(currentState, template, stackName);
+    const legacyMaskedReads = maskLegacyTaintedRowOutputs(
+      currentState,
+      template,
+      stackName,
+      undefined,
+      { inherited: engine.options.inheritedSecrets, values: engine.options.parameters }
+    );
+    engine.secretsRun.legacyMaskedReads = legacyMaskedReads;
     const nestedSsmCheck = checkNestedSsmNames({
       state: currentState,
       template,

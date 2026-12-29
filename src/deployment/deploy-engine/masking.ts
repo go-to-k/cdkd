@@ -1,6 +1,7 @@
 // Must stay first: `DeployEngine` reads this at class definition, possibly while the import below
 // is loading.
 export { maskedRecordRemedyFor } from './masking/remedy.js';
+import type { LegacyMaskedReads } from '../legacy-row-output-mask.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
@@ -77,6 +78,8 @@ export class SecretsRunState {
    */
   previousGenerationIds = new Set<string>();
   priorRecords = new Map<string, ResourceState>();
+  /** Can hold plaintext: compare only. */
+  legacyMaskedReads: LegacyMaskedReads | undefined;
   /** Ids whose resource this run made, so that its read holds this run's secrets. */
   createdIds = new Set<string>();
 

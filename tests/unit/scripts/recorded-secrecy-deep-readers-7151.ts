@@ -436,10 +436,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "a masked TableARN serves the mask; a clear one is used only when it is a plain public ARN",
   },
-  "src/deployment/legacy-row-output-mask.ts#asWritten#mentionsDynamicReference(value)": {
-    count: 1,
-    why: "a reference has no written value to decide a condition with; a plain one decides the branch the deploy took and reaches no output",
-  },
   "src/deployment/legacy-row-output-mask.ts#plainParameterValues#holdsMaskLeaf(value)": {
     count: 1,
     why: "a plain recorded parameter only decides a child `Fn::If` branch as the engine did, and is never written or printed: a wider `masked` would only leave the condition undecided",

@@ -180,6 +180,8 @@ export interface ResolverContext {
    */
   producerCredentialSink?: RecordedSecretValues;
   producerSecrets?: (logicalId: string) => RecordedSecretValues | undefined;
+  /** What a resource this run updated in place had recorded for an attribute. Compare it only. */
+  priorAttributeText?: (logicalId: string, attribute: string) => unknown;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }

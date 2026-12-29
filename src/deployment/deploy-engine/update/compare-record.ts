@@ -112,7 +112,6 @@ export async function compareWithRecord(
       comparisonCoordinates
     ),
     storedProps,
-    resolvedProps,
     updateSecrets
   );
   // Repair legacy physical-id copies stored in `{{resolve:` form before anything compares or sends

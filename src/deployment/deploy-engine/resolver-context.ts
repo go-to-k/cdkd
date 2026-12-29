@@ -131,6 +131,12 @@ export function buildResolverContext(
         Object.hasOwn(base.resources, logicalId) ? base.resources[logicalId] : undefined
       ),
     producerSecrets: (logicalId: string) => deps.secretsRun().perResourceSecrets.get(logicalId),
+    priorAttributeText: (logicalId: string, attribute: string) => {
+      const { priorRecords, legacyMaskedReads } = deps.secretsRun();
+      const prior = priorRecords.get(logicalId);
+      if (prior === undefined) return undefined;
+      return legacyMaskedReads?.get(logicalId)?.get(attribute) ?? prior.attributes?.[attribute];
+    },
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
     producerPreRunPhysicalId: (logicalId: string) =>
       Object.hasOwn(deps.healBaseline(), logicalId)

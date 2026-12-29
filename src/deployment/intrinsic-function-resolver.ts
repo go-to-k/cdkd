@@ -23,10 +23,8 @@ import { removedSsmReason, type SsmWriteLookup } from './intrinsic-resolver/prev
 import { canonicalizeRegion, sameRegion } from '../utils/aws-partition.js';
 import { withSharedDrainBudget } from './drain-budget.js';
 import { SECRET_MASK, crossStackSourceKey } from './secret-redaction.js';
-import {
-  attributeReadResolutionOf,
-  crossStackReadResolutionOf,
-} from './intrinsic-resolver/cross-stack/read-resolutions.js';
+import { nestedOutputReadOf } from './intrinsic-resolver/cross-stack/attribute-read.js';
+import { crossStackReadResolutionOf } from './intrinsic-resolver/cross-stack/read-resolutions.js';
 import { markNonRetryable } from './retryable-errors.js';
 import {
   type ResolverContext,
@@ -290,7 +288,7 @@ export class IntrinsicFunctionResolver {
       const secrets = context.recordedSecretValues;
       const key = crossStack ? crossStackSourceKey(source) : undefined;
       const read = !crossStack
-        ? attributeReadResolutionOf(secrets, source, value)
+        ? nestedOutputReadOf(context, source, value)
         : key !== undefined && secrets !== undefined
           ? crossStackReadResolutionOf(secrets, key, value)
           : undefined;

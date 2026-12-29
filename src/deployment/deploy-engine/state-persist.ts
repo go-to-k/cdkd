@@ -39,6 +39,9 @@ import {
   type ResourceState,
   stackInstanceIdCarriedFrom,
 } from '../../types/state.js';
+import { currentChildTemplate } from '../nested-output-templates.js';
+import { wholeReferenceOutputsOf } from '../nested-output-spelling.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../rollback-executor/types.js';
 import { constructPathOf, withConstructPath } from '../../analyzer/destructive-changes.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './masking.js';
@@ -235,6 +238,20 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
           ),
         }
       );
+    }
+    if (template !== undefined && noEchoScrubbed.resourceType === NESTED_STACK_RESOURCE_TYPE) {
+      const whole = wholeReferenceOutputsOf(
+        {
+          logicalId,
+          template,
+          child: currentChildTemplate(logicalId),
+          parameters: noEchoScrubbed.properties['Parameters'],
+          own: { inherited: this.options.inheritedSecrets, values: this.options.parameters },
+        },
+        noEchoScrubbed
+      );
+      if (whole.length > 0) noEchoScrubbed.wholeReferenceOutputs = whole;
+      else delete noEchoScrubbed.wholeReferenceOutputs;
     }
     resources[logicalId] = withReferenceProvenance(
       withConstructPath(

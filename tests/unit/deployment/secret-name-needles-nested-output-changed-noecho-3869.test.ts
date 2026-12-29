@@ -241,31 +241,20 @@ describe('item 3: what a record stores where a NoEcho parameter served it (go-to
 
 describe('secretNamedAttributesField: the field a rebuilt row record takes (go-to-k/cdkd#3869)', () => {
   it.each([
-    ['the result reports names', { secretNamedAttributeNames: ['Outputs.A'] }, ['Outputs.B'], { secretNamedAttributes: ['Outputs.A'], outputsHoldNoPlaintext: true }],
+    ['the result reports names', { secretNamedAttributeNames: ['Outputs.A'] }, ['Outputs.B'], { secretNamedAttributes: ['Outputs.A'] }],
     // go-to-k/cdkd#7409: kept as `[]`, the mark of a row whose outputs were judged.
-    ['the result reports none: a stale value is replaced by the judged empty list', { secretNamedAttributeNames: [] }, ['Outputs.B'], { secretNamedAttributes: [], outputsHoldNoPlaintext: true }],
+    ['the result reports none: a stale value is replaced by the judged empty list', { secretNamedAttributeNames: [] }, ['Outputs.B'], { secretNamedAttributes: [] }],
     ['the result is silent and the previous list is empty: kept', {}, [], { secretNamedAttributes: [] }],
     ['the result is silent: the previous names are carried', {}, ['Outputs.B'], { secretNamedAttributes: ['Outputs.B'] }],
     ['nothing anywhere', {}, undefined, {}],
     ['a malformed previous field reads as absent', {}, 'Outputs.B', {}],
-    ['non-string and empty names are dropped', { secretNamedAttributeNames: ['', 'Outputs.A', 7] }, undefined, { secretNamedAttributes: ['Outputs.A'], outputsHoldNoPlaintext: true }],
+    ['non-string and empty names are dropped', { secretNamedAttributeNames: ['', 'Outputs.A', 7] }, undefined, { secretNamedAttributes: ['Outputs.A'] }],
   ])('%s', (_l, result, previous, expected) => {
     expect(
       secretNamedAttributesField(
         result as { secretNamedAttributeNames?: readonly string[] },
         { secretNamedAttributes: previous as string[] | undefined }
       )
-    ).toEqual(expected);
-  });
-
-  // #9675: only outputs that this run read, or a row already marked, are known to hold no plaintext.
-  it.each([
-    [{}, true, { outputsHoldNoPlaintext: true }],
-    [{}, undefined, {}],
-    [{ secretNamedAttributeNames: [] }, undefined, { secretNamedAttributes: [], outputsHoldNoPlaintext: true }],
-  ] as const)('%j over a row marked %s', (result, outputsHoldNoPlaintext, expected) => {
-    expect(
-      secretNamedAttributesField(result, outputsHoldNoPlaintext && { outputsHoldNoPlaintext })
     ).toEqual(expected);
   });
 });
