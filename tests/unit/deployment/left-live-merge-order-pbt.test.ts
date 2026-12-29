@@ -22,6 +22,8 @@ const note = fc.record({
   deps: fc.subarray(['T']),
   unknown: fc.boolean(),
   seeded: fc.boolean(),
+  // Noted kept by a policy (Retain, Snapshot, --orphan) rather than left by a failure.
+  policy: fc.boolean(),
   // The note says its copy cannot name the target (made after its record was written).
   excludes: fc.boolean(),
 });
@@ -38,16 +40,31 @@ const reader = (n: Note): LeftLiveReader => {
   return {
     logicalId: n.logicalId,
     record,
-    ...(n.seeded && { seeded: true as const }),
+    ...(n.seeded && !n.policy && { seeded: true as const }),
+    ...(n.policy && { byPolicy: true as const }),
     ...(n.unknown && { readsUnknown: true as const }),
     ...(n.excludes && { namesNone: [TARGET] }),
   };
 };
 
 // Independent of the code: a note on its own reads the target when it may read anything or
-// depends on it, and does not say it cannot name it.
-const oracle = (notes: readonly Note[]): Set<string> =>
-  new Set(notes.filter((n) => !n.excludes && (n.unknown || n.deps.includes('T'))).map((n) => n.logicalId));
+// depends on it, and does not say it cannot name it. For a new copy's or a created resource's
+// delete, a copy every note of which is a policy's (a seed says nothing) does not hold, as in
+// CloudFormation; any other note of the same copy, in any order, makes it hold.
+const copyKey = (n: Note): string =>
+  JSON.stringify([n.logicalId, n.physicalId, n.stage, n.stage && n.api !== undefined ? n.api : null]);
+const oracle = (notes: readonly Note[], policyHolds: boolean): Set<string> => {
+  const policyOnly = (key: string): boolean => {
+    const group = notes.filter((n) => copyKey(n) === key);
+    return group.some((n) => n.policy) && group.every((n) => n.policy || n.seeded);
+  };
+  return new Set(
+    notes
+      .filter((n) => !n.excludes && (n.unknown || n.deps.includes('T')))
+      .filter((n) => policyHolds || !policyOnly(copyKey(n)))
+      .map((n) => n.logicalId)
+  );
+};
 
 describe('a merge of notes only adds readers, in any order (#9651)', () => {
   it('holds at least every reader a single note shows', () => {
@@ -60,7 +77,9 @@ describe('a merge of notes only adds readers, in any order (#9651)', () => {
           const got = new Set(
             registryHolders({ kind, ...TARGET, ...((kind === 'moved-off' || kind === 'in-update-old') && { record: { physicalId: 't-1', attributes: {} } }) }, registry).leftLive
           );
-          for (const id of oracle(notes)) expect(got.has(id), `${kind} ${id}`).toBe(true);
+          for (const id of oracle(notes, kind === 'moved-off')) {
+            expect(got.has(id), `${kind} ${id}`).toBe(true);
+          }
         }
       }),
       { numRuns: 1000 }

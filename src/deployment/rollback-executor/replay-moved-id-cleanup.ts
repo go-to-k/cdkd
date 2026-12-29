@@ -55,8 +55,9 @@ export interface LeftLiveReader {
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
   /**
-   * Left by a policy the template or the command chose (`Retain`, `Snapshot`, `--orphan`), not by
-   * a failure: a new-copy delete does not keep for it, as CloudFormation does not.
+   * Left by a policy the template or the command chose (`Retain`, `Snapshot`, `--orphan`), and by
+   * no failure (every note of it is a policy's): a new-copy delete does not keep for it, as
+   * CloudFormation does not.
    */
   byPolicy?: true;
   /** A new copy whose deferred delete has not been decided yet: it holds only until then. */
@@ -348,15 +349,12 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
   for (const reader of readers) {
     const same = isCopy(reader) ? leftLive.find((r) => sameCopy(r, reader)) : undefined;
     if (same !== undefined) {
-      // A policy keeps a copy the journal only supposed live, never one a failure already left live:
-      // the policy's own leave-live note (a partial answer) follows it, so it is not cleared.
-      if (
-        reader.byPolicy === true &&
-        (same.seeded === true || same.byPolicy === true) &&
-        namesCopy(same.record, reader.record)
-      ) {
+      // Kept by a policy only while every note of it says so (a seed says nothing): a note of a
+      // failure or a partial answer, in either order, makes it hold.
+      if (reader.byPolicy === true && (same.seeded === true || same.byPolicy === true)) {
         same.byPolicy = true;
       }
+      if (reader.byPolicy !== true && reader.seeded !== true) delete same.byPolicy;
       if (reader.readsUnknown === true) same.readsUnknown = true;
       const namesNone = (same.namesNone ?? []).filter((c) =>
         (reader.namesNone ?? []).some((d) => provesCopy(d, c))

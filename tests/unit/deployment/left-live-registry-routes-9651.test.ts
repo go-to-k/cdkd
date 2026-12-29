@@ -152,7 +152,11 @@ describe('leave-live routes write the run registry (#9651)', () => {
     const host: Pick<StackState, 'supersededResources'> = {};
     await replayRollback([res, p], state, 'S', ctx, segmentCleanupOptions(true, host));
     expect(calls).toContain('update P p-2');
-    expect(leftLiveReadersOf(host)).toContainEqual(expect.objectContaining({ logicalId: 'P', byPolicy: true }));
+    // The Retain keep answers `partial`, a leave-live note of its own: the copy is not a policy's
+    // alone, so it holds (the over-hold the PR body states).
+    const kept = leftLiveReadersOf(host).filter((r) => r.logicalId === 'P' && r.attempt === undefined);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.every((r) => r.byPolicy === undefined)).toBe(true);
     expect(calls).not.toContain('delete Res name-2');
   });
 

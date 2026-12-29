@@ -991,3 +991,51 @@ describe('round 11: an empty bag proves nothing, and an in-place copy is its rec
     expect(calls).toContain('delete Z z-1');
   });
 });
+
+describe('a copy is kept by a policy only while every note says so (#9651)', () => {
+  for (const order of ['failure then policy', 'policy then failure'] as const) {
+    it(`${order}: it holds a new copy's delete`, () => {
+      const failure: LeftLiveReader = { logicalId: 'L', record: rec('l-1', {}, ['T']) };
+      const policy: LeftLiveReader = { logicalId: 'L', record: rec('l-1', {}, ['T']), byPolicy: true };
+      const leftLive: LeftLiveReader[] = [];
+      for (const note of order === 'failure then policy' ? [failure, policy] : [policy, failure]) noteLeftLive(leftLive, [{ ...note }]);
+      expect(held('new-copy', { leftLiveReaders: leftLive, pending: [] })).toEqual(['L']);
+    });
+  }
+
+  it('a seed then a policy note, in either order, is a policy copy', () => {
+    for (const notes of [
+      [{ seeded: true as const }, { byPolicy: true as const }],
+      [{ byPolicy: true as const }, { seeded: true as const }],
+    ]) {
+      const leftLive: LeftLiveReader[] = [];
+      for (const extra of notes) noteLeftLive(leftLive, [{ logicalId: 'L', record: rec('l-1', {}, ['T']), ...extra }]);
+      expect(held('new-copy', { leftLiveReaders: leftLive, pending: [] })).toEqual([]);
+    }
+  });
+});
+
+describe('across logical ids only a proven scope counts (#9651)', () => {
+  const INGRESS = 'AWS::EC2::SecurityGroupIngress';
+  const rule = (name: string, deps: string[] = []): ResourceState =>
+    rec('sgr-1', { GroupId: 'sg-1', SourceSecurityGroupName: name }, deps, INGRESS);
+  const target = (name: string) => ({ kind: 'new-copy' as const, logicalId: 'S', physicalId: 'sgr-1', resourceType: INGRESS, properties: rule(name).properties });
+
+  it("another logical id's copy of the same id with another source is not let go", () => {
+    const registry: DeleteRegistry = { leftLiveReaders: [{ logicalId: 'O', record: rule('other', ['B']) }], pending: [] };
+    confirmGone(registry, 'S', rule('legacy'));
+    expect(registry.leftLiveReaders).toHaveLength(1);
+  });
+
+  it("another logical id's copy of the same id, not proven the target, still reads it", () => {
+    const registry: DeleteRegistry = { leftLiveReaders: [{ logicalId: 'O', record: rule('other', ['S']) }], pending: [] };
+    expect(registryHolders(target('legacy'), registry).leftLive).toEqual(['O']);
+  });
+
+  it('a merge keeps an exclusion only when both notes prove the same excluded copy', () => {
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [{ logicalId: 'L', record: rec('l-1', {}, ['S']), namesNone: [rule('legacy')] }]);
+    noteLeftLive(leftLive, [{ logicalId: 'L', record: rec('l-1', {}, ['S']), namesNone: [rule('other')] }]);
+    expect(registryHolders(target('legacy'), { leftLiveReaders: leftLive, pending: [] }).leftLive).toEqual(['L']);
+  });
+});
