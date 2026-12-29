@@ -15,6 +15,12 @@ export interface PositionalListRow {
 
 const UNMEASURED: PositionalListRow = { verdict: 'unmeasured', evidence: 'not measured' };
 
+const S3_CONFIGURATIONS: PositionalListRow = {
+  verdict: 'measured-unordered',
+  evidence:
+    'go-to-k/cdkd#9717: all four ListBucket configuration APIs returned alpha, zulu after writes in zulu, alpha order',
+};
+
 export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   Record<string, Readonly<Record<string, PositionalListRow>>>
 > = {
@@ -99,6 +105,38 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
       verdict: 'order-significant',
       evidence: "the container's entry point: each element is an argument in order",
     },
+  },
+  'AWS::S3::Bucket': {
+    'AnalyticsConfigurations[]': S3_CONFIGURATIONS,
+    'AnalyticsConfigurations.TagFilters[]': UNMEASURED,
+    'BucketEncryption.ServerSideEncryptionConfiguration[]': UNMEASURED,
+    'BucketEncryption.ServerSideEncryptionConfiguration.BlockedEncryptionTypes.EncryptionType[]':
+      UNMEASURED,
+    'CorsConfiguration.CorsRules[]': {
+      verdict: 'order-significant',
+      evidence: 'S3 uses the first matching CORS rule',
+    },
+    'CorsConfiguration.CorsRules.AllowedHeaders[]': UNMEASURED,
+    'CorsConfiguration.CorsRules.AllowedMethods[]': UNMEASURED,
+    'CorsConfiguration.CorsRules.AllowedOrigins[]': UNMEASURED,
+    'CorsConfiguration.CorsRules.ExposedHeaders[]': UNMEASURED,
+    'IntelligentTieringConfigurations[]': S3_CONFIGURATIONS,
+    'IntelligentTieringConfigurations.TagFilters[]': UNMEASURED,
+    'IntelligentTieringConfigurations.Tierings[]': UNMEASURED,
+    'InventoryConfigurations[]': S3_CONFIGURATIONS,
+    'InventoryConfigurations.OptionalFields[]': UNMEASURED,
+    'LifecycleConfiguration.Rules[]': UNMEASURED,
+    'LifecycleConfiguration.Rules.NoncurrentVersionTransitions[]': UNMEASURED,
+    'LifecycleConfiguration.Rules.TagFilters[]': UNMEASURED,
+    'LifecycleConfiguration.Rules.Transitions[]': UNMEASURED,
+    'MetricsConfigurations[]': S3_CONFIGURATIONS,
+    'MetricsConfigurations.TagFilters[]': UNMEASURED,
+    'NotificationConfiguration.LambdaConfigurations[]': UNMEASURED,
+    'NotificationConfiguration.QueueConfigurations[]': UNMEASURED,
+    'NotificationConfiguration.TopicConfigurations[]': UNMEASURED,
+    'OwnershipControls.Rules[]': UNMEASURED,
+    'ReplicationConfiguration.Rules[]': UNMEASURED,
+    'ReplicationConfiguration.Rules.Filter.And.TagFilters[]': UNMEASURED,
   },
 };
 
@@ -238,6 +276,13 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
     },
   },
 };
+
+export function isBucketConfigurationList(resourceType: string | undefined, key: string): boolean {
+  return (
+    resourceType === 'AWS::S3::Bucket' &&
+    POSITIONAL_LIST_CLASSIFICATION[resourceType]?.[`${key}[]`]?.verdict === 'measured-unordered'
+  );
+}
 
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {
   const out: string[] = [];
