@@ -397,6 +397,26 @@ describe('an in-use export read from an updating nested stack', () => {
       },
     })),
     {
+      name: 'an address of this stack an Elastic IP added in the nested one takes over',
+      moves: true,
+      at: (n) =>
+        app(
+          {
+            Kid: row({
+              Resources: {
+                A: param('/a', 'v'),
+                ...(n === 2 && {
+                  E: { Type: 'AWS::EC2::EIP', Properties: { Name: '/e', InstanceId: '/i' } },
+                }),
+              },
+              Outputs: { Out: { Value: A_REF } },
+            }),
+          },
+          { 'Fn::Join': [':', [{ 'Fn::GetAtt': ['I', 'PublicIp'] }, output('Kid', 'Out')]] },
+          { I: { Type: 'AWS::EC2::Instance', Properties: { Name: '/i', Value: 'x' } } }
+        ),
+    },
+    {
       name: 'an attribute no audit says stays',
       moves: true,
       at: (n) =>

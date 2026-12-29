@@ -69,7 +69,12 @@ export interface LateExportWatch {
 }
 
 /** Whether an updating nested stack keeps the values of the `Outputs.` attributes in `reads`. */
-export type NestedOutputsStay = (logicalId: string, reads: ReadonlySet<string>) => Promise<boolean>;
+export type NestedOutputsStay = (
+  logicalId: string,
+  reads: ReadonlySet<string>,
+  /** The whole value the reads are part of. */
+  value?: unknown
+) => Promise<boolean>;
 
 // Never resolve a `{{resolve:...}}` here: this check must not issue a lookup or read a secret.
 export async function findAffectedExports({
@@ -244,7 +249,7 @@ async function valueMayChange(
       resources?.[logicalId]?.attributes
     );
     if (verdict === 'changed') {
-      if ((await nestedOutputsStay?.(logicalId, reads)) !== true) return 'changed';
+      if ((await nestedOutputsStay?.(logicalId, reads, read)) !== true) return 'changed';
       planned = true;
     }
     if (verdict === 'after-update') readsUpdatedCustomResource = true;

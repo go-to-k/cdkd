@@ -185,7 +185,8 @@ export function nestedOutputPlans(
     return true;
   };
 
-  const stay: NestedOutputsStay = async (logicalId, reads) => {
+  const stay: NestedOutputsStay = async (logicalId, reads, value) => {
+    if (readsSiblingMoved(value, template)) return false;
     const change = changes.get(logicalId);
     if (change?.changeType !== 'UPDATE' || change.resourceType !== NESTED_STACK_TYPE) return false;
     if (![...reads].every((read) => read.startsWith(OUTPUT_READ_PREFIX))) return false;
