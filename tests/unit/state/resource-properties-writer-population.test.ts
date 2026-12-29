@@ -196,10 +196,20 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'sent',
     why: 'The values the rollback update just sent.',
   },
-  'src/deployment/rollback-executor/left-live-new-copies.ts#keepUntracked': {
+  'src/deployment/rollback-executor/left-live-new-copies.ts#copyOf': {
     sites: 1,
     kind: 'transient',
-    why: "A kept new copy's fallback record as a reader the left-live registry holds, never saved.",
+    why: "A deferred new copy's fallback record as a reader the left-live registry holds, never saved.",
+  },
+  'src/deployment/rollback-executor/left-live-seed.ts#seedMayBeLive': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed create's attempt as a copy the left-live registry seeds, never saved.",
+  },
+  'src/deployment/rollback-executor/delete-gate.ts#registryHolders': {
+    sites: 1,
+    kind: 'transient',
+    why: 'The restored attributes a moved-off verdict compares against, never saved.',
   },
   'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts#deleteMarkedRecreate': {
     sites: 1,

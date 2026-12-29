@@ -111,11 +111,15 @@
    is queued; RegistryRead = FALSE (`M-gate-prefix`): a delete path ignores the
    registry the leave-live sites write; InUpdateRead = FALSE (`M-inupdate-prefix`): a provider
    that replaces inside its own update() deletes U's copy without the rollback's replace hook
-   asking the gate. *)
+   asking the gate; RemoveUnconfirmed = TRUE (`M-remove-prefix`): an entry leaves the registry
+   without a confirmed delete.  The registry is seeded (SeedRegistry): K is in it from the start
+   and leaves only when it is deleted, so a leave-live site that forgets its note
+   (RegistryComplete = FALSE, `M-forget`) still holds; `M-registry-prefix` and
+   `M-registry-x-prefix` are the unseeded polarity. *)
 EXTENDS Naturals
 
 CONSTANTS ReaderCheck, LeftLive, AcrossSegments, AttemptReaders, Persist, RegistryComplete,
-          RegistryRead, QueuedRead, InUpdateRead
+          RegistryRead, QueuedRead, InUpdateRead, SeedRegistry, RemoveUnconfirmed
 
 VARIABLES aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
           fAt, fDone, fNoted, fSeg, crashed, kLive, kInState, kTracked, kDone, xLive, xDone,
@@ -137,7 +141,8 @@ Init ==
   /\ fAt \in {"a", "b"} /\ fDone = FALSE /\ fNoted = (AttemptReaders /\ fAt = "b")
   /\ fSeg \in {"same", "newer"}
   /\ crashed = FALSE
-  /\ kLive = TRUE /\ kInState = TRUE /\ kTracked = FALSE /\ kDone = FALSE
+  \* Seeded: a copy that may be live is in the registry from the start (SeedRegistry).
+  /\ kLive = TRUE /\ kInState = TRUE /\ kTracked = SeedRegistry /\ kDone = FALSE
   /\ xLive = TRUE /\ xDone = FALSE
   /\ kQueued = FALSE /\ intr = FALSE
   /\ uLive = TRUE /\ uDone = FALSE
@@ -193,7 +198,7 @@ Cleanup ==
   /\ queued /\ ~cleaned /\ mDone /\ nDone /\ fDone /\ kDone /\ ~intr
   /\ IF kQueued
        THEN /\ kLive' \in BOOLEAN
-            /\ kTracked' = (kLive' /\ RegistryComplete)
+            /\ kTracked' = (kLive' /\ (RegistryComplete \/ (SeedRegistry /\ kTracked)))
        ELSE UNCHANGED <<kLive, kTracked>>
   /\ kQueued' = FALSE
   /\ LET read == mReads = "b" \/ nInState \/ noted \/ fNoted \/ kInState
@@ -225,7 +230,7 @@ StepK ==
   /\ ~kDone /\ ~cleaned /\ ~intr
   /\ \/ kLive' = FALSE /\ kTracked' = FALSE /\ kQueued' = FALSE
      \/ kLive' = TRUE /\ kTracked' = TRUE /\ kQueued' = FALSE
-     \/ kLive' = TRUE /\ kTracked' = FALSE /\ kQueued' = TRUE
+     \/ kLive' = TRUE /\ kTracked' = (SeedRegistry /\ kTracked) /\ kQueued' = TRUE
   /\ kInState' = FALSE /\ kDone' = TRUE
   /\ UNCHANGED <<xLive, xDone, uLive, uDone>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
@@ -234,7 +239,7 @@ StepK ==
 \* The environment's move: a leave-live site that writes no registry entry.
 LeaveLiveUntracked ==
   /\ ~RegistryComplete /\ ~kDone /\ ~cleaned /\ ~intr
-  /\ kLive' = TRUE /\ kTracked' = FALSE /\ kInState' = FALSE /\ kDone' = TRUE
+  /\ kLive' = TRUE /\ kTracked' = (SeedRegistry /\ kTracked) /\ kInState' = FALSE /\ kDone' = TRUE
   /\ UNCHANGED <<xLive, xDone, kQueued, uLive, uDone>>
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
@@ -261,10 +266,18 @@ StepU ==
   /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
                  fAt, fDone, fNoted, fSeg, crashed, intr>>
 
+\* A path that takes K's entry out without a confirmed delete (RemoveUnconfirmed).
+RemoveTracked ==
+  /\ RemoveUnconfirmed /\ kLive /\ kTracked /\ ~cleaned
+  /\ kTracked' = FALSE
+  /\ UNCHANGED <<kLive, kInState, kDone, xLive, xDone, kQueued, uLive, uDone>>
+  /\ UNCHANGED <<aAt, bLive, mReads, mDone, nLive, nInState, nDone, noted, queued, cleaned, nSeg,
+                 fAt, fDone, fNoted, fSeg, crashed, intr>>
+
 Done == cleaned /\ UNCHANGED vars
 
 Next == StepN \/ StepF \/ StepM \/ Crash \/ RevertA \/ Cleanup \/ StepK \/ LeaveLiveUntracked
-        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ Done
+        \/ StepX \/ StepU \/ Interrupt \/ CleanupInterrupted \/ RemoveTracked \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepN) /\ WF_vars(StepF) /\ WF_vars(StepM)
         /\ WF_vars(RevertA) /\ WF_vars(Cleanup) /\ WF_vars(StepK \/ LeaveLiveUntracked)
         /\ WF_vars(CleanupInterrupted)
