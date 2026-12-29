@@ -110,8 +110,8 @@ export function seedMayBeLive(
   // A copy is its logical id's id and type: that logical id's record of it is its record.
   // `oldRecord`: the record may be the copy a delete-first replacement deleted under the same id,
   // so what the op journaled adds to it, and with nothing journaled its reads are unknown.
-  // `failed`: a failed op that is not a delete-first one made no copy: its copy is its record's
-  // resource, and what it sent is `attemptReader`'s.
+  // `failed`: a failed UPDATE that is not a delete-first one made no copy: its copy is its record's
+  // resource, and what it sent is `attemptReader`'s. A failed CREATE made its copy.
   const seedCopy = (
     logicalId: string,
     copy: Copy,
@@ -174,7 +174,7 @@ export function seedMayBeLive(
     const copy = failedCopyOf(op);
     // A delete-first replacement the journal proves left no copy under the id made nothing.
     if (op.oldDeletedBeforeCreate === true && op.forwardCopyLeft === false) continue;
-    seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy), true);
+    seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy), op.changeType === 'UPDATE');
   }
   noteLeftLive(queue.leftLiveReaders, seeds);
 }

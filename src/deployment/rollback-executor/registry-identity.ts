@@ -51,7 +51,11 @@ const otherHandlers = (record: ResourceState, copy: CopyRef): boolean => {
   if (!isCustomResourceType(copy.resourceType)) return false;
   const a = record.properties?.['ServiceToken'];
   const b = copy.properties?.['ServiceToken'];
-  return isUsableIdentityValue(a) && isUsableIdentityValue(b) && a !== b;
+  if (!isUsableIdentityValue(a) || !isUsableIdentityValue(b)) return false;
+  // One function spelled two ways (an alias or a version) is one handler.
+  const fn = (token: string): string =>
+    /^(arn:[^:]+:lambda:[^:]+:\d{12}:function:[^:]+)(?::[^:]+)?$/.exec(token)?.[1] ?? token;
+  return fn(a) !== fn(b);
 };
 
 export function namesCopy(record: unknown, copy: CopyRef): boolean {
