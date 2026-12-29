@@ -4,7 +4,7 @@
  * `unsent-tags.ts` tags; this decides each other member of a property the write changed.
  */
 import { type RecordedSecretValues, resolvedPlaintextOf } from './secret-redaction/pairs.js';
-import { dynamicReferenceTokens } from './secret-redaction/redact-path/reference-tokens.js';
+import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { isTagListKey } from '../cli/commands/drift/revert-merge.js';
@@ -399,12 +399,16 @@ export function withSecretsResolved(
 ): unknown {
   if (secrets === undefined) return start;
   if (typeof start === 'string') {
-    return dynamicReferenceTokens(start).reduce((text, token) => {
+    let [out, from] = ['', 0];
+    for (const { start: at, end } of dynamicReferenceSpans(start)) {
+      const token = start.slice(at, end);
       const plain =
         resolvedPlaintextOf(secrets, token) ??
         [...secrets].find(([, expression]) => expression === token)?.[0];
-      return plain === undefined ? text : text.replace(token, () => plain);
-    }, start);
+      out += start.slice(from, at) + (plain ?? token);
+      from = end;
+    }
+    return out + start.slice(from);
   }
   if (Array.isArray(start)) return start.map((item) => withSecretsResolved(item, secrets));
   if (!isBag(start)) return start;
