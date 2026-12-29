@@ -10,7 +10,11 @@ import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { canonicalJson } from './masked-property-fingerprints/core.js';
 import { ID_NOT_WHOLE_TYPES, PROVIDER_SETTLED_SHARED_TYPES } from './shared-id-types.js';
-import { awaitInFlightSibling, getStackRecords } from './stack-records-scope.js';
+import {
+  awaitInFlightSibling,
+  getStackRecords,
+  type InFlightWrite,
+} from './stack-records-scope.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 
 interface DeletedCopy {
@@ -47,57 +51,63 @@ function comparableProperties(resourceType: string, bag: Record<string, unknown>
   );
 }
 
+function namesSameResource(copy: DeletedResource, record: ResourceState | undefined): boolean {
+  const { resourceType, physicalId } = copy;
+  return (
+    record?.resourceType === resourceType &&
+    comparableId(resourceType, record.physicalId) === comparableId(resourceType, physicalId) &&
+    !equalIdNamesDifferentResources({
+      resourceType,
+      physicalId,
+      oldProperties: copy.properties,
+      newProperties: record.properties,
+      oldLayer: copy.provisionedBy,
+      newLayer: record.provisionedBy,
+    })
+  );
+}
+
 export function survivorNamingSameResource(
   logicalId: string,
   copy: DeletedResource
 ): string | undefined {
   if (!idIsWholeIdentity(copy)) return undefined;
-  const id = comparableId(copy.resourceType, copy.physicalId);
-  const names = (record: ResourceState): boolean =>
-    record.resourceType === copy.resourceType &&
-    comparableId(record.resourceType, record.physicalId) === id &&
-    !equalIdNamesDifferentResources({
-      resourceType: copy.resourceType,
-      physicalId: copy.physicalId,
-      oldProperties: copy.properties,
-      newProperties: record.properties,
-      oldLayer: copy.provisionedBy,
-      newLayer: record.provisionedBy,
-    });
   for (const [holder, record] of getStackRecords()?.survivors() ?? []) {
-    if (holder !== logicalId && names(record)) return holder;
+    if (holder !== logicalId && namesSameResource(copy, record)) return holder;
   }
   return undefined;
 }
 
 /**
- * Waits for a write that may leave its record naming the object: an update of a record that names
- * it now, or a request identical to it, the only kind AWS answers with an existing object.
+ * A write that may leave its record naming the object: an update of a record that names it now, or
+ * a request identical to it, the only kind AWS answers with an existing object.
  */
-async function awaitHoldersInFlight(logicalId: string, copy: DeletedResource): Promise<void> {
+function holderInFlight(
+  logicalId: string,
+  copy: DeletedResource,
+  waitedFor: ReadonlySet<string>
+): InFlightWrite | undefined {
   const view = getStackRecords();
   const { physicalId, resourceType } = copy;
-  if (view?.inFlight === undefined || physicalId === '' || isCustomResourceType(resourceType)) {
-    return;
-  }
+  if (physicalId === '' || isCustomResourceType(resourceType)) return undefined;
   const whole = idIsWholeIdentity(copy);
-  if (!whole && copy.provisionedBy !== 'cc-api') return;
-  const id = comparableId(resourceType, physicalId);
-  const recorded = new Map(view.recorded?.() ?? []);
-  const asText = (bag: Record<string, unknown>): string => comparableProperties(resourceType, bag);
-  const deleted = asText(copy.properties ?? {});
-  for (const sibling of [...view.inFlight()]) {
-    if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
-    const old = recorded.get(sibling.logicalId);
-    const namesIt =
-      old?.resourceType === resourceType && comparableId(resourceType, old.physicalId) === id;
-    if (!namesIt) {
-      if (!whole) continue;
-      const wanted = sibling.properties();
-      if (wanted !== undefined && asText(wanted) !== deleted) continue;
-    }
-    await awaitInFlightSibling(view, logicalId, sibling);
-  }
+  if (!whole && copy.provisionedBy !== 'cc-api') return undefined;
+  const siblings = [...(view?.inFlight?.() ?? [])].filter(
+    (sibling) =>
+      sibling.logicalId !== logicalId &&
+      sibling.resourceType === resourceType &&
+      !waitedFor.has(sibling.logicalId)
+  );
+  if (siblings.length === 0) return undefined;
+  const recorded = new Map(view?.recorded?.() ?? []);
+  const deleted = comparableProperties(resourceType, copy.properties ?? {});
+  return siblings.find((sibling) => {
+    if (namesSameResource(copy, recorded.get(sibling.logicalId))) return true;
+    const wanted = sibling.properties();
+    return (
+      whole && (wanted === undefined || comparableProperties(resourceType, wanted) === deleted)
+    );
+  });
 }
 
 /**
@@ -116,8 +126,14 @@ export function leavingSharedIds(
         properties: copy.properties ?? properties,
         provisionedBy: copy.provisionedBy,
       };
-      await awaitHoldersInFlight(logicalId, deleted);
-      throwIfDeadlineExpired();
+      const view = getStackRecords();
+      const waitedFor = new Set<string>();
+      // Look again after each wait: another may have started. No await after the last look.
+      for (let sibling; (sibling = holderInFlight(logicalId, deleted, waitedFor));) {
+        waitedFor.add(sibling.logicalId);
+        await awaitInFlightSibling(view!, logicalId, sibling);
+        throwIfDeadlineExpired();
+      }
       const holder = survivorNamingSameResource(logicalId, deleted);
       if (holder === undefined) {
         return provider.delete(logicalId, physicalId, resourceType, properties, context);

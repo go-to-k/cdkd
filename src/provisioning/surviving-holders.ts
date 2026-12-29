@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import {
   awaitInFlightSibling,
   getStackRecords,
@@ -58,9 +59,9 @@ export function membersHeldBySurvivors(
 }
 
 /**
- * Runs a removal in its member's turn, once no write whose record holds the member is unresolved.
- * It waits outside the turn, which such a write may need, and looks again inside: one may have
- * started since.
+ * Runs a removal in its member's turn, once no record that may keep the member is being written
+ * without having sent its write: that write may never come. It waits outside the turn, which such
+ * a write needs, and looks again inside: one may have started since.
  */
 export async function inRemovalTurn(
   resourceType: string,
@@ -71,7 +72,9 @@ export async function inRemovalTurn(
 ): Promise<void> {
   const view = getStackRecords();
   const waitedFor = new Set<string>();
-  const unresolvedHolder = (): InFlightWrite | undefined => {
+  const names = (bag: Record<string, unknown> | undefined): boolean =>
+    members(scalarText(bag ?? {}) as Record<string, unknown>).includes(member);
+  const unsentHolder = (): InFlightWrite | undefined => {
     const recorded = new Map(view?.recorded?.() ?? []);
     return [...(view?.inFlight?.() ?? [])].find((sibling) => {
       const old = recorded.get(sibling.logicalId);
@@ -79,21 +82,23 @@ export async function inRemovalTurn(
         sibling.logicalId !== logicalId &&
         sibling.resourceType === resourceType &&
         !waitedFor.has(sibling.logicalId) &&
-        sibling.properties() === undefined &&
         old?.resourceType === resourceType &&
-        members(scalarText(old.properties ?? {}) as Record<string, unknown>).includes(member)
+        names(old.properties) &&
+        (sibling.properties() === undefined || names(sibling.properties())) &&
+        !memberWrittenBy(resourceType, member, sibling.logicalId)
       );
     });
   };
   for (let removed = false; !removed;) {
-    const holder = unresolvedHolder();
+    const holder = unsentHolder();
     if (view !== undefined && holder !== undefined) {
       waitedFor.add(holder.logicalId);
       await awaitInFlightSibling(view, logicalId, holder);
+      throwIfDeadlineExpired();
       continue;
     }
     removed = await inMemberTurn(resourceType, member, async () => {
-      if (unresolvedHolder() !== undefined) return false;
+      if (unsentHolder() !== undefined) return false;
       await remove();
       return true;
     });

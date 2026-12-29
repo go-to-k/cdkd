@@ -134,7 +134,7 @@ async function update(
   before: Members,
   after: Members,
   next: () => number,
-  { noop, refuse }: { noop?: string; refuse?: string } = {}
+  { noop, readsBack, refuse }: { noop?: string; readsBack?: string; refuse?: string } = {}
 ): Promise<{ live: Map<string, string>; wanted: Map<string, string> }> {
   const { provider: make, properties, physicalId, apply, owned } = CASES[type]!;
   const live = new Map<string, string>();
@@ -181,16 +181,21 @@ async function update(
         settled: new Promise((r) => (settle = r)),
       });
       await pause();
-      if (owner === noop) {
+      if (owner === readsBack) {
+        resolved = properties(members, owner);
+        await pause(24);
+        resolved = undefined;
+      }
+      if (owner === noop || owner === readsBack) {
         // Resolved to what the record holds: the engine sends nothing.
         inFlight.delete(owner);
         settle(true);
         return;
       }
       resolved = properties(members, owner);
-      const old = records.get(owner)!;
-      const result = await withStackRecords(view, () =>
-        provider.update(owner, old.physicalId, type, resolved!, old.properties, {
+      const old = records.get(owner);
+      const result = await withStackRecords(view, async () =>
+        old === undefined ? provider.create(owner, type, resolved!) : provider.update(owner, old.physicalId, type, resolved!, old.properties, {
           recordedAttributes: old.attributes,
         })
       ).catch((error: unknown) => {
@@ -221,6 +226,8 @@ describe.each(Object.keys(CASES))('%s', (type) => {
 
   it.each<[string, Members, Members]>([
     ['the first entry removed', { P0: ['a'], P1: ['b'] }, { P0: ['b'], P1: ['c'] }],
+    ['two dropping one member', { P0: ['a', 'x', 'p'], P1: ['b', 'x', 'q'] }, { P0: ['a'], P1: ['b'] }],
+    ['one moved to a new record', { P0: ['a', 'x'] }, { P0: ['a'], P1: ['x', 'n'] }],
     ['two swapped', { P0: ['a'], P1: ['b'] }, { P0: ['b'], P1: ['a'] }],
     ['three rotated', { P0: ['d'], P1: ['b'], P2: ['c'] }, { P0: ['c'], P1: ['d'], P2: ['b'] }],
     ['one moved between lists', { P0: ['a', 'b'], P1: ['c'] }, { P0: ['a'], P1: ['b', 'c'] }],
@@ -268,14 +275,14 @@ describe.each(Object.keys(CASES))('%s', (type) => {
     }
   });
 
-  it('two members dropped, while a record that keeps one starts late and turns out unchanged', async () => {
+  it.each(['noop', 'readsBack'] as const)('two members dropped, while a record that keeps one starts late and turns out unchanged (%s)', async (how) => {
     for (let seed = 1; seed <= 48; seed++) {
       const { live } = await update(
         type,
         { P1: ['b', 'y'], P0: ['a', 'x', 'y'] },
         { P0: ['a'], P1: ['b', 'y'] },
         random(seed * 7919),
-        { noop: 'P1' }
+        { [how]: 'P1' }
       );
       expect(live.has('x'), `seed ${seed}`).toBe(false);
       expect(live.get('y'), `seed ${seed}`).toBe(CASES[type]!.owned ? 'P1' : '');

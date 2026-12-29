@@ -352,6 +352,14 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       }
     });
 
+    it('sends the create again, once, when that record has moved though AWS still showed the rule', async () => {
+      const { records } = moving();
+      await expect(
+        withStackRecords({ ...records, inFlight: () => [] }, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(2);
+    });
+
     it('refuses when the second create is a duplicate of a rule nothing can look up', async () => {
       const { records, settle } = moving();
       mockSend.mockImplementation((command: unknown) =>

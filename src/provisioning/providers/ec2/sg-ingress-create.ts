@@ -144,7 +144,7 @@ export async function createSecurityGroupIngress(
       onIdLookedUp?.();
       const moved = replayingState
         ? undefined
-        : await this.ruleOfMovingRecord(logicalId, groupId, desired, existingRuleId);
+        : await this.ruleOfMovingRecord(logicalId, groupId, desired, existingRuleId, afterSibling);
       if (moved === 'released' && !afterSibling) {
         return this.createSecurityGroupIngress(
           logicalId,
@@ -253,7 +253,8 @@ export async function ruleOfMovingRecord(
   logicalId: string,
   groupId: string,
   desired: Record<string, unknown>,
-  existingRuleId: string | undefined
+  existingRuleId: string | undefined,
+  lookedUpAfterSettled: boolean
 ): Promise<'released' | 'taken' | undefined> {
   const view = getStackRecords();
   if (view?.previous === undefined) return undefined;
@@ -268,10 +269,12 @@ export async function ruleOfMovingRecord(
   const settledHolder = stackIngressRuleHolder(view.live(), logicalId, groupId, desired, idCheck);
   if (settledHolder !== undefined) return undefined;
   const held = new Set(holders.map(([lid]) => lid));
-  // Any of them may revoke the rule when it moves off it.
-  let released = existingRuleId === undefined;
-  for (const sibling of [...(view.inFlight?.() ?? [])]) {
-    if (!held.has(sibling.logicalId)) continue;
+  const moving = [...(view.inFlight?.() ?? [])].filter(({ logicalId: lid }) => held.has(lid));
+  // Any of them may revoke the rule when it moves off it; one that has moved may have done so
+  // after AWS read the rule.
+  let released =
+    existingRuleId === undefined || (!lookedUpAfterSettled && moving.length < held.size);
+  for (const sibling of moving) {
     const settled = await awaitInFlightSibling(view, logicalId, sibling);
     if (settled === false) return undefined;
     if (settled === true) released = true;

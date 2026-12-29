@@ -249,6 +249,47 @@ describe('an update, being written, of a record that names the object', () => {
   });
 });
 
+it('looks again after a wait: a record that names the object may have started its update', async () => {
+  const type = 'AWS::Glue::Job';
+  const survivors: Record<string, ResourceState> = {};
+  const now = record(type, { Name: 'j', Description: 'new' });
+  const inFlight: InFlightWrite[] = [];
+  const start = (logicalId: string, properties: () => Bag | undefined): (() => void) => {
+    let settle!: (ok: boolean) => void;
+    const write: InFlightWrite = { logicalId, resourceType: type, properties, settled: new Promise((r) => (settle = r)) };
+    inFlight.push(write);
+    return () => {
+      inFlight.splice(inFlight.indexOf(write), 1);
+      settle(true);
+    };
+  };
+  const other = start('X', () => undefined);
+  const records = { ...view(survivors), inFlight: () => inFlight, recorded: () => [['B', now]] } as unknown as StackRecordsView;
+  const remove = vi.fn(async () => undefined);
+  const deleting = withStackRecords(records, () =>
+    leavingSharedIds({ delete: remove } as unknown as ResourceProvider, { properties: { Name: 'j' } }).delete('A', 'id-1', type, { Name: 'j' })
+  );
+  await new Promise((r) => setTimeout(r, 2));
+  const late = start('B', () => ({ Name: 'j', Description: 'new' }));
+  other();
+  await new Promise((r) => setTimeout(r, 2));
+  survivors['B'] = now;
+  late();
+  expect(await deleting).toMatchObject({ handedOver: true });
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it('does not wait for an update of a resource with the same id under another parent', async () => {
+  const type = 'AWS::ApiGateway::Stage';
+  const write: InFlightWrite = { logicalId: 'B', resourceType: type, properties: () => ({ RestApiId: 'b' }), settled: new Promise(() => undefined) };
+  const records = { ...view({}, [write]), recorded: () => [['B', record(type, { RestApiId: 'b' }, 'prod')]] } as unknown as StackRecordsView;
+  const remove = vi.fn(async () => undefined);
+  await withStackRecords(records, () =>
+    leavingSharedIds({ delete: remove } as unknown as ResourceProvider, { properties: { RestApiId: 'a' } }).delete('A', 'prod', type, { RestApiId: 'a' })
+  );
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
 describe('writes that wait for each other', () => {
   it.each([2, 3, 5])('a cycle of %i ends', async (n) => {
     const settle: Array<() => void> = [];
