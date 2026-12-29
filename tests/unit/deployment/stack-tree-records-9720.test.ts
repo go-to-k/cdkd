@@ -245,8 +245,10 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
   it('leaves an old copy a nested stack took over when a deploy without changes retries its delete', async () => {
     const moved = { Moved: record(ENTRY, 'a') };
     const retry: StackRecordsView = { stackName: 'P', live: () => [], survivors: () => [['C', row('P~C')]] };
-    const result = await deleteFrom({ saved: { 'P~C': moved }, noDeploy: true }, 'P', retry, ENTRY, 'a');
-    expect(result).toEqual({ sent: false, read: ['P~C'] });
+    const tree: Tree = { saved: { 'P~C': moved }, noDeploy: true };
+    expect(await deleteFrom(tree, 'P', retry, ENTRY, 'a')).toEqual({ sent: false, read: ['P~C'] });
+    // The next old copy of the same retry reads nothing again.
+    expect(await deleteFrom(tree, 'P', retry, ENTRY, 'b')).toEqual({ sent: true, read: [] });
   });
 
   it("asks the root's records for a nested stack's old copy retried in the root's context", async () => {

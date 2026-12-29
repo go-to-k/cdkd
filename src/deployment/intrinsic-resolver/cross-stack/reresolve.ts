@@ -8,7 +8,7 @@ import { rememberLogTwin } from '../masking.js';
 import { resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
-import { outputReferenceProvenanceOf } from '../../reference-provenance-record.js';
+import { outputReferenceProvenanceOf, outputTrimsOf } from '../../reference-provenance-record.js';
 import { provenanceTokenRoutes, reresolveByRecordedRoutes } from '../recorded-reference-routes.js';
 import { publicNoEchoTokens, pushRedactedAttributeRead } from '../getatt.js';
 import {
@@ -190,10 +190,10 @@ export async function reresolveCrossStackValue(
         safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its recorded secret versions; its output is resolved at the current version`
       )
     );
-    const routes = provenanceTokenRoutes(
-      value,
-      outputReferenceProvenanceOf(state, producerOutput.outputKey)
-    );
+    const provenance = outputReferenceProvenanceOf(state, producerOutput.outputKey);
+    const trims = outputTrimsOf(state, producerOutput.outputKey, value);
+    if (trims !== undefined) context = { ...context, referenceTrims: trims };
+    const routes = provenanceTokenRoutes(value, provenance);
     if (routes !== undefined) {
       return await reresolveByRecordedRoutes(
         resolver,

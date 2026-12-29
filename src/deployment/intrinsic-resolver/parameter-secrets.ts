@@ -37,6 +37,7 @@ import {
   wholeStringLeavesOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { carryPaddedPlaintexts } from '../secret-redaction/pairs.js';
 import {
   type ResolverContext,
   type ParameterDefinition,
@@ -82,6 +83,8 @@ export function recordInheritedParameterSecrets(
   )) {
     const carried = carriedExpressionFor(inherited, parameterName, value, plaintext, expression);
     recorded.set(plaintext, carried);
+    carryPaddedPlaintexts(inherited, recorded, referenceTokensIn(carried));
+    if (mirror) carryPaddedPlaintexts(inherited, mirror, referenceTokensIn(carried));
     // A longer text is carried whole, so its short secret has no pair of its own.
     for (const token of referenceTokensIn(carried)) {
       const parentEntry = context.inheritedReferenceProvenance?.get(token);

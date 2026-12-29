@@ -30,6 +30,7 @@ import {
   orphansCarriedFrom,
 } from '../../../types/state.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
+import { sameOutputTrims } from '../../reference-provenance-record.js';
 import { outputMapsEqual } from '../../deploy-value-equality.js';
 import { withSharedDrainBudget } from '../../drain-budget.js';
 import { type NoChangeOutputsMerge, keptWholeReasonText } from '../../no-change-outputs-merge.js';
@@ -285,14 +286,17 @@ export async function deployWithoutChanges(
       await requireOutputsOnlyApproval({ options: engine.options, stackName });
     }
 
-    const outputProvenanceBackfill =
-      !outputsChanged &&
-      currentState.outputReferenceProvenance === undefined &&
-      engine.provenanceBaseline?.tokenFree === false &&
-      engine.outputReferenceProvenanceFor(
-        persistedOutputs,
-        redactOutputs(engine.maskingDeps(), persistedOutputs)
-      ) !== undefined;
+    const outputProvenance =
+      !outputsChanged && engine.provenanceBaseline?.tokenFree === false
+        ? engine.outputReferenceProvenanceFor(
+            persistedOutputs,
+            redactOutputs(engine.maskingDeps(), persistedOutputs)
+          )
+        : undefined;
+    const outputProvenanceChanged =
+      outputProvenance !== undefined &&
+      (currentState.outputReferenceProvenance === undefined ||
+        !sameOutputTrims(currentState.outputReferenceProvenance, outputProvenance));
 
     // DependsOn-only changes diff NO_CHANGE, so write dependencies here (destroy orders by them);
     // removals only in a nested child.
@@ -308,7 +312,7 @@ export async function deployWithoutChanges(
     if (
       observedRefresh ||
       refreshedResources !== undefined ||
-      outputProvenanceBackfill ||
+      outputProvenanceChanged ||
       recordRewritten ||
       conditionVerdictsChanged ||
       outputsChanged ||

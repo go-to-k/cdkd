@@ -223,6 +223,24 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     });
   });
 
+  it('the opt-in carries how the principals were trimmed, whatever the policy document holds', async () => {
+    const REF = '{{resolve:secretsmanager:n:SecretString:r::}}';
+    await runDestroyForStack(
+      'TestStack',
+      makeState({
+        Pol: res({
+          resourceType: 'AWS::IAM::Policy',
+          properties: { PolicyName: 'p', PolicyDocument: { Sid: REF }, Roles: [REF] },
+          referenceProvenance: { [REF]: { trimmedAt: { '/properties/Roles/0': 'both' } } },
+        } as Partial<ResourceState>),
+      }),
+      makeCtx({ resolveSecretDerivedPrincipals: {} })
+    );
+    expect(deleteContextArg()['resolveSecretDerivedPrincipals']).toMatchObject({
+      recordedTrims: new Map([[REF, 'both']]),
+    });
+  });
+
   it('go-to-k/cdkd#4879: the opt-in carries the regions the deleted record\'s v12 provenance names', async () => {
     const REF = '{{resolve:secretsmanager:n:SecretString:r::}}';
     await runDestroyForStack(

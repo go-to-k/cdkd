@@ -250,7 +250,11 @@ export async function resolveImportedProperties(
               generation: 'same-generation',
             })
           : resolved;
-      const provenance = importedReferenceProvenance(resource.properties, recordedSecretValues);
+      const provenance = importedReferenceProvenance(
+        resource.properties,
+        recordedSecretValues,
+        resolved
+      );
       if (provenance !== undefined) resource.referenceProvenance = provenance;
       // NoEcho is positioned after the loop: a GetAtt consumer resolved before its producer must
       // still see the producer's declaration.

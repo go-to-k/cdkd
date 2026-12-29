@@ -6,6 +6,14 @@ import { getStackRecords, type StackRecordsView } from './stack-records-scope.js
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
+const savedByView = new WeakMap<StackRecordsView, Map<string, Promise<Records>>>();
+
+function savedStatesOf(view: StackRecordsView): Map<string, Promise<Records>> {
+  const saved = savedByView.get(view) ?? new Map<string, Promise<Records>>();
+  savedByView.set(view, saved);
+  return saved;
+}
+
 /** Includes the row of a nested stack still being written, whose own stacks already hold records. */
 function nestedStacksOf(stack: string, records: Records, view?: StackRecordsView): string[] {
   const removed = new Set([...(view?.removing?.() ?? [])].map(([logicalId]) => logicalId));
@@ -29,7 +37,7 @@ async function otherStacksRecords(): Promise<Records> {
   const self = own.stackName ?? context.parentStackName;
   const views = tree?.views ?? new Map<string, StackRecordsView>();
   // Without a deploy around it, a replay changes the saved states as it goes: read them each time.
-  const saved = tree?.saved ?? new Map<string, Promise<Records>>();
+  const saved = tree?.saved ?? (own.replaying === true ? new Map() : savedStatesOf(own));
 
   const recordsOf = (stack: string): Promise<Records> => {
     const view = stack === self ? own : views.get(stack);
