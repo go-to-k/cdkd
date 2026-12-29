@@ -656,6 +656,7 @@ rollback-invalid-refusal	2026-12-24T03:35:03Z	PASS	646	verify.sh	#9067: rc ok, o
 rollback-launch-template-version	2026-12-24T17:43:06Z	PASS	424	verify.sh	us-east-1, PR #9155, Phase 3 red with the fix reverted; rc ok, orph clean
 rollback-leftover-settings	2026-12-26T06:09:16Z	PASS	922	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-masked-user-data	2026-12-29T15:17:29Z	PASS	73	verify.sh	rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-26T19:38:30Z	PASS	496	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-observed-baseline-refresh	2026-12-29T07:34:01Z	PASS	732	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
