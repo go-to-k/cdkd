@@ -72,6 +72,11 @@ export interface CompletedOperation {
    * copy. ADDITIVE, no `journalVersion` bump: absent is an older journal, reversed as before.
    */
   cfnUpdatesInPlace?: true | undefined;
+  /**
+   * The update called no provider, so a masked value its two records tell apart did not move.
+   * ADDITIVE, no `journalVersion` bump: absent is an older journal, or an update that was sent.
+   */
+  nothingSent?: true | undefined;
   nameGeneration?: number | undefined;
   /**
    * On a credential rotation: whether anything may read the new copy's credential. ADDITIVE, no

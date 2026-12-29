@@ -624,6 +624,7 @@ export async function finishReverseReplacement(
       ...(leftInUse?.settledListed ?? []),
       ...(leftInUse?.settledKept ?? []),
       ...(leftInUse?.settledLeftLive ?? []),
+      ...(leftInUse?.settledAttempting ?? []),
       ...(leftInUse?.failedCopies ?? []),
       ...leftOnIt,
     ]),

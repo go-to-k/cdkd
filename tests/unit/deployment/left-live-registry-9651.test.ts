@@ -707,6 +707,6 @@ describe('a left-live reader in the new-copy verdicts (#9651)', () => {
         { logicalId: 'X', record: record('x', {}, { dependencies: ['X'] }) },
       ],
     };
-    expect(leftLiveCopyReaders(queue, { logicalId: 'X', physicalId: 'x-new', resourceType: 'AWS::SSM::Parameter' })).toEqual({ leftLive: ['L'], queued: [] });
+    expect(leftLiveCopyReaders(queue, { logicalId: 'X', physicalId: 'x-new', resourceType: 'AWS::SSM::Parameter' })).toEqual({ leftLive: ['L'], queued: [], attempting: [] });
   });
 });

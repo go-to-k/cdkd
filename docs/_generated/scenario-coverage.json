@@ -3978,6 +3978,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-masked-user-data",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-minted-id-survivor",
       "annotated": false,
       "scenarios": []
@@ -6078,6 +6083,7 @@
     "rollback-invalid-refusal",
     "rollback-launch-template-version",
     "rollback-lost-copy-settle",
+    "rollback-masked-user-data",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
     "rollback-recreate-marker-types",

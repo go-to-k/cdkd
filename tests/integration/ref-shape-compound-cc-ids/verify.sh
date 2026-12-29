@@ -6,6 +6,7 @@
 # Each is Cloud-Control routed with a pipe-joined physical id; CloudFormation's
 # Ref is one segment. Asserts every Ref output has no '|' and equals the live
 # value AWS reports, then destroys clean and probes that everything is gone.
+# Then deploys again, deletes the window by hand and destroys (issue #9694).
 
 set -euo pipefail
 
@@ -127,6 +128,24 @@ assert_gone "maintenance window ${WINDOW_ID} still exists after destroy" aws ssm
 assert_gone "CodeDeploy application ${APP_NAME} still exists after destroy" aws deploy get-application --region "${REGION}" --application-name "${APP_NAME}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: log group, maintenance window, CodeDeploy application and state gone"
+
+# AWS keeps answering reads of a task whose window is gone (#9694).
+echo "==> Phase 3: a window deleted by hand does not block the destroy"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+WINDOW_ID="$(output_of WindowId)"
+TASK_ID="$(output_of TaskRef)"
+TASK_ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er '.resources.TaskRole.physicalId')"
+aws ssm delete-maintenance-window --region "${REGION}" --window-id "${WINDOW_ID}" >/dev/null
+aws ssm get-maintenance-window-task --region "${REGION}" --window-id "${WINDOW_ID}" --window-task-id "${TASK_ID}" >/dev/null \
+  || { echo "FAIL: premise: AWS no longer answers a read of a task whose window is gone" >&2; exit 1; }
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${LOG_DIR}/destroy3.log"
+if grep -q 'answered NotFound, but' "${LOG_DIR}/destroy3.log"; then
+  echo "FAIL: the destroy sent the task's delete again although its window is gone" >&2
+  exit 1
+fi
+assert_gone "task role ${TASK_ROLE} still exists after the second destroy" aws iam get-role --role-name "${TASK_ROLE}"
+assert_gone "state file ${STATE_KEY} still exists after the second destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: destroyed at once with the window already gone"
 
 echo ""
 echo "[verify] PASS — ref-shape-compound-cc-ids: Ref of LogStream, SubscriptionFilter, MaintenanceWindowTarget, MaintenanceWindowTask and DeploymentGroup match CloudFormation"

@@ -99,6 +99,7 @@ import { heldFromSweep, orphanReaders } from '../../../deployment/rollback-execu
 import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { withoutUnheldVersions } from '../../../deployment/same-content-versions.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { journaledCopiesOf } from '../../../deployment/rollback-executor/attempt-reads.js';
 import {
   replayDeleteMarks,
   settleRecreated,
@@ -673,12 +674,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
         reverts = new RevertWriteMarks(completedOps, stateResources);
-        const cleanup = segmentCleanupOptions(
-          completedOps.length > 0,
-          supersededHost,
-          baseState,
-          segment
-        );
+        const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState, {
+          ...segment,
+          journaled: journaledCopiesOf(journal.segments),
+        });
         const displaced = [
           ...completedSplit.displaced,
           ...splitImportedOps(segment.failedOperations ?? [], segment).displaced,
@@ -996,5 +995,3 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     }
   }
 }
-
-/** The access key ids `state` keeps for readers. */

@@ -85,6 +85,8 @@ BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-registry-prefix:NoReaderOnDeletedId
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-needle-prefix:NoRegistryDeleteUnderReader moved-id-cleanup/M-row-prefix:NoRegistryDeleteUnderReader moved-id-cleanup/M-peer-prefix:NoPeerDeadlock moved-id-cleanup/M-merge-prefix:NoRegistryDeleteUnderReader"
 # moved-id-cleanup: a re-run knows the reads of every copy a failure left (#9656).
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-xsave-prefix:NoDeleteUnderReader moved-id-cleanup/M-xseed-prefix:NoDeleteUnderReader"
+# moved-id-cleanup: a failed update's attempt holds what it reads until its revert lands (#9667).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attemptreads-prefix:NoAttemptReadDeleted"
 # retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
 CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
@@ -126,7 +128,7 @@ CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 # cc-update-settle/CdkdCcUpdateSettle.tla (#8748).
 CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
 BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
-BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete"
+BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete cc-delete-settle/D-parent-gone-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R in-update-replace/R-retain"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R-delete-first in-update-replace/R-retain-delete-first"

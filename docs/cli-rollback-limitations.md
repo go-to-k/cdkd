@@ -275,7 +275,11 @@ can appear inside a longer log line. See
 - **The value cannot be read back.** This happens for a write-only property,
   a type that offers no read, or a read that failed. The operation fails with
   `ROLLBACK_REDACTED_BASELINE`, sends nothing, and the journal is kept.
-  Restore the property with `cdkd deploy`.
+  Restore the property with `cdkd deploy`. This includes an operation that
+  changed nothing but the hidden value, or the text around it. cdkd tells such
+  a change from the fingerprints and MACs in the two records. When a record has
+  none, for example without a usable MAC key, the operation counts as already
+  reverted.
 - **Reversing a replacement** fails the same way, because there is no live
   resource to read the value from.
 - **A nested stack that receives the value as a `Parameters` entry** reverts
