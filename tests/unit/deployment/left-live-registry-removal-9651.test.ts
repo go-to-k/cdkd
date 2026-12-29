@@ -35,6 +35,11 @@ const CONFIRMED: Record<string, { count: number; guard: string; why: string }> =
     guard: "if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);",
     why: 'the survivor read found the old copy gone',
   },
+  'src/deployment/rollback-executor/replay-failed.ts': {
+    count: 1,
+    guard: 'oldCopyGoneCause(error, op.resourceType) !== undefined',
+    why: "the failed CREATE's delete answered gone",
+  },
   'src/deployment/rollback-executor/in-update-repoint.ts': {
     count: 1,
     guard:
