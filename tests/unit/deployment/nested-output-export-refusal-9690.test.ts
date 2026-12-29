@@ -560,6 +560,24 @@ describe('an in-use export read from an updating nested stack', () => {
     expect(macs.mock.calls).toEqual([[{ createKey }]]);
   });
 
+  it('keeps the refusal when the published value holds a mask beside the nested output', async () => {
+    const at = (n: number): App =>
+      app(
+        {
+          Kid: row({
+            Resources: { A: param('/a', 'v'), B: param('/b', `v${n}`) },
+            Outputs: { Out: { Value: A_REF } },
+          }),
+        },
+        { 'Fn::Join': [':', [{ Ref: 'Password' }, output('Kid', 'Out')]] },
+        {},
+        { Password: { Type: 'String', NoEcho: true } }
+      );
+    const done = await update(at(1), at(2), { parameters: { Password: 'hunter2-value' } });
+    expect(done.code).toBe('EXPORT_IN_USE');
+    expect(done.untouched).toBe(true);
+  });
+
   it('keeps the refusal when the nested record is ahead of the parent', async () => {
     vi.spyOn(NestedStackProvider.prototype, 'planOutputs').mockResolvedValue(
       new Map([['Out', 'saved-by-an-interrupted-deploy']])
