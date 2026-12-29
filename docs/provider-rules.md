@@ -859,8 +859,9 @@ the stack names is refused at create, as CloudFormation refuses it (issue
 
 An `update()` that removes a member of a shared object asks the same question,
 of the settled records and of the ones being written beside it, and takes one
-turn per member (`src/provisioning/member-turn.ts`): re-indexing a list swaps
-members between records that are updated at once (issue
+turn per member (`src/provisioning/member-turn.ts`), after waiting for a sibling
+whose record holds the member and whose write is not sent yet: re-indexing a list
+swaps members between records that are updated at once (issue
 [#9710](https://github.com/go-to-k/cdkd/issues/9710)).
 
 A separate child resource and a property of its parent can also describe one
