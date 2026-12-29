@@ -24,7 +24,12 @@ import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { runSwap } from '../../../deployment/resource-deadline.js';
-import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
+import {
+  compareTagLists,
+  planTagDiff,
+  tagPlanWarning,
+  refuseMalformedDesiredTags,
+} from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { streamAttributes } from './attributes.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
@@ -533,7 +538,7 @@ export async function applyTagDiff(
     // removes one.
     let recordedKeys: Set<string> | undefined;
     try {
-      recordedKeys = new Set([...planTagDiff(undefined, oldTagsRaw).set.keys()]);
+      recordedKeys = new Set([...compareTagLists(undefined, oldTagsRaw).set.keys()]);
     } catch {
       recordedKeys = undefined;
     }

@@ -127,6 +127,11 @@ export type RootKind =
   | 'unproven'
   | 'expected-seeded';
 export const EXPECTED_SEEDERS: ReadonlySet<string> = new Set(['baselineHoldingExpected']);
+/**
+ * These return their first argument with some tags moved to the template's or an earlier stored
+ * value (`src/deployment/unsent-tags.ts`), so what they return is as good a baseline as that argument.
+ */
+export const BASELINE_OVERLAYS: ReadonlySet<string> = new Set(['withUnsentTags', 'withNewerUnsentTags']);
 
 export type SiteKind = 'property' | 'shorthand' | 'assignment' | 'interior' | 'computed-key';
 
@@ -279,6 +284,23 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '`kept` keys, whose values `keepUnsent` copied from the stored bag',
   },
   {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withNewestSnapshot',
+    count: 1,
+    reason:
+      'two stored baselines of one resource, the journal\'s and the state\'s, mixed key by key and tag by tag ' +
+      '(go-to-k/cdkd#9634); both are in state form, and no AWS read enters',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withoutStaleTags',
+    count: 1,
+    reason:
+      'the stored baseline with a mask at some tags, on an in-memory copy that only ' +
+      '`replaceUnheldBaselineSecrets` compares with, never stored (go-to-k/cdkd#9634); the AWS read says ' +
+      'which tags, and none of its text enters',
+  },
+  {
     file: 'src/cli/commands/scrub/twin-references.ts',
     fn: 'withObservedTwinsPositioned',
     count: 1,
@@ -385,6 +407,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 2,
     kind: 'expected-seeded',
     reason: 'a rollback in-place revert: each key it sent that AWS did not take (`replay-revert-unapplied.ts`); over the read, the earlier values it kept; a re-created record reads its own new resource',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withoutStaleTags',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the earlier baseline with a mask at some tags, on an in-memory copy to compare with, never saved (#9634)',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',
@@ -1597,6 +1626,10 @@ class Judge {
       if (target !== undefined) {
         if (this.provenance && EXPECTED_SEEDERS.has(callee.text)) {
           this.root(out, 'expected-seeded');
+          return;
+        }
+        if (this.provenance && BASELINE_OVERLAYS.has(callee.text) && call.arguments[0] !== undefined) {
+          this.into(call.arguments[0], env, out, path);
           return;
         }
         this.inline(target, call, env, EMPTY_ENV, out, path);

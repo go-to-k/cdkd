@@ -196,7 +196,8 @@ so the next `cdkd drift` reports the change. After a failed or interrupted
 deploy that updated the resource, the baseline also keeps what the one before
 it held at properties that grant or open access, such as a bucket's public
 access block. A property such a deploy added, changed or removed is compared
-with the template only.
+with the template only. Tags are the exception: each tag such a deploy left
+alone keeps what the baseline before it held.
 
 When the deploy's process was killed, or the deploy succeeded and the read
 failed twice, only an earlier version of the state file still holds that

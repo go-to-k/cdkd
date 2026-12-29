@@ -18,6 +18,7 @@ import {
 } from './entities.js';
 import { namedEntities, type DetectorModel } from './model.js';
 import { deleteOwned, NONE_SERVED, shownKeys, versionKey, type Owned } from './ownership.js';
+import { notePartsPlanned } from '../../tag-sends.js';
 import {
   currentVersionId,
   ownRules,
@@ -58,6 +59,7 @@ export async function updateDetector(
   steps: UpdateSteps,
   created: CreatedVersions
 ): Promise<string> {
+  notePartsPlanned();
   const { api } = steps;
   const { detectorId } = model;
   // Throws AWS's not-found for a detector that is gone.
