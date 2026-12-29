@@ -1,5 +1,4 @@
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
-import { updatePartialReason } from '../update-outcome.js';
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
 import {
@@ -448,7 +447,7 @@ export async function queueMovedIdCleanup(
   },
   op: { logicalId: string },
   sent: ResourceState,
-  answer: ResourceUpdateResult | undefined,
+  answer: Partial<ResourceUpdateResult> | undefined,
   route: {
     provider: ResourceProvider;
     provisionedBy: 'sdk' | 'cc-api' | undefined;
@@ -462,7 +461,7 @@ export async function queueMovedIdCleanup(
     answer?.wasReplaced === true &&
     answer.oldPhysicalIdLeftForCleanup !== true &&
     answer.physicalId !== sent.physicalId &&
-    updatePartialReason(answer) !== undefined
+    answer.outcome === 'partial'
   ) {
     noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
   }
