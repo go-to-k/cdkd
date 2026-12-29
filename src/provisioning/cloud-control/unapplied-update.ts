@@ -7,6 +7,7 @@ import {
 import { sentAsRead } from './kms-key-spelling.js';
 import { withoutNeverApplied } from './never-applied-updates.js';
 import { accountKey } from '../policy-document-content.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import type { JsonPatchGenerator, JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource/contexts.js';
 export const CC_SILENT_NOOP_TAG = '[cc-silent-noop]';
@@ -287,7 +288,10 @@ export function showsRestored(
   }
   const restored = context.restoredObservedProperties?.[name];
   return (
-    restored !== undefined && !holdsStandIn(restored) && isDeepStrictEqual(restored, live?.[name])
+    restored !== undefined &&
+    !holdsStandIn(restored) &&
+    !isRedactedRecordedValue(restored) &&
+    isDeepStrictEqual(restored, live?.[name])
   );
 }
 

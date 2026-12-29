@@ -2,6 +2,7 @@
  * A Cloud Control revert must re-send removed properties: a late-applied removal can otherwise
  * land after the rollback.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ResourceState } from '../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
@@ -31,6 +32,19 @@ export function snapshotReadModelKeys(record: ResourceState): Set<string> {
     Object.entries(observed ?? {})
       .filter(([name, value]) => !omitted.has(name) && holdsSomething(value))
       .map(([name]) => name)
+  );
+}
+
+/** Whether the baseline holds, where the two templates differ, what the failed deploy sent. */
+function showsForward(declared: unknown, sent: unknown, shown: unknown): boolean {
+  if (sent == null || shown == null || isDeepStrictEqual(declared, sent)) return false;
+  if (typeof sent !== 'object' || typeof shown !== 'object') return String(sent) === String(shown);
+  const at = (value: unknown, key: string): unknown =>
+    typeof value === 'object' && value !== null && Object.hasOwn(value, key)
+      ? (value as Record<string, unknown>)[key]
+      : undefined;
+  return Object.keys(sent).some((key) =>
+    showsForward(at(declared, key), at(sent, key), at(shown, key))
   );
 }
 
@@ -67,7 +81,8 @@ export function withForwardRemovals<C extends UnsettledContext>(
       !earlier.has(name) &&
       restored.observedProperties?.[name] != null &&
       declared[name] != null &&
-      !valueMentionsDynamicReference(declared[name])
+      !valueMentionsDynamicReference(declared[name]) &&
+      !showsForward(declared[name], forward[name], restored.observedProperties[name])
   );
   const attempts = {
     ...(known.length > 0 && { attemptsKnown: new Set(known) }),

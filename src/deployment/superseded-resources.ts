@@ -227,6 +227,18 @@ export function supersededHeldByOtherTypeWarning(
   );
 }
 
+/** A policy recorded by its parent's id frees that id once its own record is deleted. */
+export function supersededWaitsForOtherTypeNote(
+  entry: SupersededResourceRecord,
+  holderType: string
+): string {
+  return (
+    `the old ${entry.state.resourceType} of ${entry.logicalId} (${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) ` +
+    `was not deleted: a ${holderType} record of this stack has the same physical id. cdkd keeps it in ` +
+    `state and deletes it once that record is gone, on a later deploy or 'cdkd destroy'.`
+  );
+}
+
 export function addSuperseded(
   host: Pick<StackState, 'supersededResources'>,
   entry: SupersededResourceRecord

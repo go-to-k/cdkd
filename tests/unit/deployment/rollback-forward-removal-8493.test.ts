@@ -323,11 +323,24 @@ describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
   });
 
   it.each([
+    ['a member at the failed value', { T: 30 }, { T: 60 }, { T: 60, D: 0 }, false],
+    ['a member at another value', { T: 30 }, { T: 60 }, { T: 31, D: 0 }, true],
+    ['a number shown as text', { T: 30 }, { T: 60 }, { T: '60' }, false],
+    ['an equal member beside a changed one', { T: 30, E: 1 }, { T: 60, E: 1 }, { T: 'x', E: 1 }, true],
+    ['a list entry at the failed value', [{ T: 30 }], [{ T: 60 }], [{ T: 60 }], false],
+  ])('takes no snapshot that holds what the failed deploy sent: %s (#9672)', (_what, own, sent, shown, names) => {
+    const restored = { ...rec({ ...BASE, X: own }), observedProperties: { X: shown } } as ResourceState;
+    const context = withForwardRemovals({ unsettledProperties: new Set(['X']) }, restored, { ...BASE, X: sent }, 'cc-api');
+    expect(context.restoredShownNames?.has('X') ?? false).toBe(names);
+  });
+
+  it.each([
     ['declared, in the snapshot', {}, ['X']],
     ['no snapshot', { observedProperties: undefined }, undefined],
     ['not in the snapshot', { observedProperties: { Y: 1 } }, undefined],
     ['marked unsettled by the restored record', { unsettledProperties: ['X'] }, undefined],
     ['a reference, whose value can have changed', { properties: { ...BASE, X: '{{resolve:ssm:/p}}' } }, undefined],
+    ['what the failed deploy sent, once accepted', { observedProperties: { X: 'b' } }, undefined],
   ])('names what AWS showed for a restored value: %s (#9672)', (_what, over, expected) => {
     const restored = { ...rec({ ...BASE, X: 'arn' }), observedProperties: { X: 'id' }, ...over } as ResourceState;
     const context = withForwardRemovals({ unsettledProperties: new Set(['X']) }, restored, { ...BASE, X: 'b' }, 'cc-api');

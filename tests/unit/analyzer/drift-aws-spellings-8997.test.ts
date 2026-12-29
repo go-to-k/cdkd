@@ -515,6 +515,22 @@ describe('every value measured against AWS on an untouched stack', () => {
   });
 });
 
+describe('the target groups of a VPC Lattice listener and rule (#9672)', () => {
+  const group = (id: string, own = '123456789012') => `arn:aws:vpc-lattice:us-east-1:${own}:targetgroup/${id}`;
+  const forward = (TargetGroupIdentifier: string) => ({ Forward: { TargetGroups: [{ TargetGroupIdentifier, Weight: 1 }] } });
+
+  it.each([
+    ['AWS::VpcLattice::Listener', 'DefaultAction'],
+    ['AWS::VpcLattice::Rule', 'Action'],
+  ])('%s %s: an ARN is read back as the id', (resourceType, key) => {
+    const ownArns = ['arn:aws:vpc-lattice:us-east-1:123456789012:service/svc-1/listener/listener-1'];
+    const drift = (sent: string, read: string) =>
+      calculateResourceDrift({ [key]: forward(sent) }, { [key]: forward(read) }, { resourceType, ownArns });
+    expect(drift(group('tg-1'), 'tg-1')).toEqual([]);
+    expect(drift(group('tg-1'), 'tg-2')).toHaveLength(1);
+  });
+});
+
 describe('the template of a Resilience Hub app', () => {
   const type = 'AWS::ResilienceHub::App';
   const common = {

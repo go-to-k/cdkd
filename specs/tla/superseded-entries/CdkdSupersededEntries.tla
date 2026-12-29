@@ -103,7 +103,8 @@
    go-to-k/cdkd#9676: with PolicyDestroy, a destroy follows the kept failures while a record of
    another type (a policy recorded under its parent's id) still names the first old copy. The
    destroy (under-lock.ts#destroyStackUnderLock) deletes that record, then every entry no
-   remaining record holds; a failed delete of the record keeps the entry. Before the fix
+   remaining record holds; a failed delete of the record keeps the entry, as a later deploy's
+   pass does while the record stays (superseded-retry.ts). Before the fix
    (LiveHolders replaced) the holders were the records the destroy STARTED with, so the entry
    was dropped and its copy left in AWS. *)
 EXTENDS Naturals, Sequences

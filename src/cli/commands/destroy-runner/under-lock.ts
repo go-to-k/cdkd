@@ -480,6 +480,16 @@ export async function destroyStackUnderLock({
         return false;
       }
       const shownId = displayPhysicalId(resourceType, physicalId);
+      // A copy whose id another record just freed can still be in use by what failed to delete.
+      const blocked = recorded === undefined ? undefined : blockedBy.get(logicalId);
+      if (blocked !== undefined) {
+        withPrintingSecrets(bag, () =>
+          logger.warn(
+            safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${blocked}. It stays in state for the next destroy.`
+          )
+        );
+        return false;
+      }
       return withPrintingSecrets(bag, async (): Promise<boolean> => {
         logger.info(safeMsg`Deleting ${logicalId}'s superseded ${resourceType} (${shownId})...`);
         let outcome: Awaited<ReturnType<typeof deleteSupersededEntry>>;
@@ -612,10 +622,18 @@ export async function destroyStackUnderLock({
       graph,
       executionLevels,
       supersededSlots: slots,
-      deleteResource: (logicalId) =>
-        withPrintingSecrets(printingBagOf(logicalId), () =>
+      deleteResource: async (logicalId) => {
+        await withPrintingSecrets(printingBagOf(logicalId), () =>
           deleteStackResource(resourceFrame, logicalId, stackRegion)
-        ),
+        );
+        // The handler of a custom resource goes once nothing in the state needs it.
+        for (const entry of heldUntilEnd) {
+          if (lock.interrupted || !isCustomResourceType(entry.state.resourceType)) continue;
+          if (supersededHolderOf(entry, remainingResources) !== undefined) continue;
+          heldUntilEnd.delete(entry);
+          await deleteSupersededRow(entry);
+        }
+      },
       deleteSupersededRow: async (entry) => {
         if (!lock.interrupted) await deleteSupersededRow(entry);
       },

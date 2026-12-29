@@ -208,7 +208,7 @@ expect "the task definition" "${DEFINITION}" "$(state_json | jq -r '.resources.D
 
 echo "==> Phase 7: a replaced service whose auth policy still names the old one, kept by --no-rollback"
 OLD_SERVICE="$(state_json | jq -r '.resources.Service.physicalId')"
-CDKD_TEST_TAG=three CDKD_TEST_SERVICE="${NAME}-new" CDKD_TEST_BLOCK=1 run_cdkd deploy "${STACK}" --yes --no-rollback
+CDKD_TEST_TAG=three CDKD_TEST_SERVICE="${NAME}-new" CDKD_TEST_BLOCK=1 run_cdkd deploy "${STACK}" --yes --no-rollback --force-stateful-recreation
 [ "${RC}" != "0" ] || fail_log "the deploy with a refused queue succeeded"
 expect "premise: the policy's record names the old service" "${OLD_SERVICE}" \
   "$(state_json | jq -r '.resources.Policy.physicalId')"
@@ -217,9 +217,12 @@ expect "premise: the old service is recorded as a copy to delete" "${OLD_SERVICE
 
 echo "==> Phase 8: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-[ -z "$(service_id)" ] || { echo "FAIL: a Lattice service is still in AWS (the replaced one: issue #9676)" >&2; exit 1; }
-[ -z "$(group_ids)" ] || { echo "FAIL: a target group is still in AWS" >&2; exit 1; }
-[ -z "$(definition_ids)" ] || { echo "FAIL: the task definition is still active" >&2; exit 1; }
+LEFT="$(service_id)" || { echo "FAIL: could not list what is left (service_id)" >&2; exit 1; }
+[ -z "${LEFT}" ] || { echo "FAIL: a Lattice service is still in AWS (the replaced one: issue #9676)" >&2; exit 1; }
+LEFT="$(group_ids)" || { echo "FAIL: could not list what is left (group_ids)" >&2; exit 1; }
+[ -z "${LEFT}" ] || { echo "FAIL: a target group is still in AWS" >&2; exit 1; }
+LEFT="$(definition_ids)" || { echo "FAIL: could not list what is left (definition_ids)" >&2; exit 1; }
+[ -z "${LEFT}" ] || { echo "FAIL: the task definition is still active" >&2; exit 1; }
 assert_gone "the schedule is still in AWS" aws events describe-rule --region "${REGION}" --name "${NAME}"
 # A queue deleted moments ago can still answer for about a minute.
 for _ in $(seq 1 18); do

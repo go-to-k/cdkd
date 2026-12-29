@@ -387,7 +387,6 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
         String(c[0]).includes('record of this stack has the same physical id')
       ).length;
 
-    // With no dependency edge the entry shares the first level with its holder.
     it.each([[[]], [['Tg']]])('is deleted after that record, depending on %j', async (deps) => {
       mockProviderDelete.mockResolvedValue(undefined);
       const state = holder({}, deps);
@@ -410,6 +409,63 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
 
       expect(mockProviderDelete).not.toHaveBeenCalled();
       expect(sameIdWarnings()).toBe(1);
+    });
+
+    // The entry's slot comes first where its holder waits for another resource.
+    const early = () =>
+      makeState(
+        {
+          Pol: res([], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+          Reader: res(['Pol'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
+        },
+        { supersededResources: [entry] }
+      );
+
+    it('waits for that record where its own turn comes first', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const state = early();
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['Reader', 'Pol', 'Tg']);
+      expect(sameIdWarnings()).toBe(0);
+      expect(mockDeleteState).toHaveBeenCalled();
+    });
+
+    it('of a custom resource is deleted right after that record, before the handler', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const old = { ...entry, logicalId: 'A', state: { ...entry.state, resourceType: 'Custom::A' } };
+      const state = makeState(
+        {
+          Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
+          B: res(['Handler'], { physicalId: OLD_TG, resourceType: 'Custom::B' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'Handler']);
+    });
+
+    it('stays recorded while a resource that needs its logical id could not be deleted', async () => {
+      mockProviderDelete.mockImplementation(async (id: string) => {
+        if (id === 'Reader') throw new Error('denied');
+      });
+      const state = makeState(
+        {
+          Tg: res([], { physicalId: 'tg-new' }),
+          Pol: res(['Tg'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+          Reader: res(['Tg'], { physicalId: 'reader', resourceType: 'AWS::Test::Reader' }),
+        },
+        { supersededResources: [entry] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.some((c) => c[1] === OLD_TG && c[0] === 'Tg')).toBe(false);
+      const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
+      expect(saved.supersededResources).toEqual([entry]);
     });
 
     it('stays recorded when the delete of that record fails', async () => {

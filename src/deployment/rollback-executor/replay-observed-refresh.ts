@@ -188,7 +188,12 @@ export async function withRefreshedObservedBaseline(
     const known =
       carriedOf(record, refresh).length > 0 ||
       (refresh.applied === true && prior !== undefined && bags?.forwardRead !== undefined);
-    if (bags === undefined || !(known || canLeaveBehind(bags))) {
+    const again = prior !== undefined &&
+      bags !== undefined && { ...bags, earlier: refresh.desiredProps ?? {} };
+    if (
+      bags === undefined ||
+      !(known || canLeaveBehind(bags) || (again !== false && canLeaveBehind(again)))
+    ) {
       return unread(unreadRecord, refresh);
     }
   }
@@ -542,9 +547,6 @@ function leftoversIn(
   // A deploy in between that also set it can have moved it, so its earlier value is not proven.
   const moved = (one: ForwardLeftover): boolean =>
     prior?.later.some((bag) => isSetBy(bag, one)) === true;
-  // A deploy in between dropped it, as this revert does, so AWS held this value then too.
-  const droppedBefore = (one: ForwardLeftover): boolean =>
-    one.reset === true && prior !== undefined && (moved(one) || isSetBy(prior.declared, one));
   const own = [
     ...left.map((one) =>
       bags.otherRoute === true || moved(one) ? { ...one, sendable: false } : one
@@ -554,9 +556,35 @@ function leftoversIn(
   const newer = stillLeft(carriedOf(record, refresh), bags, own);
   const { provider } = refresh;
   const canonicalize = provider.canonicalizeDriftProperties?.bind(provider, record.resourceType);
-  return [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
-    (left) => !isEarlierSpelling(live, left, canonicalize) && !droppedBefore(left)
+  const all = [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
+    (one) => !isEarlierSpelling(live, one, canonicalize)
   );
+  // The snapshot holds what a deploy in between dropped: set again to the same value, it is left too.
+  const sharesPath = (a: ForwardLeftover, b: ForwardLeftover): boolean =>
+    a.path.every((step, i) => i >= b.path.length || isDeepStrictEqual(step, b.path[i]));
+  const again =
+    prior === undefined
+      ? []
+      : forwardLeftovers({ ...bags, earlier: refresh.desiredProps ?? {} }).filter(
+          (one) =>
+            one.reset !== true &&
+            isSetBy(prior.declared, one) &&
+            !all.some((other) => sharesPath(one, other))
+        );
+  // A deploy in between dropped it, as this revert does, so AWS held this value then too, unless
+  // AWS keeps what a template drops, as another leftover inside the same dropped value shows.
+  const isDropped = (path: ForwardLeftover['path']): boolean =>
+    !isSetBy(record.properties ?? {}, { path, live: undefined, sendable: false, secret: false });
+  const isKept = ({ path }: ForwardLeftover): boolean =>
+    all.some(({ reset, path: other }) => {
+      if (reset === true) return false;
+      const ends = path.findIndex((step, i) => !isDeepStrictEqual(step, other[i]));
+      const shared = ends === -1 ? path : path.slice(0, ends);
+      return shared.length > 0 && isDropped(shared);
+    });
+  const droppedBefore = (one: ForwardLeftover): boolean =>
+    one.reset === true && prior !== undefined && isSetBy(prior.declared, one) && !isKept(one);
+  return [...all.filter((one) => !droppedBefore(one)), ...again];
 }
 
 /** What the reverts of newer deploys left, per run: the state bag is one object through it. */

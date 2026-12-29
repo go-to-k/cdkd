@@ -291,8 +291,8 @@ export function refuseMaskedReplayBaseline(
 
 /**
  * `previous` with each replacement-only property at the restored value where both records spell the
- * same references; the record of an automatic rollback holds them resolved. An in-place update never sent it, so AWS holds the restored version of the
- * secret, not the one the later record names.
+ * same references (the record of an automatic rollback holds them resolved). An in-place update
+ * never sent it, so AWS holds the restored version of the secret, not the later record's.
  */
 export async function withUnsentReferences(
   resourceType: string,

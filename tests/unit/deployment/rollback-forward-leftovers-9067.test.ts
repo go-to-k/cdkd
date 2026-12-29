@@ -1298,14 +1298,21 @@ describe('unfinished deploys rolled back one after the other', () => {
 
     it.each(cases)('is not expected back: $name', async ({ own, kept, failed }) => {
       const record = await undoTwice({ own, kept, failed, live: kept });
-      expect(record.observedProperties ?? kept).toEqual(kept);
+      expect(record.observedProperties).toBeUndefined();
       expect(warnings()).not.toMatch(/left AWS at another value/);
     });
 
     it.each(cases)('stays in sight where AWS still holds what the failed deploy set: $name', async ({ own, kept, failed }) => {
-      if (failed === own) return;
       await undoTwice({ own, kept, failed, live: failed });
       expect(warnings()).toMatch(/AWS still holds what the failed deploy left/);
+    });
+
+    it('still names a member the failed deploy lost where AWS keeps the dropped property', async () => {
+      const own = { M: { A: '1', B: '2' } };
+      const failed = { M: { A: '9' } };
+      const record = await undoTwice({ own, kept: {}, failed, live: failed });
+      expect(warnings()).toMatch(/M\.B/);
+      expect(record.observedProperties).toEqual(own);
     });
 
     it('still names a setting no template declared, which the rollback reset', async () => {

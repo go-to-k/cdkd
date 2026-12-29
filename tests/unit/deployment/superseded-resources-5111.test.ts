@@ -457,7 +457,28 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     expect(warned[0]).toContain('cdkd keeps it in state');
   });
 
-  it('a carried entry another TYPE of record names is not deleted, and the drop warns', async () => {
+  // A failed removal keeps the policy recorded under the old copy's id (#9676).
+  it('keeps a carried entry while a record of another type names its id, and deletes it once that is gone', async () => {
+    const engine = makeEngine();
+    const entry: SupersededResourceRecord = { logicalId: 'Tg', supersededAt: 1, state: record(OLD_TG, TG, {}) };
+    const host = { supersededResources: [entry] } as StackState;
+
+    expect(
+      await retryCarriedSupersededResources(engine, host, [entry], {
+        Other: record(OLD_TG, 'AWS::Other::Thing', {}),
+      })
+    ).toBe(false);
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(host.supersededResources).toEqual([entry]);
+    expect(printed.warn.filter((l) => l.includes('cdkd keeps it in state'))).toHaveLength(1);
+
+    listenerTarget = NEW_TG;
+    expect(await retryCarriedSupersededResources(engine, host, [entry], {})).toBe(true);
+    expect(provider.delete).toHaveBeenCalledTimes(1);
+    expect(host.supersededResources).toBeUndefined();
+  });
+
+  it('a carried entry a RETAINED record of another type names is not deleted, and the drop warns', async () => {
     const engine = makeEngine();
     const entry: SupersededResourceRecord = {
       logicalId: 'Tg',
@@ -467,7 +488,7 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     const host = { supersededResources: [entry] } as StackState;
 
     const changed = await retryCarriedSupersededResources(engine, host, [entry], {
-      Other: record(OLD_TG, 'AWS::Other::Thing', {}),
+      Other: { ...record(OLD_TG, 'AWS::Other::Thing', {}), deletionPolicy: 'Retain' },
     });
 
     expect(changed).toBe(true);

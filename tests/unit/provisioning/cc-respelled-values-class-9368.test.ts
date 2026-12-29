@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { respelledNames } from '../../../src/provisioning/cloud-control/respelled-values.js';
-import { unappliedDeclaredPaths } from '../../../src/provisioning/cloud-control/unapplied-update.js';
+import { showsRestored, unappliedDeclaredPaths } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 
 type Bag = Record<string, unknown>;
@@ -272,6 +272,26 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     }).catch(() => ({ result: { heldNames: undefined }, sends: 1 }));
     expect(sends > 0).toBe(!held);
     expect(result.heldNames).toEqual(held ? ['Url'] : undefined);
+  });
+
+  it.each(['***', '{{resolve:ssm:/p}}'])('a rollback never takes a snapshot of %s as shown', (Url) => {
+    const context = { replayingState: true, restoredShownNames: new Set(['Url']), restoredObservedProperties: { Url } };
+    expect(showsRestored('Url', { Url }, context)).toBe(false);
+  });
+
+  it.each([
+    [{ replayingState: true }, 0],
+    [{ replayingState: false }, 1],
+  ])('the update itself calls what AWS showed before unapplied only on a deploy: %j', (over, left) => {
+    const context = { ...over, restoredShownNames: new Set(['Url']), restoredObservedProperties: { Url: 'https://a/' } };
+    const args = { previous: { Url: 'https://a/' }, desired: { Url: 'a' }, live: { Url: 'https://a/' }, writeOnly: new Set<string>() };
+    expect(unappliedDeclaredPaths(TYPE, { ...args, update: { context } } as never)).toHaveLength(left);
+  });
+
+  // The names and values of an environment are the user's own.
+  it.each(['Variables', 'Tags', 'Parameters'])('takes no name for an ARN under %s', async (map) => {
+    const sent = { [map]: { Queue: `${ARN}one` } };
+    expect(await settles(sent, { [map]: { Queue: 'one' } })).toBe(false);
   });
 
   it('sends again where AWS shows the ARN of another name', async () => {
