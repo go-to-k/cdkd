@@ -176,9 +176,9 @@ export interface GatedDeleteRequest {
 }
 
 /**
- * The only provider delete of the rollback executor. The registry is read again before every
- * attempt: a decision made earlier (a deferred delete, a flush) never sends under a reader noted
- * since.
+ * The only provider delete of the rollback executor. It reads the registry when the send starts,
+ * before any marker or attempt: a decision made earlier (a deferred delete, a flush) never sends
+ * under a reader noted since.
  */
 export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAnswer> {
   const { target, registry, provider } = req;
@@ -187,7 +187,6 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     if (holdsAny(holders)) throw deleteHeldError(target, holders);
   };
   const attempt = (): Promise<DeleteAnswer> => {
-    refuseIfHeld();
     req.beforeSend?.();
     return withReplayDeletePrinting(req.printing, () =>
       provider.delete(

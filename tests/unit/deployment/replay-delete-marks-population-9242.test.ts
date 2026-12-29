@@ -14,6 +14,9 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const ROOT = join(repoRoot, 'src', 'deployment', 'rollback-executor');
 
 const GATE = 'src/deployment/rollback-executor/delete-gate.ts';
+const PLAN = 'src/cli/commands/rollback/preview-holds.ts';
+/** The run's left-live registry as every site names it. */
+const RUN_QUEUE = /^(?:[\w.]+\.)?(?:movedIdCleanups|queue)$/;
 const GATED_SENDS = new Set(['sendGatedDelete', 'gatedDeleteSend']);
 /** Kinds whose target no record names when it is sent, so no delete marker applies. */
 const UNMARKED_KINDS: Record<string, string> = {
@@ -47,6 +50,7 @@ interface Sites {
   retriedDeletes: number;
   markCalls: number;
   gated: GatedSend[];
+  repointQueues: string[];
   updates: number;
   hookedUpdates: number;
 }
@@ -127,6 +131,7 @@ function sitesOf(path: string): Sites {
     retriedDeletes: 0,
     markCalls: 0,
     gated: [],
+    repointQueues: [],
     updates: 0,
     hookedUpdates: 0,
   };
@@ -142,10 +147,28 @@ function sitesOf(path: string): Sites {
       ) {
         sites.providerDeletes++;
       }
+      if (
+        ts.isElementAccessExpression(callee) &&
+        ts.isStringLiteralLike(callee.argumentExpression) &&
+        callee.argumentExpression.text === 'delete' &&
+        node.arguments.length >= 2
+      ) {
+        sites.providerDeletes++;
+      }
       const name = calleeName(node);
       if (name === 'deleteWithRollbackRetry') sites.retriedDeletes++;
       if (name === 'markedReplayDelete') sites.markCalls++;
       if (name !== undefined && GATED_SENDS.has(name)) sites.gated.push(gatedSendOf(node, source));
+      if (name === 'replayInUpdateRepoint') {
+        const arg = node.arguments[0];
+        const visitArg = (n: ts.Node): void => {
+          if (ts.isPropertyAssignment(n) && n.name.getText(source) === 'hooks') {
+            sites.repointQueues.push(n.initializer.getText(source));
+          }
+          ts.forEachChild(n, visitArg);
+        };
+        if (arg !== undefined) visitArg(arg);
+      }
       if (name === 'updateWithRollbackRetry') {
         sites.updates++;
         if (hooked(node, repoints)) sites.hookedUpdates++;
@@ -184,7 +207,25 @@ describe('every replay delete and revert update is marked or exempted (#9242)', 
 
   it('every gated send names its kind and passes the run registry', () => {
     expect(gated.filter((g) => g.kind === undefined || !KINDS.includes(g.kind))).toEqual([]);
-    expect(gated.filter((g) => g.registry === undefined || g.registry === 'undefined')).toEqual([]);
+    // The run's queue by name: never an empty, literal or freshly built registry.
+    expect(gated.filter((g) => g.registry === undefined || !RUN_QUEUE.test(g.registry))).toEqual(
+      []
+    );
+  });
+
+  it('only the plan asks the gate over an empty registry', () => {
+    const empty = [...files(ROOT), ...files(join(repoRoot, 'src'))]
+      .filter((p, i, all) => all.indexOf(p) === i)
+      .map((p) => relative(repoRoot, p))
+      .filter((p) => p !== GATE && p !== PLAN)
+      .filter((p) => readFileSync(join(repoRoot, p), 'utf8').includes('EMPTY_DELETE_REGISTRY'));
+    expect(empty).toEqual([]);
+  });
+
+  it("the in-update replace hooks get the run's queue", () => {
+    const hooks = all.flatMap((f) => f.sites.repointQueues.map((q) => ({ path: f.path, q })));
+    expect(hooks.length).toBeGreaterThanOrEqual(2);
+    expect(hooks.filter((h) => !RUN_QUEUE.test(h.q))).toEqual([]);
   });
 
   it('a gated send is marked unless its kind deletes what no record names', () => {

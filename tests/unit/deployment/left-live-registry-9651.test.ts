@@ -432,6 +432,25 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     });
   }
 
+  it('a re-adopt refused for a copy left live without a record says so, not that it stays on every re-run', async () => {
+    const noEcho = { noEchoLeaves: [['Secret']] };
+    const old = record('x-old', { ServiceToken: TOKEN, V: 'a' }, noEcho);
+    const cur = record('x-new', { ServiceToken: TOKEN, V: 'b' }, noEcho);
+    const x: CompletedOperation = { ...replaced('X', CR, old, cur), oldResourceRetained: true };
+    const bOld = record('bkt-old', { Logging: 'x-old' }, { resourceType: S3, dependencies: ['X'] });
+    const bCur = record('bkt-new', { Logging: 'x-new' }, { resourceType: S3, dependencies: ['X'] });
+    failDelete.add('Bkt bkt-new');
+    const state: Record<string, ResourceState> = { X: { ...cur }, Bkt: { ...bCur } };
+    const errors: string[] = [];
+    const logged = logger.warn as unknown as { mock: { calls: unknown[][] } };
+    await replayRollback([x, replaced('Bkt', S3, bOld, bCur)], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    errors.push(...logged.mock.calls.map((c) => String(c[0])));
+    expect(calls).not.toContain('delete X x-new');
+    const refusal = errors.find((l) => l.includes('Not re-adopting'));
+    expect(refusal).toContain('Bkt, left in AWS by this rollback without a record, still uses it');
+    expect(refusal).not.toContain('on every re-run');
+  });
+
   it('an interrupt flush keeps an unlistable new copy an unlisted moved-off id still queued reads', async () => {
     const noEcho = { noEchoLeaves: [['Secret']] };
     reverted.set('R2', 'r2-1');
