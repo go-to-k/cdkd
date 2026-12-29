@@ -166,7 +166,7 @@ function dependenciesOf(record: ResourceState | undefined): string[] {
  */
 export function holdRemovalsOfKeptRows(
   keptRows: readonly SupersededResourceRecord[],
-  removals: Omit<CleanupRemovals, 'finished'> & { held: Map<string, string> },
+  removals: CleanupRemovals & { held: Map<string, string> },
   except: ReadonlySet<string> = new Set()
 ): void {
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
@@ -224,7 +224,7 @@ function holdRemovalsOfRowLeft(
       : isCustomResourceType(row.state.resourceType);
   if (!holds) return;
   const neededGone = new Set<string>();
-  const queue = [...awaitedByAny].filter((id) => !removals.finished(id));
+  const queue = [...awaitedByAny];
   for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
     if (neededGone.has(id)) continue;
     neededGone.add(id);
