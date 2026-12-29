@@ -745,7 +745,13 @@ export async function runMovedIdCleanups(
         sent
       );
       const outcome = await sendGatedDelete({
-        target: { kind: 'moved-off', logicalId, physicalId: sent.physicalId, record: sent },
+        target: {
+          kind: 'moved-off',
+          logicalId,
+          physicalId: sent.physicalId,
+          record: sent,
+          ...(Object.hasOwn(stateResources, logicalId) && { restored: stateResources[logicalId] }),
+        },
         registry: queue,
         provider: entry.provider,
         resourceType: sent.resourceType,
