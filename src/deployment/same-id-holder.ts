@@ -128,15 +128,19 @@ export function leavingSharedIds(
         properties: copy.properties ?? properties,
         provisionedBy: copy.provisionedBy,
       };
+      // An earlier attempt may have turned a guard off, and only the provider's last one restores it.
+      const stopIfLate = (): void => {
+        if (context?.removeProtection !== true) throwIfDeadlineExpired();
+      };
       const records = await treeRecordsFor(resourceType);
-      throwIfDeadlineExpired();
+      stopIfLate();
       const view = getStackRecords();
       const waitedFor = new Set<string>();
       // Look again after each wait: another may have started. No await after the last look.
       for (let sibling; (sibling = holderInFlight(logicalId, deleted, waitedFor));) {
         waitedFor.add(sibling.logicalId);
         await awaitInFlightSibling(view!, logicalId, sibling);
-        throwIfDeadlineExpired();
+        stopIfLate();
       }
       const holder = withStackRecords(records, () =>
         survivorNamingSameResource(logicalId, deleted)
