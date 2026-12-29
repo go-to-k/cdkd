@@ -1148,3 +1148,25 @@ describe('round 13: a failed in-place UPDATE that sent nothing is its record (#9
     expect(calls).toContain('delete Z z-1');
   });
 });
+
+describe('final round test gaps (#9651)', () => {
+  it("a failed CREATE beside a record not proven its copy keeps what it journaled", () => {
+    const state = { S: rec('prod', { RestApiId: 'api-1', StageName: 'prod' }, [], STAGE) };
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, state, {
+      failed: [{ logicalId: 'S', changeType: 'CREATE', resourceType: STAGE, provisionedBy: 'sdk', physicalId: 'prod', reads: ['U'] }],
+    });
+    expect(held('created', { ...queue, pending: [], records: state }, 'U', 'u-1')).toEqual(['S']);
+  });
+
+  it('two notes of one custom resource through one function, by alias and bare, are one copy', () => {
+    const cr = (token: string, deps: string[]): ResourceState => rec('same', { ServiceToken: token }, deps, 'Custom::Thing');
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [
+      { logicalId: 'C', record: cr('arn:aws:lambda:us-east-1:123456789012:function:h', ['A']) },
+      { logicalId: 'C', record: cr('arn:aws:lambda:us-east-1:123456789012:function:h:live', ['B']) },
+    ]);
+    expect(leftLive).toHaveLength(1);
+    expect(leftLive[0]!.record.dependencies).toEqual(['A', 'B']);
+  });
+});
