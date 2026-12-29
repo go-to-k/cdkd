@@ -249,7 +249,7 @@ drift-revert-vpc	2026-12-28T03:01:00Z	PASS	422	verify.sh	rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sdk-unset-keys	2026-12-25T14:38:39Z	PASS	1032	verify.sh	PR 9292 at c04ad7cf4f; rc ok, orph clean
-drift-sg-sibling-rules	2026-12-29T19:39:28Z	PASS	972	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
+drift-sg-sibling-rules	2026-12-29T20:23:23Z	PASS	647	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
 drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
@@ -469,7 +469,7 @@ legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; 
 legacy-synthesizer-assets	2026-12-24T02:04:00Z	PASS	85	verify.sh	#9072 us-east-1; rc 0, orph clean
 lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 list-parameters	2026-12-26T18:27:06Z	PASS	130	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
-listener-cert-vgw-propagation	2026-12-29T19:47:56Z	PASS	496	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
+listener-cert-vgw-propagation	2026-12-29T20:35:38Z	PASS	481	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
@@ -739,7 +739,7 @@ ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 fu
 ses-receipt-rule-head	2026-12-23T14:13:57Z	PASS	341	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 sg-circular-dependency	2026-12-27T17:29:23Z	PASS	534	verify.sh	PR 9521 at 31da87d3b: rc ok, orph clean
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
-sg-ingress-source-replacement	2026-12-29T19:42:15Z	PASS	155	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
+sg-ingress-source-replacement	2026-12-29T20:30:08Z	PASS	151	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
 sg-rule-description-update	2026-12-27T04:44:55Z	PASS	191	verify.sh	PR 9453 at 3d977038a
 sgw-file-share-encryption-removal	2026-12-21T17:20:19Z	PASS	2069	verify.sh	rc ok, orph clean; #8818 final head, all phases
 shared-stackname-multi-region	2026-12-26T09:30:10Z	PASS	146	verify.sh	rc ok, orph clean; #9249 run at 9833b57fd, us-east-2/us-west-1 own bucket
@@ -747,7 +747,7 @@ sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208
 sns-inline-subscription	2026-12-22T20:42:38Z	PASS	63	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-pending-subscription	2026-12-05T02:07:13Z	PASS	75	verify.sh	rc ok, orph clean; Phase 1b pending subscription attributes updated in place (#7715); pre-fix probe RED at Phase 1b
 sns-sqs-event	2026-12-25T21:18:58Z	PASS	361	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
-sns-sqs-policy-rename	2026-12-29T19:42:25Z	PASS	165	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
+sns-sqs-policy-rename	2026-12-29T20:29:58Z	PASS	141	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
 sns-subscription-filter	2026-12-22T21:30:34Z	PASS	331	verify.sh	us-east-1, own bucket; 1d(a)/(b) premises updated for #7383; orph clean
 sns-subscription-replay-policy	2026-12-22T20:41:35Z	PASS	77	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-subscription-update	2026-12-28T09:34:33Z	PASS	240	verify.sh	PR 9567 at 91e942c9a7 (us-west-2): rc ok, orph clean
