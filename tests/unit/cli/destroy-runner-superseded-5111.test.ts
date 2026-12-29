@@ -451,6 +451,42 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'Handler']);
     });
 
+    it('of a custom resource goes before what its handler needs, which its record does not name', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const old = {
+        ...entry,
+        logicalId: 'A',
+        state: { ...entry.state, resourceType: 'Custom::A', dependencies: ['Handler'] },
+      };
+      const state = makeState(
+        {
+          Handler: res([], { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' }),
+          Grant: res(['Handler'], { physicalId: 'grant', resourceType: 'AWS::Test::Grant' }),
+          P: res(['Grant'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Parameter' }),
+        },
+        { supersededResources: [old] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['P', 'A', 'Grant', 'Handler']);
+    });
+
+    it('goes last when nothing it uses is recorded and it is no custom resource', async () => {
+      mockProviderDelete.mockResolvedValue(undefined);
+      const state = makeState(
+        {
+          Base: res([], { physicalId: 'base', resourceType: 'AWS::Test::Base' }),
+          Pol: res(['Base'], { physicalId: OLD_TG, resourceType: 'AWS::Test::Policy' }),
+        },
+        { supersededResources: [entry] }
+      );
+
+      await runDestroyForStack('TestStack', state, makeCtx(state));
+
+      expect(mockProviderDelete.mock.calls.map((c) => c[0])).toEqual(['Pol', 'Base', 'Tg']);
+    });
+
     it('of a custom resource goes before its handler where another old copy depends on it', async () => {
       mockProviderDelete.mockResolvedValue(undefined);
       const copy = (logicalId: string, physicalId: string, resourceType: string, dependencies: string[]) => ({

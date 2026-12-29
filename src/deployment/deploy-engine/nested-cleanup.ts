@@ -45,6 +45,7 @@ import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
 import { heldKeyUserNames } from './credential-held-superseded.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { RemovalMarking } from './execute/removal-marker.js';
 
 export async function runCleanupPhase(
@@ -91,6 +92,8 @@ export async function runCleanupPhase(
     sendable.length === 0
       ? undefined
       : carriedSupersededRetrier(engine, host, resources, { waitInUse: releasedSomething });
+  const stillListed = (entry: SupersededResourceRecord): boolean =>
+    supersededResourcesOf(host).some((row) => sameSuperseded(row, entry));
   const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => {
     const follows = supersededWaitsFor(entry, resources);
     return {
@@ -105,7 +108,9 @@ export async function runCleanupPhase(
       follows,
       remove: async () => {
         await retryCarried!(entry);
-        if (removals !== undefined) holdRemovalsOfWaitingRow(entry, resources, removals);
+        if (removals !== undefined && stillListed(entry)) {
+          holdRemovalsOfRowLeft(entry, resources, removals);
+        }
       },
     };
   });
@@ -150,7 +155,7 @@ function dependenciesOf(record: ResourceState | undefined): string[] {
  */
 export function holdRemovalsOfKeptRows(
   keptRows: readonly SupersededResourceRecord[],
-  removals: Omit<CleanupRemovals, 'wasKept'> & { held: Map<string, string> }
+  removals: Omit<CleanupRemovals, 'finished'> & { held: Map<string, string> }
 ): void {
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   for (const row of keptRows) {
@@ -187,18 +192,21 @@ export function holdRemovalsOfKeptRows(
 }
 
 /**
- * An old copy still waiting for a removal that was tried and kept is kept too, with what it uses.
- * A record that stays, or whose turn has not come, holds nothing: that could keep both for good.
+ * Holds what an old copy left in state uses: one still waiting after the removals it waits for were
+ * tried, or a custom resource whose own delete failed. A record that stays, or whose turn has not
+ * come, holds nothing: that could keep both for good.
  */
-function holdRemovalsOfWaitingRow(
+function holdRemovalsOfRowLeft(
   row: SupersededResourceRecord,
   resources: Record<string, ResourceState>,
   removals: CleanupRemovals & { held: Map<string, string> }
 ): void {
   const awaited = supersededWaitsFor(row, resources);
-  if (awaited.length > 0 && awaited.every((id) => removals.wasKept(id))) {
-    holdRemovalsOfKeptRows([row], removals);
-  }
+  const holds =
+    awaited.length > 0
+      ? awaited.every((id) => removals.finished(id))
+      : isCustomResourceType(row.state.resourceType);
+  if (holds) holdRemovalsOfKeptRows([row], removals);
 }
 
 /**

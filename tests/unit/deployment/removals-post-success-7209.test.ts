@@ -548,11 +548,14 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       dependencies: deps[id] ?? [],
     });
     let failing: Set<string>;
+    let skipping: Set<string>;
     beforeEach(() => {
       failing = new Set();
+      skipping = new Set();
       vi.mocked(provider.delete).mockImplementation(async (logicalId: string) => {
         order.push(`delete ${logicalId}`);
         if (failing.has(logicalId)) throw new Error('AccessDenied');
+        return skipping.has(logicalId) ? { outcome: 'skipped', reason: 'the handler refused' } : undefined;
       });
     });
     const listed = (result: { host: StackState }) =>
@@ -569,8 +572,8 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(listed(result)).toEqual([]);
     });
 
-    it('keeps what it depends on when the delete of that record failed', async () => {
-      failing.add('Pol');
+    it.each(['failed', 'was skipped'])('keeps what it depends on when the delete of that record %s', async (how) => {
+      (how === 'failed' ? failing : skipping).add('Pol');
       const result = await deploy(makeEngine(), {
         removed: ['H', 'Pol', 'Other'],
         superseded: ['Pol-1'],
@@ -580,6 +583,33 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'Pol']);
       expect(result.actualCounts['deleteSkipped']).toBe(2);
       expect(listed(result)).toEqual(['Pol-1']);
+    });
+
+    it.each([
+      ['AWS::Test::Old', ['Kept'], 0],
+      ['Custom::Old', ['H', 'Kept'], 1],
+    ])('a %s copy whose own delete failed leaves %j', async (resourceType, left, skipped) => {
+      failing.add('Replaced');
+      const result = await deploy(makeEngine(), {
+        removed: ['H', 'Pol'],
+        superseded: ['Pol-1'],
+        oldCopy: () => ({ resourceType, dependencies: ['H'] }),
+      });
+      expect(deletes().slice(0, 2)).toEqual(['delete Pol', 'delete Replaced']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(left);
+      expect(result.actualCounts['deleteSkipped']).toBe(skipped);
+      expect(listed(result)).toEqual(['Pol-1']);
+    });
+
+    it('goes last when nothing it uses is recorded', async () => {
+      const result = await deploy(makeEngine(), {
+        removed: ['Other', 'Pol', 'Third'],
+        deps: { Third: ['Other'] },
+        superseded: ['Pol-1'],
+        oldCopy: uses({}),
+      });
+      expect(deletes().at(-1)).toBe('delete Replaced');
+      expect(listed(result)).toEqual([]);
     });
 
     it('holds no removal for a record the template keeps', async () => {
@@ -594,14 +624,15 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     });
 
     it.each([
-      ['what it depends on needs that record', ['H', 'Pol'], { H: ['Pol'] }, { 'Pol-1': ['H'] }],
+      ['what it depends on needs that record', ['H', 'Pol'], { H: ['Pol'] }, { 'Pol-1': ['H'] }, ['Pol-1']],
       [
         'two copies wait across each other',
         ['H1', 'H2', 'P1', 'P2'],
         { H1: ['P2'], H2: ['P1'] },
         { 'P1-1': ['H1'], 'P2-1': ['H2'] },
+        ['P2-1'],
       ],
-    ])('never keeps a removal where %s', async (_what, removed, deps, copies) => {
+    ])('never keeps a removal where %s', async (_what, removed, deps, copies, left) => {
       const result = await deploy(makeEngine(), {
         removed,
         deps: deps as unknown as Record<string, string[]>,
@@ -610,7 +641,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       });
       expect(deletes()).toEqual(expect.arrayContaining(removed.map((id) => `delete ${id}`)));
       expect(result.actualCounts['deleteSkipped']).toBe(0);
-      expect(listed(result).length).toBeGreaterThan(0);
+      expect(listed(result)).toEqual(left);
     });
 
     it("stays pending on a nested child's row when that record went after its turn", async () => {

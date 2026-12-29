@@ -142,9 +142,12 @@ export function scheduleSupersededDeletes(
     for (const id of after) upper = Math.min(upper, stepOf.get(id)!);
     for (const id of before) lower = Math.max(lower, stepOf.get(id)! + 1);
     lowerOf.set(row, lower);
-    // Naming nothing it uses, a waiting custom resource may still need a handler: as early as it can.
+    // Its handler may need what no record names (its permissions): as early as it can, unless
+    // another old copy goes first.
     const early =
-      after.size === 0 && isCustomResourceType(row.state.resourceType) && waiting.has(row);
+      waiting.has(row) &&
+      isCustomResourceType(row.state.resourceType) &&
+      !rows.some((other) => dependencies.get(other)!.has(row));
     slot.set(row, lower > upper ? last : early ? lower : upper);
     if (lower > upper) atEnd.add(row);
   }

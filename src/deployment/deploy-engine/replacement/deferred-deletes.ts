@@ -54,8 +54,8 @@ export interface CleanupRemovals {
   readonly removals: readonly CleanupRemoval[];
   readonly order: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unsent: (logicalIds: readonly string[]) => void;
-  /** Whether this pass took the removal's turn and kept its record. */
-  readonly wasKept: (logicalId: string) => boolean;
+  /** Whether this pass is done with the removal, deleted or not. */
+  readonly finished: (logicalId: string) => boolean;
 }
 
 export interface NestedCleanups extends NestedCleanupRows {
