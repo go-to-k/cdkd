@@ -225,6 +225,9 @@ export function createCrossStackWriterLoader(
           physicalId: entry.physicalId,
           properties: entry.properties ?? {},
           attributes: entry.attributes ?? {},
+          ...(entry.observedProperties !== undefined && {
+            observedProperties: entry.observedProperties,
+          }),
         };
       }
       if (damaged) unreadable.push(label);

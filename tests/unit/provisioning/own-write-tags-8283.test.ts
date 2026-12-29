@@ -172,6 +172,32 @@ describe('the removal note round trip (#8283)', () => {
     expect(takeOwnWriteRemovals('AWS::EC2::Instance', 'i-1')).toBeUndefined();
   });
 
+  it('an IAM user: TagUser notes only the tags it did not send, which keep the earlier baseline', async () => {
+    const provider = new IAMUserGroupProvider();
+    (provider as unknown as { ownWriteRereadDelaysMs: number[] }).ownWriteRereadDelaysMs = [];
+    const log = { warn: vi.fn(), debug: vi.fn(), value: (s: string) => s };
+    const pair = (Key: string, Value: string) => ({ Key, Value });
+    const declared = [pair('color', 'blue'), pair('team', 'core')];
+    await (
+      provider as unknown as {
+        applyUserTagDiff: (...args: unknown[]) => Promise<void>;
+      }
+    ).applyUserTagDiff('bob', 'AWS::IAM::User', 'L', [pair('color', 'red'), pair('team', 'core')], declared, log);
+    // The read lags: it shows the color from before.
+    mockSend.mockImplementation((command: unknown) =>
+      Promise.resolve(
+        command instanceof GetUserCommand
+          ? { User: { UserName: 'bob', Path: '/', Tags: [pair('color', 'red'), pair('team', 'hand')] } }
+          : {}
+      )
+    );
+    const read = (await provider.readCurrentState('bob', 'L', 'AWS::IAM::User', { Tags: declared }, {
+      afterOwnWrite: true,
+      previousBaseline: { Tags: [pair('color', 'red'), pair('team', 'accepted')] },
+    })) as Record<string, unknown>;
+    expect(read['Tags']).toEqual([pair('color', 'blue'), pair('team', 'accepted')]);
+  });
+
   it('an IAM user: UntagUser notes the key, the capture leaves it out and keeps the rest', async () => {
     const provider = new IAMUserGroupProvider();
     (provider as unknown as { ownWriteRereadDelaysMs: number[] }).ownWriteRereadDelaysMs = [];

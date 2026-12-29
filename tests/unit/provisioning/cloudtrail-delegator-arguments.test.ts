@@ -83,6 +83,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['core', 'refuseCreate', 'createPreflight', 4],
   ['core', 'wrapCaughtError', 'wrapCaughtError', 3],
   ['delete', 'delete', 'deleteImpl', 5],
+  ['read-state', 'canonicalizeDriftPair', 'canonicalizeDriftPair', 4],
   ['read-state', 'import', 'importImpl', 1],
   ['read-state', 'readCurrentState', 'readCurrentState', 3],
   ['read-state', 'readResourceAbsence', 'readResourceAbsence', 3],

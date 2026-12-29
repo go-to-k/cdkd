@@ -7,6 +7,8 @@ export interface InRunConsumers {
   exempts(consumerKey: string, exportNames: readonly string[]): boolean;
   /** In this run, though maybe not exempt. */
   has(consumerKey: string): boolean;
+  /** Deploys in this run, and only after the producer. */
+  runsAfter(consumerKey: string): boolean;
 }
 
 export interface InRunImports {
@@ -52,6 +54,10 @@ export function inRunConsumersOf<S>(
   };
   return (producer) => ({
     has: (consumerKey) => byKey.has(consumerKey),
+    runsAfter: (consumerKey) => {
+      const consumer = byKey.get(consumerKey);
+      return consumer !== undefined && upstreamOf(consumer, new Set()).has(producer);
+    },
     exempts: (consumerKey, exportNames) => {
       const consumer = byKey.get(consumerKey);
       if (consumer === undefined || consumer === producer) return false;

@@ -8,11 +8,8 @@ import {
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { markRethrownDeleteFailure } from '../../../provisioning/protection-refusal.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
-import {
-  refuseRemovingOrphanReadersCopy,
-  replayStackMask,
-  withReplayDeletePrinting,
-} from '../replay-scope.js';
+import { refuseRemovingOrphanReadersCopy, replayStackMask } from '../replay-scope.js';
+import { confirmsRemoval, sendGatedDelete } from '../delete-gate.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import { reverseReplacementNewHoldsName } from '../../replacement-name-holder.js';
 import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
@@ -44,13 +41,8 @@ import {
   describedPhysicalIdPointer,
   collisionLine,
 } from '../messages.js';
-import {
-  createWithRollbackRetry,
-  deleteWithRollbackRetry,
-  preflightWithRollbackRetry,
-} from '../replay-retry.js';
+import { createWithRollbackRetry, preflightWithRollbackRetry } from '../replay-retry.js';
 import type { ReplayOpScope } from '../replay-scope.js';
-import { markedReplayDelete } from '../replay-delete-marks.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
@@ -111,41 +103,45 @@ export async function recreateOldResource(
       secrets,
       ctx.logOnlyNeedlesFor?.(op.logicalId),
     ]);
-    const sendDeleteNewFirst = () => {
-      ctx.noteSending?.(op.logicalId);
-      return withReplayDeletePrinting(s, () =>
-        deleteNewFirstRoute.provider.delete(
-          op.logicalId,
-          current.physicalId,
+    const deleteNewFirst = await sendGatedDelete({
+      target: {
+        kind: 'new-copy',
+        logicalId: op.logicalId,
+        physicalId: current.physicalId,
+        resourceType: current.resourceType,
+        properties: current.properties,
+        provisionedBy: current.provisionedBy,
+      },
+      registry: s.movedIdCleanups,
+      provider: deleteNewFirstRoute.provider,
+      resourceType: op.resourceType,
+      properties: newFirstDeleteProps,
+      context: {
+        expectedRegion: ctx.region,
+        maskStackSecretNames: replayStackMask(s),
+        ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
+        ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+        deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+        stackHoldersStillAttached: true,
+        ...recreatedAsContext(op.resourceType, replayCreateProps()),
+        recordedAttributes: newCopyDeleteAttributes(
           op.resourceType,
-          newFirstDeleteProps,
-          {
-            expectedRegion: ctx.region,
-            maskStackSecretNames: replayStackMask(s),
-            ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
-            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-            stackHoldersStillAttached: true,
-            ...recreatedAsContext(op.resourceType, replayCreateProps()),
-            recordedAttributes: newCopyDeleteAttributes(
-              op.resourceType,
-              current.attributes,
-              op.oldDeletedBeforeCreate,
-              op.previousState?.attributes
-            ),
-            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-            recordedNoEchoLeaves: current.noEchoLeaves,
-            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-            recordedCustomResourceStackId: current.customResourceStackId,
-            ...owedDeleteContext(current),
-            maskSecrets: mask,
-          }
-        )
-      );
-    };
-    const deleteNewFirst = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-      deleteWithRollbackRetry(deleteNewFirstRoute.provider, sendDeleteNewFirst, op.logicalId, s)
-    ).catch((error: unknown) => {
+          current.attributes,
+          op.oldDeletedBeforeCreate,
+          op.previousState?.attributes
+        ),
+        recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+        recordedNoEchoLeaves: current.noEchoLeaves,
+        recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+        recordedCustomResourceStackId: current.customResourceStackId,
+        ...owedDeleteContext(current),
+        maskSecrets: mask,
+      },
+      printing: s,
+      retry: s,
+      marks: { marks: ctx.deleteMarks },
+      beforeSend: () => ctx.noteSending?.(op.logicalId),
+    }).catch((error: unknown) => {
       throw markRethrownDeleteFailure(error, current.physicalId);
     });
     throwIfDeleteSkipped(
@@ -157,7 +153,7 @@ export async function recreateOldResource(
     );
     getStackRecords()?.ccCreateKeys?.confirmDeleted(op.logicalId, current);
     delete stateResources[op.logicalId];
-    noteDeletedCopy(stateResources, op, 'first');
+    if (confirmsRemoval(deleteNewFirst)) noteDeletedCopy(stateResources, op, 'first');
     await afterOp?.(op.logicalId);
     await deleteNewFirstRoute.provider.waitForNameReleased?.(
       op.logicalId,

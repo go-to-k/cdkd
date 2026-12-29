@@ -173,6 +173,12 @@ export interface DeployEngineOptions {
 
   approveDeployment?: DeploymentApprover;
 
+  /**
+   * Set only on the dry run that plans a nested stack for its parent: called with the outputs whose
+   * published values the plan keeps, and those values. Always overwritten for a child.
+   */
+  onOutputsPlanned?: ((staying: ReadonlyMap<string, unknown>) => void) | undefined;
+
   /** Must not be inherited by nested children: the spread site sets it to `undefined`. */
   onDestructivePlan?:
     | ((

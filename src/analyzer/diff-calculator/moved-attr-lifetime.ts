@@ -29,6 +29,8 @@ const UPDATE_TIME = status('an update timestamp');
 const GREENGRASS_VERSION = staysUsable(
   'Greengrass keeps every definition version; an update adds one beside them'
 );
+const DLM_COPY_SETTING = status('a cross-Region copy setting');
+const IDENTITY_STORE = staysUsable('another resource: the previous identity store still exists');
 const REVISION_TOKEN = status('an optimistic-concurrency revision token, not a handle');
 
 export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
@@ -160,6 +162,15 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     CloneUrlHttp: takenAway('UpdateRepositoryName renames it; the old URL names nothing'),
     CloneUrlSsh: takenAway('UpdateRepositoryName renames it; the old URL names nothing'),
   },
+  'AWS::DLM::LifecyclePolicy': {
+    'PolicyDetails.CrossRegionCopyConfiguration': DLM_COPY_SETTING,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval': DLM_COPY_SETTING,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval': DLM_COPY_SETTING,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit': DLM_COPY_SETTING,
+    'PolicyDetails.CrossRegionCopyConfiguration.Destinations': DLM_COPY_SETTING,
+  },
+  'AWS::IAM::OIDCProvider': { IdentityStoreArn: IDENTITY_STORE },
+  'AWS::IAM::SAMLProvider': { IdentityStoreArn: IDENTITY_STORE },
   'AWS::DocDB::DBCluster': {
     ServerlessV2PlatformVersion: status('a platform level'),
     PortAsString: PORT,
@@ -251,6 +262,11 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     StateMachineRevisionId: staysUsable(
       'a published version keeps its own ARN; the one reader of a revision id, `AWS::StepFunctions::StateMachineVersion.StateMachineRevisionId`, is create-only'
     ),
+  },
+  'AWS::ServiceCatalog::CloudFormationProduct': {
+    ProvisioningArtifactIds: takenAway('an update deletes the artifact it replaced (#9627)'),
+    ProvisioningArtifactNames: status('the labels of the artifacts'),
+    ProductName: status('a label; readers hold the product id'),
   },
   'AWS::WAFv2::WebACL': { Capacity: status('a computed capacity') },
   'AWS::Greengrass::ConnectorDefinition': { LatestVersionArn: GREENGRASS_VERSION },

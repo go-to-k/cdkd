@@ -720,7 +720,8 @@ export async function deleteThroughCloudControl(
           logicalId,
           physicalId,
           falseNotFoundResends,
-          refusedBuiltInObjectType(resourceType, physicalId, error)
+          refusedBuiltInObjectType(resourceType, physicalId, error),
+          error
         );
         if (notFound === 'resend') {
           falseNotFoundResends++;

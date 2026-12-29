@@ -166,6 +166,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'sent',
     why: 'The re-create sent the previous record; it records what that create sent.',
   },
+  'src/deployment/rollback-executor/moved-id-readers.ts#attemptReader': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's attempt as a reader the moved-id cleanup asks, never saved.",
+  },
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts#withMovedDependencies': {
     sites: 1,
     kind: 'rename',
@@ -190,6 +195,51 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     sites: 1,
     kind: 'sent',
     why: 'The values the rollback update just sent.',
+  },
+  'src/deployment/rollback-executor/left-live-new-copies.ts#copyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A deferred new copy's fallback record as a reader the left-live registry holds, never saved.",
+  },
+  'src/deployment/rollback-executor/left-live-seed.ts#madeCopyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A completed op's copy as the left-live registry seeds it, never saved.",
+  },
+  'src/deployment/rollback-executor/left-live-seed.ts#failedCopyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's copy as the left-live registry seeds it, never saved.",
+  },
+  'src/deployment/rollback-executor/attempt-reads.ts#attemptReadsReader': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed update's sent leaves as the registry entry its reads hold by, never saved.",
+  },
+  'src/deployment/rollback-executor/attempt-reads.ts#attemptCopy': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed update's attempt as the copy whose reads the journal saves; only the reads are saved.",
+  },
+  'src/deployment/rollback-executor/delete-gate.ts#copyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A gated delete's target as the registry compares it, never saved.",
+  },
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#noteRetainedCreate': {
+    sites: 1,
+    kind: 'transient',
+    why: 'A Retain-kept failed CREATE with no record, as a policy copy of the registry, never saved.',
+  },
+  'src/deployment/rollback-executor/delete-gate.ts#registryHolders': {
+    sites: 1,
+    kind: 'transient',
+    why: 'The restored attributes a moved-off verdict compares against, never saved.',
+  },
+  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts#deleteMarkedRecreate': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed re-create's leftover as a reader the left-live registry holds, never saved.",
   },
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts#finishReverseReplacement': {
     sites: 1,

@@ -6,6 +6,7 @@ import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-pro
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
 import { withAliasesPrevious, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import { dropDeclaredReadOnlyPaths } from '../provisioning/cc-declared-read-only-paths.js';
+import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
 import { sentAsRead } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { ignoredReadOnlyPaths } from '../provisioning/cloud-control/declared-read-only.js';
 import {
@@ -329,6 +330,10 @@ function withAttemptedTags(
   return [...((recorded as unknown[] | undefined) ?? []), ...removable];
 }
 
+/** AWS answers a number or a boolean of the template as text, and a value left out as an empty one. */
+const tagText = (value: unknown): string =>
+  typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
+
 export function tagsHeld(desired: unknown, live: unknown): boolean {
   const asMap = (value: unknown): Map<string, unknown> | undefined => {
     if (value === undefined || value === null) return new Map();
@@ -349,9 +354,9 @@ export function tagsHeld(desired: unknown, live: unknown): boolean {
   const have = asMap(live);
   if (want === undefined || have === undefined) return false;
   for (const [key, value] of want) {
-    if (!have.has(key) || JSON.stringify(have.get(key)) !== JSON.stringify(value)) return false;
+    if (!have.has(key) || tagText(have.get(key)) !== tagText(value)) return false;
   }
-  return true;
+  return tagFlagsHeld(desired, live);
 }
 
 function sentFold(

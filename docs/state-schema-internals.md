@@ -289,14 +289,27 @@ orphaned segments, a successful deploy whose journal delete failed, or one that
 keeps only the resources a failed CREATE made that it could not delete) leaves the
 ids of its completed ops on the nearest older
 segment (`supersededLogicalIds`, additive, no `journalVersion` bump), so the
-attempt a reverted adoption consumed does not count again. A rollback also saves
+attempt a reverted adoption consumed does not count again. The ones whose record the
+rollback put back are also named in `restoredRecords`, with a digest of that record
+(`ownRestoredRecords` on a replayed nested segment that stays journaled; both
+additive). While the record still has that digest, the id does not stop an older
+segment's rollback. A rollback also saves
 on the segment it replays the old-to-new ids of the copies it re-created
 (`recreatedCopies`, before each state save), and records the copies its ops left
 in the record as the older segment's `heldCopies`, which no older op treats as its
 own copy: `cdkd rollback` in the pop's own write, a nested child through
 `leftCopies` on the replayed segment, which the drop folds in. Removing a segment
 carries `recreatedCopies` onto the older one too (#9446; all additive, no
-`journalVersion` bump). `cdkd import` writes the
+`journalVersion` bump). Before each state save, and before a segment is removed,
+a rollback also saves on it which resources it left in AWS while they read a
+custom resource's id (`leftLiveReads`: logical ids and that physical id only),
+and, for each copy a failure (not a policy) left, every copy of the logical ids
+it reads (`leftBy`: that copy's logical id, physical id and type, and for a custom resource or a type whose id is shared only the property that tells two copies apart and its route; on the copy's own entry, the logical ids it reads), added to what
+the segment holds. Before a segment is removed, it also saves those of a copy the
+rollback knows only because that segment says it may exist, unless a record or a
+listed row names it. Removing it carries them onto the older one, so a re-run keeps
+that id, and a delete those copies read (#9515, #9656, additive). A segment whose reads cannot be saved
+is not removed. `cdkd import` writes the
 journal too: before its state write, it records each resource it adopts, as its
 logical id, physical id and type, on every segment holding an op of that logical id
 (`importedResources`, additive, no `journalVersion` bump), and supersedes each

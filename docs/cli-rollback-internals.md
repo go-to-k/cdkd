@@ -45,7 +45,7 @@ applies to `--revert-failed` and to the automatic rollback.
 | --- | --- |
 | UPDATE | Force-reverted to its pre-deploy properties. The journal records the *attempted* properties, so patch-based providers generate a real undo diff. When they never reached the resource (cdkd refused the update before sending it, or they went only to a replacement copy), the revert compares the pre-deploy record with itself instead. When the replacement's delete of the old resource failed and cdkd cannot prove that it changed nothing, a resource that still exists is not reverted: the operation fails and stays in the journal. |
 | UPDATE that was a replacement whose new resource was made and then failed (journaled beside it, see below) | Never force-reverted: the update applied nothing to the old resource. When the replacement created first, the old resource is untouched and nothing is done. When it deleted the old resource first, the old one is re-created (next row); a journal written without that fact only warns (exit `2`) that the resource state records is gone, and a `cdkd destroy` drops the record. The new resource's own entry is acted on, and this one is cleared with it on every path, so a later `--revert-failed` never sees it alone. |
-| UPDATE that was a replacement which deleted the old resource before its create failed: a type CloudFormation replaces delete-first (an `AWS::EC2::EIPAssociation`, `SubnetRouteTableAssociation` or `VPCGatewayAttachment`) or an `AWS::LakeFormation::DataLakeSettings`, or any type a delete-first route replaced (`--replace` for a custom name, `--recreate-via-*`, the update-unsupported fallback, a provider's own re-create inside its update: `AWS::SNS::Subscription`, `AWS::EC2::Route`, `AWS::EC2::SecurityGroupIngress`) | Re-created from its recorded properties under the same name, with or without `--revert-failed`, as the automatic rollback does; state records the re-created resource. Its data does not come back. A re-run finding a copy an earlier rollback re-created there creates nothing when its AWS-assigned id (such as a role's `RoleId`) matches the one state saved, and refuses unsent when that id holds another resource. A new copy still there holds the re-create back: kept in the journal while its delete is retried, a warned skip when it is retained. |
+| UPDATE that was a replacement which deleted the old resource before its create failed: a type CloudFormation replaces delete-first (an `AWS::EC2::EIPAssociation`, `SubnetRouteTableAssociation` or `VPCGatewayAttachment`) or an `AWS::LakeFormation::DataLakeSettings`, or any type a delete-first route replaced (`--replace` for a custom name, `--recreate-via-*`, the update-unsupported fallback, a provider's own re-create inside its update: `AWS::SNS::Subscription`, `AWS::EC2::Route`, `AWS::EC2::SecurityGroupIngress`) | Re-created from its recorded properties under the same name, with or without `--revert-failed`, as the automatic rollback does; state records the re-created resource. Its data does not come back. A re-run finding a copy an earlier rollback re-created there creates nothing when its AWS-assigned id (such as a role's `RoleId`) matches the one state saved, and refuses unsent when that id holds another resource. A run stopped before it saved is covered by a tag: see [How a re-run knows its own copy](#how-a-re-run-knows-its-own-copy). A new copy still there holds the re-create back: kept in the journal while its delete is retried, a warned skip when it is retained. |
 | UPDATE that changed the resource's `Type` | Skipped with a warning; it was a replacement in flight, and there is no in-place revert of one. |
 | UPDATE whose state record has no usable `physicalId` (a `cdkd deploy` refusal over a hand-edited record still journals the op) | Skipped with a warning (exit `2`); nothing is sent. See [An operation cdkd cannot address](#an-operation-cdkd-cannot-address). |
 | CREATE that recorded a physical id, which state still records | Deleted, honouring its `DeletionPolicy` — see [DeletionPolicy on a rolled-back CREATE](cli-rollback.md#deletionpolicy-on-a-rolled-back-create). |
@@ -130,6 +130,52 @@ that failed, an interrupt, or a state record it could not read, or a legacy
 record with no region, anywhere under the state prefix); it keeps the
 journal (reduced to that entry where it can), warns, and exits `2`
 (`--allow-unaddressed` exits `0`), and the next successful deploy retries it.
+
+## How a re-run knows its own copy
+
+A rollback that re-creates a resource its replacement deleted gets the same name
+back, so a re-run has to tell its own copy from somebody else's. The state record
+and the journal answer that once they are written. A run killed between AWS
+answering the create and the state save has written neither.
+
+For that window, the failed deploy journals a random token, and the re-create
+carries it as the tag `cdkd:rollback-recreate`. A re-run that finds a resource at
+the old name reads its tags:
+
+| The resource there | What the re-run does |
+| --- | --- |
+| Carries the journaled token | Records it and creates nothing. Declared properties AWS does not show, or shows with another value, are sent; an entry someone else added to a list cdkd adds to item by item, such as a role's attached policies, stays. What AWS only takes whole, such as a database's security groups or a role's trust policy, is set to the declared one when cdkd updates the resource |
+| Carries the journaled token, but AWS is still creating it, reports it failed, or cdkd cannot read all of it | Refuses with `ROLLBACK_RECREATE_UNFINISHED` and keeps the journal. Re-run once the resource is ready, or delete it first if it failed |
+| Has no token, or another one | Refuses with `ROLLBACK_RECREATE_ID_HELD` and keeps the journal, when its AWS-assigned id shows it is another resource. A type without such an id sends the create, and the rollback fails with AWS's own "already exists" error |
+
+cdkd removes the tag once the journal, or a recorded AWS-assigned id, proves the
+copy without it, and never records it in state. If cdkd cannot remove it, it
+prints a warning that names the tag: remove it by hand if a later
+`cdkd rollback` does not, or `cdkd drift` keeps reporting it (except on an
+instance profile, whose CloudFormation type has no tags).
+
+One thing a re-run does not redo: a DB cluster restored to a point in time, with no
+declared `BackupRetentionPeriod`, keeps its source's retention when the run was
+killed before cdkd reset it to one day.
+
+The tag is sent for these types, when cdkd creates them through its SDK
+provider: `AWS::DynamoDB::GlobalTable` (on the replica in the stack's region),
+`AWS::DynamoDB::Table`, `AWS::ECR::Repository`,
+`AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup`,
+`AWS::Events::EventBus`, `AWS::GameLift::GameServerGroup`,
+`AWS::IAM::InstanceProfile`, `AWS::IAM::ManagedPolicy`, `AWS::IAM::Role`,
+`AWS::IAM::User`,
+`AWS::Kinesis::Stream`, `AWS::KinesisFirehose::DeliveryStream`,
+`AWS::Lambda::Function`, `AWS::Logs::LogGroup`, `AWS::RDS::DBProxy`,
+`AWS::RDS::DBProxyEndpoint`, `AWS::S3Express::DirectoryBucket`,
+`AWS::S3Tables::TableBucket`, `AWS::S3Vectors::VectorBucket`,
+`AWS::SSM::Document`, and the DB cluster, DB instance and DB subnet group types
+of RDS, DocumentDB and Neptune. Every other type, a resource that already has 50
+tags or its own tag under this key, and a journal written by an older cdkd are
+handled without it: if the re-run is refused, delete the copy by hand, then
+re-run `cdkd rollback`. When AWS denies the tagged create (a role without the
+service's tagging permission) or refuses it over its tags, cdkd sends it once
+more without the tag.
 
 ## Reversing a replacement
 

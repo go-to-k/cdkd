@@ -7,7 +7,7 @@ unlisted: true
 
 # Spec-replacement candidates
 
-Source: `@aws-cdk/aws-service-spec` 0.1.242 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.244 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`), or the
 CloudFormation reference documents as "Updates are not supported" (`not-supported`,
@@ -518,6 +518,7 @@ They yield no candidate (`SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA`).
 | `AWS::Serverless::LayerVersion` | an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it |
 | `AWS::Serverless::SimpleTable` | an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it |
 | `AWS::Serverless::StateMachine` | an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it |
+| `AWS::CDK::Metadata` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTEvents::AlarmModel` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTEvents::DetectorModel` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTEvents::Input` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |

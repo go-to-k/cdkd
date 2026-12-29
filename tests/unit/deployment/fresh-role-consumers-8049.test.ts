@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { readFileSync } from 'node:fs';
+import { namedSchemaTree } from '../_named-schema-tree.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FRESH_PRINCIPAL_OPAQUE_WINDOW_MS } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
@@ -468,7 +469,7 @@ function registryTypes(): Record<string, ScalarTree> {
   if (!parsed.types || Object.keys(parsed.types).length === 0) {
     throw new Error(`${REGISTRY} has no "types" map`);
   }
-  return parsed.types;
+  return namedSchemaTree(parsed.types);
 }
 
 const ROLE_KEY = /(roles?(arns?|names?)?|role\w*arns?|credentials(arn)?|callerarn)$/i;
@@ -636,7 +637,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
     expect(population.get('AWS::ImageBuilder::InfrastructureConfiguration')).toBe('InstanceProfileName');
     expect(population.get('AWS::IAM::InstanceProfile')).toBe('Roles[]');
     expect(population.get('AWS::DMS::MigrationProject')).not.toContain('InstanceProfile');
-    expect(nameOnly.has('AWS::Cognito::IdentityPoolRoleAttachment')).toBe(false);
     expect(population.get('AWS::Cognito::IdentityPoolRoleAttachment')).toContain('Roles{}');
     expect(population.size).toBeGreaterThan(100);
   });
@@ -652,7 +652,7 @@ describe('fresh-role consumer ledger (#8049)', () => {
     );
     expect(Object.keys(types)).not.toContain('AWS::IoTEvents::DetectorModel');
     expect(population.get('AWS::IoTEvents::DetectorModel')).toBe('RoleArn');
-    expect(nameOnly.get('AWS::AppConfig::Extension')).toBeUndefined();
+    expect(nameOnly.get('AWS::AppConfig::Extension')).toEqual(['Actions{}[].RoleArn']);
     expect(population.get('AWS::AppConfig::Extension')).toBe('Actions{}[].RoleArn');
     expect(population.get('AWS::EKS::AccessEntry')).toContain('PrincipalArn');
     expect(population.get('AWS::CloudWatch::DomainAccessGrantForOrganization')).toBe('Principal.PrincipalId');

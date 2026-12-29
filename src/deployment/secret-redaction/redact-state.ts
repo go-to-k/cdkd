@@ -64,7 +64,15 @@ function redactSecretsForStatePasses<T>(
     // Pass `secrets`, never the derived map: a non-empty map marks ssm mixed leaves as public and
     // would persist a decrypted SecureString.
     const failClosed = rules.failClosedOnUncertifiedPositions === true;
-    const refused = refuseUncertifiedReadbackPositions(positioned, source, secrets, failClosed);
+    const refused = refuseUncertifiedReadbackPositions(
+      positioned,
+      source,
+      secrets,
+      failClosed,
+      undefined,
+      undefined,
+      rules.listKeys
+    );
     const derived = deriveReadbackNeedles(bag, source, secrets, rules);
     if (derived === undefined) return refused as T;
     const marks = refuseUncertifiedReadbackPositions(
@@ -73,7 +81,8 @@ function redactSecretsForStatePasses<T>(
       secrets,
       failClosed,
       undefined,
-      true
+      true,
+      rules.listKeys
     );
     return preferPositionDecisions(
       redactForState(bag, { provenance: 'value-scan', secrets: derived.certain }),

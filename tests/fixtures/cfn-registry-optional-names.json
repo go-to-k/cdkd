@@ -1047,6 +1047,13 @@
     "property": "Name"
    }
   ],
+  "AWS::Connect::AnalyticsDashboard": [
+   {
+    "maxLength": 150,
+    "pattern": "^[a-zA-Z0-9\\_\\-]+$",
+    "property": "OwnerId"
+   }
+  ],
   "AWS::Connect::DataLakeAssociation": [
    {
     "maxLength": 12,

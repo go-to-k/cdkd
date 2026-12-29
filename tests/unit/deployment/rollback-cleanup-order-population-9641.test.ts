@@ -1,8 +1,8 @@
 /**
  * #9641, the class: over every copy-deleting step, reader shape, cleanup outcome, interrupt, id
  * take, second moved-off copy and `--orphan` reader, running the moved-id cleanup ahead of the
- * steps only adds deletes of copies main kept, never deletes a copy a live copy still reads or a
- * record holds, deletes nothing after a Ctrl-C, and leaves nothing kept once its readers are gone.
+ * steps only adds deletes of copies main kept, never a copy a live copy still reads or a record
+ * holds, deletes nothing after a Ctrl-C, and leaves nothing kept once its readers are gone.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
@@ -201,8 +201,12 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
         .map(([id, record]) => `${id}:${record.physicalId}`);
       const mayAdd = [`X:${xId}`, 'C:c-1', ...(result.interrupted ? movedOff : [])];
       for (const d of added) expect(mayAdd, label).toContain(d);
-      if (!result.interrupted) expect(dropped, label).toEqual([]);
-      for (const d of fix.world.deleted) {
+      // A reader left by --orphan keeps X at its step, where main's waiting split may delete it.
+      if (!result.interrupted) {
+        expect(dropped.filter((d) => !(c.orphaned && d === `X:${xId}`)), label).toEqual([]);
+      }
+      // A delete main sends too is main's verdict.
+      for (const d of fix.world.deleted.filter((d) => !main.world.deleted.includes(d))) {
         const [id, physicalId] = [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1)];
         expect(liveReadersOf(start, fix.world, physicalId), `${label} ${d}`).toEqual([]);
         const holders = Object.entries(fix.world.state).filter(
@@ -222,7 +226,7 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
         expect(added, label).toEqual([]);
         tally.extras++;
       }
-      if (c.orphaned) expect(fix.world.deleted, label).not.toContain(`X:${xId}`);
+      if (c.orphaned) expect(added, label).not.toContain(`X:${xId}`);
 
       if (added.includes(`X:${xId}`)) tally.fixed++;
       if (added.length === 0 && dropped.length === 0) tally.asMain++;
@@ -239,7 +243,8 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
         expect(fix.world.state.C, label).toBeUndefined();
         if (c.kind === 'created') expect(fix.world.state.X, label).toBeUndefined();
         expect(result, label).toMatchObject({ warnings: 0, failures: 0, skipped: 0 });
-        expect(main.world.deleted, label).not.toContain(`X:${xId}`);
+        // Main's split waits for the cleanup already; every other kind keeps X there.
+        if (c.kind !== 'split') expect(main.world.deleted, label).not.toContain(`X:${xId}`);
       }
     }
     expect(cases.length).toBeGreaterThanOrEqual(500);

@@ -96,6 +96,9 @@ export interface UpdateContext extends SecretMaskingContext {
   /** On a drift revert, whose desired bag is a read-back: what the record's template declares. */
   declaredMembers?: DeclaredMembers | undefined;
 
+  /** The values behind `declaredMembers`. They can be masks or unresolved references: check both. */
+  declaredBag?: Readonly<Record<string, unknown>> | undefined;
+
   revertRecordedImageId?: string | undefined;
 
   /**
@@ -138,6 +141,12 @@ export interface UpdateContext extends SecretMaskingContext {
   changedProperties?: ReadonlySet<string> | undefined;
 
   noEchoOnlyChangedProperties?: ReadonlySet<string> | undefined;
+
+  /**
+   * Properties the record holds as a mask or a reference: either side of the update can show their
+   * value of today instead.
+   */
+  recordSecretProperties?: ReadonlySet<string> | undefined;
 
   keptNoEchoOnlyProperty?: ((propertyName: string) => void) | undefined;
 

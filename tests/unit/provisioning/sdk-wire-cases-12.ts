@@ -2503,6 +2503,10 @@ const ASG_EVERY: Bag = {
   InstanceLifecyclePolicy: { RetentionTriggers: { TerminateHookAbandon: 'retain' } },
 };
 
+/** The registry schema requires the flag, so CloudFormation refuses a tag without it. */
+const ASG_TAG_FLAG =
+  'kept: a tag whose flag left the template keeps the one it had; AWS refuses a tag sent without it (go-to-k/cdkd#9658)';
+
 const ASG_TRAFFIC_TYPE =
   'Type is CloudFormation-required (nestedRequired TrafficSources) and an Identifier names exactly one source kind, so no deployable template drops or changes it on a kept Identifier; the diff attaches and detaches by Identifier (asg/update-lists.ts)';
 
@@ -2627,6 +2631,8 @@ const ASG_CASE: TypeCase = {
         ...asgSilent(ASG_EVERY),
         'update-add:TrafficSources.0.Type': ASG_TRAFFIC_TYPE,
         'update-add:TrafficSources.1.Type': ASG_TRAFFIC_TYPE,
+        'update-remove:Tags.0.PropagateAtLaunch': ASG_TAG_FLAG,
+        'update-remove:Tags.1.PropagateAtLaunch': ASG_TAG_FLAG,
         'update-remove:TrafficSources.0.Type': ASG_TRAFFIC_TYPE,
         'update-remove:TrafficSources.1.Type': ASG_TRAFFIC_TYPE,
       },

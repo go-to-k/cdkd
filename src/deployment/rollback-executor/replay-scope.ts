@@ -16,6 +16,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import {
+  ATTEMPTING,
   orphanRemedy,
   recordRollbackSkip,
   rerunRollbackPhrase,
@@ -54,7 +55,7 @@ export interface ReplayOpScope {
   readonly createdInSegment: ReadonlySet<string>;
   createRollbackRoute: 'sdk' | 'cc-api' | undefined;
   readonly deferral: ReplayDeferral | undefined;
-  readonly movedIdCleanups?: MovedIdCleanupQueue | undefined;
+  readonly movedIdCleanups: MovedIdCleanupQueue;
   readonly readersOnNewCopy?: ((peek?: boolean) => NewCopyReaders) | undefined;
   readonly moves?: ReplayMoves | undefined;
 }
@@ -74,6 +75,10 @@ export interface NewCopyReaders {
   readonly settledListedQueued?: readonly string[] | undefined;
   /** Created resources this replay kept in state, whose record depends on this one. */
   readonly settledKept?: readonly string[] | undefined;
+  /** Copies this replay left live in AWS, recorded nowhere, whose record depends on this one. */
+  readonly settledLeftLive?: readonly string[] | undefined;
+  /** Failed UPDATEs whose revert has not landed and whose attempt may read this one. */
+  readonly settledAttempting?: readonly string[] | undefined;
   /** Failed ops whose copy depending on this one stays, in state or listed. */
   readonly failedCopies?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -89,6 +94,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const listed = new Set(readers.settledListed ?? []);
   const queued = new Set(readers.settledListedQueued ?? []);
   const kept = new Set(readers.settledKept ?? []);
+  const left = new Set(readers.settledLeftLive ?? []);
+  const attempting = new Set(readers.settledAttempting ?? []);
   const failed = new Set(readers.failedCopies ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
@@ -106,9 +113,13 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
                   ? 'listed'
                   : kept.has(id)
                     ? 'kept'
-                    : failed.has(id)
-                      ? 'failed'
-                      : 'later'
+                    : left.has(id)
+                      ? 'left'
+                      : attempting.has(id)
+                        ? 'attempting'
+                        : failed.has(id)
+                          ? 'failed'
+                          : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -129,6 +140,10 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('kept')) {
     return 'which this rollback keeps in state';
   }
+  if (kinds.size === 1 && kinds.has('left')) {
+    return 'whose copy this rollback leaves in AWS without tracking it';
+  }
+  if (kinds.size === 1 && kinds.has('attempting')) return ATTEMPTING;
   if (kinds.size === 1 && kinds.has('queued')) {
     return 'whose copy it moved off is deleted at the end of this rollback unless another resource still reads it';
   }
@@ -143,6 +158,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
     ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
+    ...(kinds.has('left') ? ['with a copy this rollback leaves in AWS untracked'] : []),
+    ...(kinds.has('attempting') ? ['with a failed update this rollback has not reverted'] : []),
     ...(kinds.has('queued')
       ? ['with a moved-off copy this rollback deletes last unless another resource reads it']
       : []),
@@ -156,8 +173,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    finish: () => Promise<void>,
-    keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
+    finish: () => Promise<boolean>,
+    keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined,
+    keepUnlisted: (reason: string, remedy: string) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;

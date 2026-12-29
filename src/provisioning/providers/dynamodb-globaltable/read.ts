@@ -48,6 +48,10 @@ import {
   attachDeclaredReplicaIndexInsights,
   replicaIndexInsightSides,
 } from './replica-index-insights.js';
+import {
+  attachDeclaredReplicationMode,
+  attachDeclaredStreamTags,
+} from './replica-declared-members.js';
 import { attachDeclaredReplicaReadLimits } from './replica-read-limits.js';
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 
@@ -372,6 +376,21 @@ export async function readCurrentState(
             context,
             notRead
           );
+          attachDeclaredReplicationMode.call(
+            this,
+            entry,
+            table.GlobalTableSettingsReplicationMode,
+            properties,
+            context
+          );
+          await attachDeclaredStreamTags.call(this, entry, {
+            client,
+            tableName: tableNameForSubs,
+            logicalId,
+            streamArn,
+            properties,
+            context,
+          });
 
           if (replicaArn) {
             const listTags = async (): Promise<Array<{ Key: string; Value: string }>> =>

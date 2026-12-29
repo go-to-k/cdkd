@@ -41,6 +41,21 @@ NAME_2="${STACK}-name-2"
 NAME_3="${STACK}-name-3"
 NAME_4="${STACK}-name-4"
 NAME_5="${STACK}-name-5"
+NAME_6="${STACK}-name-6"
+NAME_7="${STACK}-name-7"
+NAME_9="${STACK}-name-9"
+# Must match lib/cr-physid-replace-stack.ts.
+HOLDER_ID="Holder"
+HOLDER_2="${STACK}-holder-2"
+HOLDER_9="${STACK}-holder-9"
+LATE_ID="Late"
+LEAF_ID="Leaf"
+KEEPER_ID="Keeper"
+LEAF_A="${ROOT}/leaf-a"
+LEAF_B="${ROOT}/leaf-b"
+KEEPER_A="${STACK}-keeper-a"
+KEEPER_B="${STACK}-keeper-b"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -125,6 +140,12 @@ sweep_stack_functions() {
 cleanup() {
   echo "==> Cleanup: dropping any leftover stack resources, parameters and state"
   set +eu
+  # A background rollback still holds the lock: stop it before the state destroy below.
+  if [ -n "${INT_PID:-}" ]; then
+    kill -TERM "${INT_PID}" 2>/dev/null
+    wait "${INT_PID}" 2>/dev/null
+  fi
+  [ -n "${INT_LOG:-}" ] && rm -f "${INT_LOG}"
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" \
@@ -448,6 +469,612 @@ if [ "${PENDING_2E}" != "0" ]; then
 fi
 echo "    OK: ${READER_ID} back on ${NAME_2}; ${NAME_5} deleted; nothing pending"
 
+echo "==> Phase 2f: --no-rollback redeploy (Name = ${NAME_6}); ${READER_ID}'s update writes ${NAME_6}, then fails"
+aws ssm put-parameter --name "${ROOT}/fail-reader-after" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+set +e
+FR_OUT=$(CDKD_TEST_UPDATE=failed-reader node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+FR_RC=$?
+set -e
+printf '%s\n' "${FR_OUT}"
+FR_TXT=$(printf '%s' "${FR_OUT}" | strip_ansi)
+aws ssm delete-parameter --name "${ROOT}/fail-reader-after" --region "${REGION}" >/dev/null
+if [ "${FR_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the deploy with ${READER_ID} failing succeeded" >&2
+  exit 1
+fi
+if ! grep -qF "cdkd-integ deliberate Reader failure after its write" <<<"${FR_TXT}"; then
+  echo "FAIL: PREMISE not met — ${READER_ID}'s update did not fail after its write" >&2
+  exit 1
+fi
+if [ "$(param_value reader)" != "${NAME_6}" ]; then
+  echo "FAIL: PREMISE not met — ${READER_ID} does not name ${NAME_6} after its failed update" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${READER_ID}" '.resources[$id].properties.Target')" != "${NAME_2}" ]; then
+  echo "FAIL: PREMISE not met — ${READER_ID}'s record does not keep its old Target (${NAME_2})" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — ${CR_ID} moved to ${NAME_6}; ${READER_ID} names it in AWS, its record names ${NAME_2}"
+
+echo "==> Phase 2f: cdkd rollback --orphan ${READER_ID} keeps ${NAME_6}, which the failed update left it naming"
+set +e
+RBF_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --orphan "${READER_ID}" \
+  --force 2>&1)
+RBF_RC=$?
+set -e
+printf '%s\n' "${RBF_OUT}"
+RBF_TXT=$(printf '%s' "${RBF_OUT}" | strip_ansi)
+if [ "${RBF_RC}" -ne 0 ] && [ "${RBF_RC}" -ne 2 ]; then
+  echo "FAIL: the --orphan ${READER_ID} rollback exited ${RBF_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} was not reverted to ${NAME_2}" >&2
+  exit 1
+fi
+if ! grep -qF "moved off (${NAME_6}) is not sent a Delete" <<<"${RBF_TXT}"; then
+  echo "FAIL (#9515): the rollback never said it kept ${NAME_6} for the failed update's reader" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_6}) is not sent a Delete" <<<"${RBF_TXT}" | grep -qF "failed operation of ${READER_ID} may have written it"; then
+  echo "FAIL (#9515): the kept line for ${NAME_6} does not name ${READER_ID}'s failed operation" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_6}) is not sent a Delete" <<<"${RBF_TXT}" | grep -qF "retries the delete, and"; then
+  echo "FAIL (#9515): the kept line for ${NAME_6} does not say the next deploy deletes it" >&2
+  exit 1
+fi
+if param_present "deleted/${NAME_6}"; then
+  echo "FAIL (#9515): the rollback deleted ${NAME_6} while ${READER_ID}'s failed update left it naming it" >&2
+  exit 1
+fi
+if ! param_present "res/${NAME_6}"; then
+  echo "FAIL (#9515): res/${NAME_6} is gone while ${READER_ID} still names it" >&2
+  exit 1
+fi
+echo "    OK: ${NAME_6} kept and live while the --orphan ${READER_ID} names it"
+
+echo "==> Phase 2f: a clean deploy sends the listed ${NAME_6} its Delete"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if ! param_present "deleted/${NAME_6}"; then
+  echo "FAIL (#9515): the clean deploy never sent the listed ${NAME_6} its Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after the clean deploy" >&2
+  exit 1
+fi
+# The --orphan left Reader's record on its old Target, so the clean deploy sends it nothing.
+echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deploy; reset to ${NAME_2}"
+aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
+  --overwrite --region "${REGION}" >/dev/null
+
+ATTEMPT_ID=AttemptTarget
+ATTEMPT_NAME="${ROOT}/attempt-target"
+# A --no-rollback redeploy creates AttemptTarget; Reader's update writes its name, then fails.
+attempt_fail() {
+  aws ssm put-parameter --name "${ROOT}/fail-reader-after" --value yes --type String \
+    --overwrite --region "${REGION}" >/dev/null
+  set +e
+  AT_OUT=$(CDKD_TEST_UPDATE=attempt-created node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --no-rollback \
+    --yes 2>&1)
+  AT_RC=$?
+  set -e
+  printf '%s\n' "${AT_OUT}"
+  AT_TXT=$(printf '%s' "${AT_OUT}" | strip_ansi)
+  aws ssm delete-parameter --name "${ROOT}/fail-reader-after" --region "${REGION}" >/dev/null
+  if [ "${AT_RC}" -eq 0 ]; then
+    echo "FAIL: PREMISE not met — the deploy with ${READER_ID} failing succeeded" >&2
+    exit 1
+  fi
+  if ! grep -qF "cdkd-integ deliberate Reader failure after its write" <<<"${AT_TXT}"; then
+    echo "FAIL: PREMISE not met — ${READER_ID}'s update did not fail after its write" >&2
+    exit 1
+  fi
+  if [ "$(param_value reader)" != "${ATTEMPT_NAME}" ]; then
+    echo "FAIL: PREMISE not met — ${READER_ID} does not name ${ATTEMPT_NAME} after its failed update" >&2
+    exit 1
+  fi
+  if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources[$id].physicalId')" != "${ATTEMPT_NAME}" ]; then
+    echo "FAIL: PREMISE not met — state does not record ${ATTEMPT_ID} as ${ATTEMPT_NAME}" >&2
+    exit 1
+  fi
+  echo "    OK: PREMISE — ${ATTEMPT_ID} created; ${READER_ID} names it in AWS after its failed update"
+}
+
+echo "==> Phase 2i: --no-rollback redeploy creates AttemptTarget; ${READER_ID}'s update writes its name, then fails"
+attempt_fail
+
+echo "==> Phase 2i: cdkd rollback without --revert-failed keeps ${ATTEMPT_ID}, which the unreverted ${READER_ID} names"
+set +e
+RBA_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+RBA_RC=$?
+set -e
+printf '%s\n' "${RBA_OUT}"
+RBA_TXT=$(printf '%s' "${RBA_OUT}" | strip_ansi)
+if [ "${RBA_RC}" -ne 0 ] && [ "${RBA_RC}" -ne 2 ]; then
+  echo "FAIL: the rollback exited ${RBA_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+RBA_KEPT=$(grep -F "keeping created ${ATTEMPT_ID}" <<<"${RBA_TXT}" || true)
+if [ -z "${RBA_KEPT}" ]; then
+  echo "FAIL (#9667): the rollback never said it kept ${ATTEMPT_ID}" >&2
+  exit 1
+fi
+if ! grep -qF "${READER_ID}, whose failed update this rollback has not reverted" <<<"${RBA_KEPT}"; then
+  echo "FAIL (#9667): the kept line for ${ATTEMPT_ID} does not name ${READER_ID}'s unreverted update" >&2
+  exit 1
+fi
+if ! param_present attempt-target; then
+  echo "FAIL (#9667): the rollback deleted ${ATTEMPT_NAME} while ${READER_ID} names it" >&2
+  exit 1
+fi
+echo "    OK: ${ATTEMPT_ID} kept and live while ${READER_ID}'s failed update names it"
+
+# Without --revert-failed the journal goes with Reader's failed op, so only a deploy is left.
+echo "==> Phase 2i: a clean deploy converges the stack the rollback left; ${ATTEMPT_ID} leaves the template"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources | has($id)')" != "false" ]; then
+  echo "FAIL: state still records ${ATTEMPT_ID} after the clean deploy" >&2
+  exit 1
+fi
+# Reader's record kept its old configuration, so the clean deploy sends it nothing.
+echo "    NOTE: ${READER_ID} names '$(param_value reader)' after the clean deploy; reset to ${NAME_2}"
+aws ssm put-parameter --name "${ROOT}/reader" --value "${NAME_2}" --type String \
+  --overwrite --region "${REGION}" >/dev/null
+
+echo "==> Phase 2i: the same failed deploy again, for a rollback that passes --revert-failed"
+attempt_fail
+
+echo "==> Phase 2i: cdkd rollback --revert-failed reverts ${READER_ID}, then deletes ${ATTEMPT_ID}"
+set +e
+RBR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --revert-failed \
+  --force 2>&1)
+RBR_RC=$?
+set -e
+printf '%s\n' "${RBR_OUT}"
+if [ "${RBR_RC}" -ne 0 ]; then
+  echo "FAIL: the --revert-failed rollback exited ${RBR_RC}, expected 0" >&2
+  exit 1
+fi
+if [ "$(param_value reader)" != "${NAME_2}" ]; then
+  echo "FAIL (#9667): ${READER_ID} names '$(param_value reader)' after its revert, expected ${NAME_2}" >&2
+  exit 1
+fi
+assert_gone "${ATTEMPT_NAME} survived the rollback after ${READER_ID}'s revert landed (#9667)" \
+  aws ssm get-parameter --name "${ATTEMPT_NAME}" --region "${REGION}"
+if [ "$(state_json | jq -r --arg id "${ATTEMPT_ID}" '.resources | has($id)')" != "false" ]; then
+  echo "FAIL (#9667): state still records ${ATTEMPT_ID} after the rollback deleted it" >&2
+  exit 1
+fi
+echo "    OK: ${READER_ID} back on ${NAME_2}; ${ATTEMPT_ID} deleted once its revert landed"
+
+echo "==> Phase 2h: ${HOLDER_ID}, a custom resource reading ${CR_ID}'s id, is created as ${HOLDER_2}"
+CDKD_TEST_UPDATE=holder-base node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" != "0" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${HOLDER_ID} as ${HOLDER_2} without a NoEcho leaf" >&2
+  exit 1
+fi
+
+echo "==> Phase 2h: --no-rollback redeploy (Name = ${NAME_9}); ${HOLDER_ID} moves to ${HOLDER_9} with a NoEcho Secret, reading ${NAME_9}"
+set +e
+HM_OUT=$(CDKD_TEST_UPDATE=holder-move node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+HM_RC=$?
+set -e
+printf '%s\n' "${HM_OUT}"
+if [ "${HM_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the deploy with Gate failing succeeded" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_9}" ] ||
+  [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_9}" ] ||
+  [ "$(param_value "holder/${HOLDER_9}")" != "${NAME_9}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_ID} is not on ${HOLDER_9} reading ${NAME_9} with a NoEcho leaf" >&2
+  exit 1
+fi
+# The rollback's Delete of the id Holder moves off fails, so the id stays live.
+aws ssm put-parameter --name "${ROOT}/block-holder-delete" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+echo "    OK: PREMISE — ${HOLDER_ID} on ${HOLDER_9} (Delete blocked), ${CR_ID} on ${NAME_9}"
+
+echo "==> Phase 2h: cdkd rollback keeps ${NAME_9}, which ${HOLDER_9}, left live with no record, still reads"
+# --revert-failed: Gate's failed update, left unreverted, would hold every id of Holder it orders
+# after, and the id Holder moves off would never be sent its Delete.
+set +e
+HR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --revert-failed \
+  --force 2>&1)
+HR_RC=$?
+set -e
+printf '%s\n' "${HR_OUT}"
+HR_TXT=$(printf '%s' "${HR_OUT}" | strip_ansi)
+aws ssm delete-parameter --name "${ROOT}/block-holder-delete" --region "${REGION}" >/dev/null
+if [ "${HR_RC}" -ne 0 ] && [ "${HR_RC}" -ne 2 ]; then
+  echo "FAIL: the rollback exited ${HR_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ] ||
+  [ "$(state_json | jq -r --arg id "${HOLDER_ID}" '.resources[$id].physicalId')" != "${HOLDER_2}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} and ${HOLDER_ID} were not reverted to ${NAME_2} and ${HOLDER_2}" >&2
+  exit 1
+fi
+# The route under test: the moved-off id's Delete failed, and no entry lists it.
+if ! grep -qF "deleting the physical id it moved off (${HOLDER_9}) failed" <<<"${HR_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not leave ${HOLDER_9} behind a failed Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg h "${HOLDER_9}" '[(.supersededResources // [])[] | select(.state.physicalId == $h)] | length')" != "0" ]; then
+  echo "FAIL: PREMISE not met — ${HOLDER_9} is listed in supersededResources" >&2
+  exit 1
+fi
+if param_present "deleted/${NAME_9}"; then
+  echo "FAIL (#9651): the rollback deleted ${NAME_9} while ${HOLDER_9}, left live, still reads it" >&2
+  exit 1
+fi
+if ! param_present "res/${NAME_9}"; then
+  echo "FAIL (#9651): res/${NAME_9} is gone while ${HOLDER_9} still reads it" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_9}) is not sent a Delete" <<<"${HR_TXT}" | grep -qF "${HOLDER_ID} still reads it"; then
+  echo "FAIL (#9651): no kept line for ${NAME_9} names ${HOLDER_ID} as still reading it" >&2
+  exit 1
+fi
+echo "    OK: ${NAME_9} kept and live while ${HOLDER_9}, left live with no record, reads it"
+
+echo "==> Phase 2h: delete what the rollback left untracked; a clean deploy removes ${HOLDER_ID}"
+aws ssm delete-parameter --name "${ROOT}/holder/${HOLDER_9}" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/res/${NAME_9}" --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if ! param_present "deleted/${HOLDER_2}"; then
+  echo "FAIL: the clean deploy never sent ${HOLDER_2} its Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after Phase 2h's clean deploy" >&2
+  exit 1
+fi
+echo "    OK: Phase 2h left nothing behind"
+
+echo "==> Phase 2i: ${KEEPER_ID} reads ${LEAF_ID}, an SSM parameter, as ${KEEPER_A} reading ${LEAF_A}"
+CDKD_TEST_UPDATE=leftover-base node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_A}" ] ||
+  [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '.resources[$id].physicalId')" != "${KEEPER_A}" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${LEAF_ID} as ${LEAF_A} and ${KEEPER_ID} as ${KEEPER_A}" >&2
+  exit 1
+fi
+
+echo "==> Phase 2i: two failed deploys: ${LEAF_ID} is replaced by ${LEAF_B}, then ${KEEPER_ID} moves to ${KEEPER_B} reading it"
+for round in leftover-leaf leftover-keeper; do
+  set +e
+  LO_OUT=$(CDKD_TEST_UPDATE="${round}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --no-rollback \
+    --force-stateful-recreation \
+    --yes 2>&1)
+  LO_RC=$?
+  set -e
+  printf '%s\n' "${LO_OUT}"
+  if [ "${LO_RC}" -eq 0 ]; then
+    echo "FAIL: PREMISE not met — the ${round} deploy with Gate failing succeeded" >&2
+    exit 1
+  fi
+done
+if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_B}" ] ||
+  [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '.resources[$id].physicalId')" != "${KEEPER_B}" ] ||
+  [ "$(param_value "holder/${KEEPER_B}")" != "${LEAF_B}" ] ||
+  [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
+  echo "FAIL: PREMISE not met — ${KEEPER_ID} is not on ${KEEPER_B} reading ${LEAF_B} with a NoEcho leaf" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — ${LEAF_ID} on ${LEAF_B}, ${KEEPER_ID} on ${KEEPER_B}, two segments"
+
+echo "==> Phase 2i: cdkd rollback, interrupted while it reverts ${KEEPER_ID}, leaves ${KEEPER_B} live with no record"
+aws ssm put-parameter --name "${ROOT}/slow-keeper" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+gone_probe aws ssm get-parameter --name "${ROOT}/release-keeper" --region "${REGION}" || {
+  echo "FAIL: PREMISE not met — ${ROOT}/release-keeper exists before the interrupt" >&2
+  exit 1
+}
+INT_LOG=$(mktemp)
+INT_PID=""
+node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force >"${INT_LOG}" 2>&1 &
+INT_PID=$!
+waited=0
+until param_present pausing-keeper; do
+  if ! kill -0 "${INT_PID}" 2>/dev/null || [ "${waited}" -ge 180 ]; then
+    cat "${INT_LOG}"
+    echo "FAIL: PREMISE not met — the rollback never reached ${KEEPER_ID}'s slow revert" >&2
+    exit 1
+  fi
+  sleep 2
+  waited=$((waited + 2))
+done
+# Keeper's revert is held until release-keeper exists: the interrupt is in before it returns, so
+# the cleanup sends the id it moves off nothing, and the older segment is not replayed.
+kill -TERM "${INT_PID}" 2>/dev/null || true
+sleep 2
+aws ssm put-parameter --name "${ROOT}/release-keeper" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+INT_RC=0
+wait "${INT_PID}" || INT_RC=$?
+INT_PID=""
+LR_TXT=$(strip_ansi <"${INT_LOG}")
+rm -f "${INT_LOG}"
+printf '%s\n' "${LR_TXT}"
+aws ssm delete-parameter --name "${ROOT}/slow-keeper" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/release-keeper" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/pausing-keeper" --region "${REGION}" >/dev/null
+if [ "${INT_RC}" -eq 0 ] || ! grep -qF "Rollback interrupted. Journal preserved" <<<"${LR_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not stop on the interrupt (exit ${INT_RC})" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '.resources[$id].physicalId')" != "${KEEPER_A}" ] ||
+  [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_B}" ] ||
+  [ "$(state_json | jq -r --arg k "${KEEPER_B}" '[(.supersededResources // [])[] | select(.state.physicalId == $k)] | length')" != "0" ] ||
+  ! param_present "holder/${KEEPER_B}"; then
+  echo "FAIL: PREMISE not met — ${KEEPER_ID} is not back on ${KEEPER_A} with ${KEEPER_B} live and unlisted, ${LEAF_ID} on ${LEAF_B}" >&2
+  exit 1
+fi
+JOURNAL_2I=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)
+if [ "$(jq -r '.segments | length' <<<"${JOURNAL_2I}")" != "1" ]; then
+  echo "FAIL: PREMISE not met — the interrupt did not stop between the two segments" >&2
+  exit 1
+fi
+SAVED_2I=$(jq -r --arg k "${KEEPER_B}" --arg l "${LEAF_ID}" --arg p "${LEAF_B}" \
+  '[(.segments[0].leftLiveReads // [])[] | select(.logicalId == $l and .physicalId == $p) | (.leftBy // [])[] | select(.physicalId == $k)] | length' \
+  <<<"${JOURNAL_2I}")
+if [ "${SAVED_2I}" = "0" ]; then
+  echo "FAIL (#9656): the older segment saved no read of ${LEAF_ID} (${LEAF_B}) by ${KEEPER_B}, which the stopped pass left live" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — ${KEEPER_B} live and unlisted, its reads saved on the older segment"
+
+echo "==> Phase 2i: the re-run keeps ${LEAF_B}, which ${KEEPER_B}, left live by the stopped pass, still reads"
+set +e
+LR2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+LR2_RC=$?
+set -e
+printf '%s\n' "${LR2_OUT}"
+LR2_TXT=$(printf '%s' "${LR2_OUT}" | strip_ansi)
+if [ "${LR2_RC}" -ne 0 ] && [ "${LR2_RC}" -ne 2 ]; then
+  echo "FAIL: the re-run exited ${LR2_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_A}" ]; then
+  echo "FAIL: PREMISE not met — the re-run did not put ${LEAF_ID} back on ${LEAF_A}" >&2
+  exit 1
+fi
+if gone_probe aws ssm get-parameter --name "${LEAF_B}" --region "${REGION}"; then
+  echo "FAIL (#9656): the re-run deleted ${LEAF_B} while ${KEEPER_B}, left live by the stopped pass, still reads it" >&2
+  exit 1
+fi
+if ! grep -qE "${KEEPER_ID}(, whose copy this rollback leaves in AWS without tracking it,|, left in AWS by this rollback without a record,) still (uses?|reads?) it" <<<"${LR2_TXT}"; then
+  echo "FAIL (#9656): no kept line names ${KEEPER_ID} as still reading ${LEAF_B}" >&2
+  exit 1
+fi
+echo "    OK: ${LEAF_B} kept and live while ${KEEPER_B}, which only the journal remembered, reads it"
+
+echo "==> Phase 2i: delete what the rollback left untracked; a clean deploy removes ${LEAF_ID} and ${KEEPER_ID}"
+aws ssm delete-parameter --name "${ROOT}/holder/${KEEPER_B}" --region "${REGION}" >/dev/null
+if [ "$(state_json | jq -r --arg l "${LEAF_B}" '[(.supersededResources // [])[] | select(.state.physicalId == $l)] | length')" = "0" ]; then
+  echo "    NOTE: the re-run kept ${LEAF_B} unlisted; deleting it by hand"
+  aws ssm delete-parameter --name "${LEAF_B}" --region "${REGION}" >/dev/null
+fi
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after Phase 2i's clean deploy" >&2
+  exit 1
+fi
+assert_gone "${LEAF_A} outlived the clean deploy" aws ssm get-parameter --name "${LEAF_A}" --region "${REGION}"
+assert_gone "${LEAF_B} outlived the clean deploy" aws ssm get-parameter --name "${LEAF_B}" --region "${REGION}"
+echo "    OK: Phase 2i left nothing behind"
+
+echo "==> Phase 2g: two failed deploys: ${CR_ID} moves to ${NAME_7}, then ${LATE_ID} is created reading it"
+for round in interrupt-old interrupt-new; do
+  set +e
+  IR_OUT=$(CDKD_TEST_UPDATE="${round}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --no-rollback \
+    --yes 2>&1)
+  IR_RC=$?
+  set -e
+  printf '%s\n' "${IR_OUT}"
+  if [ "${IR_RC}" -eq 0 ]; then
+    echo "FAIL: PREMISE not met — the ${round} deploy with a failing Gate succeeded" >&2
+    exit 1
+  fi
+done
+SEGMENTS_2G=$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" - | jq -r '.segments | length')
+if [ "${SEGMENTS_2G}" != "2" ]; then
+  echo "FAIL: PREMISE not met — the journal holds ${SEGMENTS_2G} segment(s), expected 2" >&2
+  exit 1
+fi
+if [ "$(param_value late)" != "${NAME_7}" ]; then
+  echo "FAIL: PREMISE not met — ${LATE_ID} does not name ${NAME_7}" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — two segments; ${LATE_ID} names ${NAME_7}"
+
+echo "==> Phase 2g: cdkd rollback --orphan ${LATE_ID}, interrupted inside the newer segment, then run again"
+aws ssm put-parameter --name "${ROOT}/slow-pause" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+gone_probe aws ssm get-parameter --name "${ROOT}/release-pause" --region "${REGION}" || {
+  echo "FAIL: PREMISE not met — ${ROOT}/release-pause exists before the interrupt" >&2
+  exit 1
+}
+INT_LOG=$(mktemp)
+INT_PID=""
+node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --orphan "${LATE_ID}" \
+  --force >"${INT_LOG}" 2>&1 &
+INT_PID=$!
+waited=0
+until param_present pausing; do
+  if ! kill -0 "${INT_PID}" 2>/dev/null || [ "${waited}" -ge 180 ]; then
+    cat "${INT_LOG}"
+    echo "FAIL: PREMISE not met — the rollback never reached Pause's slow Delete" >&2
+    exit 1
+  fi
+  sleep 2
+  waited=$((waited + 2))
+done
+# Pause's Delete is held until release-pause exists: the interrupt is in before it returns, and
+# Tail, deleted after Pause, keeps the newer segment journaled. SIGTERM is forwarded to the
+# rollback's interrupt: it stops after the current operation.
+kill -TERM "${INT_PID}" 2>/dev/null || true
+sleep 2
+aws ssm put-parameter --name "${ROOT}/release-pause" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+INT_RC=0
+wait "${INT_PID}" || INT_RC=$?
+INT_PID=""
+INT_TXT=$(strip_ansi <"${INT_LOG}")
+rm -f "${INT_LOG}"
+printf '%s\n' "${INT_TXT}"
+aws ssm delete-parameter --name "${ROOT}/slow-pause" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/release-pause" --region "${REGION}" >/dev/null
+if ! grep -qF "Deleting created resource Pause" <<<"${INT_TXT}" ||
+  grep -qF "Deleting created resource Tail" <<<"${INT_TXT}"; then
+  echo "FAIL: PREMISE not met — the interrupt did not stop between Pause's and Tail's Delete" >&2
+  exit 1
+fi
+if [ "${INT_RC}" -eq 0 ]; then
+  echo "FAIL: PREMISE not met — the interrupted rollback exited 0" >&2
+  exit 1
+fi
+if ! grep -qF "Rollback interrupted. Journal preserved" <<<"${INT_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not stop on the interrupt" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${LATE_ID}" '.resources[$id] // empty | length')" != "" ]; then
+  echo "FAIL: PREMISE not met — ${LATE_ID} is still in state after its --orphan step" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_7}" ]; then
+  echo "FAIL: PREMISE not met — ${CR_ID} was reverted before the interrupt" >&2
+  exit 1
+fi
+JOURNAL_2G=$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" -)
+if [ "$(jq -r '.segments | length' <<<"${JOURNAL_2G}")" != "2" ]; then
+  echo "FAIL: PREMISE not met — the interrupt did not stop inside the newer segment" >&2
+  exit 1
+fi
+SAVED_2G=$(jq -r --arg id "${CR_ID}" --arg pid "${NAME_7}" \
+  '[(.segments[-1].leftLiveReads // [])[] | select(.logicalId == $id and .physicalId == $pid) | .readers[]] | join(",")' \
+  <<<"${JOURNAL_2G}")
+if [ "${SAVED_2G}" != "${LATE_ID}" ]; then
+  echo "FAIL (#9515): the newer segment saved '${SAVED_2G}' as ${CR_ID}@${NAME_7}'s left-live readers, expected ${LATE_ID}" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — interrupted after ${LATE_ID} left the state, before ${CR_ID}'s revert"
+set +e
+RR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --orphan "${LATE_ID}" \
+  --force 2>&1)
+RR_RC=$?
+set -e
+printf '%s\n' "${RR_OUT}"
+RR_TXT=$(printf '%s' "${RR_OUT}" | strip_ansi)
+if [ "${RR_RC}" -ne 0 ] && [ "${RR_RC}" -ne 2 ]; then
+  echo "FAIL: the re-run exited ${RR_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${CR_ID}" '.resources[$id].physicalId')" != "${NAME_2}" ]; then
+  echo "FAIL: PREMISE not met — the re-run did not revert ${CR_ID} to ${NAME_2}" >&2
+  exit 1
+fi
+if ! grep -qF "moved off (${NAME_7}) is not sent a Delete" <<<"${RR_TXT}"; then
+  echo "FAIL (#9515): the re-run never said it kept ${NAME_7} for ${LATE_ID}" >&2
+  exit 1
+fi
+if ! grep -F "moved off (${NAME_7}) is not sent a Delete" <<<"${RR_TXT}" | grep -qF "stopped pass of this rollback left ${LATE_ID} in AWS, which may still read it"; then
+  echo "FAIL (#9515): the re-run's kept line for ${NAME_7} does not name ${LATE_ID}, left by the stopped run" >&2
+  exit 1
+fi
+if param_present "deleted/${NAME_7}"; then
+  echo "FAIL (#9515): the re-run deleted ${NAME_7} while the --orphan ${LATE_ID} names it" >&2
+  exit 1
+fi
+if [ "$(param_value late)" != "${NAME_7}" ] || ! param_present "res/${NAME_7}"; then
+  echo "FAIL (#9515): res/${NAME_7} or ${LATE_ID}'s value is gone after the re-run" >&2
+  exit 1
+fi
+echo "    OK: the re-run kept ${NAME_7} for ${LATE_ID}, which the interrupted run left in AWS"
+
+echo "==> Phase 2g: a clean deploy sends the listed ${NAME_7} its Delete"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if ! param_present "deleted/${NAME_7}"; then
+  echo "FAIL (#9515): the clean deploy never sent the listed ${NAME_7} its Delete" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after the clean deploy" >&2
+  exit 1
+fi
+if [ "$(param_value reader)" != "${NAME_2}" ]; then
+  echo "FAIL: ${READER_ID} names '$(param_value reader)' after the clean deploy, expected ${NAME_2}" >&2
+  exit 1
+fi
+echo "    OK: ${NAME_7} deleted; nothing pending"
+
 echo "==> Phase 3: redeploy (Name = ${NAME_3}) with Gate failing, under --no-rollback"
 set +e
 FAIL_OUT=$(CDKD_TEST_UPDATE=fail node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -521,7 +1148,7 @@ if ! param_present "deleted/${NAME_3}"; then
   echo "FAIL: ${NAME_3} did not get its Delete from the destroy" >&2
   exit 1
 fi
-for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}"; do
+for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}"; do
   assert_gone "res/${name} still exists after the clean destroy (orphan)" \
     aws ssm get-parameter --name "${ROOT}/res/${name}" --region "${REGION}"
 done
@@ -548,11 +1175,11 @@ echo "    OK: every id got its Delete; functions, roles, parameters and the stat
 trap - EXIT INT TERM
 sweep_params
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}"; do
+for name in "${NAME_1}" "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}"; do
   assert_gone "marker ${ROOT}/deleted/${name} survived the sweep" \
     aws ssm get-parameter --name "${ROOT}/deleted/${name}" --region "${REGION}"
 done
-for name in "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}"; do
+for name in "${NAME_2}" "${NAME_3}" "${NAME_4}" "${NAME_5}" "${NAME_6}" "${NAME_7}"; do
   assert_gone "marker ${ROOT}/updated/${name} survived the sweep" \
     aws ssm get-parameter --name "${ROOT}/updated/${name}" --region "${REGION}"
 done
@@ -566,4 +1193,4 @@ if [ -n "${LEFT_GROUPS}" ]; then
 fi
 
 echo ""
-echo "[verify] PASS — custom-resource-physid-replace (#6117: the old physical id gets a Delete with the old properties after the Update; a failed deploy keeps it for destroy, which deletes it first; #6120: the automatic rollback Updates the new id back and deletes it; #9470: cdkd rollback keeps the id it moved off while an --orphan reader names it)"
+echo "[verify] PASS — custom-resource-physid-replace (#6117: the old physical id gets a Delete with the old properties after the Update; a failed deploy keeps it for destroy, which deletes it first; #6120: the automatic rollback Updates the new id back and deletes it; #9470: cdkd rollback keeps the id it moved off while an --orphan reader names it; #9515: also for a failed update it left, and on a re-run after an interrupt)"

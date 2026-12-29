@@ -188,7 +188,31 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     world.state.Other = reader('r-fwd', 'none', 'Custom::Other', []);
     await replay(world);
     expect(world.warns.some((w) => /Other records the same physical id/.test(w))).toBe(true);
-    expect(world.deleted).toEqual(['X:x-new-2']);
+    // R's queued copy reads X at X's step, so the gate keeps X, as main does.
+    expect(world.deleted).toEqual([]);
+  });
+
+  it('X read by R and by a copy left live untracked is kept, as main keeps it', async () => {
+    const world = oneStepWorld();
+    const other = 'arn:aws:lambda:us-east-1:1:function:other';
+    world.state.S = {
+      ...reader('s-fwd', 'x-new-2', CR),
+      properties: { ServiceToken: other, Target: 'x-new-2' },
+      noEchoLeaves: [['Secret']],
+    } as ReturnType<typeof reader>;
+    world.ops.unshift({
+      logicalId: 'S',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 's-fwd',
+      properties: world.state.S.properties,
+      previousState: { ...reader('s-fwd', 'none', CR, []), properties: { ServiceToken: other, Target: 'none' } },
+    } as unknown as CompletedOperation);
+    world.failDelete = ['S:s-fwd'];
+    await replay(world);
+    expect(world.deleted).toContain('R:r-fwd');
+    expect(world.deleted).not.toContain('X:x-new-2');
   });
 
   // A listed row a record holds reads as no reader, at X's step as on main: only R's id stays.

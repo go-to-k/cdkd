@@ -27,6 +27,11 @@ function required9489(property: string): CcRemovalMeasurement {
     nextStep: `keep ${property} in the template`,
   };
 }
+export const RESET_9678: CcRemovalMeasurement = {
+  measuredOn: '2026-12-29',
+  verdict: 'reset',
+  evidence: '#9678',
+};
 export const TAGS_RESET_9081: CcRemovalMeasurement = {
   measuredOn: '2026-12-24',
   verdict: 'reset',
@@ -45,6 +50,10 @@ export function refusedViaCc16(
 
 /** Rows of batch 3's types, here to keep that file short. */
 export const IN_BATCH_3_16 = {
+  contactList: {
+    AttributesSchema: RESET_9678,
+    Description: { measuredOn: '2026-12-12', evidence: '#8040', verdict: 'reset' },
+  },
   fleet: {
     ComputeConfiguration: refused16(
       'CodeBuild requires ComputeConfiguration while ComputeType is ATTRIBUTE_BASED_COMPUTE',

@@ -66,7 +66,9 @@ export async function resolveUpdateInputs(
   stackName: string,
   template?: CloudFormationTemplate,
   parameterValues?: Record<string, unknown>,
-  conditions?: Record<string, boolean>
+  conditions?: Record<string, boolean>,
+  /** The inputs of a plan: nothing in AWS may be created for them. */
+  { planOnly = false }: { planOnly?: boolean } = {}
 ) {
   const resourceType = change.resourceType;
   const existingState = stateResources[logicalId];
@@ -116,7 +118,7 @@ export async function resolveUpdateInputs(
       resourceType,
       properties,
       context.recordedSecretValues,
-      { template, desiredProps }
+      { template, desiredProps, given: context.givenNumberTexts }
     );
   const current = (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>;
   const held = await holdVersions(
@@ -238,11 +240,10 @@ export async function resolveUpdateInputs(
   if (parameterCoordinates.length > 0) {
     engine.noEchoRun.noEchoPositionedValues.set(
       logicalId,
-      new Set(
-        parameterCoordinates.map((coordinate) =>
-          keyOrderFreeJson(valueAtCoordinate(resolvedProps, coordinate))
-        )
-      )
+      parameterCoordinates.map((coordinate) => ({
+        coordinate,
+        value: valueAtCoordinate(resolvedProps, coordinate),
+      }))
     );
   }
   const fingerprintSources =
@@ -335,7 +336,8 @@ export async function resolveUpdateInputs(
     engine,
     logicalId,
     fingerprints,
-    fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId)
+    fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+    !planOnly
   );
   if (resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedNoEchoParameters(

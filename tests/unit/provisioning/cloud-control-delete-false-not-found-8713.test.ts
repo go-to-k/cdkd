@@ -27,6 +27,7 @@ import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.j
 import { RecordedIdentityError } from '../../../src/provisioning/recorded-identity.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import { FALSE_NOT_FOUND_RESENDS } from '../../../src/provisioning/cloud-control/delete-false-not-found.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import * as handlerSettle from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 
@@ -161,6 +162,7 @@ describe('a Cloud Control delete answered NotFound for a resource still read (#8
     expect((error as Error).message).toMatch(/Dedicated Host is not released while an instance is placed on it/);
     expect(isMarkedNotGone(error)).toBe(true);
     expect(isMarkedNonRetryable(error)).toBe(true);
+    expect((error as Error).cause).toBeInstanceOf(CloudControlOperationFailedError);
     expect(deletes()).toHaveLength(FALSE_NOT_FOUND_RESENDS + 1);
   });
 });

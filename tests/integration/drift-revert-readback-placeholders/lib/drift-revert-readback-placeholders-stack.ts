@@ -1,9 +1,14 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as xray from 'aws-cdk-lib/aws-xray';
 
 export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -42,5 +47,57 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
       actions: [{ jobName: `${this.stackName}-job` }],
     });
     trigger.addDependency(job);
+
+    const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+    const color = modes.find((mode) => mode.startsWith('color-'))?.slice('color-'.length) ?? 'red';
+    // No GlueVersion, capacity or PythonVersion: only such a job is filled in by an UpdateJob.
+    new glue.CfnJob(this, 'PlainJob', {
+      name: `${this.stackName}-plain-job`,
+      role: role.roleArn,
+      description: modes.includes('setting') ? 'plain two' : 'plain one',
+      command: { name: 'glueetl', scriptLocation: `s3://${scripts.bucketName}/x.py` },
+      tags: { team: 'core', color },
+    });
+    const tags = [
+      { key: 'team', value: 'core' },
+      { key: 'color', value: color },
+      ...(modes.includes('untag') ? [] : [{ key: 'extra', value: 'x' }]),
+    ];
+    new ec2.CfnInternetGateway(this, 'Gateway', { tags });
+    new iam.CfnUser(this, 'TaggedUser', { tags });
+
+    // Updated through Cloud Control, whose patch holds every declared tag.
+    new xray.CfnGroup(this, 'TaggedGroup', {
+      groupName: 'cdkd-drift-revert-tags',
+      filterExpression: 'service("cdkd-drift-revert")',
+      tags,
+    });
+
+    // Its tags are inside `Replicas`.
+    new dynamodb.TableV2(this, 'TaggedGlobalTable', {
+      partitionKey: { name: 'id', type: dynamodb.AttributeType.STRING },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      tags,
+    });
+
+    // Their providers read the tags back. S3 replaces the whole set with every write.
+    const readBack = [
+      role,
+      scripts,
+      new sqs.Queue(this, 'TaggedQueue'),
+      new dynamodb.Table(this, 'TaggedTable', {
+        partitionKey: { name: 'id', type: dynamodb.AttributeType.STRING },
+        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+      new lambda.Function(this, 'TaggedFunction', {
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'index.handler',
+        code: lambda.Code.fromInline('exports.handler = async () => {};'),
+      }),
+    ];
+    for (const construct of readBack) {
+      for (const { key, value } of tags) cdk.Tags.of(construct).add(key, value);
+    }
   }
 }

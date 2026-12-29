@@ -1,3 +1,4 @@
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
@@ -160,17 +161,23 @@ export async function captureObservedForImportedResources(
             noteUncompared(logicalId, resource.resourceType);
             return;
           }
-          const captureContext = buildReadCurrentStateContext(
-            stackState,
+          const contextOf = (): ReadCurrentStateContext =>
+            buildReadCurrentStateContext(stackState, logicalId, otherStackWriters);
+          // Rebuilt per attempt: a read notes in it what it could not read.
+          let captureContext!: ReadCurrentStateContext;
+          const readback = await withGuardReadRetry(
+            () => {
+              captureContext = contextOf();
+              return provider.readCurrentState!(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                captureContext
+              );
+            },
             logicalId,
-            otherStackWriters
-          );
-          const readback = await provider.readCurrentState(
-            resource.physicalId,
-            logicalId,
-            resource.resourceType,
-            resource.properties ?? {},
-            captureContext
+            { silent: true }
           );
           const held = rebuiltLogicalIds.has(logicalId) ? undefined : { ...resource };
           // Not every provider leaves a sibling's member out, and the readback may be recorded as
@@ -225,6 +232,7 @@ export async function captureObservedForImportedResources(
                   provenance: 'state-baseline',
                   secrets: NO_RECORDED_SECRETS,
                   source: resource.properties ?? {},
+                  resourceType: resource.resourceType,
                 }
               ),
               resource.properties ?? {}
@@ -271,6 +279,7 @@ export async function captureObservedForImportedResources(
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
@@ -312,6 +321,7 @@ export async function captureObservedForImportedResources(
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (seedsDeployed(logicalId) && !expected.compared) {
               logger.warn(

@@ -15,7 +15,7 @@ import {
   UpdateBucketMetadataInventoryTableConfigurationCommand,
   UpdateBucketMetadataJournalTableConfigurationCommand,
 } from '@aws-sdk/client-s3';
-import { type CfnTagEntry, planTagDiff, readTagList, tagPlanWarning } from '../../tag-list.js';
+import { type CfnTagEntry, compareTagLists, readTagList, tagPlanWarning } from '../../tag-list.js';
 import {
   type ConfigStringOptions,
   configStringRefusal,
@@ -134,7 +134,7 @@ export async function applyTagDiff(
   newTagsRaw: unknown,
   abacEnabled = false
 ): Promise<void> {
-  const plan = planTagDiff(oldTagsRaw, newTagsRaw);
+  const plan = compareTagLists(oldTagsRaw, newTagsRaw);
   const desiredRead = readTagList(newTagsRaw, 'desired');
   const desired = desiredRead.kind === 'tags' ? desiredRead.tags : [];
   const recordedRead = readTagList(oldTagsRaw, 'recorded');

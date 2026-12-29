@@ -2,6 +2,7 @@
  * The pre-flight before an older journal segment runs: what a newer segment's records reach
  * through other newer records, which of this segment's ops own them, and which delete a copy.
  */
+import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   previewNestedChildRevert,
@@ -506,6 +507,92 @@ describe("a nested child's plan: its failed ops and where it stops (#9400)", () 
   });
   const newerT = seg('r0', 'nested-pending-parent', {
     operations: [op('T', { changeType: 'CREATE', physicalId: 't-new' })],
+  });
+
+  it('does not say REFUSED for a failed update a newer run of the plan reverts (#9601)', async () => {
+    const now = rec('t-new', ['A']);
+    const failedT = {
+      ...op('T', { physicalId: 't-new', previousState: now }),
+      attemptedProperties: { DisplayName: 'x' },
+    };
+    const segments = [
+      seg('r1', 'nested-pending-parent', {
+        operations: [op('A', { changeType: 'CREATE', physicalId: 'a-1' })],
+        supersededLogicalIds: ['T'],
+        restoredRecords: { T: restoredFingerprint(now)! },
+      }),
+      { ...seg('r2', 'nested-pending-parent', { failedOperations: [failedT] }), timestamp: 2 },
+    ];
+    const resources = { A: rec('a-1'), T: now };
+    const backend = {
+      getState: async () => ({
+        state: { version: 10, stackName: 'P~C', region: 'us-east-1', resources, outputs: {}, lastModified: 0 },
+      }),
+      loadRollbackJournal: async () => ({ segments }),
+    };
+    const shared = [new Map(), new Map()] as const;
+    const plan = async (runId: string) =>
+      (await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', runId, false, ...shared)).join('\n');
+    await plan('r2');
+    const lines = await plan('r1');
+    expect(lines).toContain('May be REFUSED at run time');
+    expect(lines).not.toMatch(/^ *REFUSED/m);
+  });
+
+  it('says the oldest may be refused where a planned segment moves what a proven reader names (#9601)', async () => {
+    const now = rec('t-new', ['A', 'B']);
+    const at = (runId: string, timestamp: number, over: Record<string, unknown>) => ({
+      ...seg(runId, 'nested-pending-parent', over),
+      timestamp,
+    });
+    const middle = { operations: [op('B', { physicalId: 'b-new', previousState: rec('b-old') })] };
+    // The proof reached the middle segment before an earlier attempt stopped.
+    const proof = { supersededLogicalIds: ['T'], restoredRecords: { T: restoredFingerprint(now)! } };
+    const plan = async (between: Record<string, unknown>, T: object = now) =>
+      (
+        await previewNestedChildRevert(
+          {
+            getState: async () => ({
+              state: {
+                version: 10,
+                stackName: 'P~C',
+                region: 'us-east-1',
+                resources: { A: rec('a-1'), B: rec('b-new'), T },
+                outputs: {},
+                lastModified: 0,
+              },
+            }),
+            loadRollbackJournal: async () => ({
+              segments: [
+                at('r1', 1, { operations: [op('A', { changeType: 'CREATE', physicalId: 'a-1' })] }),
+                at('r1', 2, { ...between, ...proof }),
+              ],
+            }),
+          } as never,
+          'P~C',
+          'us-east-1',
+          'r1',
+          false,
+          new Map(),
+          new Map()
+        )
+      ).join('\n');
+    expect(await plan(middle)).toContain('May be REFUSED at run time');
+    // The old copy was deleted before the replacement failed.
+    const failed = {
+      ...op('B', { physicalId: 'b-new', previousState: rec('b-old') }),
+      attemptedProperties: {},
+      replacementAttempt: 'old-delete-sent',
+    };
+    expect(await plan({ failedOperations: [failed] })).toContain('May be REFUSED at run time');
+    // Its handler may answer another id when it is reverted.
+    const thing = { ...now, resourceType: 'Custom::Thing' };
+    const handled = {
+      ...op('T', { physicalId: 't-new', previousState: thing }),
+      resourceType: 'Custom::Thing',
+    };
+    expect(await plan({ operations: [handled] }, thing)).toContain('May be REFUSED at run time');
+    expect(await plan({ operations: [] })).not.toContain('REFUSED');
   });
 
   it("refuses on a failed op's delete as the run does", async () => {

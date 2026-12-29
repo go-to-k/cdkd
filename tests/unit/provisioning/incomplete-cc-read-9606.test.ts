@@ -222,7 +222,9 @@ describe('the other readers of a Cloud Control model', () => {
     answer(ID_ONLY);
     const provider = new CloudControlProvider();
     provider.sleep = () => Promise.resolve();
-    expect(await confirmDeleteNotFound.call(provider, RG, 'Cache', 'rg-1', 0, undefined)).toBe('resend');
+    expect(
+      await confirmDeleteNotFound.call(provider, RG, 'Cache', 'rg-1', 0, undefined, undefined)
+    ).toBe('resend');
   });
 
   it('an unsettled property is not settled from it', async () => {

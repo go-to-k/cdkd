@@ -727,7 +727,7 @@ export async function applyUpdateInIdLogScope(
             resourceType,
             desiredIsReadBack: context?.desiredFromAwsReadback === true,
             retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
-            declaredMembers: context?.declaredMembers,
+            ...{ declaredMembers: context?.declaredMembers, declaredBag: context?.declaredBag },
             readLiveModel,
             provenOmitted: context?.readModelOmittedKeys,
             // Must stay innermost, so its one re-send precedes the retries above.
@@ -806,10 +806,10 @@ export async function applyUpdateInIdLogScope(
 
     this.logger.debug(`Updated resource ${logicalId}`);
     physicalId = target.physicalId;
-
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
+      if (segment.leftOut) result.leftOutProperties = segment.leftOut;
       if (!segment.model) return { ...result, sentNothing: true };
       result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;

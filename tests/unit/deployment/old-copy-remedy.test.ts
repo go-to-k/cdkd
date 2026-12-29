@@ -64,6 +64,7 @@ const KEPT = new Set([
   'AWS::CustomerProfiles::EventStream',
   'AWS::CustomerProfiles::EventTrigger',
   'AWS::CustomerProfiles::Integration',
+  'AWS::CustomerProfiles::IntentDefinition',
   'AWS::CustomerProfiles::SegmentDefinition',
   'AWS::DocDB::DBCluster',
   'AWS::DocDB::GlobalCluster',

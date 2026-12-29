@@ -17,7 +17,7 @@ Every area: [code-layout.md](code-layout.md).
 
 - **scripts/gen-update-wrap-coverage.ts** + **docs/_generated/update-wrap-coverage.{json,md}** - SDK-provider `update()` error-wrapping matrix + critic (`gen:update-wrap-coverage` / `audit:update-wrap-coverage:check`), BLOCKING on `gap`, `unguarded-wrap`, `unresolved-callee`. A wrapping `catch` that can capture a control-flow typed error MUST re-throw the CAUGHT BINDING, nothing else.
 
-- **scripts/gen-drift-readback-coverage.ts** - Drift readback coverage (#6696, CI `:check`): fails on a handled property its provider's own files never name, a stale baseline row, an unresolved `this.x()`.
+- **scripts/gen-drift-readback-coverage.ts** - Drift readback coverage (#6696, CI `:check`): fails on a handled property its provider's own files never name, a stale baseline row, an unresolved `this.x()`. **scripts/drift-readback-members.ts** (#9660) scans the members below it; `drift-readback-members-baseline.ts` holds what is left out or undecided.
 
 - **scripts/gen-in-place-attr-coverage.ts** + **scripts/in-place-attr-classification.ts** - In-place attribute audit (#7001, CI `:check`): a moving hand verdict needs its shared.ts row (its unit test); the writer only shrinks the JSON's `ccBaseline`.
 

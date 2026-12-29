@@ -116,6 +116,8 @@ const deleteFirstOp = (): FailedOperation => ({
   previousState: rec('r-old'),
   attemptedProperties: { Protocol: 'sqs', FilterPolicy: {} },
   oldDeletedBeforeCreate: true,
+  // As the engine journals it: the template dependencies its copy may read.
+  reads: [],
 });
 
 interface World {
@@ -225,6 +227,7 @@ function wire(): void {
       readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'etag-own' })),
     }),
     stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn(async () => {
       world.segments.pop();
       snap('pop');

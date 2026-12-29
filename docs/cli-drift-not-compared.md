@@ -168,9 +168,12 @@ cannot decrypt them.
 
 The call can also have failed earlier, when cdkd recorded the resource's drift
 baseline after a deploy or an import. A property the template sets is then
-compared with the template. The exception is a Glue resource whose baseline from
-an earlier version holds no tags although the template sets some: its tags are
-reported with this cause. One the template does not set is reported with this
+compared with the template. The exception is a Glue resource, or a replica of a
+DynamoDB global table, whose baseline from an earlier version holds no tags
+although the template sets some: its tags (for a replica, the whole replica) are
+reported with this cause. For a replica this applies while AWS still holds a tag
+whose key the template sets; otherwise the empty list counts as an accepted
+removal of all its tags. One the template does not set is reported with this
 cause until a baseline is recorded that holds it. A name such as
 `Replicas[Region=us-west-2]` means that one element of the list. Allow the permission, then
 run:
@@ -196,7 +199,8 @@ so the next `cdkd drift` reports the change. After a failed or interrupted
 deploy that updated the resource, the baseline also keeps what the one before
 it held at properties that grant or open access, such as a bucket's public
 access block. A property such a deploy added, changed or removed is compared
-with the template only.
+with the template only. Tags are the exception: each tag such a deploy left
+alone keeps what the baseline before it held.
 
 When the deploy's process was killed, or the deploy succeeded and the read
 failed twice, only an earlier version of the state file still holds that

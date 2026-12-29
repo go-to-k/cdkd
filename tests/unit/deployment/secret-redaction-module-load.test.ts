@@ -32,6 +32,7 @@ const LOAD_TIMEOUT_MS = 30_000;
 const LEAF_DEPENDENCIES = [
   'utils/display-safe.ts',
   'utils/parameter-types.ts',
+  'utils/tag-list-key.ts',
   'provisioning/readback-key-aliases.ts',
   'provisioning/cloud-control/versioned-read-members.ts',
   'provisioning/create-only-credential-attributes.ts',

@@ -66,6 +66,15 @@ const RDS_SETTLED_STATUS = never(
   'recorded only from a settled read of an `available` instance, as CloudFormation serves its stabilized instance'
 );
 
+const DLM_CROSS_REGION_COPY = movedBy(
+  ['PolicyDetails', 'CrossRegionCopyConfiguration'],
+  'the cross-Region copy settings either spelling declares'
+);
+const IDENTITY_STORE = movedBy(
+  ['IdentityCenterInstanceArn', 'ContextProvider'],
+  'the identity store of the IAM Identity Center instance'
+);
+
 const renamed = (stack: string, change: string, value: string): InPlaceAttrVerdict =>
   never(`measured (${stack}): ${change} in place left it ${value}`);
 
@@ -281,7 +290,6 @@ const REASONED: Classification = {
     Version: never('the version number the primary-identifier ARN ends with'),
   },
   'AWS::EntityResolution::SchemaMapping': {
-    SchemaArn: never('`schemamapping/<create-only SchemaName>`'),
     HasWorkflows: never('set by a matching workflow that uses the mapping; an update of the mapping creates none'),
   },
   'AWS::Location::Map': {
@@ -302,14 +310,11 @@ const REASONED: Classification = {
   },
   'AWS::Deadline::Monitor': { Url: movedBy(['Subdomain'], 'the monitor subdomain host') },
   'AWS::BackupExternal::Appliance': {
-    ApplianceArn: never('the primary identifier, kept by an update; ApplianceIamRoleArn is a field'),
-    ApplianceId: never('the id segment of the primary-identifier ApplianceArn'),
     ApplianceOperationMode: OPERATIONAL_STATUS,
     PatchedAt: never('stamped by a service software patch; an update of the appliance applies none'),
     SoftwareVersion: never('the appliance software level, moved by a service patch'),
   },
   'AWS::BackupExternal::ResourceProvider': {
-    Arn: never('the primary identifier, kept by an update; SecretConfigurationArn is a field'),
     AgentVersionCurrent: never('the installed backup agent level, moved by an agent upgrade'),
     AgentVersionLatest: never('the newest backup agent AWS offers, a service catalog'),
     LastSyncStartedAt: anyUpdate('a discovery sync time; an update may start a sync'),
@@ -328,6 +333,11 @@ const REASONED: Classification = {
   },
   'AWS::ObservabilityAdmin::Connector': {
     Provider: never('the cloud of the create-only ConnectorConfiguration'),
+  },
+  'AWS::MGN::ReplicationConfigurationTemplate': { ReplicationConfigurationTemplateID: ID },
+  'AWS::RAM::Permission': {
+    IsResourceTypeDefault: never('only an AWS managed permission is a default'),
+    PermissionType: never('a created permission is always customer managed'),
   },
   'AWS::RDS::Integration': {
     Statistics: anyUpdate('replication statistics; an in-place filter change re-scopes them'),
@@ -471,7 +481,15 @@ const HAND_CLASSIFICATION: Classification = {
     InstanceStatus: OPERATIONAL_STATUS,
     ServiceRole: never('the service-linked role Connect creates with the instance'),
   },
-  'AWS::DLM::LifecyclePolicy': { PolicyId: ID, Arn: never('derived from the policy id') },
+  'AWS::DLM::LifecyclePolicy': {
+    PolicyId: ID,
+    Arn: never('derived from the policy id'),
+    'PolicyDetails.CrossRegionCopyConfiguration': DLM_CROSS_REGION_COPY,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval': DLM_CROSS_REGION_COPY,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval': DLM_CROSS_REGION_COPY,
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit': DLM_CROSS_REGION_COPY,
+    'PolicyDetails.CrossRegionCopyConfiguration.Destinations': DLM_CROSS_REGION_COPY,
+  },
   'AWS::DocDB::DBCluster': {
     Id: OWN_REF,
     ClusterResourceId: ID,
@@ -689,8 +707,10 @@ const HAND_CLASSIFICATION: Classification = {
     ),
     PermissionsBoundaryUsageCount: never('other principals using it as a boundary move it'),
   },
+  'AWS::IAM::OIDCProvider': { IdentityStoreArn: IDENTITY_STORE },
   'AWS::IAM::Policy': { Id: OWN_REF },
   'AWS::IAM::Role': { Arn: ARN, RoleId: ID },
+  'AWS::IAM::SAMLProvider': { IdentityStoreArn: IDENTITY_STORE, SamlProviderUUID: ID },
   'AWS::IAM::User': { Arn: movedBy(['Path'], 'UpdateUser moves the user to the new path') },
   'AWS::IAM::UserToGroupAddition': { Id: OWN_REF },
   'AWS::KMS::Key': { KeyId: ID, Arn: never('derived from the key id') },
@@ -943,7 +963,176 @@ const HAND_CLASSIFICATION: Classification = {
   },
 };
 
-export const SDK_IN_PLACE_ATTR_CLASSIFICATION: Classification = mergeDisjoint(
-  mergeDisjoint(HAND_CLASSIFICATION, RENAME_MEASURED),
-  REASONED
-);
+/** Commonly read from a create-only property: a wrong `may move` plans replacements there. */
+const FIXED_AT_CREATE: Classification = {
+  'AWS::EKS::Cluster': {
+    Arn: never('`cluster/<create-only Name>`; Version is the Kubernetes version'),
+    ClusterSecurityGroupId: never('the group EKS creates with the cluster'),
+    OpenIdConnectIssuerUrl: never('the issuer of the cluster, assigned at create'),
+    Endpoint: never('assigned at create; an access change keeps the name'),
+    'KubernetesNetworkConfig.ServiceIpv6Cidr': never(
+      'assigned at create with the create-only IpFamily'
+    ),
+  },
+  'AWS::EKS::Nodegroup': {
+    Arn: never(
+      '`nodegroup/<create-only cluster>/<create-only name>/<uuid>`; Version and ReleaseVersion are fields'
+    ),
+  },
+  'AWS::EC2::NetworkInterface': {
+    VpcId: never('the VPC of the create-only SubnetId'),
+    PrimaryPrivateIpAddress: never('the primary address is create-only'),
+  },
+  'AWS::EC2::IPAM': {
+    DefaultResourceDiscoveryId: never('created with the IPAM'),
+    DefaultResourceDiscoveryAssociationId: never('created with the IPAM'),
+    PrivateDefaultScopeId: never('created with the IPAM'),
+    PublicDefaultScopeId: never('created with the IPAM'),
+  },
+  'AWS::EC2::IPAMPool': {
+    IpamArn: never('the IPAM of the create-only IpamScopeId'),
+    IpamScopeType: never('the type of the create-only IpamScopeId'),
+  },
+  'AWS::EC2::VerifiedAccessEndpoint': {
+    DeviceValidationDomain: never('assigned at create for the create-only ApplicationDomain'),
+  },
+  'AWS::OpenSearchService::Domain': {
+    Arn: never('`domain/<create-only DomainName>`; EngineVersion is a field'),
+    Id: never('`<account>/<create-only DomainName>`'),
+  },
+  'AWS::Elasticsearch::Domain': {
+    Arn: never('`domain/<create-only DomainName>`; ElasticsearchVersion is a field'),
+  },
+  'AWS::AmazonMQ::Broker': {
+    Arn: never('`broker:<create-only BrokerName>:<broker id>`; EngineVersion is a field'),
+  },
+  'AWS::Redshift::Cluster': {
+    ClusterNamespaceArn: never('`namespace:<uuid>`, minted with the cluster'),
+  },
+  'AWS::Redshift::ClusterSubnetGroup': {
+    ClusterSubnetGroupName: never('the physical id, which an in-place update keeps'),
+  },
+  'AWS::RedshiftServerless::Namespace': {
+    'Namespace.NamespaceArn': never('`namespace/<uuid>`, minted at create'),
+    'Namespace.NamespaceId': never('minted at create'),
+    'Namespace.NamespaceName': never('the create-only NamespaceName'),
+  },
+  'AWS::RedshiftServerless::Workgroup': {
+    'Workgroup.WorkgroupArn': never('`workgroup/<uuid>`, minted at create'),
+    'Workgroup.WorkgroupId': never('minted at create'),
+    'Workgroup.WorkgroupName': never('the create-only WorkgroupName'),
+  },
+  'AWS::Lambda::Version': {
+    Version: never('the number of a published version, which is immutable'),
+  },
+  'AWS::S3::AccessPoint': {
+    Alias: never('assigned at create to the create-only Name'),
+    NetworkOrigin: never('follows the create-only VpcConfiguration'),
+  },
+  'AWS::Events::Connection': {
+    ArnForPolicy: never('`connection/<create-only Name>`'),
+  },
+  'AWS::StepFunctions::StateMachineAlias': {
+    Arn: never(
+      '`stateMachine:<name>:<create-only alias Name>`; RoutingConfiguration names versions'
+    ),
+  },
+  'AWS::FSx::Volume': {
+    ResourceARN: never('`volume/<file system id>/<volume id>`, both minted at create'),
+  },
+  'AWS::FSx::Snapshot': {
+    ResourceARN: never('`snapshot/<volume id>/<snapshot id>`, both minted at create'),
+  },
+  'AWS::FSx::StorageVirtualMachine': {
+    ResourceARN: never(
+      '`storage-virtual-machine/<file system id>/<svm id>`, both minted at create'
+    ),
+  },
+  'AWS::AppSync::FunctionConfiguration': {
+    FunctionId: never('minted at create'),
+    FunctionArn: never('`apis/<create-only ApiId>/functions/<function id>`'),
+  },
+  'AWS::AppRunner::Service': {
+    ServiceArn: never('`service/<create-only ServiceName>/<service id>`'),
+    ServiceId: never('minted at create'),
+  },
+  'AWS::CodeBuild::Fleet': {
+    Arn: never('`fleet/<create-only Name>:<uuid>`'),
+  },
+  'AWS::CodePipeline::Pipeline': {
+    Arn: never('`<create-only Name>`'),
+  },
+  'AWS::MWAA::Environment': {
+    Arn: never('`environment/<create-only Name>`'),
+  },
+  'AWS::CodeArtifact::Domain': {
+    Name: never('the create-only DomainName'),
+    Owner: never('the account the domain is created in'),
+  },
+  'AWS::CodeArtifact::Repository': {
+    Name: never('the create-only RepositoryName'),
+  },
+  'AWS::DataZone::Domain': {
+    RootDomainUnitId: never('created with the domain'),
+  },
+  'AWS::Organizations::Organization': {
+    RootId: never('created with the organization'),
+  },
+  'AWS::Organizations::OrganizationalUnit': {
+    Arn: never('`ou/<organization id>/<ou id>`; a rename keeps both'),
+  },
+  'AWS::Organizations::Account': {
+    Arn: never('`account/<organization id>/<account id>`; a rename or a move keeps both'),
+  },
+  'AWS::SageMaker::MlflowTrackingServer': {
+    TrackingServerArn: never('`mlflow-tracking-server/<create-only TrackingServerName>`'),
+  },
+  'AWS::CloudFront::Function': {
+    'FunctionMetadata.FunctionARN': never('`function/<create-only Name>`'),
+  },
+  'AWS::Glue::Schema': {
+    InitialSchemaVersionId: never('the version created with the schema'),
+  },
+  'AWS::Bedrock::Agent': {
+    AgentArn: never('`agent/<agent id>`, which a rename keeps'),
+  },
+  'AWS::Bedrock::AgentAlias': {
+    AgentAliasArn: never('`agent-alias/<create-only AgentId>/<alias id>`'),
+  },
+  'AWS::WAFv2::IPSet': {
+    Arn: never('built from the create-only Name and Scope and the id'),
+  },
+  'AWS::Backup::BackupPlan': {
+    BackupPlanArn: never('`backup-plan:<plan id>`, which a rename keeps'),
+  },
+  'AWS::RDS::DBClusterEndpoint': {
+    Endpoint: never('built from the create-only endpoint and cluster identifiers'),
+  },
+  'AWS::ElasticLoadBalancing::LoadBalancer': {
+    DNSName: never('assigned at create to the create-only LoadBalancerName'),
+    CanonicalHostedZoneName: never('the DNS name'),
+    CanonicalHostedZoneNameID: never('the hosted zone of the Region'),
+  },
+};
+
+const MEASURED_MOVES: Classification = {
+  'AWS::ServiceCatalog::CloudFormationProduct': {
+    ProvisioningArtifactIds: movedBy(
+      ['ProvisioningArtifactParameters', 'ReplaceProvisioningArtifacts', 'SourceConnection'],
+      'an artifact whose name or template changes gets a new id, and every artifact does on any update while ReplaceProvisioningArtifacts is true (measured, #9627)'
+    ),
+    ProvisioningArtifactNames: movedBy(
+      ['ProvisioningArtifactParameters', 'SourceConnection'],
+      'the names of the artifacts, read back in an order any update can change while ReplaceProvisioningArtifacts is true'
+    ),
+    ProductName: movedBy(['Name'], 'the product name'),
+  },
+};
+
+export const SDK_IN_PLACE_ATTR_CLASSIFICATION: Classification = [
+  HAND_CLASSIFICATION,
+  RENAME_MEASURED,
+  REASONED,
+  FIXED_AT_CREATE,
+  MEASURED_MOVES,
+].reduce(mergeDisjoint);

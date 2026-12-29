@@ -17,6 +17,7 @@ export interface ScrubGenerationClaims {
 
 export function scrubResourceRecord<
   T extends {
+    resourceType?: string;
     properties: Record<string, unknown>;
     attributes?: Record<string, unknown>;
     observedProperties?: Record<string, unknown>;
@@ -33,6 +34,7 @@ export function scrubResourceRecord<
   if (secrets.size === 0 && sourceProperties === undefined && !record.observedProperties) {
     return record;
   }
+  const { resourceType } = record;
   const next = { ...record };
   next.properties =
     claims.propertiesPositioned === true
@@ -46,7 +48,9 @@ export function scrubResourceRecord<
             claims.propertiesPreviousGeneration === true
               ? 'template-previous-generation'
               : 'template-derived',
-            propertiesClaimed
+            propertiesClaimed,
+            undefined,
+            resourceType
           );
   if (record.attributes) {
     // A copy of the record's own physical id stays plaintext, or a later Fn::GetAtt cannot resolve
@@ -91,7 +95,8 @@ export function scrubResourceRecord<
             ? 'state-baseline'
             : 'state-readback'),
       observedClaimed,
-      observedSource === undefined ? next.properties : undefined
+      observedSource === undefined ? next.properties : undefined,
+      resourceType
     );
   }
   return next;

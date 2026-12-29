@@ -61,4 +61,39 @@ describe('cdkd import records converted scalars', () => {
       Dimensions: [{ Name: 'QueueName', Value: '42' }],
     });
   });
+
+  it.each([123456, '123456', '0123456'])(
+    'records a NoEcho Number and the attribute that echoes it as %j hidden (#9604)',
+    async (echo) => {
+      const properties = { Name: '/app/p', Type: 'String', Value: { Ref: 'Pin' } };
+      const state = {
+        version: 18,
+        stackName: 'S',
+        region: 'us-east-1',
+        resources: {
+          P: {
+            physicalId: '/app/p',
+            resourceType: 'AWS::SSM::Parameter',
+            properties,
+            attributes: { Value: echo },
+            dependencies: [],
+          },
+        },
+        outputs: {},
+        lastModified: 0,
+      } as unknown as StackState;
+      await resolveImportedProperties(
+        state,
+        {
+          Parameters: { Pin: { Type: 'Number', NoEcho: true, Default: '0123456' } },
+          Resources: { P: { Type: 'AWS::SSM::Parameter', Properties: properties } },
+        } as never,
+        'us-east-1',
+        undefined as never,
+        getLogger()
+      );
+      expect(state.resources['P']!.properties).toMatchObject({ Name: '/app/p', Value: '***' });
+      expect(state.resources['P']!.attributes).toEqual({ Value: '***' });
+    }
+  );
 });

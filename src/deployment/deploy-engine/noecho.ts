@@ -14,6 +14,7 @@ import type { ResourceState } from '../../types/state.js';
 import type { NoEchoCompareFn } from '../../analyzer/diff-calculator.js';
 import {
   MIN_NEEDLE_LENGTH,
+  echoesNoEchoLeaf,
   noEchoComparison,
   canonicalCoordinates,
   isSameGenerationBag,
@@ -65,8 +66,12 @@ export class NoEchoRunState {
   /** Keys left as they are because nothing tells whether AWS holds the reference's value. */
   unprovenHeldKeys = new Set<string>();
   noEchoPhysicalIdWarned = new Set<string>();
-  /** Canonical JSON of leaves a NoEcho parameter served per resource; never persisted. */
-  noEchoPositionedValues = new Map<string, Set<string>>();
+  /** The leaves a NoEcho parameter served per resource; never persisted. */
+  noEchoPositionedValues = new Map<
+    string,
+    ReadonlyArray<{ readonly coordinate: NoEchoCoordinate; readonly value: unknown }>
+  >();
+  numberSpellings: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   /** Coordinates only, never values; bound to the physical id the readback judged. */
   noEchoExactEchoes = new Map<string, { physicalId: string; coordinates: string[][] }>();
   noEchoAttributeReads = new Map<string, Promise<Record<string, unknown> | undefined>>();
@@ -83,6 +88,8 @@ export class NoEchoRunState {
    * are dropped.
    */
   noEchoMacSent = new Map<string, Set<string>>();
+  /** Updates that called no provider, though the record's masked-value evidence may be renewed. */
+  updatesNotSent = new Set<string>();
   noEchoMacInputBindings = new Map<string, ReadonlyMap<string, string>>();
   passedSecretParameters: ReadonlySet<string> = new Set();
   passedSecretMacEntries = new Map<string, ReadonlyMap<string, PassedSecretMacsMember>>();
@@ -344,7 +351,8 @@ function noEchoAttributeNamesFor(
       // equal to the value is the value.
       if (typeof attribute === 'string' && attribute === record.physicalId) continue;
       const sameName =
-        coordinate[0] === name && keyOrderFreeJson(attribute) === keyOrderFreeJson(value);
+        coordinate[0] === name &&
+        echoesNoEchoLeaf({ coordinate, value }, name, attribute, run.numberSpellings);
       const embeds =
         typeof value === 'string' &&
         typeof attribute === 'string' &&
@@ -396,13 +404,7 @@ function withNoEchoItemsMasked(
       ? []
       : noEchoParameterPlaintextsOf(secrets).filter((plaintext) => plaintext !== '');
   const positioned = new Set<string>();
-  for (const json of run.noEchoPositionedValues.get(logicalId) ?? []) {
-    let value: unknown;
-    try {
-      value = JSON.parse(json);
-    } catch {
-      continue;
-    }
+  for (const { value } of run.noEchoPositionedValues.get(logicalId) ?? []) {
     if (typeof value === 'string' && value !== '') positioned.add(value);
   }
   if (plaintexts.length === 0 && positioned.size === 0) return record;
@@ -734,7 +736,7 @@ export async function noEchoAttributeOverridesFor(
     if (live === undefined) continue;
     const secrets = deps.perResourceSecrets().get(logicalId)!;
     const fresh = noEchoParameterPlaintextsOf(secrets);
-    const positioned = run.noEchoPositionedValues.get(logicalId) ?? new Set<string>();
+    const positioned = run.noEchoPositionedValues.get(logicalId) ?? [];
     const served: Record<string, unknown> = {};
     for (const attribute of attributes) {
       if (!Object.hasOwn(live, attribute)) continue;
@@ -742,7 +744,7 @@ export async function noEchoAttributeOverridesFor(
       const matches =
         (typeof value === 'string' &&
           fresh.some((needle) => value === needle || value.includes(needle))) ||
-        (value !== undefined && positioned.has(keyOrderFreeJson(value)));
+        positioned.some((leaf) => echoesNoEchoLeaf(leaf, attribute, value, run.numberSpellings));
       if (matches) served[attribute] = value;
     }
     if (Object.keys(served).length > 0) overrides.set(logicalId, served);

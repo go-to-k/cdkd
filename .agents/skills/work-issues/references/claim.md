@@ -27,8 +27,8 @@ started: no branch exists yet and no file is held. If you want this issue, take 
 it and say so here; I will stand down."
 ```
 
-When the run ends before reaching one — or a lane never becomes RUNNABLE because
-an open PR holds the lines its fix needs (triage.md §2) — **stand it down**:
+When the run ends before reaching one, or before an open PR holding a lane's
+needed lines (triage.md §2) leaves OPEN — **stand it down**:
 say it is unclaimed, carry the four classification fields, and **when the
 blocker is EXTERNAL name the query that clears it** via `--body-file` (a
 backticked query in `--body` executes) and, **while the run lives, ARM it**
@@ -38,8 +38,8 @@ never a Monitor: it stops at 30 min), then resume unasked (#7491).
 ```bash
 cat > "$SCRATCH/standdown-<n>.md" <<'EOF'
 Standing this down UNCLAIMED — <the session that queued it ended first | open
-PR #N holds <file, or the lines of it the fix needs>>. <Resume query, when the
-blocker is external.>
+PR #N holds <file, or the lines of it the fix needs>; fix on branch <b>>.
+<Resume query, when the blocker is external.>
 Session-fit: next (not this session) — <reason>.
 Severity: <v> — <what stays broken>.
 Effort: <v> — <cycle>.
@@ -62,7 +62,7 @@ Claiming to avoid collision with parallel agents."
 
 A lane's `Agent` call goes in
 a LATER message, after the read-back below (#5637). Before it, `git worktree list`
-and this run's claims show no live tree or branch on that slice already.
+and this run's claims show no live tree or branch on that slice.
 A tests- or scripts-only fix runs every grep below too: such a fix can make a
 suite or a `.claude/rules` file false (#5889).
 **`<files>` is every file the lane will EDIT, and the lane is dispatched with
@@ -127,8 +127,8 @@ the old file is stale; #5947), plus
 every importer when no re-export stays behind — a
 narrower list stops the lane mid-run to ask (#1160).
 
-**Editing a file another contributor's CLAIM holds** (only on the maintainer's
-yes, outside the lines they hold — triage.md §2) owes THEM a comment on their
+**Editing a file another contributor's CLAIM holds** (before their PR opens: on the
+maintainer's yes, outside their lines — triage.md §2) owes THEM a comment on their
 issue, now and again when the lane merges: what they must do — nothing, rebase,
 regenerate generated files rather than hand-merge them, and who resolves a
 conflict in their logic (#5632).

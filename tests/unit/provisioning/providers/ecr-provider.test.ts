@@ -82,13 +82,20 @@ describe('ECRProvider import', () => {
         {
           repositoryName: 'my-repo',
           repositoryArn: 'arn:aws:ecr:us-east-1:123456789012:repository/my-repo',
+          repositoryUri: '123456789012.dkr.ecr.us-east-1.amazonaws.com/my-repo',
         },
       ],
     });
 
     const result = await provider.import(makeInput({ knownPhysicalId: 'my-repo' }));
 
-    expect(result).toEqual({ physicalId: 'my-repo', attributes: {} });
+    expect(result).toEqual({
+      physicalId: 'my-repo',
+      attributes: {
+        Arn: 'arn:aws:ecr:us-east-1:123456789012:repository/my-repo',
+        RepositoryUri: '123456789012.dkr.ecr.us-east-1.amazonaws.com/my-repo',
+      },
+    });
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(mockSend.mock.calls[0][0]).toBeInstanceOf(DescribeRepositoriesCommand);
     expect(mockSend.mock.calls[0][0].input).toEqual({ repositoryNames: ['my-repo'] });

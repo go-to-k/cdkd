@@ -76,10 +76,20 @@ BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-updat
 CI_CONFIGS="$CI_CONFIGS held-copies/H-9446-reuse held-copies/H-9446-reuseheld held-copies/H-9446-sameid held-copies/H-9446-sameidrev held-copies/H-9446-named held-copies/H-9446-unique held-copies/H-9446-preview held-copies/H-9446-stale held-copies/H-9446-orphan held-copies/H-9446-planheld held-copies/H-9446-runtime held-copies/H-9446-target"
 BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/S-9446-sameid-prefix:HeldStays held-copies/S-9446-memory-prefix:HeldStays held-copies/S-9446-preview-prefix:PreviewAgrees held-copies/S-9446-stale-prefix:PreviewAgrees held-copies/S-9446-orphan-prefix:HeldStays held-copies/S-9446-planheld-prefix:PreviewAgrees held-copies/S-9446-runtime-prefix:PreviewCovers held-copies/S-9446-target-prefix:SavedOnOwn held-copies/S-9446-overmark-prefix:Reverted held-copies/S-9446-forwardonly-prefix:HeldStays"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
-BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer"
+BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
-CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M"
+CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M moved-id-cleanup/M-forget"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
+# moved-id-cleanup: the attempt and re-run routes (#9515).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attempt-prefix:NoReaderOnDeletedId moved-id-cleanup/M-persist-prefix:NoReaderOnDeletedId"
+# moved-id-cleanup: a copy the replay leaves live and records nowhere (#9651).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-registry-prefix:NoReaderOnDeletedId moved-id-cleanup/M-registry-x-prefix:NoDeleteUnderReader moved-id-cleanup/M-flush-prefix:NoDeleteUnderReader moved-id-cleanup/M-gate-prefix:NoDeleteUnderReader moved-id-cleanup/M-inupdate-prefix:NoInUpdateDeleteUnderReader moved-id-cleanup/M-remove-prefix:NoDeleteUnderReader"
+# moved-id-cleanup: the registry's reads and identity are monotone (#9651).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-needle-prefix:NoRegistryDeleteUnderReader moved-id-cleanup/M-row-prefix:NoRegistryDeleteUnderReader moved-id-cleanup/M-peer-prefix:NoPeerDeadlock moved-id-cleanup/M-merge-prefix:NoRegistryDeleteUnderReader"
+# moved-id-cleanup: a re-run knows the reads of every copy a failure left (#9656).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-xsave-prefix:NoDeleteUnderReader moved-id-cleanup/M-xseed-prefix:NoDeleteUnderReader"
+# moved-id-cleanup: a failed update's attempt holds what it reads until its revert lands (#9667).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attemptreads-prefix:NoAttemptReadDeleted"
 # retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
 CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
@@ -124,7 +134,7 @@ CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 # cc-update-settle/CdkdCcUpdateSettle.tla (#8748).
 CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
 BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
-BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete"
+BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete cc-delete-settle/D-parent-gone-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R in-update-replace/R-retain"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R-delete-first in-update-replace/R-retain-delete-first"
@@ -233,8 +243,8 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
 # destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227, #9242; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete; B: the automatic rollback's steps, B-step-only: a save per step with no marks; B-no-overlay: no revert keys unsettled; B-stale-mark: a refused revert's keys left unsettled, #9566; B-stop-mark: those a Ctrl-C left unrun; B-drop-sent: a sent and failed one's dropped; C: `cdkd rollback` settles what it re-created, #9464, C-pop-unsaved: popped over an unsaved settle, C-strip: the op stripped before its settle, C-unread: a re-run settling a restored copy it did not read, C-carried: a nested child's carried marker written back; C-since-restamp / C-since-keep: a marker-wide since gate, which the rollback's own later mark leaves stale and a removal flush keeping the old since defeats; C-keep-stamp: a re-delete keeping a held suspect's old stamp; C-no-stamp / C-no-stamp-settle: a copy re-created under its old id stamped nowhere in the journal, #9514; C-no-read: no read of the old id before an unstamped re-create, #9548; C-forward-read: the failed create's own same-id copy read as a re-create, #9548; C-rev: a completed reversal's settle across a re-run, #9452, C-rev-prefix: no reversal stamp).
-CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B destroy-interrupt/C destroy-interrupt/C-rev"
-BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges destroy-interrupt/B-stale-mark:UnsentUnmarked destroy-interrupt/B-stop-mark:UnsentUnmarked destroy-interrupt/B-drop-sent:DeployConverges destroy-interrupt/C-prefix:NoStaleSuspect destroy-interrupt/C-pop-unsaved:NoStaleSuspect destroy-interrupt/C-strip:NoStaleSuspect destroy-interrupt/C-unread:GoneRecordStaysSuspect destroy-interrupt/C-carried:NoStaleSuspect destroy-interrupt/C-since-restamp:NoStaleSuspect destroy-interrupt/C-since-keep:GoneRecordStaysSuspect destroy-interrupt/C-keep-stamp:GoneRecordStaysSuspect destroy-interrupt/C-no-stamp:NoCreateOverLive destroy-interrupt/C-no-read:NoCreateOverLive destroy-interrupt/C-forward-read:RestoredByRollback destroy-interrupt/C-no-stamp-settle:NoStaleSuspect destroy-interrupt/C-rev-prefix:NoStaleSuspect"
+CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B destroy-interrupt/C destroy-interrupt/C-no-identity destroy-interrupt/C-rev"
+BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges destroy-interrupt/B-stale-mark:UnsentUnmarked destroy-interrupt/B-stop-mark:UnsentUnmarked destroy-interrupt/B-drop-sent:DeployConverges destroy-interrupt/C-prefix:NoStaleSuspect destroy-interrupt/C-pop-unsaved:NoStaleSuspect destroy-interrupt/C-strip:NoStaleSuspect destroy-interrupt/C-unread:GoneRecordStaysSuspect destroy-interrupt/C-carried:NoStaleSuspect destroy-interrupt/C-since-restamp:NoStaleSuspect destroy-interrupt/C-since-keep:GoneRecordStaysSuspect destroy-interrupt/C-keep-stamp:GoneRecordStaysSuspect destroy-interrupt/C-no-stamp:NoCreateOverLive destroy-interrupt/C-no-read:NoCreateOverLive destroy-interrupt/C-forward-read:RestoredByRollback destroy-interrupt/C-no-marker:OwnCopyRecognised destroy-interrupt/C-untag-first:OwnCopyRecognised destroy-interrupt/C-untag-saved:OwnCopyRecognised destroy-interrupt/C-adopt-any:RestoredByRollback destroy-interrupt/C-no-stamp-settle:NoStaleSuspect destroy-interrupt/C-rev-prefix:NoStaleSuspect"
 # nested-detach/CdkdNestedDetach.tla (#9241; N-no-inert: no inert copy; N-no-complete: a copy live once its source is gone; N-no-mark: completing an unmarked copy; N-kill-window / N-partial-delete: no detachingTo mark on the sources; N-update-erases: a child UPDATE rewrites a marked source; N-delete-first: source before copy; N-no-refuse: no create refusal over a legacy record).
 CI_CONFIGS="$CI_CONFIGS nested-detach/N"
 BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-inert:NoDeleteInUse nested-detach/N-no-complete:NoForeignDelete nested-detach/N-no-mark:NoForeignDelete nested-detach/N-kill-window:NoForeignDelete nested-detach/N-partial-delete:NoForeignDelete nested-detach/N-update-erases:NoForeignDelete nested-detach/N-delete-first:KeptNamed nested-detach/N-no-refuse:NoAdoption"
@@ -338,6 +348,9 @@ CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
 CI_CONFIGS="$CI_CONFIGS in-run-consumer-order/O"
 BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-prefix:NoStaleImport"
 BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-hold-prefix:NoDanglingImport"
+# nested-cleanup-order/CdkdNestedCleanupOrder.tla (#9633).
+CI_CONFIGS="$CI_CONFIGS nested-cleanup-order/O"
+BUG_CONFIGS="$BUG_CONFIGS nested-cleanup-order/O-prefix:NothingKept"
 # events-index/CdkdEventsIndex.tla (#9293).
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 # export-index-region/CdkdExportIndexRegion.tla (#9249; R-none-prefix: before #5176).
@@ -447,6 +460,7 @@ module_for() {
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;
     events-index) echo CdkdEventsIndex.tla ;;
     in-run-consumer-order) echo CdkdInRunConsumerOrder.tla ;;
+    nested-cleanup-order) echo CdkdNestedCleanupOrder.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

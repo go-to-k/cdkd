@@ -95,15 +95,23 @@ export function withLateReadPathsHealed(
   const stamped = Array.isArray(record.lateReadPathsUnsetAtCapture)
     ? new Set(record.lateReadPathsUnsetAtCapture.filter((p) => typeof p === 'string'))
     : new Set<string>();
+  // An older cdkd stamped the holder of a path that now names one of its members.
+  const wasUnset = (path: string): boolean =>
+    [...stamped].some((p) => p === path || path.startsWith(`${p}.`));
   let out = baseline;
   for (const path of lateReadPathsOf(provider, record.resourceType)) {
-    if (observed ? stamped.has(path) : !path.includes('[')) continue;
+    if (observed ? wasUnset(path) : !path.includes('[')) continue;
     out = healAt(out, aws, path.split('.')) as Bag;
   }
   return out;
 }
 
-function healAt(node: unknown, live: unknown, segments: readonly string[]): unknown {
+function healAt(
+  node: unknown,
+  live: unknown,
+  segments: readonly string[],
+  inList = false
+): unknown {
   const [segment, ...rest] = segments;
   const listKey = listKeyOf(segment);
   if (listKey !== undefined) {
@@ -111,7 +119,7 @@ function healAt(node: unknown, live: unknown, segments: readonly string[]): unkn
     const healed = node.map((item: unknown): unknown => {
       const id = isBag(item) ? item[listKey] : undefined;
       const matches = live.filter((other) => isBag(other) && other[listKey] === id);
-      return id === undefined || matches.length !== 1 ? item : healAt(item, matches[0], rest);
+      return id === undefined || matches.length !== 1 ? item : healAt(item, matches[0], rest, true);
     });
     return healed.some((item, i) => item !== node[i]) ? healed : node;
   }
@@ -129,8 +137,10 @@ function healAt(node: unknown, live: unknown, segments: readonly string[]): unkn
     return out;
   }
   const child = hasOwnKey(node, segment) ? node[segment] : undefined;
-  const healed = healAt(child, liveChild, rest);
-  if (healed === child) return node;
+  // An item the older read left without the holder gets it with the member.
+  const from = inList ? (child ?? {}) : child;
+  const healed = healAt(from, liveChild, rest, inList);
+  if (healed === from) return node;
   const out: Bag = { ...node };
   defineOwnKey(out, segment, healed);
   return out;

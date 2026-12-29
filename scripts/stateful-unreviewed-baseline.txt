@@ -1083,7 +1083,6 @@ AWS::SecurityLake::SubscriberNotification
 AWS::ServerlessRepo::Application
 AWS::ServiceCatalog::AcceptedPortfolioShare
 AWS::ServiceCatalog::CloudFormationProvisionedProduct
-AWS::ServiceCatalog::ServiceActionAssociation
 AWS::ServiceDiscovery::PrivateDnsNamespace
 AWS::ServiceDiscovery::PublicDnsNamespace
 AWS::ServiceDiscovery::Service

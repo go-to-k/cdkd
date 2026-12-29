@@ -20,6 +20,7 @@ import {
   readsRegeneratingSecret,
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { regeneratedSecretsSoFar } from '../../../deployment/rollback-executor/regenerated-scope.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { backendErrorText } from './render.js';
 import {
@@ -31,10 +32,42 @@ import {
   type RecreateStampTarget,
 } from '../../../deployment/rollback-executor/recreate-stamp.js';
 import {
+  journalCopyDeletedStamp,
   journalReversalStamp,
+  type RecordCopyDeleted,
   type RecordReversal,
   type ReversalStampTarget,
 } from '../../../deployment/rollback-executor/reversal-stamp.js';
+
+/** Writes a segment's remaining failed ops, with the secrets this run regenerated so far. */
+export function failedOpsSetter(
+  backend: {
+    setRollbackJournalFailedOperations(
+      stackName: string,
+      region: string,
+      remaining: FailedOperation[],
+      match?: undefined,
+      regenerated?: Iterable<string>
+    ): Promise<void>;
+  },
+  stackName: string,
+  region: string,
+  /**
+   * Runs first with the logical ids whose failed ops the write may remove; `false` keeps the ops
+   * journaled (what a skipped op left live is saved there).
+   */
+  before: (leaving: (logicalId: string) => boolean) => Promise<boolean>
+): (ops: FailedOperation[], journaled?: readonly FailedOperation[]) => Promise<void> {
+  return async (ops, journaled = []) => {
+    const ids = new Set(journaled.map((op) => op.logicalId));
+    if (!(await before((id) => ids.has(id))))
+      throw new Error('the resources it left in AWS were not saved first');
+    const regenerated = regeneratedSecretsSoFar();
+    return regenerated.size === 0
+      ? backend.setRollbackJournalFailedOperations(stackName, region, ops)
+      : backend.setRollbackJournalFailedOperations(stackName, region, ops, undefined, regenerated);
+  };
+}
 
 export interface FailedOpsJournal {
   segment: {
@@ -45,7 +78,8 @@ export interface FailedOpsJournal {
   writable: () => boolean;
   /** Whether the last state save landed; absent, nothing is stamped. */
   saved?: () => boolean;
-  set: (ops: FailedOperation[]) => Promise<void>;
+  /** `journaled`: the ops the segment holds now, which the write may remove. */
+  set: (ops: FailedOperation[], journaled?: readonly FailedOperation[]) => Promise<void>;
   logger: Pick<ConsoleLogger, 'warn'> & Partial<Pick<ConsoleLogger, 'debug'>>;
   stackName: string;
   region: string;
@@ -63,7 +97,7 @@ export async function stripFailedOpsJournal(
   const unchanged = remaining.length === (segment.failedOperations ?? []).length;
   if (!journal.writable() || (unchanged && !stampUnwritten(remaining))) return;
   try {
-    await journal.set(remaining);
+    await journal.set(remaining, segment.failedOperations ?? []);
     stampsWritten(remaining);
     if (remaining.length === 0) delete segment.failedOperations;
     else segment.failedOperations = remaining;
@@ -78,12 +112,17 @@ export async function stripFailedOpsJournal(
 export function journalStamps(
   journal: FailedOpsJournal,
   backend: RecreateStampTarget['backend'] & ReversalStampTarget['backend']
-): { recordRecreate: RecordRecreate; recordReversal: RecordReversal } {
+): {
+  recordRecreate: RecordRecreate;
+  recordReversal: RecordReversal;
+  recordCopyDeleted: RecordCopyDeleted;
+} {
   const target = { ...journal, backend, saved: journal.saved ?? (() => false) };
   const ours = sameJournalSegment(journal.segment);
   return {
     recordRecreate: journalRecreateStamp(target, ours),
     recordReversal: journalReversalStamp(target, ours),
+    recordCopyDeleted: journalCopyDeletedStamp(target, ours),
   };
 }
 

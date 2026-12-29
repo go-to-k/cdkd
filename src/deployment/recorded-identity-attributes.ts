@@ -72,6 +72,7 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::CustomerProfiles::EventStream': 'CreatedAt',
   'AWS::CustomerProfiles::EventTrigger': 'CreatedAt',
   'AWS::CustomerProfiles::Integration': 'CreatedAt',
+  'AWS::CustomerProfiles::IntentDefinition': 'CreatedAt',
   'AWS::CustomerProfiles::ObjectType': 'CreatedAt',
   'AWS::CustomerProfiles::SegmentDefinition': 'CreatedAt',
   'AWS::DocDB::GlobalCluster': 'GlobalClusterResourceId',

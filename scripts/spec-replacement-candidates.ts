@@ -31,6 +31,7 @@ export const SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA: ReadonlyMap<string, keyof typeo
   ['AWS::Serverless::LayerVersion', 'sam-transform'],
   ['AWS::Serverless::SimpleTable', 'sam-transform'],
   ['AWS::Serverless::StateMachine', 'sam-transform'],
+  ['AWS::CDK::Metadata', 'no-registry-schema'],
   ['AWS::IoTEvents::AlarmModel', 'no-registry-schema'],
   ['AWS::IoTEvents::DetectorModel', 'no-registry-schema'],
   ['AWS::IoTEvents::Input', 'no-registry-schema'],

@@ -209,3 +209,97 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::StepFunctions::StateMachine` | `StepFunctionsProvider` | Definition, EncryptionConfiguration, LoggingConfiguration, RoleArn, StateMachineName, StateMachineType, Tags, TracingConfiguration |  |
 | `AWS::WAFv2::WebACL` | `WAFv2WebACLProvider` | AnalyticsConfig, ApplicationConfig, AssociationConfig, CaptchaConfig, ChallengeConfig, CustomResponseBodies, DataProtectionConfig, DefaultAction, Description, MonetizationConfig, Name, OnSourceDDoSProtectionConfig, Rules, Scope, Tags, TokenDomains, VisibilityConfig |  |
 
+## Members below the top level
+
+A scan of what each read builds, checked against `scripts/drift-readback-members-baseline.ts`. Undecided means that the scan cannot follow the code, not that the member is left out.
+
+- Read back: **5785**
+- Read-only in the schema, or not in the SDK: **70**
+- Undecided: **280**
+
+| Type | Left out | Reason |
+| --- | --- | --- |
+| `AWS::CertificateManager::Certificate` | `DomainValidationOptions.HostedZoneId` | ACM never returns it |
+| `AWS::CloudFront::Distribution` | `DistributionConfig.CNAMEs`, `DistributionConfig.CustomOrigin`, `DistributionConfig.S3Origin` | a legacy spelling that is not sent |
+| `AWS::DocDB::DBCluster` | `RestoreToTime`, `RestoreType`, `SnapshotIdentifier`, `SourceDBClusterIdentifier`, `UseLatestRestorableTime` | an input of a restore, declared unreadable |
+| `AWS::DynamoDB::GlobalTable` | `DeletionProtectionEnabled`, `TableClass` | not in the schema at this level: read on each replica |
+| `AWS::DynamoDB::GlobalTable` | `GlobalSecondaryIndexes.ReadOnDemandThroughputSettings`, `GlobalSecondaryIndexes.ReadProvisionedThroughputSettings` | read back on the index of the replica in the deploy Region |
+| `AWS::DynamoDB::GlobalTable` | `Replicas.GlobalSecondaryIndexes.ContributorInsightsSpecification` | read by replica-index-insights.ts, which this scan does not follow |
+| `AWS::DynamoDB::GlobalTable` | `GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity`, `Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity`, `Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity`, `WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity` | used at creation only, and declared unreadable |
+| `AWS::EC2::Instance` | `BlockDeviceMappings.NoDevice`, `BlockDeviceMappings.VirtualName` | a launch input, declared unreadable |
+| `AWS::ECR::Repository` | `LifecyclePolicy.RegistryId` | not sent: the registry is the one of the account |
+| `AWS::FSx::FileSystem` | `OntapConfiguration.FsxAdminPassword`, `OpenZFSConfiguration.Options`, `WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password` | a password or a delete option that FSx never returns, declared unreadable |
+| `AWS::Glue::Connection` | `ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials`, `ConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials`, `ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties`, `ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials` | a credential Glue never returns |
+| `AWS::Glue::Connection` | `ConnectionInput.AuthenticationConfiguration.OAuth2Properties.TokenUrlParametersMap` | kept out of state on purpose: it can hold a secret |
+| `AWS::Glue::Connection` | `ConnectionInput.ValidateCredentials`, `ConnectionInput.ValidateForComputeEnvironments` | an input of the write, declared unreadable |
+| `AWS::Glue::Table` | `TableInput.ViewDefinition.Representations.ValidationConnection` | an input of the validation that Glue does not return |
+| `AWS::Lambda::Function` | `Code.S3Bucket`, `Code.S3Key`, `Code.S3ObjectStorageMode`, `Code.S3ObjectVersion`, `Code.ZipFile` | declared unread: Lambda returns the package |
+| `AWS::S3::Bucket` | `ObjectLockEnabled` | read back in ObjectLockConfiguration; AWS never turns it off |
+| `AWS::S3::Bucket` | `LifecycleConfiguration.Rules.NoncurrentVersionExpirationInDays`, `LifecycleConfiguration.Rules.NoncurrentVersionTransition`, `LifecycleConfiguration.Rules.Transition` | a legacy spelling: the read gives the current one, and both sides are compared in it |
+| `AWS::S3::Bucket` | `LifecycleConfiguration.Rules.ObjectSizeGreaterThan`, `LifecycleConfiguration.Rules.ObjectSizeLessThan`, `LifecycleConfiguration.Rules.TagFilters` | read back in Filter, where the deploy records them too |
+
+| Type | Property | Undecided members |
+| --- | --- | --- |
+| `AWS::ApiGatewayV2::Integration` | `ResponseParameters` | ResponseParameters, ResponseParameters.Destination, ResponseParameters.Source |
+| `AWS::ApiGatewayV2::Route` | `RequestParameters` | Required |
+| `AWS::CloudFront::Distribution` | `DistributionConfig` | CacheBehaviors.FunctionAssociations.EventType, CacheBehaviors.FunctionAssociations.FunctionARN, CacheBehaviors.LambdaFunctionAssociations.EventType, CacheBehaviors.LambdaFunctionAssociations.IncludeBody, CacheBehaviors.LambdaFunctionAssociations.LambdaFunctionARN, DefaultCacheBehavior.FunctionAssociations.EventType, DefaultCacheBehavior.FunctionAssociations.FunctionARN, DefaultCacheBehavior.LambdaFunctionAssociations.EventType, DefaultCacheBehavior.LambdaFunctionAssociations.IncludeBody, DefaultCacheBehavior.LambdaFunctionAssociations.LambdaFunctionARN |
+| `AWS::CloudTrail::Trail` | `AdvancedEventSelectors` | FieldSelectors.EndsWith, FieldSelectors.Equals, FieldSelectors.Field, FieldSelectors.NotEndsWith, FieldSelectors.NotEquals, FieldSelectors.NotStartsWith, FieldSelectors.StartsWith |
+| `AWS::Cognito::UserPool` | `AcrConfiguration` | Level1, Level1.AcrValue, Level2, Level2.AcrValue, Level3, Level3.AcrValue, Level4, Level4.AcrValue |
+| `AWS::DynamoDB::GlobalTable` | `Replicas` | ReplicaStreamSpecification.Tags.Key, ReplicaStreamSpecification.Tags.Value |
+| `AWS::DynamoDB::Table` | `GlobalSecondaryIndexes` | OnDemandThroughput.MaxReadRequestUnits, OnDemandThroughput.MaxWriteRequestUnits |
+| `AWS::DynamoDB::Table` | `OnDemandThroughput` | MaxReadRequestUnits, MaxWriteRequestUnits |
+| `AWS::EC2::Instance` | `NetworkInterfaces` | AssociateCarrierIpAddress, AssociatePublicIpAddress, DeleteOnTermination, Description, DeviceIndex, EnaSrdSpecification, EnaSrdSpecification.EnaSrdEnabled, EnaSrdSpecification.EnaSrdUdpSpecification, EnaSrdSpecification.EnaSrdUdpSpecification.EnaSrdUdpEnabled, GroupSet, Ipv6AddressCount, Ipv6Addresses, Ipv6Addresses.Ipv6Address, NetworkInterfaceId, PrivateIpAddress, PrivateIpAddresses, PrivateIpAddresses.Primary, PrivateIpAddresses.PrivateIpAddress, SecondaryPrivateIpAddressCount, SubnetId |
+| `AWS::EC2::SecurityGroup` | `SecurityGroupIngress` | SourceSecurityGroupName |
+| `AWS::EC2::VPCEndpoint` | `RouteTableIds` | (itself) |
+| `AWS::EC2::VPCEndpoint` | `SecurityGroupIds` | (itself) |
+| `AWS::EC2::VPCEndpoint` | `SubnetIds` | (itself) |
+| `AWS::ECS::Service` | `LoadBalancers` | (itself), AdvancedConfiguration, AdvancedConfiguration.AlternateTargetGroupArn, AdvancedConfiguration.ProductionListenerRule, AdvancedConfiguration.RoleArn, AdvancedConfiguration.TestListenerRule, ContainerName, ContainerPort, LoadBalancerName, TargetGroupArn |
+| `AWS::ECS::Service` | `PlacementConstraints` | (itself), Expression, Type |
+| `AWS::ECS::Service` | `ServiceRegistries` | (itself), ContainerName, ContainerPort, Port, RegistryArn |
+| `AWS::ECS::Service` | `VolumeConfigurations` | ManagedEBSVolume, ManagedEBSVolume.Encrypted, ManagedEBSVolume.FilesystemType, ManagedEBSVolume.Iops, ManagedEBSVolume.KmsKeyId, ManagedEBSVolume.RoleArn, ManagedEBSVolume.SizeInGiB, ManagedEBSVolume.SnapshotId, ManagedEBSVolume.TagSpecifications, ManagedEBSVolume.TagSpecifications.PropagateTags, ManagedEBSVolume.TagSpecifications.ResourceType, ManagedEBSVolume.TagSpecifications.Tags, ManagedEBSVolume.TagSpecifications.Tags.Key, ManagedEBSVolume.TagSpecifications.Tags.Value, ManagedEBSVolume.Throughput, ManagedEBSVolume.VolumeInitializationRate, ManagedEBSVolume.VolumeType, Name |
+| `AWS::ECS::Service` | `VpcLatticeConfigurations` | AdvancedConfiguration, AdvancedConfiguration.AlternateTargetGroupArn, AdvancedConfiguration.ProductionListenerRule, AdvancedConfiguration.TestListenerRule, PortName, RoleArn, TargetGroupArn |
+| `AWS::EMR::Cluster` | `AutoTerminationPolicy` | (itself), IdleTimeout |
+| `AWS::EMR::Cluster` | `BootstrapActions` | (itself), Name, ScriptBootstrapAction, ScriptBootstrapAction.Args, ScriptBootstrapAction.Path |
+| `AWS::EMR::Cluster` | `ManagedScalingPolicy` | (itself), ComputeLimits, ComputeLimits.MaximumCapacityUnits, ComputeLimits.MaximumCoreCapacityUnits, ComputeLimits.MaximumOnDemandCapacityUnits, ComputeLimits.MinimumCapacityUnits, ComputeLimits.UnitType, ScalingStrategy, UtilizationPerformanceIndex |
+| `AWS::EMR::Cluster` | `Steps` | (itself), ActionOnFailure, HadoopJarStep, HadoopJarStep.Args, HadoopJarStep.Jar, HadoopJarStep.MainClass, HadoopJarStep.StepProperties, HadoopJarStep.StepProperties.Key, HadoopJarStep.StepProperties.Value, Name |
+| `AWS::EMR::Cluster` | `Instances` | HadoopVersion |
+| `AWS::EMR::Cluster` | `KerberosAttributes` | ADDomainJoinPassword, ADDomainJoinUser, CrossRealmTrustPrincipalPassword, KdcAdminPassword |
+| `AWS::EMR::Cluster` | `MonitoringConfiguration` | CloudWatchLogConfiguration.Enabled, CloudWatchLogConfiguration.EncryptionKeyArn, CloudWatchLogConfiguration.LogGroupName, CloudWatchLogConfiguration.LogStreamNamePrefix, CloudWatchLogConfiguration.LogTypes |
+| `AWS::Events::Rule` | `Targets` | EcsParameters.CapacityProviderStrategy.Base, EcsParameters.CapacityProviderStrategy.CapacityProvider, EcsParameters.CapacityProviderStrategy.Weight, EcsParameters.PlacementConstraints.Expression, EcsParameters.PlacementConstraints.Type, EcsParameters.PlacementStrategies.Field, EcsParameters.PlacementStrategies.Type |
+| `AWS::IAM::User` | `LoginProfile` | Password |
+| `AWS::KinesisFirehose::DeliveryStream` | `HttpEndpointDestinationConfiguration` | EndpointConfiguration.AccessKey |
+| `AWS::KinesisFirehose::DeliveryStream` | `RedshiftDestinationConfiguration` | Password |
+| `AWS::LakeFormation::DataLakeSettings` | `Admins` | DataLakePrincipalIdentifier |
+| `AWS::LakeFormation::DataLakeSettings` | `CreateDatabaseDefaultPermissions` | Permissions, Principal, Principal.DataLakePrincipalIdentifier |
+| `AWS::LakeFormation::DataLakeSettings` | `CreateTableDefaultPermissions` | Permissions, Principal, Principal.DataLakePrincipalIdentifier |
+| `AWS::LakeFormation::DataLakeSettings` | `ExternalDataFilteringAllowList` | DataLakePrincipalIdentifier |
+| `AWS::LakeFormation::DataLakeSettings` | `ReadOnlyAdmins` | DataLakePrincipalIdentifier |
+| `AWS::Lambda::MicrovmImage` | `AdditionalOsCapabilities` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `BaseImageArn` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `BaseImageVersion` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `BuildRoleArn` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `CodeArtifact` | (itself), Uri |
+| `AWS::Lambda::MicrovmImage` | `CpuConfigurations` | (itself), Architecture |
+| `AWS::Lambda::MicrovmImage` | `Description` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `EgressNetworkConnectors` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `EnvironmentVariables` | (itself), Key, Value |
+| `AWS::Lambda::MicrovmImage` | `Hooks` | (itself), MicrovmHooks, MicrovmHooks.Resume, MicrovmHooks.ResumeTimeoutInSeconds, MicrovmHooks.Run, MicrovmHooks.RunTimeoutInSeconds, MicrovmHooks.Suspend, MicrovmHooks.SuspendTimeoutInSeconds, MicrovmHooks.Terminate, MicrovmHooks.TerminateTimeoutInSeconds, MicrovmImageHooks, MicrovmImageHooks.Ready, MicrovmImageHooks.ReadyTimeoutInSeconds, MicrovmImageHooks.Validate, MicrovmImageHooks.ValidateTimeoutInSeconds, Port |
+| `AWS::Lambda::MicrovmImage` | `KmsKeyIdentifier` | (itself) |
+| `AWS::Lambda::MicrovmImage` | `Logging` | (itself), CloudWatch, CloudWatch.LogGroup, CloudWatch.LogStream, Disabled |
+| `AWS::Lambda::MicrovmImage` | `Resources` | (itself), MinimumMemoryInMiB |
+| `AWS::Pipes::Pipe` | `TargetParameters` | EcsTaskParameters.CapacityProviderStrategy.Base, EcsTaskParameters.CapacityProviderStrategy.CapacityProvider, EcsTaskParameters.CapacityProviderStrategy.Weight, EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration, EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration.AssignPublicIp, EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration.SecurityGroups, EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration.Subnets, EcsTaskParameters.Overrides.ContainerOverrides.EnvironmentFiles.Type, EcsTaskParameters.Overrides.ContainerOverrides.EnvironmentFiles.Value, EcsTaskParameters.Overrides.ContainerOverrides.Environment.Name, EcsTaskParameters.Overrides.ContainerOverrides.Environment.Value, EcsTaskParameters.Overrides.ContainerOverrides.ResourceRequirements.Type, EcsTaskParameters.Overrides.ContainerOverrides.ResourceRequirements.Value, EcsTaskParameters.Overrides.EphemeralStorage.SizeInGiB, EcsTaskParameters.Overrides.InferenceAcceleratorOverrides.DeviceName, EcsTaskParameters.Overrides.InferenceAcceleratorOverrides.DeviceType, EcsTaskParameters.PlacementConstraints.Expression, EcsTaskParameters.PlacementConstraints.Type, EcsTaskParameters.PlacementStrategy.Field, EcsTaskParameters.PlacementStrategy.Type |
+| `AWS::S3::Bucket` | `MetadataConfiguration` | AnnotationTableConfiguration.EncryptionConfiguration, AnnotationTableConfiguration.EncryptionConfiguration.KmsKeyArn, AnnotationTableConfiguration.EncryptionConfiguration.SseAlgorithm, InventoryTableConfiguration.EncryptionConfiguration, InventoryTableConfiguration.EncryptionConfiguration.KmsKeyArn, InventoryTableConfiguration.EncryptionConfiguration.SseAlgorithm, JournalTableConfiguration.EncryptionConfiguration, JournalTableConfiguration.EncryptionConfiguration.KmsKeyArn, JournalTableConfiguration.EncryptionConfiguration.SseAlgorithm |
+| `AWS::S3Express::DirectoryBucket` | `BucketEncryption` | ServerSideEncryptionConfiguration, ServerSideEncryptionConfiguration.BucketKeyEnabled, ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault, ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.KMSMasterKeyID, ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.SSEAlgorithm |
+| `AWS::S3Express::DirectoryBucket` | `InventoryConfigurations` | Destination, Destination.BucketAccountId, Destination.BucketArn, Destination.Format, Destination.Prefix, Enabled, Id, IncludedObjectVersions, OptionalFields, Prefix, ScheduleFrequency |
+| `AWS::S3Express::DirectoryBucket` | `LifecycleConfiguration` | Rules, Rules.AbortIncompleteMultipartUpload, Rules.AbortIncompleteMultipartUpload.DaysAfterInitiation, Rules.ExpirationInDays, Rules.Id, Rules.ObjectSizeGreaterThan, Rules.ObjectSizeLessThan, Rules.Prefix, Rules.Status |
+| `AWS::S3Express::DirectoryBucket` | `MetricsConfigurations` | AccessPointArn, Id, Prefix |
+| `AWS::S3Tables::Table` | `Compaction` | Status, TargetFileSizeMB |
+| `AWS::S3Tables::Table` | `SnapshotManagement` | MaxSnapshotAgeHours, MinSnapshotsToKeep, Status |
+| `AWS::S3Tables::TableBucket` | `EncryptionConfiguration` | KMSKeyArn |
+| `AWS::S3Tables::TableBucket` | `LoggingConfiguration` | TargetBucket, TargetObjectKeyFormat, TargetObjectKeyFormat.PartitionedPrefix, TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource, TargetPrefix |
+| `AWS::S3Tables::TableBucket` | `ReplicationConfiguration` | Role, Rules, Rules.Destinations, Rules.Destinations.DestinationTableBucketARN, Rules.Destinations.Metrics, Rules.Destinations.Metrics.Status |
+| `AWS::S3Tables::TableBucket` | `UnreferencedFileRemoval` | NoncurrentDays, UnreferencedDays |
+| `AWS::Scheduler::Schedule` | `Target` | EcsParameters.CapacityProviderStrategy.Base, EcsParameters.CapacityProviderStrategy.CapacityProvider, EcsParameters.CapacityProviderStrategy.Weight, EcsParameters.PlacementConstraints.Expression, EcsParameters.PlacementConstraints.Type, EcsParameters.PlacementStrategy.Field, EcsParameters.PlacementStrategy.Type |
+| `AWS::WAFv2::WebACL` | `CustomResponseBodies` | Content, ContentType |
+| `AWS::WAFv2::WebACL` | `AssociationConfig` | RequestBody.DefaultSizeInspectionLimit |
+

@@ -1,3 +1,5 @@
+import type { RestoredRecords } from '../../../types/rollback-journal.js';
+import { restoredByReplay } from '../../rollback-executor/restored-records.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   performRollback,
@@ -143,6 +145,13 @@ export async function rollbackFailedDeploy(
         superseded: rollbackSuperseded,
         revisionMoves: rollbackRevisionMoves,
       }
+    );
+
+  const restoredRecords = (): RestoredRecords =>
+    restoredByReplay(
+      { operations: completedOperations, failedOperations },
+      newResources,
+      engine.withParentInfo(postRollbackState()).resources
     );
 
   /** A clean rollback that left no failed operation also left no journal. */
@@ -385,7 +394,9 @@ export async function rollbackFailedDeploy(
     currentState,
     rollbackOrphans
   );
-  if (!keptKeysRecorded) {
+  // Clean or not, an older segment's re-run reads what this one left live only from the journal.
+  const readsUnsaved = rollbackSteps?.readsUnsaved?.() === true;
+  if (!keptKeysRecorded || readsUnsaved) {
     engine.logger.warn(
       'State was not saved after the rollback; it still records the deploy before the rollback. ' +
         (autoRollbackJournaled
@@ -416,7 +427,9 @@ export async function rollbackFailedDeploy(
           initialDeploy,
           rollbackRevisionMoves,
           ownRunMarked,
-          rollbackRegeneratedSecrets
+          rollbackRegeneratedSecrets,
+          rollbackSteps?.savedReads?.(),
+          restoredRecords()
         )
       );
     }
@@ -447,7 +460,9 @@ export async function rollbackFailedDeploy(
             initialDeploy,
             rollbackRevisionMoves,
             ownRunMarked,
-            rollbackRegeneratedSecrets
+            rollbackRegeneratedSecrets,
+            rollbackSteps?.savedReads?.(),
+            restoredRecords()
           )
         );
       }

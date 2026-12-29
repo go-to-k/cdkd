@@ -308,7 +308,15 @@ export function deriveReadbackNeedles(
   };
   // Must read the raw bag: after the position passes, the certified leaves hold expressions, not
   // plaintexts.
-  refuseUncertifiedReadbackPositions(bag, source, secrets, false, collector);
+  refuseUncertifiedReadbackPositions(
+    bag,
+    source,
+    secrets,
+    false,
+    collector,
+    undefined,
+    rules.listKeys
+  );
   if (collector.needles.size === 0) return undefined;
   const certain = new Map<string, string>();
   const inferred = new Map<string, string>();

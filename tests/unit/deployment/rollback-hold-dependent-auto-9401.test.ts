@@ -175,6 +175,7 @@ describe('the automatic rollback holds a failed update its unsettled-revert pass
   type Pass = 'handler' | 'deferred';
 
   async function run(pass: Pass) {
+    warnings.length = 0;
     const sent: string[] = [];
     const provider = {
       create: vi.fn(async (logicalId: string) => {
@@ -311,12 +312,18 @@ describe('the automatic rollback holds a failed update its unsettled-revert pass
     return { result, sent };
   }
 
+  // L's unreverted attempt may read T's new copy, so T's delete-first reversal keeps it and names L.
   for (const pass of ['handler', 'deferred'] as const) {
-    it(`${pass}: sends nothing for L while T's reversal failed`, async () => {
+    it(`${pass}: keeps T's new copy for L's unreverted attempt and sends nothing for either`, async () => {
       const { result, sent } = await run(pass);
-      expect(sent).toContain('create T');
-      expect(sent.filter((c) => c.endsWith(' L'))).toEqual([]);
+      expect(sent.filter((c) => c.endsWith(' T') || c.endsWith(' L'))).toEqual([]);
       expect(result.heldLogicalIds).toEqual(new Set(['L']));
+      expect(result.remainingFailedOps.map((op) => op.logicalId)).toEqual(['L']);
+      expect(warnings).toContainEqual(
+        expect.stringContaining(
+          'not reversing the replacement of T: L, whose failed update this rollback has not reverted, still uses its new resource (t-new)'
+        )
+      );
     });
   }
 });

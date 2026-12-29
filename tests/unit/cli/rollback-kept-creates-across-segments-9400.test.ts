@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
 
 const logger = vi.hoisted(() => {
@@ -296,6 +297,122 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(deleted()).not.toContain('a-new');
     expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
     expect(touchedA()).toBe(false);
+  });
+
+  describe('a reader whose record the newer segment put back (#9601)', () => {
+    const before = { ...rec('t-new', ['A']), properties: { DisplayName: 't-before' } };
+    const updateT: RollbackJournalSegment = {
+      ...newer,
+      operations: [
+        {
+          logicalId: 'T',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          provisionedBy: 'sdk',
+          physicalId: 't-new',
+          previousState: before,
+        },
+      ],
+    };
+
+    it('runs the older segment too, in the run and in the plan', async () => {
+      provider.update.mockResolvedValue({ physicalId: 't-new', wasReplaced: false });
+      const backend = install([older(), updateT]);
+      expect(await run()).toBeUndefined();
+      expect(deleted()).toContain('a-new');
+      expect(infoLines().some((line) => line.includes('REFUSED'))).toBe(false);
+      const [first] = backend.popRollbackJournalSegment.mock.calls as unknown[][];
+      expect(first!.at(-1)).toEqual({ T: expect.any(String) });
+    });
+
+    it('refuses the oldest once a segment in between points the reader at a re-created copy', async () => {
+      // A shorter id is not safe to match in a reader's record.
+      const bNew = `arn:aws:sns:${REGION}:123456789012:b-new`;
+      const readsB = (dn: string, copy: string) => ({
+        ...rec('t-new', ['A', 'B']),
+        properties: { DisplayName: dn, Reads: copy },
+      });
+      const ops = (on: RollbackJournalSegment, op: object, timestamp: number) =>
+        ({ ...on, timestamp, operations: [{ ...on.operations[0], ...op }] }) as RollbackJournalSegment;
+      provider.update.mockResolvedValue({ physicalId: 't-new', wasReplaced: false });
+      const backend = install(
+        [
+          older(),
+          ops(older(), { logicalId: 'B', physicalId: bNew, previousState: rec('b-old') }, 2),
+          ops(updateT, { previousState: readsB('t-before', bNew) }, 3),
+        ],
+        STACK,
+        { B: rec(bNew), T: readsB('t-after', bNew) }
+      );
+      expect(await run()).toBe('PartialFailureError');
+      expect(deleted()).toContain(bNew);
+      expect(deleted()).not.toContain('a-new');
+      expect(infoLines().some((line) => line.includes('May be REFUSED at run time'))).toBe(true);
+      expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(2);
+    });
+
+    it('a doubt about one segment does not bind an older one that takes the reader out itself', async () => {
+      provider.update.mockResolvedValue({ physicalId: 't-new', wasReplaced: false });
+      const create = (logicalId: string, physicalId: string) => ({ ...newer.operations[0]!, logicalId, physicalId });
+      const seg = (timestamp: number, ...operations: RollbackJournalSegment['operations']) => ({
+        ...newer,
+        timestamp,
+        operations,
+      });
+      const after = rec('t-new', ['A', 'B']);
+      const updated = { ...updateT.operations[0]!, previousState: { ...before, dependencies: ['A', 'B'] } };
+      install(
+        [
+          seg(1, create('A', 'a-new'), create('T', 't-new')),
+          seg(2, { ...updated, logicalId: 'X', physicalId: 'x-1', previousState: rec('x-1') }),
+          seg(3, { ...older().operations[0]!, logicalId: 'B', physicalId: 'b-new', previousState: rec('b-old') }, updated),
+        ],
+        STACK,
+        { B: rec('b-new'), T: after, X: rec('x-1') }
+      );
+      await run();
+      // It ran: only the listed copy of L, which reads T, keeps T.
+      expect(errored()).toEqual([]);
+      expect(warned().some((line) => line.includes('keeping created T (t-new): L'))).toBe(true);
+      const plan = infoLines();
+      expect(plan.some((line) => /^ *REFUSED/.test(line))).toBe(false);
+      expect(plan.some((line) => /delete +T\b/.test(line))).toBe(true);
+    });
+
+    it('a re-run reads the proof from the journal', async () => {
+      install([older({ supersededLogicalIds: ['T'], restoredRecords: { T: restoredFingerprint(rec('t-new', ['A']))! } })]);
+      expect(await run()).toBeUndefined();
+      expect(deleted()).toContain('a-new');
+    });
+
+    it('--revert-failed clears a failed update of the reader, and the plan does not say REFUSED', async () => {
+      const now = rec('t-new', ['A']);
+      const failed = {
+        logicalId: 'T',
+        changeType: 'UPDATE' as const,
+        resourceType: TYPE,
+        provisionedBy: 'sdk' as const,
+        physicalId: 't-new',
+        previousState: now,
+        attemptedProperties: { ...now.properties, Other: 'x' },
+      };
+      provider.update.mockResolvedValue({ physicalId: 't-new', wasReplaced: false });
+      install([
+        older({ supersededLogicalIds: ['T'], restoredRecords: { T: restoredFingerprint(now)! } }),
+        { ...newer, operations: [], failedOperations: [failed] } as RollbackJournalSegment,
+      ]);
+      expect(await runError(STACK, { revertFailed: true })).toBeUndefined();
+      expect(deleted()).toContain('a-new');
+      expect(infoLines().some((line) => /^ *REFUSED/.test(line))).toBe(false);
+      expect(infoLines().some((line) => line.includes('May be REFUSED at run time'))).toBe(true);
+    });
+
+    it('--orphan leaves the reader as it is, so the older segment stays refused', async () => {
+      install([older(), updateT]);
+      const error = await runError(STACK, { orphan: ['T'] });
+      expect(deleted()).not.toContain('a-new');
+      expect(error === undefined || error.name === 'PartialFailureError').toBe(true);
+    });
   });
 
   it('closes naming the refusal, not a re-run that would refuse again', async () => {

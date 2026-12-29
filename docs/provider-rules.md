@@ -2130,6 +2130,13 @@ shows the forward value rather than the restored snapshot
 sends), and a Cloud Control update confirms the removal over the late-apply
 window (#8464).
 
+A provider of a `RECREATE_MARKER_TYPES` type whose create returns before the
+resource is ready implements `createPendingStatus`: a `cdkd rollback` re-run
+that finds its own re-created copy still creating, or failed, then refuses
+instead of recording it as whole (#9625). Its `import()` returns every attribute
+`create()` records, or `getAttribute` answers it, since the re-run records the
+copy from those reads.
+
 An update that ADDS a named item to such a key (a DynamoDB index, a tag key, a
 Kinesis metric) calls `context?.markAttempted?.(path, [names])` right AFTER the
 call that added it resolves, never before it or for a call that throws, naming
@@ -3131,7 +3138,7 @@ See [tests/unit/provisioning/lambda-function-provider-readcurrentstate.test.ts](
 
 This is the **structural defense** against the "provider author forgets to emit a key" regression class. Without it, the bug only surfaces when a user runs drift on a resource configured exactly the way the test missed (and PR review missed). The test makes silent regression mechanically impossible — a refactor that drops a placeholder fails the key-set assertion immediately.
 
-Across providers, `vp run audit:drift-readback-coverage:check` (CI) fails on a handled, schema-writable top-level property a `readCurrentState` never names, unless `getDriftUnknownPaths` declares it whole or `DRIFT_READBACK_BASELINE` in `scripts/gen-drift-readback-coverage.ts` records why (issue [#6696](https://github.com/go-to-k/cdkd/issues/6696)). Returning a baselined property means deleting its entry.
+Across providers, `vp run audit:drift-readback-coverage:check` (CI) fails on a handled, schema-writable top-level property a `readCurrentState` never names, unless `getDriftUnknownPaths` declares it whole or `DRIFT_READBACK_BASELINE` in `scripts/gen-drift-readback-coverage.ts` records why (issue [#6696](https://github.com/go-to-k/cdkd/issues/6696)). Returning a baselined property means deleting its entry. The same check follows what the read builds below the top level (issue [#9660](https://github.com/go-to-k/cdkd/issues/9660)): it fails on a nested member left out and on one more member it cannot follow, against `scripts/drift-readback-members-baseline.ts`.
 
 **The `properties` argument is the DESIRED side, and gating an emission on it is a fix with a TRANSITION COST — do not reach for it alone** (issues [#1742](https://github.com/go-to-k/cdkd/issues/1742) / [#1760](https://github.com/go-to-k/cdkd/issues/1760)). Every caller passes the resource's state-recorded / template-resolved bag (`drift.ts`, the deploy engine's observed capture, `import.ts`, `state.ts`), so a provider CAN ask what the user actually declared, and the temptation is to use that to stop emitting an AWS-COMPUTED value the desired side can never carry.
 

@@ -29,6 +29,11 @@ export interface CompletedOperation {
   physicalId?: string | undefined;
   properties?: Record<string, unknown> | undefined;
   /**
+   * The logical ids the op's new copy may read: its template dependencies at this deploy. ADDITIVE,
+   * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
+   */
+  reads?: readonly string[] | undefined;
+  /**
    * Set on EVERY completed UPDATE, true only for deliberate Retain; absent means an older journal
    * (fall back to previousState's policy).
    */
@@ -51,6 +56,11 @@ export interface CompletedOperation {
   wasReplaced?: boolean | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
+  /**
+   * A rollback's delete of the copy this op made (`physicalId`) removed it or found it gone, so a
+   * re-run seeds no copy left live for it. ADDITIVE, no `journalVersion` bump: absent says nothing.
+   */
+  copyDeleted?: true | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
   /**
    * true: the old resource was deleted before the new create, so reversal deletes the new one
@@ -62,6 +72,11 @@ export interface CompletedOperation {
    * copy. ADDITIVE, no `journalVersion` bump: absent is an older journal, reversed as before.
    */
   cfnUpdatesInPlace?: true | undefined;
+  /**
+   * The update called no provider, so a masked value its two records tell apart did not move.
+   * ADDITIVE, no `journalVersion` bump: absent is an older journal, or an update that was sent.
+   */
+  nothingSent?: true | undefined;
   nameGeneration?: number | undefined;
   /**
    * On a credential rotation: whether anything may read the new copy's credential. ADDITIVE, no
@@ -115,6 +130,11 @@ export interface FailedOperation {
   previousState?: ResourceState | undefined;
   physicalId?: string | undefined;
   /**
+   * The logical ids the op's new copy may read: its template dependencies at this deploy. ADDITIVE,
+   * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
+   */
+  reads?: readonly string[] | undefined;
+  /**
    * true: orphan proven created by the failed CREATE; false: may be owned by later activity, never
    * delete; absent: older journal, skip.
    */
@@ -139,6 +159,11 @@ export interface FailedOperation {
    * hold. Absent: unknown, so no record identity proves a rollback's re-create.
    */
   forwardCopyLeft?: boolean | undefined;
+  /**
+   * Random per op: a rollback's re-create of the deleted old copy carries it as a tag, so a re-run
+   * can prove a copy no saved record names is that re-create's. Absent: an older journal.
+   */
+  recreateToken?: string | undefined;
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;

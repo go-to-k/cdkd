@@ -389,6 +389,7 @@ export async function updateByReplacement(
     updateSecrets
   );
 
+  engine.secretsRun.createdIds.add(logicalId);
   engine.observedCapture.kickOffObservedCapture(
     replaceProvider,
     logicalId,

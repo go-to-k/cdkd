@@ -44,7 +44,9 @@ export async function runChildDeploy(
   childTemplate: CloudFormationTemplate,
   childParameters: Record<string, string>,
   grandchildTemplates: Record<string, string>,
-  rowTags?: unknown
+  rowTags?: unknown,
+  /** Plans the child, changing nothing, and reports which outputs keep their values. */
+  onOutputsPlanned?: (staying: ReadonlyMap<string, unknown>) => void
 ): Promise<number> {
   const rowOwn = childRowTags(rowTags, getCurrentResourceSecrets());
   if (rowOwn.tags === undefined) {
@@ -93,6 +95,8 @@ export async function runChildDeploy(
       inheritedProducerRegions: getCurrentProducerRegions(),
       stackTags,
       onApprovalSettled: getNestedApprovalRelease(),
+      onOutputsPlanned,
+      ...(onOutputsPlanned !== undefined && { dryRun: true }),
       parentStackInfo: {
         parentStack: parentCtx.parentStackName,
         parentLogicalId: logicalId,

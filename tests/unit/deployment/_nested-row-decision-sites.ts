@@ -135,6 +135,12 @@ export const SITES: Site[] = [
   },
   {
     role: 'flag-gate',
+    files: ['src/analyzer/diff-calculator/unmeasured-moves.ts'],
+    anchor: 'export function withoutUnmeasuredMoves(',
+    why: 'the export guard keeps a row that runs for its flags alone as an UPDATE',
+  },
+  {
+    role: 'flag-gate',
     files: ['src/cli/commands/diff-recursive/node-refusals.ts'],
     anchor: 'export function childRowRunsEngine(',
     why: "cdkd diff previews a child's refusals only where the deploy runs its engine",
@@ -261,6 +267,7 @@ export const SITES: Site[] = [
       ['src/cli/commands/diff-recursive/trust.ts', "'NO_CHANGE'"],
       ['src/deployment/create-only-credential-reads.ts', "change.changeType === 'NO_CHANGE'"],
       ['src/deployment/deploy-engine/deploy-flow/plan-checks.ts', "'NO_CHANGE'"],
+      ['src/deployment/deploy-engine/nested-output-plan.ts', "change.changeType === 'NO_CHANGE'"],
       ['src/deployment/deployment-approval.ts', "c.changeType !== 'NO_CHANGE'"],
       ['src/deployment/replace-resource-targets.ts', "change?.changeType === 'NO_CHANGE'"],
       ['src/analyzer/cross-stack-preview.ts', "if (change.changeType !== 'UPDATE') continue;"],

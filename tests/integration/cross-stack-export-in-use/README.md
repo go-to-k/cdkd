@@ -28,4 +28,9 @@ moves it to the replaced queue's ARN. The other imports through
 together with a renamed queue is refused, naming the consumer as one nothing
 orders after the producer.
 
+An export that reads a nested stack's output
+([#9690](https://github.com/go-to-k/cdkd/issues/9690)) lets the producer deploy
+alone when an edit inside the nested stack leaves the exported queue URL as it
+is, and refuses it when the nested stack brings another queue.
+
 Run: `/run-integ cross-stack-export-in-use`

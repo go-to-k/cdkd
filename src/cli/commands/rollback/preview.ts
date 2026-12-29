@@ -1,3 +1,5 @@
+import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER } from '../../../state/newer-ids.js';
+import { restoredByReplay } from '../../../deployment/rollback-executor/restored-records.js';
 import {
   childFailedOpLeftWarning,
   nestedChildFailedOps,
@@ -43,7 +45,11 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { asIsMessage, isPasteableIdent, safeMsg } from '../../../utils/display-safe.js';
 import type { StateSetup } from '../state.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
-import type { RollbackJournal } from '../../../types/rollback-journal.js';
+import type {
+  RollbackJournal,
+  RollbackJournalSegment,
+  RestoredRecords,
+} from '../../../types/rollback-journal.js';
 import {
   backendErrorText,
   nestedNameDescribedNote,
@@ -63,6 +69,7 @@ import {
   leftNewCopies,
   noteLeftCopies,
   takeLeftCopies,
+  revertMayMoveRevision,
   loadNewerSegmentMoves,
   loadSegmentMoves,
   replayMovesOf,
@@ -102,7 +109,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const childViews = new Map<string, Record<string, ResourceState>>();
   const childMoves = new Map<string, RevisionMoves>();
   // The op ids each pop carries onto the next older segment.
-  const poppedIds = new Set<string>();
+  let popped = NOTHING_NEWER;
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
   const journalOps = journal.segments.flatMap((segment) => segment.operations);
   // The run's listed copies, which a reversal that keeps its new copy adds to.
@@ -126,30 +133,42 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       options.revertFailed === true,
       orphanLogicalIds
     );
-    const newerHit = newerReaderHit({
-      operations: completedOps.replay,
-      failedOperations: failedToReplay,
-      stateResources: planStateView,
-      newerIds: new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]),
-      orphanLogicalIds,
-      moves,
-      orphanedReaders,
-    });
+    const newerIds = newerIdsOf(segment, popped, planStateView);
+    const unsure = proofsInDoubt(
+      { ...popped.restored, ...segment.restoredRecords },
+      journal.segments.slice(s + 1),
+      planStateView
+    );
+    const hitBy = (ids: ReadonlySet<string>) =>
+      newerReaderHit({
+        operations: completedOps.replay,
+        failedOperations: failedToReplay,
+        stateResources: planStateView,
+        newerIds: ids,
+        orphanLogicalIds,
+        moves,
+        orphanedReaders,
+      });
+    // Only the message and this check take the ones in doubt: an older segment decides them anew.
+    const sureHit = hitBy(newerIds);
+    const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure]));
     if (newerHit !== undefined) {
       const refusal = newerReaderRefusal(
         newerHit,
         stackName,
         isNestedRecordName(stackName)
       ).message;
-      if (!undecided) {
+      if (
+        !undecided &&
+        sureHit !== undefined &&
+        !mayYetSettle(planStateView, newerHit.reader, options.revertFailed ? popped.failed : [])
+      ) {
         logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
         break;
       }
       // What a newer segment's undecided row leaves decides whether this one runs: show its ops.
       logger.info(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
     }
-    for (const op of segment.operations) poppedIds.add(op.logicalId);
-    for (const id of segment.supersededLogicalIds ?? []) poppedIds.add(id);
     for (const op of [...failedOps.imported, ...completedOps.imported]) {
       logger.info(importedOpLabel(op));
     }
@@ -219,6 +238,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       journalOps,
       // The run's delete-first guard reads every failed op, replayed or not.
       failedOps: segment.failedOperations ?? [],
+      revertFailed: options.revertFailed === true,
       orphanLogicalIds,
       orphanedReaders,
       nested: false,
@@ -268,6 +288,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     ) {
       markPlannedLeft(moves, plan, held, planStateView, segment);
     }
+    // What a row the run decides leaves is not known here.
+    const restored = undecided ? {} : restoredByReplay(segment, planStateView);
+    popped = newerIdsLeftBy(segment, newerIds, popped, restored);
   }
 }
 
@@ -396,13 +419,57 @@ function rowsAtStart(
   return supersededResourcesOf(host);
 }
 
-/** By child, the segments this preview already planned (by timestamp). */
-const PLANNED = new WeakMap<RevisionMoves, Set<number>>();
+/** The run's revert may settle what the plan still shows as unsettled, and then prove it. */
+const mayYetSettle = (
+  view: Readonly<Record<string, ResourceState>>,
+  id: string,
+  /** The failed updates the run reverts first, which then void no proof. */
+  reverted: Iterable<string>
+): boolean =>
+  [...reverted].includes(id) ||
+  (Object.hasOwn(view, id) && (view[id]!.unsettledProperties ?? []).length > 0);
 
-function plannedSegments(moves: RevisionMoves): Set<number> {
+/**
+ * The proven ids whose record the run may write again: a planned segment moves one it depends on to
+ * another copy or revision, or its own handler may answer another id. Known only once that ran.
+ */
+function proofsInDoubt(
+  proofs: RestoredRecords,
+  planned: readonly RollbackJournalSegment[],
+  view: Readonly<Record<string, ResourceState>>
+): ReadonlySet<string> {
+  const reverted = planned
+    .flatMap((segment) => segment.operations)
+    .filter((op) => op.previousState);
+  const handled = new Set(
+    reverted.filter((op) => isCustomResourceType(op.resourceType)).map((op) => op.logicalId)
+  );
+  const moved = new Set([
+    ...handled,
+    ...reverted
+      .filter((op) => op.previousState!.physicalId !== op.physicalId || revertMayMoveRevision(op))
+      .map((op) => op.logicalId),
+    ...planned
+      .flatMap((segment) => segment.failedOperations ?? [])
+      .filter((op) => op.replacementAttempt !== undefined)
+      .map((op) => op.logicalId),
+  ]);
+  return new Set(
+    Object.keys(proofs).filter(
+      (id) =>
+        handled.has(id) ||
+        (Object.hasOwn(view, id) ? (view[id]!.dependencies ?? []) : []).some((on) => moved.has(on))
+    )
+  );
+}
+
+/** By child, what each segment this preview already planned (by timestamp) puts back. */
+const PLANNED = new WeakMap<RevisionMoves, Map<number, RestoredRecords>>();
+
+function plannedSegments(moves: RevisionMoves): Map<number, RestoredRecords> {
   let planned = PLANNED.get(moves);
   if (planned === undefined) {
-    planned = new Set();
+    planned = new Map();
     PLANNED.set(moves, planned);
   }
   return planned;
@@ -459,24 +526,49 @@ export async function previewNestedChildRevert(
     loadNewerSegmentMoves(revisionMoves, journal?.segments ?? [], segments, view, (segment) =>
       planned.has(segment.timestamp)
     );
-    for (const segment of segments) planned.add(segment.timestamp);
+    for (const segment of segments) planned.set(segment.timestamp, {});
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
-      const newerHit = newerReaderHit({
-        operations: childOps.replay,
-        failedOperations: failed.replay.get(segments[s]!) ?? [],
-        stateResources: view,
-        newerIds: newerJournalIds(journal?.segments ?? [], segments[s]!),
-        orphanLogicalIds: new Set(),
-        moves: revisionMoves,
-      });
+      const newer = (journal?.segments ?? []).filter(
+        (segment, at, all) => at > all.indexOf(segments[s]!) && planned.has(segment.timestamp)
+      );
+      const unsure = proofsInDoubt(
+        Object.assign(
+          {},
+          segments[s]!.restoredRecords,
+          ...newer.flatMap((n) => [n.restoredRecords, planned.get(n.timestamp)])
+        ),
+        newer,
+        view
+      );
+      const hitBy = (ids: ReadonlySet<string>) =>
+        newerReaderHit({
+          operations: childOps.replay,
+          failedOperations: failed.replay.get(segments[s]!) ?? [],
+          stateResources: view,
+          newerIds: ids,
+          orphanLogicalIds: new Set(),
+          moves: revisionMoves,
+        });
+      const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
+        planned.get(newer.timestamp)
+      );
+      const sureHit = hitBy(newerIds);
+      const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure]));
       const undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
+      const revertedNow = (journal?.segments ?? [])
+        .filter((segment) => planned.has(segment.timestamp))
+        .flatMap((segment) => (segment.failedOperations ?? []).map((op) => op.logicalId));
       if (newerHit !== undefined) {
         const refusal = newerReaderRefusal(newerHit, childStackName, true).message;
-        if (!undecided) {
+        if (
+          !undecided &&
+          sureHit !== undefined &&
+          !mayYetSettle(view, newerHit.reader, revertedNow)
+        ) {
           lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;
         }
@@ -530,6 +622,8 @@ export async function previewNestedChildRevert(
         ),
         journalOps: segments.flatMap((segment) => segment.operations),
         failedOps: segments[s]!.failedOperations ?? [],
+        // A child's revert replays its failed ops whatever the flags.
+        revertFailed: true,
         orphanLogicalIds: new Set(),
         nested: true,
         wrote: childWrote,
@@ -587,6 +681,9 @@ export async function previewNestedChildRevert(
             plannedFailure(item, skipFinalSnapshot, item.op.properties)
         );
       if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
+      if (!parentUndecided && !CHILD_UNDECIDED.has(revisionMoves)) {
+        planned.set(segments[s]!.timestamp, restoredByReplay(segments[s]!, view));
+      }
     }
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);

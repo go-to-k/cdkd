@@ -6,6 +6,13 @@ import {
   pendingReplacementOfProblem,
 } from './rollback-journal-pending-replacement.js';
 import type { StackState } from './state.js';
+import { isLeftLiveReads, type LeftLiveRead } from './rollback-journal-left-live-reads.js';
+
+export {
+  mergedLeftLiveReads,
+  type LeftLiveRead,
+  type LeftLiveReaderCopy,
+} from './rollback-journal-left-live-reads.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
@@ -23,6 +30,20 @@ export type RollbackSegmentReason =
 export type RestoredMoves = Record<string, Record<string, string>>;
 
 export type HeldCopies = Record<string, string[]>;
+
+/** By logical id, the digest of the record a rollback put back (`restoredFingerprint`). */
+export type RestoredRecords = Record<string, string>;
+
+export interface JournalEvidence {
+  recreatedCopies?: RestoredMoves;
+  heldCopies?: HeldCopies;
+  /** Replaces the segment's own, `{}` included. */
+  leftCopies?: HeldCopies;
+  /** Saved with `leftCopies`: the records of the segment's own ops its replay put back. */
+  restored?: RestoredRecords;
+  /** Unioned with the segment's own: only the segment's removal drops one. */
+  leftLiveReads?: LeftLiveRead[];
+}
 
 export interface RollbackJournalSegment {
   runId?: string;
@@ -43,6 +64,13 @@ export interface RollbackJournalSegment {
   previousDependencies?: Record<string, string[]>;
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
+  /**
+   * Those of `supersededLogicalIds` whose record the removed segment's rollback proved it put back,
+   * so it reads nothing the newer deploy left. Absent = none proven.
+   */
+  restoredRecords?: RestoredRecords;
+  /** On a replayed nested segment, saved with `leftCopies`: its own ops' records put back. */
+  ownRestoredRecords?: RestoredRecords;
   /** Must be saved in the same write that pops the newer segment (interrupt safety). */
   restoredMoves?: RestoredMoves;
   /**
@@ -74,6 +102,12 @@ export interface RollbackJournalSegment {
    * a reader left on it from here once that segment is gone. Saved like `restoredMoves`.
    */
   deletedNewCopies?: Record<string, 'first' | 'after' | 'readopt' | 'gone'>;
+  /**
+   * What this segment's replay, or a newer one's, left live in AWS and dropped from state while it
+   * reads an id: the moved-id cleanup keeps that id. Saved before each step's state save, carried
+   * onto the older segment by the pop like `heldCopies`.
+   */
+  leftLiveReads?: LeftLiveRead[];
   importedResources?: ImportedResourceMark[];
 }
 
@@ -296,12 +330,22 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   if (o['forwardCopyLeft'] !== undefined && typeof o['forwardCopyLeft'] !== 'boolean') {
     fail('forwardCopyLeft', o['forwardCopyLeft'], 'a boolean when present');
   }
+  const token: unknown = o['recreateToken'];
+  if (token !== undefined && !(typeof token === 'string' && token !== '')) {
+    fail('recreateToken', token, 'a non-empty string when present');
+  }
   const recreated: unknown = o['recreatedPhysicalId'];
   if (recreated !== undefined && !(typeof recreated === 'string' && recreated !== '')) {
     fail('recreatedPhysicalId', recreated, 'a non-empty string when present');
   }
   if (o['cfnUpdatesInPlace'] !== undefined && o['cfnUpdatesInPlace'] !== true) {
     fail('cfnUpdatesInPlace', o['cfnUpdatesInPlace'], 'true when present');
+  }
+  if (o['nothingSent'] !== undefined && o['nothingSent'] !== true) {
+    fail('nothingSent', o['nothingSent'], 'true when present');
+  }
+  if (o['copyDeleted'] !== undefined && o['copyDeleted'] !== true) {
+    fail('copyDeleted', o['copyDeleted'], 'true when present');
   }
   const reversal: unknown = o['reversal'];
   if (reversal !== undefined && !isReversalFact(reversal)) {
@@ -614,15 +658,30 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         refuseMalformedOperation(shownStack, `segments[${s}].failedOperations[${i}]`, op)
       );
     }
+    const superseded = seg['supersededLogicalIds'];
     if (
-      seg['supersededLogicalIds'] !== undefined &&
-      (!Array.isArray(seg['supersededLogicalIds']) ||
-        !seg['supersededLogicalIds'].every((id: unknown) => typeof id === 'string'))
+      superseded !== undefined &&
+      (!Array.isArray(superseded) || !superseded.every((id: unknown) => typeof id === 'string'))
     ) {
       refuseMalformed(
         shownStack,
         `segments[${s}].supersededLogicalIds must be an array of strings when present.`
       );
+    }
+    for (const field of ['restoredRecords', 'ownRestoredRecords'] as const) {
+      const bag = seg[field];
+      if (
+        bag !== undefined &&
+        (bag === null ||
+          typeof bag !== 'object' ||
+          Array.isArray(bag) ||
+          !Object.values(bag).every((digest: unknown) => typeof digest === 'string'))
+      ) {
+        refuseMalformed(
+          shownStack,
+          `segments[${s}].${field} must be an object of strings when present.`
+        );
+      }
     }
     const regenerated = seg['regeneratedSecrets'];
     if (
@@ -695,6 +754,12 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
           `segments[${s}].${field} must map logical ids to arrays of physical ids when present.`
         );
       }
+    }
+    if (seg['leftLiveReads'] !== undefined && !isLeftLiveReads(seg['leftLiveReads'])) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].leftLiveReads must be an array of { logicalId, physicalId, readers } when present.`
+      );
     }
     if (
       seg['importedResources'] !== undefined &&

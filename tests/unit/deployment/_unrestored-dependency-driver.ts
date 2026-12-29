@@ -125,6 +125,8 @@ export async function runHold(sc: HoldScenario): Promise<HoldRun> {
     }),
     ...(sc.target === 'same-id' && { properties: { DisplayName: 't-new' } }),
     ...(sc.target === 'readopt' && { oldResourceMaySurvive: 'kept' as const }),
+    // As the engine journals it: the template dependencies its new copy may read.
+    reads: [],
   };
   ops.push(tOp);
   if (sc.rerun === undefined) {

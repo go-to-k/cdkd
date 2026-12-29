@@ -31,6 +31,10 @@ export const CARRIERS: Readonly<Record<string, { arg: number; why: string }>> = 
     arg: 0,
     why: 'returns its first argument with some properties as the record holds them already, or with a masked list text in clear that `publicTextsMaskedIn` proved public: the template declares it in clear at that place, or each secret of the list stands elsewhere and no pass or record names the text; the critic cannot follow its rebuild through `Object.fromEntries`',
   },
+  withUnheldSecretsReplaced: {
+    arg: 0,
+    why: 'returns its first argument with some properties as the earlier record holds them already, or with references or masks in place of secrets',
+  },
   withDocumentsMasked: { arg: 0, why: 'masks the documents of its first argument, or spells a secret in one as the stored properties do' },
   maskReadbackAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
   maskObservedAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
@@ -123,6 +127,11 @@ export type RootKind =
   | 'unproven'
   | 'expected-seeded';
 export const EXPECTED_SEEDERS: ReadonlySet<string> = new Set(['baselineHoldingExpected']);
+/**
+ * These return their first argument with some tags moved to the template's or an earlier stored
+ * value (`src/deployment/unsent-tags.ts`), so what they return is as good a baseline as that argument.
+ */
+export const BASELINE_OVERLAYS: ReadonlySet<string> = new Set(['withUnsentTags', 'withNewerUnsentTags']);
 
 export type SiteKind = 'property' | 'shorthand' | 'assignment' | 'interior' | 'computed-key';
 
@@ -252,11 +261,19 @@ export const EXEMPTIONS: readonly Exemption[] = [
   {
     file: 'src/provisioning/unread-keys.ts',
     fn: 'settleUnreadKeysAtCapture',
-    count: 1,
+    count: 2,
     reason:
-      'puts back the earlier stored baseline of a list element a read could not get, in state form already ' +
+      'puts back the earlier stored baseline of a list element, or of a member of one, that a read could not get, in state form already ' +
       '(go-to-k/cdkd#9150); the deploy persists it through the choke point of bound (5), the other callers ' +
       'redact the read first',
+  },
+  {
+    file: 'src/provisioning/unread-keys.ts',
+    fn: 'putDeclaredTagsWhereNeverRead',
+    count: 1,
+    reason:
+      'the tags the stored record declares, in state form already, take the place of an empty list its ' +
+      'baseline holds for tags never read (go-to-k/cdkd#9665)',
   },
   {
     file: 'src/deployment/rollback-executor/prior-baseline.ts',
@@ -273,6 +290,23 @@ export const EXEMPTIONS: readonly Exemption[] = [
     reason:
       'a rollback\'s re-read (go-to-k/cdkd#8963) as `scrubResourceRecord` redacted it, and over it only the ' +
       '`kept` keys, whose values `keepUnsent` copied from the stored bag',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withNewestSnapshot',
+    count: 1,
+    reason:
+      'two stored baselines of one resource, the journal\'s and the state\'s, mixed key by key and tag by tag ' +
+      '(go-to-k/cdkd#9634); both are in state form, and no AWS read enters',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withoutStaleTags',
+    count: 1,
+    reason:
+      'the stored baseline with a mask at some tags, on an in-memory copy that only ' +
+      '`replaceUnheldBaselineSecrets` compares with, never stored (go-to-k/cdkd#9634); the AWS read says ' +
+      'which tags, and none of its text enters',
   },
   {
     file: 'src/cli/commands/scrub/twin-references.ts',
@@ -360,10 +394,10 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   {
     file: 'src/provisioning/unread-keys.ts',
     fn: 'settleUnreadKeysAtCapture',
-    count: 1,
+    count: 2,
     kind: 'stored-rewrite',
     reason:
-      'a list element the read could not get takes the earlier stored baseline, so it accepts nothing ' +
+      'a list element, or a member of one, that the read could not get takes the earlier stored baseline, so it accepts nothing ' +
       'AWS holds now (go-to-k/cdkd#9150)',
   },
   {
@@ -381,6 +415,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 2,
     kind: 'expected-seeded',
     reason: 'a rollback in-place revert: each key it sent that AWS did not take (`replay-revert-unapplied.ts`); over the read, the earlier values it kept; a re-created record reads its own new resource',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withoutStaleTags',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the earlier baseline with a mask at some tags, on an in-memory copy to compare with, never saved (#9634)',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',
@@ -446,6 +487,34 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'a stored Firehose S3 block moves to the key the record declares, values unchanged (#8848)',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withNewestSnapshot',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the stored baselines of the journal and of the state, mixed by key and tag, with the declared tags where neither read them (#9634, #9665)',
+  },
+  {
+    file: 'src/deployment/rollback-executor/revision-readers.ts',
+    fn: 'readersToRepoint',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored baseline whose recorded revision ids are replaced by the ones that exist now',
+  },
+  {
+    file: 'src/deployment/rollback-executor/revision-readers.ts',
+    fn: 'withRevisionReaderProperties',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: "the journal's stored baseline whose recorded revision ids are replaced by the ones that exist now",
+  },
+  {
+    file: 'src/provisioning/unread-keys.ts',
+    fn: 'putDeclaredTagsWhereNeverRead',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a replica whose tags the baseline never read takes the tags the record declares (#9665)',
   },
   {
     file: 'src/cli/commands/scrub/twin-references.ts',
@@ -1593,6 +1662,10 @@ class Judge {
       if (target !== undefined) {
         if (this.provenance && EXPECTED_SEEDERS.has(callee.text)) {
           this.root(out, 'expected-seeded');
+          return;
+        }
+        if (this.provenance && BASELINE_OVERLAYS.has(callee.text) && call.arguments[0] !== undefined) {
+          this.into(call.arguments[0], env, out, path);
           return;
         }
         this.inline(target, call, env, EMPTY_ENV, out, path);

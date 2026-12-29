@@ -1,6 +1,14 @@
-import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
-import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
+import {
+  settleUnreadKeysAtCapture,
+  unreadAtCaptureOf,
+  putDeclaredTagsWhereNeverRead,
+} from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
@@ -258,7 +266,7 @@ export async function refreshObservedForStack(
       withStackScope(nameScopeOf(stackName, stackInstanceId, state), () =>
         withJournaledBaselines(
           state,
-          () => stateBackend.loadRollbackJournal(stackName, region),
+          () => loadJournalRetryingThrottles(stateBackend, stackName, region),
           run
         )
       );
@@ -295,17 +303,29 @@ export async function refreshObservedForStack(
             return;
           }
           try {
-            const { unreadAtCapture: _replaced, ...readContext } = buildReadCurrentStateContext(
-              state,
+            const contextOf = (): ReadCurrentStateContext => {
+              const { unreadAtCapture: _replaced, ...context } = buildReadCurrentStateContext(
+                state,
+                logicalId,
+                otherStacks.siblings
+              );
+              return context;
+            };
+            // Rebuilt per attempt: a read notes in it what it could not read.
+            let readContext!: ReadCurrentStateContext;
+            const readback = await withGuardReadRetry(
+              () => {
+                readContext = contextOf();
+                return provider.readCurrentState!(
+                  resource.physicalId,
+                  logicalId,
+                  resource.resourceType,
+                  resource.properties ?? {},
+                  readContext
+                );
+              },
               logicalId,
-              otherStacks.siblings
-            );
-            const readback = await provider.readCurrentState(
-              resource.physicalId,
-              logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              readContext
+              { silent: true }
             );
             if (readback === undefined) {
               unsupported++;
@@ -351,6 +371,8 @@ export async function refreshObservedForStack(
               );
               return;
             }
+            // Before any step below compares the read with the earlier baseline.
+            putDeclaredTagsWhereNeverRead(resource, read);
             // A refused record's properties are distrusted, so its baseline is AWS's read alone.
             const observed =
               logicalId === acceptId
@@ -384,6 +406,7 @@ export async function refreshObservedForStack(
                   provenance: 'state-baseline',
                   secrets: publicSsmProof,
                   source: resource.properties ?? {},
+                  resourceType: resource.resourceType,
                 }
               ),
               resource.properties ?? {}
@@ -422,6 +445,7 @@ export async function refreshObservedForStack(
               provenance: 'state-baseline',
               secrets: publicSsmProof,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;

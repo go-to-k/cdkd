@@ -33,6 +33,11 @@ export function valueMentionsDynamicReference(value: unknown): boolean {
   return mentionsDynamicReference(JSON.stringify(value) ?? '');
 }
 
+/** Whether a text in `value` may be the start of a reference a function puts together. */
+export function mayOpenDynamicReference(value: unknown): boolean {
+  return (JSON.stringify(value) ?? '').includes(DYNAMIC_REFERENCE_OPENER.slice(0, 2));
+}
+
 /**
  * Whether `text` may hold a reference to a public value, or a part of one: a reference may be put
  * together from several texts, so any brace but a secret reference's, `${` or `{"` may open one.
@@ -48,6 +53,10 @@ export function mayOpenPublicReference(text: string, split: boolean): boolean {
 
 export function mentionsDynamicReferenceTo(text: string, service: string): boolean {
   return text.includes(`${DYNAMIC_REFERENCE_OPENER}${service}:`);
+}
+
+export function valueMentionsDynamicReferenceTo(value: unknown, service: string): boolean {
+  return mentionsDynamicReferenceTo(JSON.stringify(value) ?? '', service);
 }
 
 export function opensDynamicReferenceTo(text: string, service: string): boolean {
@@ -129,4 +138,14 @@ export function recordedSecrecyOf(
     return 'masked';
   }
   return 'clear';
+}
+
+export function secretPropertiesOf(
+  recorded: Readonly<Record<string, unknown>> | undefined
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(recorded ?? {})
+      .filter(([, value]) => mentionsMask(value) || valueMentionsDynamicReference(value))
+      .map(([key]) => key)
+  );
 }

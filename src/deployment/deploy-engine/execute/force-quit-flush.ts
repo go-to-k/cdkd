@@ -1,6 +1,7 @@
 import type { DagExecutor } from '../../dag-executor.js';
 import type { ResourceChange } from '../../../types/state.js';
 import type { FailedOperation } from '../../rollback-executor.js';
+import { recreateTokenField } from '../../rollback-executor/recreate-token.js';
 import { FORCE_QUIT_STATE_WAIT_MS, type ForceQuitFlush } from '../../force-quit-journal.js';
 import {
   replaceForceQuitSegmentFailedOperations,
@@ -13,6 +14,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeployRun } from './run.js';
 import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
+  journaledReads,
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
   settleReportedCreates,
@@ -22,7 +24,8 @@ export function inFlightOperationsAsFailed(
   run: Pick<
     DeployRun,
     'engine' | 'currentState' | 'newResources' | 'completedOperations' | 'failedOperations'
-  >,
+  > &
+    Partial<Pick<DeployRun, 'template'>>,
   executors: readonly (DagExecutor<ResourceChange> | undefined)[]
 ): FailedOperation[] {
   const settled = new Set([
@@ -65,10 +68,12 @@ export function inFlightOperationsAsFailed(
         resourceType: change.resourceType,
         provisionedBy: previousState?.provisionedBy,
         ...(previousState && { previousState, physicalId: previousState.physicalId }),
+        ...(change.changeType !== 'DELETE' && journaledReads(run.template, logicalId)),
         ...(attemptedProperties !== undefined && { attemptedProperties }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,
+            ...recreateTokenField(),
           }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.updateAttemptFields(logicalId)),
@@ -328,6 +333,7 @@ export async function settleInFlightCreates(
   await settleReportedCreates(run.engine, run.template, inFlight, pending, false);
   for (const { op, replacedPhysicalId } of oldGone) {
     op.oldDeletedBeforeCreate = true;
+    op.recreateToken ??= recreateTokenField().recreateToken;
     op.replacementOrphaned = 'delete-first';
     for (const orphan of inFlight) {
       if (

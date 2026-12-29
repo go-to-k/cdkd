@@ -173,10 +173,12 @@ export function recaptureMaskedBaseline(args: {
       bag as Record<string, unknown>,
       placed.map(({ coordinate, text }) => ({ coordinate, value: valueOf(text) }))
     );
+  // No type here or below: this must repeat the all-`***` lists an untyped capture stored.
   const scanned = redactForState(readback, {
     provenance: 'state-baseline',
     secrets: new Map(),
     source: properties,
+    resourceType: undefined,
   });
   const hidden = (bag: unknown): unknown => withPlaced(bag, () => SECRET_MASK);
   const ordinary = keepRecordedLiteralLeaves(readback, scanned, properties);
@@ -191,6 +193,7 @@ export function recaptureMaskedBaseline(args: {
       provenance: 'state-baseline',
       secrets: secrets,
       source: properties,
+      resourceType: undefined,
     }),
     (text) => text
   );

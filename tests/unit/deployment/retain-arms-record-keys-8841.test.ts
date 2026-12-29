@@ -2,6 +2,7 @@
  * go-to-k/cdkd#8841: every Retain arm that leaves an access key in AWS records it before its record
  * is let go, so a later user delete, in this operation or another, refuses the key.
  */
+import { newMovedIdCleanupQueue } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   accessKeyDeleteRefusal,
@@ -88,6 +89,7 @@ describe('Retain arms record the access key they keep', () => {
       region: 'us-east-1',
       logger: quiet(),
       mask: (t: string) => t,
+      movedIdCleanups: newMovedIdCleanupQueue({}),
     } as never;
     const out = await recorded(() => deleteMarkedRecreate(error, scope));
     expect(out).toEqual({ written: ['AKIAKEPTEXAMPLE'], refused: true });

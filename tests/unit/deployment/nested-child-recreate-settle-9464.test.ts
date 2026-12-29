@@ -70,6 +70,8 @@ const deleteFirstOp = {
   previousState: rec('r-old'),
   attemptedProperties: { Protocol: 'sqs', FilterPolicy: {} },
   oldDeletedBeforeCreate: true,
+  // As the engine journals it: the template dependencies its copy may read.
+  reads: [],
 };
 
 const create = vi.fn();

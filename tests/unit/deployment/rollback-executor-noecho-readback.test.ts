@@ -179,7 +179,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     const result = await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
 
     expect(result.failures).toBe(0);
-    expect((update.mock.calls[0]![3] as Record<string, unknown>)['Value']).toBe(value);
+    expect((update.mock.calls[0]![3] as Record<string, unknown>)['Value']).toBe(spelled);
     expect(state['Param']!.properties['Value']).toBe(SECRET_MASK);
     expect(state['Param']!.attributes?.['Value']).toBe(SECRET_MASK);
     const succeeded = events.find(

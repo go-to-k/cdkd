@@ -1,4 +1,8 @@
-import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -32,6 +36,7 @@ import {
   maskSecretsInError,
 } from '../../../deployment/secret-redaction.js';
 import {
+  type ReadCurrentStateContext,
   type ResourceNotFound,
   DriftReadRefusedError,
   IncompleteReadError,
@@ -108,7 +113,7 @@ export async function runDriftForStack(
         result.state,
         async () => {
           try {
-            return await stateBackend.loadRollbackJournal(stackName, region);
+            return await loadJournalRetryingThrottles(stateBackend, stackName, region);
           } catch (err) {
             // --accept and --revert write what this finds.
             if (malformedRecordMode === 'refuse') throw err;
@@ -220,6 +225,11 @@ export async function runDriftForStack(
       if (consecutiveReadFailures[path] !== DRIFT_READ_FAILURE_BREAKER_THRESHOLD) return false;
       trippedReadPaths.add(path);
       return true;
+    };
+    // The breaker cannot trip inside the policy block, so the retries need their own bound.
+    const readRetryingThrottles: Record<DriftReadPath, BoundedReadRetry> = {
+      provider: boundedReadRetry(DRIFT_READ_FAILURE_BREAKER_THRESHOLD),
+      ccApi: boundedReadRetry(DRIFT_READ_FAILURE_BREAKER_THRESHOLD),
     };
     const templateRank = new Map(entries.map(([id], i) => [id, i] as const));
     let inPolicyBlock = true;
@@ -367,14 +377,22 @@ export async function runDriftForStack(
       await withPrintingSecrets(printing, async () => {
         try {
           let aws: Record<string, unknown> | ResourceNotFound | undefined;
-          const readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
+          // Rebuilt per attempt: a read notes in it what it could not read.
+          let readContext!: ReadCurrentStateContext;
+          const inFreshContext = <T>(read: () => Promise<T>): Promise<T> =>
+            readRetryingThrottles[readPath](() => {
+              readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
+              return read();
+            }, logicalId);
           if (provider.readCurrentState) {
-            aws = await provider.readCurrentState(
-              resource.physicalId,
-              logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              readContext
+            aws = await inFreshContext(() =>
+              provider.readCurrentState!(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                readContext
+              )
             );
             readReturned = true;
             noteReadReturned();
@@ -387,12 +405,14 @@ export async function runDriftForStack(
               });
               return;
             }
-            const ccApiAws = await ccApiFallback.readCurrentState(
-              resource.physicalId,
-              logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
+            const ccApiAws = await inFreshContext(() =>
+              ccApiFallback.readCurrentState(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
+              )
             );
             readReturned = true;
             noteReadReturned();
@@ -451,6 +471,7 @@ export async function runDriftForStack(
             ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
             ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
             ...(notComparedPolicyArns && { notComparedPolicyArns }),
+            ownStackResources: state.resources,
           });
         } catch (err) {
           // Cloud Control can signal a missing READ handler by throwing instead of returning

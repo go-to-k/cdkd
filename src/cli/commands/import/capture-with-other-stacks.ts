@@ -1,3 +1,4 @@
+import { loadJournalRetryingThrottles } from '../../../deployment/journaled-baseline-scope.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import { hasUnexplainedMember } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -60,7 +61,7 @@ export async function captureOptionsFor(
   return {
     siblings: others.siblings,
     loadJournal: () =>
-      stateBackend.loadRollbackJournal(stackName, region).catch((err: unknown) => {
+      loadJournalRetryingThrottles(stateBackend, stackName, region).catch((err: unknown) => {
         logger.warn(
           safeMsg`The rollback journal of this stack could not be read (${describeAwsFailure(err).summary}), so no drift baseline is stored for a resource whose answer from AWS may be incomplete.`
         );

@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState } from '../../../src/types/state.js';
-import { withJournaledBaselines, withReplayedBaselines } from '../../../src/deployment/journaled-baseline-scope.js';
+import { guardReadRetryDelays, withGuardReadRetry } from '../../../src/deployment/guard-read-retry.js';
+import { loadJournalRetryingThrottles, withJournaledBaselines, withReplayedBaselines } from '../../../src/deployment/journaled-baseline-scope.js';
 import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
 import {
   lastGoodBaselineOf,
@@ -57,6 +58,8 @@ const READERS: Record<string, readonly string[] | 'existence'> = {
   'deployment/held-copy-gone.ts': 'existence',
   // Never of a record Cloud Control made.
   'deployment/read-only-attribute-healer.ts': 'existence',
+  // Reads one tag, never of a record Cloud Control made.
+  'deployment/rollback-executor/recreate-marker.ts': 'existence',
   'deployment/rollback-executor/replaced-survivor.ts': 'existence',
   'deployment/rollback-executor/replay-lost-resolvers.ts': 'existence',
   'deployment/rollback-executor/replay-observed-refresh.ts': [ROLLBACK],
@@ -154,6 +157,27 @@ describe('the lookup of the last good baseline', () => {
       await expect(lastGoodBaselineOf(other, {})).rejects.toThrow('rollback journal');
     });
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [1, 2],
+    [9, 5],
+  ])('a journal throttled %i times is read %i times, by the loader alone', async (throttled, reads) => {
+    guardReadRetryDelays.sleep = async () => {};
+    let calls = 0;
+    const backend = {
+      loadRollbackJournal: async () => {
+        if (++calls <= throttled) throw Object.assign(new Error('slow'), { name: 'SlowDown' });
+        return null;
+      },
+    };
+    const load = () => loadJournalRetryingThrottles(backend, 'S', 'us-east-1');
+    await withJournaledBaselines({}, load, async () => {
+      const read = withGuardReadRetry(() => lastGoodBaselineOf(asked, {}), 'R');
+      if (throttled < 5) await expect(read).resolves.toMatchObject({ baseline: undefined });
+      else await expect(read).rejects.toThrow('rollback journal');
+    });
+    expect(calls).toBe(reads);
   });
 
   it('reads the journal once for two resources', async () => {

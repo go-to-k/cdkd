@@ -324,7 +324,7 @@ describe('the persistence choke point refuses a scope as its pass', () => {
     expect(() =>
       redactForState(
         { A: PLAINTEXT },
-        { provenance: 'state-readback', secrets, source: { A: EXPR } }
+        { provenance: 'state-readback', resourceType: undefined, secrets, source: { A: EXPR } }
       )
     ).toThrow(/recording scope/);
   });

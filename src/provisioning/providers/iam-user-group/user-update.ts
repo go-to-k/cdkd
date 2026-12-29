@@ -22,6 +22,7 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
+import { noteTagsNotSent } from '../../own-write-tags.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { diffPrincipalNames, SECRET_DERIVED_READ_LIVE } from '../../iam-policy-targets.js';
 import type { InlinePolicyClaimed, ResourceUpdateResult } from '../../../types/resource.js';
@@ -181,7 +182,10 @@ export async function updateUser(
     }
 
     const newLoginProfile = properties['LoginProfile'] as LoginProfileBag | undefined;
-    const oldLoginProfile = previousProperties['LoginProfile'] as LoginProfileBag | undefined;
+    // A live baseline spells a missing profile `null`.
+    const oldLoginProfile = (previousProperties['LoginProfile'] ?? undefined) as
+      | LoginProfileBag
+      | undefined;
     const resetFlag =
       newLoginProfile &&
       passwordResetRequiredToSend(
@@ -320,6 +324,7 @@ export async function applyUserTagDiff(
     for (const key of tagsToRemove) recordOwnWriteRemoval(USER_TYPE, userName, 'Tags', key);
     log.debug(`Removed ${tagsToRemove.length} tag(s) from IAM user ${v(userName)}`);
   }
+  noteTagsNotSent(USER_TYPE, userName, newTagsRaw, plan.set);
   if (tagsToAdd.length > 0) {
     await this.iamClient.send(new TagUserCommand({ UserName: userName, Tags: tagsToAdd }));
     log.debug(`Added/updated ${tagsToAdd.length} tag(s) on IAM user ${v(userName)}`);

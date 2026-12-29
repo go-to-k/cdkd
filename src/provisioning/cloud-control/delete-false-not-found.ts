@@ -5,6 +5,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { markNotGone } from '../not-gone.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { namedParentIsGone } from './identifier-parent.js';
 import { readCcResourceModelOutcome } from './read.js';
 
 export const FALSE_NOT_FOUND_RESENDS = 18;
@@ -21,7 +22,8 @@ export async function confirmDeleteNotFound(
   physicalId: string,
   resendsSoFar: number,
   /** From `refusedBuiltInObjectType`. */
-  builtIn: string | undefined
+  builtIn: string | undefined,
+  error: unknown
 ): Promise<'gone' | 'resend'> {
   const outcome = await readCcResourceModelOutcome.call(this, resourceType, physicalId);
   if (!('model' in outcome)) return 'gone';
@@ -32,6 +34,8 @@ export async function confirmDeleteNotFound(
     );
     return 'gone';
   }
+  // Systems Manager keeps answering a read of a task whose maintenance window is gone.
+  if (await namedParentIsGone.call(this, resourceType, physicalId, error)) return 'gone';
   if (resendsSoFar < FALSE_NOT_FOUND_RESENDS) {
     this.logger.info(
       safeMsg`The delete of ${logicalId} (${resourceType}) was answered NotFound, but Cloud Control still reads ${physicalId}; ` +
@@ -52,7 +56,8 @@ export async function confirmDeleteNotFound(
             : 'Check what still holds it, then run the delete again.'),
         resourceType,
         logicalId,
-        physicalId
+        physicalId,
+        error instanceof Error ? error : undefined
       )
     )
   );

@@ -113,7 +113,7 @@ describe('ElastiCacheProvider delegators hand every argument to the moved body',
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(ElastiCacheProvider.prototype).length).toBe(
       // + getDriftReadbackKeys (go-to-k/cdkd#8234)
-      own.length + 7 // constructor, getClient, getCreateClient, sleep, getDriftUnknownPaths, readResourceAbsence
+      own.length + 8 // constructor, getClient, getCreateClient, sleep, getDriftUnknownPaths, readResourceAbsence, createPendingStatus
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

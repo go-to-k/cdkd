@@ -144,6 +144,7 @@ interface FakeBackend {
   rollbackJournalReadAbsent: ReturnType<typeof vi.fn>;
   warmConnections: ReturnType<typeof vi.fn>;
   saveState: ReturnType<typeof vi.fn>;
+  addRollbackJournalEvidence: ReturnType<typeof vi.fn>;
   popRollbackJournalSegment: ReturnType<typeof vi.fn>;
   setRollbackJournalFailedOperations: ReturnType<typeof vi.fn>;
   deleteState: ReturnType<typeof vi.fn>;
@@ -189,6 +190,7 @@ function installSetup(backend: Partial<FakeBackend>): FakeBackend {
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),
     saveState: vi.fn().mockResolvedValue('etag-1'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),
@@ -865,7 +867,7 @@ describe('rollbackCommand', () => {
       // carries the matching negative control for the template path.
       // `beforeReplace` / `beforeOldDelete` mark the record before an update that replaces the
       // resource deletes it (go-to-k/cdkd#9242).
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(backend.saveState).toHaveBeenCalled();
     expect(backend.popRollbackJournalSegment).toHaveBeenCalled();

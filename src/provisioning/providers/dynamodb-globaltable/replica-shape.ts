@@ -249,7 +249,7 @@ const REPLICA_SETTING_MEMBERS = [
   'GlobalSecondaryIndexes',
 ] as const;
 
-const REPLICATION_MODE_KEY = 'GlobalTableSettingsReplicationMode';
+export const REPLICATION_MODE_KEY = 'GlobalTableSettingsReplicationMode';
 
 export const TABLE_READ_ON_DEMAND_KEY = 'ReadOnDemandThroughputSettings';
 

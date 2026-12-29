@@ -8,6 +8,7 @@ import {
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
+import { markUnmeasuredMoves, replacingByRow } from './unmeasured-moves.js';
 import { markUpdatePolicyReplacements } from './update-policy-replacement.js';
 import { keepOnlineReshardingInPlace } from './elasticache-online-resharding.js';
 import { keepVersionUpgradeInPlace } from './version-upgrade-policy.js';
@@ -240,6 +241,7 @@ export async function calculateDiff(
                 template: rawDesiredProps,
                 text: scalarConversion.parameterText,
                 ...(scalarConversion.conditions && { conditions: scalarConversion.conditions }),
+                given: scalarConversion.given,
               },
             }),
           })
@@ -706,44 +708,52 @@ export async function calculateDiff(
   // Both keep-in-place calls must run before the replacement passes, or readers get promoted.
   keepOnlineReshardingInPlace(changes, desiredTemplate);
   keepVersionUpgradeInPlace(changes, desiredTemplate);
-  do {
+  const settle = (unmeasured: boolean): void => {
     do {
-      if (updatePolicy === true) {
-        markUpdatePolicyReplacements(changes, desiredTemplate);
-      }
-      this.promoteReplacementDependents(
-        changes,
-        desiredTemplate,
-        syntheticCreateOnlyPaths,
-        forcedReplacements,
-        scalarConversion?.conditions
+      do {
+        if (updatePolicy === true) {
+          markUpdatePolicyReplacements(changes, desiredTemplate);
+        }
+        this.promoteReplacementDependents(
+          changes,
+          desiredTemplate,
+          syntheticCreateOnlyPaths,
+          forcedReplacements,
+          scalarConversion?.conditions
+        );
+      } while (
+        [
+          this.promoteInPlaceAttributeDependents(
+            changes,
+            desiredTemplate,
+            rawGetAttRefs,
+            syntheticCreateOnlyPaths,
+            freshParameters,
+            (logicalId) =>
+              Object.hasOwn(currentState.resources, logicalId)
+                ? currentState.resources[logicalId]?.attributes
+                : undefined,
+            (logicalId) => forcedReplacements.has(logicalId),
+            scalarConversion?.conditions,
+            unmeasured
+          ),
+          this.promoteSiblingMovedAttributeDependents(
+            changes,
+            desiredTemplate,
+            rawGetAttRefs,
+            syntheticCreateOnlyPaths,
+            currentState,
+            scalarConversion?.conditions
+          ),
+        ].includes(true)
       );
-    } while (
-      [
-        this.promoteInPlaceAttributeDependents(
-          changes,
-          desiredTemplate,
-          rawGetAttRefs,
-          syntheticCreateOnlyPaths,
-          freshParameters,
-          (logicalId) =>
-            Object.hasOwn(currentState.resources, logicalId)
-              ? currentState.resources[logicalId]?.attributes
-              : undefined,
-          (logicalId) => forcedReplacements.has(logicalId),
-          scalarConversion?.conditions
-        ),
-        this.promoteSiblingMovedAttributeDependents(
-          changes,
-          desiredTemplate,
-          rawGetAttRefs,
-          syntheticCreateOnlyPaths,
-          currentState,
-          scalarConversion?.conditions
-        ),
-      ].includes(true)
-    );
-  } while ([markRenames(), markImmutableTypes()].includes(true));
+    } while ([markRenames(), markImmutableTypes()].includes(true));
+  };
+  settle(false);
+  // The export guard must be able to tell what only an unmeasured move brings into the plan.
+  const settledRows = replacingByRow(changes);
+  settle(true);
+  markUnmeasuredMoves(changes, settledRows);
   // Must follow the replacement passes: a resource replaced anyway is not marked.
   dropSupersededProviderReplacements(changes);
 

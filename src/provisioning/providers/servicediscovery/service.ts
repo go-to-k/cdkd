@@ -299,7 +299,7 @@ export async function updateService(
   if (!hasServiceChange && !hasAttrUpsert && !hasAttrRemove && !hasTagChange) {
     this.logger.debug(`No mutable diff for ServiceDiscovery Service ${logicalId}, skipping update`);
     await this.warnUnappliedDnsConfigMembers(logicalId, physicalId, properties, unapplied);
-    return { physicalId, wasReplaced: false };
+    return { physicalId, wasReplaced: false, ...leftOutOf(properties) };
   }
 
   let serviceChangeRefused = false;
@@ -422,7 +422,11 @@ export async function updateService(
         ),
       };
     }
-    return { physicalId, wasReplaced: false };
+    return {
+      physicalId,
+      wasReplaced: false,
+      ...(!hasServiceChange && leftOutOf(properties)),
+    };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
@@ -637,6 +641,12 @@ function isApiOnlyNamespaceRefusal(error: unknown): boolean {
 }
 
 const SERVICE_CHANGE_KEYS = ['Description', 'DnsConfig', 'HealthCheckConfig'] as const;
+
+/** The declared ones, where an update left the service itself alone. */
+function leftOutOf(properties: Record<string, unknown>): { leftOutProperties?: string[] } {
+  const declared = SERVICE_CHANGE_KEYS.filter((key) => properties[key] !== undefined);
+  return declared.length > 0 ? { leftOutProperties: declared } : {};
+}
 
 /**
  * Keep a recorded value only where AWS is seen to hold it; never copy the live value in, as it can

@@ -3,7 +3,10 @@ import {
   mentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 
+import { inRunConsumerKey } from '../../deployment/export-change-guard.js';
+import type { InRunConsumers } from '../../deployment/in-run-consumers.js';
 import { consumerHoldsNothing } from '../../state/empty-consumer-record.js';
+import { topLevelStackName } from '../../state/stack-registry.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { getLogger } from '../../utils/logger.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -117,6 +120,22 @@ export async function findDownstreamConsumers(input: {
     })
   );
   return results.filter((r): r is DownstreamConsumer[] => r !== null).flat();
+}
+
+/**
+ * The consumers this run may leave on the old value. A nested one stays listed: its root's turn
+ * does not prove the child is updated.
+ */
+export function consumersLeftBehind(
+  consumers: readonly DownstreamConsumer[],
+  producerStack: string,
+  inRun: Pick<InRunConsumers, 'runsAfter'>
+): DownstreamConsumer[] {
+  return consumers.filter(
+    (c) =>
+      topLevelStackName(c.consumerStack) !== c.consumerStack ||
+      !inRun.runsAfter(inRunConsumerKey(c.consumerStack, c.consumerRegion, producerStack))
+  );
 }
 
 export function renderDownstreamConsumers(

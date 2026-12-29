@@ -1,3 +1,5 @@
+import type { JournalPopper, JournalSegmentKey, RollbackEvidenceWriter } from './evidence-types.js';
+import { leftArguments, restoredByReplay } from './restored-records.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import {
   safeMoveKey,
@@ -6,7 +8,6 @@ import {
   type RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
 import { type CompletedOperation, type FailedOperation } from './types.js';
-import { TAKEN_AWAY_MOVED_ATTRS } from '../../analyzer/diff-calculator/moved-attr-lifetime.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../provisioning/create-only-snapshot.generated.js';
 import {
   createOnlyChangeRequiresReplacement,
@@ -22,38 +23,10 @@ import {
 import { importableOutputKeys } from '../../types/state.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { BARE_NUMBER, entryMoves, onlyGainsEntries, revisionValues } from './revision-values.js';
 import { regeneratedSecretsSoFar } from './regenerated-scope.js';
 
-const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = TAKEN_AWAY_MOVED_ATTRS;
-
-const BARE_NUMBER = /^[0-9]+$/;
-
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
-
-function revisionValues(
-  resourceType: string,
-  record: RecordedSecrecySource | undefined
-): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!Object.hasOwn(ROLLBACK_MOVED_ATTRS, resourceType)) return out;
-  const attributes = record?.attributes;
-  if (attributes === null || typeof attributes !== 'object') return out;
-  for (const attr of ROLLBACK_MOVED_ATTRS[resourceType]!) {
-    const value = Object.hasOwn(attributes, attr)
-      ? (attributes as Record<string, unknown>)[attr]
-      : undefined;
-    // A masked or unresolved value is no token: it would rewrite every masked leaf of a reader.
-    if (
-      typeof value === 'string' &&
-      value !== '' &&
-      !BARE_NUMBER.test(value) &&
-      recordedSecrecyOf(record, { field: 'attributes', key: attr }) === 'clear'
-    ) {
-      out.set(attr, value);
-    }
-  }
-  return out;
-}
 
 function oldRevisionValues(op: CompletedOperation): string[] {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
@@ -164,7 +137,9 @@ export function noteRevisionMove(
   moves: RevisionMoves,
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
-  forward?: ReadonlyMap<string, string>
+  forward?: ReadonlyMap<string, string>,
+  /** What the failed deploy left, whose single entries a reader may still hold. */
+  forwardRecord?: ResourceState
 ): void {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return;
   const before = revisionValues(op.resourceType, op.previousState);
@@ -174,9 +149,18 @@ export function noteRevisionMove(
   for (const [attr, from] of before) {
     const to = after.get(attr);
     if (to === undefined || to === from) continue;
-    pairs.set(from, to);
+    const whole = (old: string): void => {
+      if (!onlyGainsEntries(op.resourceType, attr, old, to)) pairs.set(old, to);
+    };
+    whole(from);
     const fwd = forward?.get(attr);
-    if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
+    if (fwd !== undefined && fwd !== from && fwd !== to) whole(fwd);
+    const now = stateResources[op.logicalId];
+    for (const record of [forwardRecord, op.previousState]) {
+      for (const [old, next] of entryMoves(op.resourceType, attr, record, now)) {
+        pairs.set(old, next);
+      }
+    }
   }
   if (pairs.size > 0) moves.set(op.logicalId, pairs);
 }
@@ -340,7 +324,11 @@ export function revisionMovesOfReRecords(
     const pairs = new Map<string, string>();
     for (const [attr, old] of from) {
       const next = to.get(attr);
-      if (next !== undefined && next !== old) pairs.set(old, next);
+      if (next === undefined || next === old) continue;
+      if (!onlyGainsEntries(record.resourceType, attr, old, next)) pairs.set(old, next);
+      for (const [entry, moved] of entryMoves(record.resourceType, attr, record, identity)) {
+        pairs.set(entry, moved);
+      }
     }
     if (pairs.size > 0) moves.set(logicalId, pairs);
   }
@@ -483,6 +471,7 @@ type LoadedSegment = Pick<
   | 'recreatedCopies'
   | 'heldCopies'
   | 'leftCopies'
+  | 'ownRestoredRecords'
   | 'runId'
 >;
 
@@ -648,25 +637,6 @@ export function recreatedCopiesUnsavedLine(errorText: string): string {
   return safeMsg`Could not save to the rollback journal which copies this rollback re-created: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run cannot tell that it re-created them, and skips them with a warning.`;
 }
 
-export interface RollbackEvidenceWriter {
-  addRollbackJournalEvidence(
-    stackName: string,
-    region: string,
-    evidence: {
-      recreatedCopies?: Record<string, Record<string, string>>;
-      heldCopies?: HeldCopies;
-      leftCopies?: HeldCopies;
-    },
-    segment?: JournalSegmentKey
-  ): Promise<void>;
-}
-
-/** A journal segment by its timestamp, and its run where it has one. */
-export interface JournalSegmentKey {
-  timestamp: number;
-  runId?: string;
-}
-
 /**
  * Each driver's step save calls `save()` before its state save. `replaying` names the segment the
  * evidence goes on, by timestamp; given the segment itself (a journal driver's), it loads it too.
@@ -739,12 +709,19 @@ export function recreatedCopiesSaver(
       const leftCopies = takeLeftCopies(moves, segment, records);
       // An absent `leftCopies` says the segment never ran here: `{}` is written to say it did.
       const saved = segment.leftCopies;
-      if (saved !== undefined && sameHeldCopies(leftCopies, saved)) return true;
+      const restored = restoredByReplay(segment, records);
+      if (
+        saved !== undefined &&
+        sameHeldCopies(leftCopies, saved) &&
+        deepEqual(restored, segment.ownRestoredRecords ?? {})
+      ) {
+        return true;
+      }
       try {
         await backend.addRollbackJournalEvidence(
           stackName,
           region,
-          { leftCopies },
+          { leftCopies, ...(Object.keys(restored).length > 0 && { restored }) },
           segmentKey(segment)
         );
         return true;
@@ -760,20 +737,10 @@ export function recreatedCopiesSaver(
         region,
         movesRecord(moves),
         regeneratedSecretsSoFar(),
-        ...(Object.keys(left).length > 0 ? [left] : [])
+        ...leftArguments(left, restoredByReplay(segment, records))
       );
     },
   };
-}
-
-export interface JournalPopper {
-  popRollbackJournalSegment(
-    stack: string,
-    region: string,
-    moves?: Record<string, Record<string, string>>,
-    regeneratedSecrets?: Iterable<string>,
-    heldCopies?: HeldCopies
-  ): Promise<number>;
 }
 
 /** A self-link is no evidence, and the journal's parser refuses an unsafe key. */

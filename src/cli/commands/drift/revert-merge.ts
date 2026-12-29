@@ -7,15 +7,10 @@ import {
   liveMatchesUnresolvedTokenFrame,
   statusCodeKeyedListAt,
 } from '../../../deployment/secret-redaction.js';
+import { isTagListKey } from '../../../utils/tag-list-key.js';
 import { pairedLiveItems, isTokenOrMaskLeaf, carriesTokenOrMask } from './revert-live-values.js';
 
-/**
- * Name check is required: `[{Key,Value}]` shape alone also matches non-tag lists
- * (`LoadBalancerAttributes`).
- */
-export function isTagListKey(key: string): boolean {
-  return key === 'Tags' || key.endsWith('Tags');
-}
+export { isTagListKey };
 
 export function isCfnTagList(value: unknown): value is Array<Record<string, unknown>> {
   return (

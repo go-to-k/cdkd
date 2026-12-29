@@ -56,6 +56,8 @@ export interface InstanceMemberPlan {
     EnableResourceNameDnsAAAARecord?: boolean;
   };
   volumes?: { detach: InstanceVolume[]; attach: InstanceVolume[] };
+  /** What the engine named as unchanged, so that no call sends it. */
+  leftOut?: string[];
   ssmAssociation?: {
     documentNames: string[];
     recordUnreadable: boolean;

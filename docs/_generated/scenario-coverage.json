@@ -1374,6 +1374,11 @@
       "scenarios": []
     },
     {
+      "name": "customer-profiles-intent-definition",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "data-analytics",
       "annotated": true,
       "scenarios": []
@@ -1385,6 +1390,11 @@
     },
     {
       "name": "datasync-location-role",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "db-cluster-major-upgrade",
       "annotated": false,
       "scenarios": []
     },
@@ -1741,6 +1751,11 @@
     },
     {
       "name": "drift-verbatim-readback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-vpn-tunnel-options",
       "annotated": false,
       "scenarios": []
     },
@@ -3659,6 +3674,11 @@
       "scenarios": []
     },
     {
+      "name": "recreate-multi-stack",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-nested-logical-id-collision",
       "annotated": false,
       "scenarios": []
@@ -3958,6 +3978,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-masked-user-data",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-minted-id-survivor",
       "annotated": false,
       "scenarios": []
@@ -3980,6 +4005,11 @@
     },
     {
       "name": "rollback-orphan-reader-keep",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-recreate-marker-types",
       "annotated": false,
       "scenarios": []
     },
@@ -4039,6 +4069,11 @@
     },
     {
       "name": "rollback-stacked-renames",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-stacked-updates",
       "annotated": false,
       "scenarios": []
     },
@@ -4351,6 +4386,11 @@
     },
     {
       "name": "servicecatalog-provisioned-product-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "servicecatalog-service-action-update",
       "annotated": false,
       "scenarios": []
     },
@@ -5717,7 +5757,9 @@
     "custom-resource-payload-types",
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
+    "customer-profiles-intent-definition",
     "datasync-location-role",
+    "db-cluster-major-upgrade",
     "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
@@ -5766,6 +5808,7 @@
     "drift-unapplied-update",
     "drift-unread-properties",
     "drift-verbatim-readback",
+    "drift-vpn-tunnel-options",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",
     "dynamodb-globaltable-implied-stream",
@@ -5992,6 +6035,7 @@
     "rds-multiaz-cluster",
     "rds-option-group-revert",
     "recreate-mixed-direction",
+    "recreate-multi-stack",
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",
     "recreate-renamed-logs-delivery",
@@ -6039,14 +6083,17 @@
     "rollback-invalid-refusal",
     "rollback-launch-template-version",
     "rollback-lost-copy-settle",
+    "rollback-masked-user-data",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
+    "rollback-recreate-marker-types",
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",
     "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",
+    "rollback-stacked-updates",
     "rollback-type-change-listed-reader",
     "rollback-type-change-same-id",
     "route53resolver-rule",
@@ -6076,6 +6123,7 @@
     "select-out-of-bounds",
     "servicecatalog-product-stack",
     "servicecatalog-provisioned-product-tags",
+    "servicecatalog-service-action-update",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
     "ses-receipt-rule-head",

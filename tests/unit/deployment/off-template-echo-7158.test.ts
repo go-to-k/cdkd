@@ -304,7 +304,7 @@ describe('a secret echoed under a key the template lacks (go-to-k/cdkd#7158, #71
       // #2852 fail-closed mask of a list nothing pairs) is its own, older,
       // disposition and is reported as such.
       const afterNoEcho = partitionNoEchoParameterChanges(changes, record, baseline).kept;
-      const afterEcho = partitionMaskedEchoChanges(afterNoEcho, record, baseline).kept;
+      const afterEcho = partitionMaskedEchoChanges(afterNoEcho, record, baseline, liveOf(s, form, placement)).kept;
       expect(partitionUncertifiedBaselineChanges(afterEcho, record.properties, baseline).kept).toEqual([]);
     }
   );

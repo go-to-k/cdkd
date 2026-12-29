@@ -779,6 +779,16 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
   });
 
   // go-to-k/cdkd#4615: it picks the in-place revert arm.
+  it('refuses a nothingSent other than true', () => {
+    expect(messageOf(journalWith([{ ...op, changeType: 'UPDATE', nothingSent: false }]))).toContain(
+      'nothingSent must be true when present'
+    );
+    expect(
+      parseRollbackJournal(journalWith([{ ...op, changeType: 'UPDATE', nothingSent: true }]), 'S')
+        .segments[0]!.operations[0]
+    ).toMatchObject({ nothingSent: true });
+  });
+
   it('refuses a non-boolean wasReplaced', () => {
     expect(messageOf(journalWith([{ ...op, changeType: 'UPDATE', wasReplaced: 'false' }]))).toContain(
       'wasReplaced must be a boolean when present (got string).'
@@ -814,6 +824,32 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
         'S'
       ).segments[0]!.operations[0]
     ).toMatchObject({ oldDeletedBeforeCreate: true });
+  });
+
+  // go-to-k/cdkd#9625: a rollback tags its re-create with it and later trusts the tag as proof.
+  it('takes a recreateToken only as a non-empty string', () => {
+    const failed = (recreateToken: unknown): string =>
+      JSON.stringify({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          {
+            timestamp: 1,
+            operations: [],
+            failedOperations: [
+              { ...op, changeType: 'UPDATE', oldDeletedBeforeCreate: true, recreateToken },
+            ],
+          },
+        ],
+      });
+    for (const bad of ['', null, 0, true, {}, ['t']]) {
+      expect(() => parseRollbackJournal(failed(bad), 'S')).toThrow(/recreateToken/);
+    }
+    expect(parseRollbackJournal(failed('t'), 'S').segments[0]!.failedOperations![0]).toMatchObject({
+      recreateToken: 't',
+    });
+    expect(() => parseRollbackJournal(failed(undefined), 'S')).not.toThrow();
   });
 
   // go-to-k/cdkd#2631: it sends the replay to an AWS read of the old resource.

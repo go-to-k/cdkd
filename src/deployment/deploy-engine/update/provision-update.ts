@@ -228,6 +228,7 @@ export async function provisionUpdate(
     warnOfHiddenOutputs(engine, logicalId, rows, currentResource, desiredProps, template);
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+    engine.noEchoRun.updatesNotSent.add(logicalId);
     if (!healRowReadsRedacted) {
       noteNestedRowLeftBehind(engine, logicalId);
       await noteUnsent();
@@ -284,6 +285,7 @@ export async function provisionUpdate(
       }).changed,
     })
   ) {
+    engine.noEchoRun.updatesNotSent.add(logicalId);
     stateResources[logicalId] = withHeldMacs(
       engine,
       stateResources[logicalId] ?? currentResource,
@@ -728,6 +730,7 @@ export async function provisionUpdate(
         (otherFreshAt(key).length === 0 && !pendingParameterLeaves.has(key))
     )
   ) {
+    engine.noEchoRun.updatesNotSent.add(logicalId);
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: AWS already holds every NoEcho value it carries, and nothing else changed`
     );

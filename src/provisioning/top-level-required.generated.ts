@@ -26667,6 +26667,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
     'AWS::SES::ConfigurationSet',
     [
       'ArchivingOptions',
+      'ContactListOptions',
       'DeliveryOptions',
       'Name',
       'ReputationOptions',
@@ -26681,7 +26682,10 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
     'AWS::SES::ConfigurationSetEventDestination',
     ['ConfigurationSetName', 'EventDestination', 'Id'],
   ],
-  ['AWS::SES::ContactList', ['ContactListName', 'Description', 'Tags', 'Topics']],
+  [
+    'AWS::SES::ContactList',
+    ['AttributesSchema', 'ContactListName', 'Description', 'Tags', 'Topics'],
+  ],
   [
     'AWS::SES::CustomVerificationEmailTemplate',
     [

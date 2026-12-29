@@ -32,6 +32,7 @@ const PARENT_DELETE_SITES: Readonly<Record<string, ReadonlyArray<[string, string
 /** Probe verdicts, pinned apart from the table so one edited back to a documentation reading fails. */
 const MEASURED_VERDICTS: Readonly<Record<string, string>> = {
   'AWS::ApplicationAutoScaling::ScalingPolicy': 'deleted-by-aws',
+  'AWS::CustomerProfiles::IntentDefinition': 'deleted-by-aws',
   'AWS::IAM::GroupPolicy': 'removed-by-cdkd-delete',
   'AWS::IAM::InstanceProfile': 'survives-detached',
   'AWS::IAM::ManagedPolicy': 'survives-detached',
@@ -65,7 +66,7 @@ describe('child-of-recreated-parent table provenance (go-to-k/cdkd#8229)', () =>
   const entries = childEntryProvenance();
 
   it('reads the whole table', () => {
-    expect(entries.length).toBeGreaterThanOrEqual(22);
+    expect(entries.length).toBeGreaterThanOrEqual(23);
   });
 
   it.each(entries.map((e) => [e.childType, e] as const))(

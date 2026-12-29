@@ -77,6 +77,8 @@ export class SecretsRunState {
    */
   previousGenerationIds = new Set<string>();
   priorRecords = new Map<string, ResourceState>();
+  /** Ids whose resource this run made, so that its read holds this run's secrets. */
+  createdIds = new Set<string>();
 
   /**
    * Cannot be derived from `state.resources`: an orphan being recorded is not there, and its
@@ -124,10 +126,11 @@ export function diffLogMasker(
   diffSecrets: RecordedSecretValues | undefined,
   template: CloudFormationTemplate,
   parameterValues: Record<string, unknown>,
-  resources: Readonly<Record<string, ResourceState>>
+  resources: Readonly<Record<string, ResourceState>>,
+  numberText: ReadonlyMap<string, string>
 ): SecretMasker {
   const inherited = deps.options.inheritedSecrets;
-  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues);
+  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues, numberText);
   const stateNames: RecordedSecretValues = new Map();
   const union = createUnionSecretMasker([diffSecrets, noEchoValues, stateNames, inherited]);
   let judged = false;
@@ -517,7 +520,8 @@ export function printingSecretsFor(
 
 export function noEchoValueAndSplitPieceBag(
   template: CloudFormationTemplate,
-  parameterValues: Readonly<Record<string, unknown>>
+  parameterValues: Readonly<Record<string, unknown>>,
+  numberText: ReadonlyMap<string, string>
 ): RecordedSecretValues {
   const bag: RecordedSecretValues = new Map();
   const noEchoNames = new Set(
@@ -530,6 +534,7 @@ export function noEchoValueAndSplitPieceBag(
       // Only the delimiters of a Split that reads THIS value: another's would over-mask its text.
       const splitDelimiters = literalSplitDelimitersOf(template, new Set([name]));
       recordLogOnlyParameterValue(bag, parameterValues[name], splitDelimiters);
+      recordLogOnlyParameterValue(bag, numberText.get(name), splitDelimiters);
     }
   }
   return bag;

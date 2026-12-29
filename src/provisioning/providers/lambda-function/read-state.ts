@@ -1,6 +1,7 @@
 import type { LambdaFunctionProvider } from '../lambda-function-provider.js';
 import {
   GetFunctionCommand,
+  GetFunctionConfigurationCommand,
   GetFunctionConcurrencyCommand,
   GetFunctionRecursionConfigCommand,
   GetFunctionCodeSigningConfigCommand,
@@ -131,6 +132,27 @@ export async function readUnsettled(
     );
   }
   return out;
+}
+
+export async function createPendingStatus(
+  this: LambdaFunctionProvider,
+  physicalId: string
+): Promise<string | undefined> {
+  const { Configuration: latest } = await this.lambdaClient.send(
+    new GetFunctionCommand({ FunctionName: physicalId })
+  );
+  const unready = (state: string | undefined): boolean =>
+    state === 'Pending' || state === 'Deactivating' || state === 'Failed';
+  if (unready(latest?.State)) return latest?.State;
+  if (latest?.CapacityProviderConfig === undefined) return undefined;
+  // A Managed Instances function runs its published version, which create() also waits for.
+  const published = await this.lambdaClient.send(
+    new GetFunctionConfigurationCommand({ FunctionName: physicalId, Qualifier: LATEST_PUBLISHED })
+  );
+  if (unready(published.State)) return `${LATEST_PUBLISHED} ${published.State}`;
+  return published.LastUpdateStatus === 'InProgress' || published.LastUpdateStatus === 'Failed'
+    ? `${LATEST_PUBLISHED} update ${published.LastUpdateStatus}`
+    : undefined;
 }
 
 /**
