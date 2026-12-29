@@ -910,6 +910,13 @@ export class SSMDocumentProvider implements ResourceProvider {
     ];
   }
 
+  async createPendingStatus(physicalId: string): Promise<string | undefined> {
+    const { Document: document } = await this.ssmClient.send(
+      new DescribeDocumentCommand({ Name: physicalId })
+    );
+    return document?.Status === 'Active' ? undefined : (document?.Status ?? 'unknown');
+  }
+
   async readCurrentState(
     physicalId: string,
     _logicalId: string,

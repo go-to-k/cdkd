@@ -709,7 +709,11 @@ export class ECRProvider implements ResourceProvider {
         return repo?.repositoryName
           ? {
               physicalId: explicit,
-              attributes: definedAttributes({ CreatedAt: identityTimestamp(repo.createdAt) }),
+              attributes: definedAttributes({
+                Arn: repo.repositoryArn,
+                RepositoryUri: repo.repositoryUri,
+                CreatedAt: identityTimestamp(repo.createdAt),
+              }),
             }
           : null;
       } catch (err) {

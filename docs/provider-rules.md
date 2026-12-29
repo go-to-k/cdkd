@@ -2130,6 +2130,13 @@ shows the forward value rather than the restored snapshot
 sends), and a Cloud Control update confirms the removal over the late-apply
 window (#8464).
 
+A provider of a `RECREATE_MARKER_TYPES` type whose create returns before the
+resource is ready implements `createPendingStatus`: a `cdkd rollback` re-run
+that finds its own re-created copy still creating, or failed, then refuses
+instead of recording it as whole (#9625). Its `import()` returns every attribute
+`create()` records, or `getAttribute` answers it, since the re-run records the
+copy from those reads.
+
 An update that ADDS a named item to such a key (a DynamoDB index, a tag key, a
 Kinesis metric) calls `context?.markAttempted?.(path, [names])` right AFTER the
 call that added it resolves, never before it or for a call that throws, naming

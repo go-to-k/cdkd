@@ -84,6 +84,8 @@ let calls: string[];
 let evidence: unknown[];
 let evidenceFails: boolean;
 let dropped: number;
+// How many evidence writes had landed at each failed-op drop.
+let dropAt: number[];
 let savedChild: StackState | undefined;
 
 function run(segments: RollbackJournalSegment[], extra: Record<string, unknown> = {}): Promise<unknown> {
@@ -125,6 +127,7 @@ function run(segments: RollbackJournalSegment[], extra: Record<string, unknown> 
     stackRef: (stack: string) => stack,
     dropRollbackJournalFailedOperations: vi.fn(async () => {
       dropped++;
+      dropAt.push(evidence.length);
       return 1;
     }),
     rewriteRollbackJournalFailedOperations: vi.fn(async () => 1),
@@ -190,6 +193,7 @@ beforeEach(() => {
   evidence = [];
   evidenceFails = false;
   dropped = 0;
+  dropAt = [];
   savedChild = undefined;
   printed.warn.length = 0;
   update.mockReset();
@@ -254,6 +258,33 @@ describe("a nested child's revert feeds the moved-id cleanup (#9515)", () => {
     await run(segments() as RollbackJournalSegment[]);
     expect(droppedWhenSaved).toBeGreaterThan(0);
     expect(dropped).toBe(0);
+  });
+
+  it('saves, before dropping a handled child failed CREATE, the reads of the copy only its op seeds (#9656)', async () => {
+    const failedCreate = {
+      logicalId: 'K',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'k-1',
+      properties: { Name: 'k-1' },
+      reads: ['Res'],
+    };
+    await run([
+      segment('r', 1, { operations: [RES_OP] as never }),
+      {
+        ...segment('r', 2, { failedOperations: [failedCreate] as never }),
+        reason: 'no-rollback-failure',
+      },
+    ] as RollbackJournalSegment[]);
+    const savedK = evidence.slice(0, dropAt[0]).some((e) =>
+      ((e as { leftLiveReads?: Array<{ leftBy?: Array<{ logicalId: string; physicalId: string }> }> }).leftLiveReads ?? []).some(
+        (r) => (r.leftBy ?? []).some((c) => c.logicalId === 'K' && c.physicalId === 'k-1')
+      )
+    );
+    expect(calls).not.toContain('delete K k-1');
+    expect(dropped).toBeGreaterThan(0);
+    expect(savedK).toBe(true);
   });
 
   it('deletes the id when that failed update was refused', async () => {

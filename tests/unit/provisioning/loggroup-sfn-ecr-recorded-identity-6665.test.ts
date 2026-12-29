@@ -605,7 +605,7 @@ describe('AWS::ECR::Repository (go-to-k/cdkd#6665)', () => {
       region: 'us-east-1',
       properties: { RepositoryName: REPO },
     });
-    expect(imported?.attributes).toEqual({ CreatedAt: REPO_ID });
+    expect(imported?.attributes?.['CreatedAt']).toBe(REPO_ID);
     ecrSend.mockRejectedValueOnce(
       new RepositoryNotFoundException({ message: 'gone', $metadata: {} })
     );

@@ -1,6 +1,7 @@
 import type { DagExecutor } from '../../dag-executor.js';
 import type { ResourceChange } from '../../../types/state.js';
 import type { FailedOperation } from '../../rollback-executor.js';
+import { recreateTokenField } from '../../rollback-executor/recreate-token.js';
 import { FORCE_QUIT_STATE_WAIT_MS, type ForceQuitFlush } from '../../force-quit-journal.js';
 import {
   replaceForceQuitSegmentFailedOperations,
@@ -72,6 +73,7 @@ export function inFlightOperationsAsFailed(
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,
+            ...recreateTokenField(),
           }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.updateAttemptFields(logicalId)),
@@ -331,6 +333,7 @@ export async function settleInFlightCreates(
   await settleReportedCreates(run.engine, run.template, inFlight, pending, false);
   for (const { op, replacedPhysicalId } of oldGone) {
     op.oldDeletedBeforeCreate = true;
+    op.recreateToken ??= recreateTokenField().recreateToken;
     op.replacementOrphaned = 'delete-first';
     for (const orphan of inFlight) {
       if (

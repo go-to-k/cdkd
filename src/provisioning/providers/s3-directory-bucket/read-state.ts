@@ -163,8 +163,11 @@ export async function importImpl(
   const explicit = resolveExplicitPhysicalId(input, 'BucketName');
   if (explicit) {
     try {
-      await this.s3Client.send(new HeadBucketCommand({ Bucket: explicit }));
-      return { physicalId: explicit, attributes: {} };
+      const { BucketArn } = await this.s3Client.send(new HeadBucketCommand({ Bucket: explicit }));
+      return {
+        physicalId: explicit,
+        attributes: BucketArn ? { Arn: BucketArn } : await this.buildAttributes(explicit),
+      };
     } catch (err) {
       const e = err as { name?: string };
       if (e.name === 'NotFound' || e.name === 'NoSuchBucket') return null;

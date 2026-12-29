@@ -154,6 +154,11 @@ export interface FailedOperation {
    * hold. Absent: unknown, so no record identity proves a rollback's re-create.
    */
   forwardCopyLeft?: boolean | undefined;
+  /**
+   * Random per op: a rollback's re-create of the deleted old copy carries it as a tag, so a re-run
+   * can prove a copy no saved record names is that re-create's. Absent: an older journal.
+   */
+  recreateToken?: string | undefined;
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;

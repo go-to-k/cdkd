@@ -352,7 +352,7 @@ gamelift-realtime-fleet-ports	2026-12-23T17:03:40Z	PASS	1310	verify.sh	PR 9012
 gc-custom-asset-names	2026-12-26T01:13:46Z	PASS	321	verify.sh	PR 9338 at 221d8274: eu-central-1 own state bucket; rc ok, orph clean
 generated-name-lifecycle	2026-12-24T17:38:37Z	PASS	1227	verify.sh	us-east-1, PR #9156; rc ok, orph clean
 generated-name-security-group	2026-12-23T14:18:14Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
-getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
+getatt-appsync-s3express-s3tables	2026-12-29T13:52:50Z	PASS	55	verify.sh	rc ok, orph clean; PR #9670
 getatt-asg-arn-rule-name	2026-11-29T12:31:40Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-cache-kinesis-lambda-ec2	2026-12-23T01:57:20Z	PASS	777	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 getatt-cloudtrail-appsync	2026-11-29T12:46:07Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -394,7 +394,7 @@ imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph cl
 immutable-type-planned-replacement	2026-12-25T02:50:46Z	PASS	120	verify.sh	#9231 at cc034be30d plus this fixture edit; rc ok, orph clean
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
-import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, orph clean; #7208 full sweep
+import-attribute-readback-misc	2026-12-29T13:41:24Z	PASS	256	verify.sh	rc ok, orph clean; PR #9670
 import-attribute-readback-network	2026-11-29T10:50:28Z	PASS	302	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attributes	2026-12-16T20:41:31Z	PASS	75	verify.sh	rc ok, orph clean; Phase 6b ok (#8468, PR #8478)
 import-auto-mode	2026-12-23T16:48:52Z	PASS	115	verify.sh	rc ok, orph clean, #9034 #9045
@@ -626,7 +626,7 @@ remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
 rendered-definition-secrets	2026-12-29T02:37:30Z	PASS	1260	verify.sh	PR #9640 and #9653 sha 820734e5f (#9626 #9652 phases 2e, 2f); rc=0, orph clean
-replace-delete-first-failed-rollback	2026-12-28T15:10:44Z	PASS	570	verify.sh	rc ok, orph clean
+replace-delete-first-failed-rollback	2026-12-29T13:40:18Z	PASS	676	verify.sh	rc ok, orph clean; PR #9670
 replace-predelete-snapshot-failed-rollback	2026-12-23T17:37:57Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2026-12-23T18:07:41Z	PASS	1736	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -644,7 +644,7 @@ retain-orphan-redeploy	2026-12-25T05:12:19Z	PASS	280	verify.sh	PR 9271 at ef5df7
 retain-orphan-secret	2026-12-26T19:38:30Z	PASS	105	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc ok, orph clean
-rollback-command	2026-12-28T07:40:01Z	PASS	1098	verify.sh	#9556; rc ok, orph clean
+rollback-command	2026-12-29T13:51:06Z	PASS	842	verify.sh	rc ok, orph clean; PR #9670
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-deferred-old-gone	2026-12-28T10:54:32Z	PASS	973	verify.sh	PR 9544 at 23f0e42e0; rc ok, orph clean
 rollback-delete-first-failed-reader	2026-12-28T13:15:50Z	PASS	266	verify.sh	rc ok, orph clean, post-rebase #9589
@@ -665,7 +665,7 @@ rollback-regenerated-secret	2026-12-29T06:35:28Z	PASS	371	verify.sh	PR #9664 sha
 rollback-replacement-retain	2026-12-28T13:34:54Z	PASS	271	verify.sh	rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
-rollback-same-id-recreate	2026-12-24T19:24:44Z	PASS	205	verify.sh	#9195: rc ok, orph clean
+rollback-same-id-recreate	2026-12-29T13:54:45Z	PASS	175	verify.sh	rc ok, orph clean; PR #9670
 rollback-skip-delete-first	2026-12-23T20:31:44Z	PASS	335	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-split-inline-policy-failed-reader	2026-12-28T13:15:50Z	PASS	381	verify.sh	rc ok, orph clean, post-rebase #9589
 rollback-sqs-cooldown	2026-12-23T20:35:37Z	PASS	176	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -682,7 +682,7 @@ s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, o
 s3-autodelete-objects-disable	2026-12-26T18:48:50Z	PASS	101	verify.sh	PR 9430; rc ok, orph clean
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
 s3-cloudfront	2026-12-25T04:34:59Z	PASS	491	verify.sh	#9260; rc ok, orph clean
-s3-directory-bucket	2026-12-03T13:10:28Z	PASS	215	verify.sh	rc ok, orph clean (#7640 b3)
+s3-directory-bucket	2026-12-29T13:40:26Z	PASS	190	verify.sh	rc ok, orph clean; PR #9670
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-lifecycle	2026-12-25T21:36:42Z	PASS	771	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean
@@ -690,7 +690,7 @@ s3-object-lock	2026-12-23T09:34:32Z	PASS	110	verify.sh	rc ok, orph clean
 s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph clean (#7873 self-logging arm: {LogFilePrefix} then {}; probe reverting the fix FAILs assert_self_logging)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
-s3-tables	2026-12-18T13:03:26Z	PASS	378	verify.sh	rc ok, orph clean; #8601 replication Metrics
+s3-tables	2026-12-29T14:18:50Z	PASS	310	verify.sh	rc ok, orph clean; PR #9670
 s3-vectors	2026-12-23T09:03:47Z	PASS	280	verify.sh	PR 8995 at 77aa84cc76; rc ok, orph clean; own bucket
 sagemaker-domain-vpc	2026-12-21T10:11:09Z	PASS	666	verify.sh	rc ok, orph clean; 2d removal + destroy order SubnetDomain before StackSubnet (#8040 batch 13)
 schedule-group-rename-rollback	2026-12-24T20:42:49Z	PASS	236	verify.sh	#9195: rc ok, orph clean

@@ -94,7 +94,9 @@ export async function updateWithRollbackRetry(
   isInterrupted: (() => boolean) | undefined,
   secrets: RecordedSecretValues,
   mask: MaskerFn,
-  logOnlyNeedles?: RecordedSecretValues
+  logOnlyNeedles?: RecordedSecretValues,
+  /** The caller built the previous side from AWS itself, so its unsettled names are not re-read. */
+  previousSettled = false
 ): Promise<ResourceUpdateResult | undefined> {
   const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
   const desired = await convertReplayedScalars(resourceType, recordedDesired, [
@@ -110,7 +112,7 @@ export async function updateWithRollbackRetry(
     physicalId: args[1],
     resourceType,
     recordedProperties: recordedPrevious,
-    names: context?.unsettledProperties ?? new Set(),
+    names: (previousSettled ? undefined : context?.unsettledProperties) ?? new Set(),
     ...(forward !== undefined && { sent: [forward] }),
     ...(attempted && { owned: desired }),
     previous: recordedPrevious,

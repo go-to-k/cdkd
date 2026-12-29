@@ -29,7 +29,11 @@ import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } f
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
+import { EQUAL_ID_HOOK_TYPES, equalIdScopeBag } from '../type-change-guard.js';
 import { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
+import { attemptReader, depsOf, isCopy, movedIdReaders } from './moved-id-readers.js';
+
+export { attemptReader, movedIdReaders } from './moved-id-readers.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -54,6 +58,8 @@ export interface LeftLiveReader {
   readonly attempt?: true;
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
+  /** A saved read by a copy a failure left (`leftBy`), which `record` names: it holds a new copy. */
+  readonly failed?: true;
   /**
    * Left by a policy the template or the command chose (`Retain`, `Snapshot`, `--orphan`), and by
    * no failure (every note of it is a policy's): a new-copy delete does not keep for it, as
@@ -212,26 +218,6 @@ export function segmentCleanupOptions(
     : { ...hooks, listedCopies, leftLiveReaders, listedSince: runStartOf(host) };
 }
 
-function stringLeaves(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (typeof value !== 'object' || value === null) return [];
-  return Object.values(value).flatMap(stringLeaves);
-}
-
-// Any containment keeps the id: a needless keep costs a warning, a wrong delete a resource.
-function readsMovedId(
-  record: unknown,
-  logicalId: string,
-  needles: readonly string[],
-  anyDependency: boolean
-): boolean {
-  if (typeof record !== 'object' || record === null) return false;
-  const { dependencies, properties } = record as Partial<ResourceState>;
-  const depends = Array.isArray(dependencies) && dependencies.includes(logicalId);
-  if (!depends && !anyDependency) return false;
-  return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
-}
-
 /**
  * The one write of a copy this replay leaves live in AWS while neither state nor
  * `supersededResources` records it: the cleanup and the new-copy checks see it only here.
@@ -276,7 +262,8 @@ export function aliasesOf(
  * unless a reader keeps it, or a new copy whose deferred delete is still undecided. A copy reads
  * what its record's dependencies name, any logical id whose record or entry names the target's
  * resource included; one with no record reads anything but its own logical id. A failed op's
- * attempt and a saved read are not copies: the failed op's own revert decides for it.
+ * attempt and a saved read are not copies: the failed op's own revert decides for it. A saved
+ * read of a copy a failure left holds as that copy did, or by naming the target's physical id.
  */
 export function leftLiveCopyReaders(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders' | 'pending'> &
@@ -302,10 +289,15 @@ export function leftLiveCopyReaders(
       entries.filter(
         (r) =>
           r.attempt === undefined &&
-          r.saved === undefined &&
+          (r.saved === undefined || r.failed === true) &&
           r.byPolicy === undefined &&
           r.waiting === undefined &&
-          reads(r.logicalId, r.record, r.readsUnknown === true, r.namesNone)
+          reads(
+            r.logicalId,
+            r.record,
+            r.readsUnknown === true || savedReadOf(r, target),
+            r.namesNone
+          )
       )
     ),
     queued: ids([
@@ -320,7 +312,9 @@ export function leftLiveCopyReaders(
 
 export { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
 
-const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
+/** A saved read of exactly this copy by a copy a failure left: an earlier pass's note of it. */
+const savedReadOf = (r: LeftLiveReader, target: CopyRef): boolean =>
+  r.saved === true && r.failed === true && r.record.properties?.['reads'] === target.physicalId;
 
 /** One note of one copy: the same logical id naming the same resource. */
 /**
@@ -334,11 +328,6 @@ const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
   mayNameCopy(a.record, b.record) &&
   (JSON.stringify(a.record.properties ?? {}) === JSON.stringify(b.record.properties ?? {}) ||
     namesCopy(a.record, b.record));
-
-const depsOf = (record: ResourceState | undefined): string[] =>
-  Array.isArray(record?.dependencies)
-    ? record.dependencies.filter((d): d is string => typeof d === 'string')
-    : [];
 
 /**
  * Adds, in place, each reader not noted yet: every queue of the run shares the array. A second
@@ -411,53 +400,6 @@ export function holdingEntries(
   return queue.leftLiveReaders.filter((r) => !isCopy(r) || !recordedNow(queue, r));
 }
 
-type AttemptSource = Pick<
-  FailedOperation,
-  | 'logicalId'
-  | 'changeType'
-  | 'resourceType'
-  | 'physicalId'
-  | 'attemptedProperties'
-  | 'previousState'
-  | 'acceptedWrite'
-  | 'ownUpdateMarked'
-  | 'pendingCloudControlRequest'
->;
-
-/**
- * What a failed CREATE, or an UPDATE AWS may have taken (the automatic rollback's own test: a write
- * accepted or marked, a Cloud Control request left running), may have left in AWS: the leaves it
- * sent unlike its previous record.
- */
-export function attemptReader(op: AttemptSource, heldByRun = false): LeftLiveReader | undefined {
-  const attempted = op.attemptedProperties;
-  if (op.changeType === 'DELETE' || typeof attempted !== 'object' || attempted === null) {
-    return undefined;
-  }
-  const mayHold =
-    op.changeType === 'CREATE' ||
-    heldByRun ||
-    op.acceptedWrite === true ||
-    op.ownUpdateMarked === true ||
-    op.pendingCloudControlRequest !== undefined;
-  if (!mayHold) return undefined;
-  const before = new Map(
-    leavesByPath(op.changeType === 'UPDATE' ? op.previousState?.properties : undefined)
-  );
-  const sent = leavesByPath(attempted).filter(([path, value]) => before.get(path) !== value);
-  if (sent.length === 0) return undefined;
-  return {
-    logicalId: op.logicalId,
-    attempt: true,
-    record: {
-      physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
-      resourceType: op.resourceType,
-      properties: Object.fromEntries(sent),
-      dependencies: [],
-    },
-  };
-}
-
 /** `DeletionPolicy: Retain` leaves a failed CREATE in AWS, its record and what it sent. */
 export function noteRetainedCreate(
   leftLive: LeftLiveReaders,
@@ -501,8 +443,8 @@ export function noteSavedReads(
 
 /** The reads a journal segment holds, as readers of the run. */
 export function savedReaders(reads: readonly LeftLiveRead[] | undefined): LeftLiveReader[] {
-  return (reads ?? []).flatMap((read) =>
-    read.readers.map((logicalId) => ({
+  return (reads ?? []).flatMap((read) => [
+    ...read.readers.map((logicalId) => ({
       logicalId,
       saved: true as const,
       record: {
@@ -511,8 +453,25 @@ export function savedReaders(reads: readonly LeftLiveRead[] | undefined): LeftLi
         properties: { reads: read.physicalId },
         dependencies: [read.logicalId],
       },
-    }))
-  );
+    })),
+    ...(read.leftBy ?? []).map((copy) => ({
+      logicalId: copy.logicalId,
+      saved: true as const,
+      failed: true as const,
+      record: {
+        physicalId: copy.physicalId,
+        resourceType: copy.resourceType,
+        // The copy's own entry names no copy it reads, only the logical ids.
+        properties:
+          copy.logicalId === read.logicalId && copy.physicalId === read.physicalId
+            ? { ...copy.scope }
+            : { ...copy.scope, reads: read.physicalId },
+        dependencies: copy.reads ?? [read.logicalId],
+        ...(copy.provisionedBy !== undefined && { provisionedBy: copy.provisionedBy }),
+      },
+      ...(copy.readsUnknown === true && { readsUnknown: true as const }),
+    })),
+  ]);
 }
 
 /**
@@ -521,13 +480,39 @@ export function savedReaders(reads: readonly LeftLiveRead[] | undefined): LeftLi
  */
 export function leftLiveReadsOf(
   leftLive: readonly LeftLiveReader[],
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  listed: readonly SupersededResourceRecord[] = [],
+  /**
+   * Seeded copies (of these logical ids) no record or row names: the pop, markLeft or failed-op
+   * strip about to run takes the journal entry that seeds them.
+   */
+  seeded: boolean | ((logicalId: string) => boolean) = false
 ): LeftLiveRead[] {
   const out: LeftLiveRead[] = [];
+  // Every copy each logical id may name now: a saved read names them, as a re-run may not know them.
+  const copies = new Map<string, Set<string>>();
+  const add = (logicalId: string, record: unknown): void => {
+    const id = (record as Partial<ResourceState> | undefined)?.physicalId;
+    if (typeof id !== 'string' || id.trim() === '') return;
+    copies.set(logicalId, (copies.get(logicalId) ?? new Set()).add(id));
+  };
+  for (const [id, record] of Object.entries(stateResources)) add(id, record);
+  for (const r of leftLive) if (isCopy(r)) add(r.logicalId, r.record);
+  for (const row of listed) add(row.logicalId, row.state);
   for (const reader of leftLive) {
-    // A seeded copy no site noted is saved by no evidence write; a re-run seeds it again.
-    if (reader.seeded === true || reader.waiting === true) continue;
+    // Until its segment leaves the journal, a re-run seeds it again; saved earlier, a later
+    // confirmed delete in this run would leave its read behind in the journal.
+    const saveSeed = typeof seeded === 'function' ? seeded(reader.logicalId) : seeded;
+    if (reader.waiting === true || (reader.seeded === true && !saveSeed)) continue;
     if (isCopy(reader) && recordedNow({ records: stateResources }, reader)) continue;
+    if (
+      reader.seeded === true &&
+      isCopy(reader) &&
+      recordedNow({ records: stateResources, listedCopies: () => listed }, reader)
+    ) {
+      continue;
+    }
+    out.push(...failureCopyReads(reader, copies));
     const deps =
       reader.attempt === undefined && reader.readsUnknown !== true
         ? reader.record.dependencies
@@ -547,82 +532,64 @@ export function leftLiveReadsOf(
   return mergedLeftLiveReads(out);
 }
 
-// An array index is a number in the path, so `['x']` and `{ 0: 'x' }` stay apart.
-function leavesByPath(
-  value: unknown,
-  path: ReadonlyArray<string | number> = []
-): Array<[string, string]> {
-  if (typeof value === 'string') return [[JSON.stringify(path), value]];
-  if (Array.isArray(value)) return value.flatMap((v, i) => leavesByPath(v, [...path, i]));
-  if (typeof value !== 'object' || value === null) return [];
-  return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, [...path, key]));
-}
-
 /**
- * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`): a
- * record in state, a listed copy, or a resource the replay left in AWS and dropped from state,
- * whose properties hold that id anywhere (a join may prefix it) or an attribute the revert changed.
+ * What a copy a failure left reads, of every type: a new copy's delete holds for it, so a re-run
+ * must know it once the op that made it has left the journal.
  */
-export function movedIdReaders(
-  logicalId: string,
-  moved: Pick<ResourceState, 'physicalId' | 'attributes'> & Partial<CopyRef>,
-  stateResources: Record<string, ResourceState>,
-  listed: readonly SupersededResourceRecord[],
-  leftLive: LeftLiveReaders,
-  /** Every logical id whose record names the moved copy (`aliasesOf`); else `logicalId` alone. */
-  aliases: ReadonlySet<string> = new Set([logicalId]),
-  listedSince?: number
-): string[] {
-  const movedCopy = typeof moved.resourceType === 'string' ? (moved as CopyRef) : undefined;
-  const dependsOnIt = (record: ResourceState): boolean =>
-    depsOf(record).some((d) => aliases.has(d));
-  const reverted = new Map(
-    leavesByPath(
-      Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
-    )
-  );
-  const needles = [
-    moved.physicalId,
-    ...leavesByPath(moved.attributes)
-      .filter(([path, value]) => reverted.get(path) !== value)
-      .map(([, value]) => value),
-  ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
-  if (needles.length === 0) return [];
-  const readers = [
-    ...Object.entries(stateResources).map(([id, record]) => ({
-      id,
-      record,
-      any: false,
-      unknown: false,
+function failureCopyReads(
+  reader: LeftLiveReader,
+  copies: ReadonlyMap<string, ReadonlySet<string>>
+): LeftLiveRead[] {
+  const { record } = reader;
+  if (!isCopy(reader) || reader.byPolicy === true) return [];
+  if (typeof record.physicalId !== 'string' || record.physicalId === '') return [];
+  if (typeof record.resourceType !== 'string' || record.resourceType === '') return [];
+  const ids = reader.readsUnknown === true ? [...copies.keys()] : depsOf(record);
+  // What tells this copy apart from another of its id goes with it, and nothing else of its bag:
+  // the journal must not carry a resolved value the state save would have masked.
+  const scoped =
+    EQUAL_ID_HOOK_TYPES.has(record.resourceType) || record.resourceType === 'AWS::Glue::Connection';
+  const scope = equalIdScopeBag(record.resourceType, record.properties);
+  const token = record.properties?.['ServiceToken'];
+  const leftBy = [
+    {
+      logicalId: reader.logicalId,
+      physicalId: record.physicalId,
+      resourceType: record.resourceType,
+      ...(scope !== undefined && { scope }),
+      ...(isCustomResourceType(record.resourceType) &&
+        typeof token === 'string' && { scope: { ServiceToken: token } }),
+      ...(scoped &&
+        (record.provisionedBy === 'sdk' || record.provisionedBy === 'cc-api') && {
+          provisionedBy: record.provisionedBy,
+        }),
+    },
+  ];
+  // Its own entry keeps what it reads by logical id, for an id with no copy known yet.
+  const own: LeftLiveRead = {
+    logicalId: reader.logicalId,
+    physicalId: record.physicalId,
+    readers: [],
+    leftBy: leftBy.map((copy) => ({
+      ...copy,
+      ...(reader.readsUnknown === true
+        ? { readsUnknown: true as const }
+        : { reads: depsOf(record).filter((id) => id !== reader.logicalId) }),
     })),
-    // A listed copy and a copy left live hold what they read when made, however their bags spell
-    // it: their dependencies are the fact. An attempt or a saved read carries the id it holds.
-    ...listed.map((row) => ({
-      id: row.logicalId,
-      record: row.state,
-      any: false,
-      unknown:
-        (listedSince === undefined || row.supersededAt >= listedSince) && dependsOnIt(row.state),
-    })),
-    ...leftLive
-      .filter(
-        (left) => movedCopy === undefined || !(isCopy(left) && provesCopy(left.record, movedCopy))
-      )
-      .map((left) => ({
-        id: left.logicalId,
-        record: left.record,
-        any: left.attempt !== undefined,
-        unknown:
-          !(
-            movedCopy !== undefined && (left.namesNone ?? []).some((c) => provesCopy(c, movedCopy))
-          ) &&
-          (left.readsUnknown === true || (isCopy(left) && dependsOnIt(left.record))),
-      })),
-  ].filter(
-    ({ id, record, any, unknown }) =>
-      id !== logicalId && (unknown || readsMovedId(record, logicalId, needles, any))
-  );
-  return [...new Set(readers.map(({ id }) => id))].sort();
+  };
+  return [
+    own,
+    ...ids.flatMap((id) =>
+      id === reader.logicalId
+        ? []
+        : [...(copies.get(id) ?? [])].map((physicalId) => ({
+            logicalId: id,
+            physicalId,
+            readers: [],
+            leftBy,
+          }))
+    ),
+  ];
 }
 
 // A reader's own moved-off copy goes first, so the id it read is no longer kept for it.

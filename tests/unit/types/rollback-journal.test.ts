@@ -816,6 +816,32 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     ).toMatchObject({ oldDeletedBeforeCreate: true });
   });
 
+  // go-to-k/cdkd#9625: a rollback tags its re-create with it and later trusts the tag as proof.
+  it('takes a recreateToken only as a non-empty string', () => {
+    const failed = (recreateToken: unknown): string =>
+      JSON.stringify({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          {
+            timestamp: 1,
+            operations: [],
+            failedOperations: [
+              { ...op, changeType: 'UPDATE', oldDeletedBeforeCreate: true, recreateToken },
+            ],
+          },
+        ],
+      });
+    for (const bad of ['', null, 0, true, {}, ['t']]) {
+      expect(() => parseRollbackJournal(failed(bad), 'S')).toThrow(/recreateToken/);
+    }
+    expect(parseRollbackJournal(failed('t'), 'S').segments[0]!.failedOperations![0]).toMatchObject({
+      recreateToken: 't',
+    });
+    expect(() => parseRollbackJournal(failed(undefined), 'S')).not.toThrow();
+  });
+
   // go-to-k/cdkd#2631: it sends the replay to an AWS read of the old resource.
   // go-to-k/cdkd#6374 adds `'deferred'`: a delete left for the cleanup phase.
   it('refuses an oldResourceMaySurvive outside its three verdicts', () => {

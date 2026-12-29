@@ -24,7 +24,7 @@ import {
 } from '../../../state/state-save-conflict.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
-import type { RollbackStepSaves } from '../rollback/step-saves.js';
+import type { RollbackProgress, RollbackStepSaves } from '../rollback/step-saves.js';
 import type { DeployRun } from './run.js';
 
 export interface RolledBackParts {
@@ -109,6 +109,13 @@ export function rollbackStepSaves(
   // Another process wrote the record: no later step writes over it.
   let declined = false;
   let readsUnsaved = false;
+  // No segment to note what it left live on: an older segment's re-run would not know it.
+  const declineUnjournaled = (progress: RollbackProgress): void => {
+    if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
+      declined = true;
+      readsUnsaved = true;
+    }
+  };
   return {
     host: currentState,
     stackName,
@@ -127,12 +134,11 @@ export function rollbackStepSaves(
       savedReads: () => evidence.reads.held(),
     }),
     readsUnsaved: () => readsUnsaved,
+    flushReads: async (progress) => {
+      if (evidence === undefined) declineUnjournaled(progress);
+    },
     save: async (progress) => {
-      // No segment to note what it left live on: an older segment's re-run would not know it.
-      if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
-        declined = true;
-        readsUnsaved = true;
-      }
+      declineUnjournaled(progress);
       if (declined) return false;
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
       // The holds saved before the first step stand until the rollback's last save.
