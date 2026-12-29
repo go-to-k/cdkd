@@ -112,7 +112,21 @@ export function registryHolders(
               },
             };
       return {
-        leftLive: movedIdReaders(target.logicalId, moved, restored, [], leftLiveReaders),
+        leftLive: [
+          ...new Set([
+            ...movedIdReaders(target.logicalId, moved, restored, [], leftLiveReaders),
+            // A provider's own delete has no listed-reader check of its own: a listed copy holds.
+            ...(target.kind === 'in-update-old'
+              ? movedIdReaders(
+                  target.logicalId,
+                  moved,
+                  restored,
+                  registry.listedCopies?.() ?? [],
+                  []
+                )
+              : []),
+          ]),
+        ].sort(),
         queued: movedIdReaders(
           target.logicalId,
           moved,

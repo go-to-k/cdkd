@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript-v6';
 import type { ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
-import type { ResourceState } from '../../../src/types/state.js';
+import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { replayInUpdateRepoint } from '../../../src/deployment/rollback-executor/in-update-repoint.js';
 import {
   newMovedIdCleanupQueue,
@@ -40,9 +40,10 @@ function hooksFor(
   physicalId: string,
   previous: Record<string, unknown>,
   desired: Record<string, unknown>,
-  reader: 'none' | 'left-live' | 'queued' | 'unrelated' | 'policy'
+  reader: 'none' | 'left-live' | 'queued' | 'unrelated' | 'policy' | 'listed'
 ): { context: UpdateContext; queue: MovedIdCleanupQueue } {
-  const queue = newMovedIdCleanupQueue({});
+  const listed: SupersededResourceRecord[] = [];
+  const queue = newMovedIdCleanupQueue({ listedCopies: () => listed });
   const reads: ResourceState = {
     physicalId: 'l-1',
     resourceType: 'Custom::Thing',
@@ -53,6 +54,8 @@ function hooksFor(
   if (reader === 'left-live' || reader === 'unrelated') {
     queue.leftLiveReaders.push({ logicalId: 'L', record: reads });
   }
+  // A copy listed for the next deploy (its delete failed) is live: it holds as well.
+  if (reader === 'listed') listed.push({ logicalId: 'L', supersededAt: 0, state: reads });
   // CloudFormation deletes the copy under a reader a Retain policy left.
   if (reader === 'policy') queue.leftLiveReaders.push({ logicalId: 'L', record: reads, byPolicy: true });
   if (reader === 'queued') {
@@ -113,9 +116,9 @@ const NO_OWN_OLD_DELETE: Record<string, string> = {
   'wait-condition-handle-provider.ts': 'replaces a placeholder id no resource stands behind',
 };
 
-const READERS = ['left-live', 'queued', 'none', 'unrelated', 'policy'] as const;
+const READERS = ['left-live', 'queued', 'listed', 'none', 'unrelated', 'policy'] as const;
 const holds = (reader: (typeof READERS)[number]): boolean =>
-  reader === 'left-live' || reader === 'queued';
+  reader === 'left-live' || reader === 'queued' || reader === 'listed';
 
 describe("a revert's in-update replacement asks the delete gate before the provider deletes (#9651 class)", () => {
   it('sees every replacing provider', () => {
