@@ -81,7 +81,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 /** [class method, companion module, companion function, declared parameter count] */
 const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['canonicalizeDriftProperties', 'read-state', 'canonicalizeDriftProperties', 2],
-  ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 3],
+  ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 4],
   ['getClient', 'core', 'getClient', 0],
   ['getCreateClient', 'core', 'getCreateClient', 0],
   ['getEc2Client', 'core', 'getEc2Client', 0],

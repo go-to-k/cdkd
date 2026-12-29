@@ -35,6 +35,7 @@ const replay = vi.hoisted(() => ({
     stackInstanceIdScope: string | undefined;
     skipPrefixScope: boolean;
     ctx: Record<string, unknown>;
+    stateResources: Record<string, unknown>;
   }>,
   failuresFor: new Set<string>(),
   warningsFor: new Set<string>(),
@@ -96,6 +97,7 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
         stackInstanceIdScope: replay.readStackInstanceId(),
         skipPrefixScope: replay.readSkipPrefix(),
         ctx,
+        stateResources,
       });
       for (const op of ops) {
         if (replay.orphanFor.has(op.logicalId)) {
@@ -156,6 +158,8 @@ import {
 import { nestedPendingSnapshot } from '../../../src/deployment/nested-pending-snapshot.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { warnReaderOfDeletedCopy } from '../../../src/deployment/rollback-executor/delete-first-readers.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
 import {
   getCurrentSkipPrefix,
@@ -237,12 +241,15 @@ function harness(opts: {
       .fn()
       .mockResolvedValue(opts.segments === null ? null : { segments: opts.segments ?? [] }),
     saveState: vi.fn().mockResolvedValue('e2'),
+    addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
     // go-to-k/cdkd#7523: a retried save finds this process's own write unless
     // a case says otherwise.
     readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'e-own' }),
     stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
+    loadRetainedRecord: vi.fn().mockResolvedValue(null),
+    saveRetainedResources: vi.fn().mockResolvedValue(undefined),
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -321,6 +328,18 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(seen).toEqual(['s']);
   });
 
+  it('notes the new copies a removed newer segment let go, carried onto this one (go-to-k/cdkd#9579)', async () => {
+    const h = harness({
+      state: childState({ T: { resourceType: 'AWS::SQS::Queue', dependencies: ['A'] } }),
+      segments: [seg('run-1', ['F'], { deletedNewCopies: { A: 'after' } })],
+    });
+    await h.run('run-1');
+    const bag = replay.calls[0]!.stateResources as Record<string, ResourceState>;
+    const warn = vi.fn();
+    expect(warnReaderOfDeletedCopy('T', bag, { warn }, {}, CHILD)).toBe(true);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('T may still name a copy of A that this rollback no longer keeps');
+  });
+
   it('leaves the ops of an id cdkd import adopted out of THAT segment only (go-to-k/cdkd#4523)', async () => {
     const h = harness({
       segments: [
@@ -344,9 +363,9 @@ describe('revertNestedChildFromJournal (#3754)', () => {
   });
 
   it.each([
-    ['the replacement (new) adopted: names the kept old id', 'q-new', 'replaced q-old but kept it'],
-    ['the kept old resource imported back: names the replacement', 'q-old', 'recorded q-new'],
-  ])('a displaced replacement in a child warns from the MARK: %s', async (_what, importedId, clause) => {
+    ['the replacement (new) adopted: names the kept old id', 'q-new', 'replaced q-old but kept it', ['q-old']],
+    ['the kept old resource imported back: names the replacement', 'q-old', 'recorded q-new', []],
+  ])('a displaced replacement in a child warns from the MARK: %s', async (_what, importedId, clause, kept) => {
     const h = harness({
       segments: [
         seg('run-1', [], {
@@ -369,6 +388,11 @@ describe('revertNestedChildFromJournal (#3754)', () => {
 
     expect(replay.calls.map((c) => c.ops)).toEqual([[]]);
     expect(h.logger.warn.mock.calls.some((c) => String(c[0]).includes(clause))).toBe(true);
+    // The kept old copy no import recorded goes to the child's retained.json (#9444).
+    const written = h.stateBackend.saveRetainedResources.mock.calls.flatMap(
+      (c) => (c[2] as Array<{ physicalId: string }>).map((e) => e.physicalId)
+    );
+    expect(written).toEqual(kept);
   });
 
   it('an op of a marked id that recorded ANOTHER resource is displaced: not replayed, counted as a warning', async () => {

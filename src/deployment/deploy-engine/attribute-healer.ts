@@ -21,6 +21,7 @@ import {
   hasMaskableValues,
   redactForState,
 } from '../secret-redaction.js';
+import { valueMentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import {
   type StaleAttributeHealOutcome,
@@ -34,6 +35,13 @@ export interface AttributeHealerDeps {
   logger: Pick<Logger, 'debug'>;
   baseline: Readonly<Record<string, ResourceState>>;
   resolvedSecretsOf: (logicalId: string) => RecordedSecretValues | undefined;
+  /** Marks the `NoEcho` attributes a read returned, as a write of the resource would have. */
+  registerNoEchoRead?: (
+    logicalId: string,
+    resource: ResourceState,
+    attributes: Record<string, unknown>,
+    stackName: string
+  ) => void;
   namingSecrets: () => StateNamingSecrets;
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
 }
@@ -43,7 +51,13 @@ export class AttributeHealer {
    * Holds the promise for single-flight; entries are never deleted, so one read per record per
    * deploy.
    */
-  private readonly heals = new Map<string, Promise<StaleAttributeHealOutcome>>();
+  private readonly heals = new Map<
+    string,
+    {
+      readonly source: ResourceState['attributes'];
+      readonly outcome: Promise<StaleAttributeHealOutcome>;
+    }
+  >();
 
   /**
    * Merged at `redactStateForPersist`, which every save passes, so heals survive any saving path
@@ -54,6 +68,7 @@ export class AttributeHealer {
     {
       physicalId: string;
       resourceType: string;
+      source: ResourceState['attributes'];
       attributes: Record<string, unknown>;
       withheldKeys?: readonly string[];
       pendingKeys?: readonly string[];
@@ -97,26 +112,56 @@ export class AttributeHealer {
     // Encoded so a NUL or separator in an id cannot make two records share a memo key.
     const key = injectiveKey(logicalId, resource.physicalId);
     const inFlight = this.heals.get(key);
-    if (inFlight) return inFlight;
+    // A record this deploy wrote again is not the one an earlier heal answered for.
+    if (inFlight !== undefined && inFlight.source === resource.attributes) {
+      return this.withNoEchoMarked(logicalId, resource, stackName, inFlight.outcome);
+    }
     const heal = this.read(logicalId, resource, stackName).catch(
       (error: unknown): StaleAttributeHealOutcome => ({ kind: 'failed', error })
     );
-    this.heals.set(key, heal);
-    return heal;
+    this.heals.set(key, { source: resource.attributes, outcome: heal });
+    return this.withNoEchoMarked(logicalId, resource, stackName, heal);
+  }
+
+  /**
+   * On every call, not once per read: the diff reads before the resource's own secrets are
+   * resolved, and the same answer is served again after.
+   */
+  private async withNoEchoMarked(
+    logicalId: string,
+    resource: ResourceState,
+    stackName: string,
+    heal: Promise<StaleAttributeHealOutcome>
+  ): Promise<StaleAttributeHealOutcome> {
+    const outcome = await heal;
+    if (outcome.kind === 'read') {
+      this.deps.registerNoEchoRead?.(logicalId, resource, outcome.attributes, stackName);
+    }
+    return outcome;
   }
 
   /**
    * Compares `attributes` by reference: a metadata-only update re-spreads the record but keeps
    * that object.
    */
-  isEligible(logicalId: string, resource: ResourceState): boolean {
+  private isLoaded(logicalId: string, resource: ResourceState): boolean {
     const { baseline } = this.deps;
     const loaded = Object.hasOwn(baseline, logicalId) ? baseline[logicalId] : undefined;
     return (
       loaded !== undefined &&
       loaded.physicalId === resource.physicalId &&
-      loaded.attributes === resource.attributes &&
-      !isHealExcludedType(resource.resourceType)
+      loaded.attributes === resource.attributes
+    );
+  }
+
+  /**
+   * A Cloud Control write records its attributes from a read of its own, which can fail, so a
+   * record this deploy wrote may lack them too.
+   */
+  isEligible(logicalId: string, resource: ResourceState): boolean {
+    return (
+      !isHealExcludedType(resource.resourceType) &&
+      (resource.provisionedBy === 'cc-api' || this.isLoaded(logicalId, resource))
     );
   }
 
@@ -192,12 +237,34 @@ export class AttributeHealer {
       this.healed.set(logicalId, {
         physicalId: resource.physicalId,
         resourceType: resource.resourceType,
+        source: resource.attributes,
         attributes: withoutPendingKeys(attributes, pendingKeys),
         ...(withheldKeys !== undefined && { withheldKeys }),
         ...(pendingKeys !== undefined && { pendingKeys }),
       });
     }
     return outcome;
+  }
+
+  /**
+   * A resource this deploy did not resolve has no secrets to redact by, so an attribute echoing a
+   * property recorded as a `{{resolve:...}}` reference would be saved in the clear.
+   */
+  private withoutUnredactableEchoes(
+    logicalId: string,
+    record: ResourceState,
+    attributes: Record<string, unknown>
+  ): Record<string, unknown> {
+    if (this.deps.resolvedSecretsOf(logicalId) !== undefined) return attributes;
+    const properties = record.properties ?? {};
+    return Object.fromEntries(
+      Object.entries(attributes).filter(([key]) => {
+        const property = key.split('.')[0]!;
+        return !(
+          Object.hasOwn(properties, property) && valueMentionsDynamicReference(properties[property])
+        );
+      })
+    );
   }
 
   private async readOutcome(
@@ -249,6 +316,7 @@ export class AttributeHealer {
       healed === undefined ||
       healed.physicalId !== record.physicalId ||
       healed.resourceType !== record.resourceType ||
+      healed.source !== record.attributes ||
       !this.isEligible(logicalId, record)
     ) {
       return record;
@@ -257,7 +325,7 @@ export class AttributeHealer {
     const pending = new Set(healed.pendingKeys ?? []);
     const merged = mergeHealedAttributes(
       record.attributes,
-      healed.attributes,
+      this.withoutUnredactableEchoes(logicalId, record, healed.attributes),
       (key, value, healedValue) =>
         isStalePlaceholderArnAttribute(record.resourceType, key, value) ||
         isLegacyAnomalyDetectorIdAttribute(record.resourceType, key, value, record.physicalId) ||

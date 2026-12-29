@@ -12,6 +12,7 @@ import {
 import { rewriteRollbackJournalFailedOperations } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const op = (logicalId: string, changeType: FailedOperation['changeType']): FailedOperation => ({
   logicalId,
@@ -82,13 +83,13 @@ describe('journalOwnUpdateMarks', () => {
     };
     return {
       put,
-      stateBackend: {
+      stateBackend: rollbackJournalFake({
         rewriteRollbackJournalFailedOperations: (
           s: string,
           r: string,
           rewrite: Parameters<typeof rewriteRollbackJournalFailedOperations>[2]
         ) => rewriteRollbackJournalFailedOperations.call(fake as never, s, r, rewrite),
-      },
+      }),
     };
   }
   const segment = (runId: string, reason: string, ops: FailedOperation[]) => ({
@@ -157,11 +158,11 @@ describe('journalOwnUpdateMarks', () => {
   });
 
   it('is best-effort: a failed rewrite is logged, never thrown', async () => {
-    const failing = {
+    const failing = rollbackJournalFake({
       rewriteRollbackJournalFailedOperations: async () => {
         throw new Error('AccessDenied');
       },
-    };
+    });
     const e = engine(failing, 'run-1') as unknown as { logger: { debug: ReturnType<typeof vi.fn> } };
     await expect(journalOwnUpdateMarks(e as never, 'S', [marked('M')])).resolves.toBeUndefined();
     expect(e.logger.debug).toHaveBeenCalledWith(expect.stringContaining("failed update's own marks"));

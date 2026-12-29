@@ -6,10 +6,12 @@ import type {
 } from '../../../types/state.js';
 import {
   type ReplayDeleteMarks,
+  type RevertGate,
   replayDeleteMarks,
   revertGate,
 } from '../../rollback-executor/replay-delete-marks.js';
 import type { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
+import type { LeftLiveRead } from '../../../types/rollback-journal.js';
 
 /** What the automatic rollback has done so far, read by each step's save. */
 export interface RollbackProgress {
@@ -17,6 +19,8 @@ export interface RollbackProgress {
   readonly rolledBackCreates: readonly RolledBackCreate[];
   readonly superseded: readonly SupersededResourceRecord[];
   readonly revisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** What the rollback left live while it reads a custom resource's id (`leftLiveReadsOf`). */
+  readonly leftLiveReads?: () => LeftLiveRead[];
 }
 
 export interface RollbackStepSaves {
@@ -27,14 +31,20 @@ export interface RollbackStepSaves {
   readonly reverts: RevertWriteMarks;
   /** Never throws: `false` when the body was not written. */
   save(progress: RollbackProgress): Promise<boolean>;
+  /** Never throws; runs before each save, so a re-run knows the copies this rollback re-created. */
+  saveRecreatedCopies?(progress: RollbackProgress): Promise<void>;
+  /** What it left live did not reach the journal: no save may drop the records of it. */
+  readsUnsaved?(): boolean;
+  /** The reads its segment holds: a settle replacing that segment carries them on. */
+  savedReads?(): LeftLiveRead[];
 }
 
 export interface RollbackStepHooks {
   readonly deleteMarks: ReplayDeleteMarks;
   readonly afterOp: (logicalId: string) => Promise<void>;
+  readonly revertGate: RevertGate;
   /** Whether the last step's save landed. */
   readonly saved: () => boolean;
-  readonly beforeRevert: (logicalId: string) => Promise<void>;
 }
 
 /** One save per step, in order; a marker save rides the same queue. */
@@ -46,8 +56,9 @@ export function rollbackStepHooks(
   let chain: Promise<unknown> = Promise.resolve();
   let landed = false;
   const queue = (onStart?: () => void): Promise<boolean> => {
-    const save = chain.then(() => {
+    const save = chain.then(async () => {
       onStart?.();
+      await steps.saveRecreatedCopies?.(progress);
       return steps.save(progress);
     });
     chain = save.catch(() => undefined);
@@ -68,7 +79,7 @@ export function rollbackStepHooks(
       landed = await queue();
     },
     saved: () => landed,
-    beforeRevert: revertGate(
+    revertGate: revertGate(
       () => reverts,
       () => queue(),
       steps.stackName

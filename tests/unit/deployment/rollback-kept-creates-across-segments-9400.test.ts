@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { runScenario, T_NEW, type Scenario } from './_listed-copy-readers-driver.js';
+import { addRecreatedCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { ROLLBACK_SEGMENT_READ_BY_NEWER } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -140,11 +141,20 @@ describe('a segment whose newer records it owns, or which read nothing it delete
     expect(run.deleted).toContain('a-new');
   });
 
-  it("reads T's record through this run's moves before asking", async () => {
-    const moved = { revisionMoves: new Map([['X', new Map([['x-old', 'x-moved']])]]) };
-    const run = await owned({ olderTargetMoved: true, ...moved });
+  it("reads T's record through this run's moves and re-create evidence before asking", async () => {
+    const revisionMoves = new Map([['X', new Map([['x-old', 'x-moved']])]]);
+    addRecreatedCopies(revisionMoves, { T: { 't-0': T_NEW } });
+    const run = await owned({ olderTargetMoved: true, revisionMoves });
     expect(run.refusal).toBeUndefined();
     expect(run.deleted).toContain('a-new');
+  });
+
+  // Equal properties modulo a move are no evidence a reversal re-created T (#9446).
+  it("does not own T's record on the moves alone", async () => {
+    const revisionMoves = new Map([['X', new Map([['x-old', 'x-moved']])]]);
+    const run = await owned({ olderTargetMoved: true, revisionMoves });
+    expect(run.refusal).toBeDefined();
+    expect(run.deleted).not.toContain('a-new');
   });
 
   it('a newer record that reads nothing of A lets A go', async () => {

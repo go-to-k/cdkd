@@ -5,10 +5,11 @@ import { dirname, join } from 'node:path';
 import { readDeployModule, readDeploySource } from './_deploy-source.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(join(here, '../../../src/cli/commands/deploy/stack-deploy.ts'), 'utf8');
+const source = readFileSync(join(here, '../../../src/cli/commands/deploy/recreate-plan.ts'), 'utf8');
+const stackDeploy = readDeployModule('stack-deploy.ts');
 
 describe('deploy.ts refuses a malformed record on the pre-lock recreate check (go-to-k/cdkd#3202)', () => {
-  const readAt = source.indexOf('const stateForRecreateCheck = await stackStateBackend.getState(');
+  const readAt = source.indexOf('const stateForRecreateCheck = await input.stateBackend.getState(');
   // The span ends at the result's declaration so the tail check sees none of the validator call.
   const validateAt = source.indexOf('const syncValidation = validateRecreateTargets({', readAt);
 
@@ -79,7 +80,12 @@ describe('deploy.ts refuses a malformed record on the pre-lock recreate check (g
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l !== '' && !l.startsWith('//'));
-    expect(tail, 'something executable sits between the guard block and the validator').toEqual([]);
+    // Only the default for a first deploy may sit here.
+    expect(tail[0]).toBe('const state = stateForRecreateCheck?.state ?? {');
+    expect(tail.at(-1)).toBe('};');
+    expect(tail.join(' '), 'a call sits between the guard block and the validator').not.toMatch(
+      /await|return|throw/
+    );
   });
 
   it('carries the same account flags the engine refuses with — one binding for both', () => {
@@ -88,9 +94,9 @@ describe('deploy.ts refuses a malformed record on the pre-lock recreate check (g
     expect(handler).toMatch(
       /const refusalRecovery: LockRecoveryContext = \{\s*profile: options\.profile,\s*stateBucket,\s*statePrefix: options\.statePrefix,\s*\};/
     );
-    const optionsAt = source.indexOf('const deployEngineOptions: DeployEngineOptions = {');
+    const optionsAt = stackDeploy.indexOf('const deployEngineOptions: DeployEngineOptions = {');
     expect(optionsAt).toBeGreaterThan(-1);
-    const optionsBody = source.slice(optionsAt, source.indexOf('\n    };', optionsAt));
+    const optionsBody = stackDeploy.slice(optionsAt, stackDeploy.indexOf('\n    };', optionsAt));
     expect(optionsBody).toMatch(/^\s*refusalRecovery,$/m);
     const builtAt = handler.indexOf('const refusalRecovery');
     expect(builtAt).toBeGreaterThan(
@@ -101,7 +107,13 @@ describe('deploy.ts refuses a malformed record on the pre-lock recreate check (g
     expect(handler.slice(contextAt, handler.indexOf('\n    };', contextAt))).toMatch(
       /^\s*refusalRecovery,$/m
     );
-    expect(source.slice(0, readAt)).toMatch(/const \{[^}]*\brefusalRecovery,[^}]*\} = ctx;/);
+    expect(stackDeploy.slice(0, optionsAt)).toMatch(/const \{[^}]*\brefusalRecovery,[^}]*\} = ctx;/);
+    expect(source.slice(0, readAt)).toMatch(/const \{[^}]*\brefusalRecovery\b[^}]*\} = input;/);
+    const planAt = handler.indexOf('await planRecreateTargets({');
+    expect(planAt).toBeGreaterThan(builtAt);
+    expect(handler.slice(planAt, handler.indexOf('\n    });', planAt))).toMatch(
+      /^\s*refusalRecovery,$/m
+    );
   });
 
   it('is the SAME pair the engine raises, imported from the module rather than re-spelled', () => {

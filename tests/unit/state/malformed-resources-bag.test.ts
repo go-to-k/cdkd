@@ -271,6 +271,7 @@ const ROLLBACK_ORDER = [
   'replay.ts',
   'deferred-readers.ts',
   'preview.ts',
+  'preview-holds.ts',
 ] as const;
 function rollbackModules(): string[] {
   return readdirSync(join(repoRoot, ROLLBACK_DIR), { recursive: true, encoding: 'utf8' })
@@ -298,6 +299,7 @@ const DESTROY_RUNNER_ORDER = [
   'superseded-schedule.ts',
   'delete-dag.ts',
   'delete-resource.ts',
+  'delete-retry.ts',
   'protection-refusal-hint.ts',
   'state-and-receiver.ts',
   'ledger-only-creates.ts',
@@ -2568,6 +2570,8 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/state/logical-id-rename.ts') return false;
       // Asks only whether the container is empty; a malformed one counts as not empty.
       if (file === 'src/state/record-holds-nothing.ts') return false;
+      // Reads the records cdkd rollback and a nested child's revert already guarded.
+      if (file === 'src/deployment/rollback-executor/retained-copies.ts') return false;
       return /[A-Za-z]*[Ss]tate\??\.orphans\b|orphansCarriedFrom\(|orphansAfterRollback\(/.test(code(file));
     });
     const importFamily = new Set(importSourceFiles());

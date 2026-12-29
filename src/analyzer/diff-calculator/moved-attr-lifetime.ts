@@ -252,6 +252,11 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
       'a published version keeps its own ARN; the one reader of a revision id, `AWS::StepFunctions::StateMachineVersion.StateMachineRevisionId`, is create-only'
     ),
   },
+  'AWS::ServiceCatalog::CloudFormationProduct': {
+    ProvisioningArtifactIds: takenAway('an update deletes the artifact it replaced (#9627)'),
+    ProvisioningArtifactNames: status('the labels of the artifacts'),
+    ProductName: status('a label; readers hold the product id'),
+  },
   'AWS::WAFv2::WebACL': { Capacity: status('a computed capacity') },
   'AWS::Greengrass::ConnectorDefinition': { LatestVersionArn: GREENGRASS_VERSION },
   'AWS::Greengrass::CoreDefinition': { LatestVersionArn: GREENGRASS_VERSION },

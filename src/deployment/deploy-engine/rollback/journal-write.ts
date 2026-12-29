@@ -2,7 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getCurrentSkipPrefix } from '../../../provisioning/resource-name.js';
 import { getCdkdVersion } from '../../../state/deployment-events-store.js';
-import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import type { LeftLiveRead, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { isSettledWithOrphan } from '../../rollback-executor/journaled-orphans.js';
 import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
@@ -36,7 +36,11 @@ export async function writeRollbackJournalSegment(
     | 'previousDependencies'
     | 'templateDependencies'
   >,
-  regeneratedSecrets?: ReadonlySet<string>
+  regeneratedSecrets?: ReadonlySet<string>,
+  /** The segment's key: the automatic rollback saves its evidence on it by this. */
+  timestamp = Date.now(),
+  /** What the run left live reading a custom resource's id, carried onto the new segment. */
+  leftLiveReads: readonly LeftLiveRead[] = []
 ): Promise<boolean> {
   // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
   const proof = reason === 'auto-rollback-clean' && initialDeploy;
@@ -51,7 +55,7 @@ export async function writeRollbackJournalSegment(
       ...(deps.options.eventRecorder?.runId !== undefined && {
         runId: deps.options.eventRecorder.runId,
       }),
-      timestamp: Date.now(),
+      timestamp,
       reason,
       initialDeploy,
       ...(deps.options.roleArn && { roleArn: deps.options.roleArn }),
@@ -60,6 +64,7 @@ export async function writeRollbackJournalSegment(
       operations: redactedCompleted,
       ...(redactedFailed.length > 0 && { failedOperations: redactedFailed }),
       ...(regeneratedSecrets !== undefined && { regeneratedSecrets: [...regeneratedSecrets] }),
+      ...(leftLiveReads.length > 0 && { leftLiveReads: [...leftLiveReads] }),
       ...(nestedPending?.previousOutputs && {
         previousOutputs: {
           ...nestedPending.previousOutputs,
@@ -87,15 +92,13 @@ export async function writeRollbackJournalSegment(
       }),
     };
     const cleared = deps.clearedLeftovers?.() ?? [];
-    const append =
-      cleared.length === 0
-        ? deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment)
-        : deps.stateBackend.appendRollbackJournalSegment(
-            stackName,
-            deps.stackRegion,
-            segment,
-            (op, of) => isSettledWithOrphan(cleared, of, op)
-          );
+    const append = deps.stateBackend.appendRollbackJournalSegment(
+      stackName,
+      deps.stackRegion,
+      segment,
+      cleared.length === 0 ? undefined : (op, of) => isSettledWithOrphan(cleared, of, op),
+      () => deps.savedRecords?.(stackName) ?? {}
+    );
     await trackJournalWrite(
       append,
       deps.options.parentStackInfo === undefined ? stackName : undefined

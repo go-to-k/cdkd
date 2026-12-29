@@ -24,6 +24,7 @@ const TARGETS: ReadonlyMap<string, number> = new Map([
   ['appendRollbackJournalSegment', 2],
   ['setRollbackJournalFailedOperations', 2],
   ['rewriteRollbackJournalFailedOperations', 2],
+  ['rewriteRollbackJournalOperations', 2],
   ['putRawObject', 1],
   ['updateForStack', 2],
   ['patchEntry', 1],
@@ -83,7 +84,7 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/rollback/journal-write.ts#writeRollbackJournalSegment#segment`]: {
     kind: 'scrubbed',
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
-    count: 2,
+    count: 1,
   },
   [`${ENGINE}/rollback/journal-write.ts#replaceForceQuitSegmentFailedOperations#redactOperationsForJournal(deps, failedOperations)`]: {
     kind: 'scrubbed',
@@ -97,7 +98,17 @@ const SITES: Record<string, Site> = {
     why: 'rewrites an operation already journaled: sets or clears ownUpdateMarked, a boolean',
     count: 1,
   },
-  ['src/deployment/rollback-executor/recreate-stamp.ts#journalRecreateStamp#<callback:41c884b284>']: {
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalReversalStamp#<callback:1cd62c84c2>']: {
+    kind: 'carry',
+    why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named",
+    count: 1,
+  },
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:79e7f71279>']: {
+    kind: 'carry',
+    why: 'rewrites an operation already journaled: sets copyDeleted, a literal true',
+    count: 1,
+  },
+  ['src/deployment/rollback-executor/recreate-stamp.ts#writeStamps#<callback:f0abb05987>']: {
     kind: 'carry',
     why: 'rewrites an operation already journaled: sets recreatedPhysicalId to the id the op already records',
     count: 1,
@@ -176,7 +187,7 @@ const SITES: Record<string, Site> = {
     why: 'calls the local `saveState` closure above (classified) for the marker save, the revert gate and the settle before a pop',
     count: 1,
   },
-  ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  ['src/cli/commands/rollback/deferred-readers.ts#failedOpsSetter#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 2 },
   ['src/deployment/nested-child-state-saver.ts#save#built()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/deployment/nested-child-journal.ts#recordChildTemplateDependencies#{ ...state, ...stackInstanceIdCarriedFrom(state), resources, lastModified: Date.now(), }']:
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },
@@ -247,9 +258,15 @@ const SITES: Record<string, Site> = {
   [`${JOURNAL}#setRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#dropRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#rewriteRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  [`${JOURNAL}#rewriteRollbackJournalOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#reduceRollbackJournalToFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#popRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#markRollbackJournalSuperseded#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  [`${JOURNAL}#addRollbackJournalEvidence#JSON.stringify(journal, null, 2)`]: {
+    kind: 'carry',
+    why: 'adds physical ids of re-created and held copies to a segment appendRollbackJournalSegment already wrote redacted',
+    count: 1,
+  },
   [`${JOURNAL}#markRollbackJournalImported#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#dropRollbackJournalSegments#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/state/s3-state-backend/sidecars.ts#saveCreateTokenLedger#JSON.stringify(ledger, null, 2)']: {
@@ -325,6 +342,7 @@ const SITES: Record<string, Site> = {
   ['src/state/s3-state-backend.ts#appendRollbackJournalSegment#<ref>']: { kind: 'definition', count: 1 },
   ['src/state/s3-state-backend.ts#setRollbackJournalFailedOperations#<ref>']: { kind: 'definition', count: 1 },
   ['src/state/s3-state-backend.ts#rewriteRollbackJournalFailedOperations#<ref>']: { kind: 'definition', count: 1 },
+  ['src/state/s3-state-backend.ts#rewriteRollbackJournalOperations#<ref>']: { kind: 'definition', count: 1 },
 };
 
 function scan(extra: Record<string, string> = {}): { sites: Found[]; texts: Map<string, string> } {

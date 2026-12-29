@@ -932,3 +932,49 @@ describe('--revert-failed: a failed CREATE whose recorded physical id state no l
     expect(skipEvents()).toEqual([]);
   });
 });
+
+describe('cdkd rollback warns from a deleted copy a removed newer segment carried (go-to-k/cdkd#9579)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    recorded.events.length = 0;
+    provider.update.mockRejectedValue(new Error('ValidationError: the update failed'));
+  });
+
+  const run = async (carried: Record<string, unknown> | undefined) => {
+    const reader = { ...topicRecord('deployed'), physicalId: 't-1', dependencies: ['A'] };
+    install(
+      { A: { ...topicRecord('a'), physicalId: 'a-old' }, T: reader },
+      [
+        {
+          operations: [
+            {
+              logicalId: 'T',
+              changeType: 'UPDATE',
+              resourceType: TOPIC,
+              physicalId: 't-1',
+              properties: reader.properties,
+              provisionedBy: 'sdk',
+              previousState: { ...reader, properties: topicRecord('pre-deploy').properties },
+            },
+          ],
+          ...(carried !== undefined && { deletedNewCopies: carried }),
+        },
+      ]
+    );
+    await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+    expect(provider.update).toHaveBeenCalled();
+    return (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => String(c[0]))
+      .filter((line) => line.includes('may still name a copy of A'));
+  };
+
+  it('names the reader left on the copy the popped segment deleted', async () => {
+    const warned = await run({ A: 'after' });
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('T may still name a copy of A that this rollback no longer keeps');
+  });
+
+  it('stays silent with nothing carried', async () => {
+    expect(await run(undefined)).toEqual([]);
+  });
+});

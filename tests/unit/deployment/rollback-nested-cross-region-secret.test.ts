@@ -136,6 +136,7 @@ function harness(parentEvidence: {
   };
   const stateBackend = {
     getState: vi.fn(async () => ({ state: childState, etag: 'e1' })),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     loadRollbackJournal: vi.fn(async () => ({
       segments: [
         {

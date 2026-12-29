@@ -658,7 +658,11 @@ export class SSMDocumentProvider implements ResourceProvider {
         }
       }
       // No attributes: the type has none, and a returned map replaces the recorded one.
-      return { physicalId, wasReplaced: false };
+      return {
+        physicalId,
+        wasReplaced: false,
+        ...(versionChanges.length === 0 && { leftOutProperties: ['Content'] }),
+      };
     } catch (error) {
       if (error instanceof CdkdError || isInterruptedWaitError(error)) throw error;
       const cause = error instanceof Error ? error : undefined;

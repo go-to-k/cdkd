@@ -17,6 +17,7 @@ import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { markNonRetryable } from './retryable-errors.js';
+import { sameRetainedCopy, type CopyRef } from './retained-copy-identity.js';
 import {
   keepRetainedAccessKeys,
   keptKeyWriterBound,
@@ -90,9 +91,7 @@ export function keptAccessKeyWriter(
     serialRetained(backend, stackName, region, async () => {
       try {
         const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
-        const at = before.findIndex(
-          (e) => e.resourceType === entry.resourceType && e.physicalId === entry.physicalId
-        );
+        const at = before.findIndex((e) => sameRetainedCopy(e, entry));
         // Appends: every other entry, of any type or logical id, stays.
         if (at === -1) await backend.saveRetainedResources(stackName, region, [...before, entry]);
         else if (entry.heldForCredentialReaders === true && !before[at]!.heldForCredentialReaders) {
@@ -114,24 +113,38 @@ export function keptAccessKeyWriter(
     });
 }
 
-/** Drops the entries a deploy re-adopted, by logical id AND type, in the stack's write queue. */
+/** Appends each kept copy no entry names, every other entry kept; a failed write throws. */
+export function keptCopiesWriter(
+  backend: Pick<S3StateBackend, 'loadRetainedRecord' | 'saveRetainedResources'>,
+  stackName: string,
+  region: string
+): (entries: readonly RetainedResource[]) => Promise<void> {
+  return (entries) =>
+    serialRetained(backend, stackName, region, async () => {
+      const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
+      const added = entries.filter((entry) => !before.some((e) => sameRetainedCopy(e, entry)));
+      if (added.length === 0) return;
+      try {
+        await backend.saveRetainedResources(stackName, region, [...before, ...added]);
+      } catch (error) {
+        if (!(error instanceof RetainedTimeUnconfirmedError)) throw error;
+      }
+    });
+}
+
+/** Drops the entries of the copies a deploy re-adopted, in the stack's write queue. */
 export function clearReadoptedRetained(
   backend: Pick<S3StateBackend, 'loadRetainedResources' | 'saveRetainedResources'>,
   stackName: string,
   region: string,
-  readopted: ReadonlyArray<{ logicalId: string; resourceType: string }>
+  readopted: readonly CopyRef[]
 ): Promise<void> {
   return serialRetained(backend, stackName, region, async () => {
     const kept = await backend.loadRetainedResources(stackName, region);
     await backend.saveRetainedResources(
       stackName,
       region,
-      kept.filter(
-        (entry) =>
-          !readopted.some(
-            (r) => r.logicalId === entry.logicalId && r.resourceType === entry.resourceType
-          )
-      )
+      kept.filter((entry) => !readopted.some((r) => sameRetainedCopy(entry, r)))
     );
   });
 }
@@ -153,12 +166,7 @@ export async function moveRetainedEntries(
   await serialRetained(backend, toStack, region, async () => {
     const before = (await backend.loadRetainedRecord(toStack, region)) ?? [];
     const has = (e: RetainedResource): boolean =>
-      before.some(
-        (b) =>
-          b.logicalId === e.logicalId &&
-          b.resourceType === e.resourceType &&
-          b.physicalId === e.physicalId
-      );
+      before.some((b) => b.logicalId === e.logicalId && sameRetainedCopy(b, e));
     await backend.saveRetainedResources(toStack, region, [
       ...before,
       ...moving.filter((e) => !has(e)),
@@ -235,10 +243,10 @@ export async function recordRetainedForReadoption(
       if (fresh) earlier?.read.catch(() => undefined);
       const before =
         (await (fresh ? backend.loadRetainedRecord(stackName, region) : earlier.read)) ?? [];
-      const keptIds = new Set(kept.map((k) => k.logicalId));
-      // As before keys were kept: only the ids written now are replaced (keys carry over below).
+      // Only an entry of a copy written now is replaced: another copy of its logical id (a
+      // rollback's retained old copy) stays listed. Keys carry over below.
       await backend.saveRetainedResources(stackName, region, [
-        ...before.filter((e) => !keptIds.has(e.logicalId)),
+        ...before.filter((e) => !kept.some((k) => sameRetainedCopy(e, k))),
         ...kept,
       ]);
     });

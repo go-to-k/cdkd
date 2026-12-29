@@ -33,10 +33,13 @@ export AWS_MAX_ATTEMPTS=10
 # under test, so every cdkd run drops them with `env -u`.
 
 STACK="CdkdThrottleWideDagExample"
+RECORDS_STACK="CdkdThrottleWideRecordsExample"
 REGION="${AWS_REGION:-us-east-1}"
 CONCURRENCY="${CDKD_CONCURRENCY:-40}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
+RECORDS_STATE_KEY="cdkd/${RECORDS_STACK}/${REGION}/state.json"
+RECORDS_LOCK_KEY="cdkd/${RECORDS_STACK}/${REGION}/lock.json"
 
 # Resource counts must match lib/throttle-wide-dag-stack.ts.
 PARAM_COUNT=80
@@ -44,11 +47,16 @@ CHAIN_DEPTH=10
 ROLE_COUNT=10
 TOPIC_COUNT=10
 ALARM_COUNT=300
-TOTAL=$((PARAM_COUNT + ROLE_COUNT + TOPIC_COUNT + ALARM_COUNT))
+RECORD_COUNT=300
+WIDE_TOTAL=$((PARAM_COUNT + ROLE_COUNT + TOPIC_COUNT + ALARM_COUNT))
+RECORDS_TOTAL=$((RECORD_COUNT + 1))
+TOTAL=$((WIDE_TOTAL + RECORDS_TOTAL))
 
 ROLE_PREFIX="${STACK}-role-"
 TOPIC_PREFIX="${STACK}-topic-"
 ALARM_PREFIX="${STACK}-alarm-"
+ZONE_NAME="cdkd-throttle-wide-dag.integ-cdkd.net."
+ZONE_COMMENT="cdkd integ fixture throttle-wide-dag"
 
 # Match only prefix + index below ALARM_COUNT: the prefix alone can match other alarms, which
 # xargs may split on spaces.
@@ -69,6 +77,24 @@ count_alarms() {
   printf '%s\n' "${names}" | fixture_alarm_names | awk 'END { print NR }'
 }
 
+# Prints the ids of the hosted zones this fixture made, one per line: the name alone can match
+# another zone.
+fixture_zone_ids() {
+  local ids
+  if ! ids=$(aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" \
+    --query "HostedZones[?Name=='${ZONE_NAME}' && Config.Comment=='${ZONE_COMMENT}'].Id" --output text); then
+    echo "FAIL: list-hosted-zones-by-name failed; hosted zones undetermined" >&2
+    return 1
+  fi
+  printf '%s\n' "${ids}" | tr '\t' '\n' | sed '/^$/d;/^None$/d'
+}
+
+# Prints the zone's own A records as one JSON array.
+zone_records() { # usage: zone_records <zone id>
+  aws route53 list-resource-record-sets --hosted-zone-id "$1" --output json \
+    --query "ResourceRecordSets[?Type=='A']"
+}
+
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 DEPLOY_LOG="$(mktemp -t throttle-deploy.XXXXXX)"
@@ -78,7 +104,10 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
-    env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    # One command each: `state destroy` refuses the whole list when one stack has no state.
+    for NAME in "${STACK}" "${RECORDS_STACK}"; do
+      env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" state destroy "${NAME}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    done
   fi
   for i in $(seq 0 $((ROLE_COUNT - 1))); do
     aws iam delete-role --role-name "${ROLE_PREFIX}${i}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -100,9 +129,18 @@ cleanup() {
     printf '%s\n' "${LEFT_ALARMS}" | xargs -n 100 \
       aws cloudwatch delete-alarms --region "${REGION}" --alarm-names >/dev/null 2>&1
   fi
+  for ZONE in $(fixture_zone_ids 2>/dev/null); do
+    LEFT_RECORDS=$(zone_records "${ZONE}" 2>/dev/null)
+    if [ -n "${LEFT_RECORDS}" ] && [ "${LEFT_RECORDS}" != "[]" ]; then
+      aws route53 change-resource-record-sets --hosted-zone-id "${ZONE}" \
+        --change-batch "$(jq -c '{Changes: map({Action: "DELETE", ResourceRecordSet: .})}' <<<"${LEFT_RECORDS}")" >/dev/null 2>&1
+    fi
+    aws route53 delete-hosted-zone --id "${ZONE}" >/dev/null 2>&1
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
-    aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
+    for KEY in "${STATE_KEY}" "${LOCK_KEY}" "${RECORDS_STATE_KEY}" "${RECORDS_LOCK_KEY}"; do
+      aws s3 rm "s3://${STATE_BUCKET}/${KEY}" >/dev/null 2>&1 || true
+    done
   fi
   rm -f "${DEPLOY_LOG}" "${DESTROY_LOG}" 2>/dev/null || true
   set -eu
@@ -132,7 +170,7 @@ cleanup
 
 echo "==> Phase 1: deploy ${TOTAL} resources with --concurrency ${CONCURRENCY}"
 set +e
-env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" deploy "${STACK}" "${RECORDS_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --concurrency "${CONCURRENCY}" \
@@ -165,17 +203,21 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
 fi
 echo "    OK: deploy exited 0 (any throttle in the burst was retried, not fatal)"
 
-STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
-if [ -z "${STATE}" ]; then
-  echo "FAIL: no state file at s3://${STATE_BUCKET}/${STATE_KEY} after deploy" >&2
-  exit 1
-fi
-
-STATE_RESOURCE_COUNT=$(echo "${STATE}" | jq '.resources | length')
-if [ "${STATE_RESOURCE_COUNT}" -ne "${TOTAL}" ]; then
-  echo "FAIL: cdkd state records ${STATE_RESOURCE_COUNT} resources, expected ${TOTAL}" >&2
-  exit 1
-fi
+assert_state_count() { # usage: assert_state_count <state key> <expected resources>
+  local state count
+  state=$(aws s3 cp "s3://${STATE_BUCKET}/$1" - 2>/dev/null) || state=""
+  if [ -z "${state}" ]; then
+    echo "FAIL: no state file at s3://${STATE_BUCKET}/$1 after deploy" >&2
+    exit 1
+  fi
+  count=$(jq '.resources | length' <<<"${state}")
+  if [ "${count}" -ne "$2" ]; then
+    echo "FAIL: $1 records ${count} resources, expected $2" >&2
+    exit 1
+  fi
+}
+assert_state_count "${STATE_KEY}" "${WIDE_TOTAL}"
+assert_state_count "${RECORDS_STATE_KEY}" "${RECORDS_TOTAL}"
 echo "    OK: cdkd state records all ${TOTAL} resources"
 
 # Use get-parameter: DescribeParameters has a very low throttle limit and fails right after the
@@ -242,10 +284,18 @@ if [ "${ALARM_SEEN}" -ne "${ALARM_COUNT}" ]; then
 fi
 echo "    OK: all ${ALARM_COUNT} CloudWatch alarms reached AWS"
 
+ZONE_ID=$(fixture_zone_ids) || exit 1
+RECORD_SEEN=$(zone_records "${ZONE_ID}" | jq 'length')
+if [ "${RECORD_SEEN}" -ne "${RECORD_COUNT}" ]; then
+  echo "FAIL: hosted zone ${ZONE_ID} has ${RECORD_SEEN} A records, expected ${RECORD_COUNT}" >&2
+  exit 1
+fi
+echo "    OK: all ${RECORD_COUNT} record sets reached AWS"
+
 # `cdkd destroy` does not accept --concurrency.
 echo "==> Phase 2: destroy ${TOTAL} resources"
 set +e
-env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" destroy "${STACK}" \
+env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" destroy "${STACK}" "${RECORDS_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --verbose \
@@ -267,6 +317,10 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   if grep -q "Failed to delete CloudWatch alarm" "${DESTROY_LOG}"; then
     echo "      A CloudWatch alarm delete failed: go-to-k/cdkd#4774's throttled DeleteAlarms" >&2
     echo "      retry in src/provisioning/providers/cloudwatch-alarm-provider.ts did not absorb it." >&2
+  fi
+  if grep -q "Failed to delete record set" "${DESTROY_LOG}"; then
+    echo "      A record set delete failed: go-to-k/cdkd#9576's throttle budget in" >&2
+    echo "      src/cli/commands/destroy-runner/delete-retry.ts did not absorb it." >&2
   fi
   echo "----- destroy log tail -----" >&2
   tail -60 "${DESTROY_LOG}" >&2
@@ -312,8 +366,17 @@ if [ "${ALARM_LEFT}" -ne 0 ]; then
 fi
 echo "    OK: 0 CloudWatch alarm orphans"
 
-assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-echo "    OK: state file is gone"
+ZONE_LEFT=$(fixture_zone_ids) || exit 1
+if [ -n "${ZONE_LEFT}" ]; then
+  echo "FAIL: hosted zone ${ZONE_LEFT} still exists after destroy (orphan, #9576)" >&2
+  exit 1
+fi
+echo "    OK: 0 hosted zone orphans"
+
+for KEY in "${STATE_KEY}" "${RECORDS_STATE_KEY}"; do
+  assert_gone "state file s3://${STATE_BUCKET}/${KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${KEY}"
+done
+echo "    OK: both state files are gone"
 
 echo ""
 echo "==> throttle-wide-dag test passed: ${TOTAL} resources deployed under --concurrency ${CONCURRENCY} (throttles retried, not fatal), DAG chain ordered, clean destroy with 0 orphans"

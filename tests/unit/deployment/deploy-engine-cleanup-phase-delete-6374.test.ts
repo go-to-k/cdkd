@@ -172,7 +172,6 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
           return 'etag';
         }),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

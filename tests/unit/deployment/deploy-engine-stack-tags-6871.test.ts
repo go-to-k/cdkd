@@ -75,7 +75,7 @@ function makeState(resources: Record<string, unknown>, patch: Partial<StackState
 
 // Queue (list-shaped Tags) declaring a key the stack shares, and a
 // map-shaped SSM parameter. The inert CloudFormation client fails every
-// DescribeType, so both resolve through the bundled property-shape rows.
+// DescribeType, so both resolve through the bundled snapshot.
 const template: CloudFormationTemplate = {
   Resources: {
     Q: { Type: 'AWS::SQS::Queue', Properties: { Tags: [{ Key: 'shared', Value: 'fromresource' }] } },
@@ -185,6 +185,42 @@ describe('cdkd deploy applies stack tags (go-to-k/cdkd#6871)', () => {
       team: 'core',
     });
     expect(provider.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a type of the bundled snapshot', 'AWS::Route53::HostedZone', 'HostedZoneTags'],
+    ['a type the snapshot lacks', 'AWS::NotInTheSnapshot::Thing', 'ThingTags'],
+  ])('a failed lookup keeps the recorded stack tags of %s (go-to-k/cdkd#9603)', async (_n, type, key) => {
+    const record = {
+      resourceType: type,
+      physicalId: 'R-p',
+      properties: {
+        Name: 'n',
+        [key]: [
+          { Key: 'owner', Value: 'a' },
+          { Key: 'dropped', Value: 'x' },
+        ],
+      },
+      attributes: {},
+      dependencies: [],
+    };
+    stateBackend.getState.mockResolvedValue({ state: makeState({ R: record }), etag: 'e' });
+    await makeEngine([['R']], { stackTags: { owner: 'b', env: 'dev' } }).deploy(STACK, {
+      Resources: { R: { Type: type, Properties: { Name: 'n' } } },
+    });
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect((provider.update.mock.calls[0]![3] as Record<string, unknown>)[key]).toEqual([
+      { Key: 'owner', Value: 'b' },
+      { Key: 'env', Value: 'dev' },
+    ]);
+
+    provider.update.mockClear();
+    record.properties = { Name: 'n', [key]: [{ Key: 'owner', Value: 'b' }] } as never;
+    stateBackend.getState.mockResolvedValue({ state: makeState({ R: record }), etag: 'e' });
+    await makeEngine([['R']], { stackTags: { owner: 'b' } }).deploy(STACK, {
+      Resources: { R: { Type: type, Properties: { Name: 'n' } } },
+    });
+    expect(provider.update).not.toHaveBeenCalled();
   });
 
   it("runs a nested row whose child's tags changed, and records the child's tags", async () => {

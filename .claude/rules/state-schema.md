@@ -53,7 +53,7 @@ interface ResourceState {
   properties: Record<string, unknown>; // resolved values cdkd SENT (narrowed or dropped = absent)
   observedProperties?: Record<string, unknown>; // v3+: AWS snapshot (drift baseline)
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
-  ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
+  ccUnsetKeysAtCapture?: string[]; acceptedRemovedKeys?: string[]; // no bump: keys a read lacked (#8224); declared keys whose removal --accept took (#9582)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   sameContentVersions?: Record<string, { current: string; earlier: string[] }>; // no bump: versions a revert proved equal to the recorded one; void unless `current` is the attribute (#9140)
   ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509); twins `sdkRemovalShownKeys`, `sentUnshownKeys` (#9108)

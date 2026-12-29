@@ -219,7 +219,6 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
           }
         ),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
@@ -894,7 +893,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     };
     const counts = { updatePartial: 0, nestedUpdatePartial: 0, deleteSkipped: 0 };
 
-    await runOrQueueCleanups(engine, 'MyStack', {}, queue, counts, vi.fn(), undefined, rootRecords);
+    await runOrQueueCleanups(engine, 'MyStack', {}, queue, counts, vi.fn(), undefined, rootRecords, 0, async () => {});
 
     expect(rootRecords['Child']!.properties).toEqual({ TemplateURL: 'u', [PENDING_CHILD_DELETES_KEY]: 1 });
   });
@@ -943,7 +942,8 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       vi.fn(async () => undefined),
       undefined,
       {},
-      1
+      1,
+      vi.fn()
     );
     expect(queued).toBe(true);
 

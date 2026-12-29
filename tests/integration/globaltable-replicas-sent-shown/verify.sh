@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Issue #9512: a deploy updating a GlobalTable replica marked Replicas as not shown by the read
 # after it, so drift --revert refused Replicas and, once marked, every deploy re-sent it.
+# Issue #9661: drift compared neither the declared stream tags of a replica nor its replication mode.
 
 set -euo pipefail
 
@@ -135,6 +136,64 @@ protect_and_revert() { # usage: protect_and_revert <phase> <expected revert exit
   fi
 }
 
+table_member() { # usage: table_member <member>
+  aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" --query "Table.$1" --output text
+}
+
+stream_tags() {
+  local arn
+  arn="$(table_member LatestStreamArn)" || return 1
+  aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${arn}" --output json |
+    jq -r '[.Tags[] | "\(.Key)=\(.Value)"] | sort | join(",")'
+}
+
+wait_stream_tags() { # usage: wait_stream_tags <expected> <phase>
+  local i tags=""
+  for i in $(seq 1 24); do
+    tags="$(stream_tags)" || return 1
+    if [ "${tags}" = "$1" ]; then return 0; fi
+    sleep 5
+  done
+  echo "FAIL: $2: the stream's tags are '${tags}', expected '$1'" >&2
+  exit 1
+}
+
+tag_stream_by_hand() { # usage: tag_stream_by_hand <expected tags after it> <phase> <Key=..,Value=..>...
+  local arn expected="$1" phase="$2"
+  shift 2
+  arn="$(table_member LatestStreamArn)" || return 1
+  aws dynamodb tag-resource --region "${REGION}" --resource-arn "${arn}" --tags "$@"
+  wait_stream_tags "${expected}" "${phase} (premise)"
+}
+
+# An edit by hand is in place: drift names it, and the revert takes it back.
+report_and_revert() { # usage: report_and_revert <phase> <text drift must name>
+  local rc
+  rc="$(run_drift "${WORK_DIR}/drift-$1.log")"
+  if [ "${rc}" != "1" ] || ! grep -q "$2" "${WORK_DIR}/drift-$1.log"; then
+    echo "FAIL: $1: drift exited ${rc}; expected exit 1 naming '$2' (issue #9661)" >&2
+    cat "${WORK_DIR}/drift-$1.log" >&2
+    exit 1
+  fi
+  rc="$(run_drift "${WORK_DIR}/revert-$1.log" --revert --yes)"
+  if [ "${rc}" != "0" ]; then
+    echo "FAIL: $1: drift --revert exited ${rc}, expected 0" >&2
+    cat "${WORK_DIR}/revert-$1.log" >&2
+    exit 1
+  fi
+  wait_settled
+}
+
+assert_no_drift() { # usage: assert_no_drift <phase>
+  local rc
+  rc="$(run_drift "${WORK_DIR}/clean-$1.log")"
+  if [ "${rc}" != "0" ]; then
+    echo "FAIL: $1: drift exited ${rc} on an untouched table, expected 0" >&2
+    cat "${WORK_DIR}/clean-$1.log" >&2
+    exit 1
+  fi
+}
+
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
@@ -200,7 +259,31 @@ wait_settled
 assert_notes "false|false" "Phase 3"
 assert_no_diff "phase3"
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 4: the declared stream tags of the replica, edited and added to by hand (issue #9661)"
+assert_no_drift "phase4"
+tag_stream_by_hand "extra=x,team=hand" "Phase 4" Key=team,Value=hand Key=extra,Value=x
+report_and_revert "phase4" "ReplicaStreamSpecification"
+wait_stream_tags "team=core" "Phase 4"
+assert_no_drift "phase4-reverted"
+
+echo "==> Phase 5: a deploy that changes the replica's tag leaves a stream tag added by hand reported"
+tag_stream_by_hand "extra=x,team=core" "Phase 5" Key=extra,Value=x
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_settled
+wait_stream_tags "extra=x,team=core" "Phase 5"
+assert_notes "false|false" "Phase 5"
+report_and_revert "phase5" "ReplicaStreamSpecification"
+wait_stream_tags "team=core" "Phase 5"
+
+echo "==> Phase 6: the declared replication mode, turned off by hand"
+[ "$(table_member GlobalTableSettingsReplicationMode)" = "ENABLED" ] || { echo "FAIL: Phase 6: the mode is not ENABLED (premise)" >&2; exit 1; }
+aws dynamodb update-table --table-name "${TABLE}" --region "${REGION}" --global-table-settings-replication-mode DISABLED >/dev/null
+wait_settled
+report_and_revert "phase6" "GlobalTableSettingsReplicationMode"
+[ "$(table_member GlobalTableSettingsReplicationMode)" = "ENABLED" ] || { echo "FAIL: Phase 6: the revert did not turn the mode on again" >&2; exit 1; }
+assert_no_drift "phase6-reverted"
+
+echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "table ${TABLE} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
 assert_gone "stream ${STREAM} still exists in ${REGION} after destroy" aws kinesis describe-stream-summary --stream-name "${STREAM}" --region "${REGION}"
@@ -209,4 +292,4 @@ echo "    table, stream and state gone"
 
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
-echo "[verify] PASS — a GlobalTable replica update leaves Replicas shown: drift --revert reverts it, diff shows no change (issue #9512); all phases passed"
+echo "[verify] PASS — a GlobalTable replica update leaves Replicas shown: drift --revert reverts it, diff shows no change (issue #9512), and its declared stream tags and replication mode are compared (issue #9661); all phases passed"

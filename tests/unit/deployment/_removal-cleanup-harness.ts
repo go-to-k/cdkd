@@ -49,6 +49,8 @@ export interface Harness {
       stackName?: string;
       removed?: string[];
       records?: Record<string, Partial<ResourceState>>;
+      /** Nested stack rows the template keeps -> what each depends on. */
+      rows?: Record<string, string[]>;
       marker?: StackState['destroyUnsettled'];
     }
   ): Promise<{ state: StackState; actualCounts: Record<string, number>; host: StackState }>;
@@ -108,7 +110,6 @@ export function removalHarness(): Harness {
           }
         ),
         loadRollbackJournal: vi.fn(async () => null),
-        saveRollbackJournal: vi.fn(async () => undefined),
         deleteRollbackJournal: vi.fn(async () => undefined),
         purgeRollbackJournalVersions: vi.fn(async () => undefined),
         rollbackJournalReadAbsent: vi.fn(() => false),
@@ -142,8 +143,16 @@ export function removalHarness(): Harness {
       resources[id] = record(`${id}-1`, opts.records?.[id]);
       h.live.add(`${id}-1`);
     }
+    for (const [row, dependencies] of Object.entries(opts.rows ?? {})) {
+      resources[row] = record(`arn:nested/${row}`, { dependencies }, 'AWS::CloudFormation::Stack');
+    }
     const template = {
-      Resources: { Kept: { Type: KEPT_TYPE, Properties: { Name: 'kept-2' } } },
+      Resources: {
+        Kept: { Type: KEPT_TYPE, Properties: { Name: 'kept-2' } },
+        ...Object.fromEntries(
+          Object.keys(opts.rows ?? {}).map((row) => [row, { Type: 'AWS::CloudFormation::Stack' }])
+        ),
+      },
     } as unknown as CloudFormationTemplate;
     const currentState = {
       version: 13,

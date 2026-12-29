@@ -1,12 +1,16 @@
+import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
-  noteRegeneratedSecrets,
+  LEFT_LIVE_UNSAVED,
+  withLeftLiveReads,
+} from '../../../deployment/rollback-executor/left-live-reads.js';
+import {
   regeneratedRevision,
-  regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../deployment/rollback-executor/regenerated-scope.js';
+import { noteSegmentCarry } from '../../../deployment/rollback-executor/segment-carry.js';
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from '../../../deployment/pending-key-holds.js';
 import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
@@ -26,7 +30,7 @@ import {
 } from '../../../deployment/stack-access-keys.js';
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
-import { isIamRoleArn } from '../../../utils/role-arn.js';
+import { retainedCopiesKeeper } from '../../../deployment/rollback-executor/retained-copies.js';
 import {
   cdkdRemedy,
   plainOrDescribed,
@@ -45,7 +49,6 @@ import {
 } from '../../../provisioning/register-providers.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import {
-  NESTED_PENDING_PARENT_REASON,
   dropSettledNestedJournals,
   nestedChildStackName,
   recordDisplacedSkips,
@@ -84,6 +87,7 @@ import {
   isJournaledOrphan,
   producerRegionsFromState,
   movedOutputs,
+  recreatedCopiesSaver,
   type FailedOpReplayResult,
   type RevisionMoves,
   type RollbackExecutorContext,
@@ -98,6 +102,7 @@ import { segmentCleanupOptions } from '../../../deployment/rollback-executor/rep
 import {
   replayDeleteMarks,
   settleRecreated,
+  settleRevertMarks,
   revertGate,
   settlingAfterOp,
 } from '../../../deployment/rollback-executor/replay-delete-marks.js';
@@ -130,7 +135,7 @@ import {
   stackRegionShown,
   stackRegionIsPlain,
   stackRegionDescribedNote,
-  safeRoleArn,
+  roleArnNote,
   displacedOpLabel,
   failedOpsToReplay,
   confirm,
@@ -143,7 +148,11 @@ import {
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
-import { setAsideSuperseded, withoutPendingParentSegments } from './superseded-segments.js';
+import {
+  discardOrphanedPending,
+  setAsideSuperseded,
+  withoutPendingParentSegments,
+} from './superseded-segments.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -155,12 +164,11 @@ import {
 } from '../../../state/state-save-conflict.js';
 import {
   remainingAfterFailedReplay,
-  addRestoredMoves,
   firstFailedOpPass,
-  popCarryingMoves,
   laterFailedOpPasses,
   splitDeferredReaders,
-  stampRecreates,
+  journalStamps,
+  failedOpsSetter,
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
@@ -272,6 +280,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const orphanedPending = journal
       ? await judgeNestedPendingRecords(setup, stackName, region, journal.segments)
       : 0;
+    const loaded = journal?.segments ?? [];
     if (journal && orphanedPending > 0) {
       journal = { ...journal, segments: withoutPendingParentSegments(journal.segments) };
     }
@@ -302,8 +311,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       region,
       setup.prefix
     );
-    // Must run before the plan and every replay, so an orphan later activity may own is never
-    // deleted.
+    // Before the plan and every replay: an orphan later activity may own is never deleted.
     demoteSupersededOrphans(
       journal.segments,
       Array.isArray(record.state.orphans) ? record.state.orphans : []
@@ -371,20 +379,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     recordStackAccessKeys({ resources: stateResources });
     recordStackAccessKeys(supersededHost);
 
-    const newestSegment = journal.segments[journal.segments.length - 1];
-    if (newestSegment?.roleArn && !options.roleArn) {
-      // safe()'s default 255 cap truncates long role ARNs (up to ~613 chars).
-      const roleArnIsPlain =
-        isIamRoleArn(newestSegment.roleArn) &&
-        safeRoleArn(newestSegment.roleArn) === newestSegment.roleArn;
-      logger.info(
-        (roleArnIsPlain
-          ? `Note: the failed deploy ran with --role-arn ${safeRoleArn(newestSegment.roleArn)}; `
-          : `Note: the failed deploy ran with --role-arn and a role ARN that is not a plain ` +
-            `identifier (read it from the rollback journal); `) +
-          `this rollback is running with ambient credentials (pass --role-arn to match).`
-      );
-    }
+    roleArnNote(journal.segments[journal.segments.length - 1]?.roleArn, options, logger);
 
     let fallbackSkipPrefix: boolean | undefined;
     const legacySkipPrefix = (): boolean =>
@@ -429,6 +424,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       options,
       inSegmentScope,
       planStateView,
+      listedCopies: supersededResourcesOf(baseState),
       providerRegistry,
       region,
       setup,
@@ -452,15 +448,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
 
     // Drop orphaned nested records after the confirmation and before the first pop.
     if (orphanedPending > 0) {
-      const discarded = await setup.stateBackend.dropRollbackJournalSegments(
-        stackName,
-        region,
-        (s) => s.reason === NESTED_PENDING_PARENT_REASON
-      );
-      logger.info(
-        safeMsg`Discarded ${discarded} record(s) of nested deploys whose parent run no longer has a ` +
-          `journal to replay them.`
-      );
+      await discardOrphanedPending(setup, stackName, region, loaded, stateResources, baseState);
     }
 
     const eventRecorder = startRunRecorder({
@@ -506,8 +494,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     // A state-save failure must not count as a rollback failure (AWS is already reverted): afterOp
     // never throws.
     let currentEtag = record.etag;
-    // A credential hold is what keeps its key from every later delete: an unsaved one fails the
-    // rollback, so its journal segment stays for the re-run.
+    // Only a saved credential hold keeps its key from later deletes: an unsaved one fails the run.
     let displacedUnsaved = false;
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
     let started = false;
@@ -607,9 +594,31 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       },
       stackName
     );
-    ctx.beforeRevert = revertGate(() => reverts, saveLanded, stackName);
+    const gate = revertGate(() => reverts, saveLanded, stackName);
+    Object.assign(ctx, gate);
+    const evidence = withLeftLiveReads(
+      recreatedCopiesSaver(setup.stateBackend, stackName, region, logger),
+      setup.stateBackend,
+      { stackName, region, logger, host: supersededHost, stateResources },
+      () => declinedRewrite,
+      () => ([declinedRewrite, declinedRewriteReason, declinedRewriteRemedy] = LEFT_LIVE_UNSAVED)
+    );
+    const keepRetained = retainedCopiesKeeper(
+      { backend: setup.stateBackend, stackName, region, logger },
+      ctx,
+      () =>
+        stateSaved && !displacedUnsaved
+          ? {
+              resources: stateResources,
+              base: baseState,
+              superseded: supersededHost,
+              minted: mintedOrphans,
+            }
+          : undefined
+    );
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
+      if (!declinedRewrite) await evidence.save();
       await saveState();
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
@@ -654,17 +663,22 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         sdkProviders(providerRegistry)
       );
       // What the pops carry onto the next older segment on disk, mirrored for the in-memory one.
-      const poppedIds = new Set<string>();
+      const newer = newerIdsWalk(stateResources);
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
-        const newerIds = new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]);
-        addRestoredMoves(revisionMoves, segment.restoredMoves);
-        noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
+        const newerIds = newer.of(segment);
+        evidence.replaying(revisionMoves, segment);
+        noteSegmentCarry(segment, stateResources);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
         reverts = new RevertWriteMarks(completedOps, stateResources);
-        const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState);
+        const cleanup = segmentCleanupOptions(
+          completedOps.length > 0,
+          supersededHost,
+          baseState,
+          segment
+        );
         const displaced = [
           ...completedSplit.displaced,
           ...splitImportedOps(segment.failedOperations ?? [], segment).displaced,
@@ -740,18 +754,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     segment,
                     writable: () => !declinedRewrite,
                     saved: () => stateSaved && !displacedUnsaved,
-                    set: (ops) =>
-                      setup.stateBackend.setRollbackJournalFailedOperations(
-                        stackName,
-                        region,
-                        ops,
-                        ...((regeneratedSecretsSoFar().size === 0
-                          ? []
-                          : [undefined, regeneratedSecretsSoFar()]) as [
-                          undefined?,
-                          ReadonlySet<string>?,
-                        ])
-                      ),
+                    set: failedOpsSetter(setup.stateBackend, stackName, region, evidence.saveReads),
                     logger,
                     stackName,
                     region,
@@ -772,7 +775,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
-                    recordRecreate: stampRecreates(journal, setup.stateBackend),
+                    ...journalStamps(journal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
                   };
                   if (failedToReplay.length > 0) {
@@ -889,30 +892,28 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         totalFailures += result.failures;
         totalWarnings += result.warnings + (nestedRun?.warnings ?? 0) + displaced.length;
         if (declinedRewrite) break;
+        const marksSaved = await settleRevertMarks(reverts, stateResources, saveLanded);
         if (result.interrupted) {
           interrupted = true;
           break;
         }
         if (result.failures > 0) break;
-        if (!(await settleRecreated(ctx.deleteMarks, saveLanded))) {
+        if (!marksSaved || !(await settleRecreated(ctx.deleteMarks, saveLanded))) {
           if (declinedRewrite) break;
           totalFailures++;
           logger.error(
-            'The rollback re-created resources the failed deploy deleted, but could not save that ' +
-              'in state, so the rollback journal keeps this step.'
+            'cdkd could not save which resources this step of the rollback re-created or left as ' +
+              'they were, so the rollback journal keeps the step.'
           );
           break;
         }
-        await popCarryingMoves(
-          setup.stateBackend,
-          stackName,
-          region,
-          revisionMoves,
-          regeneratedSecretsSoFar()
-        );
+        if (!(await keepRetained(segment))) {
+          totalFailures++;
+          break;
+        }
+        await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
-        for (const id of newerIds) poppedIds.add(id);
-        for (const op of segment.operations) poppedIds.add(op.logicalId);
+        newer.popped(segment, newerIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
           stateBackend: setup.stateBackend,
@@ -982,8 +983,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     }
     logger.info(`\nRollback of ${stackRegionShown(stackName, region)} complete.`);
   } finally {
-    // Release the lock BEFORE removing signal handlers: a Ctrl-C mid-release would strand it for
-    // the full TTL.
+    // Lock first, signal handlers after: a Ctrl-C mid-release would strand it for the full TTL.
     try {
       await setup.lockManager.releaseLock(stackName, region).catch((err) => {
         logger.warn(

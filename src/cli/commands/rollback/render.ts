@@ -1,4 +1,6 @@
+import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import type { RollbackOptions } from './options.js';
+import { isIamRoleArn } from '../../../utils/role-arn.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import {
   cdkdRemedy,
@@ -31,6 +33,7 @@ import {
   displaySafe,
   isPasteableIdent,
   ROLE_ARN_MAX_CODE_POINTS,
+  safeMsg,
   STACK_REF_MAX_CODE_POINTS,
 } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -267,6 +270,22 @@ export function safeRoleArn(value: unknown): string {
   return displayIdent(value, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS });
 }
 
+export function roleArnNote(
+  roleArn: string | undefined,
+  options: Pick<RollbackOptions, 'roleArn'>,
+  logger: { info(message: string): void }
+): void {
+  if (!roleArn || options.roleArn) return;
+  const roleArnIsPlain = isIamRoleArn(roleArn) && safeRoleArn(roleArn) === roleArn;
+  logger.info(
+    (roleArnIsPlain
+      ? safeMsg`Note: the failed deploy ran with --role-arn ${safeRoleArn(roleArn)}; `
+      : `Note: the failed deploy ran with --role-arn and a role ARN that is not a plain ` +
+        `identifier (read it from the rollback journal); `) +
+      `this rollback is running with ambient credentials (pass --role-arn to match).`
+  );
+}
+
 /** Use words, not `->`: pasted into a shell, `>` redirects. */
 export function replacementTypes(op: RollbackPlanItem['op']): string {
   const routing = resolveReplacementOldType(op);
@@ -329,7 +348,7 @@ export function actionLabel(
     case 'orphan-flag':
       return `  - orphan   ${safe(op.logicalId)} (${safe(op.resourceType)}) [--orphan]`;
     case 'revert':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}`;
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}${movedIdNote(op.resourceType)}`;
     case 'restore-policies':
       return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]`;
     case 'reverse-replacement':
@@ -422,6 +441,13 @@ export function failedOpsToReplay(
   );
 }
 
+/** replay-moved-id-cleanup.ts: a custom resource's revert may answer another id; the old is deleted. */
+function movedIdNote(resourceType: string): string {
+  return isCustomResourceType(resourceType)
+    ? ' [if the revert answers another physical id, the one it moves off is deleted]'
+    : '';
+}
+
 export function failedActionLabel(
   item: FailedOpPlanItem,
   skipFinalSnapshot: boolean,
@@ -430,7 +456,7 @@ export function failedActionLabel(
   const { op, action } = item;
   switch (action) {
     case 'revert-failed-update':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties]`;
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties]${movedIdNote(op.resourceType)}`;
     case 'delete-failed-create':
       return op.physicalIdRecoveredFromError === true
         ? `  - delete   ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) [FAILED ` +

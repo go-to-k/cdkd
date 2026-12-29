@@ -3,6 +3,7 @@
  * written by a redacted record the child no longer manages. The executor is the real one.
  */
 import { expect, it, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({}),
@@ -16,6 +17,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'Parent~Child';
@@ -116,16 +118,20 @@ async function run(
         getState,
         listStacks,
         saveState,
-        loadRollbackJournal: async () => ({
-          segments: segments
-            .filter((operations) => operations.length > 0)
-            .map((operations, i) => ({
-              runId: 'r',
-              timestamp: 1 + i,
-              reason: 'nested-pending-parent',
-              initialDeploy: false,
-              operations,
-            })),
+        ...rollbackJournalFake({
+          addRollbackJournalEvidence: async () => undefined,
+          loadRollbackJournal: async () =>
+            ({
+              segments: segments
+                .filter((operations) => operations.length > 0)
+                .map((operations, i) => ({
+                  runId: 'r',
+                  timestamp: 1 + i,
+                  reason: 'nested-pending-parent',
+                  initialDeploy: false,
+                  operations,
+                })),
+            }) as RollbackJournal,
         }),
         loadCreateTokenLedger: async () => null,
         saveCreateTokenLedger: async () => {},

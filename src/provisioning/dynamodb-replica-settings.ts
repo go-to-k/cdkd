@@ -5,7 +5,8 @@ import {
   planContributorInsightsOp,
   readContributorInsightsSpec,
 } from './dynamodb-contributor-insights.js';
-import { planTagDiff, readTagList, type CfnTagEntry } from './tag-list.js';
+import { noteFreshTags, planTagDiff, readTagList, type CfnTagEntry } from './tag-list.js';
+import { tagHolderAt } from './tag-sends.js';
 import {
   coerceCfnBoolean,
   coerceCfnInteger,
@@ -18,6 +19,10 @@ export const PITR_KEY = 'PointInTimeRecoverySpecification';
 export const KINESIS_KEY = 'KinesisStreamSpecification';
 export const TABLE_POLICY_KEY = 'ResourcePolicy';
 export const REPLICA_STREAM_KEY = 'ReplicaStreamSpecification';
+
+export const replicaTagHolder = (region: string): string => tagHolderAt(['Replicas', region]);
+export const replicaStreamTagHolder = (region: string): string =>
+  tagHolderAt(['Replicas', region], REPLICA_STREAM_KEY);
 
 const DEFAULT_RECOVERY_PERIOD_DAYS = 35;
 
@@ -417,7 +422,11 @@ export function planReplicaSettingOps(
     const hadTags =
       options.streamReplaced === true ? { kind: 'tags' as const, tags: [] } : readStreamTags(prev);
     const plan = planTagDiff(hadTags.kind === 'tags' ? hadTags.tags : [], wantTags.tags);
-    if (plan.remove.length > 0 && removes('streamTags')) {
+    if (options.streamReplaced === true || options.fresh) noteFreshTags(wantTags.tags);
+    const stream = desired?.[REPLICA_STREAM_KEY];
+    // A revert spells a block recorded without tags or policy as null.
+    const listed = stream === null || (isPlainObject(stream) && Array.isArray(stream['Tags']));
+    if (plan.remove.length > 0 && (listed || removes('streamTags'))) {
       ops.push({ kind: 'untagStream', keys: plan.remove });
     }
     if (plan.set.size > 0) {

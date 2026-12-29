@@ -2,6 +2,9 @@
  * List members whose update applies only the difference between the previous and the new template:
  * an entry in neither (added outside cdkd, or kept with `drift --accept`) is never written.
  */
+import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
+import { tagMap } from '../expected-baseline.js';
+import { mapNestedTagHolders, nestedTagHolders } from '../nested-tags.js';
 import { sgRemovalRuleKey, sgRulesAreDeclared } from '../../provisioning/sg-own-write-rules.js';
 import {
   declaredInlinePolicies,
@@ -122,4 +125,49 @@ export function withoutUntouchedListEntries(
     return id === undefined || touched.has(id);
   });
   return kept.length === live.length ? read : { ...read, [key]: kept };
+}
+
+/**
+ * Narrows bags to `key`'s tags that the write from `previous` to `current` sent or removed. Only a
+ * provider's own note of the declared tags it did not send says which: some send every tag again.
+ */
+export function sentTagsOnly(
+  key: string,
+  previous: Record<string, unknown>,
+  current: Record<string, unknown>,
+  notSent: ReadonlySet<string> | undefined
+): (bag: Record<string, unknown>) => Record<string, unknown> {
+  const [was, now] = [tagMap(previous[key]), tagMap(current[key])];
+  if (notSent === undefined || !isTagListKey(key) || was === undefined || now === undefined) {
+    return (bag) => bag;
+  }
+  const isSent = (name: unknown): boolean =>
+    typeof name === 'string' && (was.has(name) || now.has(name)) && !notSent.has(name);
+  return (bag) => {
+    const tags = bag[key];
+    if (typeof tags !== 'object' || tags === null) return bag;
+    const kept = Array.isArray(tags)
+      ? tags.filter((tag) => isSent((tag as { Key?: unknown } | null)?.Key))
+      : Object.fromEntries(Object.entries(tags).filter(([name]) => isSent(name)));
+    return { ...bag, [key]: kept };
+  };
+}
+
+/** The same for the tags of each part of the resource that `key` holds. */
+export function sentNestedTagsOnly(
+  resourceType: string,
+  key: string,
+  previous: Record<string, unknown>,
+  current: Record<string, unknown>,
+  notSentOf: (holder: string, declared: unknown) => ReadonlySet<string> | undefined
+): (bag: Record<string, unknown>) => Record<string, unknown> {
+  const [was, now] = [previous, current].map((bag) => nestedTagHolders(resourceType, key, bag));
+  if (now!.size === 0) return (bag) => bag;
+  return (bag) =>
+    mapNestedTagHolders(resourceType, key, bag, (holder, address) => {
+      // A part the template names for the first time can hold tags from outside too.
+      const [before, after] = [was!.get(address) ?? {}, now!.get(address)];
+      if (after === undefined) return holder;
+      return sentTagsOnly('Tags', before, after, notSentOf(address, after['Tags']))(holder);
+    });
 }

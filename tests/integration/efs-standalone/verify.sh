@@ -198,7 +198,7 @@ efs_live_policy() { # usage: efs_live_policy <file-system-id>
 }
 check_fs_policy_record() { # usage: check_fs_policy_record <present|absent> <phase label>
   local lid
-  lid=$(state_lids AWS::EFS::FileSystem)
+  lid=$(state_lids AWS::EFS::FileSystem | grep -vx ArchiveFs)
   [ -n "${lid}" ] || { echo "FAIL: no AWS::EFS::FileSystem in state after $2" >&2; exit 1; }
   efs_live_policy "$(state_field "${lid}" .physicalId)"
   if [ "$1" = present ] && [ -z "${EFS_LIVE_POLICY}" ]; then
@@ -228,6 +228,20 @@ if [ -z "${FS_ID}" ]; then
   exit 1
 fi
 echo "    Using FileSystemId '${FS_ID}'"
+archive_shape() {
+  local mode policies
+  mode="$(aws efs describe-file-systems --file-system-id "${ARCHIVE_FS_ID}" --region "${REGION}" \
+    --query 'FileSystems[0].ThroughputMode' --output text)" || return 1
+  policies="$(aws efs describe-lifecycle-configuration --file-system-id "${ARCHIVE_FS_ID}" --region "${REGION}" \
+    --output json | jq -r '[.LifecyclePolicies[] | keys[]] | sort | join(",")')" || return 1
+  echo "${mode} ${policies}"
+}
+ARCHIVE_FS_ID=$(echo "${STATE}" | jq -r '.outputs.ArchiveFileSystemId // empty')
+ARCHIVE_P1="$(archive_shape)"
+if [ "${ARCHIVE_P1}" != "elastic TransitionToArchive,TransitionToIA" ]; then
+  echo "FAIL: premise: the archive file system '${ARCHIVE_FS_ID}' reads '${ARCHIVE_P1}'" >&2
+  exit 1
+fi
 
 BACKUP_STATUS=$(aws efs describe-backup-policy \
   --file-system-id "${FS_ID}" --region "${REGION}" \
@@ -414,6 +428,12 @@ if [ "${FS_ID_P2}" != "${FS_ID}" ]; then
   exit 1
 fi
 echo "    OK: ThroughputMode reset to bursting in place (removal silent-drop closed)"
+ARCHIVE_P2="$(archive_shape)"
+if [ "${ARCHIVE_P2}" != "bursting TransitionToIA" ]; then
+  echo "FAIL: the archive file system reads '${ARCHIVE_P2}' after dropping its archive policy and elastic throughput (#9586)" >&2
+  exit 1
+fi
+echo "    OK: dropped the archive policy together with elastic throughput (#9586)"
 MT_ID_P2=$(echo "${STATE_P2}" | jq -r '.outputs.MountTargetId // empty')
 if [ "${MT_ID_P2}" != "${MT_ID}" ]; then
   echo "FAIL: MountTarget was REPLACED by the removal redeploy (${MT_ID} -> ${MT_ID_P2})" >&2
@@ -552,7 +572,8 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
 fi
 
 assert_gone "EFS FileSystem ${FS_ID} still exists after destroy" aws efs describe-file-systems --file-system-id "${FS_ID}" --region "${REGION}"
-echo "    OK: EFS FileSystem is gone"
+assert_gone "EFS FileSystem ${ARCHIVE_FS_ID} still exists after destroy" aws efs describe-file-systems --file-system-id "${ARCHIVE_FS_ID}" --region "${REGION}"
+echo "    OK: both EFS FileSystems are gone"
 assert_gone "the replication configuration to ${REPL_DEST_ID} still exists after destroy (#6806)" \
   aws efs describe-replication-configurations --file-system-id "${REPL_DEST_ID}" --region "${REGION}"
 echo "    OK: the source's replication configuration is gone (#6806)"

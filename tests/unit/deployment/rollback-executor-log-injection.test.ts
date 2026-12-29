@@ -853,7 +853,7 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
     });
     expect(offenders).toEqual([]);
     const wrapped = /\$\{displaySafe\(describeAwsFailure\(\w+\)\.detail\)\}/g;
-    expect((src.match(wrapped) ?? []).length).toBe(6);
+    expect((src.match(wrapped) ?? []).length).toBe(8);
     expect(
       (src.match(/rollbackFailedLine\('(?:failed-op )?', op, (?:rollbackError|revertError), mask, ctx\)/g) ?? []).length
     ).toBe(2);
@@ -862,7 +862,7 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
     expect(src).toContain('return displaySafe(describeAwsFailure(error).detail);');
     expect(src).toContain('.map((line) => displaySafe(line))');
     expect(src).toContain('OWN_REMEDY_ERRORS.has(error)');
-    expect((src.match(/ownRemedyError\(\s*markNonRetryable\(\s*new CdkdError\(/g) ?? []).length).toBe(11);
+    expect((src.match(/ownRemedyError\(\s*markNonRetryable\(\s*new CdkdError\(/g) ?? []).length).toBe(12);
     expect(src).not.toMatch(/OWN_REMEDY_LINE_CODES|\.has\(error\.code\)/);
     expect(src).toContain('isNameCollisionErrorFrom(createError, op.logicalId)');
     expect(src).not.toContain('isNameCollisionError(msg)');

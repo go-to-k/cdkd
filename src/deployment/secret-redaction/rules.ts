@@ -146,6 +146,8 @@ export interface PathSourceRules {
    */
   sourceIsTemplate?: boolean;
   bagIsPreviousGeneration?: boolean;
+  /** Further identity keys of this resource type's lists, from `listKeysOf`. */
+  listKeys?: readonly string[];
 }
 
 /**

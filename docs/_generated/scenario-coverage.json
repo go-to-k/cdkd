@@ -1389,6 +1389,11 @@
       "scenarios": []
     },
     {
+      "name": "db-cluster-major-upgrade",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "declared-default-in-place",
       "annotated": false,
       "scenarios": []
@@ -1741,6 +1746,11 @@
     },
     {
       "name": "drift-verbatim-readback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-vpn-tunnel-options",
       "annotated": false,
       "scenarios": []
     },
@@ -3659,6 +3669,11 @@
       "scenarios": []
     },
     {
+      "name": "recreate-multi-stack",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-nested-logical-id-collision",
       "annotated": false,
       "scenarios": []
@@ -3744,6 +3759,11 @@
     },
     {
       "name": "refactor-move",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "refresh-observed-declared-drift",
       "annotated": false,
       "scenarios": []
     },
@@ -4020,6 +4040,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-split-inline-policy-failed-reader",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-sqs-cooldown",
       "annotated": true,
       "scenarios": [
@@ -4029,6 +4054,16 @@
     },
     {
       "name": "rollback-stacked-renames",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-stacked-updates",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-type-change-listed-reader",
       "annotated": false,
       "scenarios": []
     },
@@ -4336,6 +4371,11 @@
     },
     {
       "name": "servicecatalog-provisioned-product-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "servicecatalog-service-action-update",
       "annotated": false,
       "scenarios": []
     },
@@ -5703,6 +5743,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "db-cluster-major-upgrade",
     "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
@@ -5751,6 +5792,7 @@
     "drift-unapplied-update",
     "drift-unread-properties",
     "drift-verbatim-readback",
+    "drift-vpn-tunnel-options",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",
     "dynamodb-globaltable-implied-stream",
@@ -5977,6 +6019,7 @@
     "rds-multiaz-cluster",
     "rds-option-group-revert",
     "recreate-mixed-direction",
+    "recreate-multi-stack",
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",
     "recreate-renamed-logs-delivery",
@@ -5992,6 +6035,7 @@
     "refactor-command",
     "refactor-lambda-version",
     "refactor-move",
+    "refresh-observed-declared-drift",
     "remote-nested-stack-refusal",
     "removal-delete-failure-kept",
     "remove-protection-compensation",
@@ -6029,7 +6073,10 @@
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",
+    "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",
+    "rollback-stacked-updates",
+    "rollback-type-change-listed-reader",
     "rollback-type-change-same-id",
     "route53resolver-rule",
     "s3-acl-cc-move-diff",
@@ -6058,6 +6105,7 @@
     "select-out-of-bounds",
     "servicecatalog-product-stack",
     "servicecatalog-provisioned-product-tags",
+    "servicecatalog-service-action-update",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
     "ses-receipt-rule-head",

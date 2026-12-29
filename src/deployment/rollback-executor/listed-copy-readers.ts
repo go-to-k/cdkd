@@ -5,6 +5,7 @@ import type { ReplayMoves } from './plan/classify.js';
 import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 import { reversedNewCopyRecord, rollbackRetainsNewResource } from './messages.js';
+import type { ReversedNewCopy } from './reversal-stamp.js';
 
 const COPY_DELETING_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',
@@ -29,11 +30,36 @@ export function replacementNewCopies(
       : undefined;
     if (current === undefined) continue;
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
-    if (!COPY_DELETING_ACTIONS.has(action)) continue;
-    if (rollbackRetainsNewResource(reversedNewCopyRecord(op, current))) continue;
+    if (action === 'skip-already-done') {
+      // An earlier run's reversal: state names the old copy, only the op names the new one.
+      const copy = stampedDeletedNewCopy(op);
+      if (copy !== undefined) out.set(op.logicalId, copy);
+      continue;
+    }
+    if (reversalNewCopyFate(op, current, action) !== 'deleted') continue;
     out.set(op.logicalId, { ...current });
   }
   return out;
+}
+
+/** What a reversal does with the new copy `current` names; undefined when `action` reverses nothing. */
+export function reversalNewCopyFate(
+  op: CompletedOperation,
+  current: ResourceState,
+  action: string
+): ReversedNewCopy | undefined {
+  if (!COPY_DELETING_ACTIONS.has(action)) return undefined;
+  return rollbackRetainsNewResource(reversedNewCopyRecord(op, current)) ? 'retained' : 'deleted';
+}
+
+function stampedDeletedNewCopy(op: CompletedOperation): ResourceState | undefined {
+  if (op.reversal?.newCopy !== 'deleted' || op.reversal.newCopyId === undefined) return undefined;
+  return {
+    physicalId: op.reversal.newCopyId,
+    resourceType: op.resourceType,
+    properties: op.properties ?? {},
+    ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
+  };
 }
 
 /**

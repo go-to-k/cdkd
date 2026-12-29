@@ -922,9 +922,29 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/deployment/secret-redaction/redact-state/unheld-secrets.ts#replaceUnheldBaselineSecrets#mentionsMask(valueAtCoordinate(observed, path))": {
+    count: 1,
+    why: "go-to-k/cdkd#9626: keeps a place in the list of masked ones only while it still holds a mask; it never unmasks or prints a value",
+  },
+  'src/state/newer-ids.ts#restoredFingerprint#mentionsMask(text)': {
+    count: 1,
+    why: 'a hit gives the record no digest, so an older rollback is refused; refusing more is the safe side, and it never prints anything',
+  },
+  'src/state/newer-ids.ts#restoredFingerprint#mentionsDynamicReference(text)': {
+    count: 1,
+    why: 'a hit gives the record no digest, so an older rollback is refused; refusing more is the safe side, and it never prints anything',
+  },
   "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
     count: 1,
     why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",
+  },
+  "src/deployment/deploy-engine/attribute-healer.ts#withoutUnredactableEchoes#valueMentionsDynamicReference(properties[property])": {
+    count: 1,
+    why: "go-to-k/cdkd#9527: a hit leaves the same-named attribute out of the saved record; it never unmasks or prints a value",
+  },
+  "src/deployment/deploy-engine/engine-deps.ts#rebaseline#carriesSecretMask(properties[name])": {
+    count: 1,
+    why: "go-to-k/cdkd#9527: a hit only marks the same-named attribute NoEcho; a value it misses is still searched for by the resource's own secrets",
   },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
@@ -973,6 +993,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/deployment/secret-redaction/create-only-credential-copies.ts#walk#holdsMaskLeaf(attr)': {
     count: 1,
     why: 'go-to-k/cdkd#8832: collects a create-only credential still held in plaintext (a legacy record) as a needle to mask; an already-masked attribute is no needle',
+  },
+  'src/cli/commands/drift/redaction.ts#partitionPlacedMaskChanges#valueMentionsDynamicReference(properties[String(leaf[0])])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: only names why a masked position was not compared; both answers exit non-zero and no value is printed',
+  },
+  "src/cli/commands/drift/redaction.ts#isUnclear#holdsMaskLeaf(valueAtCoordinate(properties, keys ?? path.split('.')))": {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: a wrong yes only leaves the position reported as drift, with its value masked',
   },
   'src/cli/commands/drift/redaction.ts#withReadBackSpelling#valueMentionsDynamicReference(record.properties?.[key])': {
     count: 1,

@@ -9,8 +9,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { StackState } from '../../../src/types/state.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -33,6 +35,7 @@ import {
   type NestedRevertRun,
 } from '../../../src/deployment/nested-child-journal.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const PARENT = 'Parent';
@@ -67,9 +70,12 @@ const deleteFirstOp = {
   previousState: rec('r-old'),
   attemptedProperties: { Protocol: 'sqs', FilterPolicy: {} },
   oldDeletedBeforeCreate: true,
+  // As the engine journals it: the template dependencies its copy may read.
+  reads: [],
 };
 
 const create = vi.fn();
+let failStampWrites = 0;
 const del = vi.fn();
 const update = vi.fn();
 const read = vi.fn();
@@ -88,6 +94,7 @@ function harness(
     [PARENT]: { version: 10, stackName: PARENT, region: REGION, resources: {}, outputs: {} },
   };
   const stateBackend = {
+    ...rollbackJournalFake(),
     getState: vi.fn(async (name: string) => {
       const state = name === CHILD ? world.child : states[name];
       return state === undefined ? null : { state: structuredClone(state), etag: 'e0' };
@@ -96,7 +103,8 @@ function harness(
       { stackName: PARENT, region: REGION },
       { stackName: CHILD, region: REGION },
     ]),
-    loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) })),
+    loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) }) as RollbackJournal),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     saveState: vi.fn(async (name: string, _region: string, state: StackState) => {
       if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');
       if (name === CHILD) world.child = structuredClone(state);
@@ -105,10 +113,10 @@ function harness(
     readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'e1' })),
     stackRef: (stack: string) => stack,
     dropRollbackJournalFailedOperations: vi.fn(
-      async (_s: string, _r: string, drop: (op: unknown, of: { runId: string }) => boolean) => {
+      async (_s: string, _r: string, drop: (op: FailedOperation, of: RollbackJournalSegment) => boolean) => {
         for (const segment of world.segments) {
           const kept = (segment.failedOperations ?? []).filter((op) => {
-            if (!drop(op, segment as { runId: string })) return true;
+            if (!drop(op, segment)) return true;
             world.dropped.push(op.logicalId);
             return false;
           });
@@ -119,6 +127,10 @@ function harness(
     ),
     rewriteRollbackJournalFailedOperations: vi.fn(
       async (_s: string, _r: string, rewrite: (op: never, of: RollbackJournalSegment) => unknown) => {
+        if (failStampWrites > 0) {
+          failStampWrites--;
+          throw new Error('SlowDown');
+        }
         for (const segment of world.segments) {
           segment.failedOperations = (segment.failedOperations ?? []).map(
             (op) => structuredClone(rewrite(op as never, segment)) as never
@@ -127,9 +139,19 @@ function harness(
         return 1;
       }
     ),
+    rewriteRollbackJournalOperations: vi.fn(
+      async (_s: string, _r: string, rewrite: (op: never, of: RollbackJournalSegment) => unknown) => {
+        for (const segment of world.segments) {
+          segment.operations = segment.operations.map(
+            (op) => structuredClone(rewrite(op as never, segment)) as never
+          );
+        }
+        return 1;
+      }
+    ),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
-  };
+  } satisfies RollbackJournalFakeShape;
   const ctx = {
     stateBackend,
     lockManager: {
@@ -209,6 +231,7 @@ function world(
 }
 
 beforeEach(() => {
+  failStampWrites = 0;
   create.mockReset();
   del.mockReset();
   update.mockReset();
@@ -307,6 +330,34 @@ describe("a nested child's revert settles the marker of a resource it re-created
     });
   }
 
+  it('a re-run after a stamp write that failed creates a copy restored under its old id only once (#9548)', async () => {
+    const w = world({
+      resources: { R: rec('r-old'), C: rec('c-1') },
+      operations: [
+        { logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' },
+      ],
+    });
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    del.mockRejectedValue(awsFailure('ValidationError', 'the delete was refused', 400, 'C', 'c-1'));
+    failStampWrites = 1;
+    expect(await harness(w, () => false)()).toBeInstanceOf(Error);
+    // The drop after the failed revert writes the stamp the first write lost.
+    expect(w.segments[0]?.failedOperations?.map((op) => op.recreatedPhysicalId)).toEqual(['r-old']);
+    del.mockResolvedValue(undefined);
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an op kept only for the settle whose stamp no write could land (#9548)', async () => {
+    const w = world();
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    failStampWrites = 2;
+    await harness(w, () => false)();
+    expect(w.dropped).toEqual(['R']);
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it("stamps only the replayed segment's op, not an older segment's op of the resource (#9514)", async () => {
     const w = world();
     w.segments.unshift({
@@ -397,6 +448,35 @@ describe("a nested child's revert settles the marker of a resource it re-created
     });
     create.mockResolvedValue({ physicalId: 'x-old', attributes: {} });
     expect(await harness(w, () => false)()).toBeUndefined();
+    expect(w.child.resources['X']?.physicalId).toBe('x-old');
+    expect(w.child).not.toHaveProperty('destroyUnsettled');
+  });
+
+  it("a re-run settles a completed reversal whose settle an earlier revert did not save (#9452)", async () => {
+    const w = world({
+      resources: { X: rec('x-new') },
+      inFlight: ['X'],
+      operations: [
+        {
+          logicalId: 'X',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          provisionedBy: 'sdk',
+          physicalId: 'x-new',
+          previousState: rec('x-old'),
+        },
+      ],
+      failedOperations: [],
+    });
+    // Another run's segment holding the same op: the stamp names only the replayed one.
+    w.segments.unshift({ ...structuredClone(w.segments[0]!), runId: 'other', timestamp: 0 });
+    create.mockResolvedValue({ physicalId: 'x-old', attributes: {} });
+    expect(await harness(w, (state) => state.destroyUnsettled === undefined)()).toBeInstanceOf(Error);
+    expect(w.segments.map((s) => s.operations[0]?.reversal?.oldCopy)).toEqual([undefined, 'recreated']);
+    expect(w.child.destroyUnsettled?.inFlight).toEqual(['X']);
+    create.mockClear();
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
     expect(w.child.resources['X']?.physicalId).toBe('x-old');
     expect(w.child).not.toHaveProperty('destroyUnsettled');
   });

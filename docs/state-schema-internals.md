@@ -289,7 +289,23 @@ orphaned segments, a successful deploy whose journal delete failed, or one that
 keeps only the resources a failed CREATE made that it could not delete) leaves the
 ids of its completed ops on the nearest older
 segment (`supersededLogicalIds`, additive, no `journalVersion` bump), so the
-attempt a reverted adoption consumed does not count again. `cdkd import` writes the
+attempt a reverted adoption consumed does not count again. The ones whose record the
+rollback put back are also named in `restoredRecords`, with a digest of that record
+(`ownRestoredRecords` on a replayed nested segment that stays journaled; both
+additive). While the record still has that digest, the id does not stop an older
+segment's rollback. A rollback also saves
+on the segment it replays the old-to-new ids of the copies it re-created
+(`recreatedCopies`, before each state save), and records the copies its ops left
+in the record as the older segment's `heldCopies`, which no older op treats as its
+own copy: `cdkd rollback` in the pop's own write, a nested child through
+`leftCopies` on the replayed segment, which the drop folds in. Removing a segment
+carries `recreatedCopies` onto the older one too (#9446; all additive, no
+`journalVersion` bump). Before each state save, and before a segment is removed,
+a rollback also saves on it which resources it left in AWS while they read a
+custom resource's id (`leftLiveReads`: logical ids and that physical id only),
+added to what the segment holds; removing it carries them onto the older one, so
+a re-run keeps that id (#9515, additive). A segment whose reads cannot be saved
+is not removed. `cdkd import` writes the
 journal too: before its state write, it records each resource it adopts, as its
 logical id, physical id and type, on every segment holding an op of that logical id
 (`importedResources`, additive, no `journalVersion` bump), and supersedes each
@@ -3075,8 +3091,12 @@ Two keys are never sent. A nested stack's `AWS::CloudFormation::Stack` row
 carries `cdkd:ChildRecordChanged` while the child's own record holds work the
 row does not show, so the next `cdkd deploy` runs that child: `true` after
 `cdkd state orphan --resource` or `cdkd drift --revert`, `"unsettled"` after a
-deploy or rollback left a value AWS did not take. `cdkd diff` never lists the
-key as a property change. The row
+deploy or rollback left a value AWS did not take. `"creating"` is a row whose
+own create never finished: it is saved before the child's first record, holds
+no other property, and stands for whatever the child's record holds until a
+deploy completes it (see
+[A nested stack whose create did not finish](cli-destroy-edge-cases.md#a-nested-stack-whose-create-did-not-finish)).
+`cdkd diff` never lists the key as a property change. The row
 carries `cdkd:PendingChildDeletes` while its child stack (or one below it)
 still holds a DELETE cdkd skipped, so the next `cdkd deploy` re-runs that
 child and re-attempts the delete; it disappears once the delete lands. `observedProperties` records what AWS actually has — captured
@@ -3561,7 +3581,8 @@ const arn = bucketState.attributes['Arn'];
    persisted `''` would shadow its computed fallback and make `Fn::GetAtt`
    resolve to the empty string.
 4. **`cdkd deploy`, on a miss**: when a `Fn::GetAtt` is about to fall back to
-   the physical ID for a resource this deploy does not update, cdkd re-reads the
+   the physical ID for a resource this deploy does not update, or one it just
+   wrote through Cloud Control, cdkd re-reads the
    resource's attributes once through the provider's read-only `import()` and
    adds them to the record at the next state save. Only keys the record does
    not already hold are added (a wildcard placeholder ARN from an old release

@@ -19,7 +19,11 @@ import {
 } from '../../utils/json-parse-failure.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { ResourceNotFound } from '../../types/resource.js';
-import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { IncompleteReadError, RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import {
+  type IncompleteReadEvidence,
+  keysMissingFromIncompleteRead,
+} from '../incomplete-cc-read.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
 import { writableAttributeNames } from '../read-only-properties.js';
 import {
@@ -34,7 +38,7 @@ import { isThrottlingError } from '../../deployment/retryable-errors.js';
 import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
 import { overlayLiveDeleteOnTermination } from './ec2-instance-read.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
 import { withCurrentVersionMembers } from './versioned-read-members.js';
 
 /** Never log the model body at warn: it can hold resolved secrets. Key names only. */
@@ -98,10 +102,21 @@ export async function mergeSparseModelReadback(
   if (!this.isSparseAttributeMap(attributes, physicalId)) {
     return attributes;
   }
-  const model = await this.readCcResourceModel(resourceType, physicalId, log);
-  if (!model) {
+  // The record keeps what this read returns, so a throttle must not leave it without attributes.
+  // The write already succeeded: an interrupt ends the retries, never the write's result.
+  const outcome = await readCcResourceModelOutcome
+    .call(this, resourceType, physicalId, log, {
+      retryThrottles: true,
+      reserveMs: AFTER_WRITE_RETRY_RESERVE_MS,
+    })
+    .catch((error: unknown) => {
+      if (error instanceof InterruptedWaitError) return undefined;
+      throw error;
+    });
+  if (outcome === undefined || !('model' in outcome)) {
     return attributes;
   }
+  const { model } = outcome;
   log.debug(
     `Merged CC GetResource read-back over sparse ${resourceType} attributes for ${physicalId}`
   );
@@ -139,6 +154,12 @@ export type CcModelReadOutcome =
 
 const MODEL_READ_MAX_THROTTLE_RETRIES = 4;
 
+/**
+ * Above the longest single backoff (8 s): a resource deadline that expires inside one would drop
+ * the id of a resource that was just created.
+ */
+const AFTER_WRITE_RETRY_RESERVE_MS = 15_000;
+
 export const ccModelReadRetryDelays: { sleep?: (ms: number) => Promise<void> } = {};
 
 export async function readCcResourceModelOutcome(
@@ -146,18 +167,26 @@ export async function readCcResourceModelOutcome(
   resourceType: string,
   physicalId: string,
   log: IdLogSink = this.logger,
-  options: { retryThrottles?: boolean } = {}
+  options: {
+    retryThrottles?: boolean;
+    reserveMs?: number;
+    evidence?: (IncompleteReadEvidence & { logicalId: string }) | undefined;
+  } = {}
 ): Promise<CcModelReadOutcome> {
   try {
-    const send = (): Promise<GetResourceCommandOutput> =>
-      this.cloudControlClient.send(
-        new GetResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-        })
-      );
+    const send = (abortSignal?: AbortSignal): Promise<GetResourceCommandOutput> => {
+      const command = new GetResourceCommand({
+        TypeName: resourceType,
+        Identifier: physicalId,
+      });
+      return abortSignal === undefined
+        ? this.cloudControlClient.send(command)
+        : this.cloudControlClient.send(command, { abortSignal });
+    };
     const response =
-      options.retryThrottles === true ? await sendRetryingThrottles(send) : await send();
+      options.retryThrottles === true
+        ? await sendRetryingThrottles(send, options.reserveMs)
+        : await send();
     const raw = response.ResourceDescription?.Properties;
     if (typeof raw !== 'string' || raw.length === 0) {
       return { failure: 'GetResource returned no model', transient: false };
@@ -177,7 +206,21 @@ export async function readCcResourceModelOutcome(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { failure: 'GetResource returned a model that is not an object', transient: false };
     }
-    return { model: withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>) };
+    const model = withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>);
+    if (options.evidence !== undefined) {
+      const missing = await keysMissingFromIncompleteRead(
+        { logicalId: options.evidence.logicalId, physicalId, resourceType },
+        model,
+        options.evidence
+      );
+      if (missing.length > 0) {
+        return {
+          failure: `GetResource returned the identifier without ${missing.join(', ')}, as it does while AWS modifies the resource`,
+          transient: false,
+        };
+      }
+    }
+    return { model };
   } catch (error) {
     if (error instanceof InterruptedWaitError) throw error;
     log.debug(
@@ -192,13 +235,34 @@ export async function readCcResourceModelOutcome(
   }
 }
 
-async function sendRetryingThrottles<T>(send: () => Promise<T>): Promise<T> {
+async function sendRetryingThrottles<T>(
+  send: (abortSignal?: AbortSignal) => Promise<T>,
+  reserveMs = 0
+): Promise<T> {
   const watch = startInterruptWatch('Cloud Control GetResource');
+  let throttled: unknown;
+  const sendWithinReserve = async (): Promise<T> => {
+    const retrying = throttled !== undefined;
+    if (retrying && watch.isInterrupted()) throw watch.onInterrupted();
+    // The backoff itself may have used up the reserve.
+    const remainingMs = enclosingDeadlineRemainingMs();
+    if (retrying && remainingMs <= reserveMs) throw throttled;
+    try {
+      // A retry that stalls must end before the deadline does.
+      return retrying && reserveMs > 0 && Number.isFinite(remainingMs)
+        ? await send(AbortSignal.timeout(remainingMs - reserveMs / 2))
+        : await send();
+    } catch (error) {
+      throttled = error;
+      throw error;
+    }
+  };
   try {
-    return await withRetry(send, 'GetResource', {
+    return await withRetry(sendWithinReserve, 'GetResource', {
       stopAtResourceDeadline: true,
       maxRetries: MODEL_READ_MAX_THROTTLE_RETRIES,
-      isRetryable: (_message, error) => isThrottlingError(error),
+      isRetryable: (_message, error) =>
+        isThrottlingError(error) && enclosingDeadlineRemainingMs() > reserveMs,
       isInterrupted: watch.isInterrupted,
       onInterrupted: watch.onInterrupted,
       ...(ccModelReadRetryDelays.sleep !== undefined && { sleep: ccModelReadRetryDelays.sleep }),
@@ -351,11 +415,26 @@ export async function readCurrentState(
         for (const id of unread) noteUnreadElement(context, 'Targets', 'Id', id);
       },
     });
-    return underDeclaredKeys(
+    const answer = underDeclaredKeys(
       resourceType,
       properties,
       withCurrentVersionMembers(resourceType, model)
     );
+    // Without a context the caller asks only whether the resource exists, which this does answer.
+    if (context !== undefined) {
+      const missing = await keysMissingFromIncompleteRead(
+        { logicalId, physicalId, resourceType },
+        answer,
+        {
+          baseline: context.previousBaseline ?? context.driftBaseline,
+          baselineFromCloudControl: context.ccApiRead,
+          properties,
+          unreadKeys: context.unreadKeys,
+        }
+      );
+      if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
+    }
+    return answer;
   } catch (error) {
     const err = error as { name?: string };
     if (err.name === 'ResourceNotFoundException') {

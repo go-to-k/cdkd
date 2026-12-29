@@ -210,7 +210,8 @@ describe('RDSProvider DBCluster backfill (go-to-k/cdkd#2762)', () => {
       ['a version recorded as a number', 16, '17.9', {}],
       ['an EngineVersion with none recorded, as CloudFormation compares null', undefined, '17.9', {}],
     ])('%s sends AllowMajorVersionUpgrade true', async (_label, previous, desired, extra) => {
-      armLive({});
+      // The deploy waits until the cluster runs the new version.
+      armLive({ EngineVersion: desired });
       await update(
         { ...BASE, EngineVersion: desired, ...extra },
         { ...BASE, EngineVersion: previous, DBClusterParameterGroupName: 'default.aurora-postgresql16' }

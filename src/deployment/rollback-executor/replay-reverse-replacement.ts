@@ -1,10 +1,12 @@
+import { confirmGone } from './delete-gate.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { assertNoUnmeasuredProtection } from '../../provisioning/unmeasured-protection.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
-import { canRecordSuperseded, namesSameResource } from '../superseded-resources.js';
+import { reversalOrder } from './plan/new-copy-readers.js';
+import { namesSameResource } from '../superseded-resources.js';
 import { nameGenerationOf } from '../../state/name-generation.js';
 import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import type { ResourceProvider } from '../../types/resource.js';
@@ -270,10 +272,11 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
     getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
+    confirmGone(s.movedIdCleanups, op.logicalId, prev);
     // Save now: a re-create that AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
     const settled = { logicalId: op.logicalId, supersededAt: 0, state };
-    if (s.movedIdCleanups?.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
+    if (s.movedIdCleanups.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
     unconfirmedFoundGone = op.oldResourceMaySurvive === 'unconfirmed';
     logger.info(
       safeMsg`  Rollback: the old resource of ${safe(op.logicalId)} (${mask(String(displayPhysicalId(prev.resourceType, prev.physicalId)))}) is gone — re-creating it`
@@ -348,16 +351,12 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     );
   }
   // A new key a started reader may hold is kept, so the old one is re-created beside it.
-  const keepsHeldNewKey =
-    op.oldDeletedBeforeCreate === true &&
-    !rollbackRetainsNewResource(current) &&
-    deleteFirstBlocked === undefined &&
-    newKeyKeptForStartedReaders(s, current);
-  const reverseDeleteFirst =
-    op.oldDeletedBeforeCreate === true &&
-    !rollbackRetainsNewResource(current) &&
-    deleteFirstBlocked === undefined &&
-    !keepsHeldNewKey;
+  const { deletedFirst: reverseDeleteFirst } = reversalOrder(
+    op,
+    current,
+    s.readersOnNewCopy?.(true),
+    deleteFirstBlocked
+  );
   if (!rollbackRetainsNewResource(current)) {
     refuseRemovingFailedReadersCopy(s, current, reverseDeleteFirst);
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
@@ -463,6 +462,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     ctx,
     secrets,
     noteKnown: (id) => s.moves?.noteKnown?.(id),
+    movedIdCleanups: s.movedIdCleanups,
   };
   const scope: ReverseReplacementScope = {
     current,
@@ -707,14 +707,5 @@ export function deferredDeleteStillPending(
   if (superseded === undefined) return true;
   return superseded.some((entry) =>
     namesSameResource({ ...prev, resourceType: oldType }, entry.state)
-  );
-}
-
-function newKeyKeptForStartedReaders(s: ReplayOpScope, current: ResourceState): boolean {
-  const readers = s.readersOnNewCopy?.(true);
-  return (
-    (readers?.settledStarted?.length ?? 0) > 0 &&
-    readers?.recordSuperseded !== undefined &&
-    canRecordSuperseded(current, {})
   );
 }

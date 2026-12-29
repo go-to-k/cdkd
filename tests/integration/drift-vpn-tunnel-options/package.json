@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-example-drift-vpn-tunnel-options",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end real-AWS test for cdkd drift --revert of VPN tunnel options the template leaves out (go-to-k/cdkd#9614)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

@@ -3,6 +3,7 @@ import { boundParameterText } from '../utils/parameter-types.js';
 import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues, recordLogOnlyValue } from './secret-redaction.js';
+import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
 import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
 import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
@@ -10,12 +11,13 @@ import {
   coerceSchemaScalars,
   numberParameterRefOf,
   numberParameterTextOf,
+  withGivenNumberTexts,
   type ScalarCoercionResult,
 } from '../provisioning/schema-scalar-coerce.js';
 
 /**
  * Skip secret-served keys: maskers find secrets by text, so numeric conversion would hide them.
- * Send all bags through here.
+ * The text a NoEcho Number is sent as joins the number's in the bag. Send all bags through here.
  */
 export async function convertScalars(
   resourceType: string,
@@ -30,13 +32,29 @@ export async function convertScalars(
       corpus !== undefined && (hasMaskableValues(corpus) || derivedSecretTextOf(corpus).size > 0)
   );
   const skipKeys = maskable ? new Set(possiblyMaskedKeys(bag, corpora)) : undefined;
+  const held = scope.numberParameters?.childSecrets;
   const result = await coerceSchemaScalars(resourceType, bag, {
+    ...(held && {
+      onNumberText: (parameter: string, text: string) => {
+        if (held.fed(parameter, parameter)) recordLogOnlyValue(held.bag, text);
+      },
+    }),
     ...(skipKeys && {
       skipKeys,
       secretLeaf: (value: unknown) => possiblyMaskedKeys({ leaf: value }, corpora).length > 0,
     }),
     ...(scope.numberParameters !== undefined && { numberParameters: scope.numberParameters }),
   });
+  const { given, template, conditions } = scope.numberParameters ?? {};
+  if (given !== undefined && given.size > 0 && isCustomResourceType(resourceType)) {
+    return {
+      ...result,
+      properties: withGivenNumberTexts(result.properties, template, given, conditions) as Record<
+        string,
+        unknown
+      >,
+    };
+  }
   return resourceType === NESTED_STACK_TYPE
     ? withNestedStackParameterText(result, scope.numberParameters)
     : result;
@@ -44,7 +62,7 @@ export async function convertScalars(
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/** The bag a nested child inherits, and which of its parameters a NoEcho source feeds. */
+/** The secrets of one resource, and which parameters a NoEcho source feeds. */
 export interface NestedChildSecrets {
   readonly bag: RecordedSecretValues;
   readonly fed: (childParameter: string, parentParameter: string) => boolean;
@@ -128,6 +146,8 @@ export interface ScalarConversionScope {
     readonly text: ReadonlyMap<string, string>;
     readonly conditions?: Readonly<Record<string, boolean>>;
     readonly childSecrets?: NestedChildSecrets;
+    /** `givenNumberTexts`: what a custom resource is handed. None is a secret's. */
+    readonly given?: ReadonlyMap<string, string | readonly string[]> | undefined;
   };
 }
 
@@ -189,10 +209,34 @@ export function numberParameterText(
   return text;
 }
 
+/**
+ * The texts that spell each `NoEcho` Number, under every one of them: a property is sent as the
+ * given one, and an attribute may return the number.
+ */
+export function numberSpellings(
+  noEchoNames: Iterable<string>,
+  values: Readonly<Record<string, unknown>> | undefined,
+  numberText: ReadonlyMap<string, string>
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const name of noEchoNames) {
+    const value = values !== undefined && Object.hasOwn(values, name) ? values[name] : undefined;
+    for (const number of Array.isArray(value) ? value : [value]) {
+      if (typeof number !== 'number') continue;
+      const texts = [String(number), ...(value === number ? [numberText.get(name)] : [])].filter(
+        (text) => text !== undefined
+      );
+      for (const text of texts) out.set(text, new Set([...(out.get(text) ?? []), ...texts]));
+    }
+  }
+  return out;
+}
+
 export interface DiffScalarConversion {
   readonly secretCorpora?: ReadonlyArray<RecordedSecretValues | undefined>;
   readonly parameterText?: ReadonlyMap<string, string>;
   readonly conditions?: Readonly<Record<string, boolean>>;
+  readonly given?: ReadonlyMap<string, string | readonly string[]> | undefined;
 }
 
 export function diffScalarConversion(
@@ -203,6 +247,7 @@ export function diffScalarConversion(
     conditions: Readonly<Record<string, boolean>> | undefined;
     unknown: readonly string[];
     asGiven?: boolean;
+    given?: DiffScalarConversion['given'];
   }
 ): DiffScalarConversion {
   const known =
@@ -214,5 +259,6 @@ export function diffScalarConversion(
     secretCorpora,
     parameterText: numberParameterText(template, bound.parameters, bound.asGiven),
     ...(known && { conditions: known }),
+    given: bound.given,
   };
 }

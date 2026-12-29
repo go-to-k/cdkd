@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as apigatewayv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as bedrock from 'aws-cdk-lib/aws-bedrock';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
@@ -7,7 +8,8 @@ import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
 
 /**
  * verify.sh creates the two secrets, so that no resource of this stack declares their values.
- * covers: AWS::StepFunctions::StateMachine, AWS::Bedrock::Flow, AWS::IAM::Role, AWS::SSM::Document
+ * covers: AWS::StepFunctions::StateMachine, AWS::Bedrock::Flow, AWS::IAM::Role, AWS::SSM::Document,
+ * AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Stage
  */
 export class RenderedDefinitionSecretsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -44,6 +46,7 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
       documentType: 'Command',
       documentFormat: 'YAML',
       content: {},
+      tags: [{ key: 'cdkd-integ-rds', value: process.env.CDKD_TEST_DOC_TAG ?? 'v1' }],
     });
     doc.addPropertyOverride(
       'Content',
@@ -54,6 +57,17 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
         '-y"]\n',
       ])
     );
+
+    // API Gateway keeps the variables of a stage whose template drops them.
+    const api = new apigatewayv2.CfnApi(this, 'Api', { name: `${prefix}-api`, protocolType: 'HTTP' });
+    new apigatewayv2.CfnStage(this, 'Stage', {
+      apiId: api.ref,
+      stageName: 'kept',
+      description: 'as-is',
+      ...(process.env.CDKD_TEST_DROP_STAGE_VARIABLES !== 'true' && {
+        stageVariables: { db: cdk.Fn.join('', ['x-', long, '-y']), mode: 'as-is' },
+      }),
+    });
 
     const flowRole = new iam.Role(this, 'FlowRole', {
       assumedBy: new iam.ServicePrincipal('bedrock.amazonaws.com'),

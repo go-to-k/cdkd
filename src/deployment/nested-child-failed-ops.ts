@@ -21,9 +21,18 @@ import type { FailedOperation, FailedOpReplayResult } from './rollback-executor/
 import {
   journalRecreateStamp,
   sameJournalSegment,
+  stampUnwritten,
+  writeUnwrittenStamps,
   type RecordRecreate,
   type RecreateStampTarget,
 } from './rollback-executor/recreate-stamp.js';
+import {
+  journalCopyDeletedStamp,
+  journalReversalStamp,
+  type RecordCopyDeleted,
+  type RecordReversal,
+  type ReversalStampTarget,
+} from './rollback-executor/reversal-stamp.js';
 
 export interface NestedChildFailedOps {
   /** What the child's revert replays before a segment's completed operations. */
@@ -101,15 +110,27 @@ export function childFailedOpLeftWarning(op: FailedOperation, childStackName: st
   );
 }
 
-/** A stamped op's journal text joins its entries, so the drop of the handled op still finds it. */
-export function childRecreateStamp(
-  target: RecreateStampTarget,
+/**
+ * The child segment's journal stamps. A stamped failed op's journal text joins its entries, so the
+ * drop of the handled op still finds it.
+ */
+export function childJournalStamps(
+  target: RecreateStampTarget & ReversalStampTarget,
   segment: RollbackJournalSegment,
   entries: NestedChildFailedOps['entries']
-): RecordRecreate {
-  return journalRecreateStamp(target, sameJournalSegment(segment), (op) =>
-    entries.get(op)?.push(JSON.stringify(op))
-  );
+): {
+  recordRecreate: RecordRecreate;
+  recordReversal: RecordReversal;
+  recordCopyDeleted: RecordCopyDeleted;
+} {
+  const ours = sameJournalSegment(segment);
+  return {
+    recordRecreate: journalRecreateStamp(target, ours, (op) =>
+      entries.get(op)?.push(JSON.stringify(op))
+    ),
+    recordReversal: journalReversalStamp(target, ours),
+    recordCopyDeleted: journalCopyDeletedStamp(target, ours),
+  };
 }
 
 /**
@@ -118,7 +139,10 @@ export function childRecreateStamp(
  * same value on the next run; after it, nothing.
  */
 export async function dropHandledChildFailedOps(args: {
-  stateBackend: Pick<S3StateBackend, 'dropRollbackJournalFailedOperations'>;
+  stateBackend: Pick<
+    S3StateBackend,
+    'dropRollbackJournalFailedOperations' | 'rewriteRollbackJournalFailedOperations'
+  >;
   childStackName: string;
   region: string;
   segment: RollbackJournalSegment;
@@ -132,6 +156,23 @@ export async function dropHandledChildFailedOps(args: {
   const handled = ops.filter(
     (op) =>
       !result.remainingFailedOps.includes(op) && !keptAfterHandled(op, result, completedRemain)
+  );
+  // A kept op's stamp whose own write failed: only the journal tells a re-run the copy is restored.
+  await writeUnwrittenStamps(
+    { backend: args.stateBackend, stackName: childStackName, region, logger: args.logger },
+    sameJournalSegment(segment),
+    ops.filter((op) => !handled.includes(op))
+  );
+  // Still unstamped, an op kept only for the settle would be re-created by a re-run: it leaves.
+  const settleOnly = { ...result, settleAwaits: [] };
+  handled.push(
+    ...ops.filter(
+      (op) =>
+        !handled.includes(op) &&
+        stampUnwritten([op]) &&
+        !result.remainingFailedOps.includes(op) &&
+        !keptAfterHandled(op, settleOnly, completedRemain)
+    )
   );
   if (handled.length === 0) return;
   const gone = new Set(handled.flatMap((op) => entries.get(op) ?? []));

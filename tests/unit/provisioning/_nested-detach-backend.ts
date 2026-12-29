@@ -1,9 +1,9 @@
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
-import type { RetainedResource } from '../../../src/state/s3-state-backend.js';
+import type { RetainedResource, S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
 /** An in-memory state bucket for the nested-child detach (go-to-k/cdkd#9241). */
-export class FakeDetachBackend {
+export class FakeDetachBackend implements Pick<S3StateBackend, 'loadRollbackJournal'> {
   states = new Map<string, { state: StackState; etag: string }>();
   journals = new Map<string, RollbackJournal>();
   retained = new Map<string, RetainedResource[]>();

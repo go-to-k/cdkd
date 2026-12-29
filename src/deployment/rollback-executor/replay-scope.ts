@@ -21,8 +21,8 @@ import {
   rerunRollbackPhrase,
   shownLogicalId,
 } from './messages.js';
-import { canRecordSuperseded } from '../superseded-resources.js';
 import { stillNamingNewCopy } from './delete-first-readers.js';
+import { reversalVerdict } from './plan/new-copy-readers.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { ReplayResolvers } from './replay-secrets.js';
@@ -54,7 +54,7 @@ export interface ReplayOpScope {
   readonly createdInSegment: ReadonlySet<string>;
   createRollbackRoute: 'sdk' | 'cc-api' | undefined;
   readonly deferral: ReplayDeferral | undefined;
-  readonly movedIdCleanups?: MovedIdCleanupQueue | undefined;
+  readonly movedIdCleanups: MovedIdCleanupQueue;
   readonly readersOnNewCopy?: ((peek?: boolean) => NewCopyReaders) | undefined;
   readonly moves?: ReplayMoves | undefined;
 }
@@ -74,6 +74,8 @@ export interface NewCopyReaders {
   readonly settledListedQueued?: readonly string[] | undefined;
   /** Created resources this replay kept in state, whose record depends on this one. */
   readonly settledKept?: readonly string[] | undefined;
+  /** Copies this replay left live in AWS, recorded nowhere, whose record depends on this one. */
+  readonly settledLeftLive?: readonly string[] | undefined;
   /** Failed ops whose copy depending on this one stays, in state or listed. */
   readonly failedCopies?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -89,6 +91,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const listed = new Set(readers.settledListed ?? []);
   const queued = new Set(readers.settledListedQueued ?? []);
   const kept = new Set(readers.settledKept ?? []);
+  const left = new Set(readers.settledLeftLive ?? []);
   const failed = new Set(readers.failedCopies ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
@@ -106,9 +109,11 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
                   ? 'listed'
                   : kept.has(id)
                     ? 'kept'
-                    : failed.has(id)
-                      ? 'failed'
-                      : 'later'
+                    : left.has(id)
+                      ? 'left'
+                      : failed.has(id)
+                        ? 'failed'
+                        : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -129,6 +134,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('kept')) {
     return 'which this rollback keeps in state';
   }
+  if (kinds.size === 1 && kinds.has('left')) {
+    return 'whose copy this rollback leaves in AWS without tracking it';
+  }
   if (kinds.size === 1 && kinds.has('queued')) {
     return 'whose copy it moved off is deleted at the end of this rollback unless another resource still reads it';
   }
@@ -143,6 +151,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
     ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
+    ...(kinds.has('left') ? ['with a copy this rollback leaves in AWS untracked'] : []),
     ...(kinds.has('queued')
       ? ['with a moved-off copy this rollback deletes last unless another resource reads it']
       : []),
@@ -156,8 +165,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    finish: () => Promise<void>,
-    keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
+    finish: () => Promise<boolean>,
+    keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined,
+    keepUnlisted: (reason: string, remedy: string) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -237,40 +247,13 @@ export function refuseRemovingOrphanReadersCopy(
   deletedFirst: boolean
 ): void {
   const readers = s.readersOnNewCopy?.(true);
-  if (readers === undefined) return;
-  const keepable = readers.recordSuperseded !== undefined && canRecordSuperseded(current, {});
-  if (!deletedFirst && keepable) return;
-  // Not a dependent still to run: it needs this op's old copy first, so refusing on what it may do
-  // would leave it reverted onto an old copy never re-created.
   // A reader whose revert AWS refuses for good stays on the record naming this copy.
-  const lost = stillNamingNewCopy(s, readers.settledLost ?? []);
-  const holders = [
-    ...new Set([
-      ...(readers.settledOrphaned ?? []),
-      ...(readers.settledStarted ?? []),
-      ...(readers.settledHeldKeys ?? []),
-      ...(readers.settledListed ?? []),
-      ...(readers.settledKept ?? []),
-      ...(readers.failedCopies ?? []),
-      ...lost,
-    ]),
-  ].sort();
-  if (holders.length === 0) return;
+  const lost = readers === undefined ? [] : stillNamingNewCopy(s, readers.settledLost ?? []);
+  const verdict = reversalVerdict(readers, current, deletedFirst, lost);
+  if (verdict.kind === 'proceed' || readers === undefined) return;
+  const holders = [...verdict.holders];
   const one = holders.length === 1;
-  // A listed or kept copy stays on every re-run of the rollback: refusing again would never end.
-  const lasting = new Set([
-    ...(readers.settledListed ?? []),
-    ...(readers.settledKept ?? []),
-    ...lost,
-  ]);
-  const transient = new Set([
-    ...(readers.settledOrphaned ?? []),
-    ...(readers.settledStarted ?? []),
-    ...(readers.settledHeldKeys ?? []),
-    ...(readers.failedCopies ?? []),
-    ...(readers.settledListedQueued ?? []),
-  ]);
-  if (holders.every((id) => lasting.has(id) && !transient.has(id))) {
+  if (verdict.kind === 'held') {
     throw markNonRetryable(
       new CdkdError(
         safeMsg`  Rollback: not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +

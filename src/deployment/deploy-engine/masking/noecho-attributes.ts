@@ -3,13 +3,14 @@ import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-on
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import {
   SECRET_MASK,
+  echoesNoEchoLeaf,
   freshNoEchoValuesOf,
   isMaskOnlyPlaintext as isMaskOnlyPlaintextOf,
   noEchoCoordinatesOf,
   valueAtCoordinate,
+  type NoEchoCoordinate,
   type RecordedSecretValues,
   recordNoEchoAttributeValues,
   wholeNoEchoEchoTest,
@@ -29,6 +30,7 @@ export function registerNoEchoAttributes(
     attributes?: Record<string, unknown>;
     noEchoAttributes?: boolean;
     noEchoAttributeNames?: readonly string[];
+    physicalId?: string;
   },
   secrets: RecordedSecretValues,
   ownProperties?: Record<string, unknown>,
@@ -42,7 +44,7 @@ export function registerNoEchoAttributes(
     result.attributes,
     secrets,
     ownProperties,
-    (result as { physicalId?: unknown }).physicalId,
+    result.physicalId,
     stackName
   );
   if (declared === true) {
@@ -73,7 +75,7 @@ function echoedNoEchoAttributes(
   const sources = noEchoPositionSources(deps.noEchoRun());
   // Positioned values count only for the same-named attribute: short values equal unrelated ones
   // too often.
-  const positioned = new Map<string, Set<string>>();
+  const positioned: Array<{ coordinate: NoEchoCoordinate; value: unknown }> = [];
   const wholeInputs: unknown[] = [];
   if (templateProps !== undefined && ownProperties !== undefined && sources !== undefined) {
     for (const coordinate of noEchoCoordinatesOf(templateProps, ownProperties, {
@@ -85,12 +87,7 @@ function echoedNoEchoAttributes(
       if (typeof name !== 'string') continue;
       const value = valueAtCoordinate(ownProperties, coordinate);
       wholeInputs.push(value);
-      const spellings = positioned.get(name) ?? new Set<string>();
-      spellings.add(keyOrderFreeJson(value));
-      if (typeof value === 'number' || typeof value === 'boolean') {
-        spellings.add(keyOrderFreeJson(String(value)));
-      }
-      positioned.set(name, spellings);
+      positioned.push({ coordinate, value });
     }
   }
   const holds = (name: string, value: unknown): boolean => {
@@ -102,7 +99,14 @@ function echoedNoEchoAttributes(
       if (fresh.includes(value)) return true;
       if (!value.startsWith('arn:') && fresh.some((needle) => value.includes(needle))) return true;
     }
-    if (positioned.get(name)?.has(keyOrderFreeJson(value)) === true) return true;
+    const numbers = deps.noEchoRun().numberSpellings;
+    if (
+      positioned.some(
+        (leaf) => leaf.coordinate[0] === name && echoesNoEchoLeaf(leaf, name, value, numbers)
+      )
+    ) {
+      return true;
+    }
     return wholeEcho?.(name, value) === true;
   };
   const wholeEcho = wholeNoEchoEchoTest(

@@ -1,3 +1,5 @@
+import { updateCaptureContext } from './update-in-place/capture-context.js';
+import { ccBaselineOf } from '../complete-live-read.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { dropMarksOfMissingResource } from './execute/own-update-marks.js';
@@ -87,6 +89,8 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { buildResolverContext, maskedInputSources } from './resolver-context.js';
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from './noecho-macs.js';
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
+import { secretPropertiesOf } from '../secret-redaction/recorded-secrecy.js';
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { retainedDeleteFirstRefusal } from './replacement/in-update-repoint.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -304,6 +308,7 @@ export async function updateInPlace(
     physicalId: currentResource.physicalId,
     resourceType,
     recordedProperties: currentResource.properties ?? {},
+    ccBaseline: ccBaselineOf(currentResource),
   };
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
@@ -380,6 +385,7 @@ export async function updateInPlace(
     customResourceStackId: currentResource.customResourceStackId,
     provisionedBy: updateDecision.provisionedBy,
   });
+  const tagSends: TagSend[] = [];
   try {
     result = await engine.withRetry(
       () => {
@@ -465,6 +471,7 @@ export async function updateInPlace(
               ...sinks,
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource),
+              recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
               ...(unchangedWriteOnlySecrets !== undefined && {
@@ -476,7 +483,9 @@ export async function updateInPlace(
           );
         return repoint.settling(
           withCurrentResourceSecrets(updateSecrets, () =>
-            withAcceptedWrites(accepted.note, () => undoSent(undo, send))
+            withAcceptedWrites(accepted.note, () =>
+              collectingTagSends(tagSends, () => undoSent(undo, send))
+            )
           )
         );
       },
@@ -776,6 +785,10 @@ export async function updateInPlace(
         noEchoAttributeNames: currentResource.noEchoAttributeNames,
       }),
     ...(!result.wasReplaced &&
+      currentResource.acceptedRemovedKeys !== undefined && {
+        acceptedRemovedKeys: currentResource.acceptedRemovedKeys,
+      }),
+    ...(!result.wasReplaced &&
       currentResource.noEchoExactEchoLeaves !== undefined && {
         noEchoExactEchoLeaves: currentResource.noEchoExactEchoLeaves,
       }),
@@ -843,17 +856,14 @@ export async function updateInPlace(
       {
         ...updateCaptureSiblings,
         afterOwnWrite: true,
-        ...(currentResource.properties !== undefined &&
-          result.physicalId === currentResource.physicalId && {
-            previousProperties: currentResource.properties,
-          }),
-        ...(currentResource.observedProperties !== undefined && {
-          previousBaseline: currentResource.observedProperties,
+        ...updateCaptureContext(currentResource, {
+          physicalId: result.physicalId,
+          provisionedBy: resultProvisionedBy,
         }),
       },
       updateSecrets,
       undefined,
-      ownWriteSentOf(result, currentResource)
+      ownWriteSentOf(result, currentResource, tagSends)
     );
   }
 

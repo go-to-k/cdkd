@@ -26,6 +26,19 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => l };
 });
 
+/** What the kept access key check before each child save answers; empty: the real check. */
+const mayStore = vi.hoisted(() => [] as boolean[]);
+vi.mock('../../../src/deployment/retained-readoption.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/deployment/retained-readoption.js')>();
+  return {
+    ...real,
+    displacedKeyRecorder: (...args: Parameters<typeof real.displacedKeyRecorder>) => {
+      const check = real.displacedKeyRecorder(...args);
+      return async (...given: Parameters<typeof check>) => mayStore.shift() ?? (await check(...given));
+    },
+  };
+});
+
 vi.mock('../../../src/deployment/rollback-executor.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/deployment/rollback-executor.js')>();
@@ -98,7 +111,14 @@ const created = {
 };
 
 const del = vi.fn(async () => undefined);
-const create = vi.fn(async () => ({ physicalId: RECREATED, attributes: {} }));
+const calls: string[] = [];
+const addRecreated = vi.fn(async () => {
+  calls.push('evidence');
+});
+const create = vi.fn(async () => {
+  calls.push('create');
+  return { physicalId: RECREATED, attributes: {} };
+});
 const update = vi.fn(async (_logicalId: string, physicalId: string) => ({
   physicalId,
   wasReplaced: false,
@@ -108,8 +128,11 @@ const update = vi.fn(async (_logicalId: string, physicalId: string) => ({
 function harness(
   segments: RollbackJournalSegment[],
   runIds: string[] = ['r'],
-  childMoves = new Map()
+  childMoves = new Map(),
+  /** Every child state save after this many is refused as another process's record. */
+  declineAfter = Infinity
 ) {
+  let saves = 0;
   const child = topicRecord(LATER, 'v0');
   const states: Record<string, unknown> = {
     [PARENT]: stateOf(PARENT, {}),
@@ -124,9 +147,14 @@ function harness(
     ),
     loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
     saveState: vi.fn(async (name: string, _region: string, state: unknown) => {
+      calls.push('state');
+      if (name === CHILD && ++saves > declineAfter) throw new Error('precondition failed');
       states[name] = structuredClone(state);
       return 'e1';
     }),
+    addRollbackJournalEvidence: addRecreated,
+    readOwnStateWrite: vi.fn(async () => ({ kind: 'foreign' })),
+    stackRef: (stack: string, region: string) => `${stack} (${region})`,
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
   };
@@ -172,6 +200,9 @@ function harness(
 beforeEach(() => {
   update.mockClear();
   del.mockClear();
+  addRecreated.mockClear();
+  calls.length = 0;
+  mayStore.length = 0;
   create.mockClear();
   vi.mocked(replayRollback).mockClear();
 });
@@ -213,17 +244,136 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledTimes(1);
     expect(update.mock.calls[0]?.[1]).toBe(RECREATED);
+    // The re-create is saved on the child's segment it replayed, for a re-run after an interrupt.
+    expect(addRecreated).toHaveBeenCalledWith(
+      CHILD,
+      REGION,
+      { recreatedCopies: { NestedTopic: { [BEFORE]: RECREATED } } },
+      { timestamp: 1, runId: 'r2' }
+    );
+    // ...before the state save that records the copy.
+    const afterCreate = calls.slice(calls.indexOf('create') + 1);
+    expect(afterCreate.find((c) => c === 'evidence' || c === 'state')).toBe('evidence');
   });
 
-  // An interrupted child replay carried its move onto this segment: the CREATE follows it.
-  it("an older child segment's carried move loads, so its CREATE deletes the moved copy", async () => {
+  // The marks a child segment left must reach the journal before its drop, or the run stops (#9446).
+  it('a child segment whose leftCopies cannot be saved stops the revert, so it is not dropped', async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    addRecreated.mockImplementation(async (...args: unknown[]) => {
+      if ('leftCopies' in (args[2] as object)) throw new Error('test: the journal write was refused');
+    });
+    // An earlier interrupted replay saved an outcome this one replaces.
+    const stale = { ...segment('r', [reversal]), leftCopies: { NestedTopic: ['stale'] } };
+    const errors = await harness([segment('r', [created]), stale])();
+    expect(errors).toHaveLength(1);
+    expect(addRecreated).toHaveBeenCalledWith(CHILD, REGION, { leftCopies: {} }, { timestamp: 1, runId: 'r' });
+    expect(del).not.toHaveBeenCalledWith('NestedTopic', RECREATED, expect.anything(), expect.anything());
+  });
+
+  // Another process took the child's record: this run saves no more evidence for it (#9446).
+  it("once the child's state save is declined, no re-create evidence is saved", async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    await harness([segment('r2', [reversal])], ['r2'], new Map(), 1)();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(addRecreated).not.toHaveBeenCalled();
+  });
+
+  it('a save the kept access key check stops writes no re-create evidence either', async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    mayStore.push(true, ...Array<boolean>(20).fill(false));
+    await harness([segment('r2', [reversal])], ['r2'])();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c === 'state')).toHaveLength(1);
+    expect(addRecreated).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ recreatedCopies: expect.anything() }),
+      expect.anything()
+    );
+  });
+
+  // An interrupted child replay saved its re-create on this segment: the CREATE follows it.
+  it("an older child segment's saved re-create loads, so its CREATE deletes the re-created copy", async () => {
+    const carried = {
+      ...segment('r', [{ ...created, physicalId: BEFORE }]),
+      restoredMoves: { NestedTopic: { [BEFORE]: LATER } },
+      recreatedCopies: { NestedTopic: { [BEFORE]: LATER } },
+    };
+    await harness([carried as RollbackJournalSegment])();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
+  });
+
+  it('the preview of a saved re-create shows the delete the run sends (#9446)', async () => {
+    const preview = async (extra: Record<string, unknown>) => {
+      const backend = {
+        getState: vi.fn(async () => ({ state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v0') }) })),
+        loadRollbackJournal: vi.fn().mockResolvedValue({
+          segments: [{ ...segment('r', [{ ...created, physicalId: BEFORE }]), ...extra }],
+        }),
+      };
+      return (await previewNestedChildRevert(backend as never, CHILD, REGION, 'r', false)).join('\n');
+    };
+    const moved = { restoredMoves: { NestedTopic: { [BEFORE]: LATER } } };
+    expect(await preview({ ...moved, recreatedCopies: { NestedTopic: { [BEFORE]: LATER } } })).not.toContain(
+      'physical id changed'
+    );
+    expect(await preview(moved)).toContain('physical id changed');
+  });
+
+  // The parent popped its newer run before an interrupt: that run's child segment stays and still
+  // binds the older one (#9446).
+  it("a newer parent run's child segment the run does not replay still lends its saved re-create", async () => {
+    const segments = [
+      segment('r1', [{ ...created, physicalId: BEFORE }]),
+      { ...segment('r2', []), recreatedCopies: { NestedTopic: { [BEFORE]: LATER } } },
+    ];
+    await harness(segments as RollbackJournalSegment[], ['r1'])();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
+  });
+
+  // A carried re-point move alone may be a held reversal's: the copy is not the CREATE's (#9446).
+  it("an older child segment's carried move alone deletes nothing", async () => {
     const carried = {
       ...segment('r', [{ ...created, physicalId: BEFORE }]),
       restoredMoves: { NestedTopic: { [BEFORE]: LATER } },
     };
     await harness([carried as RollbackJournalSegment])();
-    expect(del).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
+    expect(del).not.toHaveBeenCalled();
   });
 
   it("the preview of the same two parent runs shows the older run's update reverted, as the run does", async () => {
@@ -323,10 +473,10 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       stackName: PARENT,
       orphanLogicalIds: new Set(),
     } as never);
-    const refused = info.filter((l) => l.includes('(REFUSED) NestedTopic'));
-    expect(refused).toHaveLength(1);
-    expect(refused[0]).toContain('re-deploy the top-level stack');
-    expect(refused[0]).not.toContain('--orphan');
+    // r2's copy, which the record still holds, is the newer deploy's: skipped, the run goes on (#9446).
+    expect(info.filter((l) => l.includes('(REFUSED) NestedTopic'))).toEqual([]);
+    expect(info.filter((l) => /- skip +NestedTopic/.test(l))).toHaveLength(1);
+    expect(info.filter((l) => /- revert +NestedTopic/.test(l))).toEqual([]);
   });
 
   describe('the preview treats each parent row as the run does (#9435)', () => {

@@ -189,7 +189,6 @@ describe('an update of a type without an update handler (#9231)', () => {
 
   it.each([
     ['the type has an update handler', (): unknown => (registry.provisioningType = 'FULLY_MUTABLE'), 'cc-api', NEXT],
-    ['the registry cannot be read', (): unknown => (registry.fail = true), 'cc-api', NEXT],
     ['an SDK provider manages the resource', (): unknown => undefined, 'sdk', NEXT],
     ['nothing changed', (): unknown => undefined, 'cc-api', {}],
     ['a create-only property replaces it anyway', (): unknown => undefined, 'cc-api', { ...NEXT, Id: 'new' }],
@@ -198,6 +197,15 @@ describe('an update of a type without an update handler (#9231)', () => {
     const change = (await plan(properties, provisionedBy)).get('Config')!;
     expect(change.providerReplacement).toBeUndefined();
     expect(change.updateUnsupported).toBeUndefined();
+  });
+
+  it('is marked from the bundled snapshot when the registry cannot be read (#9603)', async () => {
+    const live = (await plan(NEXT)).get('Config')!;
+    clearCreateOnlyPropertiesCache();
+    registry.fail = true;
+    const change = (await plan(NEXT)).get('Config')!;
+    expect(change.updateUnsupported).toBe('will');
+    expect(change.providerReplacement).toBe(live.providerReplacement);
   });
 
   it('is shown by cdkd diff, in text and JSON', async () => {
@@ -332,7 +340,7 @@ describe('the stateful guard at plan time (#9231)', () => {
       changes: await plan(next, 'cc-api', extra),
       state: { resources: stateOf().resources },
       template: templateOf(next, extra),
-      stackRegion: 'us-east-1',
+      stackName: 'S', stackRegion: 'us-east-1',
       replace: false,
     });
 
@@ -368,7 +376,7 @@ describe('the stateful guard at plan time (#9231)', () => {
         changes: new Map([['Config', change]]),
         state: { resources: stateOf().resources },
         template: templateOf(NEXT),
-        stackRegion: 'us-east-1',
+        stackName: 'S', stackRegion: 'us-east-1',
         replace: false,
       })
     ).toEqual([]);

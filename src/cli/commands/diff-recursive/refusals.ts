@@ -1,3 +1,4 @@
+import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import { childLostWithRecreatedParent } from '../../../deployment/child-of-recreated-parent.js';
 import { displayIdent } from '../../../utils/display-safe.js';
@@ -7,6 +8,7 @@ import {
   type CreateRouteOf,
   findUpdatePolicyReplacementRefusals,
   replacementCreateRoutesToCloudControl,
+  replacementCreatesWithSdk,
 } from '../../../deployment/deploy-engine/update-policy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import {
@@ -242,6 +244,7 @@ export function conditionSettledIn(
 }
 
 export interface ConditionScope {
+  readonly stackName: string;
   readonly template: CloudFormationTemplate;
   readonly conditions: Readonly<Record<string, boolean>> | undefined;
   readonly stillUnknown: readonly string[];
@@ -325,11 +328,15 @@ export async function previewLiveHeldRemovals(
   changes: Map<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
   createRouteOf: CreateRouteOf,
-  readModel: CcModelReader
+  readModel: CcModelReader,
+  scope: Pick<ConditionScope, 'template' | 'stackName'>
 ): Promise<ReadonlySet<string>> {
   const routesToCloudControl = recordedRoute(createRouteOf);
   const recorded = findCcWriteOnlyRemovalRefusals({
     changes,
+    template: scope.template,
+    stackName: scope.stackName,
+    createsWithSdk: replacementCreatesWithSdk(createRouteOf),
     stateResources,
     routesToCloudControl,
   });
@@ -364,16 +371,25 @@ export function previewTypeAndServiceTokenRefusals(
     )
   );
   const routesToCloudControl = recordedRoute(createRouteOf);
+  const createsWithSdk = createRouteOf && replacementCreatesWithSdk(createRouteOf);
   refused.push(
-    ...findCcTopLevelRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
-      (refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const
-    )
+    ...findCcTopLevelRemovalRefusals({
+      changes,
+      stateResources,
+      routesToCloudControl,
+      template: scope?.template,
+      stackName: scope?.stackName,
+      createsWithSdk,
+    }).map((refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const)
   );
   const resentWarnings: string[] = [];
   if (createRouteOf !== undefined) {
     refused.push(
       ...findCcWriteOnlyRemovalRefusals({
         changes,
+        template: scope?.template,
+        stackName: scope?.stackName,
+        createsWithSdk,
         stateResources,
         routesToCloudControl,
         onUnprovenReadbackOmission: (row) =>
@@ -385,7 +401,7 @@ export function previewTypeAndServiceTokenRefusals(
         .map((refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const)
     );
     const memberHits = findCcUpdateRefusedMembers({
-      changes,
+      changes: withoutUnmeasuredMoves(changes),
       stateResources,
       routesToCloudControl,
     });
@@ -497,6 +513,7 @@ export async function deployRefusalWarnings(
   stateResources: Record<string, ResourceState>,
   options: {
     template: CloudFormationTemplate;
+    stackName: string;
     createRouteOf?: CreateRouteOf | undefined;
     ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
     conditionSettled: (name: string) => boolean;
@@ -539,19 +556,23 @@ export async function deployRefusalWarnings(
       options.uncertain.add(reason);
     }
   }
+  const createsWithSdk = options.createRouteOf && replacementCreatesWithSdk(options.createRouteOf);
   const statefulRefusals = (of: ReadonlyMap<string, ResourceChange>): string[] =>
     findStatefulTemplateReplacementRefusals({
       changes: of,
       state: { resources: stateResources },
       template: options.template,
+      stackName: options.stackName,
+      createsWithSdk,
       stackRegion: options.stackRegion,
       replace: false,
       ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
     }).map((refusal) => `${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   reasons.push(...statefulRefusals(changes));
   for (const reason of statefulRefusals(undecidedChanges)) options.uncertain?.add(reason);
+  const settled = withoutUnmeasuredMoves(changes);
   for (const { logicalId, property, message } of await findRefusedInPlaceUpdates({
-    changes,
+    changes: settled,
     stateResources,
     template: options.template,
     stackRegion: options.stackRegion,
@@ -567,10 +588,13 @@ export async function deployRefusalWarnings(
     reasons.push(message);
     if (undecided.property(logicalId, property)) options.uncertain?.add(message);
   }
+  // The deploy leaves a reader of an unmeasured attribute as it is instead of refusing it.
   const credentialFindings = await findCreateOnlyCredentialReads({
-    changes,
+    changes: settled,
     resources: stateResources,
     template: options.template,
+    stackName: options.stackName,
+    createsWithSdk,
     conditions: options.knownConditions,
     parameters: options.parameters,
     routesToSdk: (logicalId) => {
@@ -603,7 +627,7 @@ export async function deployRefusalWarnings(
   }
   if (options.resolveForRedactedReads !== undefined) {
     const crossStackReads = await findMaskedCrossStackReads({
-      changes,
+      changes: settled,
       template: options.template,
       conditions: options.knownConditions,
       resolve: options.resolveForRedactedReads,

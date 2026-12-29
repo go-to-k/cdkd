@@ -32,7 +32,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 NS_NAME="cdkd-wo-secret-ns"
-unset WOS_DROP_ADMIN
+unset WOS_DROP_ADMIN WOS_LOGS
 WG_NAME="cdkd-wo-secret-wg"
 QUEUE_NAME="CdkdCcWriteOnlySecretVersion-failing"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -368,18 +368,32 @@ rewrite_state() {
   aws s3 cp "${LOG_DIR}/legacy-state.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
 }
 rewrite_state 'let n=0;for(const e of Object.values(st.resources?.Ns?.referenceProvenance??{})){if(e&&e.versionsSent){delete e.versionsSent;n++}}st.version=17;return n'
+# The service takes one configuration per update: the log export must go out before the password.
+export WOS_LOGS=userlog
 P7A_START="$(date -u +%s)"
 expect_deploy p7a ten
 P7A_END="$(date -u +%s)"
+expect_apart() { # expect_apart <log name> <log exports, sorted, comma-separated>
+  local held
+  grep -qF 'AWS takes one configuration per update; sending the change first' "${LOG_DIR}/$1.log" \
+    || { echo "FAIL: $1 did not send the log export and the password apart (#9590)" >&2; exit 1; }
+  held="$(aws redshift-serverless get-namespace --namespace-name "${NS_NAME}" --region "${REGION}" --query 'join(`,`, sort(namespace.logExports))' --output text)" || return 1
+  [ "${held}" = "$2" ] || { echo "FAIL: the namespace's log exports are '${held}' after $1 (#9590)" >&2; exit 1; }
+  echo "    OK: $1 sent the changed log export and the password apart (#9590)"
+}
+expect_apart p7a userlog
 expect_sent p7a
 P7B_START="$(date -u +%s)"
 expect_deploy p7b eleven
 P7B_END="$(date -u +%s)"
 expect_skipped p7b
-rewrite_state 'const r=st.resources?.Ns;if(!r||r.referenceProvenance===undefined)return 0;delete r.referenceProvenance;st.version=17;return 1'
+rewrite_state 'const r=st.resources?.Ns;if(!r||r.referenceProvenance===undefined)return 0;delete r.referenceProvenance;r.unsettledProperties=["AdminUserPassword"];st.version=17;return 1'
+# As a failed update leaves it: the password is unproven, and Cloud Control never reads it back.
+export WOS_LOGS=connectionlog,userlog
 P7C_START="$(date -u +%s)"
 expect_deploy p7c twelve
 P7C_END="$(date -u +%s)"
+expect_apart p7c connectionlog,userlog
 expect_sent p7c
 expect_deploy p7d thirteen
 expect_skipped p7d

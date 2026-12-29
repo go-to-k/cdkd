@@ -1,7 +1,8 @@
 import { NoSuchKey } from '@aws-sdk/client-s3';
-import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
+import type { RollbackJournalSegment, RestoredRecords } from '../../types/rollback-journal.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { UNRENDERABLE } from '../lock-contention-message.js';
+import { carriedRestoredRecords } from '../newer-ids.js';
 
 export function errorDetail(error: unknown): string {
   return (
@@ -71,6 +72,12 @@ export const STACK_INSTANCE_OBJECT_DESCRIPTION =
 export const STATE_RECORD_OBJECT_DESCRIPTION =
   "the stack's state record, which carries every resource's recorded properties and attributes";
 
+/** What tells apart two copies one physical id can name (`deployment/retained-copy-identity.ts`). */
+export interface RetainedCopyIdentity {
+  properties: Record<string, unknown>;
+  provisionedBy?: 'sdk' | 'cc-api';
+}
+
 export interface RetainedResource {
   logicalId: string;
   resourceType: string;
@@ -79,6 +86,20 @@ export interface RetainedResource {
   keptAt?: number;
   /** An access key kept for readers when its stack's record went (an export). */
   heldForCredentialReaders?: true;
+  /** Only on a type whose equal ids can name two copies; an entry without it is never proven one. */
+  identity?: RetainedCopyIdentity;
+}
+
+function parseCopyIdentity(value: unknown): RetainedCopyIdentity | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { properties, provisionedBy } = value as Record<string, unknown>;
+  if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) {
+    return undefined;
+  }
+  return {
+    properties: properties as Record<string, unknown>,
+    ...((provisionedBy === 'sdk' || provisionedBy === 'cc-api') && { provisionedBy }),
+  };
 }
 
 export function parseRetainedResources(body: string): RetainedResource[] | undefined {
@@ -100,12 +121,14 @@ export function parseRetainedResources(body: string): RetainedResource[] | undef
       typeof e.physicalId === 'string' &&
       e.physicalId !== ''
     ) {
+      const identity = parseCopyIdentity(e.identity);
       out.push({
         logicalId: e.logicalId,
         resourceType: e.resourceType,
         physicalId: e.physicalId,
         ...(typeof e.keptAt === 'number' && Number.isFinite(e.keptAt) && { keptAt: e.keptAt }),
         ...(e.heldForCredentialReaders === true && { heldForCredentialReaders: true as const }),
+        ...(identity !== undefined && { identity }),
       });
     }
   }
@@ -158,16 +181,34 @@ export function isNoSuchKey(error: unknown): boolean {
 /** Without this, removing a segment lets the attempts it superseded count as evidence again. */
 export function carrySupersededIds(
   removed: RollbackJournalSegment,
-  older: RollbackJournalSegment | undefined
+  older: RollbackJournalSegment | undefined,
+  /** The records of its ops the removed segment's rollback put back. */
+  restored: RestoredRecords = removed.ownRestoredRecords ?? {}
 ): void {
   if (older === undefined) return;
+  const putBack = carriedRestoredRecords(removed, older, restored);
   addSupersededIds(older, [
     ...removed.operations.map((op) => op.logicalId),
     ...(removed.supersededLogicalIds ?? []),
   ]);
+  if (Object.keys(putBack).length > 0) older.restoredRecords = putBack;
+  else delete older.restoredRecords;
+  const deleted = { ...older.deletedNewCopies, ...removed.deletedNewCopies };
+  for (const op of removed.operations) {
+    const when = op.reversal?.newCopy === 'deleted' ? op.reversal.newCopyDeleted : undefined;
+    if (when !== undefined) deleted[op.logicalId] = when;
+  }
+  if (Object.keys(deleted).length > 0) older.deletedNewCopies = deleted;
 }
 
 export function addSupersededIds(segment: RollbackJournalSegment, ids: readonly string[]): void {
   const merged = new Set([...(segment.supersededLogicalIds ?? []), ...ids]);
   if (merged.size > 0) segment.supersededLogicalIds = [...merged];
+  // A later write to an id voids the proof that it was put back.
+  if (segment.restoredRecords === undefined) return;
+  const added = new Set(ids);
+  segment.restoredRecords = Object.fromEntries(
+    Object.entries(segment.restoredRecords).filter(([id]) => !added.has(id))
+  );
+  if (Object.keys(segment.restoredRecords).length === 0) delete segment.restoredRecords;
 }

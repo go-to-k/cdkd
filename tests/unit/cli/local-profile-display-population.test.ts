@@ -461,7 +461,7 @@ describe('every rendering of a user-supplied --profile name declares a verdict (
     for (const file of [
       'src/cli/options/assume-role.ts',
       'src/cli/commands/drift/command.ts',
-      'src/cli/commands/rollback/replay.ts',
+      'src/cli/commands/rollback/render.ts',
       'src/utils/role-arn.ts',
       'src/deployment/intrinsic-resolver/stack-output.ts',
       'src/deployment/intrinsic-resolver/stack-state.ts',

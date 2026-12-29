@@ -98,7 +98,7 @@ A snapshot taken after AWS was already changed out of band keeps that change
 visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after
 a failed or interrupted one left a resource without a snapshot, `cdkd import`,
-a rollback, for the properties it did not send or that AWS reported done but
+`cdkd state refresh-observed`, a rollback, for the properties it did not send or that AWS reported done but
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
 `--revert` restores it. That includes a member only AWS holds in a map or a list
@@ -151,13 +151,11 @@ is not reported, and neither is one in a list that holds a masked or unresolved
 name, which takes what AWS holds. The `Roles`, `Users` and `Groups` your
 template sets on a managed policy work the same way. IAM names and policy ARNs
 are compared ignoring case, as AWS does. A member a newer cdkd starts to read inside a block you declare
-looks the same as one added by hand, so it stays reported until `--accept` or
-`cdkd state refresh-observed`.
+looks the same as one added by hand, so it stays reported until `--accept`.
 
 If a comparison fails and cdkd has no earlier value to
-keep, it warns with the resource's name.
-[`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
-and `--accept` are the exceptions: they take what AWS holds. A value recorded
+keep, it warns with the resource's name. `--accept` is the exception: it takes
+what AWS holds. A value recorded
 that way after a failed deploy stays recorded when you then run `cdkd rollback`.
 
 Some resources have no snapshot, for example one deployed with
@@ -242,7 +240,8 @@ either, such as the `Comment` of a record set or the `Tags` of a virtual MFA
 device. If AWS does return a value there, it is compared.
 
 Two more are reported because the read cannot show whether the value is yours.
-`cdkd state refresh-observed` clears them; an ordinary deploy does not:
+`cdkd drift --accept` clears them; `cdkd state refresh-observed` and an ordinary
+deploy do not:
 
 - a state machine whose template names its definition by `DefinitionS3Location`
 - a KMS alias whose template names a multi-Region key by ARN: every Region's
@@ -437,6 +436,30 @@ primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
 only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
 
+An `AWS::RDS::DBInstance` in a DB cluster cannot change what the cluster manages:
+security groups, backup retention and window, deletion protection, IAM
+authentication, engine version, storage, port, network type, log exports,
+Database Insights mode, the managed master secret and a Performance Insights
+retention set on the cluster. AWS still reports the
+cluster's value of several of them on the instance. When the cluster is in the
+same stack, drift reports a change of one on the cluster, where `--revert`
+restores it, and leaves it out of the instance unless the template sets it there.
+A changed KMS key of the managed master secret is reported but not reverted.
+If the cluster cannot be read, it is listed as not compared. The run then exits 2,
+or 1 when something else drifted; `--revert` with nothing to revert says that the
+comparison is incomplete and exits 0, as for any resource it could not compare.
+When the cluster is in another stack, or cdkd does not manage it, drift reports
+the change on the instance; `--revert` refuses it there and names the cluster, so
+change it back on the cluster. The same applies when the cluster's record holds no baseline value for the
+setting. An instance that AWS reports outside any cluster, such as one restored
+from a snapshot, is compared as usual, even if its template names a cluster.
+What an instance can set for itself, such as its class, parameter group or
+promotion tier, is compared as usual too, and so is Enhanced Monitoring, which can
+also be managed on the cluster. RDS shows `AutoMinorVersionUpgrade` on a cluster as on only when all its
+instances have it on. `--revert` therefore leaves the cluster's own value to you.
+It reverts an instance's, and says so if that changed the cluster of the same stack
+away from its recorded value.
+
 An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
 template sets it. AWS reports the group's last deployment there, so every
 CodeDeploy deployment, including the one `--update-policy` starts for a Lambda
@@ -463,6 +486,15 @@ An on-demand read limit (`ReadOnDemandThroughputSettings`) of a global table
 replica outside the deploy Region, or of its index, is compared only when your
 template declares it. A declared limit that was removed in AWS shows as
 `MaxReadRequestUnits: -1`, which means no limit.
+
+The tags of a global table replica's stream (`ReplicaStreamSpecification.Tags`)
+and its `GlobalTableSettingsReplicationMode` are compared only when your template
+declares them. A stream that was turned off and on again outside the stack is a
+new one without tags, so its declared tags are reported and `--revert` adds them.
+Drift reads stream tags with `dynamodb:ListTagsOfResource`; where that call fails,
+they are listed as not compared.
+Where the declared value holds a secret and the baseline was written by an older
+cdkd, the member is not compared until a deploy that changes the table records it.
 
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,

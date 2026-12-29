@@ -205,7 +205,7 @@ export function redactByPath(
     // unchanged resources have no plaintext to value-scan.
     const keep = templateLiteralElementKeeper(source, rules, secrets);
     const derivedElement = source.some((element) => holdsDerivedSecret(element, secrets));
-    const key = identityKeyFor(bag, source);
+    const key = identityKeyFor(bag, source, rules.listKeys);
     if (key !== undefined) {
       const sourceIndexById = new Map<string, number>();
       source.forEach((item, i) => {

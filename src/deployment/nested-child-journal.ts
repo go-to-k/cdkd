@@ -1,4 +1,8 @@
-import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import type { RestoredRecords } from '../types/rollback-journal.js';
+import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
+import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER, stillRestored } from '../state/newer-ids.js';
+import { restoredByReplay } from './rollback-executor/restored-records.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -15,10 +19,8 @@ import {
 import { OtherStackMembers } from './other-stack-members.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
-import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import {
   completedReplayEntries,
-  journalOpBags,
   journaledOrphanPrintingBag,
   maskEventTextWithBoundBags,
   stackSecretNamesMasker,
@@ -27,12 +29,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import type { LockManager } from '../state/lock-manager.js';
 import type { Logger } from '../types/config.js';
-import type {
-  ResourceState,
-  StackOrphanRecord,
-  StackState,
-  SupersededResourceRecord,
-} from '../types/state.js';
 import {
   recordsToReplay,
   supersededAfterRollback,
@@ -40,21 +36,20 @@ import {
   withoutSuperseded,
 } from './superseded-resources.js';
 import { withoutUnheldVersions } from './same-content-versions.js';
-import { segmentCleanupOptions } from './rollback-executor/replay-moved-id-cleanup.js';
 import {
-  isMarkFor,
-  journalOpPhysicalId,
-  retainedOldPhysicalId,
-  type ImportedResourceMark,
-  splitImportedOps,
-  type JournalOpIdentitySource,
-  type RollbackJournalSegment,
-} from '../types/rollback-journal.js';
+  noteSavedReads,
+  segmentCleanupOptions,
+} from './rollback-executor/replay-moved-id-cleanup.js';
+import { splitImportedOps, type RollbackJournalSegment } from '../types/rollback-journal.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
   importableOutputs,
   orphansAfterRollback,
   stackInstanceIdCarriedFrom,
+  type ResourceState,
+  type StackOrphanRecord,
+  type StackState,
+  type SupersededResourceRecord,
 } from '../types/state.js';
 import {
   refuseMalformedOrphanRecords,
@@ -64,11 +59,9 @@ import {
 import {
   replayFailedOperations,
   replayRollback,
-  type CompletedOperation,
   type RollbackExecutorContext,
 } from './rollback-executor.js';
-import { createOpMasker } from './rollback-executor/names.js';
-import { noteRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
+import { noteSegmentCarry } from './rollback-executor/segment-carry.js';
 import { makeForeignHolderScan } from './rollback-executor/journaled-orphans.js';
 import { snapshotSegmentSurvivors } from './rollback-executor/replaced-survivor.js';
 import { RollbackInlinePolicyWriters } from './inline-policy-claims.js';
@@ -107,7 +100,7 @@ import {
 } from '../provisioning/providers/create-token-ledger.js';
 import {
   childFailedOpLeftWarning,
-  childRecreateStamp,
+  childJournalStamps,
   dropHandledChildFailedOps,
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
@@ -118,6 +111,7 @@ import {
   restoreNestedStackTags,
 } from './nested-pending-snapshot.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
+import { retainedCopiesKeeper } from './rollback-executor/retained-copies.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 import {
   replayDeleteMarks,
@@ -136,92 +130,13 @@ export function nestedChildStackName(parentStackName: string, logicalId: string)
   return `${parentStackName}~${logicalId}`;
 }
 
-export function displacedPhysicalIdShown(
-  op: DisplacedOp,
-  logger: Logger,
-  physicalId: string | undefined = journalOpPhysicalId(op),
-  idType: unknown = op.resourceType
-): string | undefined {
-  if (physicalId === undefined) return undefined;
-  const masker = createOpMasker(logger, new Map());
-  for (const properties of journalOpBags(op)) {
-    if (properties === undefined) continue;
-    masker.addNamed({
-      resourceType: op.resourceType,
-      properties,
-      logicalId: op.logicalId,
-      physicalIds: [physicalId],
-    });
-  }
-  return displaySafe(String(masker.mask(String(displayPhysicalId(idType, physicalId)))));
-}
-
-export type DisplacedOp = JournalOpIdentitySource & {
-  properties?: Record<string, unknown> | undefined;
-  attemptedProperties?: Record<string, unknown> | undefined;
-  previousState?:
-    | {
-        properties?: unknown;
-        physicalId?: unknown;
-        resourceType?: unknown;
-      }
-    | undefined;
-};
-
-export function displacedOpClause(
-  op: DisplacedOp,
-  marks: readonly ImportedResourceMark[],
-  logger: Logger
-): string {
-  const retainedOld = retainedOldPhysicalId(op);
-  if (retainedOld !== undefined && marks.some((m) => isMarkFor(m, op))) {
-    const shownOld = displacedPhysicalIdShown(
-      op,
-      logger,
-      retainedOld,
-      op.previousState?.resourceType ?? op.resourceType
-    );
-    const kept =
-      op.oldResourceRetained === true
-        ? 'but kept it (UpdateReplacePolicy: Retain)'
-        : op.oldResourceMaySurvive === 'deferred'
-          ? 'and may have kept it (its delete waits for the deploy to succeed)'
-          : op.oldResourceMaySurvive !== undefined
-            ? 'and may have kept it (its delete was not confirmed)'
-            : 'and may have kept it (the journal records no verdict)';
-    return (
-      `replaced ${shownOld} ${kept}; cdkd import adopted the replacement, so ${shownOld} ` +
-      `is left untracked`
-    );
-  }
-  const shownId = displacedPhysicalIdShown(op, logger);
-  return shownId !== undefined
-    ? `recorded ${shownId}, which cdkd import has since replaced under this id`
-    : 'recorded no physical id, and cdkd import has since put another resource under this id';
-}
-
-/** The event carries no physical id: it would point a cleanup pass at a resource no record names. */
-export function recordDisplacedSkips(
-  recordEvent: RollbackExecutorContext['recordEvent'],
-  stackName: string,
-  ops: ReadonlyArray<
-    Pick<CompletedOperation, 'logicalId' | 'resourceType' | 'changeType' | 'provisionedBy'>
-  >
-): void {
-  for (const op of ops) {
-    recordEvent?.({
-      eventType: 'ROLLBACK_RESOURCE_SKIPPED',
-      stackName,
-      operation: op.changeType,
-      logicalId: op.logicalId,
-      resourceType: op.resourceType,
-      ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-      reason:
-        'cdkd import has since put another resource under this logical id, so the op was not ' +
-        'reverted; check the resource it recorded by hand',
-    });
-  }
-}
+export {
+  displacedOpClause,
+  displacedPhysicalIdShown,
+  recordDisplacedSkips,
+  type DisplacedOp,
+} from './nested-child-displaced.js';
+import { displacedOpClause, recordDisplacedSkips } from './nested-child-displaced.js';
 
 export function revertedNestedRowIds(
   ops: ReadonlyArray<{ logicalId: string; resourceType: string; changeType: string }>
@@ -413,19 +328,27 @@ async function readOwnRecord(
   return undefined;
 }
 
-/** Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled. */
+/**
+ * Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled, bar
+ * those a rollback proved put back. `restoredBy`: the ones this run's replay of a newer segment did.
+ */
 export function newerJournalIds(
   all: readonly RollbackJournalSegment[],
-  segment: RollbackJournalSegment
+  segment: RollbackJournalSegment,
+  records: Readonly<Record<string, ResourceState>>,
+  restoredBy: (newer: RollbackJournalSegment) => RestoredRecords | undefined = () => undefined
 ): Set<string> {
   const at = all.indexOf(segment);
-  return new Set([
-    ...(segment.supersededLogicalIds ?? []),
-    ...(at < 0 ? [] : all.slice(at + 1)).flatMap((newer) => [
-      ...newer.operations.map((op) => op.logicalId),
-      ...(newer.supersededLogicalIds ?? []),
-    ]),
-  ]);
+  let left = NOTHING_NEWER;
+  for (const newer of at < 0 ? [] : all.slice(at + 1).reverse()) {
+    left = newerIdsLeftBy(
+      newer,
+      newerIdsOf(newer, left, records),
+      left,
+      restoredBy(newer) ?? stillRestored(newer.ownRestoredRecords, records)
+    );
+  }
+  return newerIdsOf(segment, left, records);
 }
 
 /**
@@ -613,8 +536,7 @@ async function revertNestedChildScoped(args: {
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
     recordStackAccessKeys({ resources: stateResources });
     recordStackAccessKeys(supersededHost);
-    // Use the oldest segment that CARRIES a snapshot: segments[0] may be the child's own failure
-    // segment, which has none.
+    // The oldest segment that CARRIES a snapshot: segments[0] may be the child's own failure.
     const snapshot = segments.find((s) => s.previousOutputs);
     const restoredOutputs = snapshot?.previousOutputs;
     const restoredReads = segments.find((s) => s.previousCrossStackReads)?.previousCrossStackReads;
@@ -623,6 +545,7 @@ async function revertNestedChildScoped(args: {
     let restoring = false;
     let revertedClean = false;
     let reverts: RevertWriteMarks | undefined;
+    let marksStale = false;
     // The marker comes from `base` at each save: a copy taken here would write back a dropped one.
     const {
       skippedOutputs: _dropped,
@@ -674,9 +597,21 @@ async function revertNestedChildScoped(args: {
     });
     const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
     let displacedUnsaved = false;
+    const evidence = withLeftLiveReads(
+      recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver),
+      ctx.stateBackend,
+      { stackName: childStackName, region, logger, host: supersededHost, stateResources },
+      () => saver.declined(),
+      () => (readsUnsaved = true)
+    );
+    let readsUnsaved = false;
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
+      readsUnsaved = false;
+      await evidence.save();
+      // The state save may drop the record that is the only other note of what was left live.
+      if ((displacedUnsaved = readsUnsaved)) return;
       await saver.save();
     };
 
@@ -748,13 +683,13 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
-    execCtx.beforeRevert = revertGate(
-      () => reverts,
-      async () => {
-        await save();
-        return !displacedUnsaved && saver.persisted();
-      },
-      childStackName
+    const saveLanded = async (): Promise<boolean> => {
+      await save();
+      return !displacedUnsaved && saver.persisted();
+    };
+    Object.assign(
+      execCtx,
+      revertGate(() => reverts, saveLanded, childStackName)
     );
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
@@ -799,15 +734,24 @@ async function revertNestedChildScoped(args: {
     const revisionMoves: RevisionMoves = run.childMoves?.get(childStackName) ?? new Map();
     const saved = (): boolean => saver.persisted() && !displacedUnsaved;
     const stamps = { backend: ctx.stateBackend, stackName: childStackName, region, logger, saved };
+    const keepRetained = retainedCopiesKeeper(stamps, execCtx, () =>
+      saved()
+        ? { resources: stateResources, base, superseded: supersededHost, minted: mintedOrphans }
+        : undefined
+    );
     run.childMoves?.set(childStackName, revisionMoves);
+    evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
+    noteSavedReads(supersededHost, journal?.segments ?? []);
+    const restoredNow = new Map<RollbackJournalSegment, RestoredRecords>();
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
-      addRestoredMoves(revisionMoves, segment.restoredMoves);
-      const newerIds = newerJournalIds(journal?.segments ?? [], segment);
-      noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
+      evidence.replaying(revisionMoves, segment);
+      const newerIds = newerJournalIds(journal?.segments ?? [], segment, stateResources, (newer) =>
+        restoredNow.get(newer)
+      );
+      noteSegmentCarry(segment, stateResources);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
-      reverts = new RevertWriteMarks(split.replay, stateResources);
       const newerHit = newerReaderHit({
         operations: split.replay,
         failedOperations: failedOps.replay.get(segment) ?? [],
@@ -821,6 +765,7 @@ async function revertNestedChildScoped(args: {
         failures++;
         break;
       }
+      reverts = new RevertWriteMarks(split.replay, stateResources);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -835,11 +780,12 @@ async function revertNestedChildScoped(args: {
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
-                    recordRecreate: childRecreateStamp(stamps, segment, failedOps.entries),
+                    ...childJournalStamps(stamps, segment, failedOps.entries),
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,
-                      base
+                      base,
+                      segment
                     ),
                   };
                   const below =
@@ -856,7 +802,12 @@ async function revertNestedChildScoped(args: {
                         )
                     ));
                   if (below && !saver.persisted()) await save();
-                  if (below && saver.persisted() && !displacedUnsaved) {
+                  if (
+                    below &&
+                    saver.persisted() &&
+                    !displacedUnsaved &&
+                    (await evidence.saveReads())
+                  ) {
                     await dropHandledChildFailedOps({
                       stateBackend: ctx.stateBackend,
                       childStackName,
@@ -891,6 +842,7 @@ async function revertNestedChildScoped(args: {
           )
         )
       );
+      marksStale = reverts.settle(stateResources) || marksStale;
       failures += result.failures;
       warnings += result.warnings + split.displaced.length;
       recordDisplacedSkips(execCtx.recordEvent, childStackName, split.displaced);
@@ -903,6 +855,10 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      restoredNow.set(segment, restoredByReplay(segment, stateResources));
+      if (!(await keepRetained(segment))) failures++;
+      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
+      if (failures > 0) break;
     }
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
@@ -936,8 +892,16 @@ async function revertNestedChildScoped(args: {
     const recreatedSettled = restoring && execCtx.deleteMarks?.dropRecreated?.() === true;
     await save();
     saver.throwIfDeclined();
+    if (readsUnsaved) {
+      refuse(
+        'what its revert left in AWS reading an id a custom resource moved off could not be saved to the rollback journal, so its state was not saved.'
+      );
+    }
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (marksStale && !saver.persisted()) {
+      refuse('its state, naming properties it did not send as unsettled, was not saved again.');
     }
     if (recreatedSettled && !saver.persisted()) {
       refuse('its state, naming the resources it re-created as live, was not saved.');

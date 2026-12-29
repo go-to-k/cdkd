@@ -1,3 +1,5 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
+import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
@@ -32,6 +34,7 @@ import {
 import {
   type ResourceNotFound,
   DriftReadRefusedError,
+  IncompleteReadError,
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -99,8 +102,28 @@ export async function runDriftForStack(
     stackInstanceIdOf(result.state, displayStackName(stackName)),
     result.state
   );
-  return await withStackScope(namingScope, async () => {
+  const inScope = (run: () => Promise<StackDriftReport>): Promise<StackDriftReport> =>
+    withStackScope(namingScope, () =>
+      withJournaledBaselines(
+        result.state,
+        async () => {
+          try {
+            return await stateBackend.loadRollbackJournal(stackName, region);
+          } catch (err) {
+            // --accept and --revert write what this finds.
+            if (malformedRecordMode === 'refuse') throw err;
+            getLogger().warn(
+              safeMsg`${displayStackName(stackName)}: the rollback journal could not be read (${describeAwsFailure(err).summary}), so a resource without a recorded baseline is compared with its template values alone.`
+            );
+            return null;
+          }
+        },
+        run
+      )
+    );
+  return await inScope(async () => {
     const outcomes: DriftOutcome[] = [];
+    const unfinishedCreates: string[] = [];
     const state: StackState = result.state;
     const logger = getLogger();
 
@@ -249,6 +272,19 @@ export async function runDriftForStack(
         continue;
       }
 
+      if (isUnfinishedCreateRow(resource)) {
+        const childName = nestedChildStackName(stackName, logicalId);
+        const unfinished =
+          safeMsg`${logicalId}: the create of this nested stack never finished, ` +
+          (nestedChildRecord(childName, region) === 'missing'
+            ? 'and it has no state record, so nothing in it is checked. '
+            : 'so the resources its state records, checked under its own name, may not be all it holds. ') +
+          `A deploy has to finish it first.`;
+        logger.warn(unfinished);
+        unfinishedCreates.push(unfinished);
+        outcomes.push({ kind: 'unsupported', logicalId, resourceType: resource.resourceType });
+        continue;
+      }
       if (resource.resourceType === NESTED_STACK_RESOURCE_TYPE) {
         const child = nestedChildRecord(nestedChildStackName(stackName, logicalId), region);
         if (child === 'selected') {
@@ -355,7 +391,8 @@ export async function runDriftForStack(
               resource.physicalId,
               logicalId,
               resource.resourceType,
-              resource.properties ?? {}
+              resource.properties ?? {},
+              { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
             );
             readReturned = true;
             noteReadReturned();
@@ -414,6 +451,7 @@ export async function runDriftForStack(
             ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
             ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
             ...(notComparedPolicyArns && { notComparedPolicyArns }),
+            ownStackResources: state.resources,
           });
         } catch (err) {
           // Cloud Control can signal a missing READ handler by throwing instead of returning
@@ -429,6 +467,17 @@ export async function runDriftForStack(
               kind: 'unsupported',
               logicalId,
               resourceType: resource.resourceType,
+            });
+            return;
+          }
+          if (err instanceof IncompleteReadError) {
+            noteReadReturned();
+            outcomes.push({
+              kind: 'notCompared',
+              logicalId,
+              resourceType: resource.resourceType,
+              notComparedCause: 'incompleteRead',
+              unreadKeys: err.missingKeys,
             });
             return;
           }
@@ -469,7 +518,11 @@ export async function runDriftForStack(
     flushPolicyReads(Number.POSITIVE_INFINITY);
     restoreEntryOrder(outcomes, walkStart, entries);
 
-    const warnings = [...crossStackWarnings, ...warnIfPreV10BaselineGap(state, outcomes, logger)];
+    const warnings = [
+      ...crossStackWarnings,
+      ...unfinishedCreates,
+      ...warnIfPreV10BaselineGap(state, outcomes, logger),
+    ];
 
     return {
       stackName,

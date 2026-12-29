@@ -1,17 +1,19 @@
 import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import type { StackState } from '../types/state.js';
+import type { ResourceState, StackState } from '../types/state.js';
 import type { StateBackendConfig } from '../types/config.js';
 import type {
   ImportedResourceMark,
   RollbackJournal,
   RollbackJournalSegment,
   RestoredMoves,
+  HeldCopies,
+  RestoredRecords,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
 import { stackLockEpoch } from './stack-lock-epochs.js';
 import type { StackInstanceIdentity } from './stack-instance-id.js';
-import type { FailedOperation } from '../deployment/rollback-executor.js';
+import type { CompletedOperation, FailedOperation } from '../deployment/rollback-executor.js';
 import { getLogger } from '../utils/logger.js';
 import {
   createTokenLedgerKey,
@@ -126,8 +128,10 @@ import {
   setRollbackJournalFailedOperations,
   dropRollbackJournalFailedOperations,
   rewriteRollbackJournalFailedOperations,
+  rewriteRollbackJournalOperations,
   reduceRollbackJournalToFailedOperations,
   popRollbackJournalSegment,
+  addRollbackJournalEvidence,
   markRollbackJournalSuperseded,
   markRollbackJournalImported,
   dropRollbackJournalSegments,
@@ -763,9 +767,10 @@ export class S3StateBackend {
     stackName: string,
     region: string,
     segment: RollbackJournalSegment,
-    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
+    saved?: () => Readonly<Record<string, ResourceState>>
   ): Promise<void> {
-    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled);
+    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled, saved);
   }
 
   setRollbackJournalFailedOperations(
@@ -802,6 +807,14 @@ export class S3StateBackend {
     return rewriteRollbackJournalFailedOperations.call(this, stackName, region, rewrite);
   }
 
+  rewriteRollbackJournalOperations(
+    stackName: string,
+    region: string,
+    rewrite: (op: CompletedOperation, segment: RollbackJournalSegment) => CompletedOperation
+  ): Promise<number> {
+    return rewriteRollbackJournalOperations.call(this, stackName, region, rewrite);
+  }
+
   reduceRollbackJournalToFailedOperations(
     stackName: string,
     region: string,
@@ -819,13 +832,24 @@ export class S3StateBackend {
     );
   }
 
+  addRollbackJournalEvidence(
+    stack: string,
+    region: string,
+    evidence: Parameters<typeof addRollbackJournalEvidence>[2],
+    at?: { timestamp: number; runId?: string }
+  ): Promise<void> {
+    return addRollbackJournalEvidence.call(this, stack, region, evidence, at);
+  }
+
   popRollbackJournalSegment(
     stack: string,
     region: string,
     moves?: RestoredMoves,
-    regeneratedSecrets?: Iterable<string>
+    secrets?: Iterable<string>,
+    held?: HeldCopies,
+    restored?: RestoredRecords
   ): Promise<number> {
-    return popRollbackJournalSegment.call(this, stack, region, moves, regeneratedSecrets);
+    return popRollbackJournalSegment.call(this, stack, region, moves, secrets, held, restored);
   }
 
   markRollbackJournalSuperseded(

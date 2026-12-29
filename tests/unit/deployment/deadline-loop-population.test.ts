@@ -104,6 +104,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "releases a create's place in line where no deadline does; waits for and sends nothing",
   },
+  'src/provisioning/lambda-policy-turn.ts': {
+    count: 1,
+    reason: "releases a policy change's place in line; waits for and sends nothing",
+  },
   'src/provisioning/cloud-control/companion-read-deadline.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
@@ -180,6 +184,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'rollback, outside any resource deadline',
   },
+  'src/deployment/rollback-executor/recreated-copy-read.ts': {
+    count: 1,
+    reason: 'rollback, outside any resource deadline',
+  },
   'src/deployment/rollback-executor/replaced-survivor.ts': {
     count: 4,
     reason: 'rollback, outside any resource deadline',
@@ -228,6 +236,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the resend after sleepWithinDeadline, which ends the loop at the deadline',
   },
+  'src/provisioning/lambda-policy-turn.ts': {
+    count: 1,
+    reason: "the resend after deadlineRetrySleep, which ends the loop at the deadline; the first send may be an update's add after its remove, which must still run",
+  },
   'src/deployment/retry.ts': {
     count: 1,
     reason: "withRetry's own resend; stopAtResourceDeadline is fenced by its own test below",
@@ -246,6 +258,7 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/deployment/deploy-engine/create-over-leftover.ts': { count: 1, reason: "re-sends the refused create once this resource's own leftover is deleted; nothing undone" },
   'src/deployment/deploy-engine/signal-receiver.ts': { count: 3, reason: "engine-level, not under a per-resource deadline" },
   'src/deployment/refused-undo.ts': { count: 1, reason: "re-sends the refused update with less to undo; checks the deadline first" },
+  'src/provisioning/cc-moot-removals.ts': { count: 1, reason: "re-sends the refused update without removals AWS already holds; checks the deadline first" },
   'src/provisioning/cloud-control/datasync-secret-move.ts': { count: 1, reason: "re-sends the refused update without a KMS key DataSync cannot use; checks the deadline first" },
   'src/provisioning/cloud-control/delete.ts': { count: 2, reason: "the compensation's reEnable callbacks, which deleteWithProtectionCompensation runs keep-going" },
   'src/provisioning/cloud-control/model-dependent-deletes.ts': { count: 1, reason: "a read (readLive), not a write" },
@@ -255,6 +268,7 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/provisioning/providers/asg/delete.ts': { count: 2, reason: "scales in, then retries the refused delete; reEnableLaunchedInstance is the compensation's reEnable callback (run keep-going)" },
   'src/provisioning/providers/cloudtrail/tags.ts': { count: 1, reason: "forward tag diff: removes dropped keys, adds desired ones" },
   'src/provisioning/providers/cloudtrail/update.ts': { count: 1, reason: "Stop and Start are alternate branches applying the desired IsLogging" },
+  'src/provisioning/providers/cognito/password-validity-send.ts': { count: 1, reason: "re-sends the refused update with the other of two members, once; nothing was written" },
   'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, reason: "re-sends a refused detach inside the swap's own wait" },
   'src/provisioning/providers/ec2/instance-apply.ts': { count: 1, reason: "starts again an instance cdkd left stopped earlier, whose change failed before any stop of this call (the swap's own recovery handles its stop)" },
   'src/provisioning/providers/ec2/instance-lifecycle.ts': { count: 2, reason: "remove and associate are alternate branches applying the desired profile; the compensation's reEnable callback (run keep-going)" },
@@ -281,6 +295,7 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/provisioning/providers/servicediscovery/service.ts': { count: 1, reason: "retries the delete after the instances drain" },
   'src/provisioning/providers/stepfunctions/update.ts': { count: 1, reason: "resends the update without refused restored configs" },
   'src/provisioning/surviving-holders.ts': { count: 2, reason: "writes another holder's value in place of a delete; nothing undone" },
+  'src/provisioning/system-tags.ts': { count: 1, reason: "resends the refused update with the live aws: tags; nothing undone" },
 };
 
 const LOOP_HEAD = /^[ \t]*(for\s*\(|while\s*\(|do\s*\{)/gm;

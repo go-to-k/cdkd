@@ -93,6 +93,19 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
     expect(sentInput().xrayEnabled).toBe(false);
   });
 
+  it('says that it left out a name it did not change (go-to-k/cdkd#9626)', async () => {
+    const recorded = { ...base, Name: 'n-{{resolve:secretsmanager:s}}' };
+    const desired = { ...base, Name: 'n-hunter22' };
+    const leftOut = async (...changed: string[]) =>
+      (
+        await provider.update('L', 'api-1', TYPE, desired, recorded, {
+          changedProperties: new Set(changed),
+        })
+      ).leftOutProperties;
+    expect(await leftOut('Tags')).toEqual(['Name']);
+    expect(await leftOut('Name')).toBeUndefined();
+  });
+
   it('leaves xrayEnabled off the call when neither side declares it', async () => {
     await provider.update('L', 'api-1', TYPE, { ...base, QueryDepthLimit: 3 }, base);
     expect(sentInput()).not.toHaveProperty('xrayEnabled');

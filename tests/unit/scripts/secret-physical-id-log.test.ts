@@ -469,6 +469,7 @@ describe('check-secret-physical-id-log (go-to-k/cdkd#6716)', () => {
         const { props, bag } = shapes(row);
         const refreshed = redactForState(bag, {
           provenance: 'state-baseline',
+          resourceType: undefined,
           secrets: new Map<string, string>(),
           source: props,
         });

@@ -141,9 +141,53 @@ export const KEPT_REFUSALS_8593: Readonly<
     verdict: 'unsettled',
     why: 'KnowledgeBase (new Quick Suite type, DataSourceArn + its own Permissions/AccessControlConfiguration) has no documented statement whether creating it grants principals on the referenced data source (UpdateDataSourcePermissions); no SDK provider; keep refused',
   },
-  'AWS::RDS::DBInstance AWS::RDS::DBCluster': {
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster AssociatedRoles': {
     verdict: 'unsettled',
-    why: '30 keys over Aurora and Multi-AZ clusters: a member CreateDBInstance/ModifyDBInstance interacts with cluster-level settings (monitoring, insights, auto minor upgrade, storage) that DescribeDBClusters reports; cannot establish per key that no instance call moves the cluster value.',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster AutoMinorVersionUpgrade': {
+    verdict: 'writer',
+    why: "Measured on an Aurora PostgreSQL member: ModifyDBInstance accepts it and the cluster's AutoMinorVersionUpgrade follows, off and on (2026-12-28, one member; what a second member reads is not measured).",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster DBInstanceParameterGroupName': {
+    verdict: 'unsettled',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster DeleteAutomatedBackups': {
+    verdict: 'unsettled',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster Domain': {
+    verdict: 'unsettled',
+    why: 'Measured on an Aurora PostgreSQL member only with an IAM role that does not exist: ModifyDBInstance refuses that and the cluster stays as it was, which does not show what a usable directory and role do.',
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster DomainIAMRoleName': {
+    verdict: 'unsettled',
+    why: 'Measured on an Aurora PostgreSQL member only with a role that does not exist and no domain: ModifyDBInstance accepts that and the cluster stays as it was, which does not show what a real role does.',
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster Engine': {
+    verdict: 'unsettled',
+    why: 'Measured on an Aurora PostgreSQL member only with the engine it already had: ModifyDBInstance accepts that and the cluster stays as it was, which does not show what a change does.',
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster EngineLifecycleSupport': {
+    verdict: 'unsettled',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster MasterUserSecret': {
+    verdict: 'unsettled',
+    why: "ModifyDBInstance refuses to manage the password on an Aurora PostgreSQL member, but the cluster's own revert can send a KMS key that RDS refuses to change on a managed secret, which fails its other keys in the same call.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster MasterUsername': {
+    verdict: 'unsettled',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster MonitoringInterval': {
+    verdict: 'unsettled',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster MonitoringRoleArn': {
+    verdict: 'unsettled',
+    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
   },
   'AWS::RDS::GlobalCluster AWS::RDS::DBCluster': {
     verdict: 'writer',

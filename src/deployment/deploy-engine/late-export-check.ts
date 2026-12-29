@@ -68,11 +68,15 @@ export function exportsToCompareAfterUpdates(
 ): readonly AffectedExport[] {
   const late = engine.replacementRun.lateExports;
   if (late?.replacedLate !== true) return deferred;
-  const listed = new Set(deferred.map((entry) => entry.exportName));
+  // A late replacement is refused even where the plan would only have warned.
+  const compared = late.unmoved.filter((entry) => entry.comparable);
+  const strict = new Set(compared.map((entry) => entry.exportName));
+  const kept = deferred.filter((entry) => !entry.warnOnly || !strict.has(entry.exportName));
+  const listed = new Set(kept.map((entry) => entry.exportName));
   return [
-    ...deferred,
-    ...late.unmoved
-      .filter((entry) => entry.comparable && !listed.has(entry.exportName))
+    ...kept,
+    ...compared
+      .filter((entry) => !listed.has(entry.exportName))
       .map(({ exportName, value, respelledRefs }): AffectedExport => ({
         exportName,
         reason: 'deferred',

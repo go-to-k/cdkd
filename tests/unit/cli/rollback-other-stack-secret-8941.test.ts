@@ -3,6 +3,7 @@
  * redacted record this stack no longer manages. Driven through the real command and executor.
  */
 import { expect, it, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -65,6 +66,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -168,26 +170,28 @@ async function run(
       listStacks,
       listRawKeys: async () => [],
       getState,
-      loadRollbackJournal: async () => ({
-        journalVersion: 1,
-        stackName: STACK,
-        region: REGION,
-        segments: segments
-          .filter((operations) => operations.length > 0)
-          .map((operations, i) => ({
-            timestamp: 1000 + i,
-            runId: `r${i}`,
-            reason: 'no-rollback-failure',
-            initialDeploy: false,
-            operations,
-          })),
+      ...rollbackJournalFake({
+        loadRollbackJournal: async () => ({
+          journalVersion: 1,
+          stackName: STACK,
+          region: REGION,
+          segments: segments
+            .filter((operations) => operations.length > 0)
+            .map((operations, i) => ({
+              timestamp: 1000 + i,
+              runId: `r${i}`,
+              reason: 'no-rollback-failure',
+              initialDeploy: false,
+              operations,
+            })),
+        }) as RollbackJournal,
+        popRollbackJournalSegment: async () => 0,
+        dropRollbackJournalSegments: async () => 1,
+        setRollbackJournalFailedOperations: async () => {},
+        deleteRollbackJournal: async () => true,
       }),
       saveState,
-      popRollbackJournalSegment: async () => 0,
-      dropRollbackJournalSegments: async () => 1,
-      setRollbackJournalFailedOperations: async () => {},
       deleteState: async () => {},
-      deleteRollbackJournal: async () => {},
     },
     lockManager: { acquireLockWithRetry: async () => {}, releaseLock: async () => {} },
     awsClients: {},

@@ -107,6 +107,11 @@ parameter keep theirs, and `cdkd drift` stays clean.
    Then `cdkd diff --tags` must preview, and `cdkd deploy -t` apply, a
    `CdkdFlagTag` REPLACING the stack's own tags (`CdkdStackTag` untagged), and
    `cdkd drift` stays clean (go-to-k/cdkd#6886).
+   Last, with `CDKD_TEST_LOOKUP_ARM=1`, deploy adds a Route 53 hosted zone and an
+   APS workspace, and a second deploy changes the stack tags while
+   `AWS_ENDPOINT_URL_CLOUDFORMATION` points at an unreachable endpoint, so every
+   `DescribeType` lookup fails. Both must carry the new stack tags, and a diff
+   with live lookups must find no change (go-to-k/cdkd#9603).
 6. `cdkd destroy --force`.
 7. Redeploy as the role with only `ec2:CreateTags` denied (above), assert each
    EC2 create was re-sent untagged and warned, then `cdkd destroy --force` and

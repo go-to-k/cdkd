@@ -3,6 +3,7 @@ import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as batch from 'aws-cdk-lib/aws-batch';
+import * as ce from 'aws-cdk-lib/aws-ce';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as elb from 'aws-cdk-lib/aws-elasticloadbalancing';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
@@ -13,6 +14,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
+import * as emrserverless from 'aws-cdk-lib/aws-emrserverless';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -31,6 +33,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
+import { addPolicies } from './policies.ts';
 
 const NAME = 'CdkdDriftNoSnapshotSpellings';
 const ZONE = 'cdkd-drift-no-snapshot.example.internal';
@@ -745,6 +748,20 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       },
     });
 
+    new emrserverless.CfnApplication(this, 'ServerlessApp', {
+      name: NAME,
+      releaseLabel: 'emr-7.5.0',
+      type: 'SPARK',
+      autoStopConfiguration: { enabled: true, idleTimeoutMinutes: 10 },
+    });
+    new ce.CfnAnomalyMonitor(this, 'CostMonitor', {
+      monitorName: NAME,
+      monitorType: 'CUSTOM',
+      monitorSpecification: JSON.stringify({
+        Tags: { Key: 'team', Values: ['cdkd-integ'], MatchOptions: null },
+      }),
+    });
+
     const vault = new backup.CfnBackupVault(this, 'Vault', { backupVaultName: NAME });
     new backup.CfnBackupPlan(this, 'BackupPlan', {
       backupPlan: {
@@ -762,5 +779,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         ],
       },
     });
+
+    addPolicies(this, NAME);
   }
 }

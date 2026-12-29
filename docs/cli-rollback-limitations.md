@@ -185,6 +185,18 @@ copy as before.
 So when the deploy kept the old resource, both copies survive the rollback,
 and the state record names the old one.
 
+When the rollback does not put that kept old copy back as the record (a later
+deploy left the record on another copy or removed it, `--orphan` names the
+resource, or a newer copy is held for its readers), cdkd lists the old copy in
+the stack's `retained.json` before it removes the journal entry, and warns with
+its physical ID. cdkd never deletes it, a destroy included: delete it by hand
+once you no longer need its data, or adopt it with `cdkd import`. A later
+destroy or deploy that keeps or takes back another copy of the resource leaves
+that entry; a whole-stack `cdkd state orphan` forgets it. If the list cannot be written, the
+rollback fails and keeps the journal, so a re-run writes it. The same holds
+for a nested stack's records that no parent run replays, before cdkd
+discards them.
+
 A copy that keeps a fixed name still holds it after the rollback, so the next
 deploy that asks for that name is refused. The refusal says that this stack's
 event history records the kept copy under that name. If the holder is that copy
@@ -292,6 +304,11 @@ cdkd rollback MyStack --revert-failed
 
 After an automatic rollback that finished there is nothing left to revert, so
 a plain rollback is not refused.
+
+The exception is a run that was creating the nested stack: a plain rollback is
+not refused. It leaves what the nested stack made, and `--revert-failed` deletes
+it; see
+[A nested stack whose create did not finish](cli-destroy-edge-cases.md#a-nested-stack-whose-create-did-not-finish).
 
 A few failed operations have to wait for others, or for AWS to finish. The
 rollback of the parent leaves such an operation as it is, exits `2`, and prints

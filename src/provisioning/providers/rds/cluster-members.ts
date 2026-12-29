@@ -2,6 +2,7 @@ import { type DBCluster, type ModifyDBClusterCommandInput } from '@aws-sdk/clien
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { UpdateContext } from '../../../types/resource.js';
+import { replayStaysOnNewMajor } from '../db-transition.js';
 import { isModifyNotAvailableRefusal } from '../db-instance-modify-retry.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
 import {
@@ -99,6 +100,9 @@ export function clusterModifyBackfillMembers(
   const members: ClusterBackfillMembers = {};
   for (const key of CLUSTER_BACKFILL_STRING_MEMBERS) {
     if (changed(key)) members[key] = properties[key] as string;
+  }
+  if (replayStaysOnNewMajor(properties, previousProperties, context)) {
+    delete members.DBClusterParameterGroupName;
   }
   if (changed('CopyTagsToSnapshot')) {
     members.CopyTagsToSnapshot = properties['CopyTagsToSnapshot'] as boolean;

@@ -9,7 +9,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import {
-  collectConditionTargets,
   collectRefTargets,
   unknownConditionNames,
 } from '../../../deployment/unknown-conditions.js';
@@ -39,6 +38,7 @@ import { STABLE_PSEUDO_PARAMETERS } from './trust.js';
 import { previewBindingRefusals } from './binding-refusals.js';
 import { SSM_VALUE_PARAMETER_PREFIX, type MayWriteSsm } from './run-written-ssm.js';
 import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
+import { conditionsReadingOnly } from '../../../utils/condition-reads.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
@@ -516,32 +516,13 @@ function trustedConditionNames(
   bag: Record<string, boolean>,
   trustedParameters: ReadonlySet<string>
 ): Set<string> {
-  const definitions = (template.Conditions ?? {}) as Record<string, unknown>;
-  const parser = new TemplateParser();
-  const memo = new Map<string, boolean>();
-  const trusted = (name: string, visiting: Set<string>): boolean => {
-    const known = memo.get(name);
-    if (known !== undefined) return known;
-    if (visiting.has(name) || !Object.hasOwn(bag, name) || !Object.hasOwn(definitions, name)) {
-      return false;
-    }
-    visiting.add(name);
-    const definition = definitions[name];
-    const refs = new Set<string>();
-    collectRefTargets(definition, refs);
-    for (const ref of parser.extractReferences(definition)) refs.add(ref);
-    const chained = new Set<string>();
-    collectConditionTargets(definition, chained);
-    const verdict =
-      [...refs].every((ref) => trustedParameters.has(ref) || STABLE_PSEUDO_PARAMETERS.has(ref)) &&
-      [...chained].every((next) => trusted(next, visiting));
-    visiting.delete(name);
-    memo.set(name, verdict);
-    return verdict;
-  };
-  const names = new Set<string>();
-  for (const name of Object.keys(bag)) if (trusted(name, new Set())) names.add(name);
-  return names;
+  const evaluated = Object.entries(template.Conditions ?? {}).filter(([name]) =>
+    Object.hasOwn(bag, name)
+  );
+  return conditionsReadingOnly(
+    Object.fromEntries(evaluated),
+    (name) => trustedParameters.has(name) || STABLE_PSEUDO_PARAMETERS.has(name)
+  );
 }
 
 export const conditionsWithout = (

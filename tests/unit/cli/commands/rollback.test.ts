@@ -358,7 +358,11 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // `skip-failed-noop` row does.
 // 53 -> 55 (go-to-k/cdkd#9435): the `refuse-stale-update` label renders the op's logical id and
 // type.
-const EXPECTED_SAFE_REFERENCES = 55;
+// 55 -> 57 (go-to-k/cdkd#9446): the plan's held-reversal label renders the op's logical id and
+// type.
+// 57 -> 59 (go-to-k/cdkd#9446): the plan's run-time-decided label renders the op's logical id and
+// type.
+const EXPECTED_SAFE_REFERENCES = 59;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of
@@ -861,7 +865,7 @@ describe('rollbackCommand', () => {
       // carries the matching negative control for the template path.
       // `beforeReplace` / `beforeOldDelete` mark the record before an update that replaces the
       // resource deletes it (go-to-k/cdkd#9242).
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(backend.saveState).toHaveBeenCalled();
     expect(backend.popRollbackJournalSegment).toHaveBeenCalled();
@@ -1804,6 +1808,52 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
       expect(handed.some((l) => /final snapshot, then delete/.test(l))).toBe(true);
     }
   );
+
+  it('go-to-k/cdkd#9446: the plan reads the record\'s listed copies, as the run does', async () => {
+    const { getLogger } = await import('../../../../src/utils/logger.js');
+    const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
+    const record = (physicalId: string, dependencies: string[]) => ({
+      physicalId,
+      resourceType: 'AWS::SNS::Topic',
+      properties: {},
+      attributes: {},
+      dependencies,
+      provisionedBy: 'sdk',
+    });
+    installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      getState: vi.fn().mockResolvedValue({
+        state: {
+          version: 8,
+          stackName: 'S',
+          region: 'us-east-1',
+          resources: { R: record('phys-R', []) },
+          supersededResources: [{ logicalId: 'Q', state: record('phys-Q-old', ['R']) }],
+          outputs: {},
+          lastModified: 1,
+        },
+        etag: 'e0',
+      }),
+      loadRollbackJournal: vi.fn().mockResolvedValue({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          {
+            timestamp: 1,
+            reason: 'no-rollback-failure',
+            initialDeploy: false,
+            operations: [
+              { logicalId: 'R', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', physicalId: 'phys-R', properties: {} },
+            ],
+          },
+        ],
+      }),
+    });
+    await rollbackCommand('S', baseOpts).catch(() => undefined);
+    const lines = info.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => /- keep +R\b/.test(l))).toBe(true);
+  });
 
   it('go-to-k/cdkd#8543: completed CREATE, cc-api-routed DocDB cluster: the plan promises the snapshot', async () => {
     const lines = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'completed');

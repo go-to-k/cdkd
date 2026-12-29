@@ -1,3 +1,4 @@
+import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import { withStackScopeBeforeStateRead } from '../../provisioning/resource-name.js';
 import {
@@ -17,7 +18,7 @@ import { ImportProducerRecheck } from './import-producer-recheck.js';
 import { SecretsRunState } from './masking.js';
 import { doDeployWithPrefetch } from './deploy-flow.js';
 import { NoEchoRunState } from './noecho.js';
-import { applyStackTagsToTemplate } from '../../provisioning/stack-tag-targets.js';
+import { prepareStackTags } from '../../provisioning/stack-tag-targets.js';
 import { nonEmptyStackTags } from '../../provisioning/stack-tags.js';
 
 export function deploy(
@@ -40,6 +41,7 @@ export function deploy(
   this.writeOnlySecretSkipAllowed = false;
   this.journalSegmentsAtStart = undefined;
   this.writeAheadRecord = undefined;
+  this.saveRecordNow = undefined;
   this.generatedNameGuard = undefined;
   this.signalReceiver = undefined;
   this.signalReceiverStackId = undefined;
@@ -73,12 +75,15 @@ export async function doDeploy(
     templateResourceTypes(template.Resources).filter((type) => !hasNoRegistrySchema(type))
   );
   const stackTags = nonEmptyStackTags(this.options.stackTags);
-  const stackTagged =
+  const settleStackTags =
     stackTags === undefined
       ? undefined
-      : applyStackTagsToTemplate(template, stackTags, (line) => this.logger.warn(line));
+      : prepareStackTags(template, stackTags, (line) => this.logger.warn(line));
   try {
-    return await doDeployWithPrefetch(this, stackName, template, createOnlyPrefetch, stackTagged);
+    return await withEarlierBaselines(
+      ({ logicalId }) => this.observedCapture.journaledRecordOf(logicalId),
+      () => doDeployWithPrefetch(this, stackName, template, createOnlyPrefetch, settleStackTags)
+    );
   } finally {
     createOnlyPrefetch.cancel();
   }

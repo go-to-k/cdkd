@@ -50,6 +50,7 @@ import {
 import { declaresNoEcho } from '../noecho-declared.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { completeLiveRead } from '../complete-live-read.js';
 
 export { secretNameNeedlesOf };
 export {
@@ -76,6 +77,8 @@ export class SecretsRunState {
    */
   previousGenerationIds = new Set<string>();
   priorRecords = new Map<string, ResourceState>();
+  /** Ids whose resource this run made, so that its read holds this run's secrets. */
+  createdIds = new Set<string>();
 
   /**
    * Cannot be derived from `state.resources`: an orphan being recorded is not there, and its
@@ -123,10 +126,11 @@ export function diffLogMasker(
   diffSecrets: RecordedSecretValues | undefined,
   template: CloudFormationTemplate,
   parameterValues: Record<string, unknown>,
-  resources: Readonly<Record<string, ResourceState>>
+  resources: Readonly<Record<string, ResourceState>>,
+  numberText: ReadonlyMap<string, string>
 ): SecretMasker {
   const inherited = deps.options.inheritedSecrets;
-  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues);
+  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues, numberText);
   const stateNames: RecordedSecretValues = new Map();
   const union = createUnionSecretMasker([diffSecrets, noEchoValues, stateNames, inherited]);
   let judged = false;
@@ -333,6 +337,7 @@ export async function readReaderForFreshNoEchoCeiling(
     if (live === undefined || live === null || typeof live !== 'object') {
       return { failure: 'not-readable' };
     }
+    await completeLiveRead(provider, { ...currentResource, logicalId }, live, currentResource);
     return { live };
   } catch (error: unknown) {
     // `maskSecretsInError` does not mask `name`, so print only an identifier-shaped one.
@@ -515,7 +520,8 @@ export function printingSecretsFor(
 
 export function noEchoValueAndSplitPieceBag(
   template: CloudFormationTemplate,
-  parameterValues: Readonly<Record<string, unknown>>
+  parameterValues: Readonly<Record<string, unknown>>,
+  numberText: ReadonlyMap<string, string>
 ): RecordedSecretValues {
   const bag: RecordedSecretValues = new Map();
   const noEchoNames = new Set(
@@ -528,6 +534,7 @@ export function noEchoValueAndSplitPieceBag(
       // Only the delimiters of a Split that reads THIS value: another's would over-mask its text.
       const splitDelimiters = literalSplitDelimitersOf(template, new Set([name]));
       recordLogOnlyParameterValue(bag, parameterValues[name], splitDelimiters);
+      recordLogOnlyParameterValue(bag, numberText.get(name), splitDelimiters);
     }
   }
   return bag;

@@ -85,10 +85,22 @@ export async function create(
     `Deploying nested stack ${displaySafe(childStackName)} (logicalId=${displaySafe(logicalId)}, ${resourceCount} resource(s))`
   );
 
+  // Child's region, not the parent's: the resolver reads this ARN segment back as the producer
+  // region.
+  const physicalId = this.synthesizeArn(ctx.accountId, childRegion, ctx.parentStackName, logicalId);
+  const onStarted = context?.onNestedCreateStarted;
+  const childCtx = withKeptChildGuard(
+    ctx,
+    logicalId,
+    childStackName,
+    context?.replayingState === true,
+    'create',
+    onStarted && (() => onStarted(physicalId))
+  );
   let pendingChildDeletes: Awaited<ReturnType<NestedStackProvider['runChildDeploy']>>;
   try {
     pendingChildDeletes = await this.runChildDeploy(
-      withKeptChildGuard(ctx, logicalId, childStackName, context?.replayingState === true),
+      childCtx,
       logicalId,
       childStackName,
       childRegion,
@@ -100,11 +112,10 @@ export async function create(
   } catch (error) {
     clearCreatedBeforeFailure(error);
     throw error;
+  } finally {
+    context?.onNestedCreateEnded?.(childCtx.childHeldNothing());
   }
 
-  // Child's region, not the parent's: the resolver reads this ARN segment back as the producer
-  // region.
-  const physicalId = this.synthesizeArn(ctx.accountId, childRegion, ctx.parentStackName, logicalId);
   try {
     const childOutputs = await this.readChildOutputsAsAttributes(ctx, childStackName, childRegion);
     const pendingRecord =

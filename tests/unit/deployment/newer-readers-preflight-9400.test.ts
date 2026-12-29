@@ -2,6 +2,7 @@
  * The pre-flight before an older journal segment runs: what a newer segment's records reach
  * through other newer records, which of this segment's ops own them, and which delete a copy.
  */
+import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   previewNestedChildRevert,
@@ -16,7 +17,10 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
-import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import {
+  addRecreatedCopies,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::SNS::Topic';
@@ -109,6 +113,11 @@ describe('newerReaderHit: the walk (#9400)', () => {
   });
 });
 
+/** A newer replay's re-create of T's old copy, saved in the journal (#9446). */
+const RECREATED_T = { T: { 't-0': 't-new' } };
+/** The newer segment's own copy of T, since replaced: the record's t-new is no copy of its (#9446). */
+const T_R0 = 't-r0';
+
 describe('newerReaderHit: every act but a skip (#9400)', () => {
   const t = { T: rec('t-new', ['A']) };
 
@@ -130,6 +139,7 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
       properties: { DisplayName: 'a-3' },
     });
     const moves: RevisionMoves = new Map([['A', new Map([['a-1', 'a-3']])]]);
+    addRecreatedCopies(moves, { A: { 'a-1': 'a-3' } });
     expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
       reader: 'T',
       target: 'A',
@@ -445,7 +455,7 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
       previousState: rec('t-0', ['A', 'X'], { properties: { Ref: 'x-old' } }),
       oldResourceRetained: false,
     });
-    const backendWith = (restoredMoves: Record<string, Record<string, string>> | undefined) => ({
+    const backendWith = (carried: Record<string, unknown>) => ({
       getState: vi.fn(async () => ({
         state: {
           version: 10,
@@ -462,15 +472,18 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
       })),
       loadRollbackJournal: vi.fn().mockResolvedValue({
         segments: [
-          segment('r1', [reverseA, sameModuloMove], restoredMoves ? { restoredMoves } : {}),
-          segment('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
+          segment('r1', [reverseA, sameModuloMove], carried),
+          segment('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
         ],
       }),
     });
-    const plan = async (moves?: Record<string, Record<string, string>>) =>
-      (await previewNestedChildRevert(backendWith(moves) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
-    expect(await plan({ X: { 'x-old': 'x-moved' } })).not.toContain('REFUSED');
-    expect(await plan(undefined)).toContain('REFUSED');
+    const plan = async (carried: Record<string, unknown>) =>
+      (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    const restoredMoves = { X: { 'x-old': 'x-moved' } };
+    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).not.toContain('REFUSED');
+    // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
+    expect(await plan({ restoredMoves })).toContain('REFUSED');
+    expect(await plan({})).toContain('REFUSED');
   });
 });
 
@@ -494,6 +507,92 @@ describe("a nested child's plan: its failed ops and where it stops (#9400)", () 
   });
   const newerT = seg('r0', 'nested-pending-parent', {
     operations: [op('T', { changeType: 'CREATE', physicalId: 't-new' })],
+  });
+
+  it('does not say REFUSED for a failed update a newer run of the plan reverts (#9601)', async () => {
+    const now = rec('t-new', ['A']);
+    const failedT = {
+      ...op('T', { physicalId: 't-new', previousState: now }),
+      attemptedProperties: { DisplayName: 'x' },
+    };
+    const segments = [
+      seg('r1', 'nested-pending-parent', {
+        operations: [op('A', { changeType: 'CREATE', physicalId: 'a-1' })],
+        supersededLogicalIds: ['T'],
+        restoredRecords: { T: restoredFingerprint(now)! },
+      }),
+      { ...seg('r2', 'nested-pending-parent', { failedOperations: [failedT] }), timestamp: 2 },
+    ];
+    const resources = { A: rec('a-1'), T: now };
+    const backend = {
+      getState: async () => ({
+        state: { version: 10, stackName: 'P~C', region: 'us-east-1', resources, outputs: {}, lastModified: 0 },
+      }),
+      loadRollbackJournal: async () => ({ segments }),
+    };
+    const shared = [new Map(), new Map()] as const;
+    const plan = async (runId: string) =>
+      (await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', runId, false, ...shared)).join('\n');
+    await plan('r2');
+    const lines = await plan('r1');
+    expect(lines).toContain('May be REFUSED at run time');
+    expect(lines).not.toMatch(/^ *REFUSED/m);
+  });
+
+  it('says the oldest may be refused where a planned segment moves what a proven reader names (#9601)', async () => {
+    const now = rec('t-new', ['A', 'B']);
+    const at = (runId: string, timestamp: number, over: Record<string, unknown>) => ({
+      ...seg(runId, 'nested-pending-parent', over),
+      timestamp,
+    });
+    const middle = { operations: [op('B', { physicalId: 'b-new', previousState: rec('b-old') })] };
+    // The proof reached the middle segment before an earlier attempt stopped.
+    const proof = { supersededLogicalIds: ['T'], restoredRecords: { T: restoredFingerprint(now)! } };
+    const plan = async (between: Record<string, unknown>, T: object = now) =>
+      (
+        await previewNestedChildRevert(
+          {
+            getState: async () => ({
+              state: {
+                version: 10,
+                stackName: 'P~C',
+                region: 'us-east-1',
+                resources: { A: rec('a-1'), B: rec('b-new'), T },
+                outputs: {},
+                lastModified: 0,
+              },
+            }),
+            loadRollbackJournal: async () => ({
+              segments: [
+                at('r1', 1, { operations: [op('A', { changeType: 'CREATE', physicalId: 'a-1' })] }),
+                at('r1', 2, { ...between, ...proof }),
+              ],
+            }),
+          } as never,
+          'P~C',
+          'us-east-1',
+          'r1',
+          false,
+          new Map(),
+          new Map()
+        )
+      ).join('\n');
+    expect(await plan(middle)).toContain('May be REFUSED at run time');
+    // The old copy was deleted before the replacement failed.
+    const failed = {
+      ...op('B', { physicalId: 'b-new', previousState: rec('b-old') }),
+      attemptedProperties: {},
+      replacementAttempt: 'old-delete-sent',
+    };
+    expect(await plan({ failedOperations: [failed] })).toContain('May be REFUSED at run time');
+    // Its handler may answer another id when it is reverted.
+    const thing = { ...now, resourceType: 'Custom::Thing' };
+    const handled = {
+      ...op('T', { physicalId: 't-new', previousState: thing }),
+      resourceType: 'Custom::Thing',
+    };
+    expect(await plan({ operations: [handled] }, thing)).toContain('May be REFUSED at run time');
+    expect(await plan({ operations: [] })).not.toContain('REFUSED');
   });
 
   it("refuses on a failed op's delete as the run does", async () => {
@@ -565,8 +664,8 @@ describe("a nested child's plan shares its moves across parent segments, as its 
       loadRollbackJournal: vi.fn().mockResolvedValue({
         segments: [
           seg('r1', [reverseA, sameModuloMove]),
-          seg('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
-          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } } }),
+          seg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
+          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, recreatedCopies: RECREATED_T }),
         ],
       }),
     };
@@ -575,7 +674,8 @@ describe("a nested child's plan shares its moves across parent segments, as its 
     const shared = new Map<string, RevisionMoves>();
     await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, new Map(), shared);
     expect((await plan(shared)).join('\n')).not.toContain('REFUSED');
-    expect((await plan()).join('\n')).toContain('REFUSED');
+    // A newer parent run's child segment loads on its own too, as the revert's does (#9446).
+    expect((await plan()).join('\n')).not.toContain('REFUSED');
   });
 });
 
@@ -658,8 +758,11 @@ describe("the parent's plan hands each child's moves from one parent segment to 
           loadRollbackJournal: vi.fn().mockResolvedValue({
             segments: [
               childSeg('r1', [reverseA, sameModuloMove]),
-              childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
-              childSeg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } } }),
+              childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
+              childSeg('r2', [], {
+                restoredMoves: { X: { 'x-old': 'x-moved' } },
+                recreatedCopies: RECREATED_T,
+              }),
             ],
           }),
         },

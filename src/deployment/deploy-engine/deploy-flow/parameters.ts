@@ -9,6 +9,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { parameterInputsFor } from '../../masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
+import { numberParameterText, numberSpellings } from '../../scalar-coerce.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { carriesInheritedRedaction } from '../../secret-redaction.js';
 import type { DeployEngine } from '../../deploy-engine.js';
@@ -78,11 +79,22 @@ export function settleParameters(
     engine.options.parameters
   );
   engine.secretsRun.fingerprintNoEchoValues = backfillNoEchoValues;
-  engine.secretsRun.noEchoSplitPieces = noEchoValueAndSplitPieceBag(template, parameterValues);
+  const numberText = numberParameterText(template, engine.options.parameters);
+  engine.secretsRun.noEchoSplitPieces = noEchoValueAndSplitPieceBag(
+    template,
+    parameterValues,
+    numberText
+  );
+  const noEchoNames = new Set([
+    ...noEchoParameterNamesOf(template),
+    ...engine.noEchoRun.inheritedNoEchoParameters,
+  ]);
+  engine.noEchoRun.numberSpellings = numberSpellings(noEchoNames, parameterValues, numberText);
   engine.secretsRun.noEchoParameterTexts = noEchoParameterTextsOf(
     template,
     parameterValues,
-    new Set([...noEchoParameterNamesOf(template), ...engine.noEchoRun.inheritedNoEchoParameters])
+    noEchoNames,
+    numberText
   );
   // Decide from the REAL values so the diff (redacted bag) and provisioning fingerprints agree.
   engine.secretsRun.fingerprintParameters = parameterInputsFor({

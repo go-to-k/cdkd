@@ -19,6 +19,7 @@ import {
 } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
+import { isMemberLacking, seedPlainMembers } from './expected-baseline-members.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { acceptedCreateOnlyDropsOf } from '../types/state/helpers.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
@@ -31,15 +32,20 @@ import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.
 import { sentAsReadLater } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { hasOwnKey } from '../utils/own-keys.js';
+import { tagMap } from './tag-map.js';
 import { isDeepStrictEqual } from 'node:util';
+
+export { tagMap };
 
 const TAGS = 'Tags';
 
-type UnseededReason = 'secret' | 'tags-shape' | 'unresolved';
+type UnseededReason = 'secret' | 'secret-beside' | 'tags-shape' | 'unresolved';
 
 export interface ExpectedBaseline {
   baseline: Record<string, unknown>;
   seeded: string[];
+  /** Of `seeded`, keys only plain members beside a secret were seeded in. */
+  memberSeeded?: string[];
   compared: boolean;
   unseeded: { key: string; reason: UnseededReason }[];
 }
@@ -156,6 +162,7 @@ export async function seedExpected(
   const skipped = keysNeverSeeded(record, read);
   const baseline = structuredClone(read);
   const seeded = new Set<string>();
+  const memberSeeded = new Set<string>();
   const unseeded: ExpectedBaseline['unseeded'] = [];
   for (const [key, keyChanges] of [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (skipped.has(key)) continue;
@@ -163,7 +170,11 @@ export async function seedExpected(
       secretBearingKey(record, read, key) ||
       (prior !== undefined && secretBearingKey(record, prior, key))
     ) {
-      unseeded.push({ key, reason: 'secret' });
+      const members = seedPlainMembers(baseline, record, read, prior ?? declared, key, keyChanges);
+      if (members.wrote) [seeded, memberSeeded].forEach((set) => set.add(key));
+      if (members.skipped > 0) {
+        unseeded.push({ key, reason: members.wrote ? 'secret-beside' : 'secret' });
+      }
       continue;
     }
     if (prior !== undefined) {
@@ -184,6 +195,7 @@ export async function seedExpected(
   return {
     baseline: seeded.size > 0 ? baseline : read,
     seeded: [...seeded].sort(),
+    ...(memberSeeded.size > 0 && { memberSeeded: [...memberSeeded].sort() }),
     unseeded,
     compared: true,
   };
@@ -282,7 +294,7 @@ function intrinsicPathsOf(value: unknown): readonly string[] {
 
 const holdsIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value).length > 0;
 
-const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
+export const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
 
 /** A WAF rule has a `Statement` too, without an `Effect`. */
 function isPolicyDocument(value: unknown): boolean {
@@ -707,18 +719,6 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
   return typeof head === 'string' ? head : undefined;
 }
 
-/** AWS returned the object without the member, so it holds no secret there. */
-function isMemberLacking(read: unknown, leaf: unknown): boolean {
-  if (!Array.isArray(leaf) || leaf.length < 2) return false;
-  let at = read;
-  for (const [i, segment] of (leaf as unknown[]).entries()) {
-    if (typeof segment !== 'string' || !isPlainRecord(at)) return false;
-    if (!hasOwnKey(at, segment)) return i === leaf.length - 1;
-    at = at[segment];
-  }
-  return false;
-}
-
 export function secretBearingKey(
   resource: Pick<ResourceState, 'properties' | 'noEchoLeaves' | 'maskedPropertyFingerprints'> &
     Partial<
@@ -936,22 +936,6 @@ export function setOwn(
   });
 }
 
-export function tagMap(value: unknown): Map<string, unknown> | undefined {
-  if (value === undefined || value === null) return new Map();
-  if (Array.isArray(value)) {
-    const map = new Map<string, unknown>();
-    for (const entry of value) {
-      if (entry === null || typeof entry !== 'object') return undefined;
-      const { Key, Value } = entry as { Key?: unknown; Value?: unknown };
-      if (typeof Key !== 'string') return undefined;
-      map.set(Key, Value);
-    }
-    return map;
-  }
-  if (typeof value === 'object') return new Map(Object.entries(value as Record<string, unknown>));
-  return undefined;
-}
-
 /** Without the tags whose value only AWS knows. One AWS lacks was removed outside cdkd. */
 function knownTagsOf(declared: unknown, held: ReadonlyMap<string, unknown> | undefined): unknown {
   const entries: [unknown, unknown][] = Array.isArray(declared)
@@ -994,5 +978,15 @@ function expectedTagsOverLive(declared: unknown, live: unknown): unknown {
     for (const [k, v] of merged) setOwn(out, k, v);
     return out;
   }
-  return [...merged].map(([Key, Value]) => ({ Key, Value }));
+  const entryOf = (tags: unknown, key: string): unknown =>
+    (Array.isArray(tags) ? (tags as unknown[]) : []).find(
+      (tag) => isPlainRecord(tag) && tag['Key'] === key
+    ) ?? {};
+  const resolvedOf = (tag: unknown): object =>
+    Object.fromEntries(Object.entries(tag as object).filter(([, value]) => !holdsIntrinsic(value)));
+  return [...merged].map(([Key, Value]) => ({
+    ...(expectedOverLive(resolvedOf(entryOf(declared, Key)), entryOf(live, Key)) as object),
+    Key,
+    Value,
+  }));
 }

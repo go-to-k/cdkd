@@ -72,11 +72,13 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-failed-skips.ts': 1,
   'src/deployment/rollback-executor/replay-failed.ts': 1,
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
-  'src/deployment/rollback-executor/replay-reverse-replacement.ts': 7,
+  'src/deployment/rollback-executor/plan/new-copy-readers.ts': 3,
+  'src/deployment/rollback-executor/replay-reverse-replacement.ts': 5,
   'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts': 1,
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 2,
   'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 2,
   'src/deployment/rollback-executor/replay-revert.ts': 5,
+  'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-records-scope.ts': 5,
   'src/provisioning/providers/acm-certificate/update.ts': 1,
   'src/provisioning/providers/apigateway-provider.ts': 1,
@@ -150,6 +152,8 @@ const REVIEWED: Record<string, string> = {
     'hands the policy to deleteMarkedRecreate, which keeps the made key',
   'src/deployment/rollback-executor/replay-failed-skips.ts':
     'message wording for an EIP / KMS alias record; decides no keep or drop',
+  'src/deployment/rollback-executor/plan/new-copy-readers.ts':
+    'a pure verdict: a retained new copy is neither held nor listed; the replay acts on it',
   'src/deployment/rollback-executor/replay-reverse-replacement.ts':
     'refuses a Retain-pinned delete; recreate.ts keeps the key',
   'src/deployment/stack-records-scope.ts': 'survivor reads',
@@ -198,6 +202,7 @@ const CHOKE_CALLS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 1,
   'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 1,
   'src/deployment/rollback-executor/replay-revert.ts': 1,
+  'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-access-keys.ts': 1,
   'src/provisioning/providers/create-token-ledger.ts': 2,
 };

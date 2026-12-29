@@ -7,8 +7,13 @@ import {
 import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
-import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
-import { stillNamingNewCopy } from '../delete-first-readers.js';
+import { replayStackMask, settledReadersWhy } from '../replay-scope.js';
+import { confirmsRemoval, isDeleteHeld, sendGatedDelete } from '../delete-gate.js';
+import {
+  noteDeletedCopy,
+  stillNamingNewCopy,
+  warnReaderOfDeletedCopy,
+} from '../delete-first-readers.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
@@ -40,11 +45,12 @@ import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.j
 import { holdRetainedNewKey } from '../readopt-keep.js';
 import { heldCopyRemedy, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
-import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
+import { recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
-import { markedReplayDelete, noteRecreatedRecord } from '../replay-delete-marks.js';
+import { noteRecreatedRecord } from '../replay-delete-marks.js';
+import { noteNewCopyKept, noteOldCopyRecreated } from '../reversal-stamp.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
 import {
@@ -55,6 +61,7 @@ import {
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { embeddedFailureText } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
+import { noteLeftLiveCopy } from '../replay-moved-id-cleanup.js';
 
 export async function finishReverseReplacement(
   s: ReplayOpScope,
@@ -150,6 +157,7 @@ export async function finishReverseReplacement(
     noEchoValueMacs: _staleMacs,
     ccReadModelOmittedKeys: _staleReadModelKeys,
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    acceptedRemovedKeys: _staleAcceptedRemovals,
     unreadKeysAtCapture: _staleUnreadKeys,
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
@@ -255,10 +263,11 @@ export async function finishReverseReplacement(
   // the next deploy to delete.
   const retained =
     !deletedNewFirst && !adoptedLiveNewResource && rollbackRetainsNewResource(current);
+  if (retained || adoptedLiveNewResource) noteNewCopyKept(op);
   if (retained) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     s.moves?.noteKnown?.(current.physicalId);
-    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'policy');
   }
   const deferral =
     s.deferral !== undefined &&
@@ -315,6 +324,7 @@ export async function finishReverseReplacement(
   }
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   noteRecreatedRecord(ctx.deleteMarks, op.logicalId);
+  noteOldCopyRecreated(op);
   await afterOp?.(op.logicalId);
 
   const finish = async (): Promise<boolean> => {
@@ -349,45 +359,45 @@ export async function finishReverseReplacement(
           secrets,
           ctx.logOnlyNeedlesFor?.(op.logicalId),
         ]);
-        const sendDeleteNewAfterRecreate = () =>
-          withReplayDeletePrinting(s, () =>
-            deleteNewAfterRecreateRoute.provider.delete(
-              op.logicalId,
-              current.physicalId,
-              op.resourceType,
-              newDeleteProps,
-              {
-                expectedRegion: ctx.region,
-                maskStackSecretNames: replayStackMask(s),
-                stackHoldersStillAttached: true,
-                ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
-                ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-                deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-                supersededCopy: true,
-                recordedAttributes: newCopyDeleteAttributes(
-                  op.resourceType,
-                  current.attributes,
-                  op.oldDeletedBeforeCreate,
-                  op.previousState?.attributes
-                ),
-                recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-                recordedNoEchoLeaves: current.noEchoLeaves,
-                recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-                recordedCustomResourceStackId: current.customResourceStackId,
-                ...owedDeleteContext(current),
-                maskSecrets: mask,
-              }
-            )
-          );
         // The step's save above may not have landed: the marker names the record first.
-        const deleteNewAfterRecreate = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-          deleteWithRollbackRetry(
-            deleteNewAfterRecreateRoute.provider,
-            sendDeleteNewAfterRecreate,
-            op.logicalId,
-            s
-          )
-        );
+        const deleteNewAfterRecreate = await sendGatedDelete({
+          target: {
+            kind: 'new-copy',
+            logicalId: op.logicalId,
+            physicalId: current.physicalId,
+            resourceType: current.resourceType,
+            properties: current.properties,
+            provisionedBy: current.provisionedBy,
+          },
+          registry: s.movedIdCleanups,
+          provider: deleteNewAfterRecreateRoute.provider,
+          resourceType: op.resourceType,
+          properties: newDeleteProps,
+          context: {
+            expectedRegion: ctx.region,
+            maskStackSecretNames: replayStackMask(s),
+            stackHoldersStillAttached: true,
+            ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
+            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+            supersededCopy: true,
+            recordedAttributes: newCopyDeleteAttributes(
+              op.resourceType,
+              current.attributes,
+              op.oldDeletedBeforeCreate,
+              op.previousState?.attributes
+            ),
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            recordedNoEchoLeaves: current.noEchoLeaves,
+            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
+            maskSecrets: mask,
+          },
+          printing: s,
+          retry: s,
+          marks: { marks: ctx.deleteMarks },
+        });
         throwIfDeleteSkipped(
           deleteNewAfterRecreate,
           op.logicalId,
@@ -396,11 +406,13 @@ export async function finishReverseReplacement(
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
         ctx.deleteMarks?.settle(op.logicalId);
+        if (confirmsRemoval(deleteNewAfterRecreate)) noteDeletedCopy(stateResources, op, 'after');
         // A recorded superseded row settles below with a save that carries this; otherwise save it.
         if (!recordSuperseded) await afterOp?.(op.logicalId);
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {
+          noteDeletedCopy(stateResources, op, 'gone');
           logger.warn(
             mask(
               safeMsg`  ⚠ Rollback: the new ${shownLogicalId(op.logicalId)} ` +
@@ -410,6 +422,9 @@ export async function finishReverseReplacement(
           );
           result.warnings++;
         } else {
+          if (!recordSuperseded) {
+            noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
+          }
           logger.warn(
             mask(
               `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
@@ -417,7 +432,7 @@ export async function finishReverseReplacement(
                 `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
                 (recordSuperseded
                   ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
-                  : `${unrecordedOldCopyRemedy(deleteError, 'Delete it manually — it is no longer tracked in state')}.`)
+                  : `${unrecordedOldCopyRemedy(deleteError, isDeleteHeld(deleteError) ? 'It is no longer tracked in state; delete it manually once nothing uses it' : 'Delete it manually — it is no longer tracked in state')}.`)
             )
           );
           // This reason is persisted: name an AWS failure by its class, not its text.
@@ -472,12 +487,15 @@ export async function finishReverseReplacement(
     });
     return survivorReason === undefined;
   };
-  const keptRemedyPlain = recordSuperseded
-    ? supersededKeptRemedy('not-sent')
-    : UNVERIFIED_COPY_REMEDY;
   let entryRecorded = recordSuperseded;
-  const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
+  const keep = async (
+    reason: string,
+    held?: HeldCredentialReaders,
+    unlistedRemedy?: string
+  ): Promise<void> => {
+    noteNewCopyKept(op);
     s.moves?.noteKnown?.(current.physicalId);
+    if (!entryRecorded) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
     if (held !== undefined) {
       superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
       // A changed hold is persisted before anything else runs.
@@ -486,7 +504,9 @@ export async function finishReverseReplacement(
     const keptRemedy =
       entryRecorded && superseded.heldForCredentialReaders !== undefined
         ? heldCopyRemedy(current, superseded.heldForCredentialReaders)
-        : keptRemedyPlain;
+        : recordSuperseded
+          ? supersededKeptRemedy('not-sent')
+          : (unlistedRemedy ?? UNVERIFIED_COPY_REMEDY);
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
@@ -526,6 +546,7 @@ export async function finishReverseReplacement(
         try {
           const holder = supersededHolderOf(superseded, stateResources);
           if (holder !== undefined) {
+            noteNewCopyKept(op);
             logger.warn(
               safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
                 safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +
@@ -547,6 +568,18 @@ export async function finishReverseReplacement(
             gone = true;
           } else {
             gone = await finish();
+            // A reader whose revert needed the re-create ran between the two steps.
+            if (gone) {
+              const readers = s.readersOnNewCopy?.(true);
+              const lost = new Set(readers?.settledLost ?? []);
+              for (const id of stillNamingNewCopy(s, [...(readers?.blocking ?? []), ...lost])) {
+                if (
+                  warnReaderOfDeletedCopy(id, stateResources, logger, ctx, stackName, lost.has(id))
+                ) {
+                  result.warnings++;
+                }
+              }
+            }
           }
         } catch (finishError) {
           logger.warn(
@@ -569,8 +602,10 @@ export async function finishReverseReplacement(
         }
         // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();
+        return gone;
       },
-      canKeep || mustKeep ? keep : undefined
+      canKeep || mustKeep ? keep : undefined,
+      (reason, remedy) => keep(reason, undefined, remedy)
     );
     return;
   }
@@ -588,6 +623,7 @@ export async function finishReverseReplacement(
       ...(leftInUse?.settledHeldKeys ?? []),
       ...(leftInUse?.settledListed ?? []),
       ...(leftInUse?.settledKept ?? []),
+      ...(leftInUse?.settledLeftLive ?? []),
       ...(leftInUse?.failedCopies ?? []),
       ...leftOnIt,
     ]),

@@ -253,7 +253,7 @@ describe('DeployEngine - a stateful reader of a renamed resource (go-to-k/cdkd#8
       template: busTemplate({ busName: 'busb' }),
       ccRouteUnavailableReason: undefined,
       conditionSettled: () => true,
-      stackRegion: REGION,
+      stackName: 'S', stackRegion: REGION,
     });
     expect(warnings.join('\n')).toContain(
       'Archive (AWS::Events::Archive) requires replacement (immutable property changed: SourceArn)'
@@ -368,7 +368,7 @@ function run(opts: {
       },
     },
   };
-  const input = { changes, state, template };
+  const input = { changes, state, template, stackName: 'S' };
   return {
     certain: isNameDerivedPropagatedReplacement(row, 'R', input),
     // The reader's refusal only: a stateful producer is refused on its own.
@@ -458,11 +458,12 @@ describe('isNameDerivedPropagatedReplacement - the (type, read) table (go-to-k/c
       {
         label: 'stack prefix added',
         change: producerChange(type, derivation.name, { newValue: 'S-old-name' }),
-        renames: false,
+        renames: true,
       },
       {
         label: 'stack prefix dropped',
         change: producerChange(type, derivation.name, { oldValue: 'S-new-name' }),
+        // The recorded read holds `old-name`, not this name.
         renames: false,
       },
     ];
@@ -544,13 +545,12 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
   });
 
   it('does not take an old name matching the ARN head for the name segment', () => {
-    // Recorded with a stack prefix: the role is `S-aws`, not `aws`.
     expect(
       run({
         producerType: 'AWS::IAM::Role',
         producer: producerChange('AWS::IAM::Role', 'RoleName', { oldValue: 'aws', newValue: 'aws2' }),
         readerValue: { 'Fn::GetAtt': ['P', 'Arn'] },
-        row: readerRow({}, 'arn:aws:iam::123456789012:role/S-aws'),
+        row: readerRow({}, 'arn:aws:iam::123456789012:role/Other-aws'),
       })
     ).toEqual({ certain: false, refused: false });
   });
@@ -560,8 +560,8 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
     // creates `S-new-name` again, so the read may not move.
     expect(
       run({
-        producerType: BUS_TYPE,
-        producer: producerChange(BUS_TYPE, 'Name', { oldValue: 'S-new-name' }),
+        producerType: 'AWS::IAM::Role',
+        producer: producerChange('AWS::IAM::Role', 'RoleName', { oldValue: 'S-new-name' }),
         readerValue: { Ref: 'P' },
         row: readerRow({}, 'prefix/S-new-name'),
       })
@@ -623,7 +623,7 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
         { path: 'EventPattern', oldValue: 'a', newValue: { Ref: 'Q' }, requiresReplacement: true },
       ],
     };
-    const found = findStatefulTemplateReplacementRefusals({
+    const found = findStatefulTemplateReplacementRefusals({ stackName: 'S',
       changes: new Map([
         ['R', reader],
         ['P', renamedBus],

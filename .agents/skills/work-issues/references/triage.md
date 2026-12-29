@@ -72,18 +72,18 @@ be merged, since this repo SQUASH-merges, so ask by CONTENT
 (`gh pr list --state all --head <branch> --json state`). Where the committed-state
 diff disagrees with `status --porcelain`, the dirty tree wins.
 
-**A file another agent is editing is OFF-LIMITS** — read the "working on this"
-comments; only the maintainer opens it; claim.md says what that owes.
+**A file another agent is editing, before its PR opens, is OFF-LIMITS** — read
+the "working on this" comments; only the maintainer opens it (claim.md).
 An open PR — a peer's or a fork's, never the standing release-please
 `chore(release): <ver>` PR — holds its DIFF's
 hunks, their neighbours and coupled code, cross-cutting files included; read
 `gh pr diff <N>` before waiting. A contributor's PR idle for weeks whose
 direction you would adopt is PROPOSED for takeover via `AskUserQuestion`, never
-left holding (#5252). Edit outside them, put new tests in new files,
-and stand down (claim.md) only when the fix needs those lines (#4516); when
-only PART of it does, ship the rest as part 1 (`Refs #<n>`), the held part once
-the holder leaves OPEN (#9354). A fix only READING a file the PR adds never
-waits: branch from its head, rebase once it merges, open the PR then (#8134).
+left holding (#5252). Edit outside them, new tests in new files; a fix NEEDING
+those lines starts now from `origin/main` — the overlap holds only its merge:
+rebase once the holder leaves OPEN, re-run what that stales (verify.md §8-b),
+merge (#9444). One only READING a file the PR adds branches from its head,
+rebases once it merges, opens the PR then (#8134).
 The contested cross-cutting files:
 `src/deployment/{deploy-engine,intrinsic-function-resolver,retry,retryable-errors,rollback-executor}.ts` (and `src/deployment/{deploy-engine,intrinsic-resolver,retryable-errors,rollback-executor}/*.ts`),
 `src/analyzer/{dag-builder,template-parser}.ts`,

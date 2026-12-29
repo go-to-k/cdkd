@@ -1,3 +1,5 @@
+import type { ResourceImportInput } from '../../../types/resource.js';
+import { importAloneAdvice } from '../../import-helpers.js';
 import { isSnsTopicArn } from '../../sns-default-topic-policy.js';
 
 export function isSnsTopicArnList(value: string): boolean {
@@ -29,13 +31,39 @@ export function topicPolicyResult(physicalId: string): {
  */
 export function cfnTopicPolicyImport(
   cfnPhysicalId: string,
-  deployed: Record<string, unknown> | undefined
+  input: ResourceImportInput
 ): { physicalId: string; attributes: { Id: string } } {
-  const written = deployed === undefined ? [] : listedTopics(deployed);
+  const deployed = input.cloudFormationDeployedProperties;
+  const written = deployed === undefined ? [] : deployedTopics(deployed, input);
   return {
     physicalId: written.length > 0 ? written.join(',') : cfnPhysicalId,
     attributes: { Id: lastTopicPolicySegment(cfnPhysicalId) },
   };
+}
+
+/**
+ * CloudFormation's id can name a topic an update took off the list, so it fills no gap in a longer
+ * one. A single unknown topic keeps that id: refusing would fail every policy on one cross-stack
+ * topic, though the id can name the old topic after an update that moved the policy.
+ */
+function deployedTopics(deployed: Record<string, unknown>, input: ResourceImportInput): string[] {
+  const topics = deployed['Topics'];
+  // One intrinsic in place of the list can stand for several topics.
+  const wholeListUnknown = topics !== null && typeof topics === 'object' && !Array.isArray(topics);
+  const listed: unknown[] = Array.isArray(topics) ? topics : [];
+  const allKnown = listed.every((topic) => typeof topic === 'string' && isSnsTopicArn(topic));
+  if (wholeListUnknown || (!allKnown && listed.length > 1)) {
+    throw new Error(
+      'Topics holds a value not known during import, and cdkd destroy would leave the policy on ' +
+        'that topic. ' +
+        importAloneAdvice(input, {
+          literals: ['Topics'],
+          idShape: 'comma-joined-topic-ARNs',
+          idIsEnough: true,
+        })
+    );
+  }
+  return listedTopics(deployed);
 }
 
 export function topicPolicyIdAttribute(

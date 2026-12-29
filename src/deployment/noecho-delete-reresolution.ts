@@ -1,3 +1,4 @@
+import { holdsUnfinishedCreateMark } from '../state/nested-child-record.js';
 import { isDeepStrictEqual } from 'node:util';
 import { holdsMaskLeaf, mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
 import * as fs from 'node:fs';
@@ -551,6 +552,10 @@ export class TemplateNoEchoReresolver {
             ? (rowParameters as Record<string, unknown>)[name]
             : value;
         if (holdsMaskLeaf(raw) || holdsMaskLeaf(value)) masked.add(name);
+      }
+      // The row records no parameter, and a Default need not be what the create sent.
+      if (holdsUnfinishedCreateMark(row.properties)) {
+        for (const name of Object.keys(child.template.Parameters ?? {})) masked.add(name);
       }
       const parentNeedles = await this.noEchoNeedles();
       const inheritedSecrets = this.newBag();

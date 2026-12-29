@@ -20,11 +20,8 @@ import {
   readsRegeneratingSecret,
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { regeneratedSecretsSoFar } from '../../../deployment/rollback-executor/regenerated-scope.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
-import {
-  movesRecord,
-  type RevisionMoves,
-} from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
 import {
   journalRecreateStamp,
@@ -34,6 +31,38 @@ import {
   type RecordRecreate,
   type RecreateStampTarget,
 } from '../../../deployment/rollback-executor/recreate-stamp.js';
+import {
+  journalCopyDeletedStamp,
+  journalReversalStamp,
+  type RecordCopyDeleted,
+  type RecordReversal,
+  type ReversalStampTarget,
+} from '../../../deployment/rollback-executor/reversal-stamp.js';
+
+/** Writes a segment's remaining failed ops, with the secrets this run regenerated so far. */
+export function failedOpsSetter(
+  backend: {
+    setRollbackJournalFailedOperations(
+      stackName: string,
+      region: string,
+      remaining: FailedOperation[],
+      match?: undefined,
+      regenerated?: Iterable<string>
+    ): Promise<void>;
+  },
+  stackName: string,
+  region: string,
+  /** Runs first; `false` keeps the ops journaled (what a skipped op left live is saved there). */
+  before: () => Promise<boolean>
+): (ops: FailedOperation[]) => Promise<void> {
+  return async (ops) => {
+    if (!(await before())) throw new Error('the resources it left in AWS were not saved first');
+    const regenerated = regeneratedSecretsSoFar();
+    return regenerated.size === 0
+      ? backend.setRollbackJournalFailedOperations(stackName, region, ops)
+      : backend.setRollbackJournalFailedOperations(stackName, region, ops, undefined, regenerated);
+  };
+}
 
 export interface FailedOpsJournal {
   segment: {
@@ -45,7 +74,7 @@ export interface FailedOpsJournal {
   /** Whether the last state save landed; absent, nothing is stamped. */
   saved?: () => boolean;
   set: (ops: FailedOperation[]) => Promise<void>;
-  logger: Pick<ConsoleLogger, 'warn'>;
+  logger: Pick<ConsoleLogger, 'warn'> & Partial<Pick<ConsoleLogger, 'debug'>>;
   stackName: string;
   region: string;
 }
@@ -73,15 +102,22 @@ export async function stripFailedOpsJournal(
   }
 }
 
-/** Stamps a re-create on the segment this journal rewrites. */
-export function stampRecreates(
+/** Stamps a re-create, and a finished reversal, on the segment this journal rewrites. */
+export function journalStamps(
   journal: FailedOpsJournal,
-  backend: RecreateStampTarget['backend']
-): RecordRecreate {
-  return journalRecreateStamp(
-    { ...journal, backend, saved: journal.saved ?? (() => false) },
-    sameJournalSegment(journal.segment)
-  );
+  backend: RecreateStampTarget['backend'] & ReversalStampTarget['backend']
+): {
+  recordRecreate: RecordRecreate;
+  recordReversal: RecordReversal;
+  recordCopyDeleted: RecordCopyDeleted;
+} {
+  const target = { ...journal, backend, saved: journal.saved ?? (() => false) };
+  const ours = sameJournalSegment(journal.segment);
+  return {
+    recordRecreate: journalRecreateStamp(target, ours),
+    recordReversal: journalReversalStamp(target, ours),
+    recordCopyDeleted: journalCopyDeletedStamp(target, ours),
+  };
 }
 
 export function remainingAfterFailedReplay(
@@ -231,32 +267,6 @@ export async function firstFailedOpPass(
         emitEnvelope,
       })
     )
-  );
-}
-
-/**
- * Carry the moved ids and regenerated secrets to the older segment in the same write as the pop,
- * so a re-run after an interrupt still knows them.
- */
-export async function popCarryingMoves(
-  backend: {
-    popRollbackJournalSegment: (
-      stack: string,
-      region: string,
-      moves?: Record<string, Record<string, string>>,
-      regeneratedSecrets?: Iterable<string>
-    ) => Promise<number>;
-  },
-  stackName: string,
-  region: string,
-  moves: RevisionMoves,
-  regeneratedSecrets: ReadonlySet<string>
-): Promise<void> {
-  await backend.popRollbackJournalSegment(
-    stackName,
-    region,
-    movesRecord(moves),
-    regeneratedSecrets
   );
 }
 

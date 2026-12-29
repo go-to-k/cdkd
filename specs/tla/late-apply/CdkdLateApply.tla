@@ -112,7 +112,8 @@
      A3  The revert never fails; a failed rollback is out of scope.
      A5  CUpdate's `ok` branch is ASSUMED, not derived from the loop: every
          accepted write lands within the confirmation's stable window (60 s;
-         measured 13-43 s), and a failed read never counts as held
+         measured 13-43 s), and a failed read, or one that lacks what AWS
+         must return (#9606), never counts as held
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert`'s own update is not modelled: it refuses an

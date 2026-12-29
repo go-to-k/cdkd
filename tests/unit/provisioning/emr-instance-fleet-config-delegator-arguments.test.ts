@@ -43,6 +43,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['waitForFleetReady', wait, 'waitForFleetReady', 8],
   ['findFleetForPoll', wait, 'findFleetForPoll', 4],
   ['readCurrentState', readState, 'readCurrentState', 4],
+  ['import', readState, 'importImpl', 1],
 ];
 
 const allSpies = (): ReturnType<typeof vi.fn>[] =>

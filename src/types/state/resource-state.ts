@@ -92,6 +92,12 @@ export interface ResourceState {
    */
   unreadKeysAtCapture?: string[];
 
+  /**
+   * Declared keys whose removal outside cdkd `drift --accept` took into the baseline; drift compares
+   * one AWS holds again while the baseline lacks it. Key names only.
+   */
+  acceptedRemovedKeys?: string[];
+
   observedCaptureMissed?: true;
 
   attributes?: Record<string, unknown>;

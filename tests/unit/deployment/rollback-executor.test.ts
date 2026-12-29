@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  addRecreatedCopies,
+  replayMovesOf,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
+import {
   classifyRollbackOp,
   classifyFailedOp,
   planRollback,
@@ -362,10 +367,9 @@ describe('classifyRollbackOp', () => {
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-mismatch');
   });
 
-  it('replacement re-run after an AUTO-NAMED reverse-replacement (fresh id, prev props) → skip-already-done', () => {
-    // A prior reverse-replacement re-created the old resource; auto-naming
-    // gave it a FRESH physical id (neither old nor new), but its properties
-    // are the previous state's — recognize as already reverted, not mismatch.
+  it('replacement re-run after an AUTO-NAMED reverse-replacement (fresh id, prev props) → skip-already-done on its saved evidence', () => {
+    // A prior reverse-replacement re-created the old resource under a FRESH id and saved that in the
+    // journal; equal properties alone are no evidence (#9446).
     const op: CompletedOperation = {
       logicalId: 'B',
       changeType: 'UPDATE',
@@ -374,7 +378,10 @@ describe('classifyRollbackOp', () => {
       previousState: res({ physicalId: 'phys-old', properties: { a: 1 } }),
     };
     const state = { B: res({ physicalId: 'phys-old-recreated', properties: { a: 1 } }) };
-    expect(classifyRollbackOp(op, state, new Set())).toBe('skip-already-done');
+    expect(classifyRollbackOp(op, state, new Set())).toBe('skip-mismatch');
+    const moves: RevisionMoves = new Map();
+    addRecreatedCopies(moves, { B: { 'phys-old': 'phys-old-recreated' } });
+    expect(classifyRollbackOp(op, state, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 });
 
@@ -642,7 +649,7 @@ describe('replayRollback', () => {
       { a: 2 },
       // `expectedRegion` is `ctx.region`, threaded for issue #2301 item 1 so a
       // Cloud-Control-routed revert cannot be applied from the wrong region.
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(state.B).toBe(prev);
   });
@@ -1334,7 +1341,7 @@ describe('replayRollback', () => {
     const result = await replayRollback(ops, state, 'S', ctx);
 
     expect(result.failures).toBe(0);
-    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 2 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() });
+    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 2 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() });
     // The update went THROUGH withRetry, not around it.
     // Two loops since go-to-k/cdkd#6843: the outer unsettled-revert wait and
     // the inner default transient schedule, both labelled with the id.
@@ -1990,7 +1997,7 @@ describe('replayFailedOperations (#1198)', () => {
       { a: 2 },
       // `expectedRegion` is `ctx.region`, threaded for issue #2301 item 1 so a
       // Cloud-Control-routed revert cannot be applied from the wrong region.
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(state.B).toBe(prev);
     expect(result.failures).toBe(0);
@@ -2012,7 +2019,7 @@ describe('replayFailedOperations (#1198)', () => {
     const result = await replayFailedOperations(failedOps, state, 'S', ctx);
 
     expect(result.failures).toBe(0);
-    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 2 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() });
+    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 2 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() });
     // Two loops since go-to-k/cdkd#6843: the outer unsettled-revert wait and
     // the inner default transient schedule, both labelled with the id.
     expect(vi.mocked(withRetry)).toHaveBeenCalledTimes(2);
@@ -2114,7 +2121,7 @@ describe('replayFailedOperations (#1198)', () => {
     ];
     const state = { B: resT({ physicalId: 'phys-B', properties: { a: 1 } }) };
     await replayFailedOperations(failedOps, state, 'S', ctx);
-    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 1 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() });
+    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 1 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() });
   });
 
   it('deletes a partially-recorded failed CREATE and drops it from state', async () => {

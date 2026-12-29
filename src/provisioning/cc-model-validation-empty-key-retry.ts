@@ -32,6 +32,7 @@ import {
   unreadDeclaredWarnings,
   type UnreadDeclaredInput,
 } from './cc-unread-declared-keys.js';
+import { sendWithDeclaredProperties } from './cc-required-member-retry.js';
 import { isRefusal, refusalText } from './cc-up-front-removal-fallback.js';
 import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
@@ -324,6 +325,7 @@ export function retryDebugLogs(
   onUpFrontRemovalsDropped: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved: (paths: readonly string[]) => void;
   onExclusiveSiblingsRemoved: (paths: readonly string[]) => void;
+  onDeclaredPropertiesSent: (keys: readonly string[]) => void;
   onUnreadDeclared: (input: UnreadDeclaredInput) => void;
 } {
   return {
@@ -354,6 +356,10 @@ export function retryDebugLogs(
     onNamedMemberRetry: (paths) =>
       warn(
         `${logicalId}: the update was refused naming ${paths.map((p) => displayIdent(p)).join(', ')} or a member under them, which the template does not declare (AWS filled them in, or they were set outside cdkd); re-sending it once with those members removed, as CloudFormation's template-only request omits them (go-to-k/cdkd#8165)`
+      ),
+    onDeclaredPropertiesSent: (keys) =>
+      log(
+        `${logicalId}: the update was refused because Cloud Control's read model lacks a required member under ${keys.map((k) => displayIdent(k)).join(', ')}; re-sending it once with the template's value there, as CloudFormation's request carries it (go-to-k/cdkd#9628)`
       ),
     onDeclaredSpellingSent: (paths) =>
       log(
@@ -506,8 +512,10 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved?: (paths: readonly string[]) => void;
   onExclusiveSiblingsRemoved?: (paths: readonly string[]) => void;
+  onDeclaredPropertiesSent?: (keys: readonly string[]) => void;
   /** The template side of a drift revert, whose `desired` is a read-back. */
   declaredMembers?: Readonly<Record<string, unknown>> | undefined;
+  declaredBag?: Readonly<Record<string, unknown>> | undefined;
   /** Template bags only: never for drift revert (read-back bag) or a protection flip. */
   retryNamedUndeclaredMembers?: boolean;
   namedRemovable?: () => Promise<RemovableMember | undefined>;
@@ -622,7 +630,9 @@ export async function sendWithEmptyKeyRetry<T>(args: {
       ...using,
       ...(namedRemovable && { namedRemovable }),
     });
-    return retryEmptyMemberRefusal(using, from, error).catch(fallbacks);
+    return retryEmptyMemberRefusal(using, from, error)
+      .catch(fallbacks)
+      .catch((last: unknown) => sendWithDeclaredProperties(last, from, using));
   };
   // The engine classifies an error by its text too: only what AWS answered to it may stand there.
   const asAnswered = (thrown: unknown): unknown => {

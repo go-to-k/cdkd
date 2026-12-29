@@ -1,3 +1,5 @@
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
+import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -8,7 +10,8 @@ import { ccIdentifierFromSdkRecord } from '../../provisioning/cc-identifier-from
 import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
-import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from './replay-scope.js';
+import { replayStackMask, settledReadersWhy } from './replay-scope.js';
+import { confirmsRemoval, sendGatedDelete } from './delete-gate.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -25,7 +28,7 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { redactRollbackRecord } from './replay-secrets.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
-import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   requireRestorableBaseline,
@@ -53,19 +56,13 @@ import {
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { heldRecordOf, journaledPreviousState } from './revision-readers.js';
-import { canRecordSuperseded } from '../superseded-resources.js';
 import {
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
 } from './replay-props.js';
-import {
-  deleteWithRollbackRetry,
-  updateWithRollbackRetry,
-  recordAfterRollbackUpdate,
-} from './replay-retry.js';
+import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
-import { markedReplayDelete } from './replay-delete-marks.js';
 import { replayInUpdateRepoint } from './in-update-repoint.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
@@ -97,6 +94,8 @@ import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { noteDeletedCopy } from './delete-first-readers.js';
+import { noteNewCopyKept } from './reversal-stamp.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -210,16 +209,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     : undefined;
   const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
   const settled = readers?.settled ?? [];
-  const keepAsSuperseded =
-    readers !== undefined &&
-    readers.blocking.length === 0 &&
-    settled.length > 0 &&
-    readers.recordSuperseded !== undefined &&
-    canRecordSuperseded(current, {});
-  const holders =
-    readers === undefined
-      ? []
-      : [...new Set([...readers.blocking, ...(keepAsSuperseded ? [] : settled)])];
+  const verdict = readoptVerdict(readers, current);
+  const keepAsSuperseded = verdict.kind === 'proceed' && verdict.keptListed;
+  const holders = verdict.kind === 'proceed' ? [] : [...verdict.holders];
   if (holders.length > 0) {
     const one = holders.length === 1;
     const orphaned = new Set(readers?.settledOrphaned ?? []);
@@ -230,7 +222,11 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
+    // A copy left live untracked stays only for this run; a re-run's registry starts empty.
     const keptHolders = holders.filter((id) => readers?.settledKept?.includes(id) === true);
+    const leftHolders = holders.filter(
+      (id) => readers?.settledLeftLive?.includes(id) === true && !keptHolders.includes(id)
+    );
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -246,19 +242,25 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
               safeMsg`re-run with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
             : onlyRefused
               ? `State and the rollback journal keep the new resource.`
-              : keptHolders.length > 0
-                ? safeMsg`State and the rollback journal keep the new resource; ${keptHolders.map(shownLogicalId).join(', ')} ${keptHolders.length === 1 ? 'stays' : 'stay'} as the deploy left ${keptHolders.length === 1 ? 'it' : 'them'} on every re-run, so ` +
+              : leftHolders.length > 0 && keptHolders.length === 0
+                ? safeMsg`State and the rollback journal keep the new resource; ${leftHolders.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, still ${leftHolders.length === 1 ? 'uses' : 'use'} it, so ` +
                   (ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
                     ? `re-deploy the top-level stack to re-converge it.`
                     : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`)
-                : `State and the rollback journal keep the new resource; re-running ` +
-                  `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
+                : keptHolders.length > 0
+                  ? safeMsg`State and the rollback journal keep the new resource; ${keptHolders.map(shownLogicalId).join(', ')} ${keptHolders.length === 1 ? 'stays' : 'stay'} as the deploy left ${keptHolders.length === 1 ? 'it' : 'them'} on every re-run, so ` +
+                    (ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
+                      ? `re-deploy the top-level stack to re-converge it.`
+                      : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`)
+                  : `State and the rollback journal keep the new resource; re-running ` +
+                    `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
           refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );
   }
-  if (keepAsSuperseded) {
+  if (keepAsSuperseded && readers !== undefined) {
+    noteNewCopyKept(op);
     // A new copy the re-adopt keeps live is no re-create's (#9435).
     s.moves?.noteKnown?.(current.physicalId);
     const { verifiable, recorded } = await keptCopyIdentity(
@@ -274,6 +276,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
     );
     if (!verifiable) {
+      // Unlisted, the kept copy reads what no record shows.
+      noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
       survivorReason =
         `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
         `${UNVERIFIED_COPY_REMEDY}.`;
@@ -281,6 +285,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     s.moves?.noteKnown?.(current.physicalId);
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'policy');
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
@@ -327,41 +332,46 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
       current
     );
-    const sendReadoptDelete = () =>
-      withReplayDeletePrinting(s, () =>
-        newDeleteProvider.delete(
-          op.logicalId,
-          current.physicalId,
-          op.resourceType,
-          readoptDeleteProps,
-          {
-            expectedRegion: ctx.region,
-            maskStackSecretNames: replayStackMask(s),
-            stackHoldersStillAttached: true,
-            ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
-            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-            recordedAttributes: current.attributes,
-            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-            recordedNoEchoLeaves: current.noEchoLeaves,
-            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-            recordedCustomResourceStackId: current.customResourceStackId,
-            ...owedDeleteContext(current),
-            maskSecrets: mask,
-          }
-        )
-      );
     const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
       inlinePolicyClaimed: readoptClaimed,
       finalSnapshotIdentifier,
     });
+    let removed = false;
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
-      const readoptDelete = await markedReplayDelete(
-        repoint?.saved === true ? undefined : ctx.deleteMarks,
-        op.logicalId,
-        () => deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
-      ).catch((error: unknown) => {
+      const readoptDelete = await sendGatedDelete({
+        target: {
+          kind: 'readopt',
+          logicalId: op.logicalId,
+          physicalId: current.physicalId,
+          resourceType: current.resourceType,
+          properties: current.properties,
+          provisionedBy: current.provisionedBy,
+        },
+        registry: s.movedIdCleanups,
+        provider: newDeleteProvider,
+        resourceType: op.resourceType,
+        properties: readoptDeleteProps,
+        context: {
+          expectedRegion: ctx.region,
+          maskStackSecretNames: replayStackMask(s),
+          stackHoldersStillAttached: true,
+          ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
+          ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+          deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+          recordedAttributes: current.attributes,
+          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+          recordedNoEchoLeaves: current.noEchoLeaves,
+          recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+          recordedCustomResourceStackId: current.customResourceStackId,
+          ...owedDeleteContext(current),
+          maskSecrets: mask,
+        },
+        printing: s,
+        retry: s,
+        marks: { marks: repoint?.saved === true ? undefined : ctx.deleteMarks },
+        beforeSend: () => ctx.noteSending?.(op.logicalId),
+      }).catch((error: unknown) => {
         throw markRethrownDeleteFailure(error, current.physicalId);
       });
       // Must precede the final state re-point, or a skipped delete leaves both resources alive with
@@ -379,11 +389,13 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           mask,
         }
       );
+      removed = confirmsRemoval(readoptDelete);
     } catch (error) {
       await repoint?.undo(error);
       throw error;
     }
     repoint?.settle();
+    if (removed) noteDeletedCopy(stateResources, op, 'readopt');
   }
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
@@ -603,49 +615,52 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
     inlinePolicyClaimed: revertClaimed,
   });
+  const tagSends: TagSend[] = [];
   const sendRevert = (desired: Record<string, unknown>) =>
     inOriginalPrefix(() =>
-      updateWithRollbackRetry(
-        provider,
-        [
+      collectingTagSends(tagSends, () =>
+        updateWithRollbackRetry(
+          provider,
+          [
+            op.logicalId,
+            revertAddressedId,
+            op.resourceType,
+            desired,
+            // Previous side is deliberately unguarded: a malformed one only under-supplies keys, and
+            // guarding would refuse viable rollbacks.
+            currentProps ?? {},
+            // Never set `desiredFromAwsReadback`: this bag is a recorded template, and the flag would
+            // delete live configuration.
+            {
+              maskSecrets: createSecretMasker(secrets),
+              maskStackSecretNames: replayStackMask(s),
+              expectedRegion: ctx.region,
+              replayingState: true,
+              markAttempted: owed.markAttempted,
+              ...inUpdate.hooks,
+              ...restoredObservedContext(restored),
+              ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+              recordedAttributes: current.attributes,
+              recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+              ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
+              // What either record names unsettled is converged against AWS, since the record built
+              // below clears it.
+              ...converge,
+              unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
+              unsettledForwardValues: op.forwardUnsettledValues,
+              typedPayloadLeaves: restored.typedPayloadLeaves,
+              previousTypedPayloadLeaves: current.typedPayloadLeaves,
+              recordedCustomResourceStackId: current.customResourceStackId,
+              ...revertUpdatePolicyContext(op.updatePolicy),
+            },
+          ],
           op.logicalId,
-          revertAddressedId,
-          op.resourceType,
-          desired,
-          // Previous side is deliberately unguarded: a malformed one only under-supplies keys, and
-          // guarding would refuse viable rollbacks.
-          currentProps ?? {},
-          // Never set `desiredFromAwsReadback`: this bag is a recorded template, and the flag would
-          // delete live configuration.
-          {
-            maskSecrets: createSecretMasker(secrets),
-            maskStackSecretNames: replayStackMask(s),
-            expectedRegion: ctx.region,
-            replayingState: true,
-            markAttempted: owed.markAttempted,
-            ...inUpdate.hooks,
-            ...restoredObservedContext(restored),
-            ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-            recordedAttributes: current.attributes,
-            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-            ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
-            // What either record names unsettled is converged against AWS, since the record built
-            // below clears it.
-            ...converge,
-            unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
-            unsettledForwardValues: op.forwardUnsettledValues,
-            typedPayloadLeaves: restored.typedPayloadLeaves,
-            previousTypedPayloadLeaves: current.typedPayloadLeaves,
-            recordedCustomResourceStackId: current.customResourceStackId,
-            ...revertUpdatePolicyContext(op.updatePolicy),
-          },
-        ],
-        op.logicalId,
-        logger,
-        isInterrupted,
-        secrets,
-        mask,
-        ctx.logOnlyNeedlesFor?.(op.logicalId)
+          logger,
+          isInterrupted,
+          secrets,
+          mask,
+          ctx.logOnlyNeedlesFor?.(op.logicalId)
+        )
       )
     );
   await ctx.beforeRevert?.(op.logicalId);
@@ -693,6 +708,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         routedTo: revertVia,
         providerRegistry: ctx.providerRegistry,
         op,
+        tagSends,
+        leftOut: revertResult?.leftOutProperties,
         desiredProps: reverted.template,
         sentBeside: reverted.beside,
         restored: restoreBase,

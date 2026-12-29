@@ -41,6 +41,10 @@ cluster-mode-enabled group declares `NumNodeGroups` (go-to-k/cdkd#8739).
    A record seeded with `NumNodeGroups` unsettled (what a failure before
    go-to-k/cdkd#8745 left) then deploys without re-sending it, and heals
    (go-to-k/cdkd#8750).
+   A replica is then added to the group outside cdkd: while AWS reports it
+   `modifying`, `cdkd drift` lists it as not compared (`incompleteRead`) and
+   `--accept` leaves its record as it was; once it is available it is compared
+   again (go-to-k/cdkd#9606).
 4. A `NumNodeGroups` change is refused before any call as a stateful
    replacement (go-to-k/cdkd#7100).
 5. Removing `AuthToken` (`CDKD_TEST_DROP_AUTH_TOKEN=true`) is planned as a

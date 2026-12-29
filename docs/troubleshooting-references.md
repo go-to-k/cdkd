@@ -177,7 +177,7 @@ with --verbose for the AWS error text.
 
 cdkd answers an `Fn::GetAtt` from the attributes it recorded in state when
 the resource was created or last updated. A state record can lack an
-attribute for three reasons:
+attribute for four reasons:
 
 - An older cdkd release wrote the record before cdkd recorded that attribute.
   Examples are `Arn` on `AWS::SSM::Parameter` and `DBSubnetGroupArn` on
@@ -187,6 +187,8 @@ attribute for three reasons:
   `--no-wait`. A reference in the same deploy waits for the instance to be
   available first
   ([details](cli-deploy-waits.md#when-the-deploy-needs-a-resource-it-did-not-wait-for)).
+- The resource was created or updated through Cloud Control, and the read right
+  after that failed, for example because AWS throttled it.
 - An old release stored a wildcard placeholder in place of the ARN of an
   `AWS::AppSync::*` child resource.
 
@@ -200,7 +202,7 @@ says why:
 | The message says | Meaning | Fix |
 | --- | --- | --- |
 | `the provider read failed (<ErrorClass>, HTTP <n>)` | The read was denied, throttled or failed | Grant the read permission (or retry) and deploy again |
-| `AWS reports no resource behind the recorded physical id` | The resource was deleted outside cdkd | Check with `cdkd drift`, then re-create it or remove it from state |
+| `AWS reports no resource behind the recorded physical id` | The resource was deleted outside cdkd, or was just created and AWS does not report it yet | If it was just created, deploy again. Otherwise check with `cdkd drift`, then re-create it or remove it from state |
 | `cdkd re-read the resource ... reports none by that name` | The resource type does not supply this attribute | Avoid the `Fn::GetAtt`, or file an issue |
 | `re-read the resource through Cloud Control, but withheld the value` | The value came back masked, so cdkd would not use it | Grant the deploy role `cloudformation:DescribeType` and deploy again |
 

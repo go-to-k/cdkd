@@ -322,7 +322,7 @@ async function runImport(args: string[]): Promise<string> {
     cmd.exitOverride();
     await cmd.parseAsync(realArgs, { from: 'user' });
   } finally {
-    cap.restore();
+        cap.restore();
   }
   return cap.output.join('');
 }
@@ -8956,6 +8956,428 @@ describe('cdkd import', () => {
         } finally {
           rmSync(tmpdirPath, { recursive: true, force: true });
         }
+      });
+
+      it('finds an EMR fleet whose cluster is named with Fn::GetAtt, in the root and in a child (#9557)', async () => {
+        const { EMRClient } = await import('@aws-sdk/client-emr');
+        const { EMRInstanceFleetConfigProvider } = await import(
+          '../../../src/provisioning/providers/emr-instance-fleet-config-provider.js'
+        );
+        const send = vi.spyOn(EMRClient.prototype, 'send').mockImplementation((async (command: {
+          input: { ClusterId: string };
+        }) => ({
+          InstanceFleets: [
+            { Id: `if-of-${command.input.ClusterId}`, InstanceFleetType: 'TASK' },
+          ],
+        })) as never);
+        const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
+        try {
+          const resources = {
+            Fleet: {
+              Type: 'AWS::EMR::InstanceFleetConfig',
+              Properties: {
+                ClusterId: { 'Fn::GetAtt': ['Cluster', 'Id'] },
+                InstanceFleetType: 'TASK',
+              },
+            },
+            Cluster: {
+              Type: 'AWS::EMR::Cluster',
+              Properties: { Name: 'c', Instances: {}, JobFlowRole: 'r', ServiceRole: 's' },
+            },
+          };
+          const childTemplatePath = join(dir, 'Child.nested.template.json');
+          writeFileSync(childTemplatePath, JSON.stringify({ Resources: resources }));
+          const tmpl = template({
+            ...resources,
+            Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } },
+          });
+          mockSynthesize.mockResolvedValue({
+            stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childTemplatePath } }],
+          });
+          mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+          const fleets = new EMRInstanceFleetConfigProvider();
+          const clusters = {
+            import: vi.fn(async ({ knownPhysicalId: id }: { knownPhysicalId: string }) => ({
+              physicalId: id,
+              attributes: { Id: id },
+            })),
+          };
+          mockGetProvider.mockImplementation((t: string) =>
+            t === 'AWS::EMR::Cluster' ? clusters : fleets
+          );
+          const node = (id: string, cluster: string) => ({
+            stackName: id,
+            physicalId: id,
+            resources: new Map([
+              ['Fleet', `if-of-${cluster}`],
+              ['Cluster', cluster],
+            ]),
+            nested: new Map(),
+          });
+          const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+          const root = node('P', 'j-ROOT');
+          root.resources.set('Child', childArn);
+          mockGetCfnResourceTree.mockResolvedValue({
+            ...root,
+            nested: new Map([['Child', node(childArn, 'j-CHILD')]]),
+          });
+
+          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+          const fleetIn = (stack: string) =>
+            (
+              mockSaveState.mock.calls.findLast((c) => c[0] === stack)![2] as {
+                resources: Record<string, { physicalId: string; properties: object }>;
+              }
+            ).resources['Fleet'];
+          expect(fleetIn('P')).toMatchObject({
+            physicalId: 'if-of-j-ROOT',
+            properties: { ClusterId: 'j-ROOT' },
+          });
+          expect(fleetIn('P~Child')).toMatchObject({
+            physicalId: 'if-of-j-CHILD',
+            properties: { ClusterId: 'j-CHILD' },
+          });
+        } finally {
+          send.mockRestore();
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
+      it('records a topic policy on a topic only the deployed template names, in the root and in a child (#9557)', async () => {
+        const { SNSTopicPolicyProvider } = await import(
+          '../../../src/provisioning/providers/sns-topic-policy-provider.js'
+        );
+        const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
+        try {
+          const topicArn = (id: string) => ({ 'Fn::GetAtt': [id, 'TopicArn'] });
+          const resources = (Topics: object[], PolicyDocument: object) => ({
+            Policy: { Type: 'AWS::SNS::TopicPolicy', Properties: { Topics, PolicyDocument } },
+            A: { Type: 'AWS::SNS::Topic', Properties: {} },
+            B: { Type: 'AWS::SNS::Topic', Properties: {} },
+          });
+          const synthesized = resources([topicArn('A')], {});
+          // The condition the code no longer has keeps the deployed properties out of the record.
+          const deployed = {
+            Conditions: { Gone: { 'Fn::Equals': ['a', 'a'] }, Off: { 'Fn::Equals': ['a', 'b'] } },
+            Resources: resources(
+              [
+                topicArn('A'),
+                topicArn('B'),
+                { 'Fn::If': ['Off', { 'Fn::ImportValue': 'c' }, { Ref: 'AWS::NoValue' }] },
+              ],
+              { 'Fn::If': ['Gone', {}, {}] }
+            ),
+          };
+          const childTemplatePath = join(dir, 'Child.nested.template.json');
+          writeFileSync(childTemplatePath, JSON.stringify({ Resources: synthesized }));
+          const child = { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } };
+          mockSynthesize.mockResolvedValue({
+            stacks: [
+              {
+                ...stackInfo('P', template({ ...synthesized, Child: child })),
+                nestedTemplates: { Child: childTemplatePath },
+              },
+            ],
+          });
+          mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+            args[1] === 'P'
+              ? { ...deployed, Resources: { ...deployed.Resources, Child: child } }
+              : deployed
+          );
+          mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+          const policies = new SNSTopicPolicyProvider();
+          const topics = {
+            import: vi.fn(async ({ knownPhysicalId: id }: { knownPhysicalId: string }) => ({
+              physicalId: id,
+              attributes: {},
+            })),
+          };
+          mockGetProvider.mockImplementation((t: string) =>
+            t === 'AWS::SNS::Topic' ? topics : policies
+          );
+          const arnOf = (stack: string, id: string) => `arn:aws:sns:us-east-1:123456789012:${stack}-${id}`;
+          const node = (id: string, stack: string) => ({
+            stackName: id,
+            physicalId: id,
+            resources: new Map([
+              ['Policy', arnOf(stack, 'B')],
+              ['A', arnOf(stack, 'A')],
+              ['B', arnOf(stack, 'B')],
+            ]),
+            nested: new Map(),
+          });
+          const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+          const root = node('P', 'root');
+          root.resources.set('Child', childArn);
+          mockGetCfnResourceTree.mockResolvedValue({
+            ...root,
+            nested: new Map([['Child', node(childArn, 'child')]]),
+          });
+
+          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+          for (const [stack, name] of [['P', 'root'], ['P~Child', 'child']] as const) {
+            const state = mockSaveState.mock.calls.findLast((c) => c[0] === stack)![2] as {
+              resources: Record<string, { physicalId: string }>;
+            };
+            expect(state.resources['Policy']?.physicalId).toBe(`${arnOf(name, 'A')},${arnOf(name, 'B')}`);
+          }
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
+      describe('the advice of a lookup that needs an unknown value works when followed (#9557)', () => {
+        const LISTENER = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/2';
+        const CERTIFICATE = 'arn:aws:acm:us-east-1:123456789012:certificate/c';
+        const topicArn = (name: string) => `arn:aws:sns:us-east-1:123456789012:${name}`;
+        const either = (yes: unknown, no: unknown) => ({ 'Fn::If': ['C', yes, no] });
+        const unknown = { Ref: 'Elsewhere' };
+        const answers: Record<string, object> = {
+          ListInstanceGroups: { InstanceGroups: [{ Id: 'ig-1', InstanceGroupType: 'TASK' }] },
+          ListInstanceFleets: { InstanceFleets: [{ Id: 'if-1', InstanceFleetType: 'TASK' }] },
+          DescribeRouteTables: {
+            RouteTables: [{ RouteTableId: 'rtb-1', PropagatingVgws: [{ GatewayId: 'vgw-1' }] }],
+          },
+          DescribeListenerCertificates: { Certificates: [{ CertificateArn: CERTIFICATE }] },
+          DescribeNetworkAcls: {
+            NetworkAcls: [{ NetworkAclId: 'acl-1', Entries: [{ RuleNumber: 100, Egress: true }] }],
+          },
+        };
+        const cluster = { Ref: 'Cluster' };
+        const group = { InstanceCount: 1, InstanceType: 'm5.xlarge' };
+        const rule = { Protocol: -1, RuleAction: 'allow' };
+        const cases = [
+          {
+            type: 'AWS::EMR::InstanceGroupConfig',
+            literal: { ...group, JobFlowId: 'j-1', InstanceRole: 'TASK' },
+            written: { ...group, JobFlowId: cluster, InstanceRole: either('CORE', 'TASK') },
+            cfnId: 'ig-1',
+          },
+          {
+            type: 'AWS::EMR::InstanceGroupConfig',
+            literal: { ...group, JobFlowId: 'j-1', InstanceRole: 'TASK' },
+            written: { ...group, JobFlowId: unknown, InstanceRole: either('CORE', 'TASK') },
+            cfnId: 'ig-1',
+          },
+          {
+            type: 'AWS::EMR::InstanceFleetConfig',
+            literal: { ClusterId: 'j-1', InstanceFleetType: 'TASK' },
+            written: { ClusterId: cluster, InstanceFleetType: either('CORE', 'TASK') },
+            cfnId: 'if-1',
+          },
+          {
+            type: 'AWS::EC2::VPNGatewayRoutePropagation',
+            literal: { VpnGatewayId: 'vgw-1', RouteTableIds: ['rtb-1'] },
+            written: { VpnGatewayId: unknown, RouteTableIds: [unknown] },
+            cfnId: 'S-Prop-1',
+          },
+          {
+            type: 'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+            literal: { ListenerArn: LISTENER, Certificates: [{ CertificateArn: CERTIFICATE }] },
+            written: { ListenerArn: unknown, Certificates: [{ CertificateArn: unknown }] },
+            cfnId: 'S-Cert-1',
+          },
+          {
+            type: 'AWS::EC2::NetworkAclEntry',
+            literal: { ...rule, NetworkAclId: 'acl-1', RuleNumber: 100, Egress: true },
+            written: { ...rule, NetworkAclId: 'acl-1', RuleNumber: 100, Egress: either(true, false) },
+            cfnId: 'S-Entry-1',
+            typedId: 'acl-1|100|true',
+          },
+          {
+            type: 'AWS::SNS::TopicPolicy',
+            literal: { Topics: [topicArn('a'), topicArn('b')], PolicyDocument: {} },
+            written: {
+              Topics: [topicArn('a'), either(topicArn('b'), { Ref: 'AWS::NoValue' })],
+              PolicyDocument: {},
+            },
+            cfnId: topicArn('b'),
+            typedId: `${topicArn('a')},${topicArn('b')}`,
+          },
+        ];
+        const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+        const nestedRow = { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } };
+        type Bag = Record<string, unknown>;
+        const stackWith = (resources: object) => ({
+          ...template(resources as never),
+          Parameters: {
+            Elsewhere: { Type: 'String', Default: 'default' },
+            Flag: { Type: 'String', Default: 'yes' },
+          },
+          Conditions: { C: { 'Fn::Equals': [{ Ref: 'Flag' }, 'yes'] } },
+        });
+        let dir: string;
+        let restore: () => void;
+
+        beforeEach(async () => {
+          dir = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-'));
+          const { EMRClient } = await import('@aws-sdk/client-emr');
+          const smithyClient = Object.getPrototypeOf(EMRClient.prototype) as {
+            send: (command: object) => Promise<unknown>;
+          };
+          const send = vi
+            .spyOn(smithyClient, 'send')
+            .mockImplementation(async (c) => answers[c.constructor.name.replace(/Command$/, '')] ?? {});
+          const { getAwsClients } = await import('../../../src/utils/aws-clients.js');
+          const clients = vi.mocked(getAwsClients).getMockImplementation()!;
+          const ask = { send: (c: object) => smithyClient.send(c) };
+          vi.mocked(getAwsClients).mockImplementation(
+            () => ({ ...clients(), ec2: ask }) as never
+          );
+          restore = () => {
+            send.mockRestore();
+            vi.mocked(getAwsClients).mockImplementation(clients);
+          };
+          const load = async (file: string, name: string): Promise<unknown> => {
+            const module = (await import(`../../../src/provisioning/providers/${file}.ts`)) as Record<
+              string,
+              new () => unknown
+            >;
+            return new module[name]!();
+          };
+          const real: Record<string, unknown> = {
+            'AWS::EMR::InstanceGroupConfig': await load(
+              'emr-instance-group-config-provider',
+              'EMRInstanceGroupConfigProvider'
+            ),
+            'AWS::EMR::InstanceFleetConfig': await load(
+              'emr-instance-fleet-config-provider',
+              'EMRInstanceFleetConfigProvider'
+            ),
+            'AWS::EC2::VPNGatewayRoutePropagation': await load(
+              'ec2-vpn-gateway-route-propagation-provider',
+              'EC2VPNGatewayRoutePropagationProvider'
+            ),
+            'AWS::ElasticLoadBalancingV2::ListenerCertificate': await load(
+              'elbv2-listener-certificate-provider',
+              'ELBv2ListenerCertificateProvider'
+            ),
+            'AWS::EC2::NetworkAclEntry': await load('ec2-provider', 'EC2Provider'),
+            'AWS::SNS::TopicPolicy': await load('sns-topic-policy-provider', 'SNSTopicPolicyProvider'),
+          };
+          (real['AWS::ElasticLoadBalancingV2::ListenerCertificate'] as { elbv2Client: unknown }).elbv2Client =
+            ask;
+          mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+          mockGetProvider.mockImplementation((t: string) =>
+            t === 'AWS::EMR::Cluster'
+              ? { import: async () => ({ physicalId: 'j-1', attributes: { Id: 'j-1' } }) }
+              : real[t]
+          );
+        });
+        afterEach(() => {
+          restore();
+          rmSync(dir, { recursive: true, force: true });
+        });
+
+        /** Imports `resources`, in the root or in a child stack, as CloudFormation deployed them. */
+        const migrate = async (resources: Bag, cfnId: string, nested: boolean, args: string[] = []) => {
+          const childPath = join(dir, 'Child.nested.template.json');
+          writeFileSync(childPath, JSON.stringify(stackWith(resources)));
+          const root = stackWith(nested ? { Child: nestedRow } : resources);
+          mockSynthesize.mockResolvedValue({
+            stacks: [
+              { ...stackInfo('P', root), ...(nested && { nestedTemplates: { Child: childPath } }) },
+            ],
+          });
+          mockReadDeployedTemplate.mockImplementation(async (...call: unknown[]) =>
+            call[1] === 'P' ? root : stackWith(resources)
+          );
+          const ids = new Map([
+            ['R', cfnId],
+            ['Cluster', 'j-1'],
+          ]);
+          const node = (id: string, physicalIds: Map<string, string>, below = new Map()) => ({
+            stackName: id,
+            physicalId: id,
+            resources: physicalIds,
+            nested: below,
+          });
+          mockGetCfnResourceTree.mockResolvedValue(
+            nested
+              ? node('P', new Map([['Child', childArn]]), new Map([['Child', node(childArn, ids)]]))
+              : node('P', ids)
+          );
+          const argv = ['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation', ...args];
+          await runImport(argv).catch((error: Error) => {
+            expect(error.message).toContain('process.exit-mock');
+          });
+        };
+        const saved = (stack: string) =>
+          mockSaveState.mock.calls.findLast((c) => c[0] === stack)?.[2] as
+            | { resources: Record<string, { physicalId: string }> }
+            | undefined;
+        const cluster1 = {
+          Type: 'AWS::EMR::Cluster',
+          Properties: { Name: 'c', Instances: {}, JobFlowRole: 'r', ServiceRole: 's' },
+        };
+
+        it.each(cases.flatMap((c) => [false, true].map((nested) => ({ ...c, nested }))))(
+          '$type, nested: $nested, written as $written',
+          async ({ type, literal, written, cfnId, typedId = cfnId, nested }) => {
+            const withCluster = JSON.stringify(written).includes('"Cluster"');
+            const of = (Properties: object) => ({
+              ...(withCluster && { Cluster: cluster1 }),
+              R: { Type: type, Properties },
+            });
+            const stack = nested ? 'P~Child' : 'P';
+            await migrate(of(written), cfnId, nested);
+            expect(saved(stack)?.resources['R']).toBeUndefined();
+            const reason = errorSpy.mock.calls.map((c) => String(c[0])).find((l) => l.includes(type))!;
+
+            // Only what the message says to write is written.
+            const named = / the literal value of (.+?) in the template/.exec(reason)?.[1]?.split(' and ');
+            const followed = { ...written, ...Object.fromEntries((named ?? []).map((k) => [k, (literal as Bag)[k]])) };
+            const root = saved('P') ?? { resources: {} };
+            let logicalId = 'R';
+            if (nested) {
+              const again = /run 'cdk deploy' and then the migration again(?: with (--force))?/.exec(reason);
+              expect(again).not.toBeNull();
+              // The declined run wrote the root's state.
+              mockGetState.mockImplementation(async (name) =>
+                name === 'P' ? ({ state: root, etag: '"e"' } as never) : null
+              );
+              await migrate(of(followed), cfnId, true, again![1] === undefined ? [] : [again![1]]);
+              expect(saved(stack)?.resources['R']).toBeDefined();
+              expect(reason).toContain('move the resource to the top-level stack');
+              logicalId = 'Moved';
+            }
+            const inRoot = nested
+              ? { Child: nestedRow, Moved: { Type: type, Properties: followed } }
+              : of(followed);
+            mockSynthesize.mockResolvedValue({ stacks: [stackInfo('P', stackWith(inRoot))] });
+            mockGetState.mockImplementation(async (name) =>
+              name === 'P' ? ({ state: root, etag: '"e"' } as never) : null
+            );
+            mockSaveState.mockClear();
+            await runImport(['import', 'P', '--app', 'x', '--yes', '--resource', `${logicalId}=${typedId}`]);
+            expect(saved('P')?.resources[logicalId]).toMatchObject({ physicalId: typedId });
+          }
+        );
+
+        it('AWS::EMR::InstanceGroupConfig, whose cluster of the same stack is in state already', async () => {
+          const resources = {
+            Cluster: cluster1,
+            R: {
+              Type: 'AWS::EMR::InstanceGroupConfig',
+              Properties: { ...group, JobFlowId: cluster, InstanceRole: 'TASK' },
+            },
+          };
+          await migrate(resources, 'ig-1', false);
+          const state = structuredClone(saved('P')!);
+          delete state.resources['R'];
+          mockGetState.mockImplementation(async (name) =>
+            name === 'P' ? ({ state, etag: '"e"' } as never) : null
+          );
+          mockSaveState.mockClear();
+          const command = ['import', 'P', '--app', 'x', '--yes', '--resource', 'R=ig-1'];
+          await runPartialImport(command);
+          const reason = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
+          expect(reason).toContain('with --force when it is in state already');
+          await runImport([...command, '--resource', 'Cluster=j-1', '--force']);
+          expect(saved('P')?.resources['R']).toMatchObject({ physicalId: 'ig-1' });
+        });
       });
 
       it("writes the child's state under cdkd/<parent>~<child>/<region>/state.json with parentStack populated", async () => {

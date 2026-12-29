@@ -38,6 +38,10 @@ by an older cdkd, gets one: `--accept` captures it from AWS, as
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed) does, so the template
 properties stay as they were too.
 A list entry added in AWS and accepted is not read as an entry to remove.
+A property your template declares that was removed in AWS and accepted is
+compared again once it is set outside cdkd to anything but the template's
+value: drift reports it, and `--revert` removes it as
+[a property that was not set at deploy time](#a-property-that-was-not-set-at-deploy-time).
 
 > [!NOTE]
 > An accepted list entry that is later removed outside cdkd is not reported
@@ -283,8 +287,9 @@ position. The cases are in
 
 ### A property that was not set at deploy time
 
-Drift also reports a property your template does not declare that was not
-set when cdkd recorded the resource and is set in AWS now
+Drift also reports a property your template does not declare, or one whose
+removal `--accept` took, that was not set when cdkd recorded the resource and
+is set in AWS now
 ([cdkd drift](cli-drift.md#what-drift-compares)). To revert it, cdkd uses
 what was measured on AWS for that resource type and property: setting the
 value out of band, reverting, and reading it back.
@@ -330,7 +335,9 @@ a member the update leaves out, so removing it is not enough:
 - Where a value was measured to clear the member, the revert writes it. An
   HTTP API's CORS `MaxAge` goes to `0`, an Auto Scaling group's
   `SpotMaxPrice` to an empty value, and a cache policy's `Comment` to an empty
-  value. If AWS then reads that value back, drift treats it as unset.
+  value. A VPN connection's tunnel option goes to its default, on the tunnel
+  with the same inside CIDR. If AWS then reads that value back, drift treats it
+  as unset.
 - Where only its own API call clears it, the revert makes that call. For
   example, cdkd deletes an HTTP API route's settings and sends the recorded
   ones. The route uses the stage's default settings between the two calls.

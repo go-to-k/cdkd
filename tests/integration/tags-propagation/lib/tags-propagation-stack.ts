@@ -13,6 +13,8 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as athena from 'aws-cdk-lib/aws-athena';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as kinesis from 'aws-cdk-lib/aws-kinesis';
+import * as aps from 'aws-cdk-lib/aws-aps';
+import * as route53 from 'aws-cdk-lib/aws-route53';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -101,6 +103,11 @@ export class TagsPropagationStack extends cdk.Stack {
         publishCloudWatchMetricsEnabled: false,
       },
     });
+
+    if (process.env.CDKD_TEST_LOOKUP_ARM === '1') {
+      new route53.CfnHostedZone(this, 'TaggedZone', { name: 'cdkd-tags-propagation.internal' });
+      new aps.CfnWorkspace(this, 'TaggedWorkspace');
+    }
 
     new cdk.CfnOutput(this, 'WorkGroupName', {
       value: workGroup.name,

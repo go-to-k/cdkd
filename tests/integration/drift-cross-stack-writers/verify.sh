@@ -168,6 +168,16 @@ queue_attrs() {
 WRITTEN='10|{"redrivePermission":"denyAll"}'
 [ "$(queue_attrs)" = "30|${WRITTEN}" ] || { echo "FAIL: the custom resource did not set the queue attributes: $(queue_attrs)" >&2; exit 1; }
 aws sqs set-queue-attributes --region "${REGION}" --queue-url "${QURL}" --attributes VisibilityTimeout=45
+PLAIN_URL=$(physical_id "${QUEUE}" PlainQueue/Resource)
+redrive_allow() { # queue url
+  aws sqs get-queue-attributes --region "${REGION}" --queue-url "$1" --attribute-names All --output json \
+    | jq -r '.Attributes.RedriveAllowPolicy // "none"'
+}
+state_json "${CONS}" | jq -e --arg n "${PLAIN_URL##*/}-archive" '[.resources[].properties | tostring | contains($n)] | any' >/dev/null ||
+  { echo "FAIL: no consumer record holds the longer name ${PLAIN_URL##*/}-archive" >&2; exit 1; }
+aws sqs set-queue-attributes --region "${REGION}" --queue-url "${PLAIN_URL}" \
+  --attributes '{"RedriveAllowPolicy":"{\"redrivePermission\":\"denyAll\"}"}'
+[ "$(redrive_allow "${PLAIN_URL}")" != "none" ] || { echo "FAIL: the plain queue's out-of-band change did not land" >&2; exit 1; }
 [ "$(queue_attrs)" = "45|${WRITTEN}" ] || { echo "FAIL: the out-of-band change did not land: $(queue_attrs)" >&2; exit 1; }
 REVERT_RC=0
 REVERT_OUT=$(cdkd drift "${QUEUE}" --revert --yes 2>&1) || REVERT_RC=$?
@@ -177,6 +187,9 @@ grep -qF 'may manage ReceiveMessageWaitTimeSeconds, RedriveAllowPolicy, which' <
   { echo "FAIL: the refusal does not name both attributes the custom resource wrote" >&2; exit 1; }
 [ "$(queue_attrs)" = "45|${WRITTEN}" ] ||
   { echo "FAIL: after the refused --revert the queue holds $(queue_attrs), expected 45|${WRITTEN}" >&2; exit 1; }
+[ "$(redrive_allow "${PLAIN_URL}")" = "none" ] ||
+  { echo "FAIL: --revert left the plain queue's RedriveAllowPolicy, which no custom resource names (#9569)" >&2; exit 1; }
+echo "    OK: --revert reset the queue whose name another stack holds only inside a longer one"
 echo "    OK: --revert refused the queue and left both attributes the consumer's custom resource wrote"
 
 echo "==> Re-deploy the producer (its baselines now hold the consumer's members), then change the consumer"
@@ -255,4 +268,4 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${QUEUE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PROD_PREFIX}" "producer state teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${CONS_PREFIX}" "consumer state teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${QUEUE_PREFIX}" "queue state teardown"
-echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, and its secret rule address was not stored by the producer's deploy (#8941), a queue attribute another stack's custom resource set was not reverted (#9522, #9523), clean destroy (#8605)"
+echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, and its secret rule address was not stored by the producer's deploy (#8941), a queue attribute another stack's custom resource set was not reverted (#9522, #9523) while a queue named only inside a longer name was (#9569), clean destroy (#8605)"

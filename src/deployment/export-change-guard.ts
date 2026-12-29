@@ -15,6 +15,7 @@ import {
   extractGetAttRefs,
   hasComputedGetAtt,
   inPlaceMoveVerdict,
+  type InPlaceMoveVerdict,
   recordedAndDesiredOf,
 } from '../analyzer/diff-calculator/in-place-promotion.js';
 import { REF_READ } from '../analyzer/diff-calculator/shared.js';
@@ -39,6 +40,10 @@ import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.j
 export interface AffectedExport {
   exportName: string;
   reason: 'removed' | 'changed' | 'deferred';
+  /** Deferred only because no audit says whether the value moves: no ground for a refusal. */
+  unmeasured?: true;
+  /** The deploy cannot be fully rolled back once the value is known, so only warn. */
+  warnOnly?: true;
   value?: unknown;
   respelledRefs?: ReadonlyArray<readonly [string, string]>;
 }
@@ -71,6 +76,7 @@ export async function findAffectedExports({
   replaces,
   legacyMaskedReads,
   unmoved,
+  mayMove = () => false,
 }: {
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
@@ -80,6 +86,8 @@ export async function findAffectedExports({
   resolve: (value: unknown) => Promise<unknown>;
   replaces: (logicalId: string) => boolean;
   legacyMaskedReads?: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
+  /** Resources whose update only an unmeasured attribute brings into the plan. */
+  mayMove?: (logicalId: string) => boolean;
   /** Filled with every export not reported as `changed` or `removed`. */
   unmoved?: UnmovedExport[];
 }): Promise<AffectedExport[]> {
@@ -126,7 +134,8 @@ export async function findAffectedExports({
       legacyMaskedReads,
       currentState.resources,
       respelledRefs,
-      compared
+      compared,
+      mayMove
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -142,10 +151,11 @@ export async function findAffectedExports({
       });
     }
     if (verdict === 'changed') affected.push({ exportName, reason: 'changed' });
-    else if (verdict === 'deferred') {
+    else if (verdict !== 'unchanged') {
       affected.push({
         exportName,
         reason: 'deferred',
+        ...(verdict === 'unmeasured' && { unmeasured: true }),
         value: output.Value,
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
       });
@@ -164,8 +174,10 @@ async function valueMayChange(
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
   resources: StackState['resources'] | undefined,
   respelledRefs: Array<readonly [string, string]>,
-  compared: { equal: boolean }
-): Promise<'changed' | 'deferred' | 'unchanged'> {
+  compared: { equal: boolean },
+  mayMove: (logicalId: string) => boolean
+): Promise<'changed' | 'deferred' | 'unmeasured' | 'unchanged'> {
+  let unmeasured = false;
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
   const legacyPlaintexts: string[] = [];
@@ -222,7 +234,14 @@ async function valueMayChange(
     );
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
+    if (verdict === 'unmeasured') unmeasured = true;
   }
+  unmeasured ||= [...referencedLogicalIds({ Value: read })].some(mayMove);
+  // Nothing may be claimed about a value the later comparison cannot see.
+  const settled = (): 'deferred' | 'unmeasured' | 'unchanged' => {
+    if (readsUpdatedCustomResource) return 'deferred';
+    return unmeasured && !mentionsMask(publishedValue) ? 'unmeasured' : 'unchanged';
+  };
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it
   // now.
@@ -250,11 +269,11 @@ async function valueMayChange(
   }
   if (onlyTheRefRespelled(desired, publishedValue, respelledRefs)) {
     compared.equal = true;
-    return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
+    return settled();
   }
   if (!isDeepStrictEqual(desired, publishedValue)) return 'changed';
   compared.equal = true;
-  return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
+  return settled();
 }
 
 function onlyTheMaskMoved(
@@ -371,7 +390,11 @@ export async function findChangedDeferredExports(
       (!isDeepStrictEqual(value, publishedValue) &&
         !onlyTheRefRespelled(value, publishedValue, entry.respelledRefs ?? []))
     ) {
-      changed.push({ exportName: entry.exportName, reason: 'changed' });
+      changed.push({
+        exportName: entry.exportName,
+        reason: 'changed',
+        ...(entry.warnOnly && { warnOnly: true }),
+      });
     }
   }
   return changed;
@@ -384,12 +407,13 @@ function inPlaceUpdateMayMove(
   replaces: (logicalId: string) => boolean,
   conditions: Readonly<Record<string, boolean>>,
   recordedAttributes?: Readonly<Record<string, unknown>>
-): 'changed' | 'after-update' | 'unchanged' {
+): InPlaceMoveVerdict {
   return inPlaceMoveVerdict(
     change.resourceType,
     reads,
     new Set((change.propertyChanges ?? []).map((pc) => pc.path)),
-    (prop) => recordedAndDesiredOf(change, prop, changes, replaces, conditions),
+    (prop) =>
+      recordedAndDesiredOf(change, prop, changes, { replaces, conditions, unmeasured: false }),
     () => recordedAttributes
   );
 }

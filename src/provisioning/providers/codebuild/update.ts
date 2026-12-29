@@ -1,12 +1,16 @@
 import {
+  BatchGetProjectsCommand,
   DeleteWebhookCommand,
   UpdateProjectCommand,
+  type UpdateProjectCommandInput,
+  type UpdateProjectCommandOutput,
   UpdateProjectVisibilityCommand,
   UpdateWebhookCommand,
   type ScopeConfiguration,
 } from '@aws-sdk/client-codebuild';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch } from '../../region-check.js';
+import { sendWithSystemTags } from '../../system-tags.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { CodeBuildProvider } from '../codebuild-provider.js';
@@ -63,6 +67,28 @@ export async function applyVisibility(
       }),
     })
   );
+}
+
+async function sendProjectUpdate(
+  this: CodeBuildProvider,
+  input: UpdateProjectCommandInput
+): Promise<UpdateProjectCommandOutput> {
+  let updated: UpdateProjectCommandOutput | undefined;
+  await sendWithSystemTags(
+    async (system) => {
+      const tags = [...(input.tags ?? []), ...system.map(([key, value]) => ({ key, value }))];
+      updated = await this.getClient().send(
+        new UpdateProjectCommand(system.length === 0 ? input : { ...input, tags })
+      );
+    },
+    async () => {
+      const { projects } = await this.getClient().send(
+        new BatchGetProjectsCommand({ names: [input.name ?? ''] })
+      );
+      return (projects?.[0]?.tags ?? []).map((tag) => [tag.key ?? '', tag.value ?? ''] as const);
+    }
+  );
+  return updated!;
 }
 
 export async function update(
@@ -126,7 +152,7 @@ export async function update(
 
     // CloudFormation keeps the live value when VPC, EFS, secondary source/artifact/version or
     // badge settings are removed; do not reset.
-    const updated = await this.getClient().send(new UpdateProjectCommand(input));
+    const updated = await sendProjectUpdate.call(this, input);
 
     const liveWebhook = updated.project?.webhook;
     await this.reconcileWebhook(physicalId, triggersRead, liveWebhook != null);

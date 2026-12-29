@@ -36,6 +36,9 @@ import {
   applyOmicsWorkflowUpdate,
   planOmicsWorkflowUpdate,
 } from '../../../src/provisioning/cloud-control/omics-workflow-update.js';
+import {
+  collectingTagSends, OWN_TAGS, tagsNotSentIn, tagsRemovedIn, type TagSend,
+} from '../../../src/provisioning/tag-sends.js';
 import { resender } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
@@ -163,6 +166,15 @@ describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', (
     expect(models.get('8789728')!['Description']).toBe('d2');
     expect(result.wasReplaced).toBe(false);
     expect(result.sentTopLevelKeys).toEqual(['Description']);
+  });
+
+  it('a tag change says which tags it left alone (go-to-k/cdkd#9634)', async () => {
+    const sends: TagSend[] = [];
+    const from = { ...template, Tags: { color: 'red', team: 'core', old: 'o' } };
+    const Tags = { color: 'blue', team: 'core' };
+    await collectingTagSends(sends, () => provider.update('Wf', '8789728', WF, { ...from, Tags }, from));
+    expect(tagsNotSentIn(sends, OWN_TAGS, new Map(Object.entries(Tags)))).toEqual(new Set(['team']));
+    expect(tagsRemovedIn(sends, OWN_TAGS, new Set(Object.keys(Tags)))).toEqual(new Set(['old']));
   });
 
   it('a workflow version: UpdateWorkflowVersion by workflow id and version name', async () => {

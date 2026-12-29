@@ -65,8 +65,15 @@ export class IamAccessKeyStack extends cdk.Stack {
       generateSecretString: { passwordLength: 32 },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+    // `true` is a rename; `case` changes the letter case only, which IAM reads as the same name.
+    const rename = process.env.CDKD_TEST_USER_RENAME;
     const user = new iam.User(this, 'CiUser', {
-      userName: 'cdkd-iam-access-key-user',
+      userName:
+        rename === 'true'
+          ? 'cdkd-iam-access-key-renamed'
+          : rename === 'case'
+            ? 'CDKD-iam-access-key-user'
+            : 'cdkd-iam-access-key-user',
       path,
       password: cdk.SecretValue.secretsManager('cdkd-iam-access-key-login-password'),
       passwordResetRequired: isUpdate,

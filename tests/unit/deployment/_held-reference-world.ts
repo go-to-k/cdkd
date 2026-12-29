@@ -30,9 +30,11 @@ import {
   type RollbackJournalSegment,
 } from '../../../src/types/rollback-journal.js';
 import type { StackState } from '../../../src/types/state.js';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { noteAcceptedCall } from '../../../src/utils/accepted-writes.js';
 import { aws, KEY_ARN, logged } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 export const REGION = 'us-east-1';
 const dir = mkdtempSync(join(tmpdir(), 'cdkd-held-noecho-'));
@@ -79,6 +81,42 @@ export class World {
   }
 
   readonly backend = {
+    ...rollbackJournalFake({
+    loadRollbackJournal: async (name: string) => {
+      const journal = this.journals.get(name);
+      return journal === undefined ? null : parseRollbackJournal(JSON.stringify(journal), name);
+    },
+    appendRollbackJournalSegment: async (...args: Parameters<S3StateBackend['appendRollbackJournalSegment']>) => {
+      this.written.push(structuredClone(args.filter((a) => typeof a !== 'function')));
+      const [stackName, region, segment] = args;
+      const segments = this.journals.get(stackName)?.segments ?? [];
+      this.journals.set(stackName, {
+        journalVersion: ROLLBACK_JOURNAL_VERSION,
+        stackName,
+        region,
+        segments: [...segments, structuredClone(segment)],
+      });
+    },
+    deleteRollbackJournal: async (name: string) => {
+      this.journals.delete(name);
+      return true;
+    },
+    addRollbackJournalEvidence: async (name, _region, evidence, at) => {
+      const segments = this.journals.get(name)?.segments ?? [];
+      const segment =
+        at === undefined
+          ? segments.at(-1)
+          : segments.findLast((s) => s.timestamp === at.timestamp && s.runId === at.runId);
+      if (segment === undefined) throw new Error(`no rollback journal segment of ${name}`);
+      Object.assign(segment, structuredClone(evidence));
+    },
+    popRollbackJournalSegment: async (name: string) => {
+      const journal = this.journals.get(name);
+      journal?.segments.pop();
+      if (journal?.segments.length === 0) this.journals.delete(name);
+      return journal?.segments.length ?? 0;
+    },
+    }),
     getState: async (name: string) => {
       const state = this.states.get(name);
       return state === undefined ? null : { state: structuredClone(state), etag: `e-${name}` };
@@ -90,33 +128,10 @@ export class World {
     },
     listStacks: async () => [...this.states.keys()].map((stackName) => ({ stackName, region: REGION })),
     stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-000000000000',
-    loadRollbackJournal: async (name: string) => {
-      const journal = this.journals.get(name);
-      return journal === undefined ? null : parseRollbackJournal(JSON.stringify(journal), name);
-    },
     loadCreateTokenLedger: async () => null,
     purgeRollbackJournalVersions: async () => undefined,
     rollbackJournalReadAbsent: () => false,
     warmConnections: async () => undefined,
-    saveRollbackJournal: async () => undefined,
-    appendRollbackJournalSegment: async (...args: unknown[]) => {
-      this.written.push(structuredClone(args.filter((a) => typeof a !== 'function')));
-      const [stackName, region, segment] = args as [string, string, RollbackJournalSegment];
-      const segments = this.journals.get(stackName)?.segments ?? [];
-      this.journals.set(stackName, {
-        journalVersion: ROLLBACK_JOURNAL_VERSION,
-        stackName,
-        region,
-        segments: [...segments, structuredClone(segment)],
-      });
-    },
-    deleteRollbackJournal: async (name: string) => void this.journals.delete(name),
-    popRollbackJournalSegment: async (name: string) => {
-      const journal = this.journals.get(name);
-      journal?.segments.pop();
-      if (journal?.segments.length === 0) this.journals.delete(name);
-      return journal?.segments.length ?? 0;
-    },
   };
 
   async deploy(template: Bag, options: Bag = {}): Promise<unknown> {

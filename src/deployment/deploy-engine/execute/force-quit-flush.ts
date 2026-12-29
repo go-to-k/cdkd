@@ -13,6 +13,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeployRun } from './run.js';
 import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
+  journaledReads,
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
   settleReportedCreates,
@@ -22,7 +23,8 @@ export function inFlightOperationsAsFailed(
   run: Pick<
     DeployRun,
     'engine' | 'currentState' | 'newResources' | 'completedOperations' | 'failedOperations'
-  >,
+  > &
+    Partial<Pick<DeployRun, 'template'>>,
   executors: readonly (DagExecutor<ResourceChange> | undefined)[]
 ): FailedOperation[] {
   const settled = new Set([
@@ -43,6 +45,15 @@ export function inFlightOperationsAsFailed(
       ) {
         continue;
       }
+      // A nested create with no row stopped before its child: journaling it would later read as
+      // proof that this row made what a Retain policy kept in the child's record.
+      if (
+        change.changeType === 'CREATE' &&
+        change.resourceType === 'AWS::CloudFormation::Stack' &&
+        run.newResources[logicalId] === undefined
+      ) {
+        continue;
+      }
       const recorded = run.currentState.resources[logicalId];
       const previousState =
         change.changeType !== 'CREATE' && recorded !== undefined ? { ...recorded } : undefined;
@@ -56,6 +67,7 @@ export function inFlightOperationsAsFailed(
         resourceType: change.resourceType,
         provisionedBy: previousState?.provisionedBy,
         ...(previousState && { previousState, physicalId: previousState.physicalId }),
+        ...(change.changeType !== 'DELETE' && journaledReads(run.template, logicalId)),
         ...(attemptedProperties !== undefined && { attemptedProperties }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {

@@ -11,14 +11,18 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  */
 export const CHILD_RECORD_CHANGED_KEY = 'cdkd:ChildRecordChanged';
 
-/** `true`: a command changed the record. `unsettled`: a deploy left values in it to send again. */
-export type ChildRecordMark = true | 'unsettled';
+/**
+ * `true`: a command changed the record. `unsettled`: a deploy left values in it to send again.
+ * `creating`: the row's own create started and never finished, so the row stands for whatever the
+ * child's record holds, and only a deploy that completes it writes a row without the mark.
+ */
+export type ChildRecordMark = true | 'unsettled' | 'creating';
 
 export function withChildRecordChanged(
   row: ResourceState,
   mark: ChildRecordMark = true
 ): ResourceState {
-  if (hasCommandMark(row)) return row;
+  if (hasCommandMark(row) || isUnfinishedCreateRow(row)) return row;
   return {
     ...row,
     properties: carryRedactionMarks(row.properties, {
@@ -52,6 +56,41 @@ export function hasCommandMark(row: Pick<ResourceState, 'properties' | 'resource
   return (
     row.resourceType === NESTED_STACK_TYPE && row.properties?.[CHILD_RECORD_CHANGED_KEY] === true
   );
+}
+
+export function isUnfinishedCreateRow(
+  row: Pick<ResourceState, 'properties' | 'resourceType'> | null | undefined
+): boolean {
+  return row?.resourceType === NESTED_STACK_TYPE && holdsUnfinishedCreateMark(row.properties);
+}
+
+/** For the properties of a row known to be a nested stack's. */
+export function holdsUnfinishedCreateMark(
+  properties: Record<string, unknown> | undefined
+): boolean {
+  return properties?.[CHILD_RECORD_CHANGED_KEY] === 'creating';
+}
+
+/**
+ * No property is recorded: none is needed to delete or continue the child, and the resolved ones
+ * can hold secrets.
+ */
+export function unfinishedCreateRow(row: {
+  physicalId: string;
+  dependencies?: readonly string[] | undefined;
+  deletionPolicy?: ResourceState['deletionPolicy'];
+  updateReplacePolicy?: ResourceState['updateReplacePolicy'];
+}): ResourceState {
+  const { physicalId, dependencies, deletionPolicy, updateReplacePolicy } = row;
+  return {
+    physicalId,
+    resourceType: NESTED_STACK_TYPE,
+    properties: { [CHILD_RECORD_CHANGED_KEY]: 'creating' },
+    ...(dependencies && dependencies.length > 0 && { dependencies: [...dependencies] }),
+    ...(deletionPolicy !== undefined && { deletionPolicy }),
+    ...(updateReplacePolicy !== undefined && { updateReplacePolicy }),
+    provisionedBy: 'sdk',
+  };
 }
 
 export function isMarkedChildRow(row: Pick<ResourceState, 'properties'>): boolean {

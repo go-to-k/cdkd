@@ -2,7 +2,8 @@
  * Property test of the real `cdkd rollback` re-creating what failed delete-first replacements
  * deleted, over runs killed at any write, failing on another op or with the settle's save refused,
  * or with a restored copy an interrupted destroy or deploy deleted between runs, then run again: the twin of `specs/tla/destroy-interrupt/CdkdDestroyInterrupt.tla` for
- * `Op = "cli"` (go-to-k/cdkd#9464):
+ * `Op = "cli"` (go-to-k/cdkd#9464), and with a completed reversal in the segment for `Op = "cliRev"`
+ * (go-to-k/cdkd#9452):
  *
  *   NoStaleSuspect (CdkdDestroyInterrupt.tla) -> once the segment is popped, the saved marker
  *     names no record whose resource AWS holds.
@@ -15,6 +16,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import type { StackState } from '../../../src/types/state.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -82,6 +84,7 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { markedAtOf, markerAfterRemovals } from '../../../src/state/destroy-unsettled.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -123,13 +126,23 @@ interface Disk {
   deleting: Set<string>;
   /** Ids under six characters, which no reader's record can be moved onto. */
   short: boolean;
+  /** The marked ids the rollback restores: a settle drops one of them. */
+  restores: string[];
+  /**
+   * A kill stopped the reversal stamp's write after the step save landed: the model's unmodelled
+   * window, whose re-run keeps the mark for the next deploy as before #9452.
+   */
+  stampLost: boolean;
 }
 
-function initial(ids: string[], elsewhere: boolean, short: boolean): Disk {
+/** `reversal`: the segment also holds X, a completed replacement whose new copy state names. */
+function initial(ids: string[], elsewhere: boolean, short: boolean, reversal = false): Disk {
   const oldId = (id: string): string => (short ? `${id}o` : `${id}-old`);
   const resources: StackState['resources'] = {};
   for (const id of ids) resources[id] = rec(oldId(id));
   if (elsewhere) resources['C'] = rec('c-1');
+  if (reversal) resources['X'] = rec('x-new');
+  const marked = reversal ? [...ids, 'X'] : [...ids];
   return {
     state: {
       version: 9,
@@ -140,18 +153,33 @@ function initial(ids: string[], elsewhere: boolean, short: boolean): Disk {
       lastModified: 1,
       destroyUnsettled: {
         since: 1,
-        inFlight: [...ids],
+        inFlight: marked,
         by: 'deploy',
-        markedAt: Object.fromEntries(ids.map((id) => [id, 1])),
+        markedAt: Object.fromEntries(marked.map((id) => [id, 1])),
       },
     } as StackState,
     segments: [
       {
         runId: 'run-1',
         timestamp: 1,
-        operations: elsewhere
-          ? [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' }]
-          : [],
+        operations: [
+          ...(elsewhere
+            ? [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' }]
+            : []),
+          ...(reversal
+            ? [
+                {
+                  logicalId: 'X',
+                  changeType: 'UPDATE',
+                  resourceType: TYPE,
+                  provisionedBy: 'sdk',
+                  physicalId: 'x-new',
+                  properties: { Protocol: 'sqs' },
+                  previousState: rec('x-old'),
+                },
+              ]
+            : []),
+        ],
         failedOperations: ids.map((id) => ({
           logicalId: id,
           changeType: 'UPDATE',
@@ -164,9 +192,11 @@ function initial(ids: string[], elsewhere: boolean, short: boolean): Disk {
         })),
       },
     ],
-    live: new Set(elsewhere ? ['c-1'] : []),
+    live: new Set([...(elsewhere ? ['c-1'] : []), ...(reversal ? ['x-new'] : [])]),
     short,
     deleting: new Set(),
+    restores: marked,
+    stampLost: false,
   };
 }
 
@@ -189,11 +219,12 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
       ? { Protocol: 'sqs' }
       : RESOURCE_NOT_FOUND
   );
-  provider.delete.mockImplementation(async (_logicalId: string, physicalId: string) => {
-    if (run.failElsewhere) throw awsFailure('ValidationError', 'the delete was refused', 400, 'C', physicalId);
+  provider.delete.mockImplementation(async (logicalId: string, physicalId: string) => {
+    if (run.failElsewhere && logicalId === 'C') throw awsFailure('ValidationError', 'the delete was refused', 400, 'C', physicalId);
     disk.live.delete(physicalId);
   });
   const backend = {
+    ...rollbackJournalFake(),
     getRegistryMarker: vi.fn(async () => null),
     claimRegistryMarker: vi.fn(async () => 'claimed'),
     lockUnderPrefix: vi.fn(async () => false),
@@ -203,14 +234,16 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
     listRawKeys: vi.fn(async () => []),
     getState: vi.fn(async () => readAtKeyRegion(structuredClone(disk.state), REGION)),
     loadRollbackJournal: vi.fn(async () =>
+      (
       disk.segments.length === 0
         ? null
         : { journalVersion: 1, stackName: STACK, region: REGION, segments: structuredClone(disk.segments) }
+      ) as unknown as RollbackJournal | null
     ),
     saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
       const kept = new Set(state.destroyUnsettled?.inFlight ?? []);
       const drops = (disk.state.destroyUnsettled?.inFlight ?? []).some(
-        (id) => id.startsWith('R') && !kept.has(id)
+        (id) => disk.restores.includes(id) && !kept.has(id)
       );
       if (run.refuseSettle && drops) throw new Error('AccessDenied: cannot write the state');
       if (!land()) throw new Error('killed');
@@ -228,9 +261,46 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
       if (!land()) throw new Error('killed');
       disk.segments.at(-1)!['failedOperations'] = structuredClone(ops);
     }),
+    addRollbackJournalEvidence: vi.fn(
+      async (_s: string, _r: string, evidence: Record<string, unknown>, at?: { timestamp: number; runId?: string }) => {
+        if (!land()) throw new Error('killed');
+        const segment =
+          at === undefined
+            ? disk.segments.at(-1)
+            : disk.segments.findLast((x) => x['timestamp'] === at.timestamp && x['runId'] === at.runId);
+        if (segment === undefined) throw new Error('the rollback journal no longer holds the segment');
+        // As the real writer: re-creates and held copies merge by logical id, left copies replace.
+        const recreated = evidence['recreatedCopies'] as Record<string, Record<string, string>> | undefined;
+        if (recreated !== undefined) {
+          const had = (segment['recreatedCopies'] ?? {}) as Record<string, Record<string, string>>;
+          for (const [id, moves] of Object.entries(recreated)) had[id] = { ...had[id], ...moves };
+          segment['recreatedCopies'] = had;
+        }
+        const held = evidence['heldCopies'] as Record<string, string[]> | undefined;
+        if (held !== undefined) {
+          const had = (segment['heldCopies'] ?? {}) as Record<string, string[]>;
+          for (const [id, ids] of Object.entries(held)) had[id] = [...new Set([...(had[id] ?? []), ...ids])].sort();
+          segment['heldCopies'] = had;
+        }
+        if (evidence['leftCopies'] !== undefined) segment['leftCopies'] = structuredClone(evidence['leftCopies']);
+      }
+    ),
+    rewriteRollbackJournalOperations: vi.fn(
+      async (_s: string, _r: string, rewrite: (op: never, segment: never) => unknown) => {
+        if (!land()) {
+          disk.stampLost = true;
+          throw new Error('killed');
+        }
+        for (const segment of disk.segments) {
+          const ops = (segment['operations'] as never[] | undefined) ?? [];
+          segment['operations'] = ops.map((op) => structuredClone(rewrite(op, segment as never)));
+        }
+        return 1;
+      }
+    ),
     deleteState: vi.fn(async () => undefined),
-    deleteRollbackJournal: vi.fn(async () => undefined),
-  };
+    deleteRollbackJournal: vi.fn(async () => true),
+  } satisfies RollbackJournalFakeShape;
   setupMock.mockResolvedValue({
     stateBackend: { ...backend, prefix: 'cdkd' },
     lockManager: {
@@ -259,7 +329,8 @@ function checkInvariants(disk: Disk, ids: string[]): void {
   for (const id of ids) {
     const physicalId = disk.state.resources[id]?.physicalId;
     if (physicalId === undefined) continue;
-    if (disk.segments.length === 0 && beforeSegment(id) && disk.live.has(physicalId)) {
+    const lostWindow = id === 'X' && disk.stampLost;
+    if (disk.segments.length === 0 && beforeSegment(id) && disk.live.has(physicalId) && !lostWindow) {
       expect(suspects.has(id), `NoStaleSuspect: ${id}`).toBe(false);
     }
     if (!disk.live.has(physicalId)) {
@@ -312,9 +383,11 @@ describe('cdkd rollback settles what it re-created across kills and re-runs (#94
         fc.boolean(),
         fc.boolean(),
         fc.array(runArb, { minLength: 1, maxLength: 3 }),
-        async (n, elsewhere, short, runs) => {
-          const ids = Array.from({ length: n }, (_, i) => `R${i + 1}`);
-          const disk = initial(ids, elsewhere, short);
+        fc.boolean(),
+        async (n, elsewhere, short, runs, reversal) => {
+          const failedIds = Array.from({ length: n }, (_, i) => `R${i + 1}`);
+          const ids = reversal ? [...failedIds, 'X'] : failedIds;
+          const disk = initial(failedIds, elsewhere, short, reversal);
           for (const run of runs) {
             if (run.outsideDelete !== undefined) deleteOutside(disk, ids, run.outsideDelete);
             await runOnce(disk, elsewhere ? run : { ...run, failElsewhere: false });
@@ -330,7 +403,9 @@ describe('cdkd rollback settles what it re-created across kills and re-runs (#94
           const liveIds = ids.filter((id) =>
             disk.live.has(disk.state.resources[id]?.physicalId ?? '')
           );
-          expect(left.filter((id) => liveIds.includes(id))).toEqual([]);
+          expect(
+            left.filter((id) => liveIds.includes(id) && !(id === 'X' && disk.stampLost))
+          ).toEqual([]);
         }
       ),
       { numRuns: 120 }

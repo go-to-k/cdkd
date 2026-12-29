@@ -32,7 +32,10 @@ export function canonicalLambdaFunctionName(value: string): string {
   return parseLambdaFunctionAddress(value)?.name ?? value;
 }
 
-/** For secret masking only: never address a function with it, since it drops the qualifier. */
+/**
+ * For secret masking and in-process turns only: never address a function with it, since it drops
+ * the qualifier.
+ */
 export function lambdaFunctionNameForMask(value: string): string {
   const qualified =
     /^(?:arn:[^:]+:lambda:[^:]+:\d{12}:function:|\d{12}:function:)?([A-Za-z0-9_-]+)(?::[^:]+)?$/.exec(

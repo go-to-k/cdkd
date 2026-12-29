@@ -3,6 +3,7 @@ import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
 import { canonicalizePre5381ReplicaBaseline } from '../../dynamodb-replica-settings.js';
 import { DRIFT_STRIPPED_INDEX_MEMBERS } from './projection.js';
 import { completeCapacityBaseline } from './capacity-baseline.js';
+import { completeDeclaredReplicaMembers } from './replica-declared-members.js';
 import { alignReplicaIndexInsights } from './replica-index-insights.js';
 import { alignReplicaReadLimits, withoutBareReplicaIndexes } from './replica-read-limits.js';
 import {
@@ -172,7 +173,8 @@ export async function canonicalizeDriftPair(
     localRegion,
     completed !== baseline
   );
-  const defaulted = completeReplicaDefaults(converted, aws);
+  const members = completeDeclaredReplicaMembers(converted, rawBaseline, aws, properties);
+  const defaulted = completeReplicaDefaults(members, aws);
   const keyed = await completeAwsManagedReplicaKeys(defaulted, aws, (arn) =>
     driftLookupsBarred() ? Promise.resolve(undefined) : this.kmsKeyManager(arn)
   );

@@ -72,6 +72,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 
 import { TRANSIENT_RESOLUTION_MESSAGE } from '../../../src/provisioning/secret-principal-resolution.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { THROTTLED_DELETE_BUDGET_MS } from '../../../src/cli/commands/destroy-runner/delete-retry.js';
 
 const REGION = 'us-east-1';
 
@@ -296,14 +297,14 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
         makeState({ Pol: res({ resourceType: 'AWS::IAM::Policy' }) }),
         makeCtx({ resolveSecretDerivedPrincipals: {} })
       );
-      await vi.advanceTimersByTimeAsync(5000 + 10000 + 20000);
+      await vi.advanceTimersByTimeAsync(THROTTLED_DELETE_BUDGET_MS);
       result = await run;
     } finally {
       vi.useRealTimers();
     }
     // Retried (a throttle in the cause), then an ERROR: the cause's
     // "does not exist" never reads as already deleted.
-    expect(mockProviderDelete).toHaveBeenCalledTimes(4);
+    expect(mockProviderDelete.mock.calls.length).toBeGreaterThan(4);
     expect(result.errorCount).toBe(1);
     const saved = mockSaveState.mock.calls.at(-1)?.[2] as StackState | undefined;
     expect(saved?.resources['Pol']).toBeDefined();

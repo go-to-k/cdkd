@@ -607,13 +607,8 @@ const DELETE_SITES: Record<string, 'own' | 'row' | 'rollback'> = {
   'src/deployment/deploy-engine/update-in-place/replace-fallback.ts': 'row',
   'src/deployment/deploy-engine/update-replace/create-first.ts': 'row',
   'src/deployment/deploy-engine/update-replace/recreate.ts': 'row',
-  'src/deployment/rollback-executor/replay-failed.ts': 'own',
-  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 'rollback',
-  'src/deployment/rollback-executor/replay-orphan-delete.ts': 'rollback',
-  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts': 'rollback',
-  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 'rollback',
-  'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 'rollback',
-  'src/deployment/rollback-executor/replay-revert.ts': 'rollback',
+  // Every rollback delete; a failed CREATE's (`replay-failed.ts`) is `own`, asserted below.
+  'src/deployment/rollback-executor/delete-gate.ts': 'rollback',
   // Its callers supply the deadline: `withDeadline` is a required input.
   'src/deployment/superseded-resources.ts': 'own',
 };
@@ -640,5 +635,11 @@ describe('every provider delete call site has a deadline decision (#9055)', () =
       }
     }
     expect(found).toEqual(Object.fromEntries(Object.keys(DELETE_SITES).map((f) => [f, 1])));
+  });
+
+  it("the rollback's failed-CREATE delete runs its gated send under the shared deadline", () => {
+    const text = readFileSync(join(root, 'src/deployment/rollback-executor/replay-failed.ts'), 'utf8');
+    expect(text).toMatch(/const sendFailedCreateDelete = gatedDeleteSend\(/);
+    expect(text).toMatch(/withOwnDeleteDeadline\([\s\S]*?sendFailedCreateDelete/);
   });
 });

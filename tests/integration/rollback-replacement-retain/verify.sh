@@ -77,6 +77,24 @@ sweep_params() { (
   true
 ) }
 
+# Generated names (#9594): `<stack>-KeptQueue-<suffix>`, under both Retain policies, so no destroy
+# removes them.
+KEPT_QUEUE_PREFIX="${STACK}-KeptQueue"
+sweep_queues() { (
+  set +eu
+  urls="$(aws sqs list-queues --queue-name-prefix "${KEPT_QUEUE_PREFIX}-" \
+    --query 'QueueUrls[]' --output text 2>/dev/null)"
+  for u in ${urls}; do
+    [ -n "${u}" ] || continue
+    [ "${u}" = "None" ] && continue
+    # Only this fixture's generated names: `<prefix>-<12 hex>`, `.fifo` optional.
+    [[ "${u##*/}" =~ ^${KEPT_QUEUE_PREFIX}-[0-9a-f]{12}(\.fifo)?$ ]] || continue
+    echo "[verify] sweep: deleting queue ${u}"
+    aws sqs delete-queue --queue-url "${u}" >/dev/null 2>&1
+  done
+  true
+) }
+
 cleanup() {
   rc=$?
   set +eu
@@ -88,6 +106,11 @@ cleanup() {
     ${CDKD} destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --force >/dev/null 2>&1
 
   sweep_params
+  # The URLs this run read from state: a queue created moments ago may not list yet.
+  for u in $(cat "${WORK_DIR}/kept-queues" 2>/dev/null); do
+    aws sqs delete-queue --queue-url "${u}" >/dev/null 2>&1
+  done
+  sweep_queues
 
   aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/" --recursive >/dev/null 2>&1
 
@@ -114,6 +137,7 @@ npm install --silent >/dev/null 2>&1 || npm install >/dev/null
 
 echo "[verify] pre-run sweep"
 sweep_params
+sweep_queues
 
 echo ""
 echo "[verify] phase 1: deploy v1"
@@ -478,6 +502,339 @@ if [ -n "${LEFTOVER}" ] && [ "${LEFTOVER}" != "None" ]; then
   exit 1
 fi
 echo "[verify] phase 7: OK (0 orphans under ${PARAM_BASE}, state gone)"
+
+# Phases 8a-8e (#9444): `cdkd rollback --orphan` leaves RetainParam on its new copy, so the
+# journal entry is the only record of the old copy UpdateReplacePolicy: Retain kept. The rollback
+# must list that copy in the stack's retained.json before it pops the segment.
+RETAIN_V3="${PARAM_BASE}/retain-v3"
+RETAINED_KEY="cdkd/${STACK}/${REGION}/retained.json"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+retained_names() { # prints "<logicalId> <physicalId>" per retained.json entry, nothing when absent
+  local body
+  if ! body="$(aws s3 cp "s3://${STATE_BUCKET}/${RETAINED_KEY}" - 2>&1)"; then
+    if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${body}"; then return 0; fi
+    echo "FAIL: reading ${RETAINED_KEY}: ${body}" >&2
+    return 1
+  fi
+  jq -r '.resources[] | "\(.logicalId) \(.physicalId)"' <<<"${body}" || return 1
+}
+
+echo ""
+echo "[verify] phase 8a: a fresh v1 deploy, with no kept-resource record left by phase 7"
+aws s3 rm "s3://${STATE_BUCKET}/${RETAINED_KEY}" >/dev/null
+BEFORE_8="$(retained_names)" || exit 1
+if grep -qF "RetainParam ${RETAIN_V1}" <<<"${BEFORE_8}"; then
+  echo "FAIL: phase 8a: retained.json already lists ${RETAIN_V1} before the arm runs" >&2
+  exit 1
+fi
+RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" \
+  ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
+
+echo "[verify] phase 8b: --no-rollback deploy replaces RetainParam to v3 (old copy retained) and fails"
+set +e
+RETAIN_PARAM_NAME="${RETAIN_V3}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" ROLLBACK_RETAIN_INTEG_FAIL=true \
+  ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback --yes \
+  > "${WORK_DIR}/deploy-8b.log" 2>&1
+P8B_RC=$?
+set -e
+if [ "${P8B_RC}" -eq 0 ]; then
+  echo "FAIL: phase 8b: deploy was expected to fail but exited 0" >&2
+  tail -40 "${WORK_DIR}/deploy-8b.log" >&2
+  exit 1
+fi
+aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${WORK_DIR}/journal-8b.json" >/dev/null
+J_RETAINED="$(jq -r '[.segments[].operations[] | select(.logicalId == "RetainParam")
+  | "\(.previousState.physicalId) \(.physicalId) \(.oldResourceRetained)"] | join(",")' \
+  "${WORK_DIR}/journal-8b.json")"
+if [ "${J_RETAINED}" != "${RETAIN_V1} ${RETAIN_V3} true" ]; then
+  echo "FAIL: phase 8b: the journal does not hold RetainParam's retained replacement v1 -> v3: '${J_RETAINED}'" >&2
+  exit 1
+fi
+for p in "${RETAIN_V1}" "${RETAIN_V3}"; do
+  GOT="$(aws ssm get-parameter --name "${p}" --query 'Parameter.Name' --output text)"
+  if [ "${GOT}" != "${p}" ]; then
+    echo "FAIL: phase 8b: ${p} is not live after the failed deploy (got '${GOT}')" >&2
+    exit 1
+  fi
+done
+
+echo "[verify] phase 8c: cdkd rollback --orphan RetainParam"
+set +e
+${CDKD} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --orphan RetainParam --revert-failed \
+  --yes > "${WORK_DIR}/rollback-8c.log" 2>&1
+P8C_RC=$?
+set -e
+if [ "${P8C_RC}" -ne 0 ] && [ "${P8C_RC}" -ne 2 ]; then
+  echo "FAIL: phase 8c: cdkd rollback exited ${P8C_RC}" >&2
+  tail -40 "${WORK_DIR}/rollback-8c.log" >&2
+  exit 1
+fi
+if ! grep -qF "Leaving RetainParam at its new state (--orphan)" "${WORK_DIR}/rollback-8c.log"; then
+  echo "FAIL: phase 8c: the rollback did not take the --orphan arm for RetainParam" >&2
+  tail -40 "${WORK_DIR}/rollback-8c.log" >&2
+  exit 1
+fi
+assert_gone "phase 8c: the rollback journal survived the rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+
+echo "[verify] phase 8d: the retained old copy is listed in retained.json and named on the console"
+STILL_V1="$(aws ssm get-parameter --name "${RETAIN_V1}" --query 'Parameter.Name' --output text)"
+if [ "${STILL_V1}" != "${RETAIN_V1}" ]; then
+  echo "FAIL: phase 8d: the retained old copy ${RETAIN_V1} is not live (got '${STILL_V1}')" >&2
+  exit 1
+fi
+AFTER_8="$(retained_names)" || exit 1
+if ! grep -qxF "RetainParam ${RETAIN_V1}" <<<"${AFTER_8}"; then
+  echo "FAIL: phase 8d: issue #9444 -- retained.json does not list RetainParam's retained old copy" >&2
+  echo "      ${RETAIN_V1}; the popped journal was its only record. Listed: '${AFTER_8}'" >&2
+  exit 1
+fi
+KEPT_NEEDLE="RetainParam's old copy ${RETAIN_V1} (AWS::SSM::Parameter), kept in AWS by UpdateReplacePolicy: Retain"
+if ! grep -qF "${KEPT_NEEDLE}" "${WORK_DIR}/rollback-8c.log"; then
+  # Sentinel: a reworded line still names the kept-resource record.
+  if grep -qF "kept-resource record" "${WORK_DIR}/rollback-8c.log"; then
+    echo "FAIL: phase 8d: the kept-copy line changed wording; update KEPT_NEEDLE" >&2
+  else
+    echo "FAIL: phase 8d: the rollback did not say it listed ${RETAIN_V1} in retained.json" >&2
+  fi
+  grep -n "retained" "${WORK_DIR}/rollback-8c.log" >&2 || true
+  exit 1
+fi
+STATE_V3="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.RetainParam.physicalId')"
+if [ "${STATE_V3}" != "${RETAIN_V3}" ]; then
+  echo "FAIL: phase 8d: --orphan should leave RetainParam on ${RETAIN_V3}, state has '${STATE_V3}'" >&2
+  exit 1
+fi
+echo "[verify] phase 8d: OK (${RETAIN_V1} live and listed in retained.json; the journal is gone)"
+
+echo "[verify] phase 8e: destroy, then delete the kept copies by hand"
+RETAIN_PARAM_NAME="${RETAIN_V3}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" \
+  ${CDKD} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+assert_gone "phase 8e: ${RETAIN_V3} survived destroy" aws ssm get-parameter --name "${RETAIN_V3}"
+STILL_V1="$(aws ssm get-parameter --name "${RETAIN_V1}" --query 'Parameter.Name' --output text)"
+if [ "${STILL_V1}" != "${RETAIN_V1}" ]; then
+  echo "FAIL: phase 8e: destroy removed the retained old copy ${RETAIN_V1} (got '${STILL_V1}')" >&2
+  exit 1
+fi
+AFTER_DESTROY="$(retained_names)" || exit 1
+if ! grep -qxF "RetainParam ${RETAIN_V1}" <<<"${AFTER_DESTROY}"; then
+  echo "FAIL: phase 8e: the destroy dropped ${RETAIN_V1} from retained.json: '${AFTER_DESTROY}'" >&2
+  exit 1
+fi
+aws ssm delete-parameter --name "${RETAIN_V1}"
+aws ssm delete-parameter --name "${DP_V1}"
+LEFTOVER="$(aws ssm get-parameters-by-path --path "${PARAM_BASE}" --recursive \
+  --query 'Parameters[].Name' --output text)"
+if [ -n "${LEFTOVER}" ] && [ "${LEFTOVER}" != "None" ]; then
+  echo "FAIL: phase 8e: parameters survive under ${PARAM_BASE}: ${LEFTOVER}" >&2
+  exit 1
+fi
+LG_LEFT="$(aws logs describe-log-groups --log-group-name-prefix "${PARAM_BASE}/" \
+  --query 'logGroups[].logGroupName' --output text)"
+if [ -n "${LG_LEFT}" ] && [ "${LG_LEFT}" != "None" ]; then
+  echo "FAIL: phase 8e: log groups survive under ${PARAM_BASE}: ${LG_LEFT}" >&2
+  exit 1
+fi
+echo "[verify] phase 8e: OK (0 orphans under ${PARAM_BASE})"
+
+# Phases 8f-8h (#9444): the record of the replaced resource is gone when the rollback runs
+# (skip-absent), so again only the journal names the retained old copy.
+echo ""
+echo "[verify] phase 8f: a fresh v1 deploy, then a --no-rollback rename of RetainParam to v3 that fails"
+aws s3 rm "s3://${STATE_BUCKET}/${RETAINED_KEY}" >/dev/null
+BEFORE_8F="$(retained_names)" || exit 1
+if [ -n "${BEFORE_8F}" ]; then
+  echo "FAIL: phase 8f: retained.json still lists '${BEFORE_8F}' before the arm runs" >&2
+  exit 1
+fi
+RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" \
+  ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
+set +e
+RETAIN_PARAM_NAME="${RETAIN_V3}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" ROLLBACK_RETAIN_INTEG_FAIL=true \
+  ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback --yes \
+  > "${WORK_DIR}/deploy-8f.log" 2>&1
+P8F_RC=$?
+set -e
+if [ "${P8F_RC}" -eq 0 ]; then
+  echo "FAIL: phase 8f: deploy was expected to fail but exited 0" >&2
+  tail -40 "${WORK_DIR}/deploy-8f.log" >&2
+  exit 1
+fi
+
+echo "[verify] phase 8g: drop RetainParam's record, then cdkd rollback (skip-absent)"
+${CDKD} state orphan "${STACK}" --resource RetainParam --state-bucket "${STATE_BUCKET}" --force
+set +e
+${CDKD} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --revert-failed --yes \
+  > "${WORK_DIR}/rollback-8g.log" 2>&1
+P8G_RC=$?
+set -e
+if [ "${P8G_RC}" -ne 0 ] && [ "${P8G_RC}" -ne 2 ]; then
+  echo "FAIL: phase 8g: cdkd rollback exited ${P8G_RC}" >&2
+  tail -40 "${WORK_DIR}/rollback-8g.log" >&2
+  exit 1
+fi
+if ! grep -qF "Cannot restore RetainParam" "${WORK_DIR}/rollback-8g.log"; then
+  echo "FAIL: phase 8g: the rollback did not skip RetainParam as absent from state" >&2
+  tail -40 "${WORK_DIR}/rollback-8g.log" >&2
+  exit 1
+fi
+assert_gone "phase 8g: the rollback journal survived the rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+
+echo "[verify] phase 8h: the retained old copy is listed again"
+AFTER_8G="$(retained_names)" || exit 1
+if ! grep -qxF "RetainParam ${RETAIN_V1}" <<<"${AFTER_8G}"; then
+  echo "FAIL: phase 8h: issue #9444 -- retained.json does not list RetainParam's retained old copy" >&2
+  echo "      ${RETAIN_V1} after a skip-absent rollback. Listed: '${AFTER_8G}'" >&2
+  exit 1
+fi
+if ! grep -qF "${KEPT_NEEDLE}" "${WORK_DIR}/rollback-8g.log"; then
+  echo "FAIL: phase 8h: the rollback did not say it listed ${RETAIN_V1} in retained.json" >&2
+  grep -n "retained" "${WORK_DIR}/rollback-8g.log" >&2 || true
+  exit 1
+fi
+RETAIN_PARAM_NAME="${RETAIN_V3}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" \
+  ${CDKD} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+for p in "${RETAIN_V1}" "${RETAIN_V3}" "${DP_V1}"; do
+  aws ssm delete-parameter --name "${p}"
+done
+LEFTOVER="$(aws ssm get-parameters-by-path --path "${PARAM_BASE}" --recursive \
+  --query 'Parameters[].Name' --output text)"
+if [ -n "${LEFTOVER}" ] && [ "${LEFTOVER}" != "None" ]; then
+  echo "FAIL: phase 8h: parameters survive under ${PARAM_BASE}: ${LEFTOVER}" >&2
+  exit 1
+fi
+echo "[verify] phase 8h: OK (${RETAIN_V1} listed after a skip-absent rollback; 0 parameters left)"
+
+# Phases 8i-8l (#9594): the rollback lists KeptQueue's retained old copy, then a destroy keeps its
+# current copy under DeletionPolicy: Retain and lists that one. Before #9594 the destroy replaced
+# every entry of the logical id, so the old copy, live in AWS, was named by nothing.
+queue_gone() { # $1 = queue URL; SQS may answer for a deleted queue for up to 60 seconds
+  local i
+  for i in $(seq 1 20); do
+    if gone_probe aws sqs get-queue-attributes --queue-url "$1" --attribute-names QueueArn; then
+      return 0
+    fi
+    sleep 6
+  done
+  return 1
+}
+echo ""
+echo "[verify] phase 8i: a fresh v1 deploy with KeptQueue (standard)"
+aws s3 rm "s3://${STATE_BUCKET}/${RETAINED_KEY}" >/dev/null
+BEFORE_8I="$(retained_names)" || exit 1
+if [ -n "${BEFORE_8I}" ]; then
+  echo "FAIL: phase 8i: retained.json still lists '${BEFORE_8I}' before the arm runs" >&2
+  exit 1
+fi
+RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" KEPT_QUEUE=standard \
+  ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
+KQ_OLD="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.KeptQueue.physicalId')"
+case "${KQ_OLD}" in
+  https://*/"${KEPT_QUEUE_PREFIX}"-*) echo "${KQ_OLD}" >> "${WORK_DIR}/kept-queues" ;;
+  *)
+    echo "FAIL: phase 8i: KeptQueue's recorded id '${KQ_OLD}' is not a generated-name queue URL" >&2
+    exit 1
+    ;;
+esac
+
+echo "[verify] phase 8j: --no-rollback deploy replaces KeptQueue (FifoQueue, old copy retained) and fails"
+set +e
+RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" KEPT_QUEUE=fifo \
+  ROLLBACK_RETAIN_INTEG_FAIL=true \
+  ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback --yes \
+  > "${WORK_DIR}/deploy-8j.log" 2>&1
+P8J_RC=$?
+set -e
+if [ "${P8J_RC}" -eq 0 ]; then
+  echo "FAIL: phase 8j: deploy was expected to fail but exited 0" >&2
+  tail -40 "${WORK_DIR}/deploy-8j.log" >&2
+  exit 1
+fi
+aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${WORK_DIR}/journal-8j.json" >/dev/null
+KQ_NEW="$(jq -r '[.segments[].operations[] | select(.logicalId == "KeptQueue" and .oldResourceRetained == true
+  and .previousState.physicalId == $old) | .physicalId] | first // ""' --arg old "${KQ_OLD}" \
+  "${WORK_DIR}/journal-8j.json")"
+case "${KQ_NEW}" in
+  https://*/"${KEPT_QUEUE_PREFIX}"-*.fifo) echo "${KQ_NEW}" >> "${WORK_DIR}/kept-queues" ;;
+  *)
+    echo "FAIL: phase 8j: the journal holds no retained replacement of KeptQueue from ${KQ_OLD} to a FIFO copy: '${KQ_NEW}'" >&2
+    exit 1
+    ;;
+esac
+
+echo "[verify] phase 8k: cdkd rollback --orphan KeptQueue lists the old copy"
+set +e
+${CDKD} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --orphan KeptQueue --revert-failed \
+  --yes > "${WORK_DIR}/rollback-8k.log" 2>&1
+P8K_RC=$?
+set -e
+if [ "${P8K_RC}" -ne 0 ] && [ "${P8K_RC}" -ne 2 ]; then
+  echo "FAIL: phase 8k: cdkd rollback exited ${P8K_RC}" >&2
+  tail -40 "${WORK_DIR}/rollback-8k.log" >&2
+  exit 1
+fi
+if ! grep -qF "Leaving KeptQueue at its new state (--orphan)" "${WORK_DIR}/rollback-8k.log"; then
+  echo "FAIL: phase 8k: the rollback did not take the --orphan arm for KeptQueue" >&2
+  tail -40 "${WORK_DIR}/rollback-8k.log" >&2
+  exit 1
+fi
+STATE_KQ="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.KeptQueue.physicalId')"
+if [ "${STATE_KQ}" != "${KQ_NEW}" ]; then
+  echo "FAIL: phase 8k: --orphan should leave KeptQueue on ${KQ_NEW}, state has '${STATE_KQ}'" >&2
+  exit 1
+fi
+AFTER_8K="$(retained_names)" || exit 1
+if ! grep -qxF "KeptQueue ${KQ_OLD}" <<<"${AFTER_8K}"; then
+  echo "FAIL: phase 8k: retained.json does not list KeptQueue's retained old copy ${KQ_OLD}: '${AFTER_8K}'" >&2
+  exit 1
+fi
+
+echo "[verify] phase 8l: destroy keeps KeptQueue's current copy; the old copy stays listed"
+RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
+  DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" KEPT_QUEUE=fifo \
+  ${CDKD} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+for u in "${KQ_OLD}" "${KQ_NEW}"; do
+  if ! aws sqs get-queue-attributes --queue-url "${u}" --attribute-names QueueArn >/dev/null; then
+    echo "FAIL: phase 8l: the kept queue ${u} is not live after destroy" >&2
+    exit 1
+  fi
+done
+AFTER_8L="$(retained_names)" || exit 1
+if ! grep -qxF "KeptQueue ${KQ_NEW}" <<<"${AFTER_8L}"; then
+  echo "FAIL: phase 8l: the destroy did not list the copy it kept, ${KQ_NEW}: '${AFTER_8L}'" >&2
+  exit 1
+fi
+if ! grep -qxF "KeptQueue ${KQ_OLD}" <<<"${AFTER_8L}"; then
+  echo "FAIL: phase 8l: issue #9594 -- the destroy dropped the rollback's entry for KeptQueue's" >&2
+  echo "      retained old copy ${KQ_OLD}, live in AWS. Listed: '${AFTER_8L}'" >&2
+  exit 1
+fi
+for u in "${KQ_OLD}" "${KQ_NEW}"; do
+  aws sqs delete-queue --queue-url "${u}"
+done
+aws ssm delete-parameter --name "${DP_V1}"
+for u in "${KQ_OLD}" "${KQ_NEW}"; do
+  if ! queue_gone "${u}"; then
+    echo "FAIL: phase 8l: queue ${u} survives its delete" >&2
+    exit 1
+  fi
+done
+LEFTOVER="$(aws ssm get-parameters-by-path --path "${PARAM_BASE}" --recursive \
+  --query 'Parameters[].Name' --output text)"
+if [ -n "${LEFTOVER}" ] && [ "${LEFTOVER}" != "None" ]; then
+  echo "FAIL: phase 8l: parameters survive under ${PARAM_BASE}: ${LEFTOVER}" >&2
+  exit 1
+fi
+echo "[verify] phase 8l: OK (both kept queues listed after the destroy; 0 left)"
 
 trap - EXIT INT TERM
 cleanup

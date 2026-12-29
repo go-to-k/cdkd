@@ -326,10 +326,10 @@ export function orderReplaySteps(
 
   flush();
 
-  // A delete-first reversal refuses over a dependent whose revert failed, so that revert runs first
-  // unless its write needs the re-create. Last, so a cycle drops only these edges.
+  // A reversal that cannot keep its new copy refuses over a dependent whose revert failed, so that
+  // revert runs first unless its write needs the re-create. Last, so a cycle drops only these edges.
   nodes.forEach((node, at) => {
-    if (!node.early || node.op.oldDeletedBeforeCreate !== true) return;
+    if (!node.early) return;
     for (const dependent of dependents.get(node.op.logicalId) ?? []) {
       for (const by of nodesOf(dependent)) {
         if (by.leaveNew) edge(indexOf.get(by)!, at, false);

@@ -76,7 +76,10 @@ without one reads all of them:
   they still exist (`RemovalPolicy.RETAIN`): kept by `cdkd destroy`, or by a
   deploy that removed them from the template. On a stack without a
   `stackInstanceId`, a later deploy that creates them again takes them back,
-  and drops them from that list once its record names them. On a stack with
+  and drops them from that list once its record names them. Each entry names
+  one copy: a later keep or take-back of another copy of the same logical id
+  (another id, or, for a type whose equal ids name resources under different
+  parents, another parent) leaves it (#9594). On a stack with
   one, a re-added logical id takes the generation after the one it retired at
   (`retiredNameGenerations`), so its name differs and the list licenses
   nothing; a destroy ends the lifetime, so the redeploy's generated names
@@ -121,8 +124,12 @@ balancer; a creation time this identity may not read counts as none): a
 resource of the same name re-created later, after the kept one
 was deleted out of band, is someone else's. The keep time in `retained.json`
 is S3's clock (the write that recorded the entry), or this machine's clock at
-that write when reading S3's back failed (a warning says so); an entry without
-one, which only a hand edit produces, is trusted by its name alone.
+that write when reading S3's back failed (a warning says so). An old copy a
+rollback lists there carries the time of the failed deploy that kept it,
+except an access key, which the kept-key record writes first with its own
+time. An
+entry without one, which only a hand edit produces, is trusted by its name
+alone.
 
 Otherwise the deploy refuses before that create, as CloudFormation refuses a
 name that already exists; that resource is not created (resources the deploy

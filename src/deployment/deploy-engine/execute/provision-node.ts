@@ -41,13 +41,21 @@ import { maskForResource } from '../masking.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import {
   deadlineFiredFor,
+  forwardCopyLeft,
   journalOrphanIdentity,
   journaledOrphanPolicy,
   recordUnsettledMarks,
   NO_REPLACEMENT_ORPHAN_TYPES,
+  journaledReads,
   replacementOrphanOpFor,
 } from './helpers.js';
 import { markRowOfUnsettledChild } from './unsettled-child.js';
+import {
+  dropRowOfEmptyChild,
+  leftNoNestedRow,
+  noteCreatedChild,
+} from '../../unfinished-nested-creates.js';
+import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import type { DeployRun } from './run.js';
 import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -141,6 +149,7 @@ export async function provisionCreateUpdateNode(
       }
       return engine.interrupted ? (engine.interruptCause ?? 'user') : undefined;
     },
+    oldDeleted: () => engine.replacementRun.oldDeletedBeforeCreate.has(logicalId),
   };
   run.inFlightCreatedSinks.set(logicalId, createdSink);
   markRotationsThisOpReads(run, logicalId);
@@ -195,6 +204,15 @@ export async function provisionCreateUpdateNode(
     // A CREATE refused before applying with no physical id is not journaled: the resource there
     // may be another owner's.
     const refused = isRefusedBeforeApplying(provisionError, logicalId);
+    if (change.changeType === 'CREATE') {
+      await dropRowOfEmptyChild(
+        engine.stateBackend,
+        engine.stackRegion,
+        newResources,
+        stackName,
+        logicalId
+      );
+    }
     const attemptedGeneration =
       change.changeType === 'UPDATE' &&
       !refused &&
@@ -202,7 +220,11 @@ export async function provisionCreateUpdateNode(
         ? engine.replacementRun.attemptedNameGeneration.get(logicalId)
         : undefined;
     const statePhysicalId = newResources[logicalId]?.physicalId ?? previousState?.physicalId;
-    if (refused && change.changeType === 'CREATE' && statePhysicalId === undefined) {
+    if (
+      refused &&
+      change.changeType === 'CREATE' &&
+      (statePhysicalId === undefined || isUnfinishedCreateRow(newResources[logicalId]))
+    ) {
       throw provisionError;
     }
     // Only the provider's mark proves the create made it; ProvisioningError.physicalId may name a
@@ -254,6 +276,7 @@ export async function provisionCreateUpdateNode(
       }),
       ...(previousState && { previousState }),
       physicalId: createdId ?? statePhysicalId,
+      ...journaledReads(template, logicalId),
       ...(createdId !== undefined && {
         physicalIdRecoveredFromError: true,
         deletionPolicy: journaledOrphanPolicy(
@@ -306,7 +329,8 @@ export async function provisionCreateUpdateNode(
         engine.resolvedUpdatePolicies.get(logicalId)
       ),
     };
-    failedOperations.push(failedOp);
+    if (markedCreatedId !== undefined) noteCreatedChild(failedOp, newResources[logicalId]);
+    if (!leftNoNestedRow(failedOp)) failedOperations.push(failedOp);
     engine.secretsRun.previousGenerationIds.add(logicalId);
     const toDiagnose = failureToDiagnose(provisionError);
     if (toDiagnose !== undefined && !refused && !isInterruptedWaitError(provisionError)) {
@@ -321,14 +345,23 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
       deadRecord !== undefined
     ) {
+      const madeIdentity =
+        markedCreatedId === deadRecord.physicalId
+          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
+          : undefined;
       const attributes = replaceDeadIdentity(
         deadRecord.resourceType,
         deadRecord.attributes,
         previousState?.attributes,
-        markedCreatedId === deadRecord.physicalId
-          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
-          : undefined
+        madeIdentity
       );
+      const left = forwardCopyLeft(
+        provisionError,
+        logicalId,
+        markedCreatedId,
+        deadRecord.physicalId
+      );
+      if (left !== undefined) failedOp.forwardCopyLeft = left;
       if (attributes !== deadRecord.attributes) {
         newResources[logicalId] = { ...deadRecord, ...(attributes && { attributes }) };
       }
@@ -408,6 +441,7 @@ export async function provisionCreateUpdateNode(
     previousState,
     physicalId: newResources[logicalId]?.physicalId,
     properties: newResources[logicalId]?.properties,
+    ...journaledReads(template, logicalId),
     // Set on every UPDATE, false included: an absent field means an old journal and triggers the
     // legacy inference.
     ...(change.changeType === 'UPDATE' && {
@@ -596,6 +630,7 @@ export function pendingReplacementOpFor(
     resourceType,
     provisionedBy: 'cc-api',
     pendingCloudControlRequest: { requestToken, abandonedAt: Date.now() },
+    ...journaledReads(template, logicalId),
     pendingReplacementOf: {
       physicalId: record.physicalId,
       resourceType: record.resourceType,

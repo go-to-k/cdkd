@@ -5,6 +5,8 @@
 import type { ResourceState } from '../types/state.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
+import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
+import { recordedSecrecyOf } from '../deployment/secret-redaction/recorded-secrecy.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { SIBLING_WRITE_PAIRS } from './sibling-owned-members/pairs.js';
 import { READ_ONLY_ELEMENT_PATHS } from './read-only-element-paths.generated.js';
@@ -107,6 +109,63 @@ export function listAcceptedRemovals(
   record.ccUnsetKeysAtCapture = [...new Set([...listed, ...removed])].sort();
 }
 
+/** A declared value cdkd cannot read here (a reference, a mask, an intrinsic) counts as held. */
+function holdsDeclaredValue(
+  resourceType: string,
+  record: Pick<ResourceState, 'properties'>,
+  key: string,
+  live: unknown
+): boolean {
+  if (recordedSecrecyOf(record, { field: 'properties', key }) !== 'clear') return true;
+  const declared = ownValue(record.properties ?? {}, key);
+  if (/"(Fn::[A-Za-z]+|Ref)":/.test(JSON.stringify(declared) ?? '')) return true;
+  const scalar = (value: unknown): boolean =>
+    ['string', 'number', 'boolean'].includes(typeof value);
+  if (scalar(declared) && scalar(live) && String(declared) === String(live)) return true;
+  return (
+    calculateResourceDrift(
+      { [key]: declared },
+      { [key]: live },
+      { resourceType, declaredProperties: { [key]: declared } }
+    ).length === 0
+  );
+}
+
+/** Declared keys `drift --accept` took a removal of, which the baseline still lacks. */
+export function acceptedRemovalsOf(
+  record: Pick<ResourceState, 'observedProperties' | 'properties' | 'acceptedRemovedKeys'>
+): string[] {
+  const baseline = record.observedProperties;
+  const keys = record.acceptedRemovedKeys;
+  if (baseline === undefined || !Array.isArray(keys)) return [];
+  return keys.filter(
+    (key): key is string =>
+      typeof key === 'string' &&
+      hasOwnKey(record.properties ?? {}, key) &&
+      !hasOwnKey(baseline, key)
+  );
+}
+
+/** After `drift --accept` wrote the baseline: the declared keys it removed join the list. */
+export function listAcceptedDeclaredRemovals(
+  record: Pick<ResourceState, 'observedProperties' | 'properties' | 'acceptedRemovedKeys'>,
+  previousBaseline: Readonly<Record<string, unknown>> | undefined,
+  acceptedKeys: ReadonlySet<string>
+): void {
+  const now = record.observedProperties;
+  if (now === undefined) return;
+  const removed = Object.keys(previousBaseline ?? {}).filter(
+    (key) =>
+      acceptedKeys.has(key) &&
+      hasOwnKey(record.properties ?? {}, key) &&
+      previousBaseline![key] !== undefined &&
+      (!hasOwnKey(now, key) || ownValue(now as Record<string, unknown>, key) === undefined)
+  );
+  const keys = [...new Set([...acceptedRemovalsOf(record), ...removed])].sort();
+  if (keys.length > 0) record.acceptedRemovedKeys = keys;
+  else delete record.acceptedRemovedKeys;
+}
+
 /** After `taken` keys of the baseline took AWS's value. An unset-key list is started where the route has one. */
 export function relistTakenKeys(
   record: Parameters<typeof stampCcUnsetKeysAtCapture>[0],
@@ -141,6 +200,7 @@ export function unsetAtCaptureDriftKeys(
     | 'ccUnsetKeysAtCapture'
     | 'observedMaskedLeaves'
     | 'undeclaredWrittenKeys'
+    | 'acceptedRemovedKeys'
   >,
   aws: Readonly<Record<string, unknown>>,
   readOnlyPaths: readonly string[] = [],
@@ -150,7 +210,9 @@ export function unsetAtCaptureDriftKeys(
   if (baseline === undefined) return [];
   const declared = record.properties ?? {};
   const written = Array.isArray(record.undeclaredWrittenKeys) ? record.undeclaredWrittenKeys : [];
+  const accepted = acceptedRemovalsOf(record);
   const listed = [
+    ...accepted,
     ...(Array.isArray(record.ccUnsetKeysAtCapture) ? record.ccUnsetKeysAtCapture : []).filter(
       (key) => typeof key === 'string' && !hasOwnKey(baseline, key)
     ),
@@ -173,7 +235,15 @@ export function unsetAtCaptureDriftKeys(
     ...new Set(
       listed.filter((key): key is string => {
         if (typeof key !== 'string') return false;
-        if (hasOwnKey(declared, key) || !hasOwnKey(aws, key)) return false;
+        if (!hasOwnKey(aws, key)) return false;
+        // A declared key is the template's to compare, unless --accept took its removal.
+        if (
+          hasOwnKey(declared, key) &&
+          (!accepted.includes(key) ||
+            holdsDeclaredValue(resourceType, record, key, ownValue(live, key)))
+        ) {
+          return false;
+        }
         if (siblingWritten?.has(key) === true || masked.has(key)) return false;
         const value = withoutReadOnlyMembers(resourceType, ownValue(live, key), key, readOnlyPaths);
         if (isUnsetSpelling(value) || (isTagKey(key) && onlyServiceTags(value))) return false;
@@ -202,15 +272,18 @@ export function unsetKeysForRead(
   const routeKeys = read.ccRead
     ? undefined
     : readbackKeysOf(read.provider, resourceType, record.observedProperties);
-  if (!read.ccRead && routeKeys === undefined) return [];
-  const emptyUniverse = routeKeys ?? TOP_LEVEL_PROPERTIES.get(resourceType) ?? [];
+  const accepted = acceptedRemovalsOf(record);
+  const emptyUniverse =
+    routeKeys ?? (read.ccRead ? (TOP_LEVEL_PROPERTIES.get(resourceType) ?? []) : []);
   return unsetAtCaptureDriftKeys(
     resourceType,
     record,
     aws,
     read.readOnlyPaths ?? [],
     emptyUniverse
-  ).filter((key) => routeKeys === undefined || routeKeys.includes(key));
+  ).filter(
+    (key) => accepted.includes(key) || (read.ccRead ? true : routeKeys?.includes(key) === true)
+  );
 }
 
 let siblingWrittenCache: ReadonlyMap<string, ReadonlySet<string>> | undefined;

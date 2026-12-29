@@ -29,6 +29,11 @@ export interface CompletedOperation {
   physicalId?: string | undefined;
   properties?: Record<string, unknown> | undefined;
   /**
+   * The logical ids the op's new copy may read: its template dependencies at this deploy. ADDITIVE,
+   * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
+   */
+  reads?: readonly string[] | undefined;
+  /**
    * Set on EVERY completed UPDATE, true only for deliberate Retain; absent means an older journal
    * (fall back to previousState's policy).
    */
@@ -51,6 +56,11 @@ export interface CompletedOperation {
   wasReplaced?: boolean | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
+  /**
+   * A rollback's delete of the copy this op made (`physicalId`) removed it or found it gone, so a
+   * re-run seeds no copy left live for it. ADDITIVE, no `journalVersion` bump: absent says nothing.
+   */
+  copyDeleted?: true | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
   /**
    * true: the old resource was deleted before the new create, so reversal deletes the new one
@@ -77,6 +87,23 @@ export interface CompletedOperation {
   startedReaders?: string[] | undefined;
   /** This stack's Outputs that read the new copy's credential (a parent stack may hold it). */
   newCredentialOutputReads?: string[] | undefined;
+  /**
+   * A rollback reversed this replacement and a step save holding the restored record landed.
+   * `newCopy` is `retained` once the reversal left the new copy live (its policy, a re-create
+   * returning it, or a reader still using it), else `deleted`, a delete that fails included;
+   * `newCopyDeleted` only once that delete landed or found the copy gone. `newCopyId` is that
+   * copy's id when addressable, `oldCopy` whether it re-created or re-adopted the old one.
+   * ADDITIVE, no `journalVersion` bump: absent is an older journal or an unstamped reversal,
+   * which a re-run cannot tell from a deploy whose save never landed.
+   */
+  reversal?:
+    | {
+        newCopy: 'deleted' | 'retained';
+        newCopyId?: string | undefined;
+        oldCopy: 'recreated' | 'readopted';
+        newCopyDeleted?: 'first' | 'after' | 'readopt' | 'gone' | undefined;
+      }
+    | undefined;
 }
 
 export interface PendingCloudControlRequest {
@@ -98,6 +125,11 @@ export interface FailedOperation {
   previousState?: ResourceState | undefined;
   physicalId?: string | undefined;
   /**
+   * The logical ids the op's new copy may read: its template dependencies at this deploy. ADDITIVE,
+   * no `journalVersion` bump: absent (an older journal) or malformed means unknown.
+   */
+  reads?: readonly string[] | undefined;
+  /**
    * true: orphan proven created by the failed CREATE; false: may be owned by later activity, never
    * delete; absent: older journal, skip.
    */
@@ -117,6 +149,11 @@ export interface FailedOperation {
    * alone cannot tell the copy from the deleted one. Written only after AWS returned the create.
    */
   recreatedPhysicalId?: string | undefined;
+  /**
+   * Whether the failed create left its own copy under `physicalId`, whose identity the record may
+   * hold. Absent: unknown, so no record identity proves a rollback's re-create.
+   */
+  forwardCopyLeft?: boolean | undefined;
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;
@@ -166,6 +203,7 @@ export interface RollbackExecutorContext {
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
+  noteSending?: ((logicalId: string) => void) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;
   removeProtectionCommand?: 'destroy' | 'rollback' | undefined;

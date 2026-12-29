@@ -43,6 +43,7 @@ import { getPropertyCoverage } from '../../../src/provisioning/property-coverage
 
 type Input = Record<string, unknown>;
 
+/** A modified cluster reads back on its new version: the deploy waits for a major upgrade. */
 function armLive(): void {
   mockSend.mockImplementation((command: { constructor: { name: string } }) => {
     const name = command.constructor.name;
@@ -54,6 +55,7 @@ function armLive(): void {
             DBClusterArn: 'arn:aws:rds:us-east-1:123456789012:cluster:cluster-1',
             DBClusterMembers: [],
             Status: 'available',
+            EngineVersion: sent('ModifyDBClusterCommand').at(-1)?.['EngineVersion'],
           },
         ],
       });

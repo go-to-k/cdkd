@@ -290,7 +290,7 @@ describe('the delete-first reversal is ordered after a reader the plan would oth
   });
 });
 
-describe('only a delete-first reversal waits for its readers', () => {
+describe('only a reversal that cannot keep its new copy waits for its readers', () => {
   it('an op already reversed (its record back on the old copy) keeps its place', () => {
     const steps = replaySteps(
       [
@@ -317,7 +317,7 @@ describe('only a delete-first reversal waits for its readers', () => {
     expect(steps).toEqual(['A', 'D']);
   });
 
-  it("a split re-create of a copy no entry can list keeps its place ahead of a reader's revert", () => {
+  it("a split re-create of a copy no entry can list waits for a reader's revert that does not need it (#9531)", () => {
     const unlistable = (physicalId: string, dependencies: string[] = []): ResourceState => ({
       ...sdk(physicalId, dependencies),
       resourceType: 'Custom::Unlistable',
@@ -343,7 +343,7 @@ describe('only a delete-first reversal waits for its readers', () => {
       ],
       { A: unlistable('a-new'), T: sdk('t-1', ['A']), R: sdk('r-1', ['A']) }
     ).map((s) => `${s.op.logicalId}:${s.part}`);
-    expect(steps).toEqual(['A:recreate', 'R:all', 'T:all', 'A:delete-new']);
+    expect(steps).toEqual(['T:all', 'A:recreate', 'R:all', 'A:delete-new']);
   });
 });
 

@@ -2,11 +2,12 @@ import { type DeployEngine } from '../../deploy-engine.js';
 import { CLASSIC_ELB_EVIDENCE_PATHS } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
-import { extractTemplateAttributes } from '../record-shape.js';
+import { extractAllDependencies, extractTemplateAttributes } from '../record-shape.js';
 import { dropFailedUpdateMacs } from '../noecho-macs.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
 import { ResourceTimeoutError } from '../../../utils/error-handler.js';
+import { hasReplayMayCollide, isAmbiguousOutcomeError } from '../../retryable-errors.js';
 import {
   orphanNeedsIdentity,
   readResourceIdentity,
@@ -71,6 +72,28 @@ export function dropUnsettledMarks(
   }
 }
 
+/**
+ * Whether a failed delete-first create left its own copy under the old id: a rollback must not take
+ * the identity it leaves in the record for its re-create's. `undefined` where it may have made one
+ * unmarked.
+ */
+export function forwardCopyLeft(
+  error: unknown,
+  logicalId: string,
+  markedCreatedId: string | undefined,
+  oldPhysicalId: string
+): boolean | undefined {
+  if (markedCreatedId === oldPhysicalId) return true;
+  if (
+    deadlineFiredFor(error, logicalId) ||
+    hasReplayMayCollide(error) ||
+    isAmbiguousOutcomeError(error)
+  ) {
+    return undefined;
+  }
+  return false;
+}
+
 export function deadlineFiredFor(error: unknown, logicalId: string): boolean {
   try {
     let current: unknown = error;
@@ -120,7 +143,12 @@ export async function settleReportedCreates(
       );
       orphanOp = failedOp;
     } else {
-      if (report.physicalId === replaced.physicalId) continue;
+      if (report.physicalId === replaced.physicalId) {
+        if (engine.replacementRun.oldDeletedBeforeCreate.has(failedOp.logicalId)) {
+          failedOp.forwardCopyLeft = true;
+        }
+        continue;
+      }
       failedOp.replacementOrphaned = engine.replacementRun.oldDeletedBeforeCreate.has(
         failedOp.logicalId
       )
@@ -142,6 +170,17 @@ export async function settleReportedCreates(
   }
 }
 
+/** What a journaled op's copy may read: a re-run's registry holds by it (left-live-seed.ts). */
+export function journaledReads(
+  template: CloudFormationTemplate | undefined,
+  logicalId: string
+): { reads?: string[] } {
+  const reads = extractAllDependencies(template, logicalId);
+  return reads === undefined && template?.Resources?.[logicalId] === undefined
+    ? {}
+    : { reads: reads ?? [] };
+}
+
 export function replacementOrphanOpFor(
   engine: DeployEngine,
   template: CloudFormationTemplate,
@@ -158,6 +197,7 @@ export function replacementOrphanOpFor(
     resourceType,
     provisionedBy,
     physicalId: createdId,
+    ...journaledReads(template, logicalId),
     physicalIdRecoveredFromError: true,
     deletionPolicy: journaledOrphanPolicy(
       extractTemplateAttributes(template, logicalId).deletionPolicy

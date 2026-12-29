@@ -135,6 +135,12 @@ export const SITES: Site[] = [
   },
   {
     role: 'flag-gate',
+    files: ['src/analyzer/diff-calculator/unmeasured-moves.ts'],
+    anchor: 'export function withoutUnmeasuredMoves(',
+    why: 'the export guard keeps a row that runs for its flags alone as an UPDATE',
+  },
+  {
+    role: 'flag-gate',
     files: ['src/cli/commands/diff-recursive/node-refusals.ts'],
     anchor: 'export function childRowRunsEngine(',
     why: "cdkd diff previews a child's refusals only where the deploy runs its engine",
@@ -229,6 +235,10 @@ export const SITES: Site[] = [
         'src/deployment/nested-child-journal.ts',
         "op.resourceType === NESTED_STACK_TYPE && op.changeType === 'UPDATE'",
       ],
+      [
+        'src/deployment/prior-attempt-scope.ts',
+        "unsupersededFailedOps(journal, logicalId, 'AWS::CloudFormation::Stack')",
+      ],
       ['src/deployment/rollback-executor/replay-lost-resolvers.ts', 'resourceType === NESTED_STACK)'],
       [
         'src/deployment/rollback-executor/revert-write-marks.ts',
@@ -266,6 +276,10 @@ export const SITES: Site[] = [
       [
         'src/deployment/deploy-engine/execute/nested-approval-hold.ts',
         "(change.changeType === 'CREATE' || change.changeType === 'UPDATE')",
+      ],
+      [
+        'src/deployment/deploy-engine/execute/force-quit-flush.ts',
+        "change.resourceType === 'AWS::CloudFormation::Stack' &&",
       ],
       [
         'src/deployment/deploy-engine/provision.ts',

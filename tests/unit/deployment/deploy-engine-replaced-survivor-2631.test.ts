@@ -178,7 +178,6 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
         getState: vi.fn(),
         saveState: vi.fn().mockResolvedValue('etag'),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

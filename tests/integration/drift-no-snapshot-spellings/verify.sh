@@ -35,7 +35,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
 # Each is changed out of band in Phase 3, and nothing else may drift there.
-CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer TargetGroup User WebAcl"
+CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline PolicyVault ResourceServer ServerlessApp TargetGroup User WebAcl"
 
 run_drift() { # usage: run_drift <json file>
   local rc
@@ -117,7 +117,7 @@ fi
 echo "==> Phase 2: drift on an untouched stack reports nothing"
 assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
 
-echo "==> Phase 3: change fourteen resources out of band; drift names exactly those"
+echo "==> Phase 3: change sixteen resources out of band; drift names exactly those"
 BUCKET="$(physical_id Bucket)"
 KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
 aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
@@ -186,6 +186,17 @@ jq --arg name "${WEB_ACL_NAME}" --arg id "${WEB_ACL_ID}" \
   "${WORK_DIR}/acl.json" >"${WORK_DIR}/acl-new.json"
 aws wafv2 update-web-acl --region "${REGION}" --cli-input-json "file://${WORK_DIR}/acl-new.json" >/dev/null
 
+APP_ID="$(physical_id ServerlessApp)"
+aws emr-serverless update-application --region "${REGION}" --application-id "${APP_ID}" \
+  --auto-stop-configuration enabled=true,idleTimeoutMinutes=20 >/dev/null
+
+# One more action, and a key the template lacks, in a policy AWS spells its own way.
+POLICY_VAULT="$(physical_id PolicyVault)"
+aws backup get-backup-vault-access-policy --region "${REGION}" --backup-vault-name "${POLICY_VAULT}" \
+  --query Policy --output text >"${WORK_DIR}/vault.json"
+aws backup put-backup-vault-access-policy --region "${REGION}" --backup-vault-name "${POLICY_VAULT}" \
+  --policy "$(jq -c '.Statement |= ([.] | flatten) | .Statement[0] += {Sid: "addedByHand", Action: ["backup:CopyIntoBackupVault", "backup:DeleteRecoveryPoint"]}' "${WORK_DIR}/vault.json")"
+
 RC="$(run_drift "${WORK_DIR}/drift3.json")"
 DRIFTED="$(jq -r '[.[] | .drifted[]? | .logicalId] | sort | join(" ")' "${WORK_DIR}/drift3.json")"
 if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
@@ -193,9 +204,13 @@ if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
   cat "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-echo "    drift exit 1, exactly the fourteen changed resources"
+if ! jq -e '[.[].drifted[]? | select(.logicalId == "PolicyVault")] | tostring | contains("addedByHand")' "${WORK_DIR}/drift3.json" >/dev/null; then
+  echo "FAIL: Phase 3: drift does not show the Sid put in the vault's policy by hand" >&2
+  exit 1
+fi
+echo "    drift exit 1, exactly the sixteen changed resources"
 
-echo "==> Phase 4: --revert puts all fourteen back"
+echo "==> Phase 4: --revert puts all sixteen back"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"
@@ -222,6 +237,12 @@ VARIABLE_TYPE="$(aws codebuild batch-get-projects --region "${REGION}" --names "
   --query 'projects[0].environment.environmentVariables[0].type' --output text)"
 if [ "${VARIABLE_TYPE}" != "PLAINTEXT" ]; then
   echo "FAIL: Phase 4: the build variable has type '${VARIABLE_TYPE}' (want PLAINTEXT)" >&2
+  exit 1
+fi
+IDLE="$(aws emr-serverless get-application --region "${REGION}" --application-id "${APP_ID}" \
+  --query application.autoStopConfiguration.idleTimeoutMinutes --output text)"
+if [ "${IDLE}" != "10" ]; then
+  echo "FAIL: Phase 4: the EMR Serverless application stops after '${IDLE}' minutes (want 10)" >&2
   exit 1
 fi
 if [ "${WINDOW}" != "480" ] || [ "${DELAY}" != "5" ]; then
@@ -346,4 +367,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-no-snapshot-spellings state teardown"
-echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, fourteen real changes are named and reverted and a NoEcho value under another key is withheld (issues #8993, #8994, #8997, #9183, #9186, #9228), all 6 phases passed"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, fifteen real changes are named and reverted and a NoEcho value under another key is withheld (issues #8993, #8994, #8997, #9183, #9186, #9228, #9570), all 6 phases passed"

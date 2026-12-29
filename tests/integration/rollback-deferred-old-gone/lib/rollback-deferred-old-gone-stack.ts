@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import type { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -175,23 +176,58 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
    * fails. The rollback keeps StaleReader for the listed copy and so holds StaleSub's new copy; the
    * older segment's in-place op must then leave that copy recorded.
    */
+  /**
+   * #9446 adds `nosub` (no StaleSub), `create` (StaleSub created with one policy), `filter` (another
+   * policy and scope: re-created delete-first) and `back` (the first policy and scope again,
+   * re-created delete-first, with `replace`'s reader and rename): the newest copy then holds the
+   * very properties the oldest segment's CREATE recorded. `tcreate` creates HeldTable under a fixed
+   * name; `tupdate` tags it (an in-place UPDATE); `tsame` changes its key, which `--replace`
+   * re-creates delete-first under the same name, with a reader and rename as in `replace`: the held
+   * copy then has the older CREATE's and in-place UPDATE's id.
+   */
   private staleArm(phase: string): void {
-    const replace = phase === 'replace';
+    const back = phase === 'back';
+    const tsame = phase === 'tsame';
+    const tupdate = phase === 'tupdate';
+    const replace = phase === 'replace' || back || tsame;
     const topic = new sns.CfnTopic(this, 'StaleTopic', { topicName: `${this.stackName}-stale` });
     const queue = new sqs.CfnQueue(this, 'StaleQueue', { queueName: `${this.stackName}-stale` });
-    const sub = new sns.CfnSubscription(this, 'StaleSub', {
-      topicArn: topic.ref,
-      protocol: 'sqs',
-      endpoint: queue.attrArn,
-      rawMessageDelivery: phase !== 'base',
-      // A policy and its scope changed together: the provider re-creates (attribute-plan.ts).
-      ...(replace && { filterPolicy: { kind: ['9435'] }, filterPolicyScope: 'MessageBody' }),
-    });
+    const created = phase === 'create' || back;
+    const sub =
+      phase === 'nosub' || phase === 'tcreate' || tupdate || tsame
+        ? undefined
+        : new sns.CfnSubscription(this, 'StaleSub', {
+            topicArn: topic.ref,
+            protocol: 'sqs',
+            endpoint: queue.attrArn,
+            rawMessageDelivery: phase === 'inplace' || phase === 'replace',
+            // A policy and its scope changed together: the provider re-creates (attribute-plan.ts).
+            ...(phase === 'replace' && {
+              filterPolicy: { kind: ['9435'] },
+              filterPolicyScope: 'MessageBody',
+            }),
+            ...(created && { filterPolicy: { kind: ['9446'] }, filterPolicyScope: 'MessageAttributes' }),
+            ...(phase === 'filter' && {
+              filterPolicy: { kind: ['9446-body'] },
+              filterPolicyScope: 'MessageBody',
+            }),
+          });
+    const table =
+      phase === 'tcreate' || tupdate || tsame
+        ? new dynamodb.CfnTable(this, 'HeldTable', {
+            tableName: `${this.stackName}-held`,
+            billingMode: 'PAY_PER_REQUEST',
+            ...(tupdate && { tags: [{ key: 'phase', value: 'tupdate' }] }),
+            keySchema: [{ attributeName: tsame ? 'b' : 'a', keyType: 'HASH' }],
+            attributeDefinitions: [{ attributeName: tsame ? 'b' : 'a', attributeType: 'S' }],
+          })
+        : undefined;
+    table?.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     const reader = replace
       ? new ssm.CfnParameter(this, 'StaleReader', {
           name: `${this.stackName}-stale-reader`,
           type: 'String',
-          value: sub.ref,
+          value: tsame ? table!.ref : sub!.ref,
         })
       : undefined;
     const listed = new s3.CfnBucket(this, 'StaleListed', {
@@ -199,14 +235,14 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
       ...(reader !== undefined && { tags: [{ key: 'reader', value: reader.ref }] }),
     });
     listed.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    if (phase !== 'base') {
+    if (phase !== 'base' && phase !== 'nosub') {
       const breaker = new ssm.CfnParameter(this, 'StaleBreaker', {
         name: `${this.stackName}-stale-breaker`,
         type: 'String',
         value: 'not-a-number',
         allowedPattern: '^[0-9]+$',
       });
-      breaker.node.addDependency(replace ? listed : sub);
+      breaker.node.addDependency(replace ? listed : (table ?? sub!));
     }
   }
 }

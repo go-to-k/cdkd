@@ -30,6 +30,7 @@ import type {
   StackState,
   SupersededResourceRecord,
 } from '../../../src/types/state.js';
+import type { ReversalFact } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 
 export const TYPE = 'AWS::SNS::Topic';
 /** A custom resource holding a NoEcho value: its delete needs that value, so no entry lists it. */
@@ -208,6 +209,20 @@ export interface Scenario {
   recreateCollides?: boolean;
   /** With `renamed`: no other revert names A, so its re-create and new-copy delete run as one step. */
   renamedOneStep?: boolean;
+  /** With `renamed`: RA completed after T, so the base order puts T after A's re-create. */
+  renamedReaderLast?: boolean;
+  /** T's in-place revert restores a record reading A (the `lost-copy` skip reads nothing). */
+  targetOldReadsA?: boolean;
+  /** A's new copy is gone when its delete is sent: the delete throws an error carrying `goneForTest`. */
+  newCopyGoneOnDelete?: boolean;
+  /** The rollback is interrupted right after A's first re-create. */
+  interruptAfterRecreate?: boolean;
+  /** `T`'s new copy carries `UpdateReplacePolicy: Retain`, so its reversal keeps it. */
+  retainTarget?: boolean;
+  /** Another logical id of another type records `T`'s new physical id (a holder of the copy). */
+  foreignTwinOfTarget?: boolean;
+  /** Stamps each finished reversal on its op, as the journal does, and returns the stamps. */
+  stampReversals?: boolean;
 }
 
 /**
@@ -347,14 +362,16 @@ export async function runScenario(sc: Scenario) {
     if (how !== 'delete-first') live.add('a-old');
     if (how === 'renamed' && sc.renamedOneStep !== true) {
       // A revert naming A keeps its re-create apart from its new copy's delete.
-      ops.unshift({
+      const ra: CompletedOperation = {
         logicalId: 'RA',
         changeType: 'UPDATE',
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'ra-1',
         previousState: { ...rec('ra-1', ['A']), properties: { DisplayName: 'ra-before' } },
-      });
+      };
+      if (sc.renamedReaderLast === true) ops.push(ra);
+      else ops.unshift(ra);
       state['RA'] = rec('ra-1', ['A']);
       live.add('ra-1');
     }
@@ -459,6 +476,8 @@ export async function runScenario(sc: Scenario) {
   }
 
   if (sc.targetReadsNothing === true) state['T'] = { ...state['T']!, dependencies: [] };
+  if (sc.foreignTwinOfTarget === true) state['X'] = { ...rec(T_NEW), resourceType: 'AWS::SQS::Queue' };
+  if (sc.retainTarget === true) state['T'] = { ...state['T']!, updateReplacePolicy: 'Retain' };
   const newestExtra: CompletedOperation[] = [];
   if (sc.chainReader !== undefined) {
     state['T'] = { ...state['T']!, dependencies: ['R'] };
@@ -490,6 +509,9 @@ export async function runScenario(sc: Scenario) {
     ops[at] = skippedTarget(sc.targetSkip);
     if (sc.targetOldReadsNothing === true && ops[at]!.previousState !== undefined) {
       ops[at] = { ...ops[at]!, previousState: { ...ops[at]!.previousState!, dependencies: [] } };
+    }
+    if (sc.targetOldReadsA === true && ops[at]!.previousState !== undefined) {
+      ops[at] = { ...ops[at]!, previousState: { ...ops[at]!.previousState!, dependencies: ['A'] } };
     }
     if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
     if (sc.targetSkip === 'gone') delete state['T'];
@@ -543,6 +565,10 @@ export async function runScenario(sc: Scenario) {
       return { physicalId: id, attributes: {} };
     }),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (sc.newCopyGoneOnDelete === true && physicalId === 'a-new') {
+        live.delete(physicalId);
+        throw markNonRetryable(Object.assign(new Error('the copy is gone'), { goneForTest: true }));
+      }
       if (failFor.has(physicalId)) {
         failNextSave = undoSaveFails;
         throw markNonRetryable(
@@ -618,10 +644,23 @@ export async function runScenario(sc: Scenario) {
     (step) => `${step.op.logicalId}:${step.part}`
   );
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
+  const stamps: Array<[string, ReversalFact]> = [];
+  const moves: Map<string, ReadonlyMap<string, string>> = sc.revisionMoves ?? new Map();
   const replayOps = (segmentOps: CompletedOperation[], orphanLogicalIds?: Set<string>) =>
     replayRollback(segmentOps, state, 'S', ctx, {
-      ...(sc.revisionMoves !== undefined && { revisionMoves: sc.revisionMoves }),
+      // A multi-segment scenario keeps each segment's replay on moves of its own.
+      ...((sc.revisionMoves !== undefined || sc.segments === undefined) && { revisionMoves: moves as never }),
+      ...(sc.stampReversals === true && {
+        recordReversal: async (op: CompletedOperation, fact: ReversalFact) => {
+          stamps.push([op.logicalId, fact]);
+          op.reversal = fact;
+          return true;
+        },
+      }),
       afterOp: settlingAfterOp(marks, save),
+      ...(sc.interruptAfterRecreate === true && {
+        isInterrupted: () => provider.create.mock.calls.some((c) => c[0] === 'A'),
+      }),
       ...cleanup,
       ...(orphanLogicalIds && { orphanLogicalIds }),
     });
@@ -761,6 +800,12 @@ export async function runScenario(sc: Scenario) {
     steps,
     newerSeen,
     refusal,
+    ops,
+    stamps,
+    /** The run's revision moves, whose re-created copies a journal driver saves for a re-run. */
+    moves,
+    /** The physical ids every delete call named, landed or not. */
+    deleteSent: provider.delete.mock.calls.map((c) => String(c[1])),
     /** The logical ids every create, delete and update call named. */
     touched: [
       ...provider.create.mock.calls,

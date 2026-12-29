@@ -136,6 +136,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'copy',
     why: "The journaled rotation's recorded properties, on the kept row of a key no state save recorded.",
   },
+  'src/deployment/rollback-executor/listed-copy-readers.ts#stampedDeletedNewCopy': {
+    sites: 1,
+    kind: 'transient',
+    why: "A journaled op's new copy, compared against the listed copies' records for a warning, never saved.",
+  },
   'src/deployment/rollback-executor/plan/classify.ts#recreatedNewCopy': {
     sites: 1,
     kind: 'transient',
@@ -161,6 +166,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'sent',
     why: 'The re-create sent the previous record; it records what that create sent.',
   },
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#attemptReader': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's attempt as a reader the moved-id cleanup asks, never saved.",
+  },
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts#withMovedDependencies': {
     sites: 1,
     kind: 'rename',
@@ -185,6 +195,41 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     sites: 1,
     kind: 'sent',
     why: 'The values the rollback update just sent.',
+  },
+  'src/deployment/rollback-executor/left-live-new-copies.ts#copyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A deferred new copy's fallback record as a reader the left-live registry holds, never saved.",
+  },
+  'src/deployment/rollback-executor/left-live-seed.ts#madeCopyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A completed op's copy as the left-live registry seeds it, never saved.",
+  },
+  'src/deployment/rollback-executor/left-live-seed.ts#failedCopyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's copy as the left-live registry seeds it, never saved.",
+  },
+  'src/deployment/rollback-executor/delete-gate.ts#copyOf': {
+    sites: 1,
+    kind: 'transient',
+    why: "A gated delete's target as the registry compares it, never saved.",
+  },
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#noteRetainedCreate': {
+    sites: 1,
+    kind: 'transient',
+    why: 'A Retain-kept failed CREATE with no record, as a policy copy of the registry, never saved.',
+  },
+  'src/deployment/rollback-executor/delete-gate.ts#registryHolders': {
+    sites: 1,
+    kind: 'transient',
+    why: 'The restored attributes a moved-off verdict compares against, never saved.',
+  },
+  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts#deleteMarkedRecreate': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed re-create's leftover as a reader the left-live registry holds, never saved.",
   },
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts#finishReverseReplacement': {
     sites: 1,
@@ -230,6 +275,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     sites: 1,
     kind: 'rename',
     why: '`cdkd refactor` / `state orphan` rename references in existing values.',
+  },
+  'src/state/nested-child-record.ts#unfinishedCreateRow': {
+    sites: 1,
+    kind: 'copy',
+    why: 'Only the record-only `creating` mark: no property is recorded until the create finishes.',
   },
   'src/state/nested-child-record.ts#withChildRecordChanged': {
     sites: 1,

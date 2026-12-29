@@ -128,7 +128,7 @@ describe('SNSTopicPolicyProvider', () => {
       // The topics recorded are the ones CloudFormation DEPLOYED to.
       const T3 = 'arn:aws:sns:us-east-1:123456789012:third-topic';
       const DOC = { Version: '2012-10-17', Statement: [] };
-      const migrate = (knownPhysicalId: string, synth: unknown[], deployed?: unknown[]) =>
+      const migrate = (knownPhysicalId: string, synth: unknown[], deployed?: unknown) =>
         provider.import({
           ...makeInput({ knownPhysicalId, properties: { Topics: synth, PolicyDocument: DOC } }),
           knownPhysicalIdFromCloudFormation: true,
@@ -170,10 +170,19 @@ describe('SNSTopicPolicyProvider', () => {
         });
       });
 
-      it('skips an unresolved deployed entry and keeps the literal ones', async () => {
-        await expect(
-          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [{ Ref: 'Other' }, TOPIC_ARN])
-        ).resolves.toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN_2 } });
+      it('refuses a list with an unresolved deployed entry: destroy would leave its policy', async () => {
+        for (const deployed of [
+          [{ Ref: 'Other' }, TOPIC_ARN],
+          [{ Ref: 'Other' }, TOPIC_ARN_2],
+          [{ Ref: 'Other' }, { Ref: 'Another' }],
+          { 'Fn::If': ['C', [TOPIC_ARN, TOPIC_ARN_2], [T3]] },
+          { Ref: 'TopicArnList' },
+          { 'Fn::Split': [',', { Ref: 'TopicArns' }] },
+        ]) {
+          await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], deployed)).rejects.toThrow(
+            'Topics holds a value not known during import'
+          );
+        }
       });
 
       it('with no deployed list, or no topic ARN in it, records the CloudFormation id topic alone', async () => {

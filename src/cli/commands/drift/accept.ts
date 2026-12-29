@@ -4,12 +4,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
 import { acceptRawReadValue } from '../../../provisioning/providers/ec2/instance-drift-ebs.js';
-import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
+import {
+  listAcceptedDeclaredRemovals,
+  listAcceptedRemovals,
+} from '../../../provisioning/cc-unset-at-capture.js';
 import {
   recordWithoutRedactedSiblingMembers,
   stateWithoutRedactedSiblingMembers,
   resourcesWithoutRedactedSiblingMembers,
 } from '../../../deployment/sibling-redacted-baselines.js';
+import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import {
   filledPropertiesNote,
@@ -262,10 +266,26 @@ export async function runAccept(
         }
         // Seed a missing baseline from the live readback, never from properties: readers treat a
         // baseline as a full readback.
+        const { siblings = {} } = buildReadCurrentStateContext(
+          report.state,
+          outcome.logicalId,
+          report.crossStackWriters?.siblings
+        );
         const newBaseline =
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
-            : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
+            : (JSON.parse(
+                JSON.stringify(
+                  // An accepted parameter group belongs to the engine version it was compared under.
+                  withClusterDecidedValues(
+                    outcome.resourceType,
+                    existing.properties,
+                    existing.observedProperties,
+                    outcome.awsProperties,
+                    siblings
+                  )
+                )
+              ) as Record<string, unknown>);
         for (const [key, value] of outcome.recordedInstead ?? []) {
           if (value === undefined) delete newBaseline[key];
           else newBaseline[key] = structuredClone(value);
@@ -321,6 +341,7 @@ export async function runAccept(
               provenance: 'state-baseline',
               secrets: outcome.secrets,
               source: withDocumentsParsed(existing.properties ?? {}, newBaseline, isUntouched),
+              resourceType: existing.resourceType,
             })
         );
         for (const [key, stored] of provenDefinitionOf(existing)) {
@@ -335,11 +356,6 @@ export async function runAccept(
           );
           if (restored !== kept) setAtPath(redactedBaseline, changeAddress(change), restored);
         }
-        const { siblings = {} } = buildReadCurrentStateContext(
-          report.state,
-          outcome.logicalId,
-          report.crossStackWriters?.siblings
-        );
         const storable = withoutRedactedSiblingMembers(
           existing.resourceType,
           existing.physicalId,
@@ -472,6 +488,13 @@ export async function runAccept(
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
         if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
+        listAcceptedDeclaredRemovals(
+          acceptedRecord,
+          existing.observedProperties ?? existing.properties,
+          new Set(
+            recordedChanges.filter(isSaved).map((c) => String(segmentsOf(changeAddress(c))[0]))
+          )
+        );
         stampAcceptedLateReadPaths(
           acceptedRecord,
           regionScope(report.region).registry.getProviderFor({

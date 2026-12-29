@@ -80,6 +80,7 @@ const refreshObserved = (
 ): Record<string, unknown> =>
   redactForState(bag, {
     provenance: 'state-baseline',
+    resourceType: undefined,
     secrets: new Map<string, string>(),
     source: props,
   }) as Record<string, unknown>;
@@ -367,6 +368,7 @@ describe('secret-redaction - a substituted Definition on the empty-map readback 
     // the refusal must not mask a correctly redacted `Bearer {{resolve:...}}`.
     const persisted = redactForState(observed(), {
       provenance: 'state-baseline',
+      resourceType: undefined,
       secrets: new Map<string, string>([[PLAIN, EXPR]]),
       source: properties({ DefinitionString: JSON.stringify(templateDefinition) }),
     }) as Record<string, unknown>;

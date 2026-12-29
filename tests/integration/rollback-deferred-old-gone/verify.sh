@@ -52,6 +52,7 @@ STALE_READER="${STACK}-stale-reader"
 STALE_BREAKER="${STACK}-stale-breaker"
 STALE_A=""
 STALE_B=""
+HELD_TABLE="${STACK}-held"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 
 delete_bucket_whole() {
@@ -104,6 +105,7 @@ cleanup() {
   aws ssm delete-parameter --name "${STALE_BREAKER}" --region "${REGION}" >/dev/null 2>&1 || true
   delete_bucket_whole "${STALE_A}"
   delete_bucket_whole "${STALE_B}"
+  aws dynamodb delete-table --table-name "${HELD_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   # Deleting the topic deletes its subscriptions.
   [ -n "${ACCOUNT_ID:-}" ] && aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}" >/dev/null 2>&1
   local q
@@ -439,36 +441,40 @@ aws s3api delete-bucket --bucket "${STALE_A}" --region "${REGION}"
 assert_gone "premise: the old bucket ${STALE_A} is still there" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
 printf 'keeps the bucket' | aws s3 cp - "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
 
-echo "==> Phase 22: THE ARM -- cdkd rollback holds StaleSub's new copy, then refuses the older segment's in-place update and keeps its journal"
+echo "==> Phase 22: THE ARM -- cdkd rollback holds StaleSub's new copy; the older segment's in-place update skips it and the rollback finishes"
+SUB_B_BEFORE=$(aws sns get-subscription-attributes --subscription-arn "${SUB_B}" --region "${REGION}" --query 'Attributes.[RawMessageDelivery, FilterPolicy, FilterPolicyScope]' --output json) ||
+  { echo "FAIL: premise: the newer copy ${SUB_B} cannot be read before the rollback" >&2; exit 1; }
+[ "$(jq -r '.[0]' <<<"${SUB_B_BEFORE}")" = "true" ] && [ "$(jq -r '.[1] // ""' <<<"${SUB_B_BEFORE}")" != "" ] ||
+  { echo "FAIL: premise: the newer copy ${SUB_B} does not carry the failed deploy's settings: ${SUB_B_BEFORE}" >&2; exit 1; }
 set +e
 SRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
 SRB_RC=$?
 set -e
 printf '%s\n' "${SRB_OUT}"
-SRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${SRB_OUT}" | tr '\n' ' ' | tr -s ' ')
+SRB_PLAIN=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${SRB_OUT}")
+SRB_FLAT=$(tr '\n' ' ' <<<"${SRB_PLAIN}" | tr -s ' ')
 grep -qF "not reversing the replacement of StaleSub: StaleReader," <<<"${SRB_FLAT}" ||
   { echo "FAIL: premise: the rollback did not hold StaleSub's new copy for the kept StaleReader (wording drift?)" >&2; exit 1; }
-# ROLLBACK_UPDATE_RECORD_ELSEWHERE is the error's code; the CLI prints its message, which this matches.
-grep -qF "Rollback failed for StaleSub (UPDATE): Cannot revert the in-place update of StaleSub" <<<"${SRB_FLAT}" &&
-  grep -qF "the record now holds another copy, ${SUB_B}, which a later attempt left" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: the older segment's in-place update of StaleSub was not refused as a later attempt's (issue #9435)" >&2; exit 1; }
-grep -qF -- "--orphan StaleSub" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: the refusal does not name the --orphan way out (issue #9435)" >&2; exit 1; }
+# One line carries both markers, so a reworded skip fails here rather than passing as absent.
+grep -F "Rollback: Skipping StaleSub" <<<"${SRB_PLAIN}" | grep -qF "its record holds the copy a newer deploy made" ||
+  { echo "FAIL: the older segment's in-place update of StaleSub did not skip the held newer copy (issue #9446)" >&2; exit 1; }
+if grep -qF "Cannot revert the in-place update of StaleSub" <<<"${SRB_FLAT}"; then
+  echo "FAIL: the older segment's in-place update refused the held copy and stopped the rollback (issue #9446)" >&2; exit 1
+fi
+[ "${SRB_RC}" -eq 2 ] && grep -qF "skipped/unrecoverable operation(s)" <<<"${SRB_FLAT}" &&
+  ! grep -qF "failed operation(s)" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: cdkd rollback did not finish with its skips reported (rc=${SRB_RC})" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.StaleSub.physicalId')" = "${SUB_B}" ] ||
   { echo "FAIL: state does not record StaleSub as the newer copy ${SUB_B}: $(state_json | jq -r '.resources.StaleSub.physicalId') (issue #9435)" >&2; exit 1; }
-SUB_B_ATTRS=$(aws sns get-subscription-attributes --subscription-arn "${SUB_B}" --region "${REGION}" --output json) ||
+SUB_B_AFTER=$(aws sns get-subscription-attributes --subscription-arn "${SUB_B}" --region "${REGION}" --query 'Attributes.[RawMessageDelivery, FilterPolicy, FilterPolicyScope]' --output json) ||
   { echo "FAIL: the newer copy ${SUB_B} is gone (issue #9435)" >&2; exit 1; }
-[ "$(jq -r '.Attributes.RawMessageDelivery' <<<"${SUB_B_ATTRS}")" = "true" ] && [ "$(jq -r '.Attributes.FilterPolicy // ""' <<<"${SUB_B_ATTRS}")" != "" ] ||
-  { echo "FAIL: the newer copy ${SUB_B} was reverted: ${SUB_B_ATTRS} (issue #9435)" >&2; exit 1; }
-# A failed rollback throws PartialFailureError, exit code 2, after the loop stops.
-[ "${SRB_RC}" -eq 2 ] && grep -qF "Rollback completed with 1 failed operation(s). Journal preserved" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: cdkd rollback did not fail with the refusal alone (rc=${SRB_RC})" >&2; exit 1; }
-[ "$(journal_json | jq '.segments | length')" = "1" ] &&
-  [ "$(journal_json | jq -r --arg a "${SUB_A}" '[.segments[0].operations[]? | select(.logicalId == "StaleSub" and .physicalId == $a)] | length')" = "1" ] ||
-  { echo "FAIL: the journal does not keep the older segment with StaleSub's in-place update: $(journal_json | jq -c '[.segments[]? | [.operations[]?.logicalId]]')" >&2; exit 1; }
-echo "    OK: StaleSub stays recorded on its newer copy ${SUB_B}, live and untouched; the older segment is kept"
+[ "${SUB_B_AFTER}" = "${SUB_B_BEFORE}" ] ||
+  { echo "FAIL: the newer copy ${SUB_B} was changed: ${SUB_B_BEFORE} -> ${SUB_B_AFTER} (issue #9446)" >&2; exit 1; }
+assert_gone "the rollback journal ${JOURNAL_KEY} survived the finished rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+echo "    OK: StaleSub stays recorded on its newer copy ${SUB_B}, live and unchanged; the rollback finished"
 
-echo "==> Phase 23: empty the new bucket; the next deploy converges and clears the journal"
+echo "==> Phase 23: empty the new bucket; the next deploy converges"
 aws s3 rm "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
 env STALE_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 SUB_C=$(state_json | jq -r '.resources.StaleSub.physicalId')
@@ -488,6 +494,201 @@ assert_gone "the rollback journal ${JOURNAL_KEY} survived the successful deploy"
 echo "==> Phase 24: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "subscription ${SUB_C} survived destroy" aws sns get-subscription-attributes --subscription-arn "${SUB_C}" --region "${REGION}"
+assert_gone "topic ${STALE_NAME} survived destroy" aws sns get-topic-attributes --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}"
+assert_gone "queue ${STALE_NAME} survived destroy" aws sqs get-queue-url --queue-name "${STALE_NAME}" --region "${REGION}"
+assert_gone "bucket ${STALE_A} survived destroy" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
+assert_gone "SSM parameter ${STALE_BREAKER} exists" aws ssm get-parameter --name "${STALE_BREAKER}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: destroyed clean"
+
+echo "==> Phase 24a: #9446 -- deploy the topic, queue and StaleListed without StaleSub"
+env STALE_PHASE=nosub node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+[ "$(state_json | jq -r '.resources.StaleSub // "<absent>"')" = "<absent>" ] ||
+  { echo "FAIL: premise: StaleSub is recorded before the arm creates it" >&2; exit 1; }
+
+echo "==> Phase 24b: create StaleSub while StaleBreaker fails, under --no-rollback (the oldest segment: its CREATE)"
+set +e
+CFAIL1_OUT=$(env STALE_PHASE=create node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+CFAIL1_RC=$?
+set -e
+printf '%s\n' "${CFAIL1_OUT}"
+[ "${CFAIL1_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24b deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${CFAIL1_OUT}" ||
+  { echo "FAIL: premise: the phase 24b deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+CSUB_A=$(state_json | jq -r '.resources.StaleSub.physicalId')
+[ "$(journal_json | jq -r --arg a "${CSUB_A}" '[.segments[-1].operations[]? | select(.logicalId == "StaleSub" and .changeType == "CREATE" and .physicalId == $a)] | length')" = "1" ] ||
+  { echo "FAIL: premise: the journal does not hold StaleSub's CREATE of ${CSUB_A}: $(journal_json | jq -c '[.segments[]?.operations[]? | select(.logicalId == "StaleSub")]')" >&2; exit 1; }
+
+echo "==> Phase 24c: change StaleSub's policy and scope (re-created delete-first) while StaleBreaker fails, under --no-rollback"
+set +e
+CFAIL2_OUT=$(env STALE_PHASE=filter node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+CFAIL2_RC=$?
+set -e
+printf '%s\n' "${CFAIL2_OUT}"
+[ "${CFAIL2_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24c deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${CFAIL2_OUT}" ||
+  { echo "FAIL: premise: the phase 24c deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+CSUB_C=$(state_json | jq -r '.resources.StaleSub.physicalId')
+[ -n "${CSUB_C}" ] && [ "${CSUB_C}" != "${CSUB_A}" ] ||
+  { echo "FAIL: premise: StaleSub was not re-created under a new ARN (${CSUB_C})" >&2; exit 1; }
+[ "$(journal_json | jq -r --arg c "${CSUB_C}" '[.segments[-1].operations[]? | select(.logicalId == "StaleSub" and .physicalId == $c and .oldDeletedBeforeCreate == true)] | length')" = "1" ] ||
+  { echo "FAIL: premise: the middle segment does not journal StaleSub's delete-first re-create: $(journal_json | jq -c '[.segments[-1].operations[]? | select(.logicalId == "StaleSub")]')" >&2; exit 1; }
+
+echo "==> Phase 24d: put the first policy and scope back (re-created delete-first), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
+set +e
+CFAIL3_OUT=$(env STALE_PHASE=back node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --force-stateful-recreation --yes 2>&1)
+CFAIL3_RC=$?
+set -e
+printf '%s\n' "${CFAIL3_OUT}"
+[ "${CFAIL3_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24d deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${CFAIL3_OUT}" ||
+  { echo "FAIL: premise: the phase 24d deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+grep -qF "Old StaleListed (${STALE_A}) was not deleted: the deploy failed first" <<<"${CFAIL3_OUT}" ||
+  { echo "FAIL: premise: StaleListed was not replaced with its old copy's delete deferred (wording drift?)" >&2; exit 1; }
+CSUB_B=$(state_json | jq -r '.resources.StaleSub.physicalId')
+[ -n "${CSUB_B}" ] && [ "${CSUB_B}" != "${CSUB_C}" ] && [ "${CSUB_B}" != "${CSUB_A}" ] ||
+  { echo "FAIL: premise: StaleSub was not re-created under a third ARN (${CSUB_B})" >&2; exit 1; }
+[ "$(journal_json | jq '.segments | length')" = "3" ] ||
+  { echo "FAIL: premise: the journal does not keep the three failed deploys' segments" >&2; exit 1; }
+# The newest copy holds the very properties the oldest segment's CREATE recorded.
+[ "$(journal_json | jq -c '.segments[0].operations[] | select(.logicalId == "StaleSub") | .properties')" = "$(state_json | jq -c '.resources.StaleSub.properties')" ] ||
+  { echo "FAIL: premise: StaleSub's newest copy does not hold the CREATE's properties: $(state_json | jq -c '.resources.StaleSub.properties')" >&2; exit 1; }
+[ "$(aws ssm get-parameter --name "${STALE_READER}" --region "${REGION}" --query Parameter.Value --output text)" = "${CSUB_B}" ] ||
+  { echo "FAIL: premise: StaleReader does not name ${CSUB_B}" >&2; exit 1; }
+
+echo "==> Phase 24e: delete the old bucket out of band, and fill the new one so the rollback cannot delete it"
+aws s3api delete-bucket --bucket "${STALE_A}" --region "${REGION}"
+assert_gone "premise: the old bucket ${STALE_A} is still there" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
+printf 'keeps the bucket' | aws s3 cp - "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
+
+echo "==> Phase 24f: THE ARM -- cdkd rollback holds StaleSub's newest copy; the older replacement and the oldest CREATE leave it live and recorded"
+set +e
+CRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+CRB_RC=$?
+set -e
+printf '%s\n' "${CRB_OUT}"
+CRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${CRB_OUT}" | tr '\n' ' ' | tr -s ' ')
+grep -qF "not reversing the replacement of StaleSub: StaleReader," <<<"${CRB_FLAT}" ||
+  { echo "FAIL: premise: the rollback did not hold StaleSub's newest copy for the kept StaleReader (wording drift?)" >&2; exit 1; }
+CSUB_B_ATTRS=$(aws sns get-subscription-attributes --subscription-arn "${CSUB_B}" --region "${REGION}" --output json) ||
+  { echo "FAIL: the oldest segment's CREATE deleted StaleSub's held newest copy ${CSUB_B} (issue #9446)" >&2; exit 1; }
+[ "$(jq -r '.Attributes.FilterPolicyScope // ""' <<<"${CSUB_B_ATTRS}")" = "MessageAttributes" ] ||
+  { echo "FAIL: the held newest copy ${CSUB_B} was changed: ${CSUB_B_ATTRS} (issue #9446)" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.StaleSub.physicalId // "<absent>"')" = "${CSUB_B}" ] ||
+  { echo "FAIL: state does not record StaleSub as the held newest copy ${CSUB_B}: $(state_json | jq -r '.resources.StaleSub.physicalId // "<absent>"') (issue #9446)" >&2; exit 1; }
+[ "$(grep -oF "Rollback: Skipping StaleSub — its record holds the copy a newer deploy made" <<<"${CRB_FLAT}" | wc -l | tr -d ' ')" = "2" ] ||
+  { echo "FAIL: the older replacement and the oldest CREATE of StaleSub were not both skipped as a later attempt's copy (issue #9446)" >&2; exit 1; }
+[ "${CRB_RC}" -eq 2 ] && grep -qF "skipped/unrecoverable operation(s)" <<<"${CRB_FLAT}" ||
+  { echo "FAIL: cdkd rollback did not end with its skips reported (rc=${CRB_RC})" >&2; exit 1; }
+echo "    OK: StaleSub's held newest copy ${CSUB_B} stays live and recorded through the older segments"
+
+echo "==> Phase 24g: empty the new bucket; the next deploy converges and clears the journal"
+aws s3 rm "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
+env STALE_PHASE=nosub node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
+assert_gone "StaleSub's newest copy ${CSUB_B} survived the deploy that removed it" \
+  aws sns get-subscription-attributes --subscription-arn "${CSUB_B}" --region "${REGION}"
+assert_gone "the listed new bucket ${STALE_B} survived the next deploy" aws s3api head-bucket --bucket "${STALE_B}" --region "${REGION}"
+assert_gone "StaleReader survived the next deploy" aws ssm get-parameter --name "${STALE_READER}" --region "${REGION}"
+assert_gone "the rollback journal ${JOURNAL_KEY} survived the successful deploy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+
+echo "==> Phase 24h: Destroy + gone-probes"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+for sub in "${CSUB_A}" "${CSUB_C}" "${CSUB_B}"; do
+  assert_gone "subscription ${sub} survived destroy" aws sns get-subscription-attributes --subscription-arn "${sub}" --region "${REGION}"
+done
+assert_gone "topic ${STALE_NAME} survived destroy" aws sns get-topic-attributes --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}"
+assert_gone "queue ${STALE_NAME} survived destroy" aws sqs get-queue-url --queue-name "${STALE_NAME}" --region "${REGION}"
+assert_gone "bucket ${STALE_A} survived destroy" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
+assert_gone "SSM parameter ${STALE_BREAKER} exists" aws ssm get-parameter --name "${STALE_BREAKER}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: destroyed clean"
+
+echo "==> Phase 24i: #9446 -- deploy without HeldTable, then create it under a fixed name while StaleBreaker fails, under --no-rollback (the older segment: its CREATE)"
+env STALE_PHASE=nosub node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+set +e
+TFAIL1_OUT=$(env STALE_PHASE=tcreate node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+TFAIL1_RC=$?
+set -e
+printf '%s\n' "${TFAIL1_OUT}"
+[ "${TFAIL1_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24i deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${TFAIL1_OUT}" ||
+  { echo "FAIL: premise: the phase 24i deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+[ "$(journal_json | jq -r --arg t "${HELD_TABLE}" '[.segments[-1].operations[]? | select(.logicalId == "HeldTable" and .changeType == "CREATE" and .physicalId == $t)] | length')" = "1" ] ||
+  { echo "FAIL: premise: the journal does not hold HeldTable's CREATE of ${HELD_TABLE}" >&2; exit 1; }
+
+echo "==> Phase 24i2: tag HeldTable (an in-place UPDATE) while StaleBreaker fails, under --no-rollback (a middle segment)"
+set +e
+TFAIL15_OUT=$(env STALE_PHASE=tupdate node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+TFAIL15_RC=$?
+set -e
+printf '%s\n' "${TFAIL15_OUT}"
+[ "${TFAIL15_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24i2 deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${TFAIL15_OUT}" ||
+  { echo "FAIL: premise: the phase 24i2 deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+[ "$(journal_json | jq -r --arg t "${HELD_TABLE}" '[.segments[-1].operations[]? | select(.logicalId == "HeldTable" and .changeType == "UPDATE" and .physicalId == $t and .previousState.physicalId == $t and (.wasReplaced // false) == false)] | length')" = "1" ] ||
+  { echo "FAIL: premise: the middle segment does not journal HeldTable's in-place UPDATE: $(journal_json | jq -c '[.segments[-1].operations[]? | select(.logicalId == "HeldTable")]')" >&2; exit 1; }
+
+echo "==> Phase 24j: change HeldTable's key (re-created delete-first under the same name), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
+set +e
+TFAIL2_OUT=$(env STALE_PHASE=tsame node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --replace --force-stateful-recreation --yes 2>&1)
+TFAIL2_RC=$?
+set -e
+printf '%s\n' "${TFAIL2_OUT}"
+[ "${TFAIL2_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 24j deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${TFAIL2_OUT}" ||
+  { echo "FAIL: premise: the phase 24j deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+grep -qF "Old StaleListed (${STALE_A}) was not deleted: the deploy failed first" <<<"${TFAIL2_OUT}" ||
+  { echo "FAIL: premise: StaleListed was not replaced with its old copy's delete deferred (wording drift?)" >&2; exit 1; }
+[ "$(journal_json | jq -r --arg t "${HELD_TABLE}" '[.segments[-1].operations[]? | select(.logicalId == "HeldTable" and .physicalId == $t and .previousState.physicalId == $t and .oldDeletedBeforeCreate == true)] | length')" = "1" ] ||
+  { echo "FAIL: premise: the newer segment does not journal HeldTable's same-name delete-first re-create: $(journal_json | jq -c '[.segments[-1].operations[]? | select(.logicalId == "HeldTable")]')" >&2; exit 1; }
+[ "$(aws dynamodb describe-table --table-name "${HELD_TABLE}" --region "${REGION}" --query 'Table.KeySchema[0].AttributeName' --output text)" = "b" ] ||
+  { echo "FAIL: premise: HeldTable is not the newer copy keyed on b" >&2; exit 1; }
+[ "$(aws ssm get-parameter --name "${STALE_READER}" --region "${REGION}" --query Parameter.Value --output text)" = "${HELD_TABLE}" ] ||
+  { echo "FAIL: premise: StaleReader does not name ${HELD_TABLE}" >&2; exit 1; }
+
+echo "==> Phase 24k: delete the old bucket out of band, and fill the new one so the rollback cannot delete it"
+aws s3api delete-bucket --bucket "${STALE_A}" --region "${REGION}"
+assert_gone "premise: the old bucket ${STALE_A} is still there" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
+printf 'keeps the bucket' | aws s3 cp - "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
+
+echo "==> Phase 24l: THE ARM -- cdkd rollback holds HeldTable's newer copy; the older CREATE of the same name leaves it live and recorded"
+set +e
+TRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+TRB_RC=$?
+set -e
+printf '%s\n' "${TRB_OUT}"
+TRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${TRB_OUT}" | tr '\n' ' ' | tr -s ' ')
+grep -qF "not reversing the replacement of HeldTable: StaleReader," <<<"${TRB_FLAT}" ||
+  { echo "FAIL: premise: the rollback did not hold HeldTable's newer copy for the kept StaleReader (wording drift?)" >&2; exit 1; }
+HELD_SEEN=$(aws dynamodb describe-table --table-name "${HELD_TABLE}" --region "${REGION}" --query '[Table.TableStatus, Table.KeySchema[0].AttributeName]' --output text 2>&1 | tr -s '\t ' ' ' || true)
+[ "${HELD_SEEN}" = "ACTIVE b" ] ||
+  { echo "FAIL: the older segment's CREATE deleted or replaced HeldTable's held newer copy under the same name: ${HELD_SEEN} (issue #9446)" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.HeldTable.physicalId // "<absent>"')" = "${HELD_TABLE}" ] ||
+  { echo "FAIL: state does not record HeldTable as the held newer copy (issue #9446)" >&2; exit 1; }
+# The middle in-place UPDATE and the oldest CREATE each skip the held copy; neither stops the run.
+[ "$(grep -oF "Rollback: Skipping HeldTable — its record holds the copy a newer deploy made" <<<"${TRB_FLAT}" | wc -l | tr -d ' ')" -ge 2 ] ||
+  { echo "FAIL: the older in-place UPDATE and CREATE of HeldTable were not both skipped as a newer deploy's copy (issue #9446)" >&2; exit 1; }
+if grep -qF "Cannot revert the in-place update of HeldTable" <<<"${TRB_FLAT}"; then
+  echo "FAIL: the older in-place UPDATE of HeldTable refused the held copy and stopped the rollback (issue #9446)" >&2; exit 1
+fi
+[ "${TRB_RC}" -eq 2 ] && grep -qF "skipped/unrecoverable operation(s)" <<<"${TRB_FLAT}" ||
+  { echo "FAIL: cdkd rollback did not end with its skips reported (rc=${TRB_RC})" >&2; exit 1; }
+assert_gone "the rollback journal ${JOURNAL_KEY} survived the finished rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+echo "    OK: HeldTable's held newer copy stays live and recorded; the rollback finished"
+
+echo "==> Phase 24m: empty the new bucket; the next deploy removes HeldTable and StaleReader"
+aws s3 rm "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
+env STALE_PHASE=nosub node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
+assert_gone "HeldTable survived the deploy that removed it" aws dynamodb describe-table --table-name "${HELD_TABLE}" --region "${REGION}"
+assert_gone "the listed new bucket ${STALE_B} survived the next deploy" aws s3api head-bucket --bucket "${STALE_B}" --region "${REGION}"
+assert_gone "StaleReader survived the next deploy" aws ssm get-parameter --name "${STALE_READER}" --region "${REGION}"
+
+echo "==> Phase 24n: Destroy + gone-probes"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "topic ${STALE_NAME} survived destroy" aws sns get-topic-attributes --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}"
 assert_gone "queue ${STALE_NAME} survived destroy" aws sqs get-queue-url --queue-name "${STALE_NAME}" --region "${REGION}"
 assert_gone "bucket ${STALE_A} survived destroy" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"

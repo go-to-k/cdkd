@@ -181,6 +181,7 @@ describe('a sub-floor secret in a rollback-restored record (state-derived)', () 
   it('positions the span under the replay claim (issue repro)', () => {
     const out = redactForState(restored, {
       provenance: 'state-derived',
+      resourceType: undefined,
       secrets: pass(),
       source: journaled,
       generation: 'same-generation',
@@ -192,6 +193,7 @@ describe('a sub-floor secret in a rollback-restored record (state-derived)', () 
     const secrets = pass();
     const out = redactForState(restored, {
       provenance: 'state-derived',
+      resourceType: undefined,
       secrets,
       source: journaled,
       generation: 'unproven',

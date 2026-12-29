@@ -43,7 +43,12 @@ import {
 import { positionImportedNoEcho } from './noecho-position.js';
 import type { NoEchoImportInput } from './noecho-position.js';
 import { ObservedBaselineRefusals } from './types.js';
-import { convertScalars, numberParameterText } from '../../../deployment/scalar-coerce.js';
+import {
+  convertScalars,
+  numberParameterText,
+  numberSpellings,
+} from '../../../deployment/scalar-coerce.js';
+import { declaresNoEcho } from '../../../deployment/noecho-declared.js';
 import { givenNumberTexts } from '../../../deployment/scalar-spelling.js';
 
 /**
@@ -166,6 +171,17 @@ export async function resolveImportedProperties(
     }
   }
 
+  const noEchoNames = new Set(parentFed?.secret);
+  let numberText: ReadonlyMap<string, string> = new Map();
+  try {
+    for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+      if (declaresNoEcho(definition)) noEchoNames.add(name);
+    }
+    numberText = numberParameterText(template, undefined);
+  } catch {
+    // An unreadable section bound no parameter above, so none has a text to hide.
+  }
+  const numbers = numberSpellings(noEchoNames, parameters, numberText);
   const recordedImports: StateImportEntry[] = [];
   const recordedOutputReads: StateOutputReadEntry[] = [];
   const allRecordedSecrets = new Map<string, string>();
@@ -213,8 +229,13 @@ export async function resolveImportedProperties(
           secretCorpora: [recordedSecretValues],
           numberParameters: {
             template: unresolvedProperties,
-            text: numberParameterText(template, undefined),
+            text: numberText,
+            given: baseContext.givenNumberTexts,
             conditions,
+            childSecrets: {
+              bag: recordedSecretValues,
+              fed: (_child: string, parameter: string) => noEchoNames.has(parameter),
+            },
           },
         })
       ).properties;
@@ -237,6 +258,7 @@ export async function resolveImportedProperties(
         template: unresolvedProperties,
         resolved,
         attributes: resource.attributes,
+        numbers,
       });
     } catch (err) {
       // Mask: resolver and SDK errors can carry decrypted values. Show template text only if

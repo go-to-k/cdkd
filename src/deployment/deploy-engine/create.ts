@@ -60,6 +60,7 @@ import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import { withLicensedNameHolder } from '../../provisioning/licensed-name-holder.js';
 import { markNonRetryable, markRedactedCause } from '../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
+import { nestedCreateStarted } from '../unfinished-nested-creates.js';
 import {
   type RecordedSecretValues,
   createSecretMasker,
@@ -150,11 +151,12 @@ export async function provisionCreate(
     resourceType,
     (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>,
     context.recordedSecretValues,
-    { template, desiredProps }
+    { template, desiredProps, given: context.givenNumberTexts }
   );
   noteSecretNamedRecord(engine.secretsRun, logicalId, { resourceType, properties: resolvedProps });
   refuseRedactedAttributeReads(logicalId, resourceType, context);
   engine.secretsRun.perResourceTemplateProps.set(logicalId, desiredProps);
+  engine.secretsRun.createdIds.add(logicalId);
   const fingerprintSources =
     template &&
     maskedInputSources(
@@ -301,6 +303,13 @@ export async function provisionCreate(
                   maskSecrets: createSecretMasker(createSecrets),
                   ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
                   ...(customResourceStackId !== undefined && { customResourceStackId }),
+                  ...nestedCreateStarted(
+                    engine.saveRecordNow,
+                    stateResources,
+                    template,
+                    resourceType,
+                    logicalId
+                  ),
                 })
               )
             ),

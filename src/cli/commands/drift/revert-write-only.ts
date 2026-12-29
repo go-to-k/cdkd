@@ -6,6 +6,7 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import {
   sameScalarTextAt,
   scalarChildNode,
+  scalarItemNode,
   type ScalarNode,
 } from '../../../analyzer/drift-scalar-text.js';
 import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
@@ -19,6 +20,7 @@ import {
 import type { DriftedOutcome } from './outcome.js';
 import { isPlainRecord } from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
+import { withDeclaredTunnelKeys } from './revert-vpn-tunnel-keys.js';
 
 export function revertWriteOnlyResendNames(
   resourceType: string,
@@ -90,7 +92,8 @@ export function withDeclaredWriteOnlyValues(
   resolvedProperties: Record<string, unknown> | undefined,
   names: readonly string[],
   paths: ReadonlyArray<readonly string[]>,
-  scalarTypes?: ScalarTypeTree
+  scalarTypes?: ScalarTypeTree,
+  resourceType = ''
 ): DeclaredWriteOnlyResult {
   const skipped: string[] = [];
   const wholesale: string[] = [];
@@ -103,8 +106,11 @@ export function withDeclaredWriteOnlyValues(
     const declared = resolvedProperties[name];
     if (declared === undefined || declared === null) continue;
     let next: unknown;
+    const tunnels = withDeclaredTunnelKeys(resourceType, name, send[name], declared);
     if (!hasOwnKey(send, name)) {
       next = declared;
+    } else if (tunnels !== undefined) {
+      next = tunnels;
     } else {
       const own = paths.filter((p) => p[0] === name).map((p) => p.slice(1));
       let value: unknown = send[name];
@@ -148,7 +154,7 @@ function graftAt(
   if (segment === '*') {
     if (!Array.isArray(declared)) return { value: send, ok: true };
     if (!Array.isArray(send)) return { value: send, ok: false };
-    const items = scalarChildNode(node, '[]');
+    const items = scalarItemNode(node);
     const partners = pairListItems(send, declared, below, items);
     if (!partners) return { value: send, ok: false };
     let ok = true;
@@ -221,7 +227,7 @@ function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
   }
   if (Array.isArray(template)) {
     if (!Array.isArray(actual) || template.length !== actual.length) return false;
-    const items = scalarChildNode(node, '[]');
+    const items = scalarItemNode(node);
     if (template.every((child, index) => covers(child, actual[index], items))) return true;
     // Needs an exact matching, not greedy: a greedy miss could hide that a read item fits two
     // template items.

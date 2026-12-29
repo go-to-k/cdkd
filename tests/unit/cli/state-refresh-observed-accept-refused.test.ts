@@ -811,6 +811,22 @@ describe('cdkd state refresh-observed --accept-refused (issue #3466)', () => {
     expect(infos()).toContain('Accepted: the observed-baseline refusal on Fn was cleared');
   });
 
+  it('captures what AWS holds at a declared key, without the distrusted record value (#9580)', async () => {
+    writeFileSync(templatePath, JSON.stringify(template()));
+    mockGetState.mockResolvedValueOnce(stackWithRefusedFn());
+    mockRegistryGetProvider.mockImplementation(() => ({
+      readCurrentState: async () => ({ Handler: 'index.other', Role: ROLE_ARN }),
+    }));
+
+    const { error } = await runRefresh(['TestStack', '--accept-refused', 'Fn', '--template', templatePath]);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    expect(saved.resources['Fn']?.observedProperties).toEqual({
+      Handler: 'index.other',
+      Role: ROLE_ARN,
+    });
+  });
+
   it("judges a nested child's AWS::StackName as its resolved name, not its record name (#9320)", async () => {
     const child = 'TestStack~Kid';
     const name = resolvedStackNameFrom(child, () => undefined);

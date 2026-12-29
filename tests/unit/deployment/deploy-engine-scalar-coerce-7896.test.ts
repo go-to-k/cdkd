@@ -124,7 +124,6 @@ describe('the deploy sends and records schema-typed scalars (go-to-k/cdkd#7896)'
         getState: vi.fn(),
         saveState,
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
@@ -607,7 +606,7 @@ describe('the deploy skip corpus holds a NoEcho value split by a literal Fn::Spl
         },
       },
     };
-    const bag = noEchoValueAndSplitPieceBag(template as never, { Pair: '0042,xyz' });
+    const bag = noEchoValueAndSplitPieceBag(template as never, { Pair: '0042,xyz' }, new Map());
     // The piece the template selects is a key the conversion leaves alone.
     expect(possiblyMaskedKeys({ EvaluationPeriods: '0042' }, [bag])).toEqual(['EvaluationPeriods']);
   });
@@ -618,7 +617,7 @@ describe('the deploy skip corpus holds a NoEcho value split by a literal Fn::Spl
       'utf8'
     );
     expect(text).toMatch(
-      /engine\.secretsRun\.noEchoSplitPieces = noEchoValueAndSplitPieceBag\(template, parameterValues\);/
+      /engine\.secretsRun\.noEchoSplitPieces = noEchoValueAndSplitPieceBag\(\s*template,\s*parameterValues,\s*numberText\s*\);/
     );
   });
 });

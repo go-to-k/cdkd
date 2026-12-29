@@ -163,9 +163,12 @@ the resource up, as long as the name is built only from:
 - the pseudo-parameters `AWS::AccountId`, `AWS::Region`, `AWS::Partition` and
   `AWS::URLSuffix`.
 
-A name that uses anything else stays unresolved: a `Ref` to a resource or
-parameter, `Fn::GetAtt`, `Fn::Select`, `AWS::StackName`, or a
-`{{resolve:...}}` reference. The CloudFormation lookup or `--resource` then
+A `Ref` or `Fn::GetAtt` of a resource imported in the same run is replaced by
+its value where cdkd knows it for certain (see
+[How cdkd finds each resource](import.md#how-cdkd-finds-each-resource)). A name that uses anything else stays
+unresolved: a `Ref` to a parameter or to a resource the run did not import,
+another `Fn::GetAtt`, `Fn::Select`, `AWS::StackName`, or a `{{resolve:...}}`
+reference. The CloudFormation lookup or `--resource` then
 has to supply that resource.
 
 cdkd takes the account from `sts:GetCallerIdentity`. It takes the region from

@@ -70,7 +70,13 @@ export class World {
     this.backend = new S3StateBackend(client, { bucket: `nested-failure-${++worlds}`, prefix: 'cdkd' });
   }
 
+  /** Sees each write AWS or S3 accepted, before the command does. */
+  onWrite: ((write: string) => void) | undefined;
+  /** Refuse to delete these parameters. */
+  readonly keep = new Set<string>();
+
   private maybeKill(write: string): void {
+    this.onWrite?.(write);
     if (this.killAfter?.(write) !== true) return;
     this.killAfter = undefined;
     this.proc.dead = true;
@@ -103,6 +109,7 @@ export class World {
 
   readonly leaf = {
     create: vi.fn((_id: string, _type: string, props: Record<string, unknown>) => {
+      if (this.proc.dead) return new Promise<never>(() => undefined);
       const name = String(props['Name']);
       this.write(name, String(props['Value']), 'refused');
       return Promise.resolve({ physicalId: name, ...secretOf(name, props) });
@@ -123,7 +130,7 @@ export class World {
     ),
     delete: vi.fn((_id: string, physicalId: string) => {
       this.writes.push(`-${physicalId}`);
-      if (this.fault === 'delete') return Promise.reject(new Error(`refused to delete ${physicalId}`));
+      if (this.fault === 'delete' || this.keep.has(physicalId)) return Promise.reject(new Error(`refused to delete ${physicalId}`));
       this.aws.delete(physicalId);
       return Promise.resolve(undefined);
     }),
@@ -165,6 +172,7 @@ export class World {
   };
 
   readonly lockManager = {
+    acquireLock: () => Promise.resolve(true),
     acquireLockWithRetry: () => Promise.resolve(true),
     releaseLock: () => Promise.resolve(undefined),
     getLockInfo: () => Promise.resolve(null),
@@ -230,7 +238,7 @@ export class World {
     };
   }
 
-  private file(name: string, template: unknown): string {
+  file(name: string, template: unknown): string {
     const path = join(this.dir, `${name}.json`);
     writeFileSync(path, JSON.stringify(template));
     return path;
@@ -248,7 +256,13 @@ export class World {
   }
 
   async deploy(shape: Shape, options: Record<string, unknown> = {}) {
-    const { parent, nested } = this.app(shape);
+    return this.deployApp(this.app(shape), options);
+  }
+
+  async deployApp(
+    { parent, nested }: { parent: CloudFormationTemplate; nested: Record<string, string> },
+    options: Record<string, unknown> = {}
+  ) {
     const dagBuilder = new DagBuilder();
     const diffCalculator = new DiffCalculator();
     const all = {

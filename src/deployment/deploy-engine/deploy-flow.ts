@@ -1,3 +1,4 @@
+import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
@@ -31,6 +32,7 @@ import { journalCanOwnResources } from '../../state/cross-prefix-stack-scan.js';
 import { PhaseClock, phaseScopeForStack } from '../../utils/phase-timings.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { CreateOnlyPrefetch } from '../../provisioning/create-only-properties.js';
+import type { SettleStackTags } from '../../provisioning/stack-tag-targets.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
@@ -102,7 +104,7 @@ export async function doDeployWithPrefetch(
   stackName: string,
   synthTemplate: CloudFormationTemplate,
   createOnlyPrefetch: CreateOnlyPrefetch,
-  stackTagged?: Promise<CloudFormationTemplate>
+  settleStackTags?: SettleStackTags
 ): Promise<DeployResult> {
   let template = synthTemplate;
   const startTime = Date.now();
@@ -165,7 +167,9 @@ export async function doDeployWithPrefetch(
     clock.lap('state load');
     // Before anything is provisioned: a gc may have deleted an asset this run uses.
     if (gcMarkers !== undefined) await settleUsedAssets(engine, gcMarkers);
-    if (stackTagged !== undefined) template = await stackTagged;
+    if (settleStackTags !== undefined) {
+      template = await settleStackTags(currentStateData?.state.resources);
+    }
     noteDeployStateRecord(currentStateData?.state !== undefined);
     const currentState: StackState = currentStateData?.state ?? {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -386,6 +390,15 @@ export async function doDeployWithPrefetch(
       currentState,
       effectiveTemplate
     );
+    await nameLeftoverChildren({
+      state: currentState,
+      stackName,
+      region: engine.stackRegion,
+      segments: engine.replacementRun.ccCreateSegments,
+      declared: effectiveTemplate,
+      backend: engine.stateBackend,
+      warn: (message) => engine.logger.warn(message),
+    });
     captureStoredNoEchoNamingValues(
       engine.secretsRun,
       engine.maskingDeps(),
@@ -549,6 +562,7 @@ export async function doDeployWithPrefetch(
     const hasChanges = engine.diffCalculator.hasChanges(changes);
 
     clock.lap('post-diff checks');
+    if (!engine.options.dryRun) await engine.options.beforeFirstChange?.();
     if (!hasChanges) {
       if (marksNestedCheck) currentState.nestedSsmNamesChecked = true;
       return await deployWithoutChanges(engine, {

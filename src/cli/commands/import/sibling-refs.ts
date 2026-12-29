@@ -1,6 +1,23 @@
 import { cfnRefValueFromPhysicalId } from '../../../deployment/intrinsic-resolver/ref-values.js';
 import type { TemplateResource } from '../../../types/resource.js';
+import type { DeployedLookup } from './deployed-side.js';
 import type { ImportRow } from './types.js';
+
+/** `{"Fn::GetAtt": ["X", "Attr"]}` or `{"Fn::GetAtt": "X.Attr"}`. */
+export function getAttTarget(node: object): { logicalId: string; attribute: string } | undefined {
+  const entries = Object.entries(node);
+  if (entries.length !== 1 || entries[0]![0] !== 'Fn::GetAtt') return undefined;
+  const getAtt: unknown = entries[0]![1];
+  const [logicalId, attribute, ...rest]: unknown[] =
+    typeof getAtt === 'string'
+      ? (/^([^.]+)\.(.+)$/.exec(getAtt)?.slice(1) ?? [])
+      : Array.isArray(getAtt)
+        ? getAtt
+        : [];
+  return typeof logicalId === 'string' && typeof attribute === 'string' && rest.length === 0
+    ? { logicalId, attribute }
+    : undefined;
+}
 
 function refTargets(value: unknown, out: Set<string>): void {
   if (Array.isArray(value)) {
@@ -14,25 +31,53 @@ function refTargets(value: unknown, out: Set<string>): void {
     out.add(obj['Ref']);
     return;
   }
+  const getAtt = getAttTarget(obj);
+  if (getAtt !== undefined) {
+    out.add(getAtt.logicalId);
+    return;
+  }
   for (const v of Object.values(obj)) refTargets(v, out);
 }
 
+/**
+ * A reference only the deployed template has counts too, as an import can read it, unless it closes
+ * a cycle.
+ */
 export function inRefOrder<T extends { logicalId: string; resource: TemplateResource }>(
-  resources: readonly T[]
+  resources: readonly T[],
+  deployedOf: DeployedLookup = () => undefined
 ): T[] {
   const byId = new Map(resources.map((r) => [r.logicalId, r]));
-  const ordered: T[] = [];
-  const state = new Map<string, 'visiting' | 'done'>();
-  const visit = (entry: T): void => {
-    if (state.has(entry.logicalId)) return;
-    state.set(entry.logicalId, 'visiting');
-    const targets = new Set<string>();
-    refTargets(entry.resource.Properties, targets);
-    for (const id of targets) {
-      const target = byId.get(id);
-      if (target && id !== entry.logicalId) visit(target);
+  const targetsOf = (logicalId: string, properties: unknown): Set<string> => {
+    const found = new Set<string>();
+    refTargets(properties, found);
+    return new Set([...found].filter((id) => id !== logicalId && byId.has(id)));
+  };
+  const parents = new Map(
+    resources.map((r) => [r.logicalId, targetsOf(r.logicalId, r.resource.Properties)])
+  );
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set([from]);
+    for (const id of seen) {
+      if (id === to) return true;
+      for (const next of parents.get(id)!) seen.add(next);
     }
-    state.set(entry.logicalId, 'done');
+    return false;
+  };
+  for (const { logicalId } of resources) {
+    const own = parents.get(logicalId)!;
+    const deployed = deployedOf(logicalId);
+    for (const id of targetsOf(logicalId, deployed?.declared)) {
+      if (!deployed!.siblings.has(id)) continue;
+      if (!own.has(id) && !reaches(id, logicalId)) own.add(id);
+    }
+  }
+  const ordered: T[] = [];
+  const visited = new Set<string>();
+  const visit = (entry: T): void => {
+    if (visited.has(entry.logicalId)) return;
+    visited.add(entry.logicalId);
+    for (const id of parents.get(entry.logicalId)!) visit(byId.get(id)!);
     ordered.push(entry);
   };
   for (const entry of resources) visit(entry);
@@ -64,13 +109,20 @@ export async function dispatchInRefOrder<
 >(
   resources: readonly T[],
   overrides: ReadonlyMap<string, string>,
-  importRow: (entry: T, refValues: Map<string, string>) => Promise<ImportRow>
+  importRow: (
+    entry: T,
+    refValues: Map<string, string>,
+    imported: ReadonlyMap<string, ImportRow>
+  ) => Promise<ImportRow>,
+  deployedOf?: DeployedLookup
 ): Promise<ImportRow[]> {
   const refValues = new Map(overrides);
+  const imported = new Map<string, ImportRow>();
   const rows: ImportRow[] = [];
-  for (const entry of inRefOrder(resources)) {
-    const row = await importRow(entry, refValues);
+  for (const entry of inRefOrder(resources, deployedOf)) {
+    const row = await importRow(entry, refValues, imported);
     rows.push(row);
+    if (row.outcome === 'imported') imported.set(entry.logicalId, row);
     const refValue = overrides.has(entry.logicalId) ? undefined : adoptedRefValue(row);
     if (refValue !== undefined) refValues.set(entry.logicalId, refValue);
   }

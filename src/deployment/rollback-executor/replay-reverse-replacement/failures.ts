@@ -1,5 +1,5 @@
-import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
-import { deleteWithRollbackRetry } from '../replay-retry.js';
+import { replayStackMask } from '../replay-scope.js';
+import { sendGatedDelete } from '../delete-gate.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js';
@@ -15,6 +15,11 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { keepRetainedAccessKeys, keptKeyWriterBound } from '../../stack-access-keys.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import type { ResourceState } from '../../../types/state.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
+import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
+import { scopeless } from '../registry-identity.js';
+import { seedCreated } from '../left-live-seed.js';
 
 export interface MarkedRecreateScope {
   op: ReplayOpScope['op'];
@@ -31,6 +36,7 @@ export interface MarkedRecreateScope {
   secrets: ReplayOpScope['secrets'];
   /** The run's moves: a made id left in AWS is no later re-create's (#9435). */
   noteKnown?: (physicalId: string) => void;
+  movedIdCleanups: MovedIdCleanupQueue;
 }
 
 /**
@@ -75,18 +81,39 @@ export async function deleteMarkedRecreate(
   if (madeId === undefined) return false;
   const shown = `${shownLogicalId(s.op.logicalId)} (${refusalResourceType(s.oldType)})`;
   const id = s.mask(madeId);
+  const made: ResourceState = {
+    physicalId: madeId,
+    resourceType: s.oldType,
+    properties: s.properties ?? {},
+    dependencies: s.op.previousState?.dependencies ?? [],
+  };
+  // A create this rollback issued: in the registry until a confirmed delete, and never deleted
+  // here while a record may hold its id (scopes not proven different).
+  seedCreated(s.movedIdCleanups, s.op.logicalId, made);
+  const route = s.op.previousState?.provisionedBy;
   if (
     Object.values(s.stateResources).some(
       (r) =>
         r?.resourceType === s.oldType &&
         typeof r.physicalId === 'string' &&
-        samePhysicalId(s.oldType, r.physicalId, madeId)
+        samePhysicalId(s.oldType, r.physicalId, madeId) &&
+        // An empty bag may be any scope's.
+        (scopeless(r) ||
+          !equalIdNamesDifferentResources({
+            resourceType: s.oldType,
+            physicalId: madeId,
+            oldProperties: r.properties,
+            newProperties: made.properties,
+            oldLayer: r.provisionedBy,
+            newLayer: route,
+          }))
     )
   ) {
     return false;
   }
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
     s.noteKnown?.(madeId);
+    noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made, 'policy');
     const key = s.oldType === 'AWS::IAM::AccessKey' && keptKeyWriterBound();
     try {
       await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId);
@@ -125,22 +152,29 @@ export async function deleteMarkedRecreate(
       s.secrets,
       s.ctx.logOnlyNeedlesFor?.(s.op.logicalId),
     ]);
-    const outcome = await deleteWithRollbackRetry(
-      s.provider,
-      () =>
-        withReplayDeletePrinting(s, () =>
-          s.provider.delete(s.op.logicalId, madeId, s.oldType, madeDeleteProps, {
-            expectedRegion: s.region,
-            maskStackSecretNames: replayStackMask(s),
-            stackHoldersStillAttached: true,
-            deletionPolicy: 'Delete',
-            ...(s.stateResources[s.op.logicalId] !== undefined && { recordNamesAnother: true }),
-            maskSecrets: s.mask,
-          })
-        ),
-      s.op.logicalId,
-      s
-    );
+    const outcome = await sendGatedDelete({
+      target: {
+        kind: 'recreate-leftover',
+        logicalId: s.op.logicalId,
+        physicalId: madeId,
+        resourceType: s.oldType,
+        properties: s.properties ?? {},
+      },
+      registry: s.movedIdCleanups,
+      provider: s.provider,
+      resourceType: s.oldType,
+      properties: madeDeleteProps,
+      context: {
+        expectedRegion: s.region,
+        maskStackSecretNames: replayStackMask(s),
+        stackHoldersStillAttached: true,
+        deletionPolicy: 'Delete',
+        ...(s.stateResources[s.op.logicalId] !== undefined && { recordNamesAnother: true }),
+        maskSecrets: s.mask,
+      },
+      printing: s,
+      retry: s,
+    });
     failure = deleteSkipReason(outcome);
   } catch (deleteError) {
     failure = describeAwsFailure(deleteError).detail;
@@ -148,6 +182,7 @@ export async function deleteMarkedRecreate(
     nameTaken = isMarkedNameTaken(deleteError);
   }
   if (failure === undefined) return true;
+  noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made, 'unrecorded');
   s.logger.warn(
     safeMsg`  Rollback: could not delete ${id}, which the failed re-create of ${shown} made before ` +
       safeMsg`failing (${s.mask(failure)})${protectionNote}; no record holds it` +

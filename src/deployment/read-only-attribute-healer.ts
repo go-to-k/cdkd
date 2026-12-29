@@ -73,6 +73,14 @@ export async function readRecordAttributes(input: {
   if (flipped) {
     assertSdkReadMatchesCcId(resource, logicalId, found.attributes ?? {});
   }
+  // Cloud Control reports at least the identifier, so an empty answer is no read of the resource.
+  if (
+    resource.provisionedBy === 'cc-api' &&
+    !flipped &&
+    Object.keys(found.attributes ?? {}).length === 0
+  ) {
+    throw new Error('Cloud Control returned no readable model of the resource');
+  }
   // Drop masked values: served, the literal mask would be applied to AWS; recorded, it would block
   // later heals.
   const reported = Object.entries(normalizeHealedAttributes(found.attributes));

@@ -63,6 +63,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
+    loadRollbackJournal: async () => null,
     listStacks: mockListStacks,
     verifyBucketExists: mockVerifyBucketExists,
     saveState: mockSaveState,
@@ -296,8 +297,11 @@ const isUnseen = (move: string, kind: string): boolean =>
 /** The resources beside the one under test. */
 const BESIDE_TYPES = new Set(['AWS::SSM::Parameter', 'Custom::Made']);
 const MODES = [[], ['--json'], ['--revert', '--yes'], ['--accept', '--yes']];
+/** A time may spell the digits of a secret by chance. */
+const withoutTimes = (key: string, value: unknown): unknown =>
+  key === 'lastModified' || key === 'timestamp' ? undefined : value;
 const shows = (value: unknown, secret: string): boolean =>
-  (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).includes(secret);
+  (typeof value === 'string' ? value : (JSON.stringify(value, withoutTimes) ?? '')).includes(secret);
 
 describe('a secret that left its key in AWS', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -373,6 +377,7 @@ describe('a secret that left its key in AWS', () => {
         'us-east-1',
         {
           getState: async () => ({ state: next, etag: 'e' }),
+          loadRollbackJournal: async () => null,
           saveState: async (_stack: string, _region: string, own: StackState) => {
             saved = own;
             return 'e';

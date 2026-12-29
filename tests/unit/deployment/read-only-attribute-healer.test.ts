@@ -176,7 +176,7 @@ describe('readRecordAttributes addresses a cc-api record on the route it took (g
     const provider = Object.assign(Object.create(CloudControlProvider.prototype), {
       import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
         physicalId: input.knownPhysicalId!,
-        attributes: {},
+        attributes: { ServiceName: 'my-service' },
       })),
     }) as ResourceProvider & { import: ReturnType<typeof vi.fn> };
     await readEcs(provider, ecsRecord(CC_ID));

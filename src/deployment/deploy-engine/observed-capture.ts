@@ -1,3 +1,4 @@
+import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import { settleUnreadKeysAtCapture } from '../../provisioning/unread-keys.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import {
@@ -7,6 +8,7 @@ import {
 } from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys, stampSdkRemovalShownKeys } from './removal-shown-keys.js';
+import { keysMissingFromIncompleteRead } from '../../provisioning/incomplete-cc-read.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
 import {
   captureMissedOf,
@@ -98,6 +100,7 @@ import {
   goneRecords,
   resourcesWithoutRedactedSiblingMembers,
 } from '../sibling-redacted-baselines.js';
+import { tagsNotSentBy } from '../../provisioning/own-write-tags.js';
 import {
   redactedSiblingsAmong,
   withoutRedactedSiblingMembers,
@@ -131,7 +134,10 @@ export class ObservedCapture {
     new Map();
   readonly refreshTasks = new Map<string, Promise<unknown>>();
 
-  readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
+  readonly ownWriteCaptures: Map<
+    string,
+    { own: OwnWriteSent; task: Promise<unknown>; tagsNotSent?: ReadonlySet<string> | undefined }
+  > = new Map();
 
   readonly ownWriteReads = new Map<string, OwnWriteRead>();
 
@@ -230,6 +236,7 @@ export class ObservedCapture {
     };
     // The readback runs outside the create/update secret scope, so rebind it around the whole
     // chain, `catch` included.
+    const tagsNotSent = tagsNotSentBy(resourceType, physicalId);
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
     this.rereads.set(promise, {
@@ -238,10 +245,15 @@ export class ObservedCapture {
       read: () => (secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read)),
     });
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
-      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
+      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise, tagsNotSent });
     }
     if (context?.afterOwnWrite === true)
       this.ownWriteReads.set(logicalId, { task: promise, missed });
+  }
+
+  /** Holds the baseline of a record an unfinished deploy left without one. */
+  journaledRecordOf(logicalId: string): ResourceState | undefined {
+    return this.journaled.get(logicalId)?.record;
   }
 
   async drainObservedCaptures(
@@ -287,6 +299,28 @@ export class ObservedCapture {
       entries.map(async ([logicalId, task], i) => {
         const again = this.rereads.get(task);
         const { prior, journaled } = earlierOf(logicalId, task);
+        // The read itself knew the baselines of the record and the journal. The walk over the
+        // earlier versions waits for the reads, so only the drain knows what it found.
+        const missIfIncomplete = async (): Promise<void> => {
+          const read = resolved[i];
+          const target = stateResources[logicalId];
+          const older = versioned.get(logicalId)?.record;
+          if (again === undefined || read === undefined || older === undefined) return;
+          if (journaled === undefined || target?.provisionedBy !== 'cc-api') return;
+          const missing = await withEarlierBaselines(
+            () => older,
+            () =>
+              keysMissingFromIncompleteRead({ ...target, logicalId }, read, {
+                baseline: prior?.observedProperties,
+                baselineFromCloudControl: prior?.provisionedBy === 'cc-api',
+                unreadKeys: again.unread,
+              })
+          );
+          if (missing.length === 0) return;
+          again.missed.value = true;
+          resolved[i] = undefined;
+        };
+        await missIfIncomplete();
         if (
           again?.missed.value !== true ||
           (prior?.observedProperties === undefined && journaled === undefined)
@@ -296,6 +330,7 @@ export class ObservedCapture {
         await new Promise((resolve) => setTimeout(resolve, REREAD_DELAY_MS));
         again.missed.value = false;
         resolved[i] = await again.read();
+        await missIfIncomplete();
       })
     );
     let installed = 0;
@@ -365,7 +400,9 @@ export class ObservedCapture {
             prior,
             settle,
             kept,
-            journaled
+            journaled,
+            sent?.tagSends,
+            sent?.leftOut
           );
         } else {
           const read = settle ? await settle(carried) : carried;
@@ -400,7 +437,8 @@ export class ObservedCapture {
             target,
             prior,
             observed,
-            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId)
+            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
+            sent && { noted: mark?.tagsNotSent, sends: sent.tagSends }
           );
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
@@ -431,11 +469,11 @@ export class ObservedCapture {
   ): void {
     this.journaled = new Map();
     this.versioned = Promise.resolve(new Map());
-    if (this.deps.options.captureObservedState !== true) return;
-    if (this.deps.options.dryRun === true) return;
     const state = { ...recorded, resources: stateResources };
     const journal = journaledBaselines(state, journalSegments);
     this.journaled = journal.found;
+    if (this.deps.options.captureObservedState !== true) return;
+    if (this.deps.options.dryRun === true) return;
     let toRefresh = 0;
     let unfinished = 0;
     let refused = 0;

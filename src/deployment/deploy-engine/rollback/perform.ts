@@ -1,3 +1,4 @@
+import { createdItsChild } from '../../unfinished-nested-creates.js';
 import { warnOfFailedReadersBehind } from '../../rollback-executor/readers-behind.js';
 import {
   regeneratedRevision,
@@ -16,7 +17,7 @@ import {
   recreatesDeletedOld,
   seedsDeleteFirstGuard,
 } from '../../rollback-executor/plan.js';
-import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
+import { hasLeftCopies, type RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import type { LateFailedOpsRun } from '../../rollback-executor/replay-completed.js';
 import type { UnrestoredReplacements } from '../../rollback-executor/unrestored-replacements.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
@@ -42,13 +43,21 @@ import {
   resolversBeforeCompleted,
 } from '../../rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
-import { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
+import {
+  leftLiveReadersOf,
+  leftLiveReadsOf,
+  segmentCleanupOptions,
+} from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import { journalRecreateStamp } from '../../rollback-executor/recreate-stamp.js';
+import {
+  journalCopyDeletedStamp,
+  journalReversalStamp,
+} from '../../rollback-executor/reversal-stamp.js';
 import type { RollbackDeps } from './deps.js';
 import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
@@ -121,6 +130,7 @@ async function performRollbackBody(
   failedOperations.forEach((op, i) => {
     if (
       !isJournaledOrphan(op) &&
+      !createdItsChild(op) &&
       !(op.changeType === 'UPDATE' && replacementNeverSwapped(op, failedOperations)) &&
       !recreatesDeletedOld(op)
     ) {
@@ -151,6 +161,7 @@ async function performRollbackBody(
         return supersededHost.supersededResources ?? [];
       },
       revisionMoves,
+      leftLiveReads: () => leftLiveReadsOf(leftLiveReadersOf(supersededHost), stateResources),
     });
   const step = hooks && {
     afterOp: hooks.afterOp,
@@ -164,7 +175,7 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
-    ...(hooks && { deleteMarks: hooks.deleteMarks, beforeRevert: hooks.beforeRevert }),
+    ...(hooks && { deleteMarks: hooks.deleteMarks, ...hooks.revertGate }),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),
@@ -193,7 +204,14 @@ async function performRollbackBody(
   // One cleanup queue for both replays; dropHeldSuperseded must run before the replay moves
   // records.
   dropHeldSuperseded(previousState, stateResources);
-  const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
+  const cleanup = segmentCleanupOptions(true, supersededHost, previousState, {
+    failedOperations,
+    mayHold: (logicalId) =>
+      unsettledRevert !== undefined &&
+      (unsettledRevert.stillRunning(logicalId) !== undefined ||
+        unsettledRevert.acceptedWrite?.(logicalId) === true ||
+        unsettledRevert.runMarks(logicalId).names.size > 0),
+  });
   const resolvers = resolversBeforeCompleted(completedOperations, stateResources);
   // stateResources is the deploy's live bag, already a source; rows this rollback adds are not.
   recordStackAccessKeys(supersededHost);
@@ -217,6 +235,31 @@ async function performRollbackBody(
             const original = failedOperations[orphanIndexes[orphanOps.indexOf(copy)] ?? -1];
             if (original !== undefined) original.recreatedPhysicalId = copy.recreatedPhysicalId;
           }
+        )
+      : undefined;
+  const recordReversal =
+    journaled && runId !== undefined && hooks !== undefined
+      ? journalReversalStamp(
+          {
+            backend: deps.stateBackend,
+            stackName,
+            region: deps.stackRegion,
+            logger: deps.logger,
+            saved: hooks.saved,
+          },
+          (segment) => segment.runId === runId && segment.reason === 'auto-rollback-started'
+        )
+      : undefined;
+  const recordCopyDeleted =
+    journaled && runId !== undefined
+      ? journalCopyDeletedStamp(
+          {
+            backend: deps.stateBackend,
+            stackName,
+            region: deps.stackRegion,
+            logger: deps.logger,
+          },
+          (segment) => segment.runId === runId && segment.reason === 'auto-rollback-started'
         )
       : undefined;
   // Must run before any revert writes.
@@ -250,6 +293,7 @@ async function performRollbackBody(
               inlinePolicyWriters,
               revisionMoves,
               listedCopies: cleanup.listedCopies,
+              leftLiveReaders: cleanup.leftLiveReaders,
               recordRecreate,
               ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
@@ -313,6 +357,7 @@ async function performRollbackBody(
                   inlinePolicyWriters,
                   revisionMoves,
                   listedCopies: cleanup.listedCopies,
+                  leftLiveReaders: cleanup.leftLiveReaders,
                   recordRecreate,
                   ...resolvers,
                   ...step,
@@ -405,6 +450,8 @@ async function performRollbackBody(
             // started this rollback.
             isInterrupted: () => deps.userInterrupted(),
             revisionMoves,
+            recordReversal,
+            recordCopyDeleted,
             reversalUpstreams: failedFirst?.movedUpstreams ?? [],
             heldReaders: heldFromSweep(lateAll, failedOperations, stateResources),
             ...(lateAll.length > 0 && {
@@ -469,6 +516,8 @@ async function performRollbackBody(
     },
     journaled
   );
+  // The caller's last save writes what this leaves.
+  steps?.reverts.settle(stateResources);
   const pendingOrphans = new Set(failed?.remainingFailedOps ?? []);
   const handled = new Set(orphanIndexes.filter((_, k) => !pendingOrphans.has(orphanOps[k]!)));
   for (const index of unsettled.handled) handled.add(index);
@@ -492,7 +541,8 @@ async function performRollbackBody(
     superseded: supersededHost.supersededResources ?? [],
     settledNested: run.settled,
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
-    ...(revisionMoves.size > 0 && { revisionMoves }),
+    // Carried even with no move: the copies the replay left ride the same map.
+    ...((revisionMoves.size > 0 || hasLeftCopies(revisionMoves)) && { revisionMoves }),
     ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
     ...(heldLogicalIds.size > 0 && { heldLogicalIds }),
   };

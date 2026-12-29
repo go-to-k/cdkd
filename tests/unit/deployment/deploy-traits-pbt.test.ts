@@ -629,6 +629,37 @@ describe('traits property: minimised shapes', () => {
     expect(world.violations).toEqual([]);
   });
 
+  it("an older segment's replacement leaves the copy a newer reversal held for a listed reader (#9446)", async () => {
+    const key = 'reversal held for a kept copy reading its new one (#9446)';
+    const failing = (replace: boolean[]): Extract<Cmd, { kind: 'deploy' }> => ({
+      ...plain(replace),
+      fail: true,
+      failDeps: [0, 1],
+      noRollback: true,
+      overKeptSegments: true,
+    });
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'evaluator'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        failing([true, false]),
+        failing([true, true]),
+        { ...failing([true, false]), back: true },
+        { kind: 'rollback' },
+      ],
+    };
+    const before = reached.get(key)!;
+    const world = await runWorld(sc, immediate);
+    countReach();
+    expect(reached.get(key)).toBe(before + 1);
+    expect(world.violations).toEqual([]);
+    expect(world.recorded().get('R0')).toBe('R0-000006');
+  });
+
   it('a rollback that restores a reference already dangling before its deploy is not a P3rb violation', async () => {
     const t = (asyncDel: number, pend = 0, prop = 0): Traits => ({ prop, pend, asyncDel, inuse: false, conf: 0 });
     const sc: Scenario = {

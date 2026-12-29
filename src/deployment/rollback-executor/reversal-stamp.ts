@@ -1,0 +1,195 @@
+import type { S3StateBackend } from '../../state/s3-state-backend.js';
+import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { shownLogicalId } from './messages.js';
+import type { CompletedOperation } from './types.js';
+
+export type ReversalFact = NonNullable<CompletedOperation['reversal']>;
+export type ReversedNewCopy = ReversalFact['newCopy'];
+
+/**
+ * Stamps the journaled op with its finished reversal. False while no save has landed since, so
+ * the caller asks again after the next one; true once stamped or given up. `restamp`: the op was
+ * stamped already, so only the fact moves on and no save need land for it.
+ */
+export type RecordReversal = (
+  op: CompletedOperation,
+  fact: ReversalFact,
+  restamp?: boolean
+) => Promise<boolean>;
+
+export interface ReversalStampTarget {
+  backend: Pick<S3StateBackend, 'rewriteRollbackJournalOperations'>;
+  stackName: string;
+  region: string;
+  logger: {
+    debug?: ((message: string) => void) | undefined;
+    warn?: ((message: string) => void) | undefined;
+  };
+  writable?: () => boolean;
+  /** Whether the last state save landed. */
+  saved: () => boolean;
+}
+
+function sameJournaledOp(journaled: CompletedOperation, op: CompletedOperation): boolean {
+  return (
+    journaled.logicalId === op.logicalId &&
+    journaled.changeType === 'UPDATE' &&
+    journaled.physicalId === op.physicalId
+  );
+}
+
+function sameFact(a: ReversalFact | undefined, b: ReversalFact): boolean {
+  return (
+    a !== undefined &&
+    a.newCopy === b.newCopy &&
+    a.newCopyId === b.newCopyId &&
+    a.oldCopy === b.oldCopy &&
+    a.newCopyDeleted === b.newCopyDeleted
+  );
+}
+
+/**
+ * The stamp is a re-run's only proof that this rollback, not a deploy whose save never landed,
+ * left the record on the old copy: written only once a save holding the restored record landed.
+ */
+export function journalReversalStamp(
+  target: ReversalStampTarget,
+  ours: (segment: RollbackJournalSegment) => boolean
+): RecordReversal {
+  return async (op, fact, restamp = false) => {
+    if (op.changeType !== 'UPDATE') return true;
+    if (!restamp && !target.saved()) return false;
+    op.reversal = fact;
+    if (target.writable?.() === false) return true;
+    try {
+      await target.backend.rewriteRollbackJournalOperations(
+        target.stackName,
+        target.region,
+        (journaled, segment) => {
+          if (!ours(segment) || !sameJournaledOp(journaled, op)) return journaled;
+          return sameFact(journaled.reversal, fact) ? journaled : { ...journaled, reversal: fact };
+        }
+      );
+    } catch (error) {
+      // Only what a re-run re-derives is lost: the listed-reader warning and the marker settle.
+      target.logger.debug?.(
+        safeMsg`Could not record in the rollback journal that ${shownLogicalId(op.logicalId)} was reversed: ${displaySafe(describeAwsFailure(error).detail)}`
+      );
+    }
+    return true;
+  };
+}
+
+/** Stamps the journaled op whose copy a delete of this rollback removed or found gone. */
+export type RecordCopyDeleted = (op: CompletedOperation) => Promise<void>;
+
+/** A fact about AWS, not about state: no save need land before it. */
+export function journalCopyDeletedStamp(
+  target: Omit<ReversalStampTarget, 'saved'>,
+  ours: (segment: RollbackJournalSegment) => boolean
+): RecordCopyDeleted {
+  return async (op) => {
+    if (op.copyDeleted === true) return;
+    op.copyDeleted = true;
+    if (target.writable?.() === false) return;
+    try {
+      await target.backend.rewriteRollbackJournalOperations(
+        target.stackName,
+        target.region,
+        (journaled, segment) =>
+          ours(segment) &&
+          journaled.copyDeleted !== true &&
+          journaled.logicalId === op.logicalId &&
+          journaled.changeType === op.changeType &&
+          journaled.physicalId === op.physicalId &&
+          journaled.physicalId !== journaled.previousState?.physicalId
+            ? { ...journaled, copyDeleted: true }
+            : journaled
+      );
+    } catch (error) {
+      // A re-run seeds the copy again, holding what it read for that run.
+      target.logger.warn?.(
+        safeMsg`Could not record in the rollback journal that the copy of ${shownLogicalId(op.logicalId)} was deleted: ${displaySafe(describeAwsFailure(error).detail)}`
+      );
+    }
+  };
+}
+
+/** The copies a reversal re-created, as against one it re-adopted: only those are noted for the settle. */
+const recreatedOldCopies = new WeakSet<CompletedOperation>();
+
+export function noteOldCopyRecreated(op: CompletedOperation): void {
+  recreatedOldCopies.add(op);
+}
+
+export function oldCopyRecreated(op: CompletedOperation): boolean {
+  return recreatedOldCopies.has(op);
+}
+
+export type NewCopyDeleted = NonNullable<ReversalFact['newCopyDeleted']>;
+
+/** What a reversal did with its new copy: left it live, or a delete that landed or found it gone. */
+const newCopyOutcomes = new WeakMap<CompletedOperation, 'kept' | NewCopyDeleted>();
+
+export function noteNewCopyKept(op: CompletedOperation): void {
+  newCopyOutcomes.set(op, 'kept');
+}
+
+export function noteNewCopyDeleted(op: CompletedOperation, when: NewCopyDeleted): void {
+  newCopyOutcomes.set(op, when);
+}
+
+export function newCopyKept(op: CompletedOperation): boolean {
+  return newCopyOutcomes.get(op) === 'kept';
+}
+
+/** The reversal's fact as far as it got; `policy` answers while the new copy's fate is open. */
+export function reversalFact(
+  op: CompletedOperation,
+  policy: ReversedNewCopy,
+  newCopyId: string | undefined
+): ReversalFact {
+  const outcome = newCopyOutcomes.get(op);
+  const deleted = outcome === undefined || outcome === 'kept' ? undefined : outcome;
+  return {
+    newCopy: outcome === 'kept' ? 'retained' : deleted !== undefined ? 'deleted' : policy,
+    newCopyId,
+    oldCopy: oldCopyRecreated(op) ? 'recreated' : 'readopted',
+    ...(deleted !== undefined && { newCopyDeleted: deleted }),
+  };
+}
+
+/**
+ * The reversals of one replay, stamped at a landed step save and again whenever their fact moves
+ * on (the new copy's delete lands or it is kept): a later op's step save also holds a restored
+ * record whose own step save failed. A save outside the steps stamps nothing.
+ */
+export class PendingReversalStamps {
+  private readonly pending = new Map<CompletedOperation, () => ReversalFact>();
+  private readonly record: RecordReversal | undefined;
+  private readonly stamped = new Map<CompletedOperation, ReversalFact>();
+
+  constructor(record: RecordReversal | undefined) {
+    this.record = record;
+  }
+
+  get active(): boolean {
+    return this.record !== undefined;
+  }
+
+  add(op: CompletedOperation, fact: () => ReversalFact): void {
+    if (this.record !== undefined) this.pending.set(op, fact);
+  }
+
+  async flush(): Promise<void> {
+    if (this.record === undefined) return;
+    for (const [op, fact] of [...this.pending]) {
+      const last = this.stamped.get(op);
+      const next = fact();
+      if (sameFact(last, next)) continue;
+      if (await this.record(op, next, last !== undefined)) this.stamped.set(op, next);
+    }
+  }
+}

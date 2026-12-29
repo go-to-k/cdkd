@@ -13,16 +13,19 @@ import { stripArrayElementMembers } from './drift-array-element-members.js';
 import {
   sameScalarTextAt,
   scalarChildNode as childNode,
+  scalarItemNode,
   type ScalarNode,
   type ScalarNodeTree,
 } from './drift-scalar-text.js';
 import { parseDocumentText, parseJsonDocument } from './drift-json-document.js';
 import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
+import { withoutVpnTunnelDefaults } from './drift-vpn-tunnels.js';
 import { alignMaskedElements } from './drift-masked-elements.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
+  alignPolicySpellings,
   canonicalPolicyFoldForm,
   policyFoldLeafEqual,
   isOmittedVersionDefault,
@@ -93,6 +96,8 @@ export function calculateResourceDrift(
       stateProperties,
       stripArrayElementMembers(awsProperties, options.resourceType, options.declaredProperties)
     );
+    awsProperties = withoutVpnTunnelDefaults(options.resourceType, stateProperties, awsProperties);
+    awsProperties = alignPolicySpellings(options.resourceType, stateProperties, awsProperties);
   }
   stateProperties = canonicalizeUnorderedArraysAtPaths(
     canonicalizeIdArraysDeep(
@@ -315,7 +320,7 @@ function deepEqual(
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b)) return false;
     if (a.length !== b.length) return false;
-    const items = childNode(scalarNode, '[]');
+    const items = scalarItemNode(scalarNode);
     return a.every((v, i) => deepEqual(v, b[i], stringLeafEqual, items));
   }
 

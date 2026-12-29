@@ -39,6 +39,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/cli/commands/scrub/unpositioned.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/deploy-engine/noecho.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/secret-redaction/off-template-echo.ts': 'redacts the same bag; keys unchanged',
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts':
+    'hides an earlier secret in the same bag at persist (go-to-k/cdkd#9626); keys unchanged',
   'src/deployment/secret-redaction/redact-state/scrub-record.ts':
     'redacts the same bag at persist; keys unchanged',
   'src/deployment/sibling-redacted-baselines.ts':
@@ -61,6 +63,10 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'puts what a save writes in place of a reference text at a key the bag already holds; keys unchanged',
   'src/provisioning/unread-keys.ts':
     'takes the keys a read could not get out of the same bag; the own-write key list is separate',
+  'src/deployment/read-current-state-context.ts':
+    'a sibling record handed to a read, never saved (go-to-k/cdkd#9645)',
+  'src/deployment/cross-stack-writers.ts':
+    'a record of another stack handed to a read, never saved (go-to-k/cdkd#9645)',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/rollback-executor/prior-baseline.ts':
     'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',

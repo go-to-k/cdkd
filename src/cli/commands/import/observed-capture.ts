@@ -1,3 +1,4 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
   filledPropertiesNote,
@@ -57,6 +58,7 @@ export interface ObservedCaptureOptions {
   /** Records of the region's other stacks. */
   siblings?: ReadCurrentStateContext['siblings'];
   only?: ReadonlySet<string>;
+  loadJournal?: Parameters<typeof withJournaledBaselines>[1];
   /** Asked before the readback reaches the baseline or the recorded properties. */
   refuses?: (logicalId: string, readback: Record<string, unknown>) => boolean;
 }
@@ -100,7 +102,13 @@ export async function captureObservedForImportedResources(
   };
   const printingBagOf = secretNamePrintingBags(stackState.resources ?? {}, undefined);
 
-  await Promise.all(
+  const captureAll = (captures: () => Promise<void>[]): Promise<void[]> =>
+    withJournaledBaselines(
+      existingState ?? stackState,
+      options.loadJournal ?? (async () => null),
+      () => Promise.all(captures())
+    );
+  await captureAll(() =>
     entries.map(([logicalId, resource]) =>
       withPrintingSecrets(printingBagOf(logicalId), async () => {
         // Skip when properties may not spell the dynamic reference (plaintext leak); preserved
@@ -217,6 +225,7 @@ export async function captureObservedForImportedResources(
                   provenance: 'state-baseline',
                   secrets: NO_RECORDED_SECRETS,
                   source: resource.properties ?? {},
+                  resourceType: resource.resourceType,
                 }
               ),
               resource.properties ?? {}
@@ -263,6 +272,7 @@ export async function captureObservedForImportedResources(
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
@@ -304,6 +314,7 @@ export async function captureObservedForImportedResources(
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
+              resourceType: resource.resourceType,
             });
             if (seedsDeployed(logicalId) && !expected.compared) {
               logger.warn(
