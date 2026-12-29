@@ -34,6 +34,7 @@ export interface DiffOutputChangeJson {
   changeType: OutputChange['changeType'];
   oldValue?: unknown;
   newValue?: unknown;
+  newValueKnownAfterDeploy?: true;
   oldValueRedacted?: boolean;
   export: boolean;
   nameRedacted?: boolean;
@@ -137,7 +138,11 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
         ? { oldValue: change.oldValue }
         : {}),
       ...(change.oldValueRedacted ? { oldValueRedacted: true } : {}),
-      ...(change.changeType !== 'REMOVE' ? { newValue: change.newValue } : {}),
+      ...(change.newValueKnownAfterDeploy
+        ? { newValueKnownAfterDeploy: true as const }
+        : change.changeType !== 'REMOVE'
+          ? { newValue: change.newValue }
+          : {}),
       export: change.isExport,
     })),
     adoptedOrphans: node.adoptedOrphans,

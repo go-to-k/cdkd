@@ -16,6 +16,17 @@ interface Shown {
   deployRefusals: string[];
 }
 
+export function maskedOutputChanges(
+  outputChanges: OutputChange[],
+  printing: ReturnType<typeof createDiffPrintingMasker>
+): OutputChange[] {
+  if (!hasMaskableValues(printing.maskCorpus())) return outputChanges;
+  const nameCorpus = printingCorpusOf(printing.maskCorpus());
+  return outputChanges.map((change) =>
+    maskOutputChangeForDisplay(change, printing.mask, nameCorpus)
+  );
+}
+
 export function maskedForDisplay({
   changes,
   outputChanges,
@@ -30,7 +41,6 @@ export function maskedForDisplay({
   holdsSecret: Parameters<typeof maskResourceChangeForDisplay>[2];
 }): Shown {
   let shownChanges = changes;
-  let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
   // Before the sanitizing below, which can break a needle, and again after it.
@@ -49,17 +59,13 @@ export function maskedForDisplay({
         maskResourceChangeForDisplay(change, mask, holdsSecret),
       ])
     );
-    const nameCorpus = printingCorpusOf(printing.maskCorpus());
-    shownOutputChanges = outputChanges.map((change) =>
-      maskOutputChangeForDisplay(change, mask, nameCorpus)
-    );
   }
 
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);
 
   return {
     changes: shownChanges,
-    outputChanges: shownOutputChanges,
+    outputChanges: maskedOutputChanges(outputChanges, printing),
     blocking: shownBlocking,
     deployRefusals: shownDeployRefusals,
   };

@@ -45,7 +45,8 @@ export async function resolveTemplateOutputs(
     noEchoNameParametersAnyVerdict?: ReadonlySet<string>;
     noEchoAttributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
   },
-  versionSources?: HeldVersionSources
+  versionSources?: HeldVersionSources,
+  waitsForDeploy?: (value: unknown) => boolean
 ): Promise<ResolvedTemplateOutputs> {
   const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
   const exporting: Array<{
@@ -86,6 +87,10 @@ export async function resolveTemplateOutputs(
   const refusedNoEchoExportNames: string[] = [];
   let exportNameReadsNoEcho = false;
   let resolutionFailed = false;
+  const pendingOutputs = new Set<string>();
+  const pendingExportNames = new Set<string>();
+  let failedOtherwise = false;
+  const owners = new Map<string, string>();
   // Count only tokens the output itself spells: the deploy does not record one arriving through a
   // `Ref` to a parameter.
   let passResolvesSecret = false;
@@ -118,6 +123,10 @@ export async function resolveTemplateOutputs(
       outputs,
       exportNames,
       failedKeys,
+      pendingOutputs,
+      pendingExportNames,
+      failedOtherwise,
+      owners,
       failedOutputKeys,
       failuresMirrorDeploy,
       secretSourceKeys,
@@ -182,6 +191,27 @@ export async function resolveTemplateOutputs(
     }
   };
 
+  const recordPendingOrFailed = async (
+    outputKey: string,
+    output: TemplateOutput
+  ): Promise<void> => {
+    if (waitsForDeploy?.(output.Value) !== true) {
+      failedOtherwise = true;
+      await recordSkippedSecretExportName(output);
+      return;
+    }
+    pendingOutputs.add(outputKey);
+    owners.set(outputKey, outputKey);
+    if (spellsToken(output.Value)) passResolvesSecret = true;
+    if (output.Export?.Name) {
+      exporting.push({
+        outputKey,
+        output: output as TemplateOutput & { Export: { Name: unknown } },
+        value: undefined,
+      });
+    }
+  };
+
   for (const [outputKey, output] of Object.entries(template.Outputs)) {
     if (output.Condition !== undefined && conditions?.[output.Condition] === false) {
       logger.debug(
@@ -232,21 +262,20 @@ export async function resolveTemplateOutputs(
       resolutionFailed = true;
       recordFailure(outputKey, output);
       failedOutputKeys.add(outputKey);
-      await recordSkippedSecretExportName(output);
+      await recordPendingOrFailed(outputKey, output);
       continue;
     }
     if (isUnresolvedValue(value, sourceUsedSub)) {
-      logger.debug(
-        `Diff left output ${stripForDisplay(outputKey)} unresolved (references a pending resource)`
-      );
+      logger.debug(`Diff left output ${stripForDisplay(outputKey)} unresolved`);
       resolutionFailed = true;
       recordFailure(outputKey, output);
       if (value === undefined) failedOutputKeys.add(outputKey);
       else failuresMirrorDeploy = false;
-      await recordSkippedSecretExportName(output);
+      await recordPendingOrFailed(outputKey, output);
       continue;
     }
     outputs[outputKey] = value;
+    owners.set(outputKey, outputKey);
     if (spellsToken(output.Value) && keepsTokenInLeaves(value)) passResolvesSecret = true;
 
     if (output.Export?.Name) {
@@ -284,6 +313,7 @@ export async function resolveTemplateOutputs(
             `Diff could not resolve Export.Name of ${stripForDisplay(outputKey)}: ${stripForDisplay(safeStringify(error))}`
           );
           resolutionFailed = true;
+          failedOtherwise = true;
           failuresMirrorDeploy = false;
           continue;
         }
@@ -308,6 +338,7 @@ export async function resolveTemplateOutputs(
         });
       } else {
         resolutionFailed = true;
+        failedOtherwise = true;
         failuresMirrorDeploy = false;
       }
     } finally {
@@ -357,10 +388,18 @@ export async function resolveTemplateOutputs(
   }
 
   const deployRecordsSecret = secretSourceKeys.size > 0 || passResolvesSecret;
+  const publishAlias = (exportName: string, outputKey: string, value: unknown): void => {
+    owners.set(exportName, outputKey);
+    if (pendingOutputs.has(outputKey)) {
+      pendingExportNames.add(exportName);
+      return;
+    }
+    outputs[exportName] = value;
+    exportNames.add(exportName);
+  };
   for (const { outputKey, exportName, value, literal } of pendingAliases) {
     if (!literal || !deployRecordsSecret) {
-      outputs[exportName] = value;
-      exportNames.add(exportName);
+      publishAlias(exportName, outputKey, value);
       continue;
     }
     // A stored alias key proves a previous deploy accepted this literal name; absence proves
@@ -369,8 +408,7 @@ export async function resolveTemplateOutputs(
       storedOutputs !== undefined &&
       Object.prototype.hasOwnProperty.call(storedOutputs, exportName);
     if (storedProvesPublished) {
-      outputs[exportName] = value;
-      exportNames.add(exportName);
+      publishAlias(exportName, outputKey, value);
     } else {
       // `failedKeys.add`, not `recordFailure`: the output's own value resolved fine.
       logger.debug(
@@ -378,6 +416,7 @@ export async function resolveTemplateOutputs(
       );
       failedKeys.add(exportName);
       resolutionFailed = true;
+      failedOtherwise = true;
       failuresMirrorDeploy = false;
     }
   }
@@ -386,6 +425,10 @@ export async function resolveTemplateOutputs(
     outputs,
     exportNames,
     failedKeys,
+    pendingOutputs,
+    pendingExportNames,
+    failedOtherwise,
+    owners,
     failedOutputKeys,
     failuresMirrorDeploy,
     secretSourceKeys,

@@ -50,6 +50,18 @@ describe('members of a changed property', () => {
     ).toEqual([index('b', 2), index('a', 1)]);
   });
 
+  it('beside a copy of a top-level value the same deploy changes', async () => {
+    const template = (SmsMessage: string, DefaultEmailOption: string, EmailMessage: string): Bag => ({ SmsMessage, DefaultEmailOption, EmailMessage });
+    const { EmailMessage: _one, ...from } = template('sms 1', 'CONFIRM_WITH_CODE', '');
+    const { EmailMessage: _two, ...to } = template('sms 1', 'CONFIRM_WITH_LINK', '');
+    const of = (live: Bag) =>
+      baselineOf('AWS::Cognito::UserPool', 'VerificationMessageTemplate', {
+        from, to, earlier: template('sms 1', 'CONFIRM_WITH_CODE', 'old'), live,
+      });
+    const written = template('sms 1', 'CONFIRM_WITH_LINK', 'new');
+    expect(await of(written)).toEqual(written);
+    expect(await of({ ...written, SmsMessage: 'by hand' })).toEqual(written);
+  });
   it('entries only two members together tell apart', async () => {
     const from = [setting('/x', 'GET', 1), setting('/x', 'POST', 1), setting('/y', 'GET', 1)];
     expect(

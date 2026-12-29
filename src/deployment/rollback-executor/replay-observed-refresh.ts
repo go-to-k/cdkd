@@ -36,6 +36,7 @@ import { settledWithDropped } from './dropped-before.js';
 import type { ResourceState } from '../../types/state.js';
 import { scalingOwnedPaths } from '../../provisioning/sibling-owned-members/scaling-owned.js';
 import { withClusterDecidedValues } from '../../provisioning/db-cluster-member-baseline.js';
+import { withoutMirroredValues } from '../../cli/commands/drift/baseline-keys.js';
 import { customResourceWrittenDriftKeys } from '../../cli/commands/drift/custom-resource-written-keys.js';
 import {
   unsettledPropertiesOf,
@@ -205,8 +206,7 @@ export async function withRefreshedObservedBaseline(
     }
   }
   const readCurrentState = provider.readCurrentState.bind(provider);
-  // The record being restored must stand for its own id, not the failed deploy's record still held
-  // there.
+  // The record being restored stands for its own id, not the failed deploy's record held there.
   const readContext = buildReadCurrentStateContext(
     {
       ...refresh.otherStacks?.droppedRecords(),
@@ -645,13 +645,13 @@ function leftoverBagsOf(
   const resolved = forwardProps && names ? pick(forwardProps, [...names]) : forwardProps;
   const current = forwardRecordOf(refresh);
   const { resourceType, physicalId } = record;
+  const own = record.observedProperties;
   const maskSecrets = createSecretMasker(refresh.secrets);
   const types = new Set(
     Object.entries(refresh.stateResources)
       .filter(([id]) => id !== refresh.op.logicalId)
       .map(([, { resourceType: type }]) => type)
   );
-  // A value only AWS sets was never sent.
   const sendable = (bag: Record<string, unknown> | undefined): typeof bag =>
     bag &&
     Object.fromEntries(
@@ -665,21 +665,21 @@ function leftoverBagsOf(
     // The automatic revert of a failed update starts from the record, which lacks what it sent.
     ...(names ? [refresh.op.attemptedProperties] : []),
   ].map(sendable);
+  const withoutCopies = <T extends Record<string, unknown> | undefined>(bag: T) =>
+    bag && withoutMirroredValues(resourceType, bag, record.properties);
+  live = withoutCopies(live);
   return {
     resourceType,
     desired: refresh.desiredProps,
     forward,
     // A match proves what is left on any route, so another route's spelling only misses one.
     forwardRead:
-      (current?.physicalId === record.physicalId || undefined) && current?.observedProperties,
+      (current?.physicalId === record.physicalId || undefined) &&
+      withoutCopies(current?.observedProperties),
     earlier:
-      record.observedProperties &&
-      withClusterDecidedValues(
-        resourceType,
-        refresh.desiredProps,
-        record.observedProperties,
-        live,
-        siblings
+      own &&
+      withoutCopies(
+        withClusterDecidedValues(resourceType, refresh.desiredProps, own, live, siblings)
       ),
     live,
     otherRoute: isOtherRoute(record, refresh, prior),
