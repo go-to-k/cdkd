@@ -25,6 +25,7 @@ async function probe(plan: typeof plans[number], logicalId: string, currentResou
     throw stop;
   } };
   const deps = {
+    options: {},
     logger: { info: () => {} },
     replacementRun: {
       oldDeletedBeforeCreate: new Set(),

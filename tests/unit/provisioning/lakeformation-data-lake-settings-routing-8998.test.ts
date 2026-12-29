@@ -255,6 +255,6 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
   });
 
   it('a replacement deletes first, or the old copy would take out what the new one declares', () => {
-    expect(replacesDeleteFirst(TYPE, TYPE)).toBe(true);
+    expect(replacesDeleteFirst(TYPE, TYPE, { recorded: {}, desired: {} })).toBe(true);
   });
 });
