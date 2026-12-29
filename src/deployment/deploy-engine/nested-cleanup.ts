@@ -229,11 +229,13 @@ function holdRemovalsOfRowLeft(
     return;
   }
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
-  if (!awaited.every((id) => removed.has(id))) return;
+  const holds = (waitsFor: readonly string[]): boolean =>
+    waitsFor.length > 0 && waitsFor.every((id) => removed.has(id));
+  if (!holds(awaited)) return;
   const awaitedByUsers = new Map<string, string[]>();
   for (const copy of copies) {
     const waitsFor = supersededWaitsFor(copy, resources);
-    if (waitsFor.length === 0) continue;
+    if (!holds(waitsFor)) continue;
     for (const used of removalsUsedBy(copy, removals.removals)) {
       awaitedByUsers.set(used, [...(awaitedByUsers.get(used) ?? []), ...waitsFor]);
     }

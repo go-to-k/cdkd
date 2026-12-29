@@ -266,11 +266,12 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       /** go-to-k/cdkd#7243: old copies an earlier deploy recorded, by physical id. */
       superseded?: string[];
       oldCopy?: (physicalId: string) => Partial<ResourceState>;
+      keptId?: string;
     } = {}
   ): Promise<{ state: StackState; actualCounts: Record<string, number>; host: StackState }> {
     const stackName = opts.stackName ?? 'MyStack';
     const removed = opts.removed ?? [];
-    const resources: Record<string, ResourceState> = { Kept: record('kept-1', [], KEPT_TYPE) };
+    const resources: Record<string, ResourceState> = { Kept: record(opts.keptId ?? 'kept-1', [], KEPT_TYPE) };
     for (const id of removed) {
       resources[id] = record(`${id}-1`, opts.deps?.[id] ?? []);
       live.add(`${id}-1`);
@@ -629,6 +630,20 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(deletes()).toEqual(['delete P']);
       expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'P']);
       expect(result.actualCounts['deleteSkipped']).toBe(2);
+      expect(listed(result).sort()).toEqual(['H-1', 'P-1']);
+    });
+
+    it('keeps what it uses though a copy that holds nothing waits for that', async () => {
+      failing.add('P');
+      const result = await deploy(makeEngine(), {
+        removed: ['D', 'H', 'P'],
+        deps: { D: ['P'] },
+        superseded: ['P-1', 'H-1'],
+        oldCopy: uses({ 'P-1': ['H'], 'H-1': ['D'] }),
+        keptId: 'H-1',
+      });
+      expect(deletes()).toEqual(['delete D', 'delete P']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'P']);
       expect(listed(result).sort()).toEqual(['H-1', 'P-1']);
     });
 
