@@ -544,10 +544,13 @@ describe('the registry widens on a merge, and only a proven identity narrows it 
     expect(movedIdReaders('Res', { physicalId: 'name|2', attributes: {} }, {}, [], leftLive)).toEqual(['K']);
   });
 
-  it('a copy no record names saves a read of every custom resource id for a re-run', () => {
+  it('a copy no record names saves a read of every resource id for a re-run', () => {
     const state: Record<string, ResourceState> = { Res: rec('name-2', { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' }, [], 'Custom::Thing') };
     const reads = leftLiveReadsOf([{ logicalId: 'C', readsUnknown: true, record: rec('c-1') }], state);
-    expect(reads).toEqual([{ logicalId: 'Res', physicalId: 'name-2', readers: ['C'] }]);
+    expect(reads).toEqual([
+      { logicalId: 'C', physicalId: 'c-1', readers: [], leftBy: [{ logicalId: 'C', physicalId: 'c-1', resourceType: SSM, readsUnknown: true }] },
+      { logicalId: 'Res', physicalId: 'name-2', readers: ['C'], leftBy: [{ logicalId: 'C', physicalId: 'c-1', resourceType: SSM }] },
+    ]);
   });
 });
 

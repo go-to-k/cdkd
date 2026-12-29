@@ -19,7 +19,7 @@ export interface RollbackProgress {
   readonly rolledBackCreates: readonly RolledBackCreate[];
   readonly superseded: readonly SupersededResourceRecord[];
   readonly revisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>>;
-  /** What the rollback left live while it reads a custom resource's id (`leftLiveReadsOf`). */
+  /** What the copies the rollback left live read (`leftLiveReadsOf`). */
   readonly leftLiveReads?: () => LeftLiveRead[];
 }
 

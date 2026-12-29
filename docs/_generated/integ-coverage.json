@@ -13741,6 +13741,7 @@
         "create-only-tags",
         "cross-stack-export-in-use",
         "cross-stack-references",
+        "custom-resource-physid-replace",
         "custom-resource-provider",
         "data-analytics",
         "datasync-location-role",
@@ -13903,6 +13904,10 @@
         ],
         "cross-stack-references": [
           "l2"
+        ],
+        "custom-resource-physid-replace": [
+          "l1",
+          "literal"
         ],
         "custom-resource-provider": [
           "l2"
@@ -15971,6 +15976,7 @@
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
+        "custom-resource-physid-replace",
         "datasync-location-role",
         "deep-getatt-chains",
         "deletion-policy-retain",
@@ -16222,6 +16228,10 @@
         ],
         "custom-resource-noecho-nested": [
           "l2",
+          "literal"
+        ],
+        "custom-resource-physid-replace": [
+          "l1",
           "literal"
         ],
         "datasync-location-role": [

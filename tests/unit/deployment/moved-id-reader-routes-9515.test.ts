@@ -485,7 +485,7 @@ describe('attemptReader and leftLiveReadsOf', () => {
     expect(Object.values(reader?.record.properties ?? {}).sort()).toEqual(['String', 'name-2']);
   });
 
-  it('persists ids only, of a custom resource, for each reader that names it', () => {
+  it("persists ids only: a custom resource's for each reader that names it, and every read of a copy a failure left (#9656)", () => {
     const state = {
       Res: record('name-2', NEW_PROPS),
       Q: ssm('/app/q', 'x', { dependencies: [] }),
@@ -496,7 +496,15 @@ describe('attemptReader and leftLiveReadsOf', () => {
     leftLive.push({ logicalId: 'P', record: ssm('/app/p', '/app/q', { dependencies: ['Q'] }) });
     leftLive.push(attemptReader(failedReaderUpdate)!);
     expect(leftLiveReadsOf(leftLive, state)).toEqual([
-      { logicalId: 'Res', physicalId: 'name-2', readers: ['M', 'N'] },
+      { logicalId: 'N', physicalId: '/app/n', readers: [], leftBy: [{ logicalId: 'N', physicalId: '/app/n', resourceType: SSM, reads: ['Res'] }] },
+      {
+        logicalId: 'Res',
+        physicalId: 'name-2',
+        readers: ['M', 'N'],
+        leftBy: [{ logicalId: 'N', physicalId: '/app/n', resourceType: SSM }],
+      },
+      { logicalId: 'P', physicalId: '/app/p', readers: [], leftBy: [{ logicalId: 'P', physicalId: '/app/p', resourceType: SSM, reads: ['Q'] }] },
+      { logicalId: 'Q', physicalId: '/app/q', readers: [], leftBy: [{ logicalId: 'P', physicalId: '/app/p', resourceType: SSM }] },
     ]);
   });
 });
@@ -550,7 +558,10 @@ describe("the automatic rollback's step saves keep what it left live (#9515)", (
     await hooks.afterOp('Y');
     expect(calls).toEqual([
       'state',
-      `${JSON.stringify([{ logicalId: 'Res', physicalId: 'name-2', readers: ['N'] }])}@7`,
+      `${JSON.stringify([
+        { logicalId: 'N', physicalId: '/app/n', readers: [], leftBy: [{ logicalId: 'N', physicalId: '/app/n', resourceType: SSM, reads: ['Res'] }] },
+        { logicalId: 'Res', physicalId: 'name-2', readers: ['N'], leftBy: [{ logicalId: 'N', physicalId: '/app/n', resourceType: SSM }] },
+      ])}@7`,
       'state',
       'state',
     ]);

@@ -88,6 +88,43 @@ export function equalIdScopeOf(
   return parentKey === undefined ? undefined : [properties?.[parentKey]];
 }
 
+const SCOPE_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Lambda::Permission': ['FunctionName'],
+  'AWS::EC2::SecurityGroupIngress': [
+    'SourceSecurityGroupName',
+    'SourceSecurityGroupId',
+    'CidrIp',
+    'CidrIpv6',
+    'SourcePrefixListId',
+  ],
+  'AWS::Scheduler::Schedule': ['GroupName'],
+  'AWS::Glue::Table': ['DatabaseName'],
+  'AWS::Glue::Connection': ['CatalogId'],
+  'AWS::ApiGateway::Stage': ['RestApiId'],
+  'AWS::ApiGatewayV2::Stage': ['ApiId'],
+};
+
+/**
+ * Only the members `equalIdScopeOf` and `equalIdNamesDifferentResources` read, so a copy of the
+ * bag can be persisted without the rest of the record's properties.
+ */
+export function equalIdScopeBag(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  const keys = SCOPE_KEYS[resourceType];
+  if (keys === undefined || properties === undefined) return undefined;
+  const bag: Record<string, unknown> = Object.fromEntries(
+    keys.filter((key) => properties[key] !== undefined).map((key) => [key, properties[key]])
+  );
+  const connection = properties['ConnectionInput'];
+  if (resourceType === 'AWS::Glue::Connection' && typeof connection === 'object' && connection) {
+    const name = (connection as Record<string, unknown>)['Name'];
+    if (name !== undefined) bag['ConnectionInput'] = { Name: name };
+  }
+  return bag;
+}
+
 /** Whether a value scoping an equal-id type's id is recorded but unreadable (masked). */
 export function equalIdScopeHidden(
   resourceType: string,

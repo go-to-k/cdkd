@@ -49,6 +49,14 @@ HOLDER_ID="Holder"
 HOLDER_2="${STACK}-holder-2"
 HOLDER_9="${STACK}-holder-9"
 LATE_ID="Late"
+LEAF_ID="Leaf"
+KEEPER_ID="Keeper"
+LEAF_A="${ROOT}/leaf-a"
+LEAF_B="${ROOT}/leaf-b"
+KEEPER_A="${STACK}-keeper-a"
+KEEPER_B="${STACK}-keeper-b"
+STORE_ID="Store"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -73,6 +81,23 @@ sweep_params() {
         *) continue ;;
       esac
       aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1
+    done
+  )
+}
+
+# Store's copies: an untracked one holds an object, so it is emptied first.
+sweep_store_buckets() {
+  (
+    set +eu
+    buckets=$(aws s3api list-buckets \
+      --query "Buckets[?starts_with(Name, 'cdkdcrphysidreplace-')].Name" --output text 2>/dev/null) || exit 0
+    for bucket in ${buckets}; do
+      case "${bucket}" in
+        cdkdcrphysidreplace-?*-store-a | cdkdcrphysidreplace-?*-store-b) ;;
+        *) continue ;;
+      esac
+      aws s3 rm "s3://${bucket}" --recursive >/dev/null 2>&1
+      aws s3api delete-bucket --bucket "${bucket}" --region "${REGION}" >/dev/null 2>&1
     done
   )
 }
@@ -147,6 +172,7 @@ cleanup() {
   fi
   sweep_stack_functions
   sweep_params
+  sweep_store_buckets
   sweep_stack_roles
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -649,6 +675,187 @@ if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; t
   exit 1
 fi
 echo "    OK: Phase 2h left nothing behind"
+
+echo "==> Phase 2i: ${KEEPER_ID} reads ${LEAF_ID}, an SSM parameter, as ${KEEPER_A} reading ${LEAF_A}"
+CDKD_TEST_UPDATE=leftover-base node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_A}" ] ||
+  [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '.resources[$id].physicalId')" != "${KEEPER_A}" ]; then
+  echo "FAIL: PREMISE not met — state does not record ${LEAF_ID} as ${LEAF_A} and ${KEEPER_ID} as ${KEEPER_A}" >&2
+  exit 1
+fi
+
+echo "==> Phase 2i: two failed deploys: ${LEAF_ID} is replaced by ${LEAF_B}, then ${KEEPER_ID} moves to ${KEEPER_B} and ${STORE_ID} is replaced, both reading it"
+for round in leftover-leaf leftover-keeper; do
+  set +e
+  LO_OUT=$(CDKD_TEST_UPDATE="${round}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --no-rollback \
+    --yes 2>&1)
+  LO_RC=$?
+  set -e
+  printf '%s\n' "${LO_OUT}"
+  if [ "${LO_RC}" -eq 0 ]; then
+    echo "FAIL: PREMISE not met — the ${round} deploy with Gate failing succeeded" >&2
+    exit 1
+  fi
+done
+if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_B}" ] ||
+  [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '.resources[$id].physicalId')" != "${KEEPER_B}" ] ||
+  [ "$(param_value "holder/${KEEPER_B}")" != "${LEAF_B}" ] ||
+  [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '(.resources[$id].noEchoLeaves // []) | length')" = "0" ]; then
+  echo "FAIL: PREMISE not met — ${KEEPER_ID} is not on ${KEEPER_B} reading ${LEAF_B} with a NoEcho leaf" >&2
+  exit 1
+fi
+STORE_B=$(state_json | jq -r --arg id "${STORE_ID}" '.resources[$id].physicalId')
+case "${STORE_B}" in
+  cdkdcrphysidreplace-?*-store-b) ;;
+  *)
+    echo "FAIL: PREMISE not met — ${STORE_ID} is not on its -store-b copy (${STORE_B})" >&2
+    exit 1
+    ;;
+esac
+STORE_A="${STORE_B%-store-b}-store-a"
+if [ "$(state_json | jq -r --arg id "${STORE_ID}" '(.resources[$id].dependencies // []) | sort | join(",")')" != "${KEEPER_ID},${LEAF_ID}" ]; then
+  echo "FAIL: PREMISE not met — ${STORE_ID}'s new copy does not record reading ${LEAF_ID} and ${KEEPER_ID}" >&2
+  exit 1
+fi
+# An object in Store's new copy makes the rollback's delete of it fail (BucketNotEmpty).
+aws s3api put-object --bucket "${STORE_B}" --key keep --region "${REGION}" >/dev/null
+echo "    OK: PREMISE — ${LEAF_ID} on ${LEAF_B}, ${KEEPER_ID} on ${KEEPER_B}, ${STORE_ID} on ${STORE_B} (not empty), two segments"
+
+echo "==> Phase 2i: cdkd rollback, interrupted while it reverts ${KEEPER_ID}, leaves ${KEEPER_B} and ${STORE_ID}'s new copy live with no record"
+aws ssm put-parameter --name "${ROOT}/slow-keeper" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+gone_probe aws ssm get-parameter --name "${ROOT}/release-keeper" --region "${REGION}" || {
+  echo "FAIL: PREMISE not met — ${ROOT}/release-keeper exists before the interrupt" >&2
+  exit 1
+}
+INT_LOG=$(mktemp)
+INT_PID=""
+node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force >"${INT_LOG}" 2>&1 &
+INT_PID=$!
+waited=0
+until param_present pausing-keeper; do
+  if ! kill -0 "${INT_PID}" 2>/dev/null || [ "${waited}" -ge 180 ]; then
+    cat "${INT_LOG}"
+    echo "FAIL: PREMISE not met — the rollback never reached ${KEEPER_ID}'s slow revert" >&2
+    exit 1
+  fi
+  sleep 2
+  waited=$((waited + 2))
+done
+# Keeper's revert is held until release-keeper exists: the interrupt is in before it returns, so
+# the cleanup sends the id it moves off nothing, and the older segment is not replayed.
+kill -TERM "${INT_PID}" 2>/dev/null || true
+sleep 2
+aws ssm put-parameter --name "${ROOT}/release-keeper" --value yes --type String \
+  --overwrite --region "${REGION}" >/dev/null
+INT_RC=0
+wait "${INT_PID}" || INT_RC=$?
+INT_PID=""
+LR_TXT=$(strip_ansi <"${INT_LOG}")
+rm -f "${INT_LOG}"
+printf '%s\n' "${LR_TXT}"
+aws ssm delete-parameter --name "${ROOT}/slow-keeper" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/release-keeper" --region "${REGION}" >/dev/null
+aws ssm delete-parameter --name "${ROOT}/pausing-keeper" --region "${REGION}" >/dev/null
+if [ "${INT_RC}" -eq 0 ] || ! grep -qF "Rollback interrupted. Journal preserved" <<<"${LR_TXT}"; then
+  echo "FAIL: PREMISE not met — the rollback did not stop on the interrupt (exit ${INT_RC})" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${KEEPER_ID}" '.resources[$id].physicalId')" != "${KEEPER_A}" ] ||
+  [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_B}" ] ||
+  [ "$(state_json | jq -r --arg k "${KEEPER_B}" '[(.supersededResources // [])[] | select(.state.physicalId == $k)] | length')" != "0" ] ||
+  ! param_present "holder/${KEEPER_B}"; then
+  echo "FAIL: PREMISE not met — ${KEEPER_ID} is not back on ${KEEPER_A} with ${KEEPER_B} live and unlisted, ${LEAF_ID} on ${LEAF_B}" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${STORE_ID}" '.resources[$id].physicalId')" != "${STORE_A}" ] ||
+  [ "$(state_json | jq -r --arg s "${STORE_B}" '[(.supersededResources // [])[] | select(.state.physicalId == $s)] | length')" != "0" ] ||
+  ! aws s3api head-bucket --bucket "${STORE_B}" --region "${REGION}" >/dev/null; then
+  echo "FAIL: PREMISE not met — ${STORE_ID} is not back on ${STORE_A} with ${STORE_B} live and unlisted" >&2
+  exit 1
+fi
+JOURNAL_2I=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)
+if [ "$(jq -r '.segments | length' <<<"${JOURNAL_2I}")" != "1" ]; then
+  echo "FAIL: PREMISE not met — the interrupt did not stop between the two segments" >&2
+  exit 1
+fi
+SAVED_2I=$(jq -r --arg k "${KEEPER_B}" \
+  '[(.segments[0].leftLiveReads // [])[] | (.leftBy // [])[] | select(.physicalId == $k)] | length' \
+  <<<"${JOURNAL_2I}")
+if [ "${SAVED_2I}" = "0" ]; then
+  echo "FAIL (#9656): the older segment saved no read of ${KEEPER_B}, which the stopped pass left live" >&2
+  exit 1
+fi
+SAVED_STORE=$(jq -r --arg s "${STORE_B}" --arg l "${LEAF_ID}" \
+  '[(.segments[0].leftLiveReads // [])[] | select(.logicalId == $l) | (.leftBy // [])[] | select(.physicalId == $s)] | length' \
+  <<<"${JOURNAL_2I}")
+if [ "${SAVED_STORE}" = "0" ]; then
+  echo "FAIL (#9656): the older segment saved no read of ${LEAF_ID} by ${STORE_B}, a bucket the stopped pass left live" >&2
+  exit 1
+fi
+echo "    OK: PREMISE — ${KEEPER_B} and ${STORE_B} live and unlisted, their reads saved on the older segment"
+
+echo "==> Phase 2i: the re-run keeps ${LEAF_B}, which ${KEEPER_B}, left live by the stopped pass, still reads"
+set +e
+LR2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+LR2_RC=$?
+set -e
+printf '%s\n' "${LR2_OUT}"
+LR2_TXT=$(printf '%s' "${LR2_OUT}" | strip_ansi)
+if [ "${LR2_RC}" -ne 0 ] && [ "${LR2_RC}" -ne 2 ]; then
+  echo "FAIL: the re-run exited ${LR2_RC}, expected 0 or 2" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -r --arg id "${LEAF_ID}" '.resources[$id].physicalId')" != "${LEAF_A}" ]; then
+  echo "FAIL: PREMISE not met — the re-run did not put ${LEAF_ID} back on ${LEAF_A}" >&2
+  exit 1
+fi
+if gone_probe aws ssm get-parameter --name "${LEAF_B}" --region "${REGION}"; then
+  echo "FAIL (#9656): the re-run deleted ${LEAF_B} while ${KEEPER_B}, left live by the stopped pass, still reads it" >&2
+  exit 1
+fi
+KEPT_LINES=$(grep -E "(, whose copy this rollback leaves in AWS without tracking it,|, left in AWS by this rollback without a record,) still (uses?|reads?) it" <<<"${LR2_TXT}" || true)
+for who in "${KEEPER_ID}" "${STORE_ID}"; do
+  if ! grep -qE "(^|[ ,])${who}(, [A-Za-z0-9]+)*(, whose copy|, left in AWS)" <<<"${KEPT_LINES}"; then
+    echo "FAIL (#9656): no kept line names ${who} as still reading ${LEAF_B}" >&2
+    exit 1
+  fi
+done
+echo "    OK: ${LEAF_B} kept and live while ${KEEPER_B} and ${STORE_B}, which only the journal remembered, read it"
+
+echo "==> Phase 2i: delete what the rollback left untracked; a clean deploy removes ${LEAF_ID} and ${KEEPER_ID}"
+aws ssm delete-parameter --name "${ROOT}/holder/${KEEPER_B}" --region "${REGION}" >/dev/null
+aws s3api delete-object --bucket "${STORE_B}" --key keep --region "${REGION}" >/dev/null
+aws s3api delete-bucket --bucket "${STORE_B}" --region "${REGION}" >/dev/null
+if [ "$(state_json | jq -r --arg l "${LEAF_B}" '[(.supersededResources // [])[] | select(.state.physicalId == $l)] | length')" = "0" ]; then
+  echo "    NOTE: the re-run kept ${LEAF_B} unlisted; deleting it by hand"
+  aws ssm delete-parameter --name "${LEAF_B}" --region "${REGION}" >/dev/null
+fi
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if [ "$(state_json | jq -r '(.supersededResources // []) | length')" != "0" ]; then
+  echo "FAIL: state still lists superseded resources after Phase 2i's clean deploy" >&2
+  exit 1
+fi
+assert_gone "${LEAF_A} outlived the clean deploy" aws ssm get-parameter --name "${LEAF_A}" --region "${REGION}"
+assert_gone "${LEAF_B} outlived the clean deploy" aws ssm get-parameter --name "${LEAF_B}" --region "${REGION}"
+assert_gone "${STORE_A} outlived the clean deploy" aws s3api head-bucket --bucket "${STORE_A}" --region "${REGION}"
+assert_gone "${STORE_B} outlived its delete" aws s3api head-bucket --bucket "${STORE_B}" --region "${REGION}"
+echo "    OK: Phase 2i left nothing behind"
 
 echo "==> Phase 2g: two failed deploys: ${CR_ID} moves to ${NAME_7}, then ${LATE_ID} is created reading it"
 for round in interrupt-old interrupt-new; do

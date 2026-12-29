@@ -894,7 +894,7 @@ async function revertNestedChildScoped(args: {
     saver.throwIfDeclined();
     if (readsUnsaved) {
       refuse(
-        'what its revert left in AWS reading an id a custom resource moved off could not be saved to the rollback journal, so its state was not saved.'
+        'which resources its revert left in AWS and what they still read could not be saved to the rollback journal, so its state was not saved.'
       );
     }
     if (displacedUnsaved) {

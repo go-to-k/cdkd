@@ -64,8 +64,9 @@ export interface RegistryHolders {
 
 /**
  * The one registry verdict of every rollback delete. A new copy or a created resource is read by
- * dependency, copies a policy kept, attempts and saved reads aside (CloudFormation deletes under a
- * Retain-kept reader; a failed op's own revert decides for it); a moved-off id, or the copy a
+ * dependency, copies a policy kept, attempts and saved reads aside, but not a saved read of a copy
+ * a failure left (CloudFormation deletes under a Retain-kept reader; a failed op's own revert
+ * decides for it); a moved-off id, or the copy a
  * revert's in-update replacement deletes, by `movedIdReaders`; what a failed create made likewise
  * by dependency.
  */
@@ -84,14 +85,14 @@ export function registryHolders(
     case 'moved-off':
     case 'in-update-old': {
       // A provider's own in-update replacement is a new copy's delete to CloudFormation: a copy a
-      // policy left, an attempt or a saved read does not hold it.
+      // policy left, an attempt or a saved read does not hold it, but a saved failure's copy does.
       const leftLiveReaders =
         target.kind === 'moved-off'
           ? holding
           : holding.filter(
               (r) =>
                 r.attempt === undefined &&
-                r.saved === undefined &&
+                (r.saved === undefined || r.failed === true) &&
                 r.byPolicy === undefined &&
                 r.waiting === undefined
             );
@@ -185,7 +186,9 @@ function retire(
 ): void {
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
-    if (r.attempt !== undefined || r.saved !== undefined) continue;
+    if (r.attempt !== undefined || (r.saved !== undefined && r.failed === undefined)) continue;
+    // A saved failure's read goes with the copy it names, which only its own logical id records.
+    if (r.saved !== undefined && r.logicalId !== target.logicalId) continue;
     const gone =
       r.logicalId === target.logicalId
         ? namesCopy(r.record, target)

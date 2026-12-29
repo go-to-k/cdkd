@@ -161,7 +161,12 @@ async function performRollbackBody(
         return supersededHost.supersededResources ?? [];
       },
       revisionMoves,
-      leftLiveReads: () => leftLiveReadsOf(leftLiveReadersOf(supersededHost), stateResources),
+      leftLiveReads: () =>
+        leftLiveReadsOf(
+          leftLiveReadersOf(supersededHost),
+          stateResources,
+          supersededHost.supersededResources ?? []
+        ),
     });
   const step = hooks && {
     afterOp: hooks.afterOp,
