@@ -168,7 +168,7 @@ describe('leave-live routes write the run registry (#9651)', () => {
     };
     update = async (logicalId, physicalId) =>
       logicalId === 'F'
-        ? { physicalId: 'f-0', wasReplaced: true, outcome: 'partial' }
+        ? { physicalId: 'f-0', wasReplaced: true, outcome: 'partial' as const, reason: 'old copy not deleted' }
         : { physicalId, wasReplaced: false };
     const state: Record<string, ResourceState> = {
       F: rec('f-1', { Value: 'x-new' }, { dependencies: ['X'] }),

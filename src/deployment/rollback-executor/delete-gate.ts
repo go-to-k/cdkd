@@ -121,7 +121,7 @@ export function deleteHeldError(target: GatedDeleteTarget, holders: RegistryHold
     ...(queued.length === 0
       ? []
       : [
-          safeMsg`${queued.map(shownLogicalId).join(', ')}, an unlisted id this rollback moved off and has not decided yet, may still ${queued.length === 1 ? 'read' : 'read'} it`,
+          safeMsg`${queued.map(shownLogicalId).join(', ')}, ${queued.length === 1 ? 'an unlisted id' : 'unlisted ids'} this rollback moved off and has not decided yet, may still read it`,
         ]),
   ];
   return markDeleteChangedNothing(
