@@ -250,6 +250,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       logicalId: op.logicalId,
       physicalId,
       resourceType: stateResources[op.logicalId]?.resourceType ?? op.resourceType,
+      provisionedBy: stateResources[op.logicalId]?.provisionedBy ?? op.provisionedBy,
     },
     registry: s.movedIdCleanups,
     provider,

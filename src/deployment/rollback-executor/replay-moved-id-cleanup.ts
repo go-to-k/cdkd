@@ -71,10 +71,10 @@ export interface LeftLiveReader {
    */
   readsUnknown?: true;
   /**
-   * Copies made after its record was written (a record from before the deploy that made them):
-   * the record cannot name one, so it reads none of them.
+   * Copies it cannot name: made after its record was written (a record from before the deploy
+   * that made them), or by an op of its segment that never completed, which nothing waited on.
    */
-  predates?: readonly CopyRef[];
+  namesNone?: readonly CopyRef[];
 }
 
 export type LeftLiveReaders = LeftLiveReader[];
@@ -243,16 +243,19 @@ export function leftLiveCopyReaders(
     ...queue.leftLiveReaders
       .filter((r) => isCopy(r) && namesCopy(r.record, target))
       .map((r) => r.logicalId),
+    ...(queue.listedCopies?.() ?? [])
+      .filter((row) => namesCopy(row.state, target))
+      .map((row) => row.logicalId),
   ]);
   const reads = (
     logicalId: string,
     record: ResourceState,
     unknown = false,
-    predates: readonly CopyRef[] = []
+    namesNone: readonly CopyRef[] = []
   ): boolean =>
     logicalId !== target.logicalId &&
     !namesCopy(record, target) &&
-    !predates.some((made) => namesCopy(made, target)) &&
+    !namesNone.some((made) => namesCopy(made, target)) &&
     (unknown || depsOf(record).some((d) => aliases.has(d)));
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
@@ -264,14 +267,14 @@ export function leftLiveCopyReaders(
           r.saved === undefined &&
           r.byPolicy === undefined &&
           r.waiting === undefined &&
-          reads(r.logicalId, r.record, r.readsUnknown === true, r.predates)
+          reads(r.logicalId, r.record, r.readsUnknown === true, r.namesNone)
       )
     ),
     queued: ids([
       ...queue.pending.filter((p) => reads(p.logicalId, p.sent)),
       ...entries.filter(
         (r) =>
-          r.waiting === true && reads(r.logicalId, r.record, r.readsUnknown === true, r.predates)
+          r.waiting === true && reads(r.logicalId, r.record, r.readsUnknown === true, r.namesNone)
       ),
     ]),
   };
@@ -316,11 +319,11 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
     if (same !== undefined) {
       if (reader.byPolicy === true) same.byPolicy = true;
       if (reader.readsUnknown === true) same.readsUnknown = true;
-      const predates = (same.predates ?? []).filter((c) =>
-        (reader.predates ?? []).some((d) => namesCopy(d, c))
+      const namesNone = (same.namesNone ?? []).filter((c) =>
+        (reader.namesNone ?? []).some((d) => namesCopy(d, c))
       );
-      if (predates.length > 0) same.predates = predates;
-      else delete same.predates;
+      if (namesNone.length > 0) same.namesNone = namesNone;
+      else delete same.namesNone;
       const deps = depsOf(reader.record).filter((d) => !depsOf(same.record).includes(d));
       if (deps.length > 0) {
         same.record = { ...same.record, dependencies: [...depsOf(same.record), ...deps] };
@@ -516,11 +519,12 @@ function leavesByPath(
  */
 export function movedIdReaders(
   logicalId: string,
-  moved: Pick<ResourceState, 'physicalId' | 'attributes'>,
+  moved: Pick<ResourceState, 'physicalId' | 'attributes'> & Partial<CopyRef>,
   stateResources: Record<string, ResourceState>,
   listed: readonly SupersededResourceRecord[],
   leftLive: LeftLiveReaders
 ): string[] {
+  const movedCopy = typeof moved.resourceType === 'string' ? (moved as CopyRef) : undefined;
   const reverted = new Map(
     leavesByPath(
       Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
@@ -545,7 +549,11 @@ export function movedIdReaders(
       id: left.logicalId,
       record: left.record,
       any: left.attempt !== undefined,
-      unknown: left.readsUnknown === true,
+      // A copy left live holds what it read when made, however its bag spells it: its
+      // dependencies are the fact. An attempt or a saved read carries the id it holds.
+      unknown:
+        !(movedCopy !== undefined && (left.namesNone ?? []).some((c) => namesCopy(c, movedCopy))) &&
+        (left.readsUnknown === true || (isCopy(left) && depsOf(left.record).includes(logicalId))),
     })),
   ].filter(
     ({ id, record, any, unknown }) =>
@@ -821,6 +829,8 @@ export async function runMovedIdCleanups(
           logicalId,
           physicalId: sent.physicalId,
           resourceType: sent.resourceType,
+          properties: sent.properties,
+          provisionedBy: sent.provisionedBy,
           record: sent,
           ...(Object.hasOwn(stateResources, logicalId) && { restored: stateResources[logicalId] }),
         },

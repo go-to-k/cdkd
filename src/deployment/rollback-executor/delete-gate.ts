@@ -39,6 +39,8 @@ export interface GatedDeleteTarget {
   readonly resourceType: string;
   /** The copy's bag, which scopes an id some types share (`namesSameResource`); else the send's. */
   readonly properties?: Record<string, unknown> | undefined;
+  /** The copy's route, which tells apart a Glue connection id the two routes spell alike. */
+  readonly provisionedBy?: 'sdk' | 'cc-api' | undefined;
   /** `moved-off`: the record that held the id, whose attributes the revert changed. */
   readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
   /** `moved-off`: the record the revert restored; an attribute it shares is no needle. */
@@ -141,12 +143,14 @@ const copyOf = (target: GatedDeleteTarget): CopyRef & { logicalId: string } => (
   physicalId: target.physicalId,
   resourceType: target.resourceType,
   properties: target.properties ?? {},
+  ...(target.provisionedBy !== undefined && { provisionedBy: target.provisionedBy }),
 });
 
 /** The only removal from the registry: AWS no longer holds that resource, under any logical id. */
-function retire(registry: DeleteRegistry, target: CopyRef): void {
+function retire(registry: DeleteRegistry, target: CopyRef, onlyOf?: string): void {
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
+    if (onlyOf !== undefined && r.logicalId !== onlyOf) continue;
     if (r.attempt === undefined && r.saved === undefined && namesCopy(r.record, target)) {
       registry.leftLiveReaders.splice(i, 1);
     }
@@ -254,9 +258,11 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
           ? await retried()
           : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
     } catch (error) {
-      // The copy the record named is gone: another resource holds the name now.
-      if (oldCopyGoneCause(error, target.resourceType) !== undefined)
-        retire(registry, copyOf(target));
+      // The copy the record named is gone: another resource, maybe another logical id's, holds
+      // the name now, so only this logical id's entries go.
+      if (oldCopyGoneCause(error, target.resourceType) !== undefined) {
+        retire(registry, copyOf(target), target.logicalId);
+      }
       throw error;
     }
     if (confirmsRemoval(answer)) retire(registry, copyOf(target));

@@ -144,6 +144,7 @@ export async function deleteMarkedRecreate(
         logicalId: s.op.logicalId,
         physicalId: madeId,
         resourceType: s.oldType,
+        properties: s.properties ?? {},
       },
       registry: s.movedIdCleanups,
       provider: s.provider,

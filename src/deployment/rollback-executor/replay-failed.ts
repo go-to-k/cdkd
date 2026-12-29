@@ -492,6 +492,8 @@ export async function replayFailedOperationsUnbound(
               logicalId: op.logicalId,
               physicalId: op.physicalId!,
               resourceType: op.resourceType,
+              properties: op.attemptedProperties ?? {},
+              provisionedBy: op.provisionedBy,
             },
             registry: options.movedIdCleanups,
             provider,

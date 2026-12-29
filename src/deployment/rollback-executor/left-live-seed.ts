@@ -12,12 +12,20 @@ const makesCopy = (op: CompletedOperation): boolean =>
   typeof op.physicalId === 'string' &&
   (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op));
 
-const copyOf = (
-  op: CompletedOperation
-): Pick<ResourceState, 'physicalId' | 'resourceType' | 'properties'> => ({
+type Copy = Pick<ResourceState, 'physicalId' | 'resourceType' | 'properties' | 'provisionedBy'>;
+
+const copyOf = (op: CompletedOperation): Copy => ({
   physicalId: op.physicalId ?? '',
   resourceType: op.resourceType,
   properties: op.properties ?? {},
+  ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
+});
+
+const failedCopyOf = (op: FailedOperation): Copy => ({
+  physicalId: op.physicalId ?? '',
+  resourceType: op.resourceType,
+  properties: op.attemptedProperties ?? {},
+  ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
 });
 
 /**
@@ -29,7 +37,12 @@ const copyOf = (
 export function seedMayBeLive(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'>,
   stateResources: Record<string, ResourceState>,
-  ops: { completed?: readonly CompletedOperation[]; failed?: readonly FailedOperation[] }
+  ops: {
+    completed?: readonly CompletedOperation[];
+    failed?: readonly FailedOperation[];
+    /** The segment's failed ops when only its completed ones are seeded here. */
+    alongside?: readonly FailedOperation[] | undefined;
+  }
 ): void {
   const seeds: LeftLiveReader[] = [];
   const completed = ops.completed ?? [];
@@ -42,22 +55,32 @@ export function seedMayBeLive(
       .filter(([id]) => !changed.has(id))
       .map(([, record]) => record),
   ];
+  // A failed op's copy: no op of its segment waited on it, so no copy of the segment names it.
+  const failedCopies = [...(ops.failed ?? []), ...(ops.alongside ?? [])].flatMap((op) =>
+    typeof op.physicalId === 'string' && op.changeType !== 'DELETE' ? [failedCopyOf(op)] : []
+  );
   const made = completed
     .flatMap((op) => (makesCopy(op) ? [copyOf(op)] : []))
     .filter((copy) => !before.some((record) => namesCopy(record, copy)));
   const seed = (
     logicalId: string,
     record: ResourceState,
-    extra: Pick<LeftLiveReader, 'readsUnknown' | 'predates'> = {}
+    extra: Pick<LeftLiveReader, 'readsUnknown' | 'namesNone'> = {}
   ): void => {
     if (typeof record.physicalId !== 'string' || record.physicalId === '') return;
-    seeds.push({ logicalId, record, seeded: true, ...extra });
+    const namesNone = [...(extra.namesNone ?? []), ...failedCopies].filter(
+      (c) => !namesCopy(record, c)
+    );
+    seeds.push({
+      logicalId,
+      record,
+      seeded: true,
+      ...(extra.readsUnknown === true && { readsUnknown: true as const }),
+      ...(namesNone.length > 0 && { namesNone }),
+    });
   };
   // The copy's own record, or none: a record of another copy says nothing of what this one reads.
-  const seedCopy = (
-    logicalId: string,
-    copy: { physicalId: string; resourceType: string; properties: Record<string, unknown> }
-  ): void => {
+  const seedCopy = (logicalId: string, copy: Copy): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     if (record !== undefined && namesCopy(record, copy)) seed(logicalId, record);
     else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });
@@ -81,16 +104,12 @@ export function seedMayBeLive(
       isReplacementOp(op) &&
       (op.oldResourceRetained === true || op.oldResourceMaySurvive !== undefined)
     ) {
-      seed(op.logicalId, prev, { predates: made });
+      seed(op.logicalId, prev, { namesNone: made });
     }
   }
   for (const op of ops.failed ?? []) {
     if (typeof op.physicalId !== 'string' || op.changeType === 'DELETE') continue;
-    const copy = {
-      physicalId: op.physicalId,
-      resourceType: op.resourceType,
-      properties: op.attemptedProperties ?? {},
-    };
+    const copy = failedCopyOf(op);
     // An in-place update's copy is the previous record's resource, which the record names.
     if (op.changeType === 'UPDATE' && namesCopy(op.previousState, copy)) continue;
     seedCopy(op.logicalId, copy);

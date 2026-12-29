@@ -190,7 +190,10 @@ export async function replayRollbackUnbound(
   const movedIdCleanups =
     options.movedIdCleanups ?? newMovedIdCleanupQueue({ ...options, onSuperseded });
   movedIdCleanups.records = stateResources;
-  seedMayBeLive(movedIdCleanups, stateResources, { completed: journaled });
+  seedMayBeLive(movedIdCleanups, stateResources, {
+    completed: journaled,
+    alongside: options.failedOperations,
+  });
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =

@@ -43,6 +43,7 @@ export function leftLiveNewCopies(run: {
         physicalId: op.physicalId ?? '',
         resourceType: copyOf(op).resourceType,
         properties: copyOf(op).properties,
+        provisionedBy: copyOf(op).provisionedBy,
       },
       run.queue
     );

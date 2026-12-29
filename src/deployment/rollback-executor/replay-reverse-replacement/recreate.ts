@@ -109,6 +109,8 @@ export async function recreateOldResource(
         logicalId: op.logicalId,
         physicalId: current.physicalId,
         resourceType: current.resourceType,
+        properties: current.properties,
+        provisionedBy: current.provisionedBy,
       },
       registry: s.movedIdCleanups,
       provider: deleteNewFirstRoute.provider,
