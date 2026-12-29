@@ -390,7 +390,7 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       expect(authorizes()).toBe(2);
     });
 
-    it('waits for a group whose inline list still held the rule', async () => {
+    it.each([false, true])('waits for a group whose inline list still held the rule (still there: %s)', async (stillThere) => {
       const { records, settle } = moving();
       const group = {
         ...ingressRecord({ SecurityGroupIngress: [EXPLICIT_RULE] }),
@@ -408,8 +408,18 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
         await new Promise((r) => setTimeout(r, 0));
       }
       expect(both.waiting!.get('ProxyRule')).toBe('Group');
+      let revoked = false;
+      const answer = mockSend.getMockImplementation()!;
+      mockSend.mockImplementation((command: unknown) =>
+        revoked && command instanceof AuthorizeSecurityGroupIngressCommand
+          ? Promise.resolve({ SecurityGroupRules: [{ SecurityGroupRuleId: 'sgr-0new0000000000000' }] })
+          : answer(command)
+      );
+      revoked = !stillThere;
       settle(true);
-      await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      // One still there after the group settled may be another owner's.
+      if (stillThere) await expect(creating).rejects.toThrow(/already exists/);
+      else await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
       expect(authorizes()).toBe(2);
     });
 

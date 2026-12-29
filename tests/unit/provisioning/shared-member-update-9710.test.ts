@@ -40,6 +40,8 @@ import {
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
 import { inMemberTurn, memberWrittenBy } from '../../../src/provisioning/member-turn.js';
+import { listedQueues } from '../../../src/provisioning/providers/sqs-queue-policy/queue-urls.js';
+import { listedTopics } from '../../../src/provisioning/providers/sns-topic-policy/topic-arns.js';
 import { inRemovalTurn } from '../../../src/provisioning/surviving-holders.js';
 import { EC2VPNGatewayRoutePropagationProvider } from '../../../src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.js';
 import { ELBv2ListenerCertificateProvider } from '../../../src/provisioning/providers/elbv2-listener-certificate-provider.js';
@@ -359,9 +361,11 @@ it('a removal looks again once its turn comes: a sibling may have started while 
   expect(order).toEqual(['settled', 'removed']);
 });
 
-it('a removal waits for a sibling whose recorded members are masked', async () => {
-  const type = 'AWS::SNS::TopicPolicy';
-  const masked = { physicalId: 't', resourceType: type, properties: { Topics: ['***'] }, attributes: {}, dependencies: [] };
+it.each([
+  ['AWS::SNS::TopicPolicy', { Topics: ['***'] }, listedTopics],
+  ['AWS::SQS::QueuePolicy', { Queues: ['***'] }, listedQueues],
+] as const)('a removal waits for a sibling whose recorded members are masked (%s)', async (type, properties, listed) => {
+  const masked = { physicalId: 't', resourceType: type, properties, attributes: {}, dependencies: [] };
   let settle!: (ok: boolean) => void;
   const inFlight: InFlightWrite[] = [
     { logicalId: 'B', resourceType: type, properties: () => undefined, settled: new Promise((r) => (settle = r)) },
@@ -369,7 +373,7 @@ it('a removal waits for a sibling whose recorded members are masked', async () =
   const view = { live: () => [], survivors: () => [], recorded: () => [['B', masked]], inFlight: () => inFlight, waiting: new Map() } as unknown as StackRecordsView;
   const remove = vi.fn(async () => undefined);
   await withStackRecords(view, async () => {
-    const removal = inRemovalTurn(type, 'A', 't', (bag) => bag['Topics'] as string[], remove);
+    const removal = inRemovalTurn(type, 'A', 't', listed, remove);
     await new Promise((r) => setTimeout(r, 5));
     expect(remove).not.toHaveBeenCalled();
     inFlight.length = 0;

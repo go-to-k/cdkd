@@ -260,7 +260,10 @@ export async function ruleOfMovingRecord(
   if (view?.previous === undefined) return undefined;
   const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
   const holders = [...view.previous()].filter(
-    (entry) => stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
+    // A group's inline record has no rule id: once it has settled, the rule may be another owner's.
+    (entry) =>
+      (!lookedUpAfterSettled || entry[1].resourceType !== 'AWS::EC2::SecurityGroup') &&
+      stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
   );
   const holder = holders[0]?.[0];
   if (holder === undefined) return undefined;

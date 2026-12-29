@@ -72,10 +72,10 @@ export async function inRemovalTurn(
 ): Promise<void> {
   const view = getStackRecords();
   const waitedFor = new Set<string>();
-  const mayName = (bag: Record<string, unknown> | undefined): boolean => {
-    const listed = members(scalarText(bag ?? {}) as Record<string, unknown>);
-    return listed.includes(member) || listed.some(holdsUnresolvedValue);
-  };
+  // The list readers leave masked entries out, so ask the bag.
+  const mayName = (bag: Record<string, unknown> | undefined): boolean =>
+    holdsUnresolvedValue(bag) ||
+    members(scalarText(bag ?? {}) as Record<string, unknown>).includes(member);
   const unsentHolder = (): InFlightWrite | undefined => {
     const recorded = new Map(view?.recorded?.() ?? []);
     return [...(view?.inFlight?.() ?? [])].find((sibling) => {
