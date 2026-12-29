@@ -65,7 +65,7 @@ export interface LeftLiveReader {
   /** Its op leaves the journal unreverted (a partial automatic revert): every save keeps its reads. */
   leavesJournal?: true;
   /** An attempt's: the logical ids of journal-only copies its sent values spell. */
-  spells?: string[];
+  readonly spells?: readonly string[];
   /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
   readonly saved?: true;
   /** A saved read by a copy a failure left (`leftBy`), which `record` names: it holds a new copy. */
