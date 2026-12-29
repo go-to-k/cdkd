@@ -1,3 +1,4 @@
+import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import { childLostWithRecreatedParent } from '../../../deployment/child-of-recreated-parent.js';
 import { displayIdent } from '../../../utils/display-safe.js';
@@ -400,7 +401,7 @@ export function previewTypeAndServiceTokenRefusals(
         .map((refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const)
     );
     const memberHits = findCcUpdateRefusedMembers({
-      changes,
+      changes: withoutUnmeasuredMoves(changes),
       stateResources,
       routesToCloudControl,
     });
@@ -569,8 +570,9 @@ export async function deployRefusalWarnings(
     }).map((refusal) => `${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   reasons.push(...statefulRefusals(changes));
   for (const reason of statefulRefusals(undecidedChanges)) options.uncertain?.add(reason);
+  const settled = withoutUnmeasuredMoves(changes);
   for (const { logicalId, property, message } of await findRefusedInPlaceUpdates({
-    changes,
+    changes: settled,
     stateResources,
     template: options.template,
     stackRegion: options.stackRegion,
@@ -586,8 +588,9 @@ export async function deployRefusalWarnings(
     reasons.push(message);
     if (undecided.property(logicalId, property)) options.uncertain?.add(message);
   }
+  // The deploy leaves a reader of an unmeasured attribute as it is instead of refusing it.
   const credentialFindings = await findCreateOnlyCredentialReads({
-    changes,
+    changes: settled,
     resources: stateResources,
     template: options.template,
     stackName: options.stackName,
@@ -624,7 +627,7 @@ export async function deployRefusalWarnings(
   }
   if (options.resolveForRedactedReads !== undefined) {
     const crossStackReads = await findMaskedCrossStackReads({
-      changes,
+      changes: settled,
       template: options.template,
       conditions: options.knownConditions,
       resolve: options.resolveForRedactedReads,

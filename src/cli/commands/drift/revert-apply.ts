@@ -1,3 +1,4 @@
+import { clusterWrittenThrough } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
 import { ccBaselineOf } from '../../../deployment/complete-live-read.js';
 import {
   withoutServiceAddedEntries,
@@ -236,6 +237,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         );
       }
     }
+    const declaredBag =
+      args.routedThroughCloudControl === true && stateResource.properties !== undefined
+        ? await convertReplayedScalars(outcome.resourceType, stateResource.properties, [secrets])
+        : undefined;
     const updateResult = await withRetry(
       () =>
         provider.update(
@@ -256,6 +261,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             ...(unsettledPropertiesOf(stateResource).size === 0 &&
               stateResource.properties && {
                 declaredMembers: declaredMembers(stateResource.properties),
+                declaredBag,
               }),
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(
@@ -458,6 +464,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ...(args.nestedWithheld ?? []),
       ...keptForSiblings,
     ];
+    const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
     tally.reverted.push({
       stackName: report.stackName,
       region: report.region,
@@ -489,6 +496,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         ),
         ...keptForSiblings.map((kept) => kept.path),
       ],
+      ...(cluster && { moves: cluster }),
     });
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {

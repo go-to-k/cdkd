@@ -463,7 +463,8 @@ describe('DiffCalculator - readers of a nested stack output (issue #3631)', () =
     const changes = await new DiffCalculator().calculateDiff(state, template, makeResolver(state));
 
     expect(changes.get('Topic')?.changeType).toBe('UPDATE');
-    expect(changes.get('Reader')?.changeType).toBe('NO_CHANGE');
+    // Only as an attribute no audit lists (go-to-k/cdkd#9627).
+    expect(changes.get('Reader')?.propertyChanges).toMatchObject([{ unmeasuredMove: 'row' }]);
   });
 
   it('promotes a reader of ANY attribute of an in-place-updated custom resource (arm 4)', async () => {
@@ -808,6 +809,7 @@ describe('DiffCalculator - readers of a nested stack output (issue #3631)', () =
     const changes = await new DiffCalculator().calculateDiff(state, template, makeResolver(state));
 
     expect(changes.get('Odd')?.changeType).toBe('UPDATE');
-    expect(changes.get('Reader')?.changeType).toBe('NO_CHANGE');
+    // A type no audit knows: its reader is looked at again (go-to-k/cdkd#9627).
+    expect(changes.get('Reader')?.changeType).toBe('UPDATE');
   });
 });
