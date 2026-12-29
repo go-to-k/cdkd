@@ -228,3 +228,20 @@ describe.each([true, false])('AWS says the default category: %s', (says) => {
     });
   });
 });
+
+/** A reference tells nothing about what AWS should hold, so AWS's categories stand. */
+it.each([
+  ['a list of references', ['{{resolve:secretsmanager:s:SecretString:pw}}']],
+  ['a masked list', ['***']],
+  ['an intrinsic', { Ref: 'Categories' }],
+])('compares and sends no text of %s', async (_name, declared) => {
+  await deployed([{ InsightType: RATE, EventCategories: ['Data'] }], 'a baseline of an older cdkd');
+  state.resources['R']!.properties['InsightSelectors'] = [
+    { InsightType: RATE, EventCategories: declared },
+  ];
+  expect(await drift('--json')).toEqual({ code: 0, paths: [] });
+  live = [...live, { InsightType: ERRORS, EventCategories: ['Management'] }];
+  expect((await drift('--json')).code).toBe(1);
+  expect((await drift('--revert', '--yes')).code).toBe(0);
+  expect(live).toEqual([{ InsightType: RATE, EventCategories: ['Data'] }]);
+});

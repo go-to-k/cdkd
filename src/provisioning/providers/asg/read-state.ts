@@ -13,7 +13,7 @@ import type {
 } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
-import { type LateReadListMember, withLateReadListMember } from '../../late-read-list-members.js';
+import { withLateReadListMember } from '../../late-read-list-members.js';
 import {
   isFoldableMetricsEntry,
   ALL_GROUP_METRICS,
@@ -63,13 +63,6 @@ export function canonicalizeDriftProperties(
 const flagOf = (tag: unknown): unknown =>
   isPlainRecord(tag) ? tag['PropagateAtLaunch'] : undefined;
 
-const TAG_FLAG: LateReadListMember = {
-  list: 'Tags',
-  id: 'Key',
-  member: 'PropagateAtLaunch',
-  unset: false,
-};
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -90,7 +83,7 @@ export async function canonicalizeDriftPair(
   }
   const key = 'MetricsCollection';
   const template = canonicalizeDriftProperties.call(this, resourceType, properties);
-  const baseline = withLateReadListMember(recordedBaseline, aws, template, TAG_FLAG);
+  const baseline = withLateReadListMember(resourceType, recordedBaseline, aws, template);
   const unchanged = { baseline, aws };
   const recorded = baseline[key];
   if (!Array.isArray(recorded) || !recorded.every(isFoldableMetricsEntry)) return unchanged;

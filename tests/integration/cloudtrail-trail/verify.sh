@@ -489,8 +489,8 @@ insights_cdkd deploy --yes
 assert_insights "selectors after the deploy, the default category included" "${INSIGHTS}"
 insights_cdkd drift
 aws cloudtrail put-insight-selectors --trail-name "${TRAIL_NAME}" --region "${REGION}" \
-  --insight-selectors '[{"InsightType":"ApiCallRateInsight","EventCategories":["Management"]}]' >/dev/null
-assert_insights "selectors after the edit by hand" "ApiCallRateInsight=Management"
+  --insight-selectors '[{"InsightType":"ApiCallRateInsight","EventCategories":["Management"]},{"InsightType":"ApiErrorRateInsight","EventCategories":["Management"]}]' >/dev/null
+assert_insights "selectors after the edit by hand" "ApiCallRateInsight=Management ApiErrorRateInsight=Management"
 DRIFT_RC=0
 insights_cdkd drift || DRIFT_RC=$?
 if [ "${DRIFT_RC}" -ne 1 ]; then

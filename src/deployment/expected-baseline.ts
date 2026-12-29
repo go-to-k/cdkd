@@ -991,5 +991,13 @@ function expectedTagsOverLive(declared: unknown, live: unknown): unknown {
     for (const [k, v] of merged) setOwn(out, k, v);
     return out;
   }
-  return [...merged].map(([Key, Value]) => ({ Key, Value }));
+  const entryOf = (tags: unknown, key: string): unknown =>
+    (Array.isArray(tags) ? (tags as unknown[]) : []).find(
+      (tag) => isPlainRecord(tag) && tag['Key'] === key
+    ) ?? {};
+  return [...merged].map(([Key, Value]) => ({
+    ...(expectedOverLive(entryOf(declared, Key), entryOf(live, Key)) as object),
+    Key,
+    Value,
+  }));
 }

@@ -19,6 +19,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { removeMembers } from './absent-removal.js';
 import {
   type AttachmentKind,
@@ -200,8 +201,9 @@ export async function applyTagsDiff(
   const toUpsert: CfnTag[] = [];
   for (const [key, tag] of nextByKey) {
     const before = prevByKey.get(key);
-    const flag = tag.PropagateAtLaunch ?? before?.PropagateAtLaunch;
-    if (before && before.Value === tag.Value && before.PropagateAtLaunch === flag) continue;
+    const held = coerceCfnBoolean(before?.PropagateAtLaunch);
+    const flag = coerceCfnBoolean(tag.PropagateAtLaunch) ?? held;
+    if (before && before.Value === tag.Value && held === flag) continue;
     // AWS refuses a tag without it. A create sends `false` too.
     toUpsert.push({ ...tag, PropagateAtLaunch: flag ?? false });
   }

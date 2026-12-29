@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
     s3: {},
     iam: { send: vi.fn() },
     secretsManager: {
-      send: async () => ({ SecretString: JSON.stringify({ pw: 'plain-secret-1' }), VersionId: 'v1' }),
+      send: async () => ({ SecretString: JSON.stringify({ pw: 'plain-secret-1', flag: 'true' }), VersionId: 'v1' }),
       config: { region: async () => 'us-east-1' },
     },
     destroy: () => undefined,
@@ -47,7 +47,7 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
   SecretsManagerClient: class {
     config = { region: async () => 'us-east-1' };
     async send(): Promise<unknown> {
-      return { SecretString: JSON.stringify({ pw: 'plain-secret-1' }), VersionId: 'v1' };
+      return { SecretString: JSON.stringify({ pw: 'plain-secret-1', flag: 'true' }), VersionId: 'v1' };
     }
     destroy(): void {}
   },
@@ -72,11 +72,11 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
   })),
 }));
 
-const registry = vi.hoisted(() => ({ provider: undefined as unknown }));
+const registry = vi.hoisted(() => ({ provider: undefined as unknown, route: 'sdk' }));
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
     getProvider: () => registry.provider,
-    getProviderFor: () => ({ provider: registry.provider, provisionedBy: 'sdk' }),
+    getProviderFor: () => ({ provider: registry.provider, provisionedBy: registry.route }),
     shouldSkipResource: () => false,
     setCustomResourceResponseBucket: vi.fn(),
   })),
@@ -99,12 +99,14 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
   };
 });
 
+import { createStateRefreshObservedCommand } from '../../../src/cli/commands/state/refresh-observed.js';
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 
 /** go-to-k/cdkd#9658: `CreateOrUpdateTags` refuses a tag without `PropagateAtLaunch`. */
 const TYPE = 'AWS::AutoScaling::AutoScalingGroup';
 const PW = '{{resolve:secretsmanager:s:SecretString:pw}}';
+const FLAG = '{{resolve:secretsmanager:s:SecretString:flag}}';
 type Bag = Record<string, unknown>;
 interface Tag {
   Key: string;
@@ -152,6 +154,7 @@ beforeEach(() => {
   upserts.length = 0;
   saved.mockClear();
   registry.provider = new ASGProvider();
+  registry.route = 'sdk';
   send.mockImplementation(autoScaling);
   saved.mockImplementation(async (...args: unknown[]) => {
     state = args.find((arg) => (arg as Partial<StackState>)?.resources !== undefined) as StackState;
@@ -313,12 +316,91 @@ it('`--accept` records a switched flag', async () => {
   expect(await drift('--json')).toEqual({ code: 0, paths: [] });
 });
 
+/** Any spelling but `true` / `false` tells nothing, and is neither compared nor sent. */
+describe.each(['no baseline', 'a baseline of an older cdkd'] as const)('a flag from a reference, %s', (baseline) => {
+  it.each([
+    ['as deployed', [tag('team', 'core', true)], 0],
+    ['edited', [tag('team', 'hand', true)], 1],
+  ])('%s', async (_name, now, code) => {
+    await deployed([tag('team', 'core', FLAG)], baseline);
+    live = now;
+    expect((await drift('--json')).code).toBe(code);
+    expect((await drift('--revert', '--yes')).code).toBe(0);
+    expect(live).toEqual([tag('team', 'core', true)]);
+    expect(await drift('--json')).toEqual({ code: 0, paths: [] });
+  });
+});
+
+async function refresh(): Promise<void> {
+  const command = createStateRefreshObservedCommand();
+  command.exitOverride();
+  await command.parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', '--yes'], {
+    from: 'user',
+  });
+}
+
+/** `cdkd state refresh-observed` accepts nothing: an edit made before it is still drift after it. */
+describe.each(['sdk', 'cc-api'] as const)('refresh-observed, route %s', (route) => {
+  const baselines = (Object.keys(BASELINES) as Baseline[]).filter(
+    // Cloud Control always returned the member.
+    (baseline) => route === 'sdk' || baseline !== 'a baseline of an older cdkd'
+  );
+  describe.each(baselines)('%s', (baseline) => {
+    describe.each([
+      ['a secret in another tag', PW, 'plain-secret-1'],
+      ['no secret', 'x', 'x'],
+    ])('%s', (_name, declared, value) => {
+      const other = tag('other', value, true);
+      it.each([
+        ['the value', [tag('team', 'hand', true), other]],
+        ['the flag', [tag('team', 'core', false), other]],
+        ['the value and the flag', [tag('team', 'hand', false), other]],
+        ['the flag of the other tag', [tag('team', 'core', true), tag('other', value, false)]],
+      ])('keeps an edit of %s', async (_what, now) => {
+        await deployed([tag('team', 'core', true), tag('other', declared, true)], baseline);
+        const before = live;
+        state.resources['R']!.provisionedBy = route;
+        registry.route = route;
+        if (route === 'cc-api') {
+          registry.provider = {
+            readCurrentState: async () => ({
+              ...{ MinSize: '0', MaxSize: '0' },
+              ...state.resources['R']!.observedProperties,
+              Tags: live,
+            }),
+          };
+        }
+        live = now;
+        await refresh();
+        const { code, paths } = await drift('--json');
+        expect(code).toBe(1);
+        expect(paths.every((path) => path.startsWith('Tags'))).toBe(true);
+        live = before;
+        expect(await drift('--json')).toEqual({ code: 0, paths: [] });
+        expect(JSON.stringify([state, saved.mock.calls])).not.toContain('plain-secret-1');
+      });
+    });
+  });
+});
+
+it('refresh-observed keeps an accepted flag beside a secret, not the template one', async () => {
+  await deployed([tag('team', 'core', true), tag('token', PW, true)], 'a baseline');
+  live = live.map((one) => (one.Key === 'team' ? tag('team', 'core', false) : one));
+  expect((await drift('--accept', '--yes')).code).toBe(0);
+  live = live.map((one) => (one.Key === 'team' ? tag('team', 'core', true) : one));
+  await refresh();
+  expect((await drift('--json')).code).toBe(1);
+  expect((await drift('--revert', '--yes')).code).toBe(0);
+  expect(live.find(({ Key }) => Key === 'team')).toEqual(tag('team', 'core', false));
+});
+
 /** A deploy, `cdkd rollback` and an automatic rollback send the template's list of one side. */
 describe('an update from one template to another', () => {
   const update = (from: Tag[], to: Tag[]) =>
     new ASGProvider().update('R', 'asg', TYPE, { Tags: to }, { Tags: from });
   it.each([
     ['with the flag', [tag('team', 'a', true)], [tag('team', 'b', true)], [tag('team', 'b', true)]],
+    ['the flag as text', [tag('team', 'a', true)], [tag('team', 'b', 'False')], [tag('team', 'b', false)]],
     ['only the flag', [tag('team', 'a', true)], [tag('team', 'a', false)], [tag('team', 'a', false)]],
     ['a new tag without it', [], [tag('team', 'b')], [tag('team', 'b', false)]],
     ['a kept tag without it', [tag('team', 'a', true)], [tag('team', 'b')], [tag('team', 'b', true)]],

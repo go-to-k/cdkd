@@ -1,4 +1,4 @@
-import { type LateReadListMember, withLateReadListMember } from '../../late-read-list-members.js';
+import { INSIGHT_CATEGORIES, withLateReadListMember } from '../../late-read-list-members.js';
 import type { CloudTrailProvider } from '../cloudtrail-provider.js';
 import {
   GetTrailCommand,
@@ -224,13 +224,6 @@ export function readResourceAbsence(
   );
 }
 
-const INSIGHT_CATEGORIES = {
-  list: 'InsightSelectors',
-  id: 'InsightType',
-  member: 'EventCategories',
-  unset: ['Management'],
-} as const satisfies LateReadListMember;
-
 export function canonicalizeDriftPair(
   this: CloudTrailProvider,
   resourceType: string,
@@ -238,7 +231,6 @@ export function canonicalizeDriftPair(
   aws: Record<string, unknown>,
   properties: Record<string, unknown> = {}
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-  if (resourceType !== 'AWS::CloudTrail::Trail') return Promise.resolve({ baseline, aws });
-  const completed = withLateReadListMember(baseline, aws, properties, INSIGHT_CATEGORIES);
+  const completed = withLateReadListMember(resourceType, baseline, aws, properties);
   return Promise.resolve({ baseline: completed, aws });
 }

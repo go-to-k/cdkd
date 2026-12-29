@@ -132,23 +132,28 @@ reverted_tag() { # usage: reverted_tag <what>: the edit is drift, and a revert p
   drift_code 0 "$1, after the revert"
 }
 # Auto Scaling refuses a tag without PropagateAtLaunch, and a switch of it alone is an edit too (#9658).
-tag_edits() { # usage: tag_edits <route>
+tag_edits() { # usage: tag_edits <route> [older]: `older` the baseline is stripped, and again after each revert
+  local older="${2:-}"
   GROUP="$(resource_state Asg | jq -er '.physicalId')"
   wait_tag team "core true" "$1, as deployed"
   drift_code 0 "$1, as deployed"
   set_tag team hand true
   wait_tag team "hand true" "$1, value edited"
   reverted_tag "$1, value edited"
+  # The revert completed the recorded tags.
+  strip_baseline "${older}"
   aws autoscaling delete-tags --region "${REGION}" \
     --tags "ResourceId=${GROUP},ResourceType=auto-scaling-group,Key=team"
   wait_tag team "" "$1, tag deleted"
   reverted_tag "$1, tag deleted"
+  strip_baseline "${older}"
   set_tag team core false
   wait_tag team "core false" "$1, PropagateAtLaunch switched"
   reverted_tag "$1, PropagateAtLaunch switched"
 }
 # What an older cdkd recorded: the tags without the member.
-older_baseline() {
+strip_baseline() { # usage: strip_baseline <older or nothing>
+  [ "$1" = older ] || return 0
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
   jq -e '.resources.Asg.observedProperties.Tags | all(has("PropagateAtLaunch"))' <<<"${state}" >/dev/null ||
@@ -160,8 +165,8 @@ older_baseline() {
 echo "==> Create the group, and put back edits of its tags"
 deploy none
 tag_edits "SDK route"
-older_baseline
-tag_edits "SDK route, older baseline"
+strip_baseline older
+tag_edits "SDK route, older baseline" older
 
 echo "==> Move the group to Cloud Control"
 deploy none --recreate-via-cc-api Asg

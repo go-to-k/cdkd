@@ -5162,6 +5162,7 @@
     "--infrastructure-configuration-arn",
     "--input",
     "--input-type",
+    "--insight-selectors",
     "--instance-event-window-ids",
     "--instance-fleet",
     "--instance-group-id",

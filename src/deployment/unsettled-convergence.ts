@@ -6,6 +6,7 @@ import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-pro
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
 import { withAliasesPrevious, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import { dropDeclaredReadOnlyPaths } from '../provisioning/cc-declared-read-only-paths.js';
+import { coerceCfnBoolean } from '../provisioning/config-shape.js';
 import { sentAsRead } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { ignoredReadOnlyPaths } from '../provisioning/cloud-control/declared-read-only.js';
 import {
@@ -351,7 +352,19 @@ export function tagsHeld(desired: unknown, live: unknown): boolean {
   for (const [key, value] of want) {
     if (!have.has(key) || JSON.stringify(have.get(key)) !== JSON.stringify(value)) return false;
   }
-  return true;
+  return tagFlagsHeld(desired, live);
+}
+
+/** Whether each true/false member that both spellings of a tag have is the same. */
+function tagFlagsHeld(desired: unknown, live: unknown): boolean {
+  if (!Array.isArray(desired) || !Array.isArray(live)) return true;
+  const held = new Map((live as unknown[]).filter(isRecord).map((tag) => [tag['Key'], tag]));
+  return (desired as unknown[]).filter(isRecord).every((tag) =>
+    Object.entries(held.get(tag['Key']) ?? {}).every(([member, value]) => {
+      const wanted = coerceCfnBoolean(tag[member]);
+      return typeof value !== 'boolean' || wanted === undefined || wanted === value;
+    })
+  );
 }
 
 function sentFold(

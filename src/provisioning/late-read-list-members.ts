@@ -3,13 +3,52 @@ type Bag = Record<string, unknown>;
 const isRecord = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export interface LateReadListMember {
+interface LateReadListMember {
   readonly list: string;
   /** The member that tells the items of the list apart. */
   readonly id: string;
   readonly member: string;
   /** What AWS sets where a write leaves the member out. */
   readonly unset: unknown;
+  /** False for text such as a dynamic reference: it is never compared or sent. */
+  readonly isKnown: (value: unknown) => boolean;
+}
+
+const TAG_FLAG = {
+  list: 'Tags',
+  id: 'Key',
+  member: 'PropagateAtLaunch',
+  unset: false,
+  isKnown: (value) => typeof value === 'boolean',
+} as const satisfies LateReadListMember;
+
+export const INSIGHT_CATEGORIES = {
+  list: 'InsightSelectors',
+  id: 'InsightType',
+  member: 'EventCategories',
+  unset: ['Management'],
+  isKnown: (value) =>
+    Array.isArray(value) && value.every((one) => typeof one === 'string' && /^\w+$/.test(one)),
+} as const satisfies LateReadListMember;
+
+const LATE_READ: ReadonlyMap<string, LateReadListMember> = new Map<string, LateReadListMember>([
+  ['AWS::AutoScaling::AutoScalingGroup', TAG_FLAG],
+  ['AWS::CloudTrail::Trail', INSIGHT_CATEGORIES],
+]);
+
+/** For comparing only: `sent` with what AWS sets for the member where an item leaves it out. */
+export function withUnsetListMember<T extends Readonly<Bag>>(resourceType: string, sent: T): T {
+  const row = LATE_READ.get(resourceType);
+  const items = row && sent[row.list];
+  if (row === undefined || !Array.isArray(items)) return sent;
+  const lacks = (item: unknown): item is Bag => isRecord(item) && item[row.member] === undefined;
+  if (!items.some(lacks)) return sent;
+  return {
+    ...sent,
+    [row.list]: items.map((item: unknown) =>
+      lacks(item) ? { ...item, [row.member]: structuredClone(row.unset) } : item
+    ),
+  };
 }
 
 /**
@@ -17,11 +56,14 @@ export interface LateReadListMember {
  * template has the item, else as AWS holds it. Without it a write is refused, or resets the member.
  */
 export function withLateReadListMember(
+  resourceType: string,
   baseline: Bag,
   aws: Readonly<Bag>,
-  template: Readonly<Bag>,
-  { list, id, member, unset }: LateReadListMember
+  template: Readonly<Bag>
 ): Bag {
+  const row = LATE_READ.get(resourceType);
+  if (row === undefined) return baseline;
+  const { list, id, member, unset, isKnown } = row;
   const items = baseline[list];
   const lacks = (item: unknown): item is Bag =>
     isRecord(item) && typeof item[id] === 'string' && item[member] === undefined;
@@ -29,7 +71,9 @@ export function withLateReadListMember(
   const held = new Map<unknown, unknown>();
   for (const bag of [aws, template]) {
     for (const item of Array.isArray(bag[list]) ? (bag[list] as unknown[]) : []) {
-      if (isRecord(item)) held.set(item[id], item[member] ?? unset);
+      if (!isRecord(item)) continue;
+      const value = item[member] ?? unset;
+      if (isKnown(value)) held.set(item[id], value);
     }
   }
   return {
