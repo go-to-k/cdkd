@@ -641,6 +641,7 @@
         "recreate-multi-stack",
         "recreate-target-readers",
         "redacted-delete-address",
+        "rendered-definition-secrets",
         "secret-derived-immutable-names",
         "serverless-api"
       ],
@@ -719,6 +720,10 @@
           "literal"
         ],
         "redacted-delete-address": [
+          "l1",
+          "literal"
+        ],
+        "rendered-definition-secrets": [
           "l1",
           "literal"
         ],
@@ -923,6 +928,7 @@
         "local-start-api-websocket",
         "migrate-from-cfn",
         "redacted-delete-address",
+        "rendered-definition-secrets",
         "secret-derived-immutable-names",
         "serverless-api"
       ],
@@ -980,6 +986,10 @@
           "l2"
         ],
         "redacted-delete-address": [
+          "l1",
+          "literal"
+        ],
+        "rendered-definition-secrets": [
           "l1",
           "literal"
         ],
