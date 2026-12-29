@@ -206,9 +206,10 @@ export function holdRemovalsOfKeptRows(
 }
 
 /**
- * Holds what an old copy left in state uses: one still waiting for a removal of this pass, or a
- * custom resource whose own delete failed. Never what a removal some copy (`awaitedByAny`) still
- * waits for needs gone first, and nothing for a record that stays: that could keep both for good.
+ * Holds what an old copy left in state uses: all of it for a custom resource whose own delete
+ * failed; for one still waiting for removals of this pass, all but what a removal some copy
+ * (`awaitedByAny`) waits for needs gone first. A record that stays holds nothing. Anything more
+ * could keep both for good.
  */
 function holdRemovalsOfRowLeft(
   row: SupersededResourceRecord,
@@ -217,12 +218,12 @@ function holdRemovalsOfRowLeft(
   awaitedByAny: ReadonlySet<string>
 ): void {
   const awaited = supersededWaitsFor(row, resources);
+  if (awaited.length === 0) {
+    if (isCustomResourceType(row.state.resourceType)) holdRemovalsOfKeptRows([row], removals);
+    return;
+  }
   const removed = new Set(removals.removals.map((removal) => removal.logicalId));
-  const holds =
-    awaited.length > 0
-      ? awaited.every((id) => removed.has(id))
-      : isCustomResourceType(row.state.resourceType);
-  if (!holds) return;
+  if (!awaited.every((id) => removed.has(id))) return;
   const neededGone = new Set<string>();
   const queue = [...awaitedByAny];
   for (let id = queue.pop(); id !== undefined; id = queue.pop()) {

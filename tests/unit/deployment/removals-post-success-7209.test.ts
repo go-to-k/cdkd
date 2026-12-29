@@ -601,6 +601,23 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(listed(result)).toEqual(['Pol-1']);
     });
 
+    it('a custom resource copy whose own delete failed keeps its handler though another copy waits for that', async () => {
+      const refused = provider.delete;
+      provider.delete = vi.fn(async (...args: Parameters<ResourceProvider['delete']>) => {
+        if (args[1] === 'a-1') failing.add('Replaced');
+        return refused(...args);
+      });
+      const result = await deploy(makeEngine(), {
+        removed: ['H'],
+        superseded: ['a-1', 'H-1'],
+        oldCopy: (id) => ({ resourceType: 'Custom::Old', dependencies: id === 'a-1' ? ['H'] : [] }),
+      });
+      expect(deletes()).toEqual(['delete Replaced']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept']);
+      expect(result.actualCounts['deleteSkipped']).toBe(1);
+      expect(listed(result).sort()).toEqual(['H-1', 'a-1']);
+    });
+
     it('goes last when nothing it uses is recorded', async () => {
       const result = await deploy(makeEngine(), {
         removed: ['Other', 'Pol', 'Third'],
