@@ -15,6 +15,7 @@ import {
   aliasesOf,
   movedIdReaders,
   namesCopy,
+  provesCopy,
   type CopyRef,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
@@ -154,20 +155,30 @@ const copyOf = (target: GatedDeleteTarget): CopyRef & { logicalId: string } => (
   ...(target.provisionedBy !== undefined && { provisionedBy: target.provisionedBy }),
 });
 
-/** The only removal from the registry: AWS no longer holds that resource, under any logical id. */
-function retire(registry: DeleteRegistry, target: CopyRef, onlyOf?: string): void {
+/**
+ * The only removal from the registry: AWS no longer holds that copy. Its own logical id's entry of
+ * that id and type goes; another logical id's only on a proven scope (`provesCopy`), unless
+ * `ownOnly`.
+ */
+function retire(
+  registry: DeleteRegistry,
+  target: CopyRef & { readonly logicalId: string },
+  ownOnly = false
+): void {
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
-    if (onlyOf !== undefined && r.logicalId !== onlyOf) continue;
-    if (r.attempt === undefined && r.saved === undefined && namesCopy(r.record, target)) {
-      registry.leftLiveReaders.splice(i, 1);
-    }
+    if (r.attempt !== undefined || r.saved !== undefined) continue;
+    const gone =
+      r.logicalId === target.logicalId
+        ? namesCopy(r.record, target)
+        : !ownOnly && provesCopy(r.record, target);
+    if (gone) registry.leftLiveReaders.splice(i, 1);
   }
 }
 
 /** A delete answered gone (NotFound), or a provider's own replacement deleted the old copy. */
-export function confirmGone(registry: DeleteRegistry, target: CopyRef): void {
-  retire(registry, target);
+export function confirmGone(registry: DeleteRegistry, logicalId: string, target: CopyRef): void {
+  retire(registry, { ...target, logicalId });
 }
 
 /** Only a delete that removed the copy: not a skip, a hand-over, or a part left in place. */
@@ -269,7 +280,7 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
       // The copy the record named is gone: another resource, maybe another logical id's, holds
       // the name now, so only this logical id's entries go.
       if (oldCopyGoneCause(error, target.resourceType) !== undefined) {
-        retire(registry, copyOf(target), target.logicalId);
+        retire(registry, copyOf(target), true);
       }
       throw error;
     }

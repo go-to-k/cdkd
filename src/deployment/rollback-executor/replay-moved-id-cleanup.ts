@@ -29,7 +29,7 @@ import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } f
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
-import { mayNameCopy, namesCopy, type CopyRef } from './registry-identity.js';
+import { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -288,8 +288,8 @@ export function leftLiveCopyReaders(
     namesNone: readonly CopyRef[] = []
   ): boolean =>
     logicalId !== target.logicalId &&
-    !namesCopy(record, target) &&
-    !namesNone.some((made) => namesCopy(made, target)) &&
+    !provesCopy(record, target) &&
+    !namesNone.some((made) => provesCopy(made, target)) &&
     (unknown || depsOf(record).some((d) => aliases.has(d)));
   const ids = (found: Array<{ logicalId: string }>): string[] =>
     [...new Set(found.map(({ logicalId }) => logicalId))].sort();
@@ -314,13 +314,14 @@ export function leftLiveCopyReaders(
   };
 }
 
-export { mayNameCopy, namesCopy, type CopyRef } from './registry-identity.js';
+export { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
 
 const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
 
 /** One note of one copy: the same logical id naming the same resource. */
+/** Two notes of one copy: its logical id's id and type, scopes not proven different. */
 const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
-  isCopy(a) && isCopy(b) && a.logicalId === b.logicalId && namesCopy(a.record, b.record);
+  isCopy(a) && isCopy(b) && a.logicalId === b.logicalId && mayNameCopy(a.record, b.record);
 
 const depsOf = (record: ResourceState | undefined): string[] =>
   Array.isArray(record?.dependencies)
@@ -328,8 +329,9 @@ const depsOf = (record: ResourceState | undefined): string[] =>
     : [];
 
 /**
- * Adds, in place, each reader not noted yet: every queue of the run shares the array. A note of a
- * copy already there only widens it (annotations, reads); nothing here removes one.
+ * Adds, in place, each reader not noted yet: every queue of the run shares the array. A second
+ * note of a copy only adds to it (dependencies, unknown reads) and keeps only the copies both
+ * notes say it cannot name; nothing here removes a reader.
  */
 export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
   const key = (r: LeftLiveReader): string =>
@@ -338,10 +340,14 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
   for (const reader of readers) {
     const same = isCopy(reader) ? leftLive.find((r) => sameCopy(r, reader)) : undefined;
     if (same !== undefined) {
-      if (reader.byPolicy === true) same.byPolicy = true;
+      // A policy keeps a copy the journal only supposed live, never one a failure already left live:
+      // the policy's own leave-live note (a partial answer) follows it, so it is not cleared.
+      if (reader.byPolicy === true && (same.seeded === true || same.byPolicy === true)) {
+        same.byPolicy = true;
+      }
       if (reader.readsUnknown === true) same.readsUnknown = true;
       const namesNone = (same.namesNone ?? []).filter((c) =>
-        (reader.namesNone ?? []).some((d) => namesCopy(d, c))
+        (reader.namesNone ?? []).some((d) => provesCopy(d, c))
       );
       if (namesNone.length > 0) same.namesNone = namesNone;
       else delete same.namesNone;
@@ -356,13 +362,7 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
       }
       continue;
     }
-    if (seen.has(key(reader))) {
-      // The same note again, or a copy no identity proves (a masked bag): widen, never drop.
-      const twin = leftLive.find((r) => key(r) === key(reader));
-      if (twin !== undefined && reader.readsUnknown === true) twin.readsUnknown = true;
-      if (twin !== undefined && reader.byPolicy === undefined) delete twin.byPolicy;
-      continue;
-    }
+    if (seen.has(key(reader))) continue;
     seen.add(key(reader));
     leftLive.push(reader);
   }
@@ -593,7 +593,7 @@ export function movedIdReaders(
     })),
     ...leftLive
       .filter(
-        (left) => movedCopy === undefined || !(isCopy(left) && namesCopy(left.record, movedCopy))
+        (left) => movedCopy === undefined || !(isCopy(left) && provesCopy(left.record, movedCopy))
       )
       .map((left) => ({
         id: left.logicalId,
@@ -601,7 +601,7 @@ export function movedIdReaders(
         any: left.attempt !== undefined,
         unknown:
           !(
-            movedCopy !== undefined && (left.namesNone ?? []).some((c) => namesCopy(c, movedCopy))
+            movedCopy !== undefined && (left.namesNone ?? []).some((c) => provesCopy(c, movedCopy))
           ) &&
           (left.readsUnknown === true || (isCopy(left) && dependsOnIt(left.record))),
       })),

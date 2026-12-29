@@ -394,7 +394,7 @@ export async function replayFailedOperationsUnbound(
               break;
             }
             if (verdict === 'gone') {
-              confirmGone(options.movedIdCleanups, failedCopyOf(op));
+              confirmGone(options.movedIdCleanups, op.logicalId, failedCopyOf(op));
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`
               );

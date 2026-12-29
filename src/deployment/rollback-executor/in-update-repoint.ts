@@ -144,6 +144,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       retains
         ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
         : repoint,
+      logicalId,
       current,
       input.hooks
     ),
@@ -153,6 +154,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
 /** A replacement the provider finished deleted the record's copy: its entry goes. */
 function confirmingDelete(
   repoint: RevertRepoint,
+  logicalId: string,
   current: ResourceState,
   queue: MovedIdCleanupQueue
 ): RevertRepoint {
@@ -164,7 +166,7 @@ function confirmingDelete(
       result.oldPhysicalIdLeftForCleanup !== true &&
       result.physicalId !== current.physicalId
     ) {
-      confirmGone(queue, current);
+      confirmGone(queue, logicalId, current);
     }
     return result;
   };

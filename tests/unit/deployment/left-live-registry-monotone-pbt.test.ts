@@ -17,15 +17,16 @@ import type { ResourceState } from '../../../src/types/state.js';
 const STAGE = 'AWS::ApiGateway::Stage';
 const SSM = 'AWS::SSM::Parameter';
 const IDS = ['A', 'B', 'C', 'D'];
-// Two stages of one name on two APIs, one whose API is unreadable, and two plain resources: five
+// Two stages of one name on two APIs, one whose API is masked, and two plain resources: five
 // resources, three ids. An unreadable scope is never proven to be another resource.
 const RESOURCES = [
   { physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: 'api-1' } },
   { physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: 'api-2' } },
-  { physicalId: 'prod', resourceType: STAGE, properties: { StageName: 'prod' } },
+  { physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: '***' } },
   { physicalId: 'p-1', resourceType: SSM, properties: {} },
   { physicalId: 'p-2', resourceType: SSM, properties: {} },
 ];
+const MASKED = 2;
 const resource = fc.integer({ min: 0, max: RESOURCES.length - 1 });
 
 const record = (index: number, dependencies: string[]): ResourceState => ({
@@ -72,7 +73,7 @@ describe('the registry reads and matches monotonically (#9651)', () => {
           (c) =>
             c.logicalId !== target.logicalId &&
             c.resource !== target.resource &&
-            records[c.logicalId] !== c.resource &&
+            (records[c.logicalId] !== c.resource || c.resource === MASKED) &&
             (c.unknown || (c.reads.includes(target.resource) && namedBy(target.resource).length > 0))
         );
         for (const kind of ['new-copy', 'created', 'failed-create'] as const) {
@@ -92,9 +93,9 @@ describe('the registry reads and matches monotonically (#9651)', () => {
           leftLiveReaders: copies.map((c) => ({ logicalId: c.logicalId, record: record(c.resource, []) })),
           pending: [],
         };
-        confirmGone(registry, RESOURCES[target.resource]!);
-        // The unscoped stage's own bag proves itself; it is never proven the scoped ones.
-        const proven = (index: number): boolean => index === target.resource;
+        confirmGone(registry, target.logicalId, RESOURCES[target.resource]!);
+        // A masked API never proves the stage, not even its own: it is never let go.
+        const proven = (index: number): boolean => index === target.resource && index !== MASKED;
         expect(registry.leftLiveReaders.map((r) => r.record)).toEqual(
           copies.filter((c) => !proven(c.resource)).map((c) => record(c.resource, []))
         );

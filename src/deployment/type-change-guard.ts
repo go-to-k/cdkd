@@ -61,77 +61,56 @@ export function equalIdNamesDifferentResources(input: {
   return oldDb !== newDb;
 }
 
+/** The values scoping an equal-id type's id, as recorded; undefined for a type whose id is whole. */
+export function equalIdScopeOf(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): unknown[] | undefined {
+  const connection = properties?.['ConnectionInput'] as Record<string, unknown> | undefined;
+  if (resourceType === 'AWS::Lambda::Permission') return [properties?.['FunctionName']];
+  if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
+    return [
+      ingressRuleSourceKey(properties),
+      ...[
+        'SourceSecurityGroupName',
+        'SourceSecurityGroupId',
+        'CidrIp',
+        'CidrIpv6',
+        'SourcePrefixListId',
+      ].map((key) => properties?.[key]),
+    ];
+  }
+  if (resourceType === 'AWS::Scheduler::Schedule') return [properties?.['GroupName'] ?? 'default'];
+  if (resourceType === 'AWS::Glue::Table') return [properties?.['DatabaseName']];
+  if (resourceType === 'AWS::Glue::Connection')
+    return [properties?.['CatalogId'], connection?.['Name']];
+  const parentKey = STAGE_PARENT_KEYS[resourceType];
+  return parentKey === undefined ? undefined : [properties?.[parentKey]];
+}
+
 /** Whether a value scoping an equal-id type's id is recorded but unreadable (masked). */
 export function equalIdScopeHidden(
   resourceType: string,
   properties: Record<string, unknown> | undefined
 ): boolean {
-  const connection = properties?.['ConnectionInput'] as Record<string, unknown> | undefined;
-  const scopes: unknown[] =
-    resourceType === 'AWS::Lambda::Permission'
-      ? [properties?.['FunctionName']]
-      : resourceType === 'AWS::EC2::SecurityGroupIngress'
-        ? [
-            ingressRuleSourceKey(properties),
-            ...[
-              'SourceSecurityGroupName',
-              'SourceSecurityGroupId',
-              'CidrIp',
-              'CidrIpv6',
-              'SourcePrefixListId',
-            ].map((key) => properties?.[key]),
-          ]
-        : resourceType === 'AWS::Scheduler::Schedule'
-          ? [properties?.['GroupName']]
-          : resourceType === 'AWS::Glue::Table'
-            ? [properties?.['DatabaseName']]
-            : resourceType === 'AWS::Glue::Connection'
-              ? [properties?.['CatalogId'], connection?.['Name']]
-              : STAGE_PARENT_KEYS[resourceType] !== undefined
-                ? [properties?.[STAGE_PARENT_KEYS[resourceType]!]]
-                : [];
-  return scopes.some((scope) => typeof scope === 'string' && !isUsableIdentityValue(scope));
+  return (equalIdScopeOf(resourceType, properties) ?? []).some(
+    (scope) => typeof scope === 'string' && !isUsableIdentityValue(scope)
+  );
 }
 
-/**
- * The opposite polarity of `equalIdNamesDifferentResources`: true only when the id's scope is
- * known on both sides and agrees, so an unreadable or masked scope never proves one resource.
- */
-export function equalIdScopesAgree(input: {
-  resourceType: string;
-  physicalId: string | undefined;
-  oldProperties: Record<string, unknown> | undefined;
-  newProperties: Record<string, unknown> | undefined;
-  oldLayer?: 'sdk' | 'cc-api' | undefined;
-  newLayer?: 'sdk' | 'cc-api' | undefined;
-}): boolean {
-  const { resourceType: type, oldProperties: a, newProperties: b } = input;
-  if (type === 'AWS::Glue::Connection') {
-    return (input.oldLayer === 'cc-api') === (input.newLayer === 'cc-api');
-  }
-  if (!EQUAL_ID_HOOK_TYPES.has(type)) return true;
-  const agree = (x: unknown, y: unknown): boolean =>
-    isUsableIdentityValue(x) && isUsableIdentityValue(y) && x === y;
-  if (type === 'AWS::Lambda::Permission') {
-    const name = (props: Record<string, unknown> | undefined): string | undefined => {
-      const fn = props?.['FunctionName'];
-      return isUsableIdentityValue(fn) ? parseLambdaFunctionAddress(fn)?.name : undefined;
-    };
-    return agree(name(a), name(b));
-  }
-  if (type === 'AWS::EC2::SecurityGroupIngress') {
-    return agree(ingressRuleSourceKey(a), ingressRuleSourceKey(b));
-  }
-  if (type === 'AWS::Scheduler::Schedule') {
-    // An empty bag may be a fallback that knows nothing: only a bag read from AWS defaults.
-    if (a === undefined || b === undefined) return false;
-    if (Object.keys(a).length === 0 || Object.keys(b).length === 0) return false;
-    const group = (props: Record<string, unknown>): unknown => props['GroupName'] ?? 'default';
-    return agree(group(a), group(b));
-  }
-  const parentKey = STAGE_PARENT_KEYS[type];
-  if (parentKey !== undefined) return agree(a?.[parentKey], b?.[parentKey]);
-  return agree(a?.['DatabaseName'], b?.['DatabaseName']);
+/** Whether both scopes are recorded, readable and equal: the only proof two copies are one. */
+export function equalIdScopesProven(
+  resourceType: string,
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined
+): boolean {
+  const left = equalIdScopeOf(resourceType, a);
+  const right = equalIdScopeOf(resourceType, b);
+  if (left === undefined || right === undefined) return true;
+  const known = (scope: unknown[]): boolean =>
+    scope.some((v) => v !== undefined) &&
+    scope.every((v) => v === undefined || isUsableIdentityValue(v));
+  return known(left) && known(right) && JSON.stringify(left) === JSON.stringify(right);
 }
 
 /**

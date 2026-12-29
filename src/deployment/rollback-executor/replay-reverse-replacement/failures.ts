@@ -17,7 +17,7 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import type { ResourceState } from '../../../types/state.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from '../replay-moved-id-cleanup.js';
-import { equalIdNamesDifferentResources, equalIdScopesAgree } from '../../type-change-guard.js';
+import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import { seedCreated } from '../left-live-seed.js';
 
 export interface MarkedRecreateScope {
@@ -86,32 +86,28 @@ export async function deleteMarkedRecreate(
     properties: s.properties ?? {},
     dependencies: s.op.previousState?.dependencies ?? [],
   };
-  // Kept, never deleted, while a record may hold the id (scopes not proven different); and in the
-  // registry too unless that record is proven the same resource.
+  // A create this rollback issued: in the registry until a confirmed delete, and never deleted
+  // here while a record may hold its id (scopes not proven different).
+  seedCreated(s.movedIdCleanups, s.op.logicalId, made);
   const route = s.op.previousState?.provisionedBy;
-  const scopes = (r: ResourceState) => ({
-    resourceType: s.oldType,
-    physicalId: madeId,
-    oldProperties: r.properties,
-    newProperties: made.properties,
-    oldLayer: r.provisionedBy,
-    newLayer: route,
-  });
-  const holders = Object.values(s.stateResources).filter(
-    (r) =>
-      r?.resourceType === s.oldType &&
-      typeof r.physicalId === 'string' &&
-      samePhysicalId(s.oldType, r.physicalId, madeId) &&
-      !equalIdNamesDifferentResources(scopes(r))
-  );
-  if (holders.length > 0) {
-    if (!holders.some((r) => equalIdScopesAgree(scopes(r)))) {
-      seedCreated(s.movedIdCleanups, s.op.logicalId, made);
-    }
+  if (
+    Object.values(s.stateResources).some(
+      (r) =>
+        r?.resourceType === s.oldType &&
+        typeof r.physicalId === 'string' &&
+        samePhysicalId(s.oldType, r.physicalId, madeId) &&
+        !equalIdNamesDifferentResources({
+          resourceType: s.oldType,
+          physicalId: madeId,
+          oldProperties: r.properties,
+          newProperties: made.properties,
+          oldLayer: r.provisionedBy,
+          newLayer: route,
+        })
+    )
+  ) {
     return false;
   }
-  // A create this rollback issued: in the registry until a confirmed delete.
-  seedCreated(s.movedIdCleanups, s.op.logicalId, made);
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
     s.noteKnown?.(madeId);
     noteLeftLiveCopy(s.movedIdCleanups, s.op.logicalId, made, 'policy');

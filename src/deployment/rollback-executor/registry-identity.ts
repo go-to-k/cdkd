@@ -1,50 +1,60 @@
 import type { ResourceState } from '../../types/state.js';
-import { namesSameResource } from '../superseded-resources.js';
 import {
   EQUAL_ID_HOOK_TYPES,
   equalIdScopeHidden,
-  equalIdScopesAgree,
+  equalIdScopesProven,
 } from '../type-change-guard.js';
+import { namesSameResource } from '../superseded-resources.js';
 
 /** A copy as the registry knows it: the resource it names, its scope from `properties`. */
 export type CopyRef = Pick<ResourceState, 'physicalId' | 'resourceType'> &
   Partial<Pick<ResourceState, 'properties' | 'provisionedBy'>>;
 
-/**
- * The registry's identity: the AWS resource (type, physical id, id scope), never the logical id or
- * the row that noted it. `namesCopy` answers true only when that is proven (it may let a copy go,
- * merge two, or count one recorded); `mayNameCopy` also when the scope is unknown (it only adds a
- * reader).
- */
-// Two empty bags of a type whose id is shared prove nothing: either may be a fallback.
-const sameBag = (a: ResourceState, b: CopyRef): boolean =>
-  (a.provisionedBy === 'cc-api') === (b.provisionedBy === 'cc-api') &&
-  !(
-    (EQUAL_ID_HOOK_TYPES.has(a.resourceType) || a.resourceType === 'AWS::Glue::Connection') &&
-    Object.keys(a.properties ?? {}).length === 0
-  ) &&
-  // A masked scope hides which resource it was: two such bags prove nothing either.
-  !equalIdScopeHidden(a.resourceType, a.properties) &&
-  JSON.stringify(a.properties ?? {}) === JSON.stringify(b.properties ?? {});
+const isRecord = (value: unknown): value is ResourceState =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as ResourceState).physicalId === 'string' &&
+  (value as ResourceState).physicalId !== '';
 
+// A bag with nothing in it may be a fallback that knows nothing: it tells no copy apart.
+const scopeless = (copy: CopyRef): boolean =>
+  (EQUAL_ID_HOOK_TYPES.has(copy.resourceType) || copy.resourceType === 'AWS::Glue::Connection') &&
+  Object.keys(copy.properties ?? {}).length === 0;
+
+/**
+ * The registry's identity: a copy is its logical id's physical id of a type; an id scope only tells
+ * two copies apart, never proves them one.
+ * - `mayNameCopy`: the same id and type, scopes not proven different. It merges two notes of one
+ *   logical id, and adds readers.
+ * - `namesCopy`: that, with no scope masked on either side. Under the same logical id it is the
+ *   copy (it lets the entry go, or counts it recorded); a masked scope keeps holding.
+ * - `provesCopy`: under another logical id, only readable, equal scopes prove the same resource
+ *   (it lets that entry go too, or stops it reading its own resource).
+ */
 export function mayNameCopy(record: unknown, copy: CopyRef): boolean {
-  if (typeof record !== 'object' || record === null) return false;
-  const named = record as ResourceState;
-  if (typeof named.physicalId !== 'string' || named.physicalId === '') return false;
-  return namesSameResource(named, copy as ResourceState);
+  if (!isRecord(record)) return false;
+  if (record.physicalId !== copy.physicalId || record.resourceType !== copy.resourceType) {
+    return false;
+  }
+  return scopeless(record) || scopeless(copy) || namesSameResource(record, copy as ResourceState);
 }
 
 export function namesCopy(record: unknown, copy: CopyRef): boolean {
-  if (!mayNameCopy(record, copy)) return false;
-  const named = record as ResourceState;
-  // A bag equal to its own record names the same resource, readable scope or not.
-  if (named === copy || sameBag(named, copy)) return true;
-  return equalIdScopesAgree({
-    resourceType: named.resourceType,
-    physicalId: named.physicalId,
-    oldProperties: named.properties,
-    newProperties: copy.properties,
-    oldLayer: named.provisionedBy,
-    newLayer: copy.provisionedBy,
-  });
+  return (
+    mayNameCopy(record, copy) &&
+    !equalIdScopeHidden(
+      (record as ResourceState).resourceType,
+      (record as ResourceState).properties
+    ) &&
+    !equalIdScopeHidden(copy.resourceType, copy.properties)
+  );
+}
+
+export function provesCopy(record: unknown, copy: CopyRef): boolean {
+  return (
+    namesCopy(record, copy) &&
+    equalIdScopesProven(copy.resourceType, (record as ResourceState).properties, copy.properties) &&
+    (copy.resourceType !== 'AWS::Glue::Connection' ||
+      ((record as ResourceState).provisionedBy === 'cc-api') === (copy.provisionedBy === 'cc-api'))
+  );
 }

@@ -23,7 +23,9 @@ import {
   type LeftLiveReader,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { journaledReads } from '../../../src/deployment/deploy-engine/execute/helpers.js';
-import { equalIdScopeHidden, equalIdScopesAgree } from '../../../src/deployment/type-change-guard.js';
+import { deleteMarkedRecreate } from '../../../src/deployment/rollback-executor/replay-reverse-replacement/failures.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { equalIdScopeHidden } from '../../../src/deployment/type-change-guard.js';
 import { seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
 import {
   replayFailedOperations,
@@ -132,30 +134,33 @@ describe('a copy no record names reads anything (#9651)', () => {
     expect(queue.leftLiveReaders).toEqual([
       expect.objectContaining({ logicalId: 'X', readsUnknown: true, record: expect.objectContaining({ resourceType: 'AWS::SQS::Queue' }) }),
     ]);
-    // An in-place update's copy is the previous record's resource: nothing new to seed, whatever
-    // scope the attempt sent, or with no attempted bag at all.
+    // An in-place update's copy is its record's resource: seeded as that record, which records it,
+    // so it holds nothing, whatever scope the attempt sent or with no attempted bag at all.
+    const inPlaceState = { X: rec('same-name', {}, [], 'AWS::SNS::Topic') };
     const inPlace = { leftLiveReaders: [] as LeftLiveReader[] };
-    seedMayBeLive(inPlace, {}, { failed: [{ ...failed, resourceType: 'AWS::SNS::Topic' }] });
-    expect(inPlace.leftLiveReaders).toEqual([]);
+    seedMayBeLive(inPlace, inPlaceState, { failed: [{ ...failed, resourceType: 'AWS::SNS::Topic' }] });
+    expect(held('new-copy', { ...inPlace, pending: [], records: inPlaceState }, 'U', 'u-1')).toEqual([]);
+    const prevPermission = rec('perm-1', { FunctionName: 'fn-old' }, ['Fn'], 'AWS::Lambda::Permission');
     const permission = (attempted?: Record<string, unknown>): FailedOperation => ({
       logicalId: 'P',
       changeType: 'UPDATE',
       resourceType: 'AWS::Lambda::Permission',
       provisionedBy: 'sdk',
       physicalId: 'perm-1',
-      previousState: rec('perm-1', { FunctionName: 'fn-old' }, ['Fn'], 'AWS::Lambda::Permission'),
+      previousState: prevPermission,
       reads: ['Fn'],
       ...(attempted !== undefined && { attemptedProperties: attempted }),
     });
+    const permissionState = { P: prevPermission };
     for (const attempted of [{ FunctionName: 'fn-old', Action: 'x' }, undefined]) {
       const queue = { leftLiveReaders: [] as LeftLiveReader[] };
-      seedMayBeLive(queue, {}, { failed: [permission(attempted)] });
-      expect(queue.leftLiveReaders).toEqual([]);
+      seedMayBeLive(queue, permissionState, { failed: [permission(attempted)] });
+      expect(held('new-copy', { ...queue, pending: [], records: permissionState }, 'Fn', 'fn-new')).toEqual([]);
     }
     // An attempt that proves another scope under the same id is a copy its replacement made.
     const moved = { leftLiveReaders: [] as LeftLiveReader[] };
-    seedMayBeLive(moved, {}, { failed: [permission({ FunctionName: 'fn-new' })] });
-    expect(held('new-copy', { ...moved, pending: [] }, 'Fn', 'fn-new')).toEqual(['P']);
+    seedMayBeLive(moved, permissionState, { failed: [permission({ FunctionName: 'fn-new' })] });
+    expect(held('new-copy', { ...moved, pending: [], records: permissionState }, 'Fn', 'fn-new')).toEqual(['P']);
   });
 });
 
@@ -170,7 +175,7 @@ describe('a copy is the AWS resource, not the row that noted it (#9651)', () => 
       { logicalId: 'S', record: stage('api-b', ['B']) },
     ]);
     expect(leftLive).toHaveLength(2);
-    confirmGone({ leftLiveReaders: leftLive, pending: [] }, stage('api-a'));
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, 'S', stage('api-a'));
     expect(leftLive.map((r) => r.record.properties['RestApiId'])).toEqual(['api-b']);
   });
 
@@ -183,7 +188,7 @@ describe('a copy is the AWS resource, not the row that noted it (#9651)', () => 
       ],
       pending: [],
     };
-    confirmGone(registry, rec('shared'));
+    confirmGone(registry, 'X', rec('shared'));
     expect(registry.leftLiveReaders.map((r) => r.logicalId)).toEqual(['K']);
   });
 
@@ -497,18 +502,21 @@ describe('the registry widens on a merge, and only a proven identity narrows it 
     expect(leftLive[0]!.namesNone).toBeUndefined();
   });
 
-  it('a stage with no readable API is never proven to be another: kept, unmerged, still a reader', () => {
+  it('a stage of one logical id with no readable API is the same copy as its known note; a masked one is never let go', () => {
     const leftLive: LeftLiveReader[] = [];
     noteLeftLive(leftLive, [
-      { logicalId: 'S', record: stage(undefined, ['T']) },
-      { logicalId: 'S', record: stage('api-a', ['T']) },
+      { logicalId: 'S', record: stage(undefined, ['A']) },
+      { logicalId: 'S', record: stage('api-a', ['B']) },
     ]);
-    expect(leftLive).toHaveLength(2);
-    confirmGone({ leftLiveReaders: leftLive, pending: [] }, stage('api-a'));
-    expect(leftLive.map((r) => r.record.properties['RestApiId'])).toEqual([undefined]);
-    // Its delete under another logical id does not take the scope-less copy for itself.
-    const registry: DeleteRegistry = { leftLiveReaders: [{ logicalId: 'L', record: stage('***', ['B']) }], pending: [] };
-    expect(registryHolders({ kind: 'new-copy', logicalId: 'B', physicalId: 'prod', resourceType: STAGE, properties: { RestApiId: 'api-b' } }, registry).leftLive).toEqual(['L']);
+    // One copy, reading what either note says.
+    expect(leftLive).toHaveLength(1);
+    expect(leftLive[0]!.record.dependencies).toEqual(['A', 'B']);
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, 'S', stage('api-a'));
+    expect(leftLive).toEqual([]);
+    // A masked API is never proven the deleted one, so its entry stays (the accepted over-hold).
+    const masked: LeftLiveReader[] = [{ logicalId: 'S', record: stage('***', ['A']) }];
+    confirmGone({ leftLiveReaders: masked, pending: [] }, 'S', stage('***'));
+    expect(masked).toHaveLength(1);
   });
 
   it("a listed row of another logical id does not record a copy", () => {
@@ -676,7 +684,7 @@ describe('round 8: provenance and identity edges (#9651)', () => {
       { logicalId: 'S', record: masked(['F1']) },
       { logicalId: 'S', record: masked(['F2']) },
     ]);
-    confirmGone({ leftLiveReaders: leftLive, pending: [] }, masked([]));
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, 'S', masked([]));
     expect(leftLive.length).toBeGreaterThan(0);
   });
 
@@ -759,25 +767,13 @@ describe('round 9: unproven scopes stay apart (#9651)', () => {
   const stage = (api: string, deps: string[] = []): ResourceState =>
     rec('prod', { RestApiId: api, StageName: 'prod' }, deps, STAGE);
 
-  it("a masked copy seeded beside a known stage keeps its own scope, so the known one's delete leaves it", () => {
+  it("a copy whose journal masks its stage's API is its logical id's recorded stage, and never takes another's bag", () => {
     const queue = { leftLiveReaders: [] as LeftLiveReader[] };
     const state = { S: stage('api-1', ['T']) };
     seedMayBeLive(queue, state, {
       completed: [{ logicalId: 'S', changeType: 'CREATE', resourceType: STAGE, physicalId: 'prod', properties: { RestApiId: '***', StageName: 'prod' }, reads: ['T'] }],
     });
-    confirmGone(queue as DeleteRegistry & { pending: [] }, stage('api-1'));
-    expect(queue.leftLiveReaders).toHaveLength(1);
-  });
-
-  it('two empty schedule bags prove no group', () => {
-    const input = (a: Record<string, unknown>, b: Record<string, unknown>) => ({
-      resourceType: 'AWS::Scheduler::Schedule',
-      physicalId: 's',
-      oldProperties: a,
-      newProperties: b,
-    });
-    expect(equalIdScopesAgree(input({}, {}))).toBe(false);
-    expect(equalIdScopesAgree(input({ ScheduleExpression: 'rate(1 day)' }, { ScheduleExpression: 'x' }))).toBe(true);
+    expect(queue.leftLiveReaders.map((r) => r.record)).toEqual([state.S]);
   });
 
   it('a second note of an identical masked copy widens it rather than being dropped', () => {
@@ -813,22 +809,21 @@ describe('round 9: the cleanup reads aliases, and empty bags prove nothing (#965
     expect(logger.warn.mock.calls.map((c) => String(c[0])).some((l) => l.includes('L still reads it'))).toBe(true);
   });
 
-  it('two empty bags of an equal-id type never merge or retire each other', () => {
+  it('two notes of one logical id with empty equal-id bags are one copy reading both', () => {
     const empty = (deps: string[]): ResourceState => rec('prod', {}, deps, STAGE);
     const leftLive: LeftLiveReader[] = [];
     noteLeftLive(leftLive, [
       { logicalId: 'S', record: empty(['A']) },
       { logicalId: 'S', record: empty(['B']) },
     ]);
-    expect(leftLive).toHaveLength(2);
-    confirmGone({ leftLiveReaders: leftLive, pending: [] }, empty([]));
-    expect(leftLive).toHaveLength(2);
+    expect(leftLive).toHaveLength(1);
+    expect(leftLive[0]!.record.dependencies).toEqual(['A', 'B']);
   });
 
   it('a stage with a masked description but a readable API is still its own record', () => {
     const bag = { RestApiId: 'api-1', StageName: 'prod', Description: '***' };
     const leftLive: LeftLiveReader[] = [{ logicalId: 'S', record: rec('prod', bag, ['T'], STAGE) }];
-    confirmGone({ leftLiveReaders: leftLive, pending: [] }, rec('prod', bag, [], STAGE));
+    confirmGone({ leftLiveReaders: leftLive, pending: [] }, 'S', rec('prod', bag, [], STAGE));
     expect(leftLive).toEqual([]);
   });
 });
@@ -841,5 +836,103 @@ describe('round 10: a masked scope is hidden wherever it is recorded (#9651)', (
     expect(equalIdScopeHidden(ingress, { SourceSecurityGroupName: 'legacy' })).toBe(false);
     expect(equalIdScopeHidden('AWS::Glue::Connection', { CatalogId: '1', ConnectionInput: { Name: '***' } })).toBe(true);
     expect(equalIdScopeHidden(STAGE, { RestApiId: 'api-1', Description: '***' })).toBe(false);
+  });
+});
+
+describe('structural: a copy is its logical id\'s id and type, and a merge only adds readers (#9651)', () => {
+  const stage = (api: string | undefined, deps: string[] = [], extra: Record<string, unknown> = {}): ResourceState =>
+    rec('prod', { StageName: 'prod', ...(api !== undefined && { RestApiId: api }), ...extra }, deps, STAGE);
+  const createOp = (properties: Record<string, unknown>, reads?: string[]): CompletedOperation => ({
+    logicalId: 'S',
+    changeType: 'CREATE',
+    resourceType: STAGE,
+    physicalId: 'prod',
+    properties,
+    ...(reads !== undefined && { reads }),
+  });
+
+  it('a copy beside its own record is seeded as that record, whatever bag its journal holds', () => {
+    for (const [bag, reads] of [[{}, ['T']], [{ RestApiId: '***', StageName: 'prod' }, undefined]] as const) {
+      const state = { S: stage('api-1', ['T']) };
+      const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+      seedMayBeLive(queue, state, { completed: [createOp(bag, reads as string[] | undefined)] });
+      expect(queue.leftLiveReaders.map((r) => r.record)).toEqual([state.S]);
+      expect(queue.leftLiveReaders[0]!.record).toBe(state.S);
+    }
+  });
+
+  it('a failed same-name stage UPDATE over a masked API still reads what it journaled', () => {
+    const prev = stage('***', ['Old']);
+    const state = { S: prev };
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, state, {
+      failed: [{ logicalId: 'S', changeType: 'UPDATE', resourceType: STAGE, provisionedBy: 'sdk', physicalId: 'prod', previousState: prev, attemptedProperties: { RestApiId: '***', StageName: 'prod' }, reads: ['New'] }],
+    });
+    expect(held('created', { ...queue, pending: [], records: state }, 'New', 'new-1')).toEqual(['S']);
+  });
+
+  it("a completed delete-first replacement under the same id beside the dead record still reads what it journaled", () => {
+    const dead = rec('x', {}, ['Old']);
+    const state = { X: dead };
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, state, {
+      completed: [{ logicalId: 'X', changeType: 'UPDATE', resourceType: SSM, physicalId: 'x', properties: {}, previousState: dead, wasReplaced: true, oldResourceRetained: false, oldDeletedBeforeCreate: true, reads: ['U'] }],
+    });
+    expect(held('created', { ...queue, pending: [], records: state }, 'U', 'u-1')).toEqual(['X']);
+  });
+
+  it('a second note of a masked copy keeps only the exclusions both notes make, and drops `seeded`', () => {
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [{ logicalId: 'X', seeded: true, record: stage('***', ['R']), namesNone: [rec('r-new')] }]);
+    noteLeftLive(leftLive, [{ logicalId: 'X', record: stage('***', ['R']) }]);
+    expect(leftLive).toHaveLength(1);
+    expect(leftLive[0]!.namesNone).toBeUndefined();
+    expect(leftLive[0]!.seeded).toBeUndefined();
+    expect(held('new-copy', { leftLiveReaders: leftLive, pending: [] }, 'R', 'r-new')).toEqual(['X']);
+  });
+
+  it('a copy noted left live by a failure is not made a policy copy by a later policy note', () => {
+    const leftLive: LeftLiveReader[] = [];
+    noteLeftLive(leftLive, [{ logicalId: 'L', record: rec('l-1', {}, ['T']) }]);
+    noteLeftLive(leftLive, [{ logicalId: 'L', record: rec('l-1', {}, ['T']), byPolicy: true }]);
+    expect(held('new-copy', { leftLiveReaders: leftLive, pending: [] })).toEqual(['L']);
+  });
+
+  it('an empty schedule bag under another logical id may be the target, so a copy reads through it', () => {
+    const schedule = (props: Record<string, unknown>): ResourceState => rec('s-1', props, [], 'AWS::Scheduler::Schedule');
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [{ logicalId: 'L', record: rec('l-1', {}, ['A']) }],
+      pending: [],
+      records: { A: schedule({}) },
+    };
+    const target = { kind: 'new-copy' as const, logicalId: 'B', physicalId: 's-1', resourceType: 'AWS::Scheduler::Schedule', properties: { GroupName: 'g' } };
+    expect(registryHolders(target, registry).leftLive).toEqual(['L']);
+  });
+
+  it("a failed re-create's leftover a record may hold is registered and never deleted, under any logical id", async () => {
+    const del = vi.fn(async () => undefined);
+    const queue = { leftLiveReaders: [] as LeftLiveReader[], pending: [] };
+    // Another logical id's record proves the same rule: the leftover is still this copy's to hold.
+    const ingress = { GroupId: 'sg-1', SourceSecurityGroupId: 'sg-src', IpProtocol: 'tcp' };
+    const error = markCreatedBeforeFailure(new Error('boom'), 'I', 'AWS::EC2::SecurityGroupIngress', 'sgr-1');
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const deleted = await deleteMarkedRecreate(error, {
+      op: { logicalId: 'I', changeType: 'UPDATE', resourceType: 'AWS::EC2::SecurityGroupIngress', physicalId: 'sgr-2', previousState: rec('sgr-0', ingress, ['G'], 'AWS::EC2::SecurityGroupIngress') },
+      oldType: 'AWS::EC2::SecurityGroupIngress',
+      provider: { delete: del },
+      properties: ingress,
+      deletionPolicy: undefined,
+      stateResources: { Other: rec('sgr-1', ingress, [], 'AWS::EC2::SecurityGroupIngress') },
+      region: 'us-east-1',
+      logger,
+      mask: (t: string) => t,
+      isInterrupted: () => false,
+      ctx: { region: 'us-east-1', logger },
+      secrets: {},
+      movedIdCleanups: queue,
+    } as never);
+    expect(deleted).toBe(false);
+    expect(del).not.toHaveBeenCalled();
+    expect(queue.leftLiveReaders.map((r) => [r.logicalId, r.record.physicalId])).toEqual([['I', 'sgr-1']]);
   });
 });

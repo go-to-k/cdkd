@@ -1,7 +1,6 @@
 import type { ResourceState } from '../../types/state.js';
 import {
   mayNameCopy,
-  namesCopy,
   noteLeftLive,
   type LeftLiveReader,
   type MovedIdCleanupQueue,
@@ -101,24 +100,19 @@ export function seedMayBeLive(
       ...(namesNone.length > 0 && { namesNone }),
     });
   };
-  // The copy's own record, else the reads its op journaled; a record of another copy says nothing
-  // of what this one reads, and a journal from before the field says nothing at all.
-  // `oldRecord`: the logical id's record may still be the copy it replaced (a delete-first
-  // replacement keeps the id), so it only adds to what the op journaled.
+  // A copy is its logical id's id and type: that logical id's record of it is its record, and what
+  // its op journaled only adds to it. `oldRecord`: the record may be the copy a delete-first
+  // replacement deleted under the same id, so with nothing journaled its reads are unknown.
   const seedCopy = (logicalId: string, copy: Copy, journaled: unknown, oldRecord = false): void => {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
     const known = isReadList(journaled);
-    if (record !== undefined && !oldRecord && namesCopy(record, copy)) seed(logicalId, record);
-    // Its own logical id's record of that id and type, not proven this copy's: it may be either.
-    else if (record !== undefined && mayNameCopy(record, copy)) {
-      // Its own bag keeps its scope (the record's would prove it the record's resource); with no
-      // bag of its own, the record's is all that is known of it.
-      const widened = {
-        ...copy,
-        properties: Object.keys(copy.properties).length > 0 ? copy.properties : record.properties,
-        dependencies: [...new Set([...depsOf(record), ...(known ? journaled : [])])],
-      };
-      seed(logicalId, widened, oldRecord && !known ? { readsUnknown: true } : {});
+    if (record !== undefined && mayNameCopy(record, copy)) {
+      const extra = known ? journaled.filter((id) => !depsOf(record).includes(id)) : [];
+      seed(
+        logicalId,
+        extra.length === 0 ? record : { ...record, dependencies: [...depsOf(record), ...extra] },
+        oldRecord && !known ? { readsUnknown: true } : {}
+      );
     } else if (known) seed(logicalId, { ...copy, dependencies: [...journaled] });
     else seed(logicalId, { ...copy, dependencies: [] }, { readsUnknown: true });
   };
@@ -151,16 +145,8 @@ export function seedMayBeLive(
   for (const op of ops.failed ?? []) {
     if (typeof op.physicalId !== 'string' || op.changeType === 'DELETE') continue;
     const copy = failedCopyOf(op);
-    // A failed UPDATE journals the record's own id: an in-place copy is the previous record's
-    // resource, unless its attempt proves another scope under that id, or the replacement deleted
-    // the old one first and may have left a copy under the id.
-    if (
-      op.changeType === 'UPDATE' &&
-      (op.oldDeletedBeforeCreate !== true || op.forwardCopyLeft === false) &&
-      mayNameCopy(op.previousState, copy)
-    ) {
-      continue;
-    }
+    // A delete-first replacement the journal proves left no copy under the id made nothing.
+    if (op.oldDeletedBeforeCreate === true && op.forwardCopyLeft === false) continue;
     seedCopy(op.logicalId, copy, op.reads, op.oldDeletedBeforeCreate === true);
   }
   noteLeftLive(queue.leftLiveReaders, seeds);

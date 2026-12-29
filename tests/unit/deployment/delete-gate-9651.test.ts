@@ -247,9 +247,9 @@ describe('the registry keys every match on logical id, physical id and type (#96
 
   it("confirming one type's copy gone never lets another type's go", () => {
     const registry: DeleteRegistry = { leftLiveReaders: [copy('AWS::S3::Bucket')], pending: [] };
-    confirmGone(registry, { physicalId: 'same-name', resourceType: 'AWS::SSM::Parameter' });
+    confirmGone(registry, 'X', { physicalId: 'same-name', resourceType: 'AWS::SSM::Parameter' });
     expect(registry.leftLiveReaders).toHaveLength(1);
-    confirmGone(registry, { physicalId: 'same-name', resourceType: 'AWS::S3::Bucket' });
+    confirmGone(registry, 'X', { physicalId: 'same-name', resourceType: 'AWS::S3::Bucket' });
     expect(registry.leftLiveReaders).toHaveLength(0);
   });
 
