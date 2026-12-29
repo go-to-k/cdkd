@@ -3,7 +3,7 @@
    from its properties: the failed deploy moved A's id from a to b, and three
    readers took b -- M, an SSM parameter the deploy updated, N, one it
    created, and F, one whose UPDATE onto b failed after AWS may have taken it
-   (its record still names a).  A's revert answers a again, and the moved-id
+   (its record still names a).  A's revert takes a back (#9713), and the moved-id
    cleanup sends b its Delete once the segment's replay completes.  #9470: the
    cleanup checked only that no record held b as its physical id, so it
    deleted b while a reader whose revert failed, or that `--orphan` left on

@@ -1,3 +1,11 @@
+import {
+  isSegmentSupersededBySuccess,
+  supersededJournalSegmentsOf,
+} from '../types/state/superseded-journal-segments.js';
+import {
+  olderSegmentRestores,
+  segmentsBefore,
+} from './rollback-executor/replay-moved-id-readopt.js';
 import type { RestoredRecords } from '../types/rollback-journal.js';
 import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
@@ -747,6 +755,10 @@ async function revertNestedChildScoped(args: {
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
+      const older = segmentsBefore(journal?.segments ?? [], segment).filter(
+        (kept) => !isSegmentSupersededBySuccess(supersededJournalSegmentsOf(base), kept)
+      );
+      execCtx.restoredByOlderSegment = (copy) => olderSegmentRestores(older, copy);
       const newerIds = newerJournalIds(journal?.segments ?? [], segment, stateResources, (newer) =>
         restoredNow.get(newer)
       );

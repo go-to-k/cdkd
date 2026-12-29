@@ -432,8 +432,19 @@ export function classifyRollbackOp(
     return 'skip-mismatch';
   }
   if (staleInPlaceId(op, current, moves)) return 'refuse-stale-update';
-  if (
-    op.previousState &&
+  // The id moved even where the recorded properties do not show why (a masked or dynamic value).
+  if (movedIdLeftForCleanup(op) && current.physicalId === op.physicalId) return 'revert';
+  if (nothingToRevert(op, current)) {
+    if (templatePoliciesDiffer(current, op.previousState!)) return 'restore-policies';
+    return 'skip-already-done';
+  }
+  if (movedIdLeftForCleanup(op) && current.physicalId !== op.physicalId) return 'skip-mismatch';
+  return 'revert';
+}
+
+export function nothingToRevert(op: CompletedOperation, current: ResourceState): boolean {
+  return (
+    op.previousState !== undefined &&
     deepEqual(
       withoutChildRecordMark(op.resourceType, current.properties),
       withoutChildRecordMark(op.resourceType, op.previousState.properties)
@@ -441,12 +452,7 @@ export function classifyRollbackOp(
     unsettledPropertiesOf(current).size === 0 &&
     (op.nothingSent === true || !maskedValueMoved(current, op.previousState)) &&
     !childMovedUnderSameRow(op, op.previousState)
-  ) {
-    if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';
-    return 'skip-already-done';
-  }
-  if (movedIdLeftForCleanup(op) && current.physicalId !== op.physicalId) return 'skip-mismatch';
-  return 'revert';
+  );
 }
 
 /**

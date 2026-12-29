@@ -1,3 +1,4 @@
+import { dependentsFirst } from './moved-id-cleanup-order.js';
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
@@ -36,7 +37,7 @@ import { attemptCopy, attemptHolds, attemptReadsReader, attemptSpells } from './
 
 export { attemptReader, movedIdReaders } from './moved-id-readers.js';
 
-interface MovedIdCleanup {
+export interface MovedIdCleanup {
   readonly logicalId: string;
   readonly sent: ResourceState;
   readonly provider: ResourceProvider;
@@ -621,27 +622,6 @@ function failureCopyReads(
   ];
 }
 
-// A reader's own moved-off copy goes first, so the id it read is no longer kept for it.
-function dependentsFirst(entries: readonly MovedIdCleanup[]): MovedIdCleanup[] {
-  const out: MovedIdCleanup[] = [];
-  let left = [...entries];
-  while (left.length > 0) {
-    const ready = left.filter(
-      (entry) =>
-        !left.some(
-          (other) =>
-            other !== entry &&
-            Array.isArray(other.sent.dependencies) &&
-            other.sent.dependencies.includes(entry.logicalId)
-        )
-    );
-    const take = ready.length > 0 ? ready : [left[0]!];
-    out.push(...take);
-    left = left.filter((entry) => !take.includes(entry));
-  }
-  return out;
-}
-
 /**
  * Retain (and Snapshot without --skip-final-snapshot) keeps the old id; else record it superseded
  * BEFORE the delete.
@@ -649,7 +629,7 @@ function dependentsFirst(entries: readonly MovedIdCleanup[]): MovedIdCleanup[] {
 export async function queueMovedIdCleanup(
   queue: MovedIdCleanupQueue,
   scope: {
-    ctx: Pick<RollbackExecutorContext, 'logger' | 'skipFinalSnapshot'>;
+    ctx: Pick<RollbackExecutorContext, 'logger' | 'skipFinalSnapshot' | 'restoredByOlderSegment'>;
     result: Pick<RollbackReplayResult, 'warnings'>;
     mask: MaskerFn;
     stateResources: Record<string, ResourceState>;
@@ -714,6 +694,16 @@ export async function queueMovedIdCleanup(
         }
       : undefined;
   if (superseded !== undefined) queue.onSuperseded?.(superseded);
+  if (scope.ctx.restoredByOlderSegment?.(sent) === true) {
+    if (superseded === undefined) noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
+    scope.ctx.logger.info(
+      mask(
+        `  Rollback: ${safe(logicalId)} moved off ${shown}, which is kept: an earlier deploy's ` +
+          `rollback goes back to it`
+      )
+    );
+    return;
+  }
   queue.pending.push({
     logicalId,
     sent,

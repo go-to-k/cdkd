@@ -98,6 +98,7 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
   /** What the handler answers to the rollback Update (default: the Name it is sent). */
   let rollbackAnswer: string | undefined;
   let saved: StackState[];
+  let journaled: unknown[];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -109,6 +110,7 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
     leavesOld = true;
     rollbackAnswer = undefined;
     saved = [];
+    journaled = [];
     provider = {
       create: vi.fn(async (logicalId: string, _type: string, props: Record<string, unknown>) => {
         calls.push(`create ${logicalId} ${String(props['Name'])}`);
@@ -164,6 +166,9 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
           return 'etag';
         }),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
+        appendRollbackJournalSegment: vi.fn(async (...args: unknown[]) => {
+          journaled.push(args.find((a) => (a as { operations?: unknown })?.operations !== undefined));
+        }),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
@@ -197,9 +202,22 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
        * entry it holds) moves to name-1 in the same deploy: a swap.
        */
       swap?: boolean;
+      /** The journal segments of earlier failed deploys. */
+      olderSegments?: unknown[];
+      /** The cleanup phase throws once its deletes ran. */
+      cleanupThrows?: boolean;
     } = {}
   ): Promise<{ updatePartial: number; final: StackState }> {
     const engine = makeEngine(opts.noRollback ?? true, opts.skipFinalSnapshot ?? false);
+    engine.replacementRun.ccCreateSegments = opts.olderSegments as never;
+    if (opts.cleanupThrows === true) {
+      Object.defineProperty(engine.replacementRun, 'refusedOldCopies', {
+        get: () => {
+          throw new Error('cleanup failed');
+        },
+      });
+    }
+    engine.journalSegmentsAtStart = opts.olderSegments as never;
     const template = {
       Parameters: { Secret: { Type: 'String', NoEcho: true } },
       Resources: {
@@ -312,6 +330,110 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
   const oldIdDeletes = (): unknown[][] =>
     vi.mocked(provider.delete).mock.calls.filter((c) => c[1] === 'name-1');
 
+  /** An earlier `--no-rollback` deploy that moved `Res` from `from` to `to`. */
+  const movedSegment = (from: string, to: string) => ({
+    timestamp: 1000,
+    runId: 'run-failed',
+    reason: 'no-rollback-failure',
+    operations: [
+      {
+        logicalId: 'Res',
+        changeType: 'UPDATE',
+        resourceType: CR,
+        physicalId: to,
+        properties: { ServiceToken: TOKEN, Name: to },
+        previousState: {
+          physicalId: from,
+          resourceType: CR,
+          properties: { ServiceToken: TOKEN, Name: from },
+        },
+        wasReplaced: true,
+        oldPhysicalIdLeftForCleanup: true,
+      },
+    ],
+  });
+  const stamps = (): unknown[] => saved.map((s) => s.supersededJournalSegments);
+
+  it("the automatic rollback keeps an id an earlier deploy's journal goes back to (#9713)", async () => {
+    topicFails = true;
+    await expect(
+      deploy({ noRollback: false, olderSegments: [movedSegment('name-2', 'name-1')] })
+    ).rejects.toThrow();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(saved.at(-1)!.resources['Res']!.physicalId).toBe('name-1');
+    expect(saved.at(-1)!.supersededResources?.map((e) => e.state.physicalId)).toEqual(['name-2']);
+  });
+
+  it.each([
+    ['an update of its own', [movedSegment('name-1', 'name-2')]],
+    [
+      'the failed update of a nested stack, whose journal may hold one',
+      [
+        {
+          ...movedSegment('name-1', 'name-2'),
+          operations: [],
+          failedOperations: [
+            { logicalId: 'Child', changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack' },
+          ],
+        },
+      ],
+    ],
+  ])('names older segments superseded in state before it deletes an id: %s (#9713)', async (_n, olderSegments) => {
+    let stampedAtDelete: unknown;
+    vi.mocked(provider.delete).mockImplementation(async () => {
+      stampedAtDelete = stamps().at(-1);
+      return undefined;
+    });
+    await deploy({ carried: true, olderSegments });
+    expect(oldIdDeletes()).toHaveLength(1);
+    expect(stampedAtDelete).toEqual([{ timestamp: 1000, runId: 'run-failed' }]);
+  });
+
+  it('journals that a failed cleanup had sent the old id its Delete (#9713)', async () => {
+    await expect(
+      deploy({ cleanupThrows: true, olderSegments: [movedSegment('name-0', 'name-1')] })
+    ).rejects.toThrow('cleanup failed');
+    expect(oldIdDeletes()).toHaveLength(1);
+    expect(journaled).toMatchObject([
+      {
+        operations: [
+          { logicalId: 'Res', oldPhysicalIdLeftForCleanup: true, oldPhysicalIdDeleteSent: true },
+          { logicalId: 'Topic' },
+        ],
+      },
+    ]);
+    const [segment] = journaled as { operations: Record<string, unknown>[] }[];
+    expect(segment!.operations[1]).not.toHaveProperty('oldPhysicalIdDeleteSent');
+    // The older segments are replayed after all.
+    expect(stamps().at(-1)).toBeUndefined();
+  });
+
+  it('journals no such mark for an old id kept for another record (#9713)', async () => {
+    const other = {
+      physicalId: 'name-1',
+      resourceType: CR,
+      properties: OLD_PROPS,
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    } as ResourceState;
+    await expect(deploy({ cleanupThrows: true, other })).rejects.toThrow('cleanup failed');
+    expect(oldIdDeletes()).toEqual([]);
+    const [segment] = journaled as { operations: Record<string, unknown>[] }[];
+    expect(segment!.operations[0]).toMatchObject({ logicalId: 'Res' });
+    expect(segment!.operations[0]).not.toHaveProperty('oldPhysicalIdDeleteSent');
+  });
+
+  it('costs no such save when no earlier deploy moved an id', async () => {
+    await deploy({ carried: true });
+    const plain = saved.length;
+    saved.length = 0;
+    const other = { ...movedSegment('name-1', 'name-2'), operations: [] };
+    await deploy({ carried: true, olderSegments: [other] });
+    expect(saved).toHaveLength(plain);
+    expect(stamps().filter((s) => s !== undefined)).toEqual([]);
+  });
+
   it('sends the old id a Delete with the OLD properties after every other update', async () => {
     const { updatePartial } = await deploy();
     expect(calls).toEqual([
@@ -364,21 +486,13 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
     ]);
   });
 
-  it('rolls a failed deploy back with an Update to the new id; the old id is never deleted', async () => {
+  it('rolls a failed deploy back to the old id without calling the handler; the old id is never deleted (#9713)', async () => {
     topicFails = true;
     await expect(deploy({ noRollback: false })).rejects.toThrow(/Failed to update resource Topic/);
     expect(oldIdDeletes()).toEqual([]);
-    // go-to-k/cdkd#6120: as CloudFormation, the rollback sends name-2 an
-    // Update with the old properties (never a Create of name-1, which the
-    // handler still holds), and deletes name-2 once the rollback completes.
-    expect(calls.slice(2)).toEqual(['update Res name-2', 'delete Res name-2']);
-    expect(vi.mocked(provider.update).mock.calls.at(-1)?.slice(0, 5)).toEqual([
-      'Res',
-      'name-2',
-      CR,
-      OLD_PROPS,
-      NEW_PROPS,
-    ]);
+    // As CloudFormation: no Create of name-1, which the handler still holds, and no Update, which
+    // may make another object. name-2 is deleted once the rollback completes.
+    expect(calls.slice(2)).toEqual(['delete Res name-2']);
     // The record holds name-1 again, so the entry recorded for it is gone.
     const last = saved.at(-1);
     expect(last?.resources['Res']?.physicalId).toBe('name-1');
@@ -392,15 +506,15 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
     expect(calls.slice(2)).toEqual(['create Res name-1', 'delete Res name-2']);
   });
 
-  it('keeps the old id in state when the rollback Update answers a third id (#6120)', async () => {
+  it('a handler that would answer a third id is not asked: the old id stays recorded, not listed (#9713)', async () => {
     topicFails = true;
     rollbackAnswer = 'name-3';
     await expect(deploy({ noRollback: false })).rejects.toThrow(/Failed to update resource Topic/);
-    expect(calls.slice(2)).toEqual(['update Res name-2', 'delete Res name-2']);
+    expect(calls.slice(2)).toEqual(['delete Res name-2']);
     const last = saved.at(-1);
-    expect(last?.resources['Res']?.physicalId).toBe('name-3');
-    // name-1 is no record's id: the next deploy sends it the Delete.
-    expect(last?.supersededResources?.map((e) => e.state.physicalId)).toEqual(['name-1']);
+    expect(last?.resources['Res']?.physicalId).toBe('name-1');
+    // An entry for name-1 would have the next deploy delete the original object.
+    expect(last?.supersededResources).toBeUndefined();
   });
 
   it('says to delete it manually when a failed deploy leaves an old id it could not record', async () => {
