@@ -225,10 +225,10 @@ if grep -qE "SpotMaxPrice|OnDemandBaseCapacity|BufferingHints.IntervalInSeconds:
   exit 1
 fi
 
-echo "[verify] step 8: a declared member that a refreshed record lacks stays, an undeclared one goes"
+echo "[verify] step 8: a declared member that an accepted record lacks stays, an undeclared one goes"
 aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
   --patch-operations 'op=remove,path=/variables/second' </dev/null >/dev/null
-expect_exit 0 ${CLI} state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes
 aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
   --patch-operations 'op=replace,path=/variables/second,value=b' 'op=replace,path=/variables/oob,value=c' </dev/null >/dev/null
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes

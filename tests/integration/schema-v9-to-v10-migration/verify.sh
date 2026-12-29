@@ -442,14 +442,20 @@ assert_no_plaintext "v10 import"
 echo "==> Phase 7: 'state refresh-observed' under the local binary honours the marker"
 put_control_value "${CONTROL_LIVE_B}"
 
-AWS_REGION="${REGION}" node "${LOCAL_DIST}" state refresh-observed "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes
+REFRESH_OUT="$(AWS_REGION="${REGION}" node "${LOCAL_DIST}" state refresh-observed "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes 2>&1)" || { echo "${REFRESH_OUT}" >&2; exit 1; }
+echo "${REFRESH_OUT}"
+if ! grep -q "1 resource(s) refreshed" <<<"${REFRESH_OUT}"; then
+  echo "FAIL: the control was not the one resource refreshed" >&2
+  exit 1
+fi
 
 fetch_state "v10 refresh-observed"
 assert_version_by_shape "v10 refresh-observed"
 assert_marker "v10 refresh-observed" "${MARKED_LOGICAL_ID}" true
 assert_observed_present "v10 refresh-observed" "${MARKED_LOGICAL_ID}" false
-assert_observed_value "v10 refresh-observed (control)" "${CONTROL_LOGICAL_ID}" "${CONTROL_LIVE_B}"
+# A declared value changed outside cdkd stays as recorded (#9584).
+assert_observed_value "v10 refresh-observed (control)" "${CONTROL_LOGICAL_ID}" "${CONTROL_LIVE_A}"
 assert_no_plaintext "v10 refresh-observed"
 
 echo "==> Phase 8: the DEPLOY-START auto-refresh arm"
