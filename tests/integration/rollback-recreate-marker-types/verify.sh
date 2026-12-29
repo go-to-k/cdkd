@@ -64,8 +64,11 @@ cleanup() {
         --resource-id "table/${TABLE}${index}" --scalable-dimension "dynamodb:${dimension}:WriteCapacityUnits" >/dev/null 2>&1 || true
     done
   done
-  aws dynamodb wait table-exists --table-name "${TABLE}" >/dev/null 2>&1 || true
-  aws dynamodb delete-table --table-name "${TABLE}" >/dev/null 2>&1 || true
+  # The waiter polls a missing table for minutes, so only wait for one that is there.
+  if aws dynamodb describe-table --table-name "${TABLE}" >/dev/null 2>&1; then
+    aws dynamodb wait table-exists --table-name "${TABLE}" >/dev/null 2>&1 || true
+    aws dynamodb delete-table --table-name "${TABLE}" >/dev/null 2>&1 || true
+  fi
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/" --recursive >/dev/null 2>&1 || true
   )
   exit "${rc}"
