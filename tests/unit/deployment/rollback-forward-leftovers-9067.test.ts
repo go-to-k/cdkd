@@ -1266,10 +1266,14 @@ describe('unfinished deploys rolled back one after the other', () => {
       'a whole property': [{ P: { X: '1' } }, {}, { P: { X: '9' } }],
       'a scalar': [{ N: 5 }, {}, { N: 9 }],
     };
-    const undoTwice = async (o: { own: Bag; kept: Bag; failed: Bag; live: Bag; beside?: Bag }) => {
+    const record0 = base;
+    const undoTwice = async (o: { own: Bag; kept: Bag; failed: Bag; live: Bag; beside?: Bag; type?: string; route?: 'sdk' | 'cc-api' }) => {
+      const type = o.type ?? TYPE;
+      const route = o.route === undefined ? {} : { provisionedBy: o.route };
+      const base = { ...record0, resourceType: type, ...route };
       const state = { [ID]: { ...base, properties: o.failed } } as Record<string, ResourceState>;
       const snapshot = { ...o.own, ...o.beside };
-      const op = { logicalId: ID, changeType: 'UPDATE' as const, resourceType: TYPE, physicalId: 'r-1' };
+      const op = { logicalId: ID, changeType: 'UPDATE' as const, resourceType: type, physicalId: 'r-1', ...route };
       const older = {
         timestamp: 1,
         runId: 'r0',
@@ -1282,7 +1286,7 @@ describe('unfinished deploys rolled back one after the other', () => {
       const ctx = {
         region: 'us-east-1',
         logger,
-        providerRegistry: { getProviderFor: () => ({ provider }) },
+        providerRegistry: { getProviderFor: () => ({ provider, ...route }) },
         recordEvent: () => {},
         ccCreateHistory: { state: { resources: state }, segments: [older] },
       } as unknown as RollbackExecutorContext;
@@ -1317,12 +1321,22 @@ describe('unfinished deploys rolled back one after the other', () => {
     });
 
     it.each([
-      ['a property AWS keeps by measurement', true, 0],
-      ['the same property on the SDK route', false, 1],
-    ])('names a value set again only where the drop would have removed it: %s', (_what, onCloudControl, told) => {
-      const own = { TablePrefix: 'p' };
-      const bags = { resourceType: 'AWS::Glue::Crawler', desired: {}, forward: [own], forwardRead: undefined, earlier: own, live: own };
+      ['a property AWS keeps by measurement', 'AWS::Glue::Crawler', true, 0],
+      ['the same property on the SDK route', 'AWS::Glue::Crawler', false, 1],
+      ['a property AWS resets by measurement', 'AWS::Glue::Job', true, 1],
+    ])('names a value set again only where the drop would have removed it: %s', (_what, resourceType, onCloudControl, told) => {
+      const own = { Description: 'p' };
+      const bags = { resourceType, desired: {}, forward: [own], forwardRead: undefined, earlier: own, live: own };
       expect(settledWithDropped([], bags, { before: own, after: {}, onCloudControl })).toHaveLength(told);
+    });
+
+    it.each([
+      ['cc-api', false],
+      ['sdk', true],
+    ] as const)('takes the measurement on the route of the revert: %s', async (route, told) => {
+      const own = { Description: 'p' };
+      await undoTwice({ own, kept: {}, failed: own, live: own, type: 'AWS::Glue::Crawler', route });
+      expect(/AWS still holds/.test(warnings())).toBe(told);
     });
 
     it('says nothing of a setting no template dropped, which AWS held before too', async () => {

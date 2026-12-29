@@ -294,6 +294,14 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     expect(await settles(sent, { [map]: { Queue: 'one' } })).toBe(false);
   });
 
+  it.each([
+    ['a document', { PolicyDocument: { Queue: `${ARN}one` } }, { PolicyDocument: { Queue: 'one' } }],
+    ['a tag list', { Tags: [{ Queue: `${ARN}one` }] }, { Tags: [{ Queue: 'one' }] }],
+    ['a key the user chose', { queue: `${ARN}one` }, { queue: 'one' }],
+  ])('takes no name for an ARN in %s', async (_what, sent, shown) => {
+    expect(await settles(sent, shown)).toBe(false);
+  });
+
   it('sends again where AWS shows the ARN of another name', async () => {
     const { result, sends } = await confirm({ desired: { Queue: 'q' }, live: queue('other') });
     expect(result.heldNames).toBeUndefined();
