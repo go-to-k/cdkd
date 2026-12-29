@@ -14,13 +14,14 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
 
+const loggerWarn = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: loggerWarn,
     error: vi.fn(),
-    child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+    child: () => ({ debug: vi.fn(), info: vi.fn(), warn: loggerWarn, error: vi.fn() }),
   }),
 }));
 
@@ -265,6 +266,48 @@ describe('DeployEngine - deploy-start re-capture of a fail-closed-masked baselin
     const text = JSON.stringify(mockStateBackend.saveState.mock.calls);
     expect(text).not.toContain(BRAVO_PT);
     expect(text).not.toContain('bravo-rotated-999');
+  });
+
+  it('drops only the healed named masks, and warns about what only AWS spells', async () => {
+    const list = { Items: [{ T: 'a' }, { T: 'b', V: ALPHA }] };
+    const withList = {
+      Resources: { TaskDef: { Type: 'AWS::ECS::TaskDefinition', Properties: list } },
+    } as CloudFormationTemplate;
+    resolution.values = { [ALPHA]: ALPHA_PT };
+    const live = { Items: [{ T: 'b', V: ALPHA_PT }, { T: 'a', D: 'aws-default' }], Echo: 'left-behind' };
+    mockProvider.readCurrentState!.mockImplementation(async () => structuredClone(live));
+    const deployed = async (items: unknown, leaves: unknown): Promise<ResourceState> => {
+      mockStateBackend.getState.mockResolvedValue({
+        state: stateWith({
+          TaskDef: record({
+            properties: structuredClone(list),
+            observedProperties: { Items: items, Echo: '***' },
+            observedMaskedLeaves: leaves as never,
+          }),
+        }),
+        etag: 'e',
+      });
+      await makeEngine().deploy(stackName, withList);
+      return savedTaskDef()!;
+    };
+    const adopted = (): unknown[] =>
+      loggerWarn.mock.calls.filter(([line]) => String(line).includes('did not record what AWS held'));
+
+    const quiet = await deployed([{ T: 'b', V: '***' }, { T: 'a', D: 'aws-default' }], [['Items', 0, 'V'], ['Echo']]);
+    expect(quiet.observedProperties).toEqual({
+      Items: [{ T: 'b', V: ALPHA }, { T: 'a', D: 'aws-default' }],
+      Echo: '***',
+    });
+    expect(quiet.observedMaskedLeaves).toEqual([['Echo']]);
+    expect(adopted()).toEqual([]);
+
+    const loud = await deployed([{ T: 'b', V: '***' }, { T: 'a', D: '***' }], [['Echo']]);
+    expect((loud.observedProperties!['Items'] as unknown[])[1]).toEqual({ T: 'a', D: 'aws-default' });
+    expect(adopted()).toHaveLength(1);
+    expect(String((adopted()[0] as unknown[])[0])).toContain('Items');
+
+    const kept = await deployed([{ T: 'b', V: '***' }, { T: 'a', D: '***' }], [['Items', 1, 'D'], ['Echo']]);
+    expect((kept.observedProperties!['Items'] as unknown[])[1]).toEqual({ T: 'a', D: '***' });
   });
 
   it('keeps the old baseline when a reference does not resolve (all or nothing)', async () => {

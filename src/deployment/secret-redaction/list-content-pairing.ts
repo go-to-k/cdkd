@@ -1,11 +1,16 @@
 import { SECRET_MASK } from './pairs.js';
-import { anchorSignature } from './anchors.js';
+import { anchorSignature, unkeyedArrayPairsByAnchors } from './anchors.js';
+import { identityKeyFor } from './identity-keys.js';
+import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
 import { mentionsMask } from './recorded-secrecy.js';
 import { hasPlainPrototype } from './redact-path/json-equality.js';
 import { isDynamicReferenceString, isPlainObject } from './rules.js';
 import { singleSpanFrame } from './positions.js';
 
 type Bag = Record<string, unknown>;
+
+/** The pairs of one call: without them each level of a nested list is paired again and again. */
+type Pairs = Map<unknown, Map<unknown, number[] | undefined>>;
 
 /**
  * Which live element holds what each declared one says, whatever order AWS returns them in: index
@@ -14,15 +19,29 @@ type Bag = Record<string, unknown>;
  */
 export function pairListByContent(
   live: readonly unknown[],
-  declared: readonly unknown[]
+  declared: readonly unknown[],
+  known: Pairs = new Map()
+): number[] | undefined {
+  let ofLive = known.get(live);
+  if (ofLive === undefined) known.set(live, (ofLive = new Map()));
+  if (!ofLive.has(declared)) ofLive.set(declared, pairOnce(live, declared, known));
+  return ofLive.get(declared);
+}
+
+function pairOnce(
+  live: readonly unknown[],
+  declared: readonly unknown[],
+  known: Pairs
 ): number[] | undefined {
   if (live.length !== declared.length || live.length < 2) return undefined;
   if (![...live, ...declared].every(isBag)) return undefined;
   // A mask matches anything, so it tells no element apart.
   if (someText(declared, mentionsMask)) return undefined;
+  // Which part of the live text is which secret is not known, so no copy of one could be found.
+  if (someText(declared, (text) => dynamicReferenceTokens(text).length > 1)) return undefined;
   const pairs: number[] = [];
   for (const element of declared) {
-    const candidates = live.flatMap((item, i) => (contains(item, element) ? [i] : []));
+    const candidates = live.flatMap((item, i) => (contains(item, element, known) ? [i] : []));
     const [only] = candidates;
     if (only === undefined || candidates.length > 1 || pairs.includes(only)) return undefined;
     pairs.push(only);
@@ -37,7 +56,7 @@ export function pairListByContent(
   });
   let isMoved = false;
   declared.forEach((element, i) =>
-    eachUndeclaredText(live[pairs[i]!], element, (_, at) => {
+    eachUndeclaredText(live[pairs[i]!], element, known, (_, at) => {
       isMoved ||= secretPlaces.has(`/*${at}`);
     })
   );
@@ -45,20 +64,58 @@ export function pairListByContent(
 }
 
 /**
- * `live` with a mask on each text its declaration does not spell and that shows what stands at a
- * declared reference: AWS can return one value under two names. `order` is of `pairListByContent`.
+ * `live` with a mask on each text that a list paired by content does not declare and that shows
+ * what stands at a declared reference: AWS can return one value under two names. It must read the
+ * raw values, so it runs before any pass puts a reference back.
  */
 export function withReferenceCopiesMasked(
-  live: readonly unknown[],
-  declared: readonly unknown[],
-  order: readonly number[]
-): unknown[] {
-  const secrets = new Set<string>();
-  declared.forEach((element, i) => collectReferenceValues(live[order[i]!], element, secrets));
-  const isCopy = (text: string): boolean =>
-    [...secrets].some((secret) => text.includes(secret) || text.includes(escaped(secret)));
-  if (secrets.size === 0) return [...live];
-  return live.map((item, i) => mapUndeclaredTexts(item, declared[order.indexOf(i)], isCopy));
+  live: unknown,
+  source: unknown,
+  listKeys?: readonly string[],
+  known: Pairs = new Map()
+): unknown {
+  if (Array.isArray(live) && Array.isArray(source)) {
+    const key = identityKeyFor(live, source, listKeys);
+    if (key !== undefined) {
+      const byIdentity = new Map(source.map((item) => [(item as Bag)[key], item as unknown]));
+      return mapped(live, (item) =>
+        withReferenceCopiesMasked(item, byIdentity.get((item as Bag)[key]), listKeys, known)
+      );
+    }
+    if (unkeyedArrayPairsByAnchors(live, source)) {
+      return mapped(live, (item, i) => withReferenceCopiesMasked(item, source[i], listKeys, known));
+    }
+    const order = pairListByContent(live, source, known);
+    if (order === undefined) return live;
+    const secrets = new Set<string>();
+    source.forEach((item, i) => collectReferenceValues(live[order[i]!], item, known, secrets));
+    const isCopy = (text: string): boolean =>
+      [...secrets].some((secret) => text.includes(secret) || text.includes(escaped(secret)));
+    return mapped(live, (item, i) =>
+      mapUndeclaredTexts(item, source[order.indexOf(i)], known, isCopy)
+    );
+  }
+  if (!isBag(live) || !isPlainObject(source)) return live;
+  return mappedBag(live, (child, key) =>
+    withReferenceCopiesMasked(child, ownMember(source, key), listKeys, known)
+  );
+}
+
+const ownMember = (bag: unknown, key: string): unknown =>
+  isPlainObject(bag) && Object.hasOwn(bag, key) ? bag[key] : undefined;
+
+function mapped(
+  list: readonly unknown[],
+  next: (item: unknown, i: number) => unknown
+): readonly unknown[] {
+  const out = list.map(next);
+  return out.every((item, i) => item === list[i]) ? list : out;
+}
+
+function mappedBag(bag: Bag, next: (child: unknown, key: string) => unknown): Bag {
+  const out = Object.create(null) as Bag;
+  for (const [key, child] of Object.entries(bag)) out[key] = next(child, key);
+  return Object.entries(bag).every(([key, child]) => out[key] === child) ? bag : out;
 }
 
 export function escaped(text: string): string {
@@ -93,29 +150,33 @@ function eachText(value: unknown, visit: (text: string, at: string) => void, at 
 const placeBelow = (at: string, key: string): string => `${at}/${JSON.stringify(key)}`;
 
 /** The live partner index of each declared item, in a list `contains` accepted. */
-function innerOrder(live: readonly unknown[], declared: readonly unknown[]): number[] {
-  return declared.every((item, i) => contains(live[i], item))
+function innerOrder(
+  live: readonly unknown[],
+  declared: readonly unknown[],
+  known: Pairs
+): number[] {
+  return declared.every((item, i) => contains(live[i], item, known))
     ? declared.map((_, i) => i)
-    : (pairListByContent(live, declared) ?? []);
+    : (pairListByContent(live, declared, known) ?? []);
 }
 
 function eachUndeclaredText(
   live: unknown,
   declared: unknown,
+  known: Pairs,
   visit: (text: string, at: string) => void,
   at = ''
 ): void {
   if (declared === undefined) {
     eachText(live, visit, at);
   } else if (Array.isArray(live) && Array.isArray(declared)) {
-    const order = innerOrder(live, declared);
+    const order = innerOrder(live, declared, known);
     live.forEach((item, i) =>
-      eachUndeclaredText(item, declared[order.indexOf(i)], visit, `${at}/*`)
+      eachUndeclaredText(item, declared[order.indexOf(i)], known, visit, `${at}/*`)
     );
   } else if (isBag(live) && isPlainObject(declared)) {
     for (const [key, child] of Object.entries(live)) {
-      const own = Object.hasOwn(declared, key) ? declared[key] : undefined;
-      eachUndeclaredText(child, own, visit, placeBelow(at, key));
+      eachUndeclaredText(child, ownMember(declared, key), known, visit, placeBelow(at, key));
     }
   }
 }
@@ -123,63 +184,62 @@ function eachUndeclaredText(
 function mapUndeclaredTexts(
   live: unknown,
   declared: unknown,
+  known: Pairs,
   isCopy: (text: string) => boolean
 ): unknown {
   if (typeof live === 'string') {
     return declared === undefined && live !== '' && isCopy(live) ? SECRET_MASK : live;
   }
   if (Array.isArray(live)) {
-    const order = Array.isArray(declared) ? innerOrder(live, declared) : [];
-    return live.map((item, i) =>
-      mapUndeclaredTexts(
-        item,
-        Array.isArray(declared) ? declared[order.indexOf(i)] : undefined,
-        isCopy
-      )
+    const list = Array.isArray(declared) ? declared : [];
+    const order = list.length === 0 ? [] : innerOrder(live, list, known);
+    return mapped(live, (item, i) =>
+      mapUndeclaredTexts(item, list[order.indexOf(i)], known, isCopy)
     );
   }
   if (!isBag(live)) return live;
-  const out = Object.create(null) as Bag;
-  for (const [key, child] of Object.entries(live)) {
-    const own = isPlainObject(declared) && Object.hasOwn(declared, key) ? declared[key] : undefined;
-    out[key] = mapUndeclaredTexts(child, own, isCopy);
-  }
-  return out;
+  return mappedBag(live, (child, key) =>
+    mapUndeclaredTexts(child, ownMember(declared, key), known, isCopy)
+  );
 }
 
-function collectReferenceValues(live: unknown, declared: unknown, into: Set<string>): void {
+function collectReferenceValues(
+  live: unknown,
+  declared: unknown,
+  known: Pairs,
+  into: Set<string>
+): void {
   if (typeof declared === 'string') {
     if (!isDynamicReferenceString(declared) || typeof live !== 'string') return;
-    // An earlier pass may have put the reference back already.
     if (live === '' || live === declared || mentionsMask(live)) return;
     into.add(singleSpanFrame(live, declared)?.middle || live);
   } else if (Array.isArray(declared) && Array.isArray(live)) {
-    const order = innerOrder(live, declared);
-    declared.forEach((item, i) => collectReferenceValues(live[order[i]!], item, into));
+    const order = innerOrder(live, declared, known);
+    declared.forEach((item, i) => collectReferenceValues(live[order[i]!], item, known, into));
   } else if (isPlainObject(declared) && isPlainObject(live)) {
     for (const [key, child] of Object.entries(declared)) {
-      collectReferenceValues(live[key], child, into);
+      collectReferenceValues(live[key], child, known, into);
     }
   }
 }
 
 /** Whether `live` holds all `declared` says; AWS may add members. */
-function contains(live: unknown, declared: unknown): boolean {
+function contains(live: unknown, declared: unknown, known: Pairs): boolean {
   if (typeof declared === 'string' && isDynamicReferenceString(declared)) {
     return typeof live === 'string';
   }
   if (Array.isArray(declared)) {
     if (!Array.isArray(live) || live.length !== declared.length) return false;
     return (
-      declared.every((item, i) => contains(live[i], item)) ||
-      pairListByContent(live, declared) !== undefined
+      declared.every((item, i) => contains(live[i], item, known)) ||
+      pairListByContent(live, declared, known) !== undefined
     );
   }
   if (isPlainObject(declared)) {
     return (
       isBag(live) &&
       Object.entries(declared).every(
-        ([key, value]) => Object.hasOwn(live, key) && contains(live[key], value)
+        ([key, value]) => Object.hasOwn(live, key) && contains(live[key], value, known)
       )
     );
   }

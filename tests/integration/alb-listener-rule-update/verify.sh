@@ -26,6 +26,9 @@ cd "$(dirname "$0")"
 STACK="CdkdAlbListenerRuleUpdateExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+# shellcheck source=../s3-versions.sh
+. ../s3-versions.sh
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LB_ARN=""
 VPC_ID=""
@@ -33,7 +36,7 @@ CLEANED_UP=0
 OIDC_CERT_ARN=""
 OIDC_TMP=""
 HEADER_SECRET="cdkd-integ-alb-listener-rule-update-$$-${RANDOM}"
-HEADER_SECRET_CREATED=""
+HEADER_SECRET_ARN=""
 SECRET_LONG='cdkd-integ-dummy-origin-9730'
 SECRET_SHORT='x7q'
 cleanup() {
@@ -44,6 +47,7 @@ cleanup() {
     if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
       env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" state destroy "${STACK}" \
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+      s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent
     fi
     :
   )
@@ -53,8 +57,8 @@ cleanup() {
 delete_header_secret() {
   (
     set +eu
-    [ -n "${HEADER_SECRET_CREATED}" ] || exit 0
-    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${HEADER_SECRET}" \
+    [ -n "${HEADER_SECRET_ARN}" ] || exit 0
+    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${HEADER_SECRET_ARN}" \
       --force-delete-without-recovery >/dev/null
   )
 }
@@ -154,9 +158,10 @@ OIDC_CERT_ARN=$(aws acm import-certificate --region "${REGION}" --certificate "f
 case "${OIDC_CERT_ARN}" in arn:aws*:acm:*:certificate/?*) ;; *) echo "FAIL: no imported certificate ARN: '${OIDC_CERT_ARN}'" >&2; exit 1 ;; esac
 export CDKD_TEST_OIDC_CERT_ARN="${OIDC_CERT_ARN}"
 
-HEADER_SECRET_CREATED=1
-aws secretsmanager create-secret --region "${REGION}" --name "${HEADER_SECRET}" \
-  --secret-string "$(jq -nc --arg l "${SECRET_LONG}" --arg s "${SECRET_SHORT}" '{long: $l, short: $s}')" >/dev/null
+HEADER_SECRET_ARN=$(aws secretsmanager create-secret --region "${REGION}" --name "${HEADER_SECRET}" \
+  --tags Key=cdkd-integ,Value=alb-listener-rule-update \
+  --secret-string "$(jq -nc --arg l "${SECRET_LONG}" --arg s "${SECRET_SHORT}" '{long: $l, short: $s}')" --query ARN --output text)
+case "${HEADER_SECRET_ARN}" in arn:aws*:secretsmanager:*:secret:?*) ;; *) echo "FAIL: no header secret ARN: '${HEADER_SECRET_ARN}'" >&2; exit 1 ;; esac
 export CDKD_TEST_HEADER_SECRET="${HEADER_SECRET}"
 
 echo "==> Deploy the ALB with two listener rules"
@@ -326,8 +331,16 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --no-capture-observ
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]] | all(has("observedProperties") | not)' >/dev/null \
   || { echo "FAIL: premise (#9730): a secret rule still has a baseline" >&2; exit 1; }
+# Without the secret, this read may not store text the template lacks; the next deploy settles it.
 deploy_phase true
-expect_secret_rules_compared "a baseline read with no secret in hand"
+state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]]]
+  | all([.properties.Conditions[].Field] == ([.observedProperties.Conditions[].Field] | reverse))' >/dev/null \
+  || { echo "FAIL: premise (#9730): AWS returns the conditions in the template's order" >&2; exit 1; }
+state_json | jq -e --argjson ids "${SECRET_RULES}" '[.resources[$ids[]].observedProperties.Conditions]
+  | all(tostring | contains("***") and contains("{{resolve:secretsmanager:"))' >/dev/null \
+  || { echo "FAIL: premise (#9730): the read with no secret in hand left no mask beside the reference" >&2; exit 1; }
+deploy_phase true
+expect_secret_rules_compared "a baseline read with no secret in hand, after the next deploy"
 # The two shapes earlier versions recorded.
 rewrite_state --argjson ids "${SECRET_RULES}" 'reduce $ids[] as $id (.; .resources[$id].observedProperties.Conditions
   |= map(if .Field == "http-header" then .HttpHeaderConfig.Values = ["***"] else .Values = ["***"] end))' || exit 1
@@ -468,8 +481,15 @@ assert_gone "VPC still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CLEANED_UP=1
 delete_header_secret
-assert_gone "header secret still exists" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${HEADER_SECRET}"
+# A force delete completes asynchronously.
+for _ in 1 2 3 4 5 6; do
+  gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${HEADER_SECRET_ARN}" && break
+  sleep 5
+done
 delete_oidc_certificate
+assert_gone "header secret still exists" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${HEADER_SECRET_ARN}"
 assert_gone "imported OIDC certificate still exists" aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}"
 trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "stack state teardown"
 echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428) beside the members AWS fills, as does a forward listener's (#8430), a secret header's baseline stays comparable (#9730), clean destroy (#6663)"

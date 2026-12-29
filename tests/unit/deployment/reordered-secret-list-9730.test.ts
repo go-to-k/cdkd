@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vite-plus/test';
-import { recaptureMaskedBaseline } from '../../../src/deployment/masked-baseline-recapture.js';
+import {
+  isMaskedBaselineRecaptureCandidate,
+  recaptureMaskedBaseline,
+  warnAdopted,
+} from '../../../src/deployment/masked-baseline-recapture.js';
 import { scrubResourceRecord } from '../../../src/deployment/secret-redaction.js';
+import { withUnheldSecretsReplaced } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
 import { redactForState } from '../../../src/deployment/secret-redaction/context.js';
 import {
   leavesInOrderOf,
@@ -91,13 +96,17 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
     }
   }
 
-  it('keeps the masks while a declared text differs in AWS', () => {
+  it('keeps the masks while a declared text or a secret differs in AWS', () => {
+    const old = { Conditions: [readHeader(MASK), MASK] };
+    expect(heal(old, { Conditions: [readHeader(SECRET), readPath('/admin*')] })).toEqual({
+      Conditions: [readHeader(REF), MASK],
+    });
+    const rotated = { Conditions: [readHeader('old-secret-value'), readPath('/orders*')] };
+    expect(heal(old, rotated)).toBeUndefined();
+    const named = { L: [{ Name: 'a', V: REF, T: 'declared' }] };
     expect(
-      heal(
-        { Conditions: [readHeader(MASK), MASK] },
-        { Conditions: [readHeader(SECRET), readPath('/admin*')] }
-      )
-    ).not.toMatchObject({ Conditions: [{}, { Field: 'path-pattern' }] });
+      heal({ L: [{ Name: 'a', V: REF, T: MASK }] }, { L: [{ Name: 'a', V: SECRET, T: 'edited' }] }, named)
+    ).toBeUndefined();
   });
 
   const origins = { Origins: [{ Id: 'a' }, { Id: 'b', Headers: [{ HeaderName: 'k', V: REF }] }] };
@@ -134,10 +143,109 @@ describe('a baseline that already holds the masks (go-to-k/cdkd#9730)', () => {
     }
   });
 
+  const warnedAbout = (healed: Bag | undefined): string[] => {
+    const lines: string[] = [];
+    warnAdopted({ warn: (line: string) => void lines.push(line) }, 'Rule', healed!);
+    return lines;
+  };
+
+  it('warns where it takes what only AWS spells, an empty value included', () => {
+    expect(warnedAbout(heal(maskedOrigins, liveOrigins(SECRET, 'SSLv3'), origins))).toEqual([
+      expect.stringContaining('Origins'),
+    ]);
+    const emptied = heal(maskedOrigins, liveOrigins(SECRET, ''), origins);
+    expect(emptied).toEqual(liveOrigins(REF, ''));
+    expect(warnedAbout(emptied)).toHaveLength(1);
+    const only = heal({ Conditions: shapes['the secret masked'] } as Bag, {
+      Conditions: [readPath('/orders*'), readHeader(SECRET)],
+    });
+    expect(warnedAbout(only)).toEqual([]);
+  });
+
+  const named = { L: [{ Name: 'a', V: REF, T: 'x', U: ['x', 'y'] }] };
+  const namedLive = (own: Bag): Bag => ({ L: [{ Name: 'a', V: SECRET, ...own }] });
+
+  it('keeps the mask where AWS emptied what the template declares', () => {
+    const old = { L: [{ Name: 'a', V: REF, T: MASK, U: MASK }] };
+    expect(heal(old, namedLive({ T: '', U: [] }), named)).toBeUndefined();
+    expect(heal(old, namedLive({ T: 'x', U: ['x', 'y'] }), named)).toEqual({
+      L: [{ Name: 'a', V: REF, T: 'x', U: ['x', 'y'] }],
+    });
+  });
+
+  it('warns where AWS no longer returns what the template declares', () => {
+    expect(warnedAbout(heal({ L: [MASK] }, namedLive({ U: ['x', 'y'] }), named))).toHaveLength(1);
+  });
+
+  it('takes a number or a key by the rules of a text', () => {
+    const masked = { L: [{ Name: 'a', V: REF, T: 'x', U: ['x', 'y'], P: MASK }] };
+    const live = (own: unknown): Bag => namedLive({ T: 'x', U: ['x', 'y'], P: own });
+    expect(heal(masked, live(5432), named)).toEqual({
+      L: [{ ...masked.L[0], P: 5432 }],
+    });
+    const record = { observedMaskedLeaves: [['L', 0, 'P']] };
+    expect(heal(masked, live(5432), named, undefined, record)).toBeUndefined();
+    expect(heal(masked, live(5432), named, [['rotated-secret-value', REF]])).toBeUndefined();
+    expect(heal(masked, live(12345), named, [[SECRET, REF], ['12345', REF_2]])).toBeUndefined();
+    expect(heal(masked, live('{"a":1}'), named)).toBeUndefined();
+    expect(heal({ L: [{ ...masked.L[0], P: 'p', T: MASK }] }, live('p'), named)).toEqual({
+      L: [{ ...masked.L[0], P: 'p' }],
+    });
+    expect(
+      heal(
+        { L: [{ ...masked.L[0], P: 'p', T: MASK }] },
+        namedLive({ T: { K: 'v' }, U: ['x', 'y'], P: 'p' }),
+        named
+      )
+    ).toBeUndefined();
+    expect(
+      heal({ DefinitionString: MASK, S: MASK }, { DefinitionString: { A: 'text' }, S: SECRET }, { S: REF })
+    ).toEqual({ DefinitionString: MASK, S: REF });
+    expect(heal(masked, live({ [`k-${SECRET}`]: 'v' }), named)).toBeUndefined();
+    expect(heal({ L: [MASK, MASK] }, { L: [{ [SECRET]: 'v' }, { K: 1 }] }, {
+      L: [{ T: 'a', V: REF }, { T: 'b' }],
+    })).toBeUndefined();
+  });
+
+  it('heals after an outside edit that a deploy saw is undone', () => {
+    const start = { Conditions: [MASK, readHeader(MASK)] };
+    const edited = [
+      { Field: 'http-header', HttpHeaderConfig: { HttpHeaderName: 'q', Values: ['v'] }, Values: [] },
+      readHeader(SECRET),
+    ];
+    const during = heal(start, { Conditions: edited }) ?? start;
+    const live = { Conditions: [readPath('/orders*'), readHeader(SECRET)] };
+    expect(heal(during, live)).toEqual(want);
+  });
+
+  it('is read again only while a mask can be one of a declared reference', () => {
+    const candidate = (own: Bag, leaf: (string | number)[]): boolean =>
+      isMaskedBaselineRecaptureCandidate({
+        physicalId: 'id',
+        resourceType: 'T',
+        properties: { L: [{ Name: 'a', V: REF }] },
+        observedProperties: { L: [{ Name: 'a', V: REF, ...own }] },
+        observedMaskedLeaves: [leaf],
+      } as never);
+    expect(candidate({ Echo: MASK }, ['L', 0, 'Echo'])).toBe(false);
+    expect(candidate({ V: MASK }, ['L', 0, 'V'])).toBe(true);
+  });
+
+  it('heals what the next save of a read without secrets leaves masked', () => {
+    const live = { Conditions: [readHeader(SECRET), readPath('/orders*')] };
+    const first = saved(rule, live)['observedProperties'] as Bag;
+    const stored = withUnheldSecretsReplaced(first, rule, new Map(), {
+      earlier: { properties: rule },
+    });
+    expect(stored).toEqual({ Conditions: [readHeader(REF), MASK] });
+    expect(heal(stored, live)).toEqual({ Conditions: [readHeader(REF), readPath('/orders*')] });
+  });
+
   it('takes no undeclared text of a property where state names a secret', () => {
     for (const record of [
       { observedMaskedLeaves: [['Origins', 1, 'Protocols', 0]] },
       { derivedSecretLeaves: [['Origins', 0, 'Protocols', 0]] },
+      { noEchoLeaves: [['Origins', 0, 'Protocols', 0]] },
     ]) {
       const out = heal(maskedOrigins, liveOrigins(SECRET, 'left-behind'), origins, undefined, record);
       expect(JSON.stringify(out)).toContain(REF);
@@ -251,6 +359,80 @@ describe('the class: a list without a Name or a Key, captured with no plaintext 
       }
     }
   }
+
+  it('masks a copy of a short secret beside a long one, and an escaped copy', () => {
+    const short = saved(
+      { L: [path(`/p/${REF}*`), header(REF_2)] },
+      { L: [readHeader(SECRET), readPath('/p/x7q*')] }
+    );
+    expect(JSON.stringify(short)).not.toContain('x7q');
+    const quoted = 'pw"with\\quote-long-1234567';
+    const escapedCopy = saved(rule, {
+      Conditions: [
+        { ...readHeader(quoted), Esc: JSON.stringify({ a: quoted }) },
+        readPath('/orders*'),
+      ],
+    });
+    expect(JSON.stringify(escapedCopy)).not.toContain('quote-long');
+  });
+
+  it('masks an escaped copy of a short secret in a sibling', () => {
+    const quoted = 'q"\\';
+    const out = saved(rule, {
+      Conditions: [
+        readHeader(quoted),
+        { ...readPath('/orders*'), Esc: JSON.stringify({ a: quoted }) },
+      ],
+    });
+    const [, sibling] = (out['observedProperties'] as Bag)['Conditions'] as Bag[];
+    expect(sibling!['Esc']).toBe(MASK);
+  });
+
+  it('masks items that differ only in the order of an inner list', () => {
+    const properties = { L: [{ V: ['p', REF] }, { V: [REF_2, 'p'] }] };
+    const out = saved(properties, {
+      L: [{ V: ['first-secret', 'p'] }, { V: ['p', 'other-secret'] }],
+    });
+    expect(JSON.stringify(out['observedProperties'])).not.toMatch(/resolve|secret/);
+  });
+
+  it('masks a list with an item more, or with a mask in its declaration', () => {
+    const live = [readHeader(SECRET), readPath('/orders*')];
+    for (const [declared, read] of [
+      [[path('/orders*'), header(REF)], [...live, readPath('/more*')]],
+      [[path(MASK), header(REF)], live],
+    ]) {
+      const out = saved({ Conditions: declared }, { Conditions: read });
+      expect(JSON.stringify(out['observedProperties'])).not.toContain(SECRET);
+      expect(JSON.stringify(out['observedProperties'])).not.toContain(REF);
+    }
+  });
+
+  it('masks a list where one text holds two secrets', () => {
+    const out = saved(
+      { L: [{ T: 'a' }, { T: 'b', Auth: `${REF}:${REF_2}` }] },
+      {
+        L: [
+          { T: 'b', Auth: 'user-secret-aaaa:pass-secret-bbbb', User: 'user-secret-aaaa' },
+          { T: 'a', Pw: 'pass-secret-bbbb' },
+        ],
+      }
+    );
+    expect(JSON.stringify(out)).not.toMatch(/user-secret|pass-secret/);
+  });
+
+  it('pairs a deeply nested reordered list in time', () => {
+    const nested = (depth: number, value: string, reversed: boolean): unknown => {
+      if (depth === 0) return value;
+      const list = [
+        { T: 'a', L: nested(depth - 1, value, reversed) },
+        { T: 'b', L: nested(depth - 1, 'public', reversed) },
+      ];
+      return reversed ? list.reverse() : list;
+    };
+    const out = saved({ L: nested(6, REF, false) }, { L: nested(6, SECRET, true) });
+    expect(out['observedProperties']).toEqual({ L: nested(6, REF, true) });
+  });
 
   it('masks both secrets where nothing tells their elements apart', () => {
     const properties = {

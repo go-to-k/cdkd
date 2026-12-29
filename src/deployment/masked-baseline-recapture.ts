@@ -7,6 +7,7 @@ import {
 } from './secret-redaction/noecho-leaves.js';
 import { isOffTemplate, observedMaskedLeavesOf } from './secret-redaction/off-template-echo.js';
 import {
+  listPairing,
   readbackPathOf,
   secretReferenceLeaves,
   secretReferenceTest,
@@ -35,8 +36,8 @@ import type { ResourceState } from '../types/state.js';
 import type { ResolverContext } from './intrinsic-function-resolver.js';
 
 /**
- * Only `***` leaves of the previous baseline may change, and only to strings `properties` already
- * holds, never to AWS-returned values.
+ * Only `***` leaves of the previous baseline may change: to a text `properties` holds, or to a text
+ * AWS returned that `healedReadback` finds to show no secret. Never to what stands at a reference.
  */
 
 /**
@@ -49,7 +50,7 @@ export function isMaskedBaselineRecaptureCandidate(record: ResourceState): boole
   const properties = record.properties;
   if (observed === undefined) return false;
   const elsewhere = (observedMaskedLeavesOf(record) ?? []).filter(
-    (coordinate) => !mayStandAtReference(properties, coordinate)
+    (coordinate) => !mayStandAtReference(observed, properties, coordinate)
   );
   if (!holdsMaskLeaf(withoutObservedMaskedLeaves(observed, { observedMaskedLeaves: elsewhere }))) {
     return false;
@@ -59,10 +60,21 @@ export function isMaskedBaselineRecaptureCandidate(record: ResourceState): boole
 }
 
 /** Whether `coordinate` can name a declared reference: AWS may reorder each list on the way. */
-function mayStandAtReference(properties: unknown, coordinate: NoEchoCoordinate): boolean {
+function mayStandAtReference(
+  observed: unknown,
+  properties: unknown,
+  coordinate: NoEchoCoordinate
+): boolean {
   const list = coordinate.findIndex((segment) => typeof segment === 'number');
   const declared = valueAtCoordinate(properties, list < 0 ? coordinate : coordinate.slice(0, list));
-  return secretReferenceTokensOf(declared).length > 0;
+  if (secretReferenceTokensOf(declared).length === 0) return false;
+  const live = valueAtCoordinate(observed, coordinate.slice(0, Math.max(list, 0)));
+  const isSecretReference = secretReferenceTest();
+  const isPaired =
+    Array.isArray(live) &&
+    Array.isArray(declared) &&
+    listPairing(live, declared, isSecretReference) !== undefined;
+  return !isPaired || !isOffTemplate(observed, properties, coordinate, isSecretReference);
 }
 
 /**
@@ -157,6 +169,14 @@ function reproducesBaseline(
   return walk(JSON.parse(JSON.stringify(ordinary)), JSON.parse(JSON.stringify(previous)));
 }
 
+function resolvedText(text: string, secrets: RecordedSecretValues): string {
+  let resolved = text;
+  for (const [plaintext, expression] of secrets) {
+    resolved = resolved.split(expression).join(plaintext);
+  }
+  return resolved;
+}
+
 /** Where AWS returned exactly what a recorded text resolves to: no walk places a short value. */
 function resolvedTextsIn(
   readback: Record<string, unknown>,
@@ -167,10 +187,7 @@ function resolvedTextsIn(
   return secretReferenceLeaves(properties, isSecretReference).flatMap(({ coordinate, text }) => {
     const at = readbackPathOf(readback, properties, coordinate, isSecretReference);
     if (at === undefined) return [];
-    let resolved = text;
-    for (const [plaintext, expression] of secrets) {
-      resolved = resolved.split(expression).join(plaintext);
-    }
+    const resolved = resolvedText(text, secrets);
     return resolved !== text && valueAtCoordinate(readback, at) === resolved
       ? [{ coordinate: at, text }]
       : [];
@@ -235,10 +252,12 @@ export function recaptureMaskedBaseline(args: {
   ];
   const healed = healedReadback({
     readback,
+    previous,
     certified,
     properties,
     admissible,
     plaintexts: [...secrets.keys()].filter((text) => text !== ''),
+    resolvedText: (text) => resolvedText(text, secrets),
     isEachSecretCurrent:
       placed.length === secretReferenceLeaves(properties, isSecretReference).length,
     namedKeys: new Set(elsewhere.map(([key]) => String(key))),
@@ -278,9 +297,10 @@ export function recaptureMaskedBaseline(args: {
   };
   const result = overlay(previous, healed.bag) as Record<string, unknown>;
   if (!changed) return undefined;
-  const adopted = healed.undeclared.filter(
-    (at) => valueAtCoordinate(previous, at) !== valueAtCoordinate(result, at)
-  );
+  const adopted = healed.undeclared.filter((at) => {
+    const [was, now] = [valueAtCoordinate(previous, at), valueAtCoordinate(result, at)];
+    return was !== now && !isMaskLeaf(now) && (was === null || typeof was !== 'object');
+  });
   if (adopted.length > 0) {
     adoptedKeys.set(result, [...new Set(adopted.map(([key]) => String(key)))]);
   }

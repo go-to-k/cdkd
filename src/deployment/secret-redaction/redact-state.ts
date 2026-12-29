@@ -23,6 +23,7 @@ import {
   isStrictlyInsideASpan,
 } from './fresh-noecho.js';
 import { refuseUncertifiedReadbackPositions } from './readback-certification.js';
+import { withReferenceCopiesMasked } from './list-content-pairing.js';
 import { physicalNameCopiesOf, physicalNameSpans } from './physical-name-copies.js';
 
 export function redactSecretsForState<T>(
@@ -50,6 +51,10 @@ function redactSecretsForStatePasses<T>(
 ): T {
   if (secrets.size === 0 && source === undefined) return bag;
   if (source !== undefined) {
+    const failClosed = rules.failClosedOnUncertifiedPositions === true;
+    if (failClosed && isReadbackProjectedFromState(rules)) {
+      bag = withReferenceCopiesMasked(bag, source, rules.listKeys) as T;
+    }
     // Derived needles must not feed redactByPath: a rewritten anchor un-certifies array pairing
     // and leaks plaintext. Merge them afterwards.
     const positioned = redactByPath(
@@ -63,7 +68,6 @@ function redactSecretsForStatePasses<T>(
     if (!isReadbackProjectedFromState(rules)) return positioned as T;
     // Pass `secrets`, never the derived map: a non-empty map marks ssm mixed leaves as public and
     // would persist a decrypted SecureString.
-    const failClosed = rules.failClosedOnUncertifiedPositions === true;
     const refused = refuseUncertifiedReadbackPositions(
       positioned,
       source,

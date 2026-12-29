@@ -493,7 +493,8 @@ from the baseline [`cdkd import`](import.md) captures for each resource it
 adopts, from `cdkd drift --accept` on a record that has one, or from the
 narrowing `--revert` records when a provider reports it delivered something
 other than what it was sent — it rewrites the decrypted value AWS returns back
-onto the `{{resolve:...}}` reference the record holds, **by position**. Where
+onto the `{{resolve:...}}` reference the record holds, **by position**, or for a list with no
+identity field by what each item declares. Where
 the readback and the record cannot be lined up at a reference-bearing position,
 cdkd has no way to tell a resolved secret from an ordinary literal, so it
 writes `***` there instead of the value AWS reported. Shapes that reach it:
@@ -507,8 +508,8 @@ writes `***` there instead of the value AWS reported. Shapes that reach it:
   any order and beside any member AWS adds. Items that differ only in their
   secrets, or a neighbouring literal value that AWS normalised or someone
   changed, leave the list unmatched;
-- a member the template does not declare, in such a matched list, that shows the
-  same value as one of its secrets;
+- a member the template does not declare, in such a matched list, whose text
+  contains the value of one of its secrets;
 - the record's properties hold a raw `Fn::Join` / `Fn::Sub` **object** where the
   readback holds a string, which is what `cdkd import` writes when a reference
   names a resource outside the imported set (it warns when it does).
@@ -556,7 +557,7 @@ mask with the reference when the value AWS holds there is exactly what the
 reference resolves to. Masked text that is no secret comes back too: a literal
 the template spells in that item, where AWS returns it unchanged, and a member
 only AWS sets. The second kind is taken only when AWS holds the current value of
-each secret of the resource, the text shows none of them, and state does not
+each secret of the resource, the text shows none of them and is no JSON document, and state does not
 name a removed or derived secret in that property; the deploy then warns, since
 a change made there while it was masked cannot be told. It leaves the baseline
 alone when:
@@ -572,8 +573,8 @@ keeps its mask and keeps reporting as not compared — most often a secret that
 was **rotated** after the resource was last deployed, since AWS still holds the
 old value and the reference now resolves to the new one. A deploy that creates
 or updates the resource captures the whole baseline again, which clears that
-case too. `cdkd state refresh-observed` resolves nothing, so it writes the
-masks back.
+case too. `cdkd state refresh-observed` resolves nothing, so it clears a mask
+only in a list whose items it can match, and writes the others back.
 
 The last shape in the list — a record whose properties hold a raw `Fn::Join` /
 `Fn::Sub` **object** — has a second consequence of its own: when such a record
