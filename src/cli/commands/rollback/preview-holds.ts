@@ -1,3 +1,7 @@
+import {
+  EMPTY_DELETE_REGISTRY,
+  registryHolders,
+} from '../../../deployment/rollback-executor/delete-gate.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../types/state.js';
 import type { CompletedOperation } from '../../../deployment/rollback-executor/types.js';
 import type { NewCopyReaders } from '../../../deployment/rollback-executor/replay-scope.js';
@@ -120,13 +124,29 @@ export function predictHolds(args: {
     const keptIds = [...kept].filter(
       (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
     );
+    // Before the run no copy is left live untracked: the run's own failures add them.
+    const left = registryHolders(
+      { kind: 'new-copy', logicalId: op.logicalId, physicalId: op.physicalId ?? '' },
+      EMPTY_DELETE_REGISTRY
+    );
     return {
       blocking: [],
-      settled: [...new Set([...orphanedIds, ...started, ...listedReaders, ...keptIds])].sort(),
+      settled: [
+        ...new Set([
+          ...orphanedIds,
+          ...started,
+          ...listedReaders,
+          ...keptIds,
+          ...left.leftLive,
+          ...left.queued,
+        ]),
+      ].sort(),
       settledOrphaned: orphanedIds,
       settledStarted: started,
       settledListed: listedReaders,
+      settledListedQueued: [...left.queued],
       settledKept: keptIds,
+      settledLeftLive: [...left.leftLive],
       recordSuperseded: () => undefined,
     };
   };

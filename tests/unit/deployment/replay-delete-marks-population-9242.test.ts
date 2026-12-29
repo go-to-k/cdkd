@@ -1,8 +1,8 @@
 /**
- * go-to-k/cdkd#9242: every replay delete is sent inside `markedReplayDelete`, and every revert
- * update carries `replayInUpdateRepoint(...).hooks` (#9386), unless an exemption below says why
- * no record names what it deletes when it is sent. A new replay arm that deletes or updates fails here until it is marked
- * or exempted.
+ * go-to-k/cdkd#9242, #9651: every replay delete is sent by the delete gate (`delete-gate.ts`), the
+ * only provider `.delete(` of the rollback executor, which reads the left-live registry at send
+ * time; a gated send is marked unless its kind deletes an id no record names. Every revert update
+ * carries `replayInUpdateRepoint(...).hooks` (#9386), unless an exemption below says why.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -13,16 +13,14 @@ import ts from 'typescript-v6';
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const ROOT = join(repoRoot, 'src', 'deployment', 'rollback-executor');
 
-const DELETE_EXEMPT: Record<string, { count: number; reason: string }> = {
-  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': {
-    count: 1,
-    reason: 'the id moved off; an id a record names is refused before the send',
-  },
-  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts': {
-    count: 1,
-    reason: 'what a failed re-create made, which no record names',
-  },
+const GATE = 'src/deployment/rollback-executor/delete-gate.ts';
+const GATED_SENDS = new Set(['sendGatedDelete', 'gatedDeleteSend']);
+/** Kinds whose target no record names when it is sent, so no delete marker applies. */
+const UNMARKED_KINDS: Record<string, string> = {
+  'moved-off': 'the id moved off; an id a record names is refused before the send',
+  'recreate-leftover': 'what a failed re-create made, which no record names',
 };
+const KINDS = ['new-copy', 'readopt', 'created', 'moved-off', 'recreate-leftover', 'failed-create'];
 const UPDATE_EXEMPT: Record<string, { count: number; reason: string }> = {
   'src/deployment/rollback-executor/replay-put-back.ts': {
     count: 1,
@@ -38,23 +36,50 @@ function files(dir: string): string[] {
   });
 }
 
+interface GatedSend {
+  kind: string | undefined;
+  registry: string | undefined;
+  marked: boolean;
+}
+
 interface Sites {
   providerDeletes: number;
-  deletes: number;
-  markedDeletes: number;
+  retriedDeletes: number;
+  markCalls: number;
+  gated: GatedSend[];
   updates: number;
   hookedUpdates: number;
 }
 
-function calleeName(node: ts.CallExpression): string | undefined {
-  return ts.isIdentifier(node.expression) ? node.expression.text : undefined;
+function propertyOf(obj: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined {
+  for (const p of obj.properties) {
+    if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === name) {
+      return p.initializer;
+    }
+  }
+  return undefined;
 }
 
-function insideCallTo(node: ts.Node, name: string): boolean {
-  for (let p = node.parent; p !== undefined; p = p.parent) {
-    if (ts.isCallExpression(p) && calleeName(p) === name) return true;
+function gatedSendOf(call: ts.CallExpression, source: ts.SourceFile): GatedSend {
+  const arg = call.arguments[0];
+  if (arg === undefined || !ts.isObjectLiteralExpression(arg)) {
+    return { kind: undefined, registry: undefined, marked: false };
   }
-  return false;
+  const target = propertyOf(arg, 'target');
+  const kindNode =
+    target !== undefined && ts.isObjectLiteralExpression(target)
+      ? propertyOf(target, 'kind')
+      : undefined;
+  const registry = propertyOf(arg, 'registry');
+  return {
+    kind: kindNode !== undefined && ts.isStringLiteral(kindNode) ? kindNode.text : undefined,
+    registry: registry?.getText(source),
+    marked: propertyOf(arg, 'marks') !== undefined,
+  };
+}
+
+function calleeName(node: ts.CallExpression): string | undefined {
+  return ts.isIdentifier(node.expression) ? node.expression.text : undefined;
 }
 
 /** Names bound to `replayInUpdateRepoint(...)`, whose `.hooks` carry `replayReplaceHooks`. */
@@ -97,23 +122,30 @@ function hooked(call: ts.CallExpression, repoints: ReadonlySet<string>): boolean
 
 function sitesOf(path: string): Sites {
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
-  const sites: Sites = { providerDeletes: 0, deletes: 0, markedDeletes: 0, updates: 0, hookedUpdates: 0 };
+  const sites: Sites = {
+    providerDeletes: 0,
+    retriedDeletes: 0,
+    markCalls: 0,
+    gated: [],
+    updates: 0,
+    hookedUpdates: 0,
+  };
   const repoints = repointBindings(source);
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
+      // A provider's delete takes the logical and physical ids; a Map or Set's takes one key.
       if (
         ts.isPropertyAccessExpression(callee) &&
         callee.name.text === 'delete' &&
-        /provider$/i.test(callee.expression.getText(source))
+        (/provider$/i.test(callee.expression.getText(source)) || node.arguments.length >= 2)
       ) {
         sites.providerDeletes++;
       }
       const name = calleeName(node);
-      if (name === 'deleteWithRollbackRetry') {
-        sites.deletes++;
-        if (insideCallTo(node, 'markedReplayDelete')) sites.markedDeletes++;
-      }
+      if (name === 'deleteWithRollbackRetry') sites.retriedDeletes++;
+      if (name === 'markedReplayDelete') sites.markCalls++;
+      if (name !== undefined && GATED_SENDS.has(name)) sites.gated.push(gatedSendOf(node, source));
       if (name === 'updateWithRollbackRetry') {
         sites.updates++;
         if (hooked(node, repoints)) sites.hookedUpdates++;
@@ -128,30 +160,35 @@ function sitesOf(path: string): Sites {
 describe('every replay delete and revert update is marked or exempted (#9242)', () => {
   const all = files(ROOT).map((p) => ({ path: relative(repoRoot, p), sites: sitesOf(p) }));
 
+  const gated = all
+    .filter((f) => f.path !== GATE)
+    .flatMap((f) => f.sites.gated.map((g) => ({ ...g, path: f.path })));
+
   it('sees the sites it guards', () => {
     const sum = (pick: (s: Sites) => number): number => all.reduce((n, f) => n + pick(f.sites), 0);
-    expect(sum((s) => s.deletes)).toBeGreaterThanOrEqual(7);
-    expect(sum((s) => s.markedDeletes)).toBeGreaterThanOrEqual(5);
+    expect(gated.length).toBeGreaterThanOrEqual(7);
+    for (const kind of KINDS) expect(gated.filter((g) => g.kind === kind).length).toBeGreaterThan(0);
     expect(sum((s) => s.updates)).toBeGreaterThanOrEqual(3);
     expect(sum((s) => s.hookedUpdates)).toBeGreaterThanOrEqual(2);
   });
 
-  it('every provider delete is sent through the retried send the fence counts', () => {
-    const sum = all.reduce((n, f) => n + f.sites.providerDeletes, 0);
-    expect(sum).toBeGreaterThanOrEqual(7);
-    const outside = all.filter((f) => f.sites.providerDeletes > f.sites.deletes).map((f) => f.path);
-    expect(outside).toEqual([]);
+  it('the gate holds the only provider delete, retried send and delete marker', () => {
+    const outside = (pick: (s: Sites) => number): string[] =>
+      all.filter((f) => f.path !== GATE && pick(f.sites) > 0).map((f) => f.path);
+    expect(outside((s) => s.providerDeletes)).toEqual([]);
+    expect(outside((s) => s.retriedDeletes)).toEqual([]);
+    expect(outside((s) => s.markCalls)).toEqual([]);
+    const gate = all.find((f) => f.path === GATE)!.sites;
+    expect([gate.providerDeletes, gate.retriedDeletes, gate.markCalls]).toEqual([1, 1, 1]);
   });
 
-  it('an unmarked delete is one an exemption counts', () => {
-    const unmarked = Object.fromEntries(
-      all
-        .filter((f) => f.sites.deletes > f.sites.markedDeletes)
-        .map((f) => [f.path, f.sites.deletes - f.sites.markedDeletes])
-    );
-    expect(unmarked).toEqual(
-      Object.fromEntries(Object.entries(DELETE_EXEMPT).map(([p, e]) => [p, e.count]))
-    );
+  it('every gated send names its kind and passes the run registry', () => {
+    expect(gated.filter((g) => g.kind === undefined || !KINDS.includes(g.kind))).toEqual([]);
+    expect(gated.filter((g) => g.registry === undefined || g.registry === 'undefined')).toEqual([]);
+  });
+
+  it('a gated send is marked unless its kind deletes what no record names', () => {
+    expect(gated.filter((g) => g.marked === (g.kind! in UNMARKED_KINDS))).toEqual([]);
   });
 
   it('an update without the replace hooks is one an exemption counts', () => {

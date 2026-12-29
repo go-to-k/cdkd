@@ -1,0 +1,175 @@
+/**
+ * go-to-k/cdkd#9651: the delete gate is the one registry verdict of every rollback delete, read at
+ * send time. Each kind's read relation is driven over every registry entry shape; the send refuses
+ * a held target before any mark or AWS call, also when the decision to send came earlier.
+ *
+ * NoDeleteUnderReader, RegistryRead, QueuedRead (CdkdMovedIdCleanup.tla) -> every row.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  EMPTY_DELETE_REGISTRY,
+  gatedDeleteSend,
+  registryHolders,
+  ROLLBACK_DELETE_HELD,
+  type DeleteRegistry,
+  type GatedDeleteKind,
+  type GatedDeleteTarget,
+} from '../../../src/deployment/rollback-executor/delete-gate.js';
+import type { LeftLiveReader } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import { deleteChangedNothing } from '../../../src/provisioning/delete-started.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { CdkdError } from '../../../src/utils/error-handler.js';
+
+const rec = (physicalId: string, properties: Record<string, unknown>, dependencies: string[] = []): ResourceState => ({
+  physicalId,
+  resourceType: 'Custom::Thing',
+  properties,
+  attributes: {},
+  dependencies,
+});
+
+type Entry = { shape: string; reader: LeftLiveReader };
+type Read = 'depends' | 'names-id' | 'both' | 'neither';
+
+/** An entry of each shape the registry holds, reading the target T (`t-id`) as `read` says. */
+function entries(read: Read): Entry[] {
+  const deps = read === 'depends' || read === 'both' ? ['T'] : [];
+  const props = read === 'names-id' || read === 'both' ? { Up: 't-id' } : { Up: 'other' };
+  const r = rec('l-id', props, deps);
+  return [
+    { shape: 'unrecorded', reader: { logicalId: 'L', record: r } },
+    { shape: 'policy', reader: { logicalId: 'L', record: r, byPolicy: true } },
+    { shape: 'attempt', reader: { logicalId: 'L', record: { ...r, dependencies: [] }, attempt: true } },
+    { shape: 'saved', reader: { logicalId: 'L', record: { ...r, properties: { reads: props.Up } }, saved: true } },
+  ];
+}
+
+/** What each kind holds for: `true` for an entry shape and read that must keep the target. */
+function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
+  switch (kind) {
+    case 'new-copy':
+    case 'readopt':
+    case 'created':
+      // CloudFormation deletes under a Retain-kept reader; a failed op's own revert decides for it.
+      return shape === 'unrecorded' && (read === 'depends' || read === 'both');
+    case 'moved-off':
+      // An attempt's leaves may land on any resource: its dependencies say nothing.
+      if (shape === 'attempt') return read === 'names-id' || read === 'both';
+      return read === 'both';
+    case 'recreate-leftover':
+    case 'failed-create':
+      // A physical id made this run: only a copy naming it can read it.
+      return read === 'names-id' || read === 'both';
+  }
+}
+
+const KINDS: GatedDeleteKind[] = ['new-copy', 'readopt', 'created', 'moved-off', 'recreate-leftover', 'failed-create'];
+const READS: Read[] = ['depends', 'names-id', 'both', 'neither'];
+const target = (kind: GatedDeleteKind): GatedDeleteTarget => ({
+  kind,
+  logicalId: 'T',
+  physicalId: 't-id',
+  ...(kind === 'moved-off' && { record: { physicalId: 't-id', attributes: {} } }),
+});
+
+describe('registryHolders: one verdict per kind over every registry entry (#9651)', () => {
+  for (const kind of KINDS) {
+    for (const read of READS) {
+      for (const { shape, reader } of entries(read)) {
+        const want = expected(kind, shape, read);
+        it(`${kind}: a ${shape} entry that ${read === 'neither' ? 'does not read' : `${read}`} the target ${want ? 'holds' : 'does not hold'} it`, () => {
+          const registry: DeleteRegistry = { leftLiveReaders: [reader], pending: [] };
+          expect(registryHolders(target(kind), registry).leftLive).toEqual(want ? ['L'] : []);
+        });
+      }
+    }
+  }
+
+  for (const kind of KINDS) {
+    for (const read of READS) {
+      // A queued moved-off id is held like an unrecorded copy: the cleanup may still keep it.
+      const want = expected(kind, 'unrecorded', read);
+      it(`${kind}: an unlisted queued moved-off id that ${read} the target ${want ? 'holds' : 'does not hold'} it`, () => {
+        const deps = read === 'depends' || read === 'both' ? ['T'] : [];
+        const props = read === 'names-id' || read === 'both' ? { Up: 't-id' } : { Up: 'other' };
+        const registry = {
+          leftLiveReaders: [],
+          pending: [{ logicalId: 'K', sent: rec('k-id', props, deps), superseded: undefined }],
+        } as unknown as DeleteRegistry;
+        expect(registryHolders(target(kind), registry).queued).toEqual(want ? ['K'] : []);
+      });
+    }
+  }
+
+  it('the target itself never holds itself', () => {
+    for (const kind of KINDS) {
+      const self: LeftLiveReader = { logicalId: 'T', record: rec('t-id', { Up: 't-id' }, ['T']) };
+      const h = registryHolders(target(kind), { leftLiveReaders: [self], pending: [] });
+      expect([...h.leftLive, ...h.queued]).toEqual([]);
+    }
+  });
+
+  it('the plan asks the same verdict over an empty registry', () => {
+    for (const kind of KINDS) {
+      expect(registryHolders(target(kind), EMPTY_DELETE_REGISTRY)).toEqual({ leftLive: [], queued: [] });
+    }
+  });
+});
+
+describe('the gated send (#9651)', () => {
+  const scope = () => {
+    const calls: string[] = [];
+    const provider = {
+      delete: vi.fn(async (logicalId: string, physicalId: string) => {
+        calls.push(`delete ${logicalId} ${physicalId}`);
+      }),
+    } as unknown as ResourceProvider;
+    const marks = {
+      beforeDelete: vi.fn(async () => undefined),
+      settle: vi.fn(),
+    };
+    const registry: DeleteRegistry = { leftLiveReaders: [], pending: [] };
+    const send = gatedDeleteSend({
+      target: { kind: 'new-copy', logicalId: 'T', physicalId: 't-id' },
+      registry,
+      provider,
+      resourceType: 'Custom::Thing',
+      properties: {},
+      context: {},
+      printing: { ctx: {}, op: { logicalId: 'T' }, secrets: new Map() } as never,
+      retry: { logger: { debug: vi.fn(), warn: vi.fn() } as never, isInterrupted: undefined, mask: (t: string) => t },
+      marks: { marks: marks as never },
+    });
+    return { calls, registry, marks, send };
+  };
+
+  it('sends when nothing left live reads the target', async () => {
+    const s = scope();
+    await s.send();
+    expect(s.calls).toEqual(['delete T t-id']);
+    expect(s.marks.beforeDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('a send decided before a copy was left live re-reads the registry and refuses', async () => {
+    const s = scope();
+    s.registry.leftLiveReaders.push({ logicalId: 'L', record: rec('l-id', {}, ['T']) });
+    const error = await s.send().catch((e: unknown) => e);
+    expect(s.calls).toEqual([]);
+    expect(s.marks.beforeDelete).not.toHaveBeenCalled();
+    expect(error).toBeInstanceOf(CdkdError);
+    expect((error as CdkdError).code).toBe(ROLLBACK_DELETE_HELD);
+    expect(String((error as Error).message)).toContain('L, left in AWS by this rollback without a record, still reads it');
+    expect(deleteChangedNothing(error)).toBe(true);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('refuses while an unlisted moved-off id still queued reads the target', async () => {
+    const s = scope();
+    s.registry.pending.push({ logicalId: 'K', sent: rec('k-id', {}, ['T']), superseded: undefined } as never);
+    const error = await s.send().catch((e: unknown) => e);
+    expect(s.calls).toEqual([]);
+    expect(String((error as Error).message)).toContain('K, an unlisted id this rollback moved off');
+  });
+});
