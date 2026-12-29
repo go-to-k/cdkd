@@ -862,7 +862,8 @@ row) also counts the records of the other stacks of the nested tree
 (`src/deployment/stack-tree-records.ts`), so a construct can move between a stack
 and its nested stack. A stack that did not run in the deploy may hold a record
 from an interrupted one, so its saved state is read. `cdkd destroy` removes the
-whole tree and does not ask (issue
+whole tree and does not ask. A nested stack that is itself being removed is not a
+holder, whatever it keeps with `Retain` (issue
 [#9720](https://github.com/go-to-k/cdkd/issues/9720)).
 
 An `update()` that removes a member of a shared object asks the same question,
