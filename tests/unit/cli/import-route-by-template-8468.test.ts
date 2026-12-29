@@ -13,6 +13,7 @@
  * resolving to `AWS::NoValue`). Only each SDK provider's `import` is stubbed;
  * the Cloud Control import is the real one over a mocked client.
  */
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/provisioning/describe-type.js', async (importOriginal) => {
@@ -340,7 +341,7 @@ describe('a Firehose stream with a Snowflake destination (#8468)', () => {
     };
     sdkImports.get(TYPE)!.mockResolvedValueOnce({ physicalId: secretName, attributes: {} });
     ccSend.mockRejectedValueOnce(
-      Object.assign(new Error(`throttled reading ${secretName}`), { name: 'ThrottlingException' })
+      Object.assign(new Error(`denied reading ${secretName}`), { name: 'AccessDeniedException' })
     );
     const failed = await run(TYPE, named);
     expect(failed.outcome).toBe('failed');
@@ -452,4 +453,28 @@ describe('a template no route can manage (#8468)', () => {
     });
     expect(row.outcome).toBe('skipped-no-impl');
   });
+});
+
+it.each(['sdk', 'cc-api'] as const)('retries a throttled lookup (%s)', async (provisionedBy) => {
+  guardReadRetryDelays.sleep = async () => {};
+  let calls = 0;
+  const provider = {
+    import: async () => {
+      if (++calls === 1) {
+        throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+      }
+      return { physicalId: 'q', attributes: {} };
+    },
+  };
+  const row = await run('AWS::SQS::Queue', {}, {
+    override: 'q',
+    registry: {
+      hasProvider: () => true,
+      getProviderFor: () => ({ provider, provisionedBy }),
+      getProvider: () => provider,
+      ccRouteUnavailableReason: () => undefined,
+    } as unknown as ProviderRegistry,
+  });
+  expect(row).toMatchObject({ outcome: 'imported', physicalId: 'q' });
+  expect(calls).toBeGreaterThanOrEqual(2);
 });

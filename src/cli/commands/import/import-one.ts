@@ -1,3 +1,4 @@
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -141,14 +142,18 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       const found =
         sdkProvider.import === undefined
           ? null
-          : await withPrintingSecrets(readBag, () => sdkProvider.import!(input));
+          : await withPrintingSecrets(readBag, () =>
+              withGuardReadRetry(() => sdkProvider.import!(input), logicalId, { silent: true })
+            );
       if (!found) return notFoundRow(logicalId, resource.Type);
       readBag = printingBagWith(found.physicalId);
       ccInput = { ...input, knownPhysicalId: found.physicalId };
     }
     let result: ResourceImportResult | null;
     try {
-      result = await withPrintingSecrets(readBag, () => provider.import!(ccInput));
+      result = await withPrintingSecrets(readBag, () =>
+        withGuardReadRetry(() => provider.import!(ccInput), logicalId, { silent: true })
+      );
     } catch (error) {
       if (!bridged) throw error;
       throw new Error(

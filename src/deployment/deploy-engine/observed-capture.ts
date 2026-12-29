@@ -192,13 +192,14 @@ export class ObservedCapture {
 
     const readCurrentState = provider.readCurrentState.bind(provider);
     const missed = { value: false };
-    const unread = new Set<string>();
-    const readContext = { ...context, unreadKeys: unread };
+    let unread = new Set<string>();
     const notes = new Map<string, unknown>();
     const read = (): Promise<Record<string, unknown> | undefined> => {
       return withGuardReadRetry(
         () => {
-          unread.clear();
+          // A read a failed attempt left running still writes to that attempt's set.
+          unread = new Set();
+          const readContext = { ...context, unreadKeys: unread };
           return withTakenWriteNotes(notes, () =>
             readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext)
           );
@@ -252,7 +253,7 @@ export class ObservedCapture {
     this.observedCaptureTasks.set(logicalId, promise);
     this.rereads.set(promise, {
       missed,
-      unread,
+      unread: () => unread,
       read: () => (secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read)),
     });
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
@@ -324,7 +325,7 @@ export class ObservedCapture {
               keysMissingFromIncompleteRead({ ...target, logicalId }, read, {
                 baseline: prior?.observedProperties,
                 baselineFromCloudControl: prior?.provisionedBy === 'cc-api',
-                unreadKeys: again.unread,
+                unreadKeys: again.unread(),
               })
           );
           if (missing.length === 0) return;
@@ -457,7 +458,7 @@ export class ObservedCapture {
           ]);
           settleUnreadKeysAtCapture(
             target,
-            this.rereads.get(entries[i]![1])?.unread ?? new Set(),
+            this.rereads.get(entries[i]![1])?.unread() ?? new Set(),
             since
           );
           await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed, mask);
@@ -690,7 +691,7 @@ const REREAD_DELAY_MS = 1000;
 
 interface Reread {
   missed: { value: boolean };
-  unread: ReadonlySet<string>;
+  unread: () => ReadonlySet<string>;
   read: () => Promise<Record<string, unknown> | undefined>;
 }
 

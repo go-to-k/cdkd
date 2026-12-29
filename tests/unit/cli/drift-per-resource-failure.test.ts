@@ -347,6 +347,31 @@ describe('a per-resource failure does not sink the whole drift run (#2151 / #194
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
+  it('five throttled provider reads do not spend the retries of a Cloud Control read', async () => {
+    mockGetState.mockResolvedValue(
+      makeState({
+        ...Object.fromEntries(
+          Array.from({ length: 5 }, (_, i) => [`A${i}`, resource(QUEUE, { A: 1 })])
+        ),
+        Policy: resource('AWS::IAM::RolePolicy', { PolicyName: 'p' }),
+      })
+    );
+    const throttle = (): never => {
+      throw awsError('ThrottlingException', 'Rate exceeded');
+    };
+    mockRegistryGetProvider.mockImplementation((type: string) =>
+      type === QUEUE ? { readCurrentState: async () => throttle() } : {}
+    );
+    let calls = 0;
+    mockCcReadCurrentState.mockImplementation(async () =>
+      ++calls === 1 ? throttle() : { PolicyName: 'p' }
+    );
+
+    await runDrift(ARGS);
+
+    expect(calls).toBe(2);
+  });
+
   it('a retried read does not keep what the throttled attempt noted as unread', async () => {
     mockGetState.mockResolvedValue(
       makeState({ Queue: resource(QUEUE, { QueueName: 'declared' }) })

@@ -1,3 +1,4 @@
+import { isThrottlingError } from './retryable-errors/marks.js';
 import { type ReadResource, withEarlierBaselines } from '../provisioning/last-good-baseline.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { ResourceState, StackState } from '../types/state.js';
@@ -44,6 +45,7 @@ export function withJournaledBaselines<T>(
     const [logicalId, record] = recordOf(state.resources, resource) ?? [resource.logicalId];
     if (record?.observedProperties !== undefined) return record;
     const journal = await (loaded ??= load().catch((error: unknown) => {
+      if (isThrottlingError(error)) loaded = undefined;
       throw new Error(
         `the stack's rollback journal, which may hold what this resource last looked like, could not be read (${describeAwsFailure(error).summary})`,
         { cause: error }

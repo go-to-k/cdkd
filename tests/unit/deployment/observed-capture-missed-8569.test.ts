@@ -45,6 +45,10 @@ import {
   takeOwnWriteRemovals,
 } from '../../../src/provisioning/own-write-removals.js';
 import { recordTagWrite, takeTagWrite } from '../../../src/provisioning/tags-own-write-baseline.js';
+import {
+  recordLifecycleWrite,
+  takeLifecycleWrite,
+} from '../../../src/provisioning/providers/s3-bucket/lifecycle-baseline.js';
 
 guardReadRetryDelays.sleep = async () => {};
 
@@ -162,6 +166,20 @@ describe('a throttled read of the baseline', () => {
     expect(record.observedCaptureMissed).toBeUndefined();
   });
 
+  it('ignores a read the throttled attempt left running', async () => {
+    let calls = 0;
+    let first: Set<string> | undefined;
+    const record = await capture(async (context) => {
+      if (++calls === 1) {
+        first = context.unreadKeys;
+        throw throttle();
+      }
+      first!.add('BucketName');
+      return { BucketName: 'b' };
+    });
+    expect(record.unreadKeysAtCapture).toBeUndefined();
+  });
+
   it('leaves the marker once the retries are used up', async () => {
     let calls = 0;
     const record = await capture(async () => {
@@ -175,24 +193,29 @@ describe('a throttled read of the baseline', () => {
   it('sees the write notes of its own write again, and leaves those of a later one', async () => {
     recordOwnWriteRemoval(TYPE, 'b', 'Roles', 'own');
     recordTagWrite(TYPE, 'b', [['k', 'own']], []);
+    const s3Client = {};
+    recordLifecycleWrite({ s3Client }, 'b', 'put');
     const seen: unknown[] = [];
     await capture(async () => {
       const removed = takeOwnWriteRemovals(TYPE, 'b');
       const tags = takeTagWrite(TYPE, 'b');
-      seen.push([[...(removed?.get('Roles') ?? [])], tags?.set.get('k')]);
+      const lifecycle = takeLifecycleWrite(s3Client, 'b');
+      seen.push([[...(removed?.get('Roles') ?? [])], tags?.set.get('k'), lifecycle]);
       if (seen.length === 1) {
         recordOwnWriteRemoval(TYPE, 'b', 'Roles', 'later');
         recordTagWrite(TYPE, 'b', [['k', 'later']], []);
+        recordLifecycleWrite({ s3Client }, 'b', 'delete');
         throw throttle();
       }
       return { BucketName: 'b' };
     });
     expect(seen).toEqual([
-      [['own'], 'own'],
-      [['own'], 'own'],
+      [['own'], 'own', 'put'],
+      [['own'], 'own', 'put'],
     ]);
     expect([...(takeOwnWriteRemovals(TYPE, 'b')?.get('Roles') ?? [])]).toEqual(['later']);
     expect(takeTagWrite(TYPE, 'b')?.set.get('k')).toBe('later');
+    expect(takeLifecycleWrite(s3Client, 'b')).toBe('delete');
   });
 });
 

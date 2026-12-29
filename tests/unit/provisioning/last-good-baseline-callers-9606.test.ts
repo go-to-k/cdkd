@@ -158,6 +158,19 @@ describe('the lookup of the last good baseline', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the journal again after a throttle', async () => {
+    let calls = 0;
+    const load = async (): Promise<null> => {
+      if (++calls === 1) throw Object.assign(new Error('slow'), { name: 'SlowDown' });
+      return null;
+    };
+    await withJournaledBaselines({}, load, async () => {
+      await expect(lastGoodBaselineOf(asked, {})).rejects.toThrow('rollback journal');
+      await expect(lastGoodBaselineOf(asked, {})).resolves.toMatchObject({ baseline: undefined });
+    });
+    expect(calls).toBe(2);
+  });
+
   it('reads the journal once for two resources', async () => {
     const load = vi.fn(async () => null);
     await withJournaledBaselines({}, load, async () => {

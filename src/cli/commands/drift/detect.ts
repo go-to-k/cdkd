@@ -225,20 +225,22 @@ export async function runDriftForStack(
       return true;
     };
     // The breaker cannot trip inside the policy block, so the retries need their own bound.
-    let consecutiveThrottledReads = 0;
+    const consecutiveThrottledReads: Record<DriftReadPath, number> = { provider: 0, ccApi: 0 };
     const readRetryingThrottles = async <T>(
       read: () => Promise<T>,
-      logicalId: string
+      logicalId: string,
+      path: DriftReadPath
     ): Promise<T> => {
       try {
         const answer =
-          consecutiveThrottledReads < DRIFT_READ_FAILURE_BREAKER_THRESHOLD
+          consecutiveThrottledReads[path] < DRIFT_READ_FAILURE_BREAKER_THRESHOLD
             ? await withGuardReadRetry(read, logicalId, { silent: true })
             : await read();
-        consecutiveThrottledReads = 0;
+        consecutiveThrottledReads[path] = 0;
         return answer;
       } catch (error) {
-        consecutiveThrottledReads = isThrottlingError(error) ? consecutiveThrottledReads + 1 : 0;
+        if (isThrottlingError(error)) consecutiveThrottledReads[path]++;
+        else consecutiveThrottledReads[path] = 0;
         throw error;
       }
     };
@@ -391,10 +393,14 @@ export async function runDriftForStack(
           // Rebuilt per attempt: a read notes in it what it could not read.
           let readContext!: ReadCurrentStateContext;
           const inFreshContext = <T>(read: () => Promise<T>): Promise<T> =>
-            readRetryingThrottles(() => {
-              readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
-              return read();
-            }, logicalId);
+            readRetryingThrottles(
+              () => {
+                readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
+                return read();
+              },
+              logicalId,
+              readPath
+            );
           if (provider.readCurrentState) {
             aws = await inFreshContext(() =>
               provider.readCurrentState!(
