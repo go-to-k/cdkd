@@ -88,6 +88,7 @@ export async function findAffectedExports({
   unmoved,
   mayMove = () => false,
   nestedOutputsStay,
+  exact = false,
 }: {
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
@@ -100,6 +101,8 @@ export async function findAffectedExports({
   /** Resources whose update only an unmeasured attribute brings into the plan. */
   mayMove?: (logicalId: string) => boolean;
   nestedOutputsStay?: NestedOutputsStay | undefined;
+  /** Count a value that only changes its spelling as changed. */
+  exact?: boolean;
   /** Filled with every export not reported as `changed` or `removed`. */
   unmoved?: UnmovedExport[];
 }): Promise<AffectedExport[]> {
@@ -148,7 +151,8 @@ export async function findAffectedExports({
       respelledRefs,
       compared,
       mayMove,
-      nestedOutputsStay
+      nestedOutputsStay,
+      exact
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -190,7 +194,8 @@ async function valueMayChange(
   respelledRefs: Array<readonly [string, string]>,
   compared: { equal: boolean },
   mayMove: (logicalId: string) => boolean,
-  nestedOutputsStay: NestedOutputsStay | undefined
+  nestedOutputsStay: NestedOutputsStay | undefined,
+  exact: boolean
 ): Promise<'changed' | 'deferred' | 'unmeasured' | 'planned' | 'unchanged'> {
   let unmeasured = false;
   let planned = false;
@@ -289,7 +294,7 @@ async function valueMayChange(
   }
   if (desired === undefined) return touchesChangedResource ? 'changed' : 'unchanged';
   // The tolerances below are for a value no update of this deploy touches.
-  if (planned && !isDeepStrictEqual(desired, publishedValue)) return 'changed';
+  if ((planned || exact) && !isDeepStrictEqual(desired, publishedValue)) return 'changed';
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
     const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);

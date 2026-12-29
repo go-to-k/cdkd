@@ -23,6 +23,10 @@ import {
 import { recordWithChildLeftovers } from './shared.js';
 import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import {
+  mayOpenDynamicReference,
+  mentionsDynamicReferenceTo,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import { readsParameterStore } from '../../../utils/parameter-types.js';
 import { withKeptChildGuard } from './kept-child-create.js';
@@ -220,10 +224,9 @@ function planReadsTooEarly(
   nestedTemplates: Record<string, string>,
   changesAlongside: boolean
 ): boolean {
-  // `{{` alone: a function can assemble a reference from pieces.
-  if (JSON.stringify([template.Conditions, template.Parameters])?.includes('{{')) return true;
+  if (mayOpenDynamicReference([template.Conditions, template.Parameters])) return true;
   const fromParameterStore =
-    JSON.stringify(template).includes('{{resolve:ssm:') ||
+    mentionsDynamicReferenceTo(JSON.stringify(template), 'ssm') ||
     Object.values(template.Parameters ?? {}).some(({ Type }) => readsParameterStore(Type));
   if (changesAlongside && fromParameterStore) return true;
   return Object.values(nestedTemplates).some((path) => {

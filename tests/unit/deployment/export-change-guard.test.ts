@@ -952,6 +952,33 @@ describe('findAffectedExports: a custom resource updated in place is deferred (#
     expect(affected.find((a) => a.unmeasured !== true)?.reason).toBe(reason);
   });
 
+  it.each([
+    [false, []],
+    [true, ['changed']],
+  ])('judges an output that turns from an id into the Ref ARN, exact: %s', async (exact, reasons) => {
+    const arn = 'arn:aws:appsync:us-east-1:123456789012:apis/abc';
+    const affected = await findAffectedExports({
+      template: template(exported({ Ref: 'Api' })),
+      conditions: {},
+      changes: new Map(),
+      currentState: {
+        outputs: { [EXPORT]: 'abc' },
+        resources: {
+          Api: {
+            physicalId: 'abc',
+            resourceType: 'AWS::AppSync::GraphQLApi',
+            properties: {},
+            attributes: { Arn: arn, ApiId: 'abc' },
+          },
+        },
+      },
+      resolve: () => Promise.resolve(arn),
+      replaces: () => false,
+      exact,
+    });
+    expect(affected.map((a) => a.reason)).toEqual(reasons);
+  });
+
   it('keeps the plan-time check for any other type beside the custom resource', async () => {
     const outputs = {
       ExportsOutputFnGetAttQArn: {

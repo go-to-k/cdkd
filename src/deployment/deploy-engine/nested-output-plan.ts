@@ -1,31 +1,31 @@
 import { isDeepStrictEqual } from 'node:util';
-import { getLiveRenderer } from '../../../utils/live-renderer.js';
-import type { DeployEngine } from '../../deploy-engine.js';
-import type { ResourceChange, StackState } from '../../../types/state.js';
-import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { ResolverContext } from '../../intrinsic-resolver/context.js';
+import { getLiveRenderer } from '../../utils/live-renderer.js';
+import type { DeployEngine } from '../deploy-engine.js';
+import type { ResourceChange, StackState } from '../../types/state.js';
+import type { CloudFormationTemplate } from '../../types/resource.js';
+import type { ResolverContext } from '../intrinsic-resolver/context.js';
 import {
   COMPUTED_READ,
   computedGetAttOwners,
   extractGetAttRefs,
-} from '../../../analyzer/diff-calculator/in-place-promotion.js';
-import { moversOfRead } from '../../../analyzer/diff-calculator/sibling-moved-attrs.js';
-import { referencedLogicalIds } from '../../../analyzer/skipped-outputs.js';
+} from '../../analyzer/diff-calculator/in-place-promotion.js';
+import { moversOfRead } from '../../analyzer/diff-calculator/sibling-moved-attrs.js';
+import { referencedLogicalIds } from '../../analyzer/skipped-outputs.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
-} from '../../secret-redaction/recorded-secrecy.js';
-import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
-import { takenFnIfArms } from '../../recreate-target-readers.js';
+} from '../secret-redaction/recorded-secrecy.js';
+import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
+import { takenFnIfArms } from '../recreate-target-readers.js';
 import {
   findAffectedExports,
   inPlaceUpdateMayMove,
   isCustomResourceType,
   type NestedOutputsStay,
-} from '../../export-change-guard.js';
-import { resolveUpdateInputs } from '../update/resolve-inputs.js';
-import { hasNoUpdateHandler } from '../../../provisioning/create-only-properties.js';
-import { withLogMuted } from '../../../utils/log-mute.js';
+} from '../export-change-guard.js';
+import { resolveUpdateInputs } from './update/resolve-inputs.js';
+import { hasNoUpdateHandler } from '../../provisioning/create-only-properties.js';
+import { withLogMuted } from '../../utils/log-mute.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const OUTPUT_READ_PREFIX = 'Outputs.';
@@ -233,6 +233,7 @@ export async function stayingOutputs(
   );
   const affected = await findAffectedExports({
     ...input,
+    exact: true,
     template: {
       ...template,
       // Without its export name, so an export sharing another output's name is not taken for it.

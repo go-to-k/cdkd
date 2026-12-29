@@ -33,6 +33,11 @@ export function valueMentionsDynamicReference(value: unknown): boolean {
   return mentionsDynamicReference(JSON.stringify(value) ?? '');
 }
 
+/** Whether a text in `value` may be the start of a reference a function puts together. */
+export function mayOpenDynamicReference(value: unknown): boolean {
+  return (JSON.stringify(value) ?? '').includes(DYNAMIC_REFERENCE_OPENER.slice(0, 2));
+}
+
 /**
  * Whether `text` may hold a reference to a public value, or a part of one: a reference may be put
  * together from several texts, so any brace but a secret reference's, `${` or `{"` may open one.
