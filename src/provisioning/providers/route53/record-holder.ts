@@ -106,7 +106,8 @@ export async function recordSetHolders(
   logicalId: string,
   resourceType: string,
   hostedZoneId: string,
-  record: Record<string, unknown>
+  record: Record<string, unknown>,
+  among: (holder: string) => boolean = () => true
 ): Promise<Holder[]> {
   const view = getStackRecords();
   const key = recordSetKey(record);
@@ -130,7 +131,7 @@ export async function recordSetHolders(
   const holders: Holder[] = [];
   for (const entry of [...(view.replacing ? [view.replacing] : []), ...view.survivors()]) {
     const [holder, state] = entry;
-    if (!RECORD_TYPES.has(state.resourceType)) continue;
+    if (!RECORD_TYPES.has(state.resourceType) || !among(holder)) continue;
     // Under its own id, a record of the other type is what replaced this one.
     if (holder === logicalId && state.resourceType === resourceType) continue;
     const held = await heldMember(provider, entry, zone, key);
@@ -160,6 +161,16 @@ async function nameInRollback(
   )
     ? 'kept'
     : 'taken';
+}
+
+/** A record this rollback leaves in AWS that names the same record set, zone proven. */
+export async function keptHolder(
+  ...args: Parameters<typeof nameInRollback>
+): Promise<string | undefined> {
+  const kept = getStackRecords()?.keptByReplay;
+  if (kept === undefined) return undefined;
+  const holders = await recordSetHolders(...args, kept);
+  return holders.find(([, { properties }]) => properties?.['HostedZoneId'] !== SECRET_MASK)?.[0];
 }
 
 export async function takesBackRecordSet(

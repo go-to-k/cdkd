@@ -409,6 +409,66 @@ describe('review findings (#9723)', () => {
       expect(isRefusedBeforeApplying(failure, 'Gone')).toBe(true);
     });
 
+    it('a value change whose answer was lost is not marked unapplied by a later lookup failure', async () => {
+      put(member('one'));
+      const byName = (value: string) => {
+        const { HostedZoneId: _zone, ...rest } = gone(RECORD, value).properties!;
+        return { ...rest, HostedZoneName: 'example.com.' };
+      };
+      const real = send.getMockImplementation()!;
+      const update = () =>
+        new Route53Provider()
+          .update('Gone', from.physicalId, RECORD, byName('two'), byName('one'))
+          .catch((e: unknown) => e);
+      const fail = (name: string, $fault: string) => Object.assign(new Error(name), { name, $fault });
+      const lookup = attempts();
+      const second = await withPriorAttempts(lookup, async () => {
+        send.mockImplementation(async (command: FakeCommand) => {
+          const reply = await real(command);
+          if (command.constructor.name !== 'ChangeResourceRecordSetsCommand') return reply;
+          throw fail('InternalError', 'server');
+        });
+        await update();
+        send.mockImplementation(async () => {
+          throw fail('AccessDenied', 'client');
+        });
+        return update();
+      });
+      expect(live()).toBe('two');
+      expect(lookup.possiblyLanded()).toBe(true);
+      expect(isRefusedBeforeApplying(second, 'Gone')).toBe(false);
+    });
+
+    it.each([
+      ['a send that reached no endpoint', 'send'],
+      ['a delete marker that could not be saved', 'marker'],
+    ])('%s is no evidence of ownership either', async (_name, step) => {
+      put(member('two'));
+      const lookup = attempts();
+      const real = send.getMockImplementation()!;
+      send.mockImplementation(async (command: FakeCommand) => {
+        if (step === 'send' && command.constructor.name === 'ChangeResourceRecordSetsCommand') {
+          throw Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' });
+        }
+        return real(command);
+      });
+      const context = {
+        beforeReplace: async () => {
+          if (step === 'marker') throw new Error('state save failed');
+        },
+      };
+      const failure = await withPriorAttempts(lookup, () =>
+        beside({ Holder: state('Holder', { type: RECORD }, member('two')) }, true, () =>
+          new Route53Provider()
+            .update('Gone', from.physicalId, RECORD, to.properties, from.properties, context as never)
+            .catch((e: unknown) => e)
+        )
+      );
+      expect(failure).toBeInstanceOf(Error);
+      expect(isRefusedBeforeApplying(failure, 'Gone')).toBe(true);
+      expect(lookup.possiblyLanded()).toBe(false);
+    });
+
     it('is its own write after an answer that was lost', async () => {
       put(member('two'));
       const lookup = attempts();
@@ -481,6 +541,23 @@ describe('review findings (#9723)', () => {
       )
     ).rejects.toThrow();
     expect(live()).toBe('unrelated');
+  });
+
+  it.each([
+    ['kept by --orphan', ['Taker'], 'two'],
+    ['reverted by its own step', [], 'one'],
+  ])('a value-only revert beside a holder %s', async (_name, orphaned, expected) => {
+    put(member('two'));
+    const back = gone(RECORD, 'one');
+    await withStackRecords(
+      replayStackRecordsView(
+        { Taker: state('Taker', { type: RECORD }, member('two')) },
+        new Set(orphaned)
+      ),
+      () =>
+        new Route53Provider().update('Gone', back.physicalId, RECORD, back.properties, back.properties, { replayingState: true } as never)
+    );
+    expect(live()).toBe(expected);
   });
 
   it('a value change looks for no other holder', async () => {

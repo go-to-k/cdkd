@@ -40,7 +40,7 @@ import {
 } from './shared.js';
 import {
   isRecordValuesMismatchRefusal,
-  isUnambiguousClientRefusal,
+  provesNothingApplied,
   recordSetKey,
   updateBatchClient,
 } from './record-set-group-shape.js';
@@ -58,6 +58,7 @@ import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { recordSetCreatePreflight } from './create-preflight.js';
 import {
   heldRecordSet,
+  keptHolder,
   newNameAction,
   settleHeldRecordSet,
   takesBackRecordSet,
@@ -245,8 +246,11 @@ export async function updateRecordSet(
   // CloudFormation replaces a renamed record and, under Retain, keeps the old one; the two names
   // never collide.
   const keepOld = renamed && context?.retainOldOnReplace === true;
-  if (renamed && !keepOld) await context?.beforeReplace?.('delete-first');
-  else if (keepOld) await context?.beforeReplace?.('create-first');
+  try {
+    if (renamed) await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
+  } catch (error) {
+    throw beforeAnyWrite(logicalId, error);
+  }
 
   const rename = { sent: false, applied: false };
   try {
@@ -289,6 +293,16 @@ export async function updateRecordSet(
               ? safeMsg` ${String(previousProperties['Name'])} is left as it is, tracked by no record: delete it yourself if this deploy created it.`
               : '')
         )
+      );
+      return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
+    }
+    const keeper =
+      context?.replayingState === true && !identityChanged
+        ? await keptHolder(this, logicalId, resourceType, hostedZoneId, properties)
+        : undefined;
+    if (keeper !== undefined) {
+      this.logger.warn(
+        safeMsg`Record set ${logicalId}: ${keeper} names the same record set and this rollback keeps it, so the record was left as it is.`
       );
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
@@ -351,8 +365,8 @@ export async function updateRecordSet(
     // A journaled failed bag is evidence this resource may have written the new name, so a rename
     // that applied nothing must not become it.
     const attempts = getPriorAttempts(logicalId);
-    const mayHaveLanded = rename.applied || (rename.sent && !isUnambiguousClientRefusal(error));
-    if (identityChanged && mayHaveLanded) attempts?.notePossiblyLanded();
+    const mayHaveLanded = rename.applied || (rename.sent && !provesNothingApplied(error));
+    if (mayHaveLanded) attempts?.notePossiblyLanded();
     const nothingApplied = identityChanged && !mayHaveLanded && attempts?.possiblyLanded() !== true;
     throw this.wrapCaughtError(context?.maskSecrets, error, (text) => {
       const failure = new ProvisioningError(

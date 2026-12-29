@@ -58,7 +58,7 @@ import {
   groupRefusalError,
   sameRecordSet,
   updateBatchClient,
-  isUnambiguousClientRefusal,
+  provesNothingApplied,
   isRecordNotFoundRefusal,
   groupSubject,
 } from './record-set-group-shape.js';
@@ -196,7 +196,7 @@ export async function updateRecordSetGroup(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  const progress = { sent: false, clientRefused: false };
+  const progress = { sent: false, nothingApplied: false };
   try {
     return await applyRecordSetGroupUpdate.call(
       this,
@@ -211,7 +211,7 @@ export async function updateRecordSetGroup(
   } catch (error) {
     // A journaled failed bag is evidence this stack may have written the records, so a failure
     // that applied nothing must not become it.
-    const wroteNothing = !progress.sent || progress.clientRefused;
+    const wroteNothing = !progress.sent || progress.nothingApplied;
     if (
       error instanceof Error &&
       wroteNothing &&
@@ -231,7 +231,7 @@ async function applyRecordSetGroupUpdate(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   context: UpdateContext | undefined,
-  progress: { sent: boolean; clientRefused: boolean }
+  progress: { sent: boolean; nothingApplied: boolean }
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(safeMsg`Updating Route 53 record set group ${logicalId}: ${physicalId}`);
 
@@ -408,8 +408,8 @@ async function applyRecordSetGroupUpdate(
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     if (progress.sent) {
-      if (isUnambiguousClientRefusal(error)) {
-        progress.clientRefused = true;
+      if (provesNothingApplied(error)) {
+        progress.nothingApplied = true;
       } else {
         getPriorAttempts(logicalId)?.notePossiblyLanded();
       }
