@@ -54,6 +54,7 @@ export function withUnsetListMember<T extends Readonly<Bag>>(resourceType: strin
 /**
  * `baseline` with the member at each item that lacks it, as one an older cdkd read does: as the
  * template has the item, else as AWS holds it. Without it a write is refused, or resets the member.
+ * An item AWS answers without the member stays: there is nothing to compare.
  */
 export function withLateReadListMember(
   resourceType: string,
@@ -68,6 +69,8 @@ export function withLateReadListMember(
   const lacks = (item: unknown): item is Bag =>
     isRecord(item) && typeof item[id] === 'string' && item[member] === undefined;
   if (!Array.isArray(items) || !items.some(lacks)) return baseline;
+  const live = Array.isArray(aws[list]) ? (aws[list] as unknown[]) : [];
+  const unread = new Set(live.filter(lacks).map((item) => item[id]));
   const held = new Map<unknown, unknown>();
   for (const bag of [aws, template]) {
     for (const item of Array.isArray(bag[list]) ? (bag[list] as unknown[]) : []) {
@@ -79,7 +82,7 @@ export function withLateReadListMember(
   return {
     ...baseline,
     [list]: items.map((item: unknown) =>
-      lacks(item)
+      lacks(item) && !unread.has(item[id])
         ? { ...item, [member]: structuredClone(held.has(item[id]) ? held.get(item[id]) : unset) }
         : item
     ),

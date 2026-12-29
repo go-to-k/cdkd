@@ -3,8 +3,10 @@
  * capture after a write compares the two, and a wrong "not shown" makes `drift --revert` refuse.
  */
 import { describe, expect, it } from 'vite-plus/test';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import { OWN_TAGS, type TagSend } from '../../../src/provisioning/tag-sends.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
@@ -16,10 +18,11 @@ type Route = 'sdk' | 'cc-api';
 async function captured(
   type: string,
   before: Bag,
-  beforeRead: Bag,
+  beforeRead: Bag | undefined,
   after: Bag,
   afterRead: Bag,
-  provisionedBy: Route
+  provisionedBy: Route,
+  tagSends?: TagSend[]
 ): Promise<ResourceState> {
   const capture = new ObservedCapture({
     logger: { debug: () => {}, warn: () => {} },
@@ -36,9 +39,10 @@ async function captured(
   capture.kickOffObservedCapture(read, 'R', 'p-1', type, after, { afterOwnWrite: true }, undefined, undefined, {
     sent: [],
     inPlace: true,
+    ...(tagSends && { tagSends }),
   });
   await capture.drainObservedCaptures(next, {
-    R: { ...base, properties: before, observedProperties: beforeRead },
+    R: { ...base, properties: before, ...(beforeRead && { observedProperties: beforeRead }) },
   });
   return next['R']!;
 }
@@ -94,5 +98,49 @@ describe.each(['sdk', 'cc-api'] as const)('route %s', (route) => {
     const marks = [...(record.sentUnshownKeys ?? []), ...(record.unsettledProperties ?? [])];
     expect(marks).toEqual(isShown ? [] : [key]);
     expect(await unsettled(type, key, sent, shown, route)).toEqual(isShown ? [] : [key]);
+  });
+});
+
+const flagless = (tags: Bag[]) => tags.map(({ Key, Value }) => ({ Key, Value }));
+
+/** A deploy sends the tags it changed alone, so its read shows an edit by hand of another one. */
+describe.each(['sdk', 'cc-api'] as const)('a deploy of one tag, route %s', (route) => {
+  const provider = realAws.getProviderFor({ resourceType: GROUP, provisionedBy: route }).provider;
+  const pathsOf = async (record: ResourceState, live: Bag[]): Promise<string[]> =>
+    (
+      await computeDriftChanges({
+        ...{ resource: record, logicalId: 'R', provider, aws: { Tags: live } },
+        comparisonBaseline: record.observedProperties!,
+        resolvePrincipalUniqueId: async () => undefined,
+      })
+    ).map(({ path }) => path.split(/[.[]/)[0]!);
+
+  describe.each<[string, (tags: Bag[]) => Bag[] | undefined]>([
+    ['a baseline', (tags) => tags],
+    // Cloud Control always returned the member.
+    ...(route === 'sdk' ? [['a baseline of an older cdkd', flagless] as [string, typeof flagless]] : []),
+    ['no baseline', () => undefined],
+  ])('%s', (_baseline, stored) => {
+    it.each([true, false])('keeps a switched flag of another tag as drift, tags planned: %s', async (planned) => {
+      const template = (color: string) => [tag('color', color, true), tag('team', 'core', true)];
+      const was = stored(template('red'));
+      const live = [tag('color', 'blue', true), tag('team', 'core', false)];
+      const sends: TagSend[] = [
+        {
+          holder: OWN_TAGS,
+          declared: new Map([['color', 'blue'], ['team', 'core']]),
+          set: new Map([['color', 'blue']]),
+          removed: new Set<string>(),
+        },
+      ];
+      const record = await captured(
+        GROUP, { Tags: template('red') }, was && { Tags: was }, { Tags: template('blue') }, { Tags: live }, route,
+        planned ? sends : undefined
+      );
+      expect(await pathsOf(record, live)).toEqual(['Tags']);
+      expect(await pathsOf(record, template('blue'))).toEqual([]);
+      // Marked, a revert would be refused.
+      if (planned) expect([record.sentUnshownKeys, record.unsettledProperties]).toEqual([undefined, undefined]);
+    });
   });
 });

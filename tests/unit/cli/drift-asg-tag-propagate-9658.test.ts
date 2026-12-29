@@ -383,11 +383,10 @@ describe.each(['sdk', 'cc-api'] as const)('refresh-observed, route %s', (route) 
   });
 });
 
-it('refresh-observed keeps an accepted flag beside a secret, not the template one', async () => {
+it('refresh-observed keeps a flag accepted before a secret came, not the template one', async () => {
   await deployed([tag('team', 'core', true), tag('token', PW, true)], 'a baseline');
-  live = live.map((one) => (one.Key === 'team' ? tag('team', 'core', false) : one));
-  expect((await drift('--accept', '--yes')).code).toBe(0);
-  live = live.map((one) => (one.Key === 'team' ? tag('team', 'core', true) : one));
+  const stored = state.resources['R']!.observedProperties!['Tags'] as Tag[];
+  stored.find(({ Key }) => Key === 'team')!.PropagateAtLaunch = false;
   await refresh();
   expect((await drift('--json')).code).toBe(1);
   expect((await drift('--revert', '--yes')).code).toBe(0);
