@@ -552,6 +552,23 @@ describe('an output that reads what the plan moves (go-to-k/cdkd#9725)', () => {
     }
   );
 
+  it('a moved output that also reads another stack does not show its old value', async () => {
+    const foreign = 'made-up-foreign-plaintext-9725';
+    const world = worldOf(CASES[0]!, true, true);
+    world.template.Outputs = {
+      Out: { Value: { 'Fn::Join': ['-', [{ Ref: 'P' }, { 'Fn::ImportValue': 'x-a' }]] } },
+    };
+    world.states.S!.outputs = { Out: `name-1-${foreign}` };
+    world.states.S!.exportNames = [];
+    world.states.A = stackState('A', {}, { X: foreign, 'x-a': foreign }, ['x-a']);
+    const node = await tree(world);
+    expect(rowOf(node, 'Out')).toMatchObject({
+      oldValueRedacted: true,
+      newValueKnownAfterDeploy: true,
+    });
+    expect(JSON.stringify(diffTreeToJson(node)) + text(node).join('\n')).not.toContain(foreign);
+  });
+
   it('an export named like its own output keeps the export mark', async () => {
     const c = CASES.find((one) => one.move.includes('new logical ID') && one.shape === 'whole')!;
     const world = worldOf(c, true, true);
