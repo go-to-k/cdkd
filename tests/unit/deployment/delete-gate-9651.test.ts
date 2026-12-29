@@ -60,8 +60,9 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
       return read === 'both';
     case 'recreate-leftover':
     case 'failed-create':
-      // A physical id made this run: only a copy naming it can read it.
-      return read === 'names-id' || read === 'both';
+      // A physical id made this run: only a copy left by a failure, depending on it and holding
+      // that exact id, can read it.
+      return shape === 'unrecorded' && read === 'both';
   }
 }
 
@@ -102,6 +103,29 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
       });
     }
   }
+
+  it('a leftover is matched by its exact id, never a longer one that contains it', () => {
+    for (const kind of ['recreate-leftover', 'failed-create'] as const) {
+      const reader: LeftLiveReader = { logicalId: 'L', record: rec('l-id', { Up: 't-id-2' }, ['T']) };
+      expect(registryHolders(target(kind), { leftLiveReaders: [reader], pending: [] }).leftLive).toEqual([]);
+    }
+  });
+
+  it("two failed creates whose attempts name each other's ids never hold each other", () => {
+    const attempt = (id: string, names: string): LeftLiveReader => ({
+      logicalId: id,
+      attempt: true,
+      record: rec('', { Tags: [{ Key: 'pair', Value: names }] }, []),
+    });
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [attempt('A', 'b-id'), attempt('B', 'a-id')],
+      pending: [],
+    };
+    const of = (logicalId: string, physicalId: string) =>
+      registryHolders({ kind: 'failed-create', logicalId, physicalId }, registry);
+    expect(of('A', 'a-id')).toEqual({ leftLive: [], queued: [] });
+    expect(of('B', 'b-id')).toEqual({ leftLive: [], queued: [] });
+  });
 
   it('the target itself never holds itself', () => {
     for (const kind of KINDS) {
