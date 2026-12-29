@@ -101,7 +101,10 @@ export interface StackDiffResult {
   readsSecret: (value: unknown) => boolean;
   /** Reads UNMASKED changes; nothing unmasked may leave except through this node's printing mask. */
   securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
+  /** Before a nested stack is walked, every output of an updated one counts as moved. */
   outputChanges: OutputChange[];
+  /** The same rows once every nested stack is walked. */
+  outputChangesAfter: (nestedOutputs: MovedNestedOutputs) => OutputChange[];
   adoptedOrphans: string[];
   adoptedRecords: Record<string, ResourceState>;
   blocking: string[];
@@ -177,6 +180,8 @@ export interface ComputeStackDiffOptions {
   /** Parameters fed by a value the parent's own plan moves: their readers are unknown here. */
   parentMovedParameters?: ReadonlySet<string>;
   settledParentParameter?: (name: string) => Promise<SettledRead>;
+  /** The caller walks the nested stacks and then takes the rows of `outputChangesAfter`. */
+  nestedStacksWalked?: boolean;
   parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
   /** What the deploy has written to SSM by the time it reaches this stack. */

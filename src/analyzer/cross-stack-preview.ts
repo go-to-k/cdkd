@@ -217,11 +217,26 @@ export function namesCondition(value: unknown, names: ReadonlySet<string>): bool
   return Object.values(value).some((item) => namesCondition(item, names));
 }
 
+/** A changed deletion policy is written to state only, so nothing in AWS moves. */
+function onlyRecordsPolicy(change: ResourceChange): boolean {
+  return (
+    change.changeType === 'UPDATE' &&
+    change.resourceType !== 'AWS::CloudFormation::Stack' &&
+    (change.attributeChanges?.length ?? 0) > 0 &&
+    (change.propertyChanges?.length ?? 0) === 0 &&
+    change.providerReplacement === undefined
+  );
+}
+
 /**
  * Whether the plan moves what a value reads, so only the deploy knows it. Every reader outside the
  * stack's own resources (an export, a nested stack's parameter) must decide through this.
  */
-export function movedValueReader(input: MovedValueInput): (value: unknown) => boolean {
+export function movedValueReader(given: MovedValueInput): (value: unknown) => boolean {
+  const input = {
+    ...given,
+    changes: new Map([...given.changes].filter(([, change]) => !onlyRecordsPolicy(change))),
+  };
   const renewed = new Set<string>(input.movedInputs?.parameters);
   const previewedStacks = new Set<string>();
   for (const change of input.changes.values()) {

@@ -309,8 +309,14 @@ export function renderOutputChangeLines(
     stripDisplayOnlyChars(
       (JSON.stringify(value, null, 2) ?? 'undefined').replace(/\n/g, `\n${indent}`)
     );
+  const renderNew = (change: OutputChange): string =>
+    change.newValueKnownAfterDeploy ? '(known after deploy)' : render(change.newValue);
   const renderOld = (change: OutputChange): string =>
-    change.oldValueRedacted ? redactedLegacyPlaintext() : render(change.oldValue);
+    !change.oldValueRedacted
+      ? render(change.oldValue)
+      : change.oldValueUnproven
+        ? '<not shown: this diff cannot tell whether it holds a secret>'
+        : redactedLegacyPlaintext();
 
   for (const change of outputChanges) {
     const exported = change.isExport ? ' [export]' : '';
@@ -319,13 +325,13 @@ export function renderOutputChangeLines(
       case 'ADD':
         counts.add++;
         logFn(`    [+] ${name}${exported}`);
-        logFn(`          new: ${render(change.newValue)}`);
+        logFn(`          new: ${renderNew(change)}`);
         break;
       case 'MODIFY':
         counts.change++;
         logFn(`    [~] ${name}${exported}`);
         logFn(`          old: ${renderOld(change)}`);
-        logFn(`          new: ${render(change.newValue)}`);
+        logFn(`          new: ${renderNew(change)}`);
         break;
       case 'REMOVE':
         counts.remove++;

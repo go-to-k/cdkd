@@ -711,6 +711,15 @@ undeclared `StartTime` is dropped from both sides and from the revert's send
 bag (the snapshot the revert overlays included); a declared one stays
 compared.
 
+The echo can also sit in another property (`MIRRORED_TOP_LEVEL_VALUES`,
+go-to-k/cdkd#9684): a user pool's `EmailVerificationSubject` reads back in
+`VerificationMessageTemplate` too, and a DMS endpoint's `ServerName` in
+`MongoDbSettings`. Where the template declares the top-level property and not
+the member, the member is dropped the same way, and the top-level property
+carries any drift; where it declares the member alone, the top-level value is
+the one dropped. A side that holds the member without its top-level value,
+which AWS never returns, is an older record's stale copy and drops it too.
+
 `--revert` on a Cloud Control routed record sends the template's value at
 every write-only position (`revertWriteOnlyResendNames` /
 `withDeclaredWriteOnlyValues` in `drift/revert-write-only.ts`,
