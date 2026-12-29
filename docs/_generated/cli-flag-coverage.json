@@ -948,6 +948,7 @@
         "rollback-recreated-connection-readers",
         "rollback-replacement-retain",
         "rollback-replay-effective-props",
+        "rollback-respelled-values",
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
         "rollback-stacked-renames",
