@@ -77,8 +77,12 @@ export function seedMayBeLive(
     const current = named(op.logicalId, op.physicalId, op.resourceType);
     // An earlier pass's landed delete of the new copy: its fate is closed.
     const gone = op.reversal?.newCopyDeleted !== undefined;
-    // A created resource no record names now went with a later segment's step.
-    const createdOpen = op.changeType !== 'CREATE' || current !== undefined;
+    // A created resource another copy's record replaced went with a later segment's step; one with
+    // no record at all (its save never landed) may still be live.
+    const createdOpen =
+      op.changeType !== 'CREATE' ||
+      current !== undefined ||
+      !Object.hasOwn(stateResources, op.logicalId);
     if (
       !gone &&
       createdOpen &&

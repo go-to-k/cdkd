@@ -428,6 +428,24 @@ describe('leave-live routes write the run registry (#9651)', () => {
     );
   });
 
+  it('a completed CREATE whose record never landed is seeded, and holds the new copy it reads once its delete fails', async () => {
+    const c: CompletedOperation = {
+      logicalId: 'C',
+      changeType: 'CREATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'c-made',
+      properties: { Value: 'x-new' },
+    };
+    const state: Record<string, ResourceState> = { X: rec('x-new', { Type: 'String', Value: 'b' }) };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    await replayRollback([xOp(), c], state, 'S', ctx, segmentCleanupOptions(true, host)).catch(() => undefined);
+    expect(leftLiveReadersOf(host)).toContainEqual(
+      expect.objectContaining({ logicalId: 'C', record: expect.objectContaining({ physicalId: 'c-made' }) })
+    );
+    expect(calls).not.toContain('delete X x-new');
+  });
+
   for (const names of [false, true]) {
     it(`a failed CREATE's partial resource is ${names ? 'kept while a copy left live names its id' : 'deleted when a copy left live only depends on its logical id'}`, async () => {
       const c: FailedOperation = {
