@@ -35,16 +35,22 @@ function shownPhysicalId(
   return shown === physicalId ? {} : { physicalIdShown: shown };
 }
 
+type LookupRoute = 'sdk' | 'cc-api';
+
 /** Keyed by the command's registry: lookups run one after another across its stacks. */
-const lookupRetries = new WeakMap<object, BoundedReadRetry>();
+const lookupRetries = new WeakMap<object, Record<LookupRoute, BoundedReadRetry>>();
 const THROTTLED_LOOKUPS_BEFORE_SINGLE_TRIES = 5;
 
-function lookupRetryOf(providerRegistry: object): BoundedReadRetry {
-  const held = lookupRetries.get(providerRegistry);
-  if (held !== undefined) return held;
-  const retry = boundedReadRetry(THROTTLED_LOOKUPS_BEFORE_SINGLE_TRIES);
-  lookupRetries.set(providerRegistry, retry);
-  return retry;
+function lookupRetryOf(providerRegistry: object, route: LookupRoute): BoundedReadRetry {
+  let retries = lookupRetries.get(providerRegistry);
+  if (retries === undefined) {
+    retries = {
+      sdk: boundedReadRetry(THROTTLED_LOOKUPS_BEFORE_SINGLE_TRIES),
+      'cc-api': boundedReadRetry(THROTTLED_LOOKUPS_BEFORE_SINGLE_TRIES),
+    };
+    lookupRetries.set(providerRegistry, retries);
+  }
+  return retries[route];
 }
 
 export async function importOne(task: ImportTask): Promise<ImportRow> {
@@ -155,7 +161,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         sdkProvider.import === undefined
           ? null
           : await withPrintingSecrets(readBag, () =>
-              lookupRetryOf(providerRegistry)(() => sdkProvider.import!(input), logicalId)
+              lookupRetryOf(providerRegistry, 'sdk')(() => sdkProvider.import!(input), logicalId)
             );
       if (!found) return notFoundRow(logicalId, resource.Type);
       readBag = printingBagWith(found.physicalId);
@@ -164,7 +170,10 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     let result: ResourceImportResult | null;
     try {
       result = await withPrintingSecrets(readBag, () =>
-        lookupRetryOf(providerRegistry)(() => provider.import!(ccInput), logicalId)
+        lookupRetryOf(providerRegistry, route.provisionedBy)(
+          () => provider.import!(ccInput),
+          logicalId
+        )
       );
     } catch (error) {
       if (!bridged) throw error;

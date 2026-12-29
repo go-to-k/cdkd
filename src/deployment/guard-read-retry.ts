@@ -3,7 +3,7 @@
  * Every other error rethrows at once.
  */
 import { withRetry } from './retry.js';
-import { isThrottlingError } from './retryable-errors/marks.js';
+import { isMarkedNonRetryable, isThrottlingError } from './retryable-errors/marks.js';
 import { startInterruptWatch } from '../provisioning/interrupt-watch.js';
 import { getLogger } from '../utils/logger.js';
 
@@ -85,7 +85,9 @@ export function boundedReadRetry(limit: number): BoundedReadRetry {
       throttledInARow = 0;
       return answer;
     } catch (error) {
-      throttledInARow = isThrottlingError(error) ? throttledInARow + 1 : 0;
+      // A marked error is an answer kept from another read, whose throttle says nothing of this one.
+      const throttled = isThrottlingError(error) && !isMarkedNonRetryable(error);
+      throttledInARow = throttled ? throttledInARow + 1 : 0;
       throw error;
     }
   };

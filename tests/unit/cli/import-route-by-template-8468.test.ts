@@ -499,3 +499,22 @@ it('sends each lookup once after five in a row stayed throttled', async () => {
   }
   expect(calls).toBe(5 * 5 + 3);
 });
+
+it('bounds the Cloud Control lookups on their own, though each SDK lookup before them answers', async () => {
+  guardReadRetryDelays.sleep = async () => {};
+  let calls = 0;
+  const cloudControl = {
+    import: async () => {
+      calls++;
+      throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+    },
+  };
+  const own = {
+    hasProvider: () => true,
+    getProviderFor: () => ({ provider: cloudControl, provisionedBy: 'cc-api' }),
+    getProvider: () => ({ import: async () => ({ physicalId: 'q', attributes: {} }) }),
+    ccRouteUnavailableReason: () => undefined,
+  } as unknown as ProviderRegistry;
+  for (let i = 0; i < 8; i++) await run('AWS::SQS::Queue', {}, { registry: own });
+  expect(calls).toBe(5 * 5 + 3);
+});
