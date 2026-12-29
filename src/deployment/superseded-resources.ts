@@ -235,7 +235,7 @@ export function supersededWaitsForOtherTypeNote(
   return (
     `the old ${entry.state.resourceType} of ${entry.logicalId} (${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) ` +
     `was not deleted: a ${holderType} record of this stack has the same physical id. cdkd keeps it in ` +
-    `state and deletes it once that record is gone, on a later deploy or 'cdkd destroy'.`
+    `state and deletes it once that record is gone, on a later deploy or destroy.`
   );
 }
 
