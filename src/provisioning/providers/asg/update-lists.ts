@@ -1,3 +1,4 @@
+import { noteTagSend } from '../../tag-sends.js';
 import type { ASGProvider } from '../asg-provider.js';
 import {
   EnableMetricsCollectionCommand,
@@ -207,6 +208,13 @@ export async function applyTagsDiff(
     // AWS refuses a tag without it. A create sends `false` too.
     toUpsert.push({ ...tag, PropagateAtLaunch: flag ?? false });
   }
+  const valuesOf = (tags: Iterable<CfnTag>): Map<string, string> =>
+    new Map([...tags].map((t) => [t.Key as string, String(t.Value ?? '')]));
+  noteTagSend({
+    declared: valuesOf(nextByKey.values()),
+    set: valuesOf(toUpsert),
+    removed: new Set(toDelete.map((t) => t.Key as string)),
+  });
   if (toUpsert.length > 0) {
     await this.getClient().send(
       new CreateOrUpdateTagsCommand({

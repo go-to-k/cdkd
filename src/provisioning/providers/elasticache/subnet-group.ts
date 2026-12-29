@@ -15,7 +15,7 @@ import { generatedNameFor } from '../../resource-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import {
-  planTagDiff,
+  compareTagLists,
   readTagList,
   tagPlanWarning,
   refuseMalformedDesiredTags,
@@ -220,7 +220,7 @@ export async function applySubnetGroupTagDiff(
   newTagsRaw: unknown,
   liveTags: Array<{ Key: string; Value: string }>
 ): Promise<void> {
-  const plan = planTagDiff(oldTagsRaw, newTagsRaw);
+  const plan = compareTagLists(oldTagsRaw, newTagsRaw);
   const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
   if (tagWarning !== undefined) {
     this.logger.warn(tagWarning);

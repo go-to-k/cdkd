@@ -223,7 +223,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'changes keeps its earlier value, as does every key a secret marks.',
   },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
-    sites: 4,
+    sites: 5,
     why:
       '`withRefreshedObservedBaseline` (go-to-k/cdkd#6526), two `:`-form sites: the ' +
       "rollback revert's readback handed to `scrubResourceRecord` as its input, and " +
@@ -233,7 +233,8 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'write: `withoutReplacedBaseline` (go-to-k/cdkd#8255) STRIPS the old ' +
       "resource's bag off a record a replacing revert left unread. The fourth " +
       '(go-to-k/cdkd#8963) copies values the current record ' +
-      'already holds in state form, none of them masked.',
+      'already holds in state form, none of them masked. The fifth, `withoutStaleTags` ' +
+      '(go-to-k/cdkd#9634), is a copy to compare with, never stored: the stored bag with more masks.',
   },
   'src/deployment/rollback-executor/revision-readers.ts': {
     sites: 2,
@@ -359,7 +360,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(59);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(60);
     expect(Object.keys(EXPECTED)).toHaveLength(36);
   });
 

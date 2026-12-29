@@ -31,6 +31,8 @@ export class UnsentSecretWorld {
   readonly sent: string[][] = [];
   readonly saved: StackState[] = [];
   readonly journaled: unknown[] = [];
+  /** Whether a deploy finds what the ones before it journaled. */
+  readsJournal = false;
   /** Whether AWS refuses the update of any other type. */
   failsLater = false;
   /** Whether AWS keeps a property the template drops. */
@@ -113,7 +115,15 @@ export class UnsentSecretWorld {
         },
         setRollbackJournalFailedOperations: async () => undefined,
         deleteRollbackJournal: async () => true,
-        loadRollbackJournal: async () => null,
+        loadRollbackJournal: async () =>
+          this.readsJournal
+            ? ({
+                journalVersion: 1,
+                stackName: STACK,
+                region: REGION,
+                segments: structuredClone(this.journaled),
+              } as never)
+            : null,
         markRollbackJournalSuperseded: async () => undefined,
         popRollbackJournalSegment: async () => 0,
       }),

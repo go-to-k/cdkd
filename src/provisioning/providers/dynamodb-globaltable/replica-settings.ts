@@ -26,6 +26,7 @@ import {
   samePolicyDocument,
   planReplicaSettingCorrections,
   planReplicaSettingOps,
+  replicaStreamTagHolder,
   settingOf,
   SETTING_MEMBER,
   type LiveReplicaSettings,
@@ -41,6 +42,7 @@ import {
 } from './replica-shape.js';
 import { asRecord } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { planningTagsOf } from '../../tag-sends.js';
 import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -234,23 +236,25 @@ export async function applyReplicaSettings(
     const fresh = previousProperties === undefined || freshRegions.has(region);
     const previous =
       previousProperties === undefined ? undefined : localReplicaEntry(previousProperties, region);
-    const ops = planReplicaSettingOps(
-      replica,
-      previous,
-      {
-        fresh,
-        streamReplaced,
-        keepOnRemoval,
-        ...(tableIndexNames !== undefined && { tableIndexNames }),
-      },
-      (reason) =>
-        warn(
-          `The ${region} replica of ${tableName}: ${reason}, so that setting was left as it ` +
-            `is. ` +
-            (replaying
-              ? `The value came from a recorded state, which a template edit cannot reach.`
-              : `Fix the template value and re-deploy.`)
-        )
+    const ops = planningTagsOf([replicaStreamTagHolder(region)], () =>
+      planReplicaSettingOps(
+        replica,
+        previous,
+        {
+          fresh,
+          streamReplaced,
+          keepOnRemoval,
+          ...(tableIndexNames !== undefined && { tableIndexNames }),
+        },
+        (reason) =>
+          warn(
+            `The ${region} replica of ${tableName}: ${reason}, so that setting was left as it ` +
+              `is. ` +
+              (replaying
+                ? `The value came from a recorded state, which a template edit cannot reach.`
+                : `Fix the template value and re-deploy.`)
+          )
+      )
     );
     if (
       !fresh &&

@@ -12,7 +12,7 @@ import {
 } from '@aws-sdk/client-dynamodb';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
+import { compareTagLists, planTagDiff, tagPlanWarning } from '../../tag-list.js';
 import { coerceCfnInteger } from '../../config-shape.js';
 import {
   deadlineRetrySleep,
@@ -86,7 +86,7 @@ export async function applyTagDiff(
     );
     let recordedKeys: Set<string> | undefined;
     try {
-      recordedKeys = new Set([...planTagDiff(undefined, oldTagsRaw).set.keys()]);
+      recordedKeys = new Set([...compareTagLists(undefined, oldTagsRaw).set.keys()]);
     } catch {
       recordedKeys = undefined;
     }

@@ -4,7 +4,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
-import { planTagDiff, readTagList, tagMapAsList } from '../tag-list.js';
+import { compareTagLists, readTagList, tagMapAsList } from '../tag-list.js';
 import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
@@ -32,7 +32,7 @@ export function segmentTagsHeld(previous: unknown, desired: unknown, live: unkno
   const values = new Map(actual.tags.map((t) => [t.Key, t.Value]));
   return (
     wanted.tags.every(({ Key, Value }) => values.get(Key) === Value) &&
-    planTagDiff(tagMapAsList(previous), wanted.tags).remove.every((key) => !values.has(key))
+    compareTagLists(tagMapAsList(previous), wanted.tags).remove.every((key) => !values.has(key))
   );
 }
 

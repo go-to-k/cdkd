@@ -5112,6 +5112,7 @@
     "--global-table-witness-updates",
     "--graph-arn",
     "--graph-identifier",
+    "--group-arn",
     "--group-id",
     "--group-ids",
     "--group-name",
