@@ -1,3 +1,4 @@
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
@@ -160,17 +161,23 @@ export async function captureObservedForImportedResources(
             noteUncompared(logicalId, resource.resourceType);
             return;
           }
-          const captureContext = buildReadCurrentStateContext(
-            stackState,
+          const contextOf = (): ReadCurrentStateContext =>
+            buildReadCurrentStateContext(stackState, logicalId, otherStackWriters);
+          // Rebuilt per attempt: a read notes in it what it could not read.
+          let captureContext!: ReadCurrentStateContext;
+          const readback = await withGuardReadRetry(
+            () => {
+              captureContext = contextOf();
+              return provider.readCurrentState!(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                captureContext
+              );
+            },
             logicalId,
-            otherStackWriters
-          );
-          const readback = await provider.readCurrentState(
-            resource.physicalId,
-            logicalId,
-            resource.resourceType,
-            resource.properties ?? {},
-            captureContext
+            { silent: true }
           );
           const held = rebuiltLogicalIds.has(logicalId) ? undefined : { ...resource };
           // Not every provider leaves a sibling's member out, and the readback may be recorded as

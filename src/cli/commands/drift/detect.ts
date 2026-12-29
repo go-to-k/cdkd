@@ -1,3 +1,4 @@
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -32,6 +33,7 @@ import {
   maskSecretsInError,
 } from '../../../deployment/secret-redaction.js';
 import {
+  type ReadCurrentStateContext,
   type ResourceNotFound,
   DriftReadRefusedError,
   IncompleteReadError,
@@ -367,14 +369,26 @@ export async function runDriftForStack(
       await withPrintingSecrets(printing, async () => {
         try {
           let aws: Record<string, unknown> | ResourceNotFound | undefined;
-          const readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
-          if (provider.readCurrentState) {
-            aws = await provider.readCurrentState(
-              resource.physicalId,
+          // Rebuilt per attempt: a read notes in it what it could not read.
+          let readContext!: ReadCurrentStateContext;
+          const readRetryingThrottles = <T>(read: () => Promise<T>): Promise<T> =>
+            withGuardReadRetry(
+              () => {
+                readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
+                return read();
+              },
               logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              readContext
+              { silent: true }
+            );
+          if (provider.readCurrentState) {
+            aws = await readRetryingThrottles(() =>
+              provider.readCurrentState!(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                readContext
+              )
             );
             readReturned = true;
             noteReadReturned();
@@ -387,12 +401,14 @@ export async function runDriftForStack(
               });
               return;
             }
-            const ccApiAws = await ccApiFallback.readCurrentState(
-              resource.physicalId,
-              logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
+            const ccApiAws = await readRetryingThrottles(() =>
+              ccApiFallback.readCurrentState(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
+              )
             );
             readReturned = true;
             noteReadReturned();

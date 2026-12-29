@@ -132,6 +132,9 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { BudgetsBudgetProvider } from '../../../src/provisioning/providers/budgets-budget-provider.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+guardReadRetryDelays.sleep = async () => {};
 
 function captureStdout(): { output: string[]; restore: () => void } {
   const output: string[] = [];
@@ -265,6 +268,87 @@ describe('a per-resource failure does not sink the whole drift run (#2151 / #194
     expect((error as Error | undefined)?.message).toBe('__exit__');
     expect(output).not.toContain('NOT fully compared');
     expect(debugRendered()).toContain('read threw with a no-READ-handler signature');
+  });
+
+  describe.each(['provider', 'Cloud Control fallback'])('a read through the %s', (route) => {
+    const reading = (read: (...args: unknown[]) => Promise<Record<string, unknown>>): void => {
+      mockGetState.mockResolvedValue(
+        makeState({ Policy: resource('AWS::IAM::RolePolicy', { PolicyName: 'p' }) })
+      );
+      mockRegistryGetProvider.mockReturnValue(
+        route === 'provider' ? { readCurrentState: read } : {}
+      );
+      mockCcReadCurrentState.mockImplementation(read as never);
+    };
+    const throttle = (): Error => awsError('ThrottlingException', 'Rate exceeded');
+
+    it('is retried after a throttle, and the resource is compared', async () => {
+      let calls = 0;
+      reading(async () => {
+        if (++calls < 3) throw throttle();
+        return { PolicyName: 'p' };
+      });
+
+      const { output, error } = await runDrift(ARGS);
+
+      expect(calls).toBe(3);
+      expect(output).toContain('no drift detected (1 resource checked, 0 unsupported)');
+      expect(error).toBeUndefined();
+    });
+
+    it('is reported as not compared once the retries are used up', async () => {
+      let calls = 0;
+      reading(async () => {
+        calls++;
+        throw throttle();
+      });
+
+      await runDrift(ARGS);
+
+      expect(calls).toBe(5);
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(warnSpy.mock.calls.flat().join('\n')).toContain('could not be compared');
+    });
+
+    it('is not retried after any other failure', async () => {
+      let calls = 0;
+      reading(async () => {
+        calls++;
+        throw awsError('AccessDeniedException', 'not authorized');
+      });
+
+      await runDrift(ARGS);
+
+      expect(calls).toBe(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
+    });
+  });
+
+  it('a retried read does not keep what the throttled attempt noted as unread', async () => {
+    mockGetState.mockResolvedValue(
+      makeState({ Queue: resource(QUEUE, { QueueName: 'declared' }) })
+    );
+    let calls = 0;
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async (
+        _id: string,
+        _logicalId: string,
+        _type: string,
+        _properties: unknown,
+        context: { unreadKeys: Set<string> }
+      ) => {
+        if (++calls === 1) {
+          context.unreadKeys.add('QueueName');
+          throw awsError('ThrottlingException', 'Rate exceeded');
+        }
+        return { QueueName: 'changed-by-hand' };
+      },
+    });
+
+    const { output } = await runDrift(ARGS);
+
+    expect(output).toContain('changed-by-hand');
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   it('an AnomalyDetector row is compared through its own read-back, never Cloud Control', async () => {
