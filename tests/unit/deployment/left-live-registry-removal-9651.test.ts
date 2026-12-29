@@ -155,4 +155,36 @@ describe('the left-live registry loses an entry only to a confirmed delete (#965
     expect(unguarded).toEqual([]);
     expect(counts).toEqual(Object.fromEntries(Object.entries(CONFIRMED).map(([p, r]) => [p, r.count])));
   });
+
+  it("every registry identity match goes through sameCopyIdentity (id and type)", () => {
+    const files = [
+      'src/deployment/rollback-executor/delete-gate.ts',
+      'src/deployment/rollback-executor/left-live-seed.ts',
+      'src/deployment/rollback-executor/left-live-new-copies.ts',
+      'src/deployment/rollback-executor/replay-moved-id-cleanup.ts',
+    ];
+    const blind: string[] = [];
+    let seen = 0;
+    for (const { path, source } of sources.filter((f) => files.includes(f.path))) {
+      const visit = (n: ts.Node): void => {
+        if (
+          ts.isBinaryExpression(n) &&
+          (n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+            n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+        ) {
+          const sides = [n.left.getText(source), n.right.getText(source)];
+          if (sides.some((t) => /\.record\??\.physicalId$|\.state\.physicalId$/.test(t))) {
+            seen++;
+            if (enclosingFunction(n, source) !== 'sameCopyIdentity') {
+              blind.push(`${path}#${enclosingFunction(n, source)}: ${n.getText(source)}`);
+            }
+          }
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(source);
+    }
+    expect(seen).toBeGreaterThanOrEqual(1);
+    expect(blind).toEqual([]);
+  });
 });
