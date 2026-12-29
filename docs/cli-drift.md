@@ -312,6 +312,11 @@ hook's `HookDetails` written as a string reads back as an object). A YAML text
 is compared by its content only with an object, as for `Content` of
 `AWS::SSM::Document`. A changed value or a changed list order is reported.
 
+S3 metrics, analytics, Intelligent-Tiering and inventory configurations are
+compared by ID regardless of their order. Strings in these settings are
+literal. For example, the prefixes `[2024]` and `[ 2024 ]` select different
+object keys.
+
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.
 For a resource read through Cloud Control, the snapshot does record the

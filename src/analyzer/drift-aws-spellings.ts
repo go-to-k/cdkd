@@ -2,7 +2,8 @@
  * AWS returns some values in another spelling than the one it was sent. Rewrites only the AWS side,
  * and only where it names the very value the baseline holds.
  */
-import { hasPlainPrototype } from '../utils/own-keys.js';
+import { holds, isPlainObject, mapChanged, withOmitted } from './drift-aws-spellings/members.js';
+import { isBucketConfigurationList } from '../provisioning/positional-list-classification.js';
 import { sameFilledValue } from './drift-filled-value.js';
 import { parseJsonDocument } from './drift-json-document.js';
 import { LOG_GROUP_ARN_PATHS, sameLogGroupArn } from './drift-log-group-arns.js';
@@ -110,6 +111,10 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
   'AWS::Lambda::Function': [['DeadLetterConfig']],
   'AWS::S3::Bucket': [
     ['AnalyticsConfigurations', '*', 'StorageClassAnalysis'],
+    ['AnalyticsConfigurations', '*', 'TagFilters'],
+    ['IntelligentTieringConfigurations', '*', 'TagFilters'],
+    ['MetricsConfigurations', '*', 'TagFilters'],
+    ['InventoryConfigurations', '*', 'OptionalFields'],
     ['ReplicationConfiguration', 'Rules', '*', 'Filter'],
   ],
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
@@ -419,7 +424,8 @@ export function alignAwsSpellings(
     }) as Record<string, unknown>;
   }
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
-    out = withOmitted(baseline, out, path, isEmptyContainer) as Record<string, unknown>;
+    const by = isBucketConfigurationList(resourceType, path[0]!) ? 'Id' : undefined;
+    out = withOmitted(baseline, out, path, isEmptyContainer, by) as Record<string, unknown>;
   }
   for (const path of ZERO_OMITTED_PATHS[resourceType] ?? []) {
     out = withOmitted(baseline, out, path, isZero) as Record<string, unknown>;
@@ -720,29 +726,6 @@ function alignSpelling(
 
 const isZero = (value: unknown): boolean => value === 0 || value === '0';
 
-function withOmitted(
-  baseline: unknown,
-  aws: unknown,
-  path: readonly string[],
-  omitted: (value: unknown) => boolean
-): unknown {
-  const [segment, ...rest] = path;
-  if (segment === undefined) return aws;
-  if (segment === '*') {
-    if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    return mapChanged(aws, (item, i) => withOmitted(baseline[i], item, rest, omitted));
-  }
-  if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(baseline, segment)) return aws;
-  if (rest.length > 0) {
-    if (!holds(aws, segment)) return aws;
-    const next = withOmitted(baseline[segment], aws[segment], rest, omitted);
-    return next === aws[segment] ? aws : { ...aws, [segment]: next };
-  }
-  return omitted(baseline[segment]) && !holds(aws, segment)
-    ? { ...aws, [segment]: baseline[segment] }
-    : aws;
-}
-
 function withoutFilled(
   baseline: unknown,
   aws: unknown,
@@ -966,22 +949,4 @@ function sameContent(a: unknown, b: unknown): boolean {
     );
   }
   return a === b || sameScalarText(a, b);
-}
-
-function mapChanged(
-  list: readonly unknown[],
-  map: (item: unknown, index: number) => unknown
-): readonly unknown[] {
-  const next = list.map(map);
-  return next.some((item, i) => item !== list[i]) ? next : list;
-}
-
-function holds(value: Record<string, unknown>, key: string): boolean {
-  return Object.hasOwn(value, key) && value[key] !== undefined && value[key] !== null;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return (
-    typeof value === 'object' && value !== null && !Array.isArray(value) && hasPlainPrototype(value)
-  );
 }
