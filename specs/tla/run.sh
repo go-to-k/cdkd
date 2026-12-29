@@ -83,6 +83,8 @@ BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attempt-prefix:NoReaderOnDeletedId 
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-registry-prefix:NoReaderOnDeletedId moved-id-cleanup/M-registry-x-prefix:NoDeleteUnderReader moved-id-cleanup/M-flush-prefix:NoDeleteUnderReader moved-id-cleanup/M-gate-prefix:NoDeleteUnderReader moved-id-cleanup/M-inupdate-prefix:NoInUpdateDeleteUnderReader moved-id-cleanup/M-remove-prefix:NoDeleteUnderReader"
 # moved-id-cleanup: the registry's reads and identity are monotone (#9651).
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-needle-prefix:NoRegistryDeleteUnderReader moved-id-cleanup/M-row-prefix:NoRegistryDeleteUnderReader moved-id-cleanup/M-peer-prefix:NoPeerDeadlock moved-id-cleanup/M-merge-prefix:NoRegistryDeleteUnderReader"
+# moved-id-cleanup: a re-run knows the reads of every copy a failure left (#9656).
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-xsave-prefix:NoDeleteUnderReader moved-id-cleanup/M-xseed-prefix:NoDeleteUnderReader"
 # retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
 CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"

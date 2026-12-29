@@ -195,8 +195,11 @@ export function seedMayBeLive(
     // Open while this rollback reversed it, the record still names it or its old copy, or a
     // created one's save never landed. A record of a third copy, or none for a replaced one, is a
     // later segment's step: that copy went with it.
+    // An id a custom resource moved off stays open whatever its record now names: its cleanup may
+    // not have run, and only a confirmed delete (`copyDeleted`) closes it.
     const open =
       op.reversal !== undefined ||
+      movedIdLeftForCleanup(op) ||
       (record === undefined
         ? op.changeType === 'CREATE'
         : mayNameCopy(record, copy) || (prev !== undefined && mayNameCopy(record, prev)));
