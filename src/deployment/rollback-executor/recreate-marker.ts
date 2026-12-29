@@ -40,8 +40,11 @@ import type { FailedOperation, RollbackExecutorContext } from './types.js';
 
 const MAX_TAGS = 50;
 
+const INSTANCE_PROFILE = 'AWS::IAM::InstanceProfile';
+const GLOBAL_TABLE = 'AWS::DynamoDB::GlobalTable';
+
 /**
- * Types whose SDK provider sends `Tags` ({Key, Value} list) inside the call that creates the
+ * Types whose SDK provider sends `Tags` ({Key, Value} list; a global table's local replica's) inside the call that creates the
  * resource, refuses a taken name, and reads the tags back. A tag written by a later call would leave
  * a window in which the copy is unproven, and what `create()` writes later must be something its
  * `update()` can write too, or a half-made copy is recorded as whole: no other type may be added.
@@ -50,12 +53,14 @@ export const RECREATE_MARKER_TYPES: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBCluster',
   'AWS::DocDB::DBInstance',
   'AWS::DocDB::DBSubnetGroup',
+  GLOBAL_TABLE,
   'AWS::DynamoDB::Table',
   'AWS::ECR::Repository',
   'AWS::ElastiCache::CacheCluster',
   'AWS::ElastiCache::SubnetGroup',
   'AWS::Events::EventBus',
   'AWS::GameLift::GameServerGroup',
+  INSTANCE_PROFILE,
   'AWS::IAM::ManagedPolicy',
   'AWS::IAM::Role',
   'AWS::IAM::User',
@@ -95,6 +100,21 @@ export function recreateMarkerOf(
 
 /** `undefined` where the tag does not fit or is the user's own: the create is then sent unmarked. */
 export function withRecreateMarker(
+  resourceType: string,
+  region: string,
+  properties: Record<string, unknown>,
+  token: string
+): Record<string, unknown> | undefined {
+  if (resourceType !== GLOBAL_TABLE) return withMarkerTag(properties, token);
+  const replicas = properties['Replicas'];
+  if (!Array.isArray(replicas)) return undefined;
+  // `CreateTable` takes the tags of the replica in its own region only.
+  const local = replicas.findIndex((entry) => isPlainObject(entry) && entry['Region'] === region);
+  const marked = local === -1 ? undefined : withMarkerTag(replicas[local], token);
+  return marked && { ...properties, Replicas: replicas.with(local, marked) };
+}
+
+function withMarkerTag(
   properties: Record<string, unknown>,
   token: string
 ): Record<string, unknown> | undefined {
@@ -120,11 +140,12 @@ export async function carriesRecreateMarker(
     target.resourceType,
     { ...(signal && { signal }), silent: true }
   );
-  const tags =
-    typeof live === 'object' && live !== null
-      ? (live as Record<string, unknown>)['Tags']
-      : undefined;
-  return Array.isArray(tags) && tags.some((tag) => isRecreateMarkerTag(tag, token));
+  if (!isPlainObject(live)) return false;
+  const replicas = target.resourceType === GLOBAL_TABLE ? live['Replicas'] : undefined;
+  return [live, ...(Array.isArray(replicas) ? replicas : [])].some((holder) => {
+    const tags = isPlainObject(holder) ? holder['Tags'] : undefined;
+    return Array.isArray(tags) && tags.some((tag) => isRecreateMarkerTag(tag, token));
+  });
 }
 
 /** A caller allowed to create but not to tag must still get the resource back, only unproven. */
@@ -212,11 +233,11 @@ export async function completeMarkedCopy(
           !Object.hasOwn(live, key) ||
           (unheld(key, live) &&
             (!Array.isArray(live[key]) ||
-              unheld(key, { ...live, [key]: declaredPart(desired[key], live[key]) })))
+              unheld(key, { ...live, [key]: heldPart(oldType, key, desired[key], live[key]) })))
       )
       .sort();
     for (const key of missing) {
-      const own = declaredPart(desired[key], live[key]);
+      const own = heldPart(oldType, key, desired[key], live[key]);
       if (own !== undefined) held[key] = own;
     }
   }
@@ -248,6 +269,17 @@ export async function completeMarkedCopy(
 
 /** Always part of the creating call, and never read back or not as sent: do not re-send it. */
 const SENT_ONLY_BY_CREATE: ReadonlySet<string> = new Set(['Attachments', 'Code', 'Content']);
+
+/** A replica that lacks only a setting must not read as absent, or the update would add it again. */
+function heldPart(resourceType: string, key: string, declared: unknown, live: unknown): unknown {
+  if (resourceType !== GLOBAL_TABLE || key !== 'Replicas') return declaredPart(declared, live);
+  if (!Array.isArray(declared) || !Array.isArray(live)) return undefined;
+  return declared.flatMap((own) => {
+    const region: unknown = isPlainObject(own) ? own['Region'] : undefined;
+    const held: unknown = live.find((entry) => isPlainObject(entry) && entry['Region'] === region);
+    return held === undefined ? [] : [declaredPart(own, held)];
+  });
+}
 
 /** What AWS holds of a declared value, without the entries and members another owner added. */
 function declaredPart(declared: unknown, live: unknown): unknown {
@@ -367,7 +399,7 @@ export async function removeRecreateMarker(
   token: string,
   recordedAttributes: Record<string, unknown> | undefined
 ): Promise<void> {
-  const marked = withRecreateMarker(s.desired, token);
+  const marked = withRecreateMarker(s.oldType, s.ctx.region, s.desired, token);
   if (marked === undefined) return;
   try {
     await sendUpdate(s, s.desired, marked, { recordedAttributes });

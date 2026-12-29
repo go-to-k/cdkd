@@ -321,7 +321,7 @@ export async function recreateFailedReplacedDeleted(
       : sentPrevProps),
   });
   const token = cause === 'replacement' ? recreateMarkerOf(op, oldType, provisionedBy) : undefined;
-  let markedProps = token === undefined ? undefined : withRecreateMarker(sentPrevProps, token);
+  let markedProps = token === undefined ? undefined : withRecreateMarker(oldType, ctx.region, sentPrevProps, token);
   const markedScope = (physicalId: string): MarkedCopyScope => ({
     op,
     oldType,
@@ -440,7 +440,7 @@ export async function recreateFailedReplacedDeleted(
   const restoredProperties =
     token === undefined || markedProps === undefined
       ? sentProperties
-      : withoutRecreateMarkerTag(sentProperties, token, Object.hasOwn(prev.properties, 'Tags'));
+      : withoutRecreateMarkerTag(sentProperties, token, prev.properties);
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(
       redactRollbackRecord(

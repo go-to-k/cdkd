@@ -5,8 +5,10 @@ import {
   GetInstanceProfileCommand,
   AddRoleToInstanceProfileCommand,
   RemoveRoleFromInstanceProfileCommand,
+  UntagInstanceProfileCommand,
   NoSuchEntityException,
   type InstanceProfile,
+  type Tag,
 } from '@aws-sdk/client-iam';
 import { getLogger } from '../../utils/logger.js';
 import { definedAttributes } from '../attribute-map.js';
@@ -69,6 +71,7 @@ import {
   stringListMember,
 } from '../settle-own-write-members.js';
 
+import { RECREATE_MARKER_TAG_KEY } from '../../deployment/rollback-executor/recreate-marker-tag.js';
 import { clearOwnWriteRemovals, takeOwnWriteRemovals } from '../own-write-removals.js';
 import {
   continueAfterDeadline,
@@ -226,6 +229,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     const roles = this.createPreflight(logicalId, resourceType, properties, context);
     await this.compareCreateRoles(logicalId, resourceType, instanceProfileName, roles, log);
 
+    const marker = recreateMarkerTags(properties['Tags']);
     let leftBehind = false;
     let createdProfileIdentity: string | undefined;
     try {
@@ -238,6 +242,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
             new CreateInstanceProfileCommand({
               InstanceProfileName: instanceProfileName,
               Path: path,
+              ...(marker.length > 0 && { Tags: marker }),
             })
           )
         ).InstanceProfile;
@@ -428,6 +433,18 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         holdsRole: (roleName, error) => this.holdsRole(physicalId, roleName, error),
         log,
       });
+
+      if (
+        recreateMarkerTags(previousProperties['Tags']).length > 0 &&
+        recreateMarkerTags(properties['Tags']).length === 0
+      ) {
+        await this.iamClient.send(
+          new UntagInstanceProfileCommand({
+            InstanceProfileName: physicalId,
+            TagKeys: [RECREATE_MARKER_TAG_KEY],
+          })
+        );
+      }
 
       log.debug(`Successfully updated IAM instance profile ${logicalId}`);
       const getResponse =
@@ -696,6 +713,8 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     }
     if (profile.Path !== undefined) result['Path'] = profile.Path;
     result['Roles'] = profileRoleNames(profile);
+    const marker = recreateMarkerTags(profile.Tags);
+    if (marker.length > 0) result['Tags'] = marker;
 
     const declared =
       context?.afterOwnWrite === true ? declaredStringList(properties?.['Roles']) : undefined;
@@ -750,6 +769,13 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     // No aws:cdk:path tag lookup: AWS rejects `aws:` tags, so none can match.
     return null;
   }
+}
+
+/** The type has no `Tags` property: the only tag cdkd sends, reads or removes is its own marker. */
+function recreateMarkerTags(tags: unknown): Tag[] {
+  return Array.isArray(tags)
+    ? tags.filter((tag: Tag | undefined) => tag?.Key === RECREATE_MARKER_TAG_KEY)
+    : [];
 }
 
 function profileRoleNames(profile: {
