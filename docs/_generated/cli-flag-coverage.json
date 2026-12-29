@@ -874,7 +874,6 @@
         "cognito-domain-replace-revert",
         "create-only-resolved-move",
         "cross-stack-replace-consumer-rollback",
-        "custom-resource-physid-replace",
         "deletion-policy-snapshot",
         "destroy-force-quit-inflight",
         "diff-cross-stack-ssm",

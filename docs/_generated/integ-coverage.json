@@ -13715,7 +13715,6 @@
         "create-only-tags",
         "cross-stack-export-in-use",
         "cross-stack-references",
-        "custom-resource-physid-replace",
         "custom-resource-provider",
         "data-analytics",
         "datasync-location-role",
@@ -13878,10 +13877,6 @@
         ],
         "cross-stack-references": [
           "l2"
-        ],
-        "custom-resource-physid-replace": [
-          "l1",
-          "literal"
         ],
         "custom-resource-provider": [
           "l2"
