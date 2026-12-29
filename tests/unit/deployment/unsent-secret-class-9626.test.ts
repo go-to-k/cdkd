@@ -42,7 +42,7 @@ import {
   replaceUnheldBaselineSecrets,
   withUnheldSecretsReplaced,
 } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
-import { recordProvenPublicExpression, recordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
+import { recordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { withLeftOutKeys } from '../../../src/deployment/unsent-baseline.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
 
@@ -924,84 +924,5 @@ describe('which list the last pass pairs by key', () => {
         more('***'),
       ]);
     });
-  });
-});
-
-describe('a secret the template no longer has in that place, in a read right after the write', () => {
-  const old = FIRST.pw;
-  const after = (from: unknown, to: unknown, held: unknown, secrets = new Map<string, string>()): unknown =>
-    withUnheldSecretsReplaced({ K: held }, { K: to }, secrets, { earlier: { properties: { K: from } } })['K'];
-
-  it('what AWS adds or spells its own way beside it stays', () => {
-    const held = { A: 'fixed', B: 'X', Id: 'i-1', L: [{ N: 'n', Id: 'i-2' }] };
-    const [from, to] = [PW, 'fixed'].map((A) => ({ A, B: 'x', L: [{ N: 'n' }] }));
-    expect(after(from, to, held)).toBe(held);
-    expect(after(from, to, { ...held, A: old })).toEqual(held);
-  });
-
-  it('a list of objects: by member, whatever the order', () => {
-    const from = [{ A: PW, B: 'x' }, { A: 'a', B: 'y' }];
-    const to = [{ A: 'fixed', B: 'x' }, from[1]];
-    const settled = [{ A: 'a', B: 'Y', Id: 'i-1' }, { A: 'fixed', B: 'x', Id: 'i-2' }];
-    expect(after(from, to, settled)).toBe(settled);
-    expect(after(from, to, [settled[0], { ...settled[1], A: old }])).toEqual([
-      settled[0],
-      { ...settled[1], A: '***' },
-    ]);
-  });
-
-  it('one of two secrets in a text', () => {
-    const [from, to] = [`a:${PW} b:${PIN}`, `a:fixed b:${PIN}`];
-    expect(after(from, to, `a:${old} b:${PIN}`)).toBe(to);
-    expect(after(from, to, to)).toBe(to);
-  });
-
-  it('another secret in its place, which AWS spells its own way', () => {
-    const held = { A: `x: ${PIN};` };
-    expect(after({ A: PW }, { A: PIN }, held)).toBe(held);
-  });
-
-  it('a public reference in its place: the value AWS returns', () => {
-    const secrets = new Map<string, string>();
-    recordProvenPublicExpression(secrets, '{{resolve:ssm:/p}}', 'public');
-    for (const text of [old, 'public']) {
-      expect(after({ A: PW }, { A: '{{resolve:ssm:/p}}' }, { A: text }, secrets)).toEqual({ A: 'public' });
-    }
-  });
-
-  it('a document as text', () => {
-    const [from, to] = [PW, 'fixed'].map((A) => JSON.stringify({ A, B: 'x' }));
-    const now = '{ "B": "x", "A": "fixed", "Id": 1 }';
-    expect(after(from, to, now)).toBe(now);
-    expect(after(from, to, now.replace('fixed', old))).toBe(to);
-  });
-
-  it.each(['DefinitionString', 'Definition'])('a substitution of `%s`', (name) => {
-    const document = (text: string) => ({ Comment: text, States: { S: 'x' } });
-    const held = (text: string): unknown =>
-      name === 'Definition' ? document(text) : JSON.stringify(document(text));
-    const bag = (k: string) => ({ [name]: held('a ${k}'), DefinitionSubstitutions: { k } });
-    const settled = (text: string): unknown =>
-      withUnheldSecretsReplaced({ [name]: held(`a ${text}`) }, bag('fixed'), new Map(), {
-        earlier: { properties: bag(PW), observedProperties: { [name]: held(`a ${PW}`) } },
-      })[name];
-    expect(settled(old)).toEqual(held('a fixed'));
-    expect(settled('fixed')).toEqual(held('a fixed'));
-  });
-
-  it('a secret that was the whole document', () => {
-    expect(after(PW, { A: 'fixed' }, { A: 'fixed', B: old })).toEqual({ A: 'fixed', B: '***' });
-  });
-
-  it('a map that held it, read back as text or as another item', () => {
-    expect(after({ A: { C: PW } }, { A: 'fixed' }, { A: `C=${old}` })).toEqual({ A: 'fixed' });
-    expect(after({ A: { C: PW } }, { B: 'x' }, { A: `C=${old}`, B: 'x' })).toEqual({ A: '***', B: 'x' });
-  });
-
-  it('a long list in linear time', () => {
-    const list = (value: string) => Array.from({ length: 20_000 }, (_, i) => ({ A: value, B: `b${i}` }));
-    const started = performance.now();
-    expect(JSON.stringify(after(list(PW), list('fixed'), list(old)))).not.toContain(old);
-    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });

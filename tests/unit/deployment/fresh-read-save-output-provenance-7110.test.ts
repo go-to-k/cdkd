@@ -45,7 +45,9 @@ type Site =
   /** Writes back a fresh read: `read` is the expression registered first. */
   | { outputs: 'written-back-read'; read: string }
   /** The choke point's own definitions, delegating to each other. */
-  | { outputs: 'definition' };
+  | { outputs: 'definition' }
+  /** Reads the redacted `resources` only; nothing is saved. */
+  | { outputs: 'not-saved' };
 
 /** `<file>#<enclosing function>#<saved expression>` -> how many, and what it is. */
 const SITES: Record<string, Site & { count: number }> = {
@@ -84,6 +86,10 @@ const SITES: Record<string, Site & { count: number }> = {
     outputs: 'deploy-state',
     count: 2,
   },
+  // The records a proof in the rollback journal is checked against (#9601).
+  'src/deployment/deploy-engine/engine-deps.ts#savedRecords#now': { outputs: 'not-saved', count: 1 },
+  'src/deployment/deploy-engine/execute/rollback-after-failure.ts#restoredRecords#postRollbackState()':
+    { outputs: 'not-saved', count: 1 },
   // `persistDropped`: the fresh read, written back without the dropped rows.
   'src/deployment/deploy-engine/nested-cleanup.ts#persistDropped#next': {
     outputs: 'written-back-read',

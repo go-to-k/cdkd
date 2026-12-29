@@ -8,7 +8,8 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { leftLiveReadersOf, leftLiveReadsOf } from './replay-moved-id-cleanup.js';
-import type { JournalSegmentKey, recreatedCopiesSaver } from './revision-readers.js';
+import type { JournalSegmentKey } from './evidence-types.js';
+import type { recreatedCopiesSaver } from './revision-readers.js';
 
 type EvidenceSaver = ReturnType<typeof recreatedCopiesSaver>;
 

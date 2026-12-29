@@ -71,6 +71,23 @@ auth_field() { # auth_field <API_ID> <AUTH_ID> <JMESPath>
   aws apigatewayv2 get-authorizer --api-id "$1" --authorizer-id "$2" --region "${REGION}" \
     --query "$3" --output text 2>/dev/null
 }
+switch_route() { # switch_route <JMESPath over the route> (issue #9629)
+  aws apigatewayv2 get-routes --api-id "${FLAT_AID}" --region "${REGION}" \
+    --query "Items[?RouteKey=='GET /switch'] | [0].$1" --output text
+}
+jwt_id() { # jwt_id <JwtA|JwtB>
+  aws apigatewayv2 get-authorizers --api-id "${FLAT_AID}" --region "${REGION}" \
+    --query "Items[?Name=='${STACK}-$1'].AuthorizerId | [0]" --output text
+}
+assert_switch_route() { # assert_switch_route "<phase label>" <JwtA|JwtB>
+  local want got
+  want="$(jwt_id "$2")"
+  got="$(switch_route AuthorizerId)/$(switch_route AuthorizationType)"
+  if [ -z "${want}" ] || [ "${want}" = "None" ] || [ "${got}" != "${want}/JWT" ]; then
+    echo "FAIL: $1: GET /switch must use authorizer $2 (want '${want}/JWT', got '${got}'; issue #9629)" >&2
+    exit 1
+  fi
+}
 ws_api_id() {
   aws apigatewayv2 get-apis --region "${REGION}" \
     --query "Items[?Name=='${WS_API_NAME}'].ApiId | [0]" --output text 2>/dev/null
@@ -342,6 +359,7 @@ for LID in Integration EventsIntegration WsMockIntegration; do
 done
 echo "    all three integrations routed via the SDK provider"
 
+assert_switch_route "Phase 1" JwtA
 echo "    all Phase 1 fields live"
 
 assert_no_drift() { # assert_no_drift "<phase label>"
@@ -489,6 +507,17 @@ if [ "${A_TAGS}" != "v1x/None" ] || [ "${S_TAGS}" != "None/None" ]; then
   exit 1
 fi
 echo "    CFn-KEPT fields retained (#5004); Cors cleared via DeleteCorsConfiguration"
+
+assert_switch_route "Phase 2" JwtB
+echo "    route moved to another JWT authorizer (#9629)"
+
+echo "==> Phase 2a: cdkd drift --revert puts back an authorizer switched by hand (#9629)"
+aws apigatewayv2 update-route --api-id "${FLAT_AID}" --route-id "$(switch_route RouteId)" \
+  --authorization-type JWT --authorizer-id "$(jwt_id JwtA)" --region "${REGION}" >/dev/null
+assert_switch_route "Phase 2a premise" JwtA
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+assert_switch_route "Phase 2a" JwtB
+echo "    authorizer reverted"
 
 echo "==> Phase 2b-pre: cdkd drift must still report NO drift after the update"
 assert_no_drift "Phase 2b-pre"

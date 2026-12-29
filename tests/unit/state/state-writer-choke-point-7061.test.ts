@@ -84,7 +84,7 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/rollback/journal-write.ts#writeRollbackJournalSegment#segment`]: {
     kind: 'scrubbed',
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
-    count: 2,
+    count: 1,
   },
   [`${ENGINE}/rollback/journal-write.ts#replaceForceQuitSegmentFailedOperations#redactOperationsForJournal(deps, failedOperations)`]: {
     kind: 'scrubbed',

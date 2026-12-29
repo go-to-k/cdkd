@@ -26,6 +26,8 @@ vi.mock('../../../../src/utils/logger.js', () => {
 });
 
 import { scrubStack } from '../../../../src/cli/commands/scrub.js';
+import { planScrubNoEcho } from '../../../../src/cli/commands/scrub/noecho.js';
+import { planScrubStoredNoEcho } from '../../../../src/cli/commands/scrub/noecho-stored.js';
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const SSM = 'AWS::SSM::Parameter';
@@ -116,6 +118,29 @@ describe('cdkd scrub - the NoEcho positional arm and migration rule (go-to-k/cdk
     expect(record.attributes).toEqual({ Value: '***', Type: 'String' });
     expect(record.noEchoAttributeNames).toEqual(['Value']);
     expect(JSON.stringify(saved)).not.toContain(`:${JSON.stringify(value)}`);
+  });
+
+  it.each([
+    [4242, '4242'],
+    ['4242', 4242],
+  ])('masks the attribute that echoes a number recorded as %j as %j (go-to-k/cdkd#9604)', async (own, echo) => {
+    const state = legacyState(own);
+    const row = state.resources['Param']!;
+    row.attributes = { Value: echo, Type: 'String' };
+    const { saved } = await scrub(state, stackInfo(4242, 'Number'));
+    expect(saved!.resources['Param']!.attributes).toEqual({ Value: '***', Type: 'String' });
+    expect(JSON.stringify(saved)).not.toContain('4242');
+
+    const template = stackInfo(4242, 'Number').template as never;
+    const active = planScrubNoEcho({ resources: {} } as never, template, new Map(), {});
+    const stored = planScrubStoredNoEcho(
+      { resources: {} },
+      [{ key: '0', kind: 'orphan record', logicalId: 'Param', state: { ...row, noEchoLeaves: [['Value']] } }],
+      template,
+      active.sources,
+      active.needleSources
+    );
+    expect(stored.byKey.get('0')!.attributeNames).toEqual(['Value']);
   });
 
   it('masks and names a value a migrated record still holds in its readback under a key the template lacks (go-to-k/cdkd#7158)', async () => {

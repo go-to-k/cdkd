@@ -15,6 +15,7 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 import { NESTED_UNSET_REVERT_VERDICTS } from '../../../src/provisioning/nested-unset-revert-verdicts.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { namedSchemaTreeAboveMaps } from '../_named-schema-tree.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 
@@ -48,7 +49,8 @@ function nestedMembers(type: string, tree: string, route: 'cc-api' | 'sdk'): str
       if (typeof child === 'object' && child !== null) walk(child as Record<string, unknown>, at);
     }
   };
-  walk(JSON.parse(tree) as Record<string, unknown>, []);
+  // Members below a map are left out: none is measured yet, and the baseline does not count them.
+  walk(namedSchemaTreeAboveMaps(JSON.parse(tree) as Record<string, unknown>), []);
   return out;
 }
 

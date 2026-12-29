@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { LOG_GROUP_ARN_PATHS } from '../../../src/analyzer/drift-log-group-arns.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { namedSchemaTree } from '../_named-schema-tree.js';
 
 /**
  * go-to-k/cdkd#9551: a log group's `Arn` ends in `:*`, and some services read it back without.
@@ -37,6 +38,12 @@ const NO_SCHEMA = [
   'AWS::FSx::FileSystem WindowsConfiguration.FsrmConfiguration.EventLogDestination',
 ];
 
+/** Below a map, which a row cannot name yet: how the service returns these is not measured. */
+const BELOW_A_MAP = [
+  'AWS::Elasticsearch::Domain LogPublishingOptions.{}.CloudWatchLogsLogGroupArn',
+  'AWS::OpenSearchService::Domain LogPublishingOptions.{}.CloudWatchLogsLogGroupArn',
+];
+
 const nest = (path: readonly string[], value: unknown): Bag =>
   path.reduceRight<unknown>(
     (inner, key) => (key === '*' ? [inner] : { [key]: inner }),
@@ -63,7 +70,7 @@ const rows = Object.entries(LOG_GROUP_ARN_PATHS).flatMap(([type, paths]) =>
 describe('a log group ARN with and without its closing `:*`', () => {
   it('has a row for every schema path that takes one, and no other', () => {
     const population = [...PROPERTY_SCALAR_TYPES].flatMap(([type, tree]) =>
-      stringLeaves(JSON.parse(tree))
+      stringLeaves(namedSchemaTree(JSON.parse(tree)))
         .filter((path) => takesLogGroupArn(type, path))
         .map((path) => `${type} ${path.join('.')}`)
     );
@@ -72,7 +79,7 @@ describe('a log group ARN with and without its closing `:*`', () => {
       expect(PROPERTY_SCALAR_TYPES.has(path.split(' ')[0]!), path).toBe(false);
       population.push(path);
     }
-    expect(rows.map(({ type, path }) => `${type} ${path.join('.')}`).sort()).toEqual(
+    expect([...rows.map(({ type, path }) => `${type} ${path.join('.')}`), ...BELOW_A_MAP].sort()).toEqual(
       population.sort()
     );
   });

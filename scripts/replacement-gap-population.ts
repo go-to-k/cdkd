@@ -39,12 +39,15 @@ export const schemaFlagsUnder: FlagsUnder = (type, path) => {
   let node: unknown = JSON.parse(PROPERTY_SCALAR_TYPES.get(type) ?? '{}');
   for (const segment of base) {
     if (typeof node !== 'object' || node === null) return [];
-    node = (node as Record<string, unknown>)[segment === '*' ? '[]' : segment];
+    const at = node as Record<string, unknown>;
+    node = segment === '*' ? (at['[]'] ?? at['{}']) : at[segment];
   }
   const walk = (at: unknown, trail: string[]): string[][] => {
     if (at === 'b') return [trail];
     if (typeof at !== 'object' || at === null) return [];
-    return Object.entries(at).flatMap(([k, v]) => walk(v, [...trail, k === '[]' ? '*' : k]));
+    return Object.entries(at).flatMap(([k, v]) =>
+      walk(v, [...trail, k === '[]' || k === '{}' ? '*' : k])
+    );
   };
   return walk(node, base);
 };

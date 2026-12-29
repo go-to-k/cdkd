@@ -420,6 +420,8 @@ export async function deployWithoutChanges(
   recheck.catch(() => undefined);
   if (!engine.options.dryRun)
     await warnOfUnrecordedCreates(engine, currentState.resources, () => false);
+  // A nested stack appends a journal segment here too, which reads them.
+  engine.deployStateResources = currentState.resources;
   const [journaledOrphansLeft] = engine.options.dryRun
     ? [0]
     : await Promise.all([

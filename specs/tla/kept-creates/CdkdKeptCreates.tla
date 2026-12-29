@@ -14,10 +14,15 @@
      src/state/s3-state-backend/rollback-journal.ts
      src/state/s3-state-backend/shared.ts
      src/deployment/nested-child-journal.ts
+     src/state/newer-ids.ts
+     src/deployment/rollback-executor/restored-records.ts
 
    One carried set, and a check before the older segment runs: every pop or
    drop of a segment writes its op ids onto the next older segment in the same
-   journal write (shared.ts `carrySupersededIds`).  Before any op of a segment
+   journal write (shared.ts `carrySupersededIds`), and beside them those whose
+   record its rollback proved it put back (`restoredRecords`: the properties
+   and dependencies from before that deploy, on the same copy, restored-records.ts `restoredByReplay`), which the check
+   leaves out (newer-ids.ts).  Before any op of a segment
    runs, the ids in that set still in state that no op of the segment leaves
    as the older deploy left them (a revert, restore-policies or already-done
    verdict; not a revert reading an --orphan id, which a held reader keeps on
@@ -40,29 +45,37 @@
               listed copy, or skipped), restores it to a record that still
               depends on A, or deletes T.  A re-run of S2 finds T as the
               first pass left it.
-     PopS2    the pop, carrying S2's op ids onto S1 when Carry (main).
+     PopS2    the pop, carrying S2's op ids onto S1 when Carry (main), and
+              T as put back when Proven (main) and StepT did not leave it.
      StepA    S1: the check, then A's op (a reversal or revert changes A).  Chain: T reads M, another
               record a newer deploy wrote and S1 leaves, and M reads A; the
               walk follows M's dependencies when Closure (main).
+     Rewrite  between two runs an import, or an older cdkd that knows no
+              proofs, writes T again.  The saved proof is a digest of the
+              record put back; the check takes it only while the record still
+              has that digest (Checked, main; newer-ids.ts `stillRestored`).
    A Ctrl-C may land between any two steps (MaxInterrupts); a re-run reads
    only the journal.
 
    Witnesses: Carry = FALSE (`K-prefix`), main before #9400: S1 was told
    nothing and changed the A T reads; Closure = FALSE (`K-chain-prefix`):
    only T's direct dependencies were checked, so A was changed under the copy
-   T reaches through the newer M. *)
+   T reaches through the newer M; Proven = FALSE (`K-restored-prefix`), main
+   before #9601: a T put back whole still refused S1, on every re-run;
+   Checked = FALSE (`K-stale-proof`), a design never shipped: a bare mark that T
+   was put back outlives the next write of T. *)
 EXTENDS Naturals
 
-CONSTANTS Carry, MaxInterrupts, Chain, Closure
+CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked
 
-VARIABLES aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, failed, interrupts, phase
+VARIABLES aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase
 
-vars == <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, failed, interrupts, phase>>
+vars == <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase>>
 
 Init ==
   /\ aAct \in {"reverse", "revert", "skip"}
   /\ tInState = TRUE /\ tLeft = TRUE /\ aIntact = TRUE /\ refused = FALSE
-  /\ segs = 2 /\ s1Carried = {}
+  /\ segs = 2 /\ s1Carried = {} /\ s1Restored = {}
   /\ failed = FALSE /\ interrupts = 0 /\ phase = "T"
 
 StepT ==
@@ -71,51 +84,61 @@ StepT ==
      \/ tLeft /\ tLeft' = FALSE /\ UNCHANGED tInState
      \/ tLeft /\ tLeft' = FALSE /\ tInState' = FALSE
   /\ phase' = "pop"
-  /\ UNCHANGED <<aAct, aIntact, refused, segs, s1Carried, failed, interrupts>>
+  /\ UNCHANGED <<aAct, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts>>
 
 PopS2 ==
   /\ ~failed /\ segs = 2 /\ phase = "pop"
   /\ segs' = 1
   /\ s1Carried' = IF Carry THEN {"T"} ELSE {}
+  /\ s1Restored' = IF Proven /\ ~tLeft THEN {"T"} ELSE {}
   /\ phase' = "A"
   /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, failed, interrupts>>
+
+\* The proofs the check takes: Checked, only while the record is the one put back.
+trusted == IF Checked /\ tLeft THEN {} ELSE s1Restored
 
 \* The check before S1 runs, then A's reversal.  A refusal changes nothing and
 \* keeps S1; a re-run refuses again, and `cdkd deploy` is the way out.
 StepA ==
   /\ ~failed /\ ~refused /\ segs = 1 /\ phase = "A"
-  /\ LET hit == aAct # "skip" /\ tInState /\ "T" \in s1Carried /\ (~Chain \/ Closure)
+  /\ LET hit == aAct # "skip" /\ tInState /\ "T" \in s1Carried \ trusted /\ (~Chain \/ Closure)
      IN IF hit
           THEN /\ refused' = TRUE /\ UNCHANGED <<aIntact, segs>>
           ELSE /\ aIntact' = (aIntact /\ aAct = "skip") /\ segs' = 0 /\ UNCHANGED refused
-  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, failed, interrupts, phase>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase>>
 
 Interrupt ==
   /\ ~failed /\ ~refused /\ segs > 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, phase>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase>>
 
 Rerun ==
   /\ failed /\ segs > 0
   /\ failed' = FALSE
   /\ phase' = IF segs = 2 THEN "T" ELSE "A"
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, interrupts>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, interrupts>>
+
+\* Between two runs T is written again without a segment of its own, reading A's copy.
+Rewrite ==
+  /\ failed /\ segs = 1 /\ tInState /\ ~tLeft
+  /\ tLeft' = TRUE
+  /\ UNCHANGED <<aAct, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase>>
 
 Done == (segs = 0 \/ refused) /\ UNCHANGED vars
 
-Next == StepT \/ PopS2 \/ StepA \/ Interrupt \/ Rerun \/ Done
+Next == StepT \/ PopS2 \/ StepA \/ Interrupt \/ Rerun \/ Rewrite \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepT) /\ WF_vars(PopS2) /\ WF_vars(StepA) /\ WF_vars(Rerun)
 
 TypeOK ==
   /\ aAct \in {"reverse", "revert", "skip"} /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aIntact \in BOOLEAN /\ refused \in BOOLEAN
-  /\ segs \in 0..2 /\ s1Carried \subseteq {"T"} /\ failed \in BOOLEAN
+  /\ segs \in 0..2 /\ s1Carried \subseteq {"T"} /\ s1Restored \subseteq {"T"} /\ failed \in BOOLEAN
 
 \* NoDeleteReadByNewer (#9400): the rollback never changes what a record a newer
 \* segment's rollback left on its deploy's copy reaches.
 NoDeleteReadByNewer == tInState /\ tLeft => aIntact
 \* The carried ids cover every record the newer replay did not restore.
-CarriedCoversLeft == segs < 2 /\ phase # "pop" /\ tInState /\ tLeft => "T" \in s1Carried
-\* A refusal only where a newer record is left and A is acted on.
-RefusesOnlyForLeft == refused => tInState /\ aAct # "skip"
+CarriedCoversLeft == segs < 2 /\ phase # "pop" /\ tInState /\ tLeft => "T" \in s1Carried \ trusted
+\* A refusal only where a newer record is left on its deploy's copy (#9601) and A is acted on.
+RefusesOnlyForLeft == refused => tInState /\ tLeft /\ aAct # "skip"
 Converges == <>(segs = 0 \/ refused)
 =============================================================================

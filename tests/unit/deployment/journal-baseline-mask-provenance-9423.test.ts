@@ -74,7 +74,7 @@ function engineFor(
     engine.secretsRun.perResourceTemplateProps.set('R', {
       [key]: { 'Fn::Sub': `${PREFIX}\${Tok}` },
     });
-    engine.noEchoRun.noEchoPositionedValues.set('R', new Set([JSON.stringify(PREFIX + SECRET)]));
+    engine.noEchoRun.noEchoPositionedValues.set('R', [{ coordinate: [key], value: PREFIX + SECRET }]);
     engine.attemptedResolvedProps.set('R', { [key]: PREFIX + SECRET });
   }
   return engine;

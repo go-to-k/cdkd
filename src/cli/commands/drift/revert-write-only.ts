@@ -6,6 +6,7 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import {
   sameScalarTextAt,
   scalarChildNode,
+  scalarItemNode,
   type ScalarNode,
 } from '../../../analyzer/drift-scalar-text.js';
 import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
@@ -153,7 +154,7 @@ function graftAt(
   if (segment === '*') {
     if (!Array.isArray(declared)) return { value: send, ok: true };
     if (!Array.isArray(send)) return { value: send, ok: false };
-    const items = scalarChildNode(node, '[]');
+    const items = scalarItemNode(node);
     const partners = pairListItems(send, declared, below, items);
     if (!partners) return { value: send, ok: false };
     let ok = true;
@@ -226,7 +227,7 @@ function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
   }
   if (Array.isArray(template)) {
     if (!Array.isArray(actual) || template.length !== actual.length) return false;
-    const items = scalarChildNode(node, '[]');
+    const items = scalarItemNode(node);
     if (template.every((child, index) => covers(child, actual[index], items))) return true;
     // Needs an exact matching, not greedy: a greedy miss could hide that a read item fits two
     // template items.
