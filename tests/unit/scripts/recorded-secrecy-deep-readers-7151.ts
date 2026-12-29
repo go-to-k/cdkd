@@ -404,6 +404,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 2,
     why: "a hit swaps in the held live read or reports a redacted read, which refuses; a NoEcho-named attribute is still masked by `noEchoAttributeNames`, so a wider `masked` only refuses more",
   },
+  'src/deployment/intrinsic-resolver/getatt/text-attributes.ts#jsonText#carriesSecretMask(value)': {
+    count: 1,
+    why: 'only picks the shape: a masked value stays an object, so the whole-leaf mask checks still find it',
+  },
   "src/deployment/intrinsic-resolver/ref-values.ts#glueTableRefFromPhysicalId#carriesSecretMask(anchor)": {
     count: 1,
     why: "a masked anchor serves the mask; a clear anchor only slices the physical id, so the output is an id segment, never the anchor's text",

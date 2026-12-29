@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as route53profiles from 'aws-cdk-lib/aws-route53profiles';
 import type { Construct } from 'constructs';
 
 /**
@@ -14,6 +15,9 @@ import type { Construct } from 'constructs';
  * covers: AWS::EC2::EIPAssociation
  * covers: AWS::EC2::EIP
  * covers: AWS::EC2::Instance
+ * covers: AWS::EC2::SubnetCidrReservation
+ * covers: AWS::Route53Profiles::Profile
+ * covers: AWS::Route53Profiles::ProfileAssociation
  */
 export class Ec2AssociationReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -66,6 +70,26 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     });
     assoc.overrideLogicalId('RtAssoc');
 
+    // The association waits for it, so the refused association rolls a replaced reservation back.
+    const resv = new ec2.CfnSubnetCidrReservation(this, 'Resv', {
+      subnetId: subnet.ref,
+      cidr: '10.60.0.64/28',
+      reservationType: move && !failAssoc ? 'explicit' : 'prefix',
+    });
+    resv.overrideLogicalId('Resv');
+    assoc.addDependency(resv);
+
+    const profileA = new route53profiles.CfnProfile(this, 'ProfileA', { name: 'cdkd-ec2ar-a' });
+    profileA.overrideLogicalId('ProfileA');
+    const profileB = new route53profiles.CfnProfile(this, 'ProfileB', { name: 'cdkd-ec2ar-b' });
+    profileB.overrideLogicalId('ProfileB');
+    const profileAssoc = new route53profiles.CfnProfileAssociation(this, 'ProfileAssoc', {
+      name: 'cdkd-ec2ar',
+      profileId: (move ? profileB : profileA).ref,
+      resourceId: vpcA.ref,
+    });
+    profileAssoc.overrideLogicalId('ProfileAssoc');
+
     // VpcC holds an internet gateway in every version, which an Elastic IP association needs.
     const subnetC = new ec2.CfnSubnet(this, 'SubnetC', {
       vpcId: vpcC.ref,
@@ -109,6 +133,8 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     out('SubnetId', subnet.ref);
     out('RtAId', rtA.ref);
     out('RtBId', rtB.ref);
+    out('ProfileAId', profileA.ref);
+    out('ProfileBId', profileB.ref);
     out('VpcCId', vpcC.ref);
     out('IgwCId', igwC.ref);
     out('InstId', inst.ref);

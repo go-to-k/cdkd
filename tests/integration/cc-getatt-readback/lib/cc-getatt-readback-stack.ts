@@ -4,9 +4,13 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as medialive from 'aws-cdk-lib/aws-medialive';
 import * as rg from 'aws-cdk-lib/aws-resourcegroups';
 
 // covers: AWS::Pipes::Pipe
+// covers: AWS::MediaLive::Input
+// covers: AWS::MediaLive::InputSecurityGroup
 export class CcGetattReadbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -45,6 +49,35 @@ export class CcGetattReadbackStack extends cdk.Stack {
       },
     });
 
+    // CloudFormation answers these attributes as text; the properties of the same name hold objects.
+    const allow = new medialive.CfnInputSecurityGroup(this, 'InputAllow', {
+      whitelistRules: [{ cidr: '192.0.2.0/24' }],
+      tags: { 'cdkd-integ': 'cc-getatt-readback' },
+    });
+    const input = new medialive.CfnInput(this, 'Input', {
+      name: 'cdkd-ccgar-input',
+      type: 'UDP_PUSH',
+      inputSecurityGroups: [allow.ref],
+    });
+    const busName = 'cdkd-ccgar-bus';
+    const bus = new events.CfnEventBus(this, 'Bus', {
+      name: busName,
+      policy: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Sid: 'own',
+            Effect: 'Allow',
+            Principal: { AWS: this.account },
+            Action: 'events:PutEvents',
+            Resource: `arn:${this.partition}:events:${this.region}:${this.account}:event-bus/${busName}`,
+          },
+        ],
+      },
+    });
+
+    new cdk.CfnOutput(this, 'InputUrls', { value: cdk.Fn.join('|', input.attrDestinations) });
+    new cdk.CfnOutput(this, 'BusPolicy', { value: cdk.Fn.sub('p=${P}', { P: bus.attrPolicy }) });
     new cdk.CfnOutput(this, 'PipeArn', { value: pipe.attrArn });
     new cdk.CfnOutput(this, 'ApArn', { value: ap.attrArn });
     new cdk.CfnOutput(this, 'ApAlias', { value: ap.attrAlias });
