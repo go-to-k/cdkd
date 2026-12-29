@@ -59,6 +59,8 @@ import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import { readRecreatedCopy, recreatedCopyHeldRefusal } from './recreated-copy-read.js';
+import { noteLeftLiveCopy } from './replay-moved-id-cleanup.js';
+import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
 
 export interface ReplacedDeletedScope {
   op: FailedOperation;
@@ -286,6 +288,17 @@ export async function recreateFailedReplacedDeleted(
         secrets,
         movedIdCleanups: s.options.movedIdCleanups,
       });
+    } else {
+      // Rethrown, the op stays journaled; what the create made stays live with no record.
+      const madeId = createdBeforeFailure(createError, op.logicalId, oldType);
+      if (madeId !== undefined) {
+        noteLeftLiveCopy(
+          s.options.movedIdCleanups,
+          op.logicalId,
+          { ...prev, physicalId: madeId },
+          'unrecorded'
+        );
+      }
     }
     throw createError;
   }

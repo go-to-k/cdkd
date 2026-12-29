@@ -17,7 +17,6 @@ import {
 import {
   leftLiveCopyReaders,
   newMovedIdCleanupQueue,
-  noteLeftLiveCopy,
   runMovedIdCleanups,
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
@@ -113,6 +112,7 @@ import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
+import { leftLiveNewCopies } from './left-live-new-copies.js';
 import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
 
@@ -346,14 +346,14 @@ export async function replayRollbackUnbound(
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
         ...leftLiveOf(target).leftLive,
+        // Unlisted moved-off ids the cleanup still deletes: only the deferred delete waits on them.
+        ...leftLiveOf(target).queued,
       ]),
     ].sort();
   }
   function leftLiveOf(target: CompletedOperation): ReturnType<typeof leftLiveCopyReaders> {
     return leftLiveCopyReaders(movedIdCleanups, target.logicalId);
   }
-  const leftLiveHolds = (target: CompletedOperation): boolean =>
-    Object.values(leftLiveOf(target)).some((ids) => ids.length > 0);
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
       ...(ctx.supersededResources ?? []),
@@ -364,12 +364,7 @@ export async function replayRollbackUnbound(
     const rows = onlyQueued
       ? listed.filter((row) => queued.some((p) => namesSameResource(p.sent, row.state)))
       : listed;
-    return [
-      ...new Set([
-        ...listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords),
-        ...leftLiveOf(target).queued,
-      ]),
-    ].sort();
+    return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
   }
   /** Resources this replay kept in state on the failed deploy's copy: what they read stays too. */
   function keptCreatesOf(target: CompletedOperation): string[] {
@@ -403,7 +398,7 @@ export async function replayRollbackUnbound(
       settledStarted: started,
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
-      settledListedQueued: listedReadersOf(target, true),
+      settledListedQueued: [...listedReadersOf(target, true), ...leftLiveOf(target).queued],
       settledKept: keptCreatesOf(target),
       settledLeftLive: leftLiveOf(target).leftLive,
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
@@ -434,23 +429,14 @@ export async function replayRollbackUnbound(
       ),
     ].sort();
   }
-  /** No entry can list `op`'s new copy, and a copy no record names reads it: it stays, untracked. */
-  const keepUntracked = (op: CompletedOperation): void => {
-    const holders = leftLiveOf(op).leftLive;
-    const copy = newCopies.get(op.logicalId) ?? {
-      physicalId: op.physicalId ?? '',
-      resourceType: op.resourceType,
-      properties: op.properties ?? {},
-    };
-    noteLeftLiveCopy(movedIdCleanups, op.logicalId, copy, 'unrecorded');
-    ctx.logger.warn(
-      safeMsg`  ⚠ Rollback: old ${shownLogicalId(op.logicalId)} re-created, but its new resource was not deleted: ` +
-        safeMsg`${holders.map(shownLogicalId).join(', ')}, left in AWS by this rollback without a record, ` +
-        safeMsg`still ${holders.length === 1 ? 'uses' : 'use'} it. It is no longer tracked by cdkd; delete it manually once nothing uses it.`
-    );
-    result.warnings++;
-  };
-  const afterCleanup: Array<[CompletedOperation, () => Promise<void>]> = [];
+  const leftLive = leftLiveNewCopies({
+    queue: movedIdCleanups,
+    newCopies,
+    ctx,
+    result,
+    settledReadersOf,
+    failedReadersOf,
+  });
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
@@ -850,7 +836,9 @@ export async function replayRollbackUnbound(
     if (part === 'delete-new' && recreatedAhead.has(op)) {
       const pending = pendingNewDeletes.get(op);
       pendingNewDeletes.delete(op);
-      if (pending?.keep !== undefined && usedByFailedRevert(op)) {
+      if (pending !== undefined && leftLive.queuedOnly(op)) {
+        leftLive.wait(op, pending);
+      } else if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
         const orphaned = readers.settledOrphaned ?? [];
         const kept = [
@@ -868,10 +856,10 @@ export async function replayRollbackUnbound(
               : 'a resource that references it did not revert',
           readers.credentialHold?.()
         );
-      } else if (pending !== undefined && pending.keep === undefined && leftLiveHolds(op)) {
+      } else if (pending !== undefined && pending.keep === undefined && leftLive.holds(op)) {
         // An unlisted moved-off id reading it may still go: decide once the cleanup has run.
-        if (leftLiveOf(op).leftLive.length > 0) keepUntracked(op);
-        else afterCleanup.push([op, pending.finish]);
+        if (leftLiveOf(op).leftLive.length > 0) leftLive.keepUntracked(op);
+        else leftLive.wait(op, pending);
       } else {
         await pending?.finish();
       }
@@ -892,6 +880,8 @@ export async function replayRollbackUnbound(
         'the rollback was interrupted',
         newCopyReaders(op, true).credentialHold?.()
       );
+    } else if (leftLiveOf(op).leftLive.length > 0) {
+      leftLive.keepUntracked(op);
     } else {
       await pending.finish();
       // A reader the interrupt left unrun still names the copy no entry could keep.
@@ -906,10 +896,7 @@ export async function replayRollbackUnbound(
   pendingNewDeletes.clear();
 
   await runCleanups();
-  for (const [op, finish] of afterCleanup) {
-    if (leftLiveOf(op).leftLive.length > 0) keepUntracked(op);
-    else await finish();
-  }
+  await leftLive.settle();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
 

@@ -1,4 +1,5 @@
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
+import { updatePartialReason } from '../update-outcome.js';
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
 import {
@@ -447,7 +448,7 @@ export async function queueMovedIdCleanup(
   },
   op: { logicalId: string },
   sent: ResourceState,
-  answer: Pick<ResourceUpdateResult, 'oldPhysicalIdLeftForCleanup'> | undefined,
+  answer: ResourceUpdateResult | undefined,
   route: {
     provider: ResourceProvider;
     provisionedBy: 'sdk' | 'cc-api' | undefined;
@@ -456,6 +457,15 @@ export async function queueMovedIdCleanup(
 ): Promise<void> {
   const { logicalId } = op;
   const { mask } = scope;
+  // A replacing revert that did not finish may leave the copy it moved off live, unlisted.
+  if (
+    answer?.wasReplaced === true &&
+    answer.oldPhysicalIdLeftForCleanup !== true &&
+    answer.physicalId !== sent.physicalId &&
+    updatePartialReason(answer) !== undefined
+  ) {
+    noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
+  }
   if (queue === undefined || answer?.oldPhysicalIdLeftForCleanup !== true) return;
   if (scope.stateResources[logicalId]?.physicalId === sent.physicalId) return;
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
