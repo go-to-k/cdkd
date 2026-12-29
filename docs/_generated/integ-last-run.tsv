@@ -366,7 +366,7 @@ globaltable-absent-billing-mode	2026-12-22T21:12:54Z	PASS	3241	verify.sh	PR 8933
 globaltable-delete-protection-preflight	2026-12-23T05:55:04Z	PASS	501	verify.sh	PR 8979 at c74010bd; rc ok, orph clean; own bucket
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-24T12:02:29Z	PASS	141	verify.sh	PR #9136; rc ok, orph clean
-globaltable-replicas-sent-shown	2026-12-28T02:28:35Z	PASS	173	verify.sh	PR #9542; rc ok, orph clean
+globaltable-replicas-sent-shown	2026-12-29T06:35:28Z	PASS	331	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
 globaltable-template-baseline-drift	2026-12-25T06:54:01Z	PASS	964	verify.sh	PR 9281: rc ok, orph clean
 glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c780251; rc ok, orph clean
@@ -414,7 +414,7 @@ import-pending-change	2026-12-23T16:32:14Z	PASS	80	verify.sh	rc ok, orph clean, 
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 import-retain-destroy	2026-12-24T03:13:21Z	PASS	130	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 import-rule-event-bus	2026-12-25T19:53:01Z	PASS	72	verify.sh	rc ok, orph clean (#9342)
-import-secret-observed	2026-12-24T04:06:20Z	PASS	155	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
+import-secret-observed	2026-12-29T06:35:28Z	PASS	175	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
 import-value-strong-ref	2026-12-25T15:45:04Z	PASS	401	verify.sh	us-east-1; rc ok, orph clean; 4-9203/4-9308/4-9308b pass
 importvalue-chain	2026-12-28T05:36:46Z	PASS	137	verify.sh	fresh-prefix sweep on the success path, guarded
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -661,7 +661,7 @@ rollback-nested-cross-region-secret	2026-12-26T19:38:30Z	PASS	496	verify.sh	PR 9
 rollback-observed-baseline-refresh	2026-12-26T06:03:54Z	PASS	878	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-regenerated-secret	2026-12-28T07:40:01Z	PASS	356	verify.sh	#9556; rc ok, orph clean
+rollback-regenerated-secret	2026-12-29T06:35:28Z	PASS	371	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
 rollback-replacement-retain	2026-12-28T13:34:54Z	PASS	271	verify.sh	rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
@@ -717,7 +717,7 @@ sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-12-26T22:10:07Z	PASS	951	verify.sh	PR 9439 at 3dde4ebcb
 secret-substring-literal	2026-12-24T17:13:12Z	PASS	559	verify.sh	us-east-1, PR #9154, Phase 4e red with the fix reverted; rc ok, orph clean
-secrets-array-nested	2026-12-26T19:38:30Z	PASS	315	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
+secrets-array-nested	2026-12-29T06:35:28Z	PASS	551	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
 secrets-dynamic-ref	2026-12-26T19:38:30Z	PASS	777	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
