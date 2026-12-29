@@ -37,13 +37,21 @@ export class Route53RecordTakeoverStack extends cdk.Stack {
       recordSets: [grouped('kept'), ...(taken ? [] : [grouped('handed')])],
     });
     if (taken) {
+      // The group's update runs after the record it gives up is live again.
       shrinking.node.addDependency(txt('HandedOver', 'handed', 'two'));
       txt('WholeOver', 'whole', 'two');
+      // The group's logical id, now a record of its own.
+      const swapped = txt('SwappedOver', 'swapped', 'two');
+      (swapped.node.defaultChild as route53.CfnRecordSet).overrideLogicalId('Swapped');
     } else {
       // allow-mode-gated-drop: the taken phase hands this group's only record to WholeOver.
       new route53.CfnRecordSetGroup(this, 'Whole', {
         hostedZoneId: zone.hostedZoneId,
         recordSets: [grouped('whole')],
+      });
+      new route53.CfnRecordSetGroup(this, 'Swapped', {
+        hostedZoneId: zone.hostedZoneId,
+        recordSets: [grouped('swapped')],
       });
     }
 
@@ -51,7 +59,7 @@ export class Route53RecordTakeoverStack extends cdk.Stack {
     if (process.env.CDKD_TEST_FAIL === 'true') {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 9999999 });
       failing.node.addDependency(same, changed, shrinking);
-      for (const id of ['HandedOver', 'WholeOver']) {
+      for (const id of ['HandedOver', 'WholeOver', 'SwappedOver']) {
         const over = this.node.tryFindChild(id);
         if (over) failing.node.addDependency(over);
       }

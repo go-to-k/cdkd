@@ -97,6 +97,16 @@ export const NOT_A_TRIGGER: ReadonlyMap<string, TriggerExemption> = new Map<stri
     },
   ],
   [
+    'AWS::Route53::RecordSet#AliasTarget',
+    {
+      kind: 'not-a-trigger',
+      at: 'src/provisioning/providers/route53/record-set.ts:updateRecordSet',
+      rationale:
+        'an alias change updates the record in place; the alias is read only to recognise the ' +
+        "record this resource's own unfinished rename already wrote",
+    },
+  ],
+  [
     'AWS::Route53::RecordSet#SetIdentifier',
     {
       kind: 'cfn-update',

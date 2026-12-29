@@ -23,7 +23,12 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
-import { heldRecordSet, recordSetHolders, settleHeldRecordSet } from './record-holder.js';
+import {
+  heldRecordSet,
+  ownEarlierWriteMayHold,
+  settleHeldRecordSet,
+  takesBackRecordSet,
+} from './record-holder.js';
 import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
@@ -107,17 +112,23 @@ export async function createRecordSetGroup(
   let changeId: string | undefined;
   try {
     const comment = properties['Comment'];
+    const changes: Change[] = [];
+    for (const record of records) {
+      const built = this.buildResourceRecordSet(recordBag(record));
+      const takenOver =
+        replayingState &&
+        (await takesBackRecordSet(this, logicalId, resourceType, hostedZoneId, record));
+      changes.push({
+        Action: takenOver ? 'UPSERT' : 'CREATE',
+        ResourceRecordSet: replayingState ? built : withTemplateAliasConflicts(built, record),
+      });
+    }
     const created = await this.getClient().send(
       new ChangeResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,
         ChangeBatch: {
           ...(typeof comment === 'string' && comment ? { Comment: comment } : {}),
-          Changes: records.map((record): Change => ({
-            Action: 'CREATE',
-            ResourceRecordSet: replayingState
-              ? this.buildResourceRecordSet(recordBag(record))
-              : withTemplateAliasConflicts(this.buildResourceRecordSet(recordBag(record)), record),
-          })),
+          Changes: changes,
         },
       })
     );
@@ -154,6 +165,11 @@ export async function createRecordSetGroup(
     throw markCreatedBeforeFailure(error, logicalId, resourceType, compositeId);
   }
   return { physicalId: compositeId, attributes: {} };
+}
+
+function listedOrNone(bag: Record<string, unknown>): Record<string, unknown>[] {
+  const parsed = groupRecordSets(bag);
+  return 'refusal' in parsed ? [] : parsed.records;
 }
 
 async function existingGroupZone(
@@ -329,7 +345,7 @@ async function applyRecordSetGroupUpdate(
       if (recorded === undefined) {
         // CREATE, not UPSERT: never take over another owner's record; equal values alone are not
         // proof this stack wrote it.
-        const live = (await ownEarlierWriteMayHold(logicalId, key, desired, this))
+        const live = (await ownEarlierWriteMayHold(logicalId, key, desired, this, listedOrNone))
           ? await this.findLiveRecordSet(hostedZoneId, recordBag(record))
           : undefined;
         if (live && sameRecordSet(live, desired)) {
@@ -338,11 +354,9 @@ async function applyRecordSetGroupUpdate(
           );
           continue;
         }
-        // A rollback writes over the record that took this name; that record's own delete comes
-        // later.
         const takenOver =
           context?.replayingState === true &&
-          (await recordSetHolders(this, logicalId, hostedZoneId, record)).length > 0;
+          (await takesBackRecordSet(this, logicalId, resourceType, hostedZoneId, record));
         changes.push({ Action: takenOver ? 'UPSERT' : 'CREATE', ResourceRecordSet: desired });
         continue;
       }
@@ -353,7 +367,7 @@ async function applyRecordSetGroupUpdate(
     }
     for (const [key, recorded] of previousByKey) {
       if (desiredKeys.has(key)) continue;
-      const held = await heldRecordSet(this, logicalId, hostedZoneId, recorded);
+      const held = await heldRecordSet(this, logicalId, resourceType, hostedZoneId, recorded);
       if (held) {
         if (held.putBack) changes.push(held.putBack);
         continue;
@@ -422,32 +436,6 @@ async function applyRecordSetGroupUpdate(
     createMaskedLogSinks(this.logger, context?.maskSecrets)
   );
   return { physicalId: compositeId, wasReplaced: false, attributes: {} };
-}
-
-async function ownEarlierWriteMayHold(
-  logicalId: string,
-  key: string,
-  desired: ResourceRecordSet,
-  provider: Route53Provider
-): Promise<boolean> {
-  const lookup = getPriorAttempts(logicalId);
-  if (!lookup) return false;
-  if (lookup.possiblyLanded()) return true;
-  let bags: ReadonlyArray<Record<string, unknown>>;
-  try {
-    bags = await lookup.attempts();
-  } catch {
-    return false;
-  }
-  return bags.some((bag) => {
-    const parsed = groupRecordSets(bag);
-    if ('refusal' in parsed) return false;
-    return parsed.records.some(
-      (r) =>
-        recordSetKey(r) === key &&
-        sameRecordSet(provider.buildResourceRecordSet(recordBag(r)), desired)
-    );
-  });
 }
 
 export async function deleteRecordSetGroup(

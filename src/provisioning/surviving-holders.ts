@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { holdsMaskLeaf } from '../deployment/secret-redaction/recorded-secrecy.js';
 import { getStackRecords } from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -80,6 +81,8 @@ export function slotAmong(
   if (holding.length === 0) return { kind: 'delete' };
   const deleted = comparableBag(deletedProperties ?? {});
   for (const [holder, record] of holding) {
+    // Two masks do not show that two values are equal.
+    if (holdsMaskLeaf(record.properties)) continue;
     if (isDeepStrictEqual(comparableBag(record.properties ?? {}), deleted)) {
       return { kind: 'leave', holder };
     }

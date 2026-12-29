@@ -6,9 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceRecordSet } from '@aws-sdk/client-route-53';
 import type { ResourceState } from '../../../src/types/state.js';
 import {
+  replayStackRecordsView,
+  withReadoptedRecord,
   withStackRecords,
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
+import { withPriorAttempts } from '../../../src/deployment/prior-attempt-scope.js';
+import { ConsoleLogger } from '../../../src/utils/logger.js';
 
 /** Live record sets by zone, refusing what Route 53 refuses. */
 const aws = vi.hoisted(() => ({
@@ -85,12 +89,16 @@ interface Shape {
   type: typeof RECORD | typeof GROUP;
   /** Migrated from CloudFormation: the id is not composite and only the zone's name is known. */
   zoneByName?: boolean;
+  /** The zone id came from a NoEcho parameter. */
+  maskedZone?: boolean;
 }
 const SHAPES: Record<string, Shape> = {
   'a record set': { type: RECORD },
   'a member of a group': { type: GROUP },
   'a migrated record set naming its zone by name': { type: RECORD, zoneByName: true },
   'a migrated group naming its zone by name': { type: GROUP, zoneByName: true },
+  'a record set whose zone id is masked': { type: RECORD, maskedZone: true },
+  'a group whose zone id is masked': { type: GROUP, maskedZone: true },
 };
 const NAME = 'note.example.com';
 const member = (value: string, name = NAME, setIdentifier?: string): Record<string, unknown> => ({
@@ -102,7 +110,7 @@ const member = (value: string, name = NAME, setIdentifier?: string): Record<stri
 });
 
 function state(logicalId: string, shape: Shape, record: Record<string, unknown>, zone = ZONE): ResourceState {
-  const zoneProps = shape.zoneByName ? { HostedZoneName: 'example.com.' } : { HostedZoneId: zone };
+  const zoneProps = shape.zoneByName ? { HostedZoneName: 'example.com.' } : { HostedZoneId: shape.maskedZone ? '***' : zone };
   const group = shape.type === GROUP;
   const composite = group ? `${zone}|${logicalId}` : `${zone}|${String(record['Name'])}|TXT`;
   return {
@@ -144,7 +152,9 @@ const REMOVALS = {
   },
   update: async (gone: ResourceState) => {
     const next = member('moved', 'elsewhere.example.com');
-    const { RecordSets, ...rest } = gone.properties;
+    const { RecordSets, ...recorded } = gone.properties;
+    // An update is given the resolved zone, whatever the record holds.
+    const rest = 'HostedZoneId' in recorded ? { ...recorded, HostedZoneId: ZONE } : recorded;
     await new Route53Provider().update(
       'Gone',
       gone.physicalId,
@@ -244,4 +254,119 @@ describe('a rollback takes back a name another record took over (#9723)', () => 
       expect(live()).toBe('two');
     }
   );
+});
+
+describe('review findings (#9723)', () => {
+  const gone = (type: Shape['type'], value: string) => state('Gone', { type }, member(value));
+
+  it.each([RECORD, GROUP] as const)('waits for a record still being created: %s', async (type) => {
+    put(member('one'));
+    const others: Record<string, ResourceState> = {};
+    const taker = state('Taker', { type: RECORD }, member('two'));
+    let settle!: (landed: boolean) => void;
+    const settled = new Promise<boolean>((resolve) => (settle = resolve));
+    const waiting = new Set<string>();
+    const records = {
+      live: () => Object.entries(others),
+      survivors: () => Object.entries(others),
+      writtenFreshThisRun: () => true,
+      waiting,
+      inFlight: () => [
+        { logicalId: 'Taker', resourceType: RECORD, properties: () => taker.properties, settled },
+      ],
+    } as unknown as StackRecordsView;
+    const run = withStackRecords(records, () => REMOVALS.update(gone(type, 'one')));
+    await vi.waitFor(() => expect(waiting.has('Gone')).toBe(true));
+    put(member('two'));
+    others['Taker'] = taker;
+    settle(true);
+    await run;
+    expect(live()).toBe('two');
+  });
+
+  it('a resource that changed type under one logical id keeps the record it now is', async () => {
+    put(member('two'));
+    await beside({ Gone: state('Gone', { type: RECORD }, member('two')) }, true, () =>
+      REMOVALS.delete(gone(GROUP, 'one'))
+    );
+    expect(live()).toBe('two');
+  });
+
+  it('a rollback of that type change puts the record back for the type it returns to', async () => {
+    put(member('two'));
+    const now = state('Gone', { type: RECORD }, member('two'));
+    await withStackRecords(replayStackRecordsView({ Gone: now }), () =>
+      withReadoptedRecord('Gone', gone(GROUP, 'one'), () => REMOVALS.delete(now))
+    );
+    expect(live()).toBe('one');
+  });
+
+  it.each([RECORD, GROUP] as const)(
+    'a rollback re-creates over the record that took the name, never over one it keeps: %s',
+    async (type) => {
+      const back = state('Back', { type }, member('one'));
+      const recreate = (deletionPolicy?: 'Retain') =>
+        withStackRecords(
+          replayStackRecordsView({
+            Taker: { ...state('Taker', { type: RECORD }, member('two')), ...(deletionPolicy && { deletionPolicy }) },
+          }),
+          () => new Route53Provider().create('Back', type, back.properties, { replayingState: true } as never)
+        );
+      put(member('two'));
+      await expect(recreate('Retain')).rejects.toThrow();
+      expect(live()).toBe('two');
+      await recreate();
+      expect(live()).toBe('one');
+    }
+  );
+
+  it.each([RECORD, GROUP] as const)('an update back does not write over a kept record: %s', async (type) => {
+    const away = member('one', 'elsewhere.example.com');
+    put(member('two'));
+    put(away);
+    const after = state('Back', { type }, away);
+    await expect(
+      withStackRecords(
+        replayStackRecordsView(
+          { Taker: state('Taker', { type: RECORD }, member('two')) },
+          new Set(['Taker'])
+        ),
+        () =>
+          new Route53Provider().update('Back', after.physicalId, type, state('Back', { type }, member('one')).properties, after.properties, { replayingState: true } as never)
+      )
+    ).rejects.toThrow();
+    expect(live()).toBe('two');
+  });
+
+  it('a masked value is not taken for an equal one: the record is left with a warning', async () => {
+    const warn = vi.spyOn(ConsoleLogger.prototype, 'warn').mockImplementation(() => undefined);
+    put(member('new'));
+    await beside({ Holder: state('Holder', { type: GROUP }, member('***')) }, false, () =>
+      REMOVALS.delete(gone(GROUP, '***'))
+    );
+    expect(live()).toBe('new');
+    expect(warn.mock.calls.map((c) => String(c[0])).join()).toContain('Holder of this stack names the same');
+    warn.mockRestore();
+  });
+
+  it('a record whose value is masked is handed over, not reported as left behind', async () => {
+    put(member('two'));
+    await beside({ Holder: state('Holder', { type: RECORD }, member('one')) }, false, () =>
+      REMOVALS.delete(gone(RECORD, '***'))
+    );
+    expect(live()).toBe('one');
+  });
+
+  it('a repeated rename finds its own earlier write', async () => {
+    const away = state('Gone', { type: RECORD }, member('moved', 'elsewhere.example.com'));
+    put(member('two'));
+    put(member('moved', 'elsewhere.example.com'));
+    await withPriorAttempts({ logicalId: 'Gone', possiblyLanded: () => true, notePossiblyLanded: () => undefined, attempts: async () => [] }, () =>
+      beside({ Holder: state('Holder', { type: RECORD }, member('two')) }, true, () =>
+        new Route53Provider().update('Gone', gone(RECORD, 'one').physicalId, RECORD, away.properties, gone(RECORD, 'one').properties)
+      )
+    );
+    expect(live('elsewhere.example.com')).toBe('moved');
+    expect(live()).toBe('two');
+  });
 });

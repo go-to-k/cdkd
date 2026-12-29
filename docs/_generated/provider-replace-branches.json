@@ -2,11 +2,11 @@
   "summary": {
     "sites": 19,
     "types": 10,
-    "triggers": 93,
+    "triggers": 94,
     "replacement": 70,
     "conditional": 4,
     "providerMarked": 7,
-    "exempt": 12,
+    "exempt": 13,
     "gap": 0,
     "underived": 0,
     "disposed": 5
@@ -552,6 +552,12 @@
       "function": "updateRecordSet",
       "signal": "was-replaced",
       "triggers": [
+        {
+          "property": "AliasTarget",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "an alias change updates the record in place; the alias is read only to recognise the record this resource's own unfinished rename already wrote"
+        },
         {
           "property": "HostedZoneId",
           "verdict": "conditional"

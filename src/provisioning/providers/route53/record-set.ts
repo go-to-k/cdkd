@@ -46,7 +46,13 @@ import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { recordSetCreatePreflight } from './create-preflight.js';
-import { heldRecordSet, recordSetHolders, settleHeldRecordSet } from './record-holder.js';
+import {
+  heldRecordSet,
+  newNameAction,
+  settleHeldRecordSet,
+  takesBackRecordSet,
+} from './record-holder.js';
+import { recordSetKey } from './record-set-group-shape.js';
 
 export async function createRecordSet(
   this: Route53Provider,
@@ -82,6 +88,9 @@ export async function createRecordSet(
       : withTemplateAliasConflicts(this.buildResourceRecordSet(properties), properties);
 
     const comment = properties['Comment'] as string | undefined;
+    const takenOver =
+      replayingState &&
+      (await takesBackRecordSet(this, logicalId, resourceType, hostedZoneId, properties));
 
     const created = await this.getClient().send(
       new ChangeResourceRecordSetsCommand({
@@ -90,7 +99,7 @@ export async function createRecordSet(
           ...(comment ? { Comment: comment } : {}),
           Changes: [
             {
-              Action: 'CREATE',
+              Action: takenOver ? 'UPSERT' : 'CREATE',
               ResourceRecordSet: resourceRecordSet,
             },
           ],
@@ -232,7 +241,7 @@ export async function updateRecordSet(
     // DELETE must carry the live record verbatim. With no live old record, the UPSERT alone is
     // idempotent.
     const heldOld = identityChanged
-      ? await heldRecordSet(this, logicalId, hostedZoneId, previousProperties)
+      ? await heldRecordSet(this, logicalId, resourceType, hostedZoneId, previousProperties)
       : undefined;
     const liveOldRecord =
       identityChanged && !heldOld
@@ -262,11 +271,13 @@ export async function updateRecordSet(
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
     // Under Retain a CREATE, never an UPSERT: the new name may be a record Retain kept earlier.
-    // A rollback writes over the record that took this name; that record's own delete comes later.
-    const takenOver =
-      context?.replayingState === true &&
-      identityChanged &&
-      (await recordSetHolders(this, logicalId, hostedZoneId, properties)).length > 0;
+    const writeNewName = await newNameAction(this, properties, resourceRecordSet, {
+      logicalId,
+      resourceType,
+      hostedZoneId,
+      replaying: context?.replayingState === true,
+      oldNameHeld: heldOld !== undefined,
+    });
     const changes: Change[] =
       liveOldRecord || heldOld || keepOld
         ? [
@@ -274,7 +285,10 @@ export async function updateRecordSet(
               ? []
               : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
             ...(keepOld || !heldOld?.putBack ? [] : [heldOld.putBack]),
-            { Action: takenOver ? 'UPSERT' : 'CREATE', ResourceRecordSet: resourceRecordSet },
+            {
+              Action: writeNewName,
+              ResourceRecordSet: resourceRecordSet,
+            },
           ]
         : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
 
@@ -375,31 +389,6 @@ export async function deleteRecordSet(
     );
   }
 
-  const redactedSkip = redactedDeleteAddressSkip(
-    this.logger,
-    logicalId,
-    'Route 53 record set',
-    redactedDeleteAddressFields({
-      Name: properties['Name'],
-      Type: properties['Type'],
-      TTL: properties['TTL'],
-      ResourceRecords: properties['ResourceRecords'],
-      AliasTarget: properties['AliasTarget'],
-      SetIdentifier: properties['SetIdentifier'],
-      Weight: properties['Weight'],
-      Region: properties['Region'],
-      Failover: properties['Failover'],
-      MultiValueAnswer: properties['MultiValueAnswer'],
-      HealthCheckId: properties['HealthCheckId'],
-      GeoLocation: properties['GeoLocation'],
-      GeoProximityLocation: properties['GeoProximityLocation'],
-      CidrRoutingConfig: properties['CidrRoutingConfig'],
-      AZAffinity: properties['AZAffinity'],
-    }),
-    context
-  );
-  if (redactedSkip) return redactedSkip;
-
   // A non-composite id is CloudFormation's record name, which can contain `|`; an unchecked parse
   // hits a bogus zone and reports the delete done.
   const parsedComposite = parseRecordSetCompositeId(physicalId);
@@ -407,6 +396,36 @@ export async function deleteRecordSet(
     parsedComposite && this.compositeAgreesWithTemplate(parsedComposite, properties)
       ? parsedComposite
       : undefined;
+  const redactedSkip = () =>
+    redactedDeleteAddressSkip(
+      this.logger,
+      logicalId,
+      'Route 53 record set',
+      redactedDeleteAddressFields({
+        Name: properties['Name'],
+        Type: properties['Type'],
+        TTL: properties['TTL'],
+        ResourceRecords: properties['ResourceRecords'],
+        AliasTarget: properties['AliasTarget'],
+        SetIdentifier: properties['SetIdentifier'],
+        Weight: properties['Weight'],
+        Region: properties['Region'],
+        Failover: properties['Failover'],
+        MultiValueAnswer: properties['MultiValueAnswer'],
+        HealthCheckId: properties['HealthCheckId'],
+        GeoLocation: properties['GeoLocation'],
+        GeoProximityLocation: properties['GeoProximityLocation'],
+        CidrRoutingConfig: properties['CidrRoutingConfig'],
+        AZAffinity: properties['AZAffinity'],
+      }),
+      context
+    );
+  // A masked value does not hide who else names the record, so that is asked first.
+  const addressable = composite !== undefined && recordSetKey(properties) !== undefined;
+  if (!addressable) {
+    const skipped = redactedSkip();
+    if (skipped) return skipped;
+  }
   let hostedZoneId: string;
   if (composite) {
     hostedZoneId = composite.hostedZoneId;
@@ -467,6 +486,8 @@ export async function deleteRecordSet(
     ) {
       return;
     }
+    const skipped = redactedSkip();
+    if (skipped) return skipped;
     const resourceRecordSet = this.buildResourceRecordSet(properties);
 
     const sendDelete = (recordSet: ResourceRecordSet) =>

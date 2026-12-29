@@ -4,7 +4,10 @@ import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 export interface StackRecordsView {
   readonly ccCreateKeys?: CcCreateKeys;
-  /** Only the current create-first call may match this unsettled holder. */
+  /**
+   * The old record of the replacement in progress. Only its create-first call, or the delete that
+   * reverses it, may match this holder.
+   */
   readonly replacing?: readonly [string, ResourceState];
   readonly live: () => Iterable<readonly [string, ResourceState]>;
   /** Unlike live(), includes a record whose own update is still running. */
@@ -20,6 +23,8 @@ export interface StackRecordsView {
   readonly runKey?: object;
   readonly journaledWrites?: () => Iterable<JournaledWrite>;
   readonly retainedLeaving?: (logicalId: string) => boolean;
+  /** A rollback leaves this record's resource in AWS, so it must not write over it. */
+  readonly keptByReplay?: (logicalId: string) => boolean;
   readonly removing?: () => Iterable<readonly [string, ResourceState]>;
   readonly recordMovedId?: (
     logicalId: string,
@@ -215,6 +220,12 @@ export function withReplacementHolder<T>(
   return withStackRecords({ ...view, replacing: [logicalId, old] }, create);
 }
 
+/** For the delete of a replacement's new copy: the old record, about to be adopted again. */
+export function withReadoptedRecord<T>(logicalId: string, old: ResourceState, remove: () => T): T {
+  const view = getStackRecords();
+  return view ? withStackRecords({ ...view, replacing: [logicalId, old] }, remove) : remove();
+}
+
 /**
  * A record with an UPDATE in flight is in neither view, or two updates leaving a shared rule would
  * each leave it to the other.
@@ -316,6 +327,7 @@ export function replayStackRecordsView(
     recordObservedDropped: observedDropper(records),
     recordObservedEntriesDropped: observedEntriesDropper(records),
     live: () => Object.entries(records),
+    keptByReplay: (lid) => kept.some(([held]) => held === lid),
     survivors: () => [
       ...Object.entries(records),
       ...kept.filter(([lid]) => !Object.hasOwn(records, lid)),
