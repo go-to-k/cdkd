@@ -1,6 +1,11 @@
 import { visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { subTarget } from '../../utils/sub-target.js';
-import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
+import {
+  FIXED_ATTRS_OUTSIDE_READ_ONLY_PATHS,
+  CC_IN_PLACE_UPDATE_DERIVED_ATTRS,
+  UNMEASURED_IN_PLACE_ATTRS,
+} from './in-place-cc-derived-attrs.generated.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../provisioning/read-only-snapshot.generated.js';
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
@@ -16,6 +21,7 @@ import {
   attributeMovedByChangedProperty,
   REF_READ,
   markNewValueKnownAfterDeploy,
+  MOVES_JUDGED_AFTER_UPDATE,
   refMovedByInPlaceUpdate,
   raiseSyntheticRow,
   siblingsOf,
@@ -44,7 +50,8 @@ export function promoteInPlaceAttributeDependents(
   freshParameters?: ReadonlySet<string>,
   recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
   replaces?: (logicalId: string) => boolean,
-  conditions?: Readonly<Record<string, boolean>>
+  conditions?: Readonly<Record<string, boolean>>,
+  unmeasured = true
 ): boolean {
   const changedPropsByUpstream = new Map<string, Set<string>>();
   const inPlaceUpdateTypeByUpstream = new Map<string, string>();
@@ -74,8 +81,14 @@ export function promoteInPlaceAttributeDependents(
       inPlaceUpdateTypeByUpstream.get(upstreamId),
       attrs,
       changedPropsByUpstream.get(upstreamId),
-      (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
-      () => recordedAttributesOf?.(upstreamId)
+      (prop) =>
+        recordedAndDesiredOf(changes.get(upstreamId), prop, changes, {
+          replaces,
+          conditions,
+          unmeasured,
+        }),
+      () => recordedAttributesOf?.(upstreamId),
+      unmeasured
     );
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
@@ -142,7 +155,10 @@ export function promoteInPlaceAttributeDependents(
         }
       }
       if (ownChange) {
-        if (matched) markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
+        // A later round then judges the row by its template, which a move test can need.
+        if (matched && markNewValueKnownAfterDeploy(change, propKey, this.replacementRules)) {
+          added ||= Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, change.resourceType);
+        }
         continue;
       }
       if (noEchoPromoted) matched = true;
@@ -196,7 +212,8 @@ function readsMovingAttribute(
   attrs: ReadonlySet<string>,
   changedProps: ReadonlySet<string> | undefined,
   valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
-  attributesOf?: () => Readonly<Record<string, unknown>> | undefined
+  attributesOf?: () => Readonly<Record<string, unknown>> | undefined,
+  unmeasured = true
 ): boolean {
   if (attrs.has(COMPUTED_READ) && (upstreamType !== undefined || changedProps !== undefined)) {
     return true;
@@ -212,11 +229,17 @@ function readsMovingAttribute(
   ) {
     return true;
   }
-  return (
-    inPlaceMoveVerdict(upstreamType, attrs, changedProps ?? new Set(), valuesOf, attributesOf) !==
-    'unchanged'
+  const verdict = inPlaceMoveVerdict(
+    upstreamType,
+    attrs,
+    changedProps ?? new Set(),
+    valuesOf,
+    attributesOf
   );
+  return verdict === 'unmeasured' ? unmeasured : verdict !== 'unchanged';
 }
+
+export type InPlaceMoveVerdict = 'changed' | 'after-update' | 'unmeasured' | 'unchanged';
 
 export function inPlaceMoveVerdict(
   type: string,
@@ -224,7 +247,7 @@ export function inPlaceMoveVerdict(
   changed: ReadonlySet<string>,
   valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
   attributesOf?: () => Readonly<Record<string, unknown>> | undefined
-): 'changed' | 'after-update' | 'unchanged' {
+): InPlaceMoveVerdict {
   const afterUpdate = [
     ...(Object.hasOwn(CC_IN_PLACE_UPDATE_DERIVED_ATTRS, type)
       ? CC_IN_PLACE_UPDATE_DERIVED_ATTRS[type]!
@@ -245,17 +268,38 @@ export function inPlaceMoveVerdict(
     ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[type]
     : undefined;
   let deferred = false;
+  let unmeasured = false;
   for (const attr of reads) {
     if (attr === REF_READ && !afterUpdate.includes(attr)) continue;
     if (changed.has(attr)) return 'changed';
     if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
     if (attributeMovedByChangedProperty(type, attr, changed, valuesOf, attributesOf?.())) {
-      return 'changed';
+      const certain = Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, type)
+        ? MOVES_JUDGED_AFTER_UPDATE[type]!
+        : {};
+      if (!Object.hasOwn(certain, attr) || certain[attr]!(valuesOf)) return 'changed';
+      unmeasured = true;
+      continue;
     }
     if (prefixes?.some((prefix) => attr.startsWith(prefix)) === true) return 'changed';
     if (afterUpdate.includes(attr)) deferred = true;
+    else if (moveIsUnmeasured(type, attr)) unmeasured = true;
   }
-  return deferred ? 'after-update' : 'unchanged';
+  if (deferred) return 'after-update';
+  return unmeasured ? 'unmeasured' : 'unchanged';
+}
+
+/** No audit says whether an in-place update moves it, so the deploy has to look. */
+export function moveIsUnmeasured(type: string, attr: string): boolean {
+  if (attr === REF_READ) return false;
+  const listed = (table: Readonly<Record<string, readonly string[]>>): readonly string[] =>
+    Object.hasOwn(table, type) ? table[type]! : [];
+  if (listed(FIXED_ATTRS_OUTSIDE_READ_ONLY_PATHS).includes(attr)) return false;
+  // A member of a listed object attribute (`Outputs.Url`) shares the object's verdict.
+  const under = (path: string): boolean => attr === path || attr.startsWith(`${path}.`);
+  if (listed(UNMEASURED_IN_PLACE_ATTRS).some(under)) return true;
+  // An attribute or a type newer than the audit is in no list.
+  return READ_ONLY_PATHS_SNAPSHOT.get(type)?.some((path) => under(path.join('.'))) !== true;
 }
 
 export function readsInPlaceMovedValue(
@@ -283,7 +327,7 @@ export function readsInPlaceMovedValue(
         change.resourceType,
         attrs,
         edits.length > 0 ? new Set(edits) : undefined,
-        (prop) => recordedAndDesiredOf(change, prop, changes, undefined, conditions),
+        (prop) => recordedAndDesiredOf(change, prop, changes, { conditions }),
         () => recordedAttributesOf?.(upstreamId)
       )
     ) {
@@ -315,11 +359,23 @@ export function recordedAndDesiredOf(
   change: ResourceChange | undefined,
   prop: string,
   changes: ReadonlyMap<string, ResourceChange>,
-  replaces?: (logicalId: string) => boolean,
-  conditions?: Readonly<Record<string, boolean>>
+  {
+    replaces,
+    conditions,
+    unmeasured = true,
+  }: {
+    replaces?: ((logicalId: string) => boolean) | undefined;
+    conditions?: Readonly<Record<string, boolean>> | undefined;
+    /** Whether an attribute no audit settled counts as moving. */
+    unmeasured?: boolean;
+  } = {}
 ): { oldValue: unknown; newValue: unknown } | undefined {
   const pc = change?.propertyChanges?.find((c) => c.path === prop);
-  if (!pc) return undefined;
+  if (!pc) {
+    const bags = [change?.currentProperties, change?.desiredProperties];
+    if (!bags.some((bag) => bag !== undefined && Object.hasOwn(bag, prop))) return undefined;
+    return { oldValue: bags[0]?.[prop], newValue: bags[1]?.[prop] };
+  }
   // A same-deploy HA pair change may be resolved against the old count, so check the template
   // before narrowing.
   if (change?.resourceType === 'AWS::FSx::FileSystem' && prop === 'OntapConfiguration') {
@@ -341,7 +397,9 @@ export function recordedAndDesiredOf(
           source.resourceType,
           attrs,
           new Set(edits.map((edit) => edit.path)),
-          (key) => edits.find((edit) => edit.path === key)
+          (key) => edits.find((edit) => edit.path === key),
+          undefined,
+          unmeasured
         )
       ) {
         return { oldValue: pc.oldValue, newValue: raw };
@@ -351,6 +409,13 @@ export function recordedAndDesiredOf(
     if (pc.inPlacePropagated || pc.replacementPropagated) {
       return { oldValue: pc.oldValue, newValue: hasCount ? pc.oldValue : raw };
     }
+  }
+  // `newValue` was resolved against what this deploy is about to move.
+  if (
+    pc.newValueKnownAfterDeploy === true &&
+    Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, change?.resourceType ?? '')
+  ) {
+    return { oldValue: pc.oldValue, newValue: pc.newValueTemplate };
   }
   return { oldValue: pc.oldValue, newValue: pc.newValue };
 }

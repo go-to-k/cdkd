@@ -73,6 +73,7 @@ import {
   type RevertedResource,
   verifyRevertedStack,
 } from './revert-verify.js';
+import { withMovedResources } from './revert-moved-resources.js';
 import {
   getSettledWriteOnlyPropertyPaths,
   getSnapshotTopLevelWriteOnlyProperties,
@@ -789,7 +790,7 @@ async function runRevert(
     const verified = await verifyRevertedStack(
       report.stackName,
       report.region,
-      reverted,
+      withMovedResources(reverted, report.outcomes),
       redetect,
       logger
     );

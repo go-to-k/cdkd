@@ -669,6 +669,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
   },
+  "src/provisioning/cc-required-member-retry.ts#withDeclaredProperties#mentionsMask(declared[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9628: a hit only stops the one re-send of the declared value, so the refusal stands; it never unmasks, stores or prints a value",
+  },
+  "src/provisioning/cc-required-member-retry.ts#withDeclaredProperties#valueMentionsDynamicReference(declared[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9628: a hit only stops the one re-send of the declared value, so the refusal stands; it never unmasks, stores or prints a value",
+  },
   "src/provisioning/cloud-control/unapplied-update.ts#holdsStandIn#mentionsMaskedIdSegment(value)": {
     count: 1,
     why: "a hit skips the silent no-op check for the key; the warning and the error name keys only",

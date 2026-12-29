@@ -11,7 +11,13 @@ refused naming `DBClusterEndpointIdentifier`, swaps the list for
 `ExcludedMembers` in place, asserts the same refusal for that list, replaces
 the endpoint under a new identifier, destroys, and checks 0 orphans.
 
-About 25 minutes, most of it the Aurora instance create and delete.
+Before the swap it edits the cluster (security group, backup retention,
+deletion protection) and the member's promotion tier by hand, asserts
+`cdkd drift` reports the first three on the cluster alone and the tier on the
+instance, and asserts `--revert` restores both and ends clean
+([#9605](https://github.com/go-to-k/cdkd/issues/9605)).
+
+About 30 minutes, most of it the Aurora instance create and delete.
 
 ## Run
 
