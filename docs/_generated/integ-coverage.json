@@ -17552,6 +17552,8 @@
     "AWS::SCN::Instance",
     "AWS::SCN::Namespace",
     "AWS::SES::ConfigurationSet",
+    "AWS::SES::ConfigurationSetEventDestination",
+    "AWS::SES::ContactList",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::OptOutList",
     "AWS::SMSVOICE::ProtectConfiguration",

@@ -86,19 +86,20 @@ cc_props() { # usage: cc_props <type> <identifier>
     --query ResourceDescription.Properties --output text
 }
 cc_set() { # usage: cc_set <type> <identifier> <patch>
-  local token status
+  local token status="" event
   token="$(aws cloudcontrol update-resource --type-name "$1" --identifier "$2" --patch-document "$3" \
     --region "${REGION}" --query ProgressEvent.RequestToken --output text </dev/null)" || return 1
   for _ in $(seq 1 60); do
-    status="$(aws cloudcontrol get-resource-request-status --request-token "${token}" --region "${REGION}" \
-      --query ProgressEvent.OperationStatus --output text)" || return 1
+    event="$(aws cloudcontrol get-resource-request-status --request-token "${token}" --region "${REGION}" \
+      --query ProgressEvent --output json)" || return 1
+    status="$(jq -r .OperationStatus <<<"${event}")"
     case "${status}" in
       SUCCESS) return 0 ;;
       FAILED) break ;;
     esac
     sleep 2
   done
-  echo "[verify] FAIL: out-of-band update of $1 ended ${status}"
+  echo "[verify] FAIL: out-of-band update of $1 ended ${status}: $(jq -r .StatusMessage <<<"${event}")"
   exit 1
 }
 
@@ -205,10 +206,14 @@ case "${LIVE_DESC}" in
   *) echo "[verify] FAIL: the workgroup description was not removed (${LIVE_DESC})"; exit 1 ;;
 esac
 
-echo "[verify] step 8: cdkd drift --accept records the bucket and topic values; drift is clean"
+echo "[verify] step 8: cdkd drift --accept records the bucket, topic and configuration set values; drift is clean"
 aws sns set-topic-attributes --topic-arn "${TOPIC}" --attribute-name DisplayName --attribute-value accepted --region "${REGION}" </dev/null
+# Left set for the destroy: SES refuses to delete the list before the configuration set.
+cc_set AWS::SES::ConfigurationSet "${SES_NAME}" \
+  '[{"op":"add","path":"/ContactListOptions","value":{"ListManagementOptions":{"ContactListName":"'"${SES_NAME}"'"}}}]'
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 grep -qF "DisplayName" "${LOG}" || { echo "[verify] FAIL: second topic drift missing"; exit 1; }
+grep -qF "ContactListOptions" "${LOG}" || { echo "[verify] FAIL: second configuration set drift missing"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 

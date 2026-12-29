@@ -42,10 +42,7 @@ export class DriftCcUnsetKeysStack extends cdk.Stack {
     });
     list.addPropertyOverride('Topics.0.SubscriptionManagement', 'DISABLED');
     list.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    const configurationSet = new ses.CfnConfigurationSet(this, 'ConfigSet', {
-      name: 'cdkd-integ-drift-cc-unset-keys',
-    });
-    // The list cannot be deleted while a configuration set uses it.
-    configurationSet.addDependency(list);
+    // No dependency on the list: the destroy orders the two by the literal name AWS holds.
+    new ses.CfnConfigurationSet(this, 'ConfigSet', { name: 'cdkd-integ-drift-cc-unset-keys' });
   }
 }
