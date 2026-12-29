@@ -7,6 +7,7 @@
  * root's cleanup queue and are dropped from its record there.
  */
 
+import * as fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
@@ -618,6 +619,19 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(listed(result).sort()).toEqual(['H-1', 'a-1']);
     });
 
+    it('keeps what it uses though another copy waits for that', async () => {
+      failing.add('P');
+      const result = await deploy(makeEngine(), {
+        removed: ['H', 'P'],
+        superseded: ['P-1', 'H-1'],
+        oldCopy: uses({ 'P-1': ['H'] }),
+      });
+      expect(deletes()).toEqual(['delete P']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'P']);
+      expect(result.actualCounts['deleteSkipped']).toBe(2);
+      expect(listed(result).sort()).toEqual(['H-1', 'P-1']);
+    });
+
     it('goes last when nothing it uses is recorded', async () => {
       const result = await deploy(makeEngine(), {
         removed: ['Other', 'Pol', 'Third'],
@@ -672,6 +686,80 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept']);
       expect(result.actualCounts['deleteSkipped']).toBe(1);
       expect(listed(result)).toEqual(['Pol-1']);
+    });
+
+    it('every mix of removals and copies ends empty, and a copy loses only what its wait needs gone', async () => {
+      const ids = ['R0', 'R1', 'R2', 'R3'];
+      const subset = fc.subarray(ids);
+      const scenario = fc.record({
+        links: fc.tuple(...ids.map(() => subset)),
+        copies: fc.array(fc.record({ uses: subset, waits: fc.boolean(), custom: fc.boolean() }), {
+          minLength: 1,
+          maxLength: 3,
+        }),
+        failing: fc.subarray([...ids.map((id) => `${id}:${id}-1`), 'old0', 'old1', 'old2']),
+      });
+      await fc.assert(
+        fc.asyncProperty(scenario, async ({ links, copies, failing: failOnce }) => {
+          // A record depends on later ones only: a template has no cycle.
+          const deps = Object.fromEntries(
+            ids.map((id, i) => [id, links[i]!.filter((dep) => ids.indexOf(dep) > i)])
+          );
+          const idOf = (i: number): string => (copies[i]!.waits ? `${ids[i]!}-1` : `old${i}`);
+          const byId = new Map(copies.map((copy, i) => [idOf(i), { ...copy, i }]));
+          let fail = new Set(failOnce);
+          const lost = new Set<string>();
+          const tried = new Set<string>();
+          provider.delete = vi.fn(async (logicalId: string, physicalId: string) => {
+            const key =
+              logicalId === 'Replaced' ? `old${byId.get(physicalId)!.i}` : `${logicalId}:${physicalId}`;
+            if (logicalId === 'Replaced') tried.add(physicalId);
+            if (fail.has(key)) throw new Error('AccessDenied');
+            if (logicalId !== 'Replaced') lost.add(logicalId);
+          }) as unknown as ResourceProvider['delete'];
+          let removed = ids;
+          let left = [...byId.keys()];
+          for (let round = 0; round <= ids.length + copies.length; round++) {
+            const before = removed;
+            tried.clear();
+            const result = await deploy(makeEngine(), {
+              removed,
+              deps,
+              superseded: left,
+              oldCopy: (id) => ({
+                dependencies: byId.get(id)!.uses,
+                resourceType: byId.get(id)!.custom ? 'Custom::Old' : 'AWS::Test::Old',
+              }),
+            });
+            const had = left;
+            left = listed(result);
+            removed = ids.filter((id) => Object.hasOwn(result.state.resources, id));
+            for (const id of left) {
+              const copy = byId.get(id)!;
+              if (tried.has(id) && !copy.custom) continue;
+              const awaited = copy.waits && before.includes(ids[copy.i]!) ? [ids[copy.i]!] : [];
+              // What must go before the awaited record, through its users: records and copies.
+              const needed = new Set<string>();
+              const queue = [...awaited];
+              for (let r = queue.pop(); r !== undefined; r = queue.pop()) {
+                if (needed.has(r)) continue;
+                needed.add(r);
+                queue.push(...before.filter((user) => deps[user]!.includes(r)));
+                for (const other of had.map((o) => byId.get(o)!)) {
+                  if (other.uses.includes(r) && other.waits && before.includes(ids[other.i]!)) {
+                    queue.push(ids[other.i]!);
+                  }
+                }
+              }
+              const gone = copy.uses.filter((r) => before.includes(r) && lost.has(r));
+              expect(gone.filter((r) => !needed.has(r))).toEqual([]);
+            }
+            fail = new Set();
+          }
+          expect({ removed, left }).toEqual({ removed: [], left: [] });
+        }),
+        { numRuns: 300 }
+      );
     });
 
     it("stays pending on a nested child's row when that record went after its turn", async () => {
