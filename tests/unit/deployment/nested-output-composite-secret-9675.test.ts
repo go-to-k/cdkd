@@ -49,7 +49,7 @@ const SHAPES: Record<string, { passed: string; out: unknown; spelled: string }> 
   'a grandchild output': { passed: `u:${TOKEN}`, out: { 'Fn::GetAtt': ['G', 'Outputs.Deep'] }, spelled: `deep-u:${TOKEN}` },
 };
 
-function templateOf(w: World, shape: string): Bag {
+function templateOf(w: World, shape: string, other = 'plain'): Bag {
   const { passed, out } = SHAPES[shape]!;
   const grandchild = {
     Parameters: P,
@@ -58,7 +58,7 @@ function templateOf(w: World, shape: string): Bag {
   };
   const child = {
     Parameters: P,
-    Resources: { F: holding({ A: 'plain' }), G: w.nested(grandchild, { P: { Ref: 'P' } }) },
+    Resources: { F: holding({ A: other }), G: w.nested(grandchild, { P: { Ref: 'P' } }) },
     Outputs: { Out: { Value: out } },
   };
   const reader = { Parameters: P, Resources: { L: holding({ B: { Ref: 'P' } }) } };
@@ -202,17 +202,17 @@ describe("an older cdkd's row that holds the output as the mask", () => {
     expect(await readRoot(w)).toBe(`newer-${text}`);
   });
 
-  it('sends the readers nothing when another part of the nested stack changes', async () => {
-    const shape = 'a grandchild output';
+  it.each(Object.keys(SHAPES))('sends the readers of %s no other text when another part of the nested stack changes', async (shape) => {
     const w = older(shape);
-    const { out } = SHAPES[shape]!;
-    SHAPES[shape]!.out = { 'Fn::Sub': ['${V}', { V: out }] };
-    try {
-      expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
-    } finally {
-      SHAPES[shape]!.out = out;
-    }
-    expect(w.sent.filter(({ id }) => ['K', 'L'].includes(id))).toEqual([]);
+    expect(await w.deploy(templateOf(w, shape, 'changed'))).toBeUndefined();
+    const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
+    const reads = { B: text, Framed: `a-${text}-z`, List: ['x', text] };
+    // The grandchild's row held the mask, so its reader is sent the text it already has, once.
+    expect(w.sent.filter(({ id }) => ['K', 'L'].includes(id))).toEqual(
+      shape === 'a grandchild output'
+        ? [{ op: 'update', id: 'K', props: { Environment: { Variables: reads } } }]
+        : []
+    );
     expect(variablesOf(w)).toEqual({ B: '***', Framed: '***', List: ['x', '***'] });
     expect(JSON.stringify([...w.states.values()])).not.toContain(PLAIN);
   });

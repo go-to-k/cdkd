@@ -290,6 +290,7 @@ describe('engine saves carry output reference provenance (go-to-k/cdkd#7110)', (
       outputsRun: {
         outputProvenanceSinks: new Map(),
         outputsResolvedThisRun: new WeakSet(),
+        carriedOutputKeys: new WeakMap(),
         resolvedOutputsBag: undefined,
       },
     }) as unknown as DeployEngine;
