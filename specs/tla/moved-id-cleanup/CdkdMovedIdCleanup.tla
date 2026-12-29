@@ -54,7 +54,7 @@
    RegistryComplete = FALSE, LeaveLiveUntracked is the environment's move:
    the copy stays in AWS and nothing records it.  The class invariant is
    RegistryHolds: a live copy out of state is tracked.  K's read of x after
-   an interrupt and re-run is outside this model: only reads of a custom
+   an interrupt and re-run is outside this model (#9656): only reads of a custom
    resource's id are saved on the journal.
 
    History (Init): A is at b, and a is live (the forward deploy left it for its
