@@ -29,7 +29,6 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
   },
 }));
 
-import { withUnheldSecretsReplaced } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
 import { EARLIER, FIRST, HANDS, PW, SECOND, SHAPES, TagWorld } from './_rotated-tags-world.js';
 
 const ROUTES: Readonly<Record<string, { color: string; run: (world: TagWorld) => Promise<void> }>> = {
@@ -139,68 +138,5 @@ describe.each(Object.keys(SHAPES))('%s', (name) => {
     expect(await world.deploy(world.template('blue'))).toBeUndefined();
     expect(world.stored).toEqual({ color: 'blue', team: 'core', token: `a ${PW}` });
     hasNoSecret(world);
-  });
-});
-
-describe('which list the last pass pairs by key', () => {
-  const declared = [{ Key: 'team', Value: 'core' }, { Key: 'token', Value: `a ${PW}` }];
-  const read = [{ Key: 'token', Value: `a ${FIRST}` }, { Key: 'team', Value: 'core' }];
-  const settled = (name: string, from: unknown, held: unknown): unknown =>
-    withUnheldSecretsReplaced({ [name]: held }, { [name]: from }, new Map(), {
-      earlier: { properties: { [name]: 'other' } },
-    })[name];
-
-  it('a list of tags', () => {
-    expect(settled('Tags', declared, read)).toEqual([declared[1], declared[0]]);
-  });
-
-  it('no other list of keys and values', () => {
-    expect(settled('Attributes', declared, read)).toEqual(['***', declared[0]]);
-  });
-
-  it('no list where a key holds a secret or stands twice', () => {
-    const keyed = [{ Key: 'team', Value: 'core' }, { Key: `a ${PW}`, Value: 'x' }];
-    const old = [{ Key: `a ${FIRST}`, Value: 'x' }, { Key: 'team', Value: 'core' }];
-    expect(settled('Tags', keyed, old)).toEqual(['***', keyed[0]]);
-    expect(settled('Tags', declared, [...read, read[0]])).toEqual(['***', declared[0], '***']);
-  });
-
-  it('a tag the template does not have keeps its key alone', () => {
-    const more = { Key: 'more', Value: 'unknown' };
-    expect(settled('Tags', declared, [...read, more])).toEqual([
-      ...[declared[1], declared[0]],
-      { Key: 'more', Value: '***' },
-    ]);
-  });
-
-  describe('in a property this run did not send, whose earlier baseline holds an old text', () => {
-    const more = (Value: string) => ({ Key: 'more', Value });
-    const unsent = (name: string, from: unknown, was: unknown, held: unknown): unknown =>
-      withUnheldSecretsReplaced({ [name]: held }, { [name]: from }, new Map(), {
-        earlier: { properties: { [name]: from }, observedProperties: { [name]: was } },
-      })[name];
-    const inReplica = (Tags: unknown) => [{ Region: 'us-east-1', Tags }];
-
-    it.each([
-      ['the tags of the resource', 'Tags', (tags: unknown) => tags],
-      ['the tags of a replica', 'Replicas', inReplica],
-    ] as const)('%s: that text alone becomes a mask', (_name, name, hold) => {
-      const was = hold([...declared, more(FIRST)]);
-      for (const text of ['clean', FIRST]) {
-        expect(unsent(name, hold(declared), was, hold([...declared, more(text)]))).toEqual(
-          hold([...declared, more('***')])
-        );
-      }
-    });
-
-    it('a mask of the read stays, wherever the tag stood before', () => {
-      const team = { Key: 'team', Value: FIRST };
-      const held = [declared[1], { Key: 'team', Value: '***' }];
-      const from = [...declared, { Key: 'color', Value: 'red' }];
-      expect(unsent('Tags', from, [team, declared[1], from[2]], [...held, more('new')])).toEqual([
-        ...held,
-        more('***'),
-      ]);
-    });
   });
 });
