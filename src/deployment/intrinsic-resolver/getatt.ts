@@ -321,7 +321,12 @@ export async function resolveGetAtt(
         `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
         crossStackSourceKey({ 'Fn::GetAtt': getAtt })
       );
-      return asAttributeText(resource.resourceType, attributeName, reresolved);
+      return asAttributeText(
+        resource.resourceType,
+        attributeName,
+        reresolved,
+        context.recordedSecretValues
+      );
     }
 
     if (attributeName.includes('.')) {
@@ -399,7 +404,12 @@ export async function resolveGetAtt(
 
   const live = await liveWritableAttribute(resolver, resource, logicalId, attributeName, context);
   if (live !== undefined) {
-    return asAttributeText(resource.resourceType, attributeName, live.value);
+    return asAttributeText(
+      resource.resourceType,
+      attributeName,
+      live.value,
+      context.recordedSecretValues
+    );
   }
 
   const value = await constructWithStaleRecordHeal(
@@ -414,7 +424,7 @@ export async function resolveGetAtt(
   resolver.logger.debug(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
-  return asAttributeText(resource.resourceType, attributeName, value);
+  return asAttributeText(resource.resourceType, attributeName, value, context.recordedSecretValues);
 }
 
 /**

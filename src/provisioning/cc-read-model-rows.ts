@@ -131,11 +131,12 @@ const TWIN_DEFINITIONS = [
   'PropertyGroups',
 ];
 
-const isReadBackFill = (value: unknown): boolean =>
-  value === false ||
+/** AWS fills only its `Is...` flags with `false`; another `false`, a default value's, is set. */
+const isReadBackFill = (value: unknown, key: string): boolean =>
+  (value === false && /^Is[A-Z]/.test(key)) ||
   value === null ||
   (Array.isArray(value) && value.length === 0) ||
-  (isPlainObject(value) && Object.values(value).every(isReadBackFill));
+  (isPlainObject(value) && Object.entries(value).every(([k, v]) => isReadBackFill(v, k)));
 
 /** Whether `held` is `declared` plus only the empty members and `false` AWS reads back. */
 function isDeclaredPlusFill(held: unknown, declared: unknown): boolean {
@@ -151,7 +152,7 @@ function isDeclaredPlusFill(held: unknown, declared: unknown): boolean {
       Object.entries(held).every(([key, value]) =>
         Object.hasOwn(declared, key)
           ? isDeclaredPlusFill(value, declared[key])
-          : isReadBackFill(value)
+          : isReadBackFill(value, key)
       )
     );
   }
@@ -181,7 +182,7 @@ function definitionsAsDeclared(before: CcReadModelRow['apply']): CcReadModelRow[
       const held = sent[key];
       if (held === undefined) return [];
       const path = toPointer([key]);
-      if (!isSet(desired[key])) return isReadBackFill(held) ? [{ op: 'remove', path }] : [];
+      if (!isSet(desired[key])) return isReadBackFill(held, key) ? [{ op: 'remove', path }] : [];
       if (isDeepStrictEqual(held, desired[key]) || !isDeclaredPlusFill(held, desired[key])) {
         return [];
       }

@@ -37,15 +37,17 @@
    Its create comes first; when the old copy's slot refuses it,
    ReadsStrategy is cdkd deleting the old one then, as the type's registry
    schema states. Without it cdkd could not show who held the slot and failed.
+   When another resource holds what a "none" type asks for, the template moved
+   it, so the old copy does not (`slot` is false): SeesSlotMoved is cdkd
+   comparing the two, and deleting nothing.
 
-   Not modelled: another resource holding the slot of a "none" type. The old
-   copy is then deleted for nothing, as CloudFormation does, and the rollback
-   creates it again. Nor a Glue type created through Cloud Control on a stack without
+   Not modelled: a Glue type created through Cloud Control on a stack without
    an instance id. AWS picks the name there, and cdkd deletes first. Nor a
    reader or a slot beside an old name that may be the next one, or a slot
    whose next name another resource holds: no order works there. *)
 
-CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName, SeesSlot, ReadsStrategy
+CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName, SeesSlot, ReadsStrategy,
+          SeesSlotMoved
 VARIABLES held, taken, inUse, slot, phase, old, new
 vars == <<held, taken, inUse, slot, phase, old, new>>
 
@@ -56,7 +58,7 @@ Init ==
   /\ held \in Names
   /\ taken \in BOOLEAN
   \* Nobody else can hold the old resource's own name.
-  /\ taken => held \notin {Next_, "none"}
+  /\ taken => held # Next_
   /\ inUse \in BOOLEAN
   /\ slot \in BOOLEAN
   /\ ~(inUse /\ slot)
@@ -88,7 +90,7 @@ Create ==
   /\ phase \in {"createFirst", "createAfterDelete"}
   /\ new' = ~Refused
   /\ phase' = IF ~Refused THEN IF old THEN "cleanup" ELSE "done"
-              ELSE IF old /\ (LooksHeld(HolderReadsWholeName) \/ (ReadsStrategy /\ held = "none"))
+              ELSE IF old /\ (LooksHeld(HolderReadsWholeName) \/ (ReadsStrategy /\ held = "none" /\ (SeesSlotMoved => slot)))
                    THEN "deleteFirst"
               ELSE "failed"
   /\ UNCHANGED <<held, taken, inUse, slot, old>>

@@ -105,22 +105,32 @@ interface Shape {
   createReplaces?: boolean;
   /** AWS's refusal of a second copy; `Resource.AlreadyAssociated` when absent. */
   refusal?: string;
+  /** Properties the replacement leaves as they are. */
+  kept?: Record<string, unknown>;
 }
 
 const SHAPES: Record<string, Shape> = {
   attachment: { type: ATTACHMENT, holder: 'InternetGatewayId', moved: 'VpcId' },
   association: { type: RT_ASSOCIATION, holder: 'SubnetId', moved: 'RouteTableId' },
   acl: { type: ACL_ASSOCIATION, holder: 'SubnetId', moved: 'NetworkAclId', createReplaces: true },
-  // go-to-k/cdkd#6990: an Elastic IP moved to a replaced instance.
   // go-to-k/cdkd#9704: only the registry's replacementStrategy names it.
   reservation: {
     type: 'AWS::EC2::SubnetCidrReservation',
     holder: 'SubnetId',
     moved: 'ReservationType',
     refusal: 'AlreadyExists',
+    kept: { Cidr: '10.0.0.0/28' },
+  },
+  // The template names both identifier members.
+  route: {
+    type: 'AWS::EC2::TransitGatewayRoute',
+    holder: 'TransitGatewayRouteTableId',
+    moved: 'DestinationCidrBlock',
+    refusal: 'AlreadyExists',
   },
   // Its schema states no strategy.
   other: { type: 'AWS::EC2::VPCEndpoint', holder: 'VpcId', moved: 'ServiceName', refusal: 'AlreadyExists' },
+  // go-to-k/cdkd#6990: an Elastic IP moved to a replaced instance.
   eip: { type: EIP_ASSOCIATION, holder: 'AllocationId', moved: 'InstanceId' },
 };
 
@@ -250,8 +260,8 @@ describe('a gateway attachment or a route table association is replaced delete-f
     opts: { engine?: DeployEngine; updateReplacePolicy?: string } = {}
   ): Promise<{ completedOperations: CompletedOperation[]; state: StackState }> {
     const engine = opts.engine ?? makeEngine();
-    const oldProps = { [shape.holder]: 'h-1', [shape.moved]: 'a' };
-    const newProps = { [shape.holder]: 'h-1', [shape.moved]: 'b' };
+    const oldProps = { ...shape.kept, [shape.holder]: 'h-1', [shape.moved]: 'a' };
+    const newProps = { ...shape.kept, [shape.holder]: 'h-1', [shape.moved]: 'b' };
     const template = {
       Resources: {
         Link: {
@@ -403,6 +413,7 @@ describe('a gateway attachment or a route table association is replaced delete-f
     it.each([
       ['UpdateReplacePolicy: Retain', 'reservation', { updateReplacePolicy: 'Retain' }],
       ['a type that states no strategy', 'other', {}],
+      ['a changed identifier, which another resource holds', 'route', {}],
     ] as const)('deletes nothing on a collision under %s', async (_name, name, opts) => {
       use(name);
       await expect(deploy(opts)).rejects.toThrow();

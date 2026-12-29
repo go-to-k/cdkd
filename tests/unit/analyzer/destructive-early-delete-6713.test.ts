@@ -167,7 +167,15 @@ describe('findDestructiveChanges: earlyDelete (#6713)', () => {
       const template = {
         Resources: { Link: { Type: type, ...(policy && { UpdateReplacePolicy: policy }) } },
       } as CloudFormationTemplate;
-      const [found] = classify(update('Link', type, replaced('ReservationType')), { template });
+      const same = { SubnetId: 's', Cidr: '10.0.0.0/28' };
+      const [found] = classify(
+        update('Link', type, {
+          ...replaced('ReservationType'),
+          currentProperties: { ...same, ReservationType: 'prefix' },
+          desiredProperties: { ...same, ReservationType: 'explicit' },
+        }),
+        { template }
+      );
       expect(found?.earlyDelete).toBe(policy === undefined ? 'on-collision' : undefined);
     }
   );

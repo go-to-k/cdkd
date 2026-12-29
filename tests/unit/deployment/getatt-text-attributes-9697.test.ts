@@ -8,7 +8,12 @@ import {
   type ResolverContext,
   resetAccountInfoCache,
 } from '../../../src/deployment/intrinsic-function-resolver.js';
-import { TEXT_ATTRIBUTE_SHAPES } from '../../../src/deployment/intrinsic-resolver/getatt/text-attributes.js';
+import {
+  asAttributeText,
+  TEXT_ATTRIBUTE_SHAPES,
+} from '../../../src/deployment/intrinsic-resolver/getatt/text-attributes.js';
+import type { RecordedSecretValues } from '../../../src/deployment/secret-redaction.js';
+import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import { SHAPE_MISMATCHED_GETATT_ATTRIBUTES } from '../../../src/provisioning/getatt-attributes.generated.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -98,5 +103,20 @@ describe('an attribute CloudFormation answers as text', () => {
     await expect(resolveWith(BUS, record, att('Policy.Version'))).resolves.toBe('2012-10-17');
     const input = { provisionedBy: 'cc-api', attributes: { InputSourceType: 'STATIC' } };
     await expect(resolveWith(INPUT, input, att('InputSourceType'))).resolves.toBe('STATIC');
+  });
+
+  it.each(['***', '{{resolve:secretsmanager:s}}'])('a secret JSON has to escape stays out of the state, recorded as %s', (expression) => {
+    const secret = 'pa"ss\\w0rd';
+    const secrets: RecordedSecretValues = new Map([[secret, expression]]);
+    const held = { Statement: [{ Sid: secret }] };
+    const text = asAttributeText(BUS, 'Policy', held, secrets);
+    expect(JSON.parse(text as string)).toEqual(held);
+    const saved = JSON.stringify(redactSecretsForState({ V: `p=${text as string}` }, secrets));
+    expect(saved).not.toContain('w0rd');
+  });
+
+  it('a held mask stays a whole leaf, where its readers look for it', () => {
+    const held = { Statement: [{ Sid: '***' }] };
+    expect(asAttributeText(BUS, 'Policy', held)).toEqual(held);
   });
 });

@@ -650,6 +650,13 @@ describe('measured rows act on the first send', () => {
       expect(sent).toEqual([[tag, ...emptied.slice(0, 3)]]);
     });
 
+    it('keep a default value of false set outside the template', async () => {
+      const flag = { ...textRead, DefaultValue: { BooleanValue: false } };
+      const outside = { ...live, PropertyDefinitions: { p: flag, q: listedRead } };
+      const { sent } = await drive({ type, live: outside, desired, patch: [tag] });
+      expect(sent).toEqual([[tag, ...emptied]]);
+    });
+
     it.each([
       ['a definition', { op: 'add', path: '/PropertyDefinitions/r', value: text }],
       ['the description', DESCRIBE],

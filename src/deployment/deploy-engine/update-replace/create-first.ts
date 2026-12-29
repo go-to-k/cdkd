@@ -52,6 +52,7 @@ import { noteRetainedResource } from '../../../provisioning/providers/create-tok
 import {
   deletesFirstOnCollision,
   replacesDeleteFirst,
+  type ReplacementBags,
 } from '../../delete-first-replacement-types.js';
 import type { ReplacementArmInput } from './arm-input.js';
 import { ownNameHolderAdvice } from '../../own-name-holder.js';
@@ -90,8 +91,14 @@ export async function replaceCreateFirst(
 ): Promise<any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- shape varies by ResourceProvider impl
   let createResult: any;
+  const slotBags: ReplacementBags = {
+    recorded: currentResource.properties,
+    observed: currentResource.observedProperties,
+    desired: resolvedProps,
+  };
   const replacesOnCollision =
-    engine.options.replace === true || deletesFirstOnCollision(oldResourceType, resourceType);
+    engine.options.replace === true ||
+    deletesFirstOnCollision(oldResourceType, resourceType, slotBags);
   if (awaitInService === true && replaceDecision.provisionedBy !== 'sdk') {
     throw markRefusedBeforeApplying(
       markNonRetryable(
@@ -107,7 +114,7 @@ export async function replaceCreateFirst(
   if (
     lostWithParent === undefined &&
     updateReplacePolicy !== 'Retain' &&
-    replacesDeleteFirst(oldResourceType, resourceType)
+    replacesDeleteFirst(oldResourceType, resourceType, slotBags)
   ) {
     engine.logger.info(
       safeMsg`  ${resourceType} allows one copy at a time — deleting old ${logicalId} ` +
@@ -292,7 +299,7 @@ export async function replaceCreateFirst(
       !holder.holds &&
       !holder.known &&
       updateReplacePolicy !== 'Retain' &&
-      deletesFirstOnCollision(oldResourceType, resourceType);
+      deletesFirstOnCollision(oldResourceType, resourceType, slotBags);
     if (!holder.holds && !cloudFormationDeletesFirst) {
       // With an instance id the next generation's name is newer than any old copy.
       const ownCopyAdvice =
