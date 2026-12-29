@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
+  confirmGone,
   EMPTY_DELETE_REGISTRY,
   gatedDeleteSend,
   registryHolders,
@@ -15,7 +16,11 @@ import {
   type GatedDeleteKind,
   type GatedDeleteTarget,
 } from '../../../src/deployment/rollback-executor/delete-gate.js';
-import type { LeftLiveReader } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import {
+  holdingEntries,
+  type LeftLiveReader,
+} from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { seedMayBeLive } from '../../../src/deployment/rollback-executor/left-live-seed.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import { deleteChangedNothing } from '../../../src/provisioning/delete-started.js';
@@ -75,6 +80,7 @@ const target = (kind: GatedDeleteKind): GatedDeleteTarget => ({
   kind,
   logicalId: 'T',
   physicalId: 't-id',
+  resourceType: 'Custom::Thing',
   ...((kind === 'moved-off' || kind === 'in-update-old') && {
     record: { physicalId: 't-id', attributes: {} },
   }),
@@ -136,7 +142,7 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
       pending: [],
     };
     const of = (logicalId: string, physicalId: string) =>
-      registryHolders({ kind: 'failed-create', logicalId, physicalId }, registry);
+      registryHolders({ kind: 'failed-create', logicalId, physicalId, resourceType: 'Custom::Thing' }, registry);
     expect(of('A', 'a-id')).toEqual({ leftLive: [], queued: [] });
     expect(of('B', 'b-id')).toEqual({ leftLive: [], queued: [] });
   });
@@ -154,7 +160,12 @@ describe('registryHolders: one verdict per kind over every registry entry (#9651
       pending: [],
     };
     const held = registryHolders(
-      { kind: 'new-copy', logicalId: 'T', physicalId: 'https://sqs.example/123/t-q' },
+      {
+        kind: 'new-copy',
+        logicalId: 'T',
+        physicalId: 'https://sqs.example/123/t-q',
+        resourceType: 'Custom::Thing',
+      },
       registry
     );
     expect(held.leftLive).toEqual(['L']);
@@ -189,7 +200,7 @@ describe('the gated send (#9651)', () => {
     };
     const registry: DeleteRegistry = { leftLiveReaders: [], pending: [] };
     const send = gatedDeleteSend({
-      target: { kind: 'new-copy', logicalId: 'T', physicalId: 't-id' },
+      target: { kind: 'new-copy', logicalId: 'T', physicalId: 't-id', resourceType: 'Custom::Thing' },
       registry,
       provider,
       resourceType: 'Custom::Thing',
@@ -229,4 +240,85 @@ describe('the gated send (#9651)', () => {
     expect(s.calls).toEqual([]);
     expect(String((error as Error).message)).toContain('K, an unlisted id this rollback moved off');
   });
+});
+
+describe('the registry keys every match on logical id, physical id and type (#9651)', () => {
+  const copy = (type: string): LeftLiveReader => ({
+    logicalId: 'X',
+    seeded: true,
+    record: { ...rec('same-name', { Up: 't-id' }, ['T']), resourceType: type },
+  });
+
+  it("confirming one type's copy gone never lets another type's go", () => {
+    const registry: DeleteRegistry = { leftLiveReaders: [copy('AWS::S3::Bucket')], pending: [] };
+    confirmGone(registry, { logicalId: 'X', physicalId: 'same-name', resourceType: 'AWS::SSM::Parameter' });
+    expect(registry.leftLiveReaders).toHaveLength(1);
+    confirmGone(registry, { logicalId: 'X', physicalId: 'same-name', resourceType: 'AWS::S3::Bucket' });
+    expect(registry.leftLiveReaders).toHaveLength(0);
+  });
+
+  it("a record of another type with the same id does not count as recording the copy", () => {
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [copy('AWS::IAM::User')],
+      pending: [],
+      records: { X: { ...rec('same-name', {}), resourceType: 'AWS::IAM::Role' } },
+    };
+    expect(holdingEntries(registry)).toHaveLength(1);
+    registry.records = { X: { ...rec('same-name', {}), resourceType: 'AWS::IAM::User' } };
+    expect(holdingEntries(registry)).toHaveLength(0);
+  });
+
+  it('a bare word in a recorded attribute (`String`) names nothing', () => {
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [
+        { logicalId: 'T', seeded: true, record: { ...rec('t-id-1', {}), attributes: { Type: 'String' } } },
+        { logicalId: 'L', seeded: true, record: rec('l-id', { Type: 'String' }, ['T']) },
+      ],
+      pending: [],
+    };
+    const held = registryHolders(
+      { kind: 'new-copy', logicalId: 'T', physicalId: 't-id-1', resourceType: 'Custom::Thing' },
+      registry
+    );
+    expect(held.leftLive).toEqual([]);
+  });
+
+  it('a created resource no record names any more is not seeded (a later segment re-made it)', () => {
+    const queue = { leftLiveReaders: [] as LeftLiveReader[] };
+    seedMayBeLive(queue, { Q: { ...rec('remade', {}), resourceType: 'AWS::SQS::Queue' } }, {
+      completed: [
+        { logicalId: 'Q', changeType: 'CREATE', resourceType: 'AWS::SQS::Queue', physicalId: 'old', properties: {} },
+      ],
+    });
+    expect(queue.leftLiveReaders.map((r) => r.record.physicalId)).toEqual([]);
+  });
+});
+
+describe('only a confirmed removal lets a copy go (#9651)', () => {
+  for (const [label, answer, gone] of [
+    ['nothing returned', undefined, true],
+    ['deleted', { outcome: 'deleted' }, true],
+    ['deleted, a part left in place', { outcome: 'deleted', leftInPlace: 'its statement stays' }, false],
+    ['handed over', { outcome: 'deleted', handedOver: true }, false],
+    ['skipped', { outcome: 'skipped', reason: 'kept' }, false],
+  ] as const) {
+    it(`${label}: ${gone ? 'retired' : 'kept'}`, async () => {
+      const registry: DeleteRegistry = {
+        leftLiveReaders: [{ logicalId: 'T', seeded: true, record: rec('t-id', {}) }],
+        pending: [],
+      };
+      const send = gatedDeleteSend({
+        target: { kind: 'new-copy', logicalId: 'T', physicalId: 't-id', resourceType: 'Custom::Thing' },
+        registry,
+        provider: { delete: vi.fn(async () => answer) } as unknown as ResourceProvider,
+        resourceType: 'Custom::Thing',
+        properties: {},
+        context: {},
+        printing: { ctx: {}, op: { logicalId: 'T' }, secrets: new Map() } as never,
+        retry: { logger: { debug: vi.fn(), warn: vi.fn() } as never, isInterrupted: undefined, mask: (t: string) => t },
+      });
+      await send();
+      expect(registry.leftLiveReaders).toHaveLength(gone ? 0 : 1);
+    });
+  }
 });

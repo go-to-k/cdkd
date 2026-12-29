@@ -343,6 +343,91 @@ describe('leave-live routes write the run registry (#9651)', () => {
     );
   });
 
+  it('a failed create naming a queue by its ARN holds the queue its delete failed to free (Codex round 4)', async () => {
+    const queueUrl = 'https://sqs.us-east-1.amazonaws.com/123456789012/q';
+    const queueArn = 'arn:aws:sqs:us-east-1:123456789012:q';
+    const m: FailedOperation = {
+      logicalId: 'M',
+      changeType: 'CREATE',
+      resourceType: 'AWS::Lambda::EventSourceMapping',
+      provisionedBy: 'sdk',
+      physicalId: 'm-made',
+      physicalIdRecoveredFromError: true,
+      attemptedProperties: { EventSourceArn: queueArn, FunctionName: 'fn' },
+    };
+    const q: CompletedOperation = {
+      logicalId: 'Q',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SQS::Queue',
+      provisionedBy: 'sdk',
+      physicalId: queueUrl,
+      properties: {},
+    };
+    const state: Record<string, ResourceState> = {
+      Q: { ...rec(queueUrl, {}, { resourceType: 'AWS::SQS::Queue' }), attributes: { Arn: queueArn } },
+    };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    await replayFailedOperations([m], state, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(calls).toContain('delete M m-made');
+    await replayRollback([q], state, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(calls).not.toContain(`delete Q ${queueUrl}`);
+  });
+
+  it("a re-run seeds a new copy with the reads its own bag shows, not only its old record's (Codex round 4)", async () => {
+    // An earlier, interrupted pass re-created B's old copy; b-new's delete never landed a stamp.
+    const b: CompletedOperation = {
+      logicalId: 'B',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::S3::Bucket',
+      provisionedBy: 'sdk',
+      physicalId: 'b-new',
+      properties: { LoggingConfiguration: { DestinationBucketName: 'dest-bucket-1' } },
+      previousState: rec('b-old', {}, { resourceType: 'AWS::S3::Bucket' }),
+      previousResourceType: 'AWS::S3::Bucket',
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: false,
+      wasReplaced: true,
+    };
+    const d: CompletedOperation = {
+      logicalId: 'D',
+      changeType: 'CREATE',
+      resourceType: 'AWS::S3::Bucket',
+      provisionedBy: 'sdk',
+      physicalId: 'dest-bucket-1',
+      properties: {},
+    };
+    const state2: Record<string, ResourceState> = {
+      B: rec('b-old', {}, { resourceType: 'AWS::S3::Bucket' }),
+      D: rec('dest-bucket-1', {}, { resourceType: 'AWS::S3::Bucket' }),
+    };
+    const host2: Pick<StackState, 'supersededResources'> = {};
+    const { seedMayBeLive } = await import('../../../src/deployment/rollback-executor/left-live-seed.js');
+    const opts2 = segmentCleanupOptions(true, host2);
+    // The re-run's journal still holds B's op; its own replay of D seeds the rest.
+    seedMayBeLive(opts2.movedIdCleanups!, state2, { completed: [b] });
+    await replayRollback([d], state2, 'S', ctx, opts2);
+    expect(calls).not.toContain('delete D dest-bucket-1');
+  });
+
+  it('a failed CREATE a Retain policy keeps is a policy copy even with no record', async () => {
+    const c: FailedOperation = {
+      logicalId: 'C',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SQS::Queue',
+      provisionedBy: 'sdk',
+      physicalId: 'c-1',
+      physicalIdRecoveredFromError: true,
+      deletionPolicy: 'Retain',
+      attemptedProperties: {},
+    };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    await replayFailedOperations([c], {}, 'S', ctx, segmentCleanupOptions(true, host));
+    expect(calls).not.toContain('delete C c-1');
+    expect(leftLiveReadersOf(host)).toContainEqual(
+      expect.objectContaining({ logicalId: 'C', byPolicy: true, record: expect.objectContaining({ physicalId: 'c-1' }) })
+    );
+  });
+
   for (const names of [false, true]) {
     it(`a failed CREATE's partial resource is ${names ? 'kept while a copy left live names its id' : 'deleted when a copy left live only depends on its logical id'}`, async () => {
       const c: FailedOperation = {

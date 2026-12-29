@@ -338,7 +338,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
       const readoptDelete = await sendGatedDelete({
-        target: { kind: 'readopt', logicalId: op.logicalId, physicalId: current.physicalId },
+        target: {
+          kind: 'readopt',
+          logicalId: op.logicalId,
+          physicalId: current.physicalId,
+          resourceType: current.resourceType,
+        },
         registry: s.movedIdCleanups,
         provider: newDeleteProvider,
         resourceType: op.resourceType,

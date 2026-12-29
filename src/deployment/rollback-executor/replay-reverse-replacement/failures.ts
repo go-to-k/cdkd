@@ -139,7 +139,12 @@ export async function deleteMarkedRecreate(
       s.ctx.logOnlyNeedlesFor?.(s.op.logicalId),
     ]);
     const outcome = await sendGatedDelete({
-      target: { kind: 'recreate-leftover', logicalId: s.op.logicalId, physicalId: madeId },
+      target: {
+        kind: 'recreate-leftover',
+        logicalId: s.op.logicalId,
+        physicalId: madeId,
+        resourceType: s.oldType,
+      },
       registry: s.movedIdCleanups,
       provider: s.provider,
       resourceType: s.oldType,

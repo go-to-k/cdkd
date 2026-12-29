@@ -113,6 +113,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       kind: 'in-update-old' as const,
       logicalId,
       physicalId: current.physicalId,
+      resourceType: current.resourceType,
       record: current,
       ...(copy?.attributes !== undefined && { restored: { attributes: copy.attributes } }),
     };
@@ -163,7 +164,11 @@ function confirmingDelete(
       result.oldPhysicalIdLeftForCleanup !== true &&
       result.physicalId !== current.physicalId
     ) {
-      confirmGone(queue, { logicalId, physicalId: current.physicalId });
+      confirmGone(queue, {
+        logicalId,
+        physicalId: current.physicalId,
+        resourceType: current.resourceType,
+      });
     }
     return result;
   };

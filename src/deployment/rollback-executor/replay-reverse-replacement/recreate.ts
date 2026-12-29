@@ -104,7 +104,12 @@ export async function recreateOldResource(
       ctx.logOnlyNeedlesFor?.(op.logicalId),
     ]);
     const deleteNewFirst = await sendGatedDelete({
-      target: { kind: 'new-copy', logicalId: op.logicalId, physicalId: current.physicalId },
+      target: {
+        kind: 'new-copy',
+        logicalId: op.logicalId,
+        physicalId: current.physicalId,
+        resourceType: current.resourceType,
+      },
       registry: s.movedIdCleanups,
       provider: deleteNewFirstRoute.provider,
       resourceType: op.resourceType,

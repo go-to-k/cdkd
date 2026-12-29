@@ -36,7 +36,12 @@ export function leftLiveNewCopies(run: {
   // The delete gate's own verdict, so a route decides as the send will.
   const of = (op: CompletedOperation): RegistryHolders =>
     registryHolders(
-      { kind: 'new-copy', logicalId: op.logicalId, physicalId: op.physicalId ?? '' },
+      {
+        kind: 'new-copy',
+        logicalId: op.logicalId,
+        physicalId: op.physicalId ?? '',
+        resourceType: copyOf(op).resourceType,
+      },
       run.queue
     );
   const waiting: Array<[CompletedOperation, PendingNewCopy, readonly string[]]> = [];

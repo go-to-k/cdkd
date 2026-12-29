@@ -487,7 +487,12 @@ export async function replayFailedOperationsUnbound(
             failedCreateRecord
           );
           const sendFailedCreateDelete = gatedDeleteSend({
-            target: { kind: 'failed-create', logicalId: op.logicalId, physicalId: op.physicalId! },
+            target: {
+              kind: 'failed-create',
+              logicalId: op.logicalId,
+              physicalId: op.physicalId!,
+              resourceType: op.resourceType,
+            },
             registry: options.movedIdCleanups,
             provider,
             resourceType: op.resourceType,

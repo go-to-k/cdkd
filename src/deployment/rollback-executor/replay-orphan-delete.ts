@@ -245,7 +245,12 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     stateResources[op.logicalId]
   );
   const createRollbackDelete = await sendGatedDelete({
-    target: { kind: 'created', logicalId: op.logicalId, physicalId },
+    target: {
+      kind: 'created',
+      logicalId: op.logicalId,
+      physicalId,
+      resourceType: stateResources[op.logicalId]?.resourceType ?? op.resourceType,
+    },
     registry: s.movedIdCleanups,
     provider,
     resourceType: op.resourceType,

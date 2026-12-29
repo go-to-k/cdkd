@@ -12,9 +12,10 @@ import {
   holdingEntries,
   leftLiveCopyReaders,
   movedIdReaders,
+  sameCopyIdentity,
+  type CopyIdentity,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
-import { deleteSkipReason } from '../delete-outcome.js';
 
 /**
  * What a rollback delete removes. `new-copy` and `readopt`: a replacement's new copy; `created`: a
@@ -34,6 +35,7 @@ export interface GatedDeleteTarget {
   readonly kind: GatedDeleteKind;
   readonly logicalId: string;
   readonly physicalId: string;
+  readonly resourceType: string;
   /** `moved-off`: the record that held the id, whose attributes the revert changed. */
   readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
   /** `moved-off`: the record the revert restored; an attribute it shares is no needle. */
@@ -169,54 +171,48 @@ export function registryHolders(
   }
 }
 
-/** The target's id and its copy's attributes: the record, the registry's own entry, or the replay's. */
+/** A recorded value that names one resource: long enough, and not a bare word (`String`). */
+export function isIdentifierLike(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 8 && /[0-9:/._-]/.test(value);
+}
+
+/** The target's id and every identifier its copy's records carry (attributes, an ARN). */
 function targetNeedles(target: GatedDeleteTarget, registry: DeleteRegistry): string[] {
   const record = registry.records?.[target.logicalId];
-  const own = registry.leftLiveReaders.find(
-    (r) =>
-      r.attempt === undefined &&
-      r.saved === undefined &&
-      r.logicalId === target.logicalId &&
-      r.record?.physicalId === target.physicalId
+  const own = registry.leftLiveReaders.filter(
+    (r) => r.attempt === undefined && r.saved === undefined && sameCopyIdentity(r, target)
   );
   const attributes = [
     ...Object.values(target.record?.attributes ?? {}),
-    ...Object.values(own?.record.attributes ?? {}),
-    ...(record?.physicalId === target.physicalId ? Object.values(record.attributes ?? {}) : []),
+    ...own.flatMap((r) => Object.values(r.record.attributes ?? {})),
+    ...(record !== undefined && sameCopyIdentity({ logicalId: target.logicalId, record }, target)
+      ? Object.values(record.attributes ?? {})
+      : []),
   ];
-  return [
-    target.physicalId,
-    ...attributes.filter((v): v is string => typeof v === 'string' && v.length >= 3),
-  ];
+  return [target.physicalId, ...attributes.filter(isIdentifierLike)];
 }
 
-/** The only removal from the registry: AWS no longer holds the copy. */
-function retire(
-  registry: DeleteRegistry,
-  target: Pick<GatedDeleteTarget, 'logicalId' | 'physicalId'>,
-  /** A type change can keep the physical name: only that type's copy went. */
-  resourceType?: string
-): void {
+/** The only removal from the registry: AWS no longer holds that copy (same id and type). */
+function retire(registry: DeleteRegistry, target: CopyIdentity): void {
   for (let i = registry.leftLiveReaders.length - 1; i >= 0; i--) {
     const r = registry.leftLiveReaders[i]!;
-    if (
-      r.attempt === undefined &&
-      r.saved === undefined &&
-      r.logicalId === target.logicalId &&
-      r.record?.physicalId === target.physicalId &&
-      (resourceType === undefined || r.record.resourceType === resourceType)
-    ) {
+    if (r.attempt === undefined && r.saved === undefined && sameCopyIdentity(r, target)) {
       registry.leftLiveReaders.splice(i, 1);
     }
   }
 }
 
 /** A delete answered gone (NotFound), or a provider's own replacement deleted the old copy. */
-export function confirmGone(
-  registry: DeleteRegistry,
-  target: Pick<GatedDeleteTarget, 'logicalId' | 'physicalId'>
-): void {
+export function confirmGone(registry: DeleteRegistry, target: CopyIdentity): void {
   retire(registry, target);
+}
+
+/** Only a delete that removed the copy: not a skip, a hand-over, or a part left in place. */
+function confirmsRemoval(answer: DeleteAnswer): boolean {
+  if (answer === undefined) return true;
+  return (
+    answer.outcome === 'deleted' && answer.leftInPlace === undefined && answer.handedOver !== true
+  );
 }
 
 export function holdsAny(holders: RegistryHolders): boolean {
@@ -303,7 +299,7 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
       req.marks === undefined
         ? await retried()
         : await markedReplayDelete(req.marks.marks, target.logicalId, retried);
-    if (deleteSkipReason(answer) === undefined) retire(registry, target, req.resourceType);
+    if (confirmsRemoval(answer)) retire(registry, target);
     return answer;
   };
 }

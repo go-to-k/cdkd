@@ -255,12 +255,34 @@ export function leftLiveCopyReaders(
 }
 
 const isCopy = (r: LeftLiveReader): boolean => r.attempt === undefined && r.saved === undefined;
+
+export interface CopyIdentity {
+  readonly logicalId: string;
+  readonly physicalId: string;
+  readonly resourceType: string;
+}
+
+/** The one identity match of the registry: logical id, physical id and type. */
+export function sameCopyIdentity(
+  a: { logicalId: string; record?: Pick<ResourceState, 'physicalId' | 'resourceType'> | undefined },
+  b: CopyIdentity
+): boolean {
+  return (
+    a.logicalId === b.logicalId &&
+    typeof a.record?.physicalId === 'string' &&
+    a.record.physicalId !== '' &&
+    a.record.physicalId === b.physicalId &&
+    a.record.resourceType === b.resourceType
+  );
+}
+
+const identityOf = (r: LeftLiveReader): CopyIdentity => ({
+  logicalId: r.logicalId,
+  physicalId: r.record?.physicalId ?? '',
+  resourceType: r.record?.resourceType ?? '',
+});
 const sameCopy = (a: LeftLiveReader, b: LeftLiveReader): boolean =>
-  isCopy(a) &&
-  isCopy(b) &&
-  a.logicalId === b.logicalId &&
-  a.record?.physicalId === b.record?.physicalId &&
-  a.record?.resourceType === b.record?.resourceType;
+  isCopy(a) && isCopy(b) && sameCopyIdentity(a, identityOf(b));
 
 /**
  * Adds, in place, each reader not noted yet: every queue of the run shares the array. A note of a
@@ -292,12 +314,11 @@ function recordedNow(
   queue: Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
   r: LeftLiveReader
 ): boolean {
-  const id = r.record?.physicalId;
-  if (typeof id !== 'string' || id === '') return false;
+  const id = identityOf(r);
   const record = queue.records?.[r.logicalId];
-  if (record?.physicalId === id) return true;
-  return (queue.listedCopies?.() ?? []).some(
-    (row) => row.logicalId === r.logicalId && row.state.physicalId === id
+  if (record !== undefined && sameCopyIdentity({ logicalId: r.logicalId, record }, id)) return true;
+  return (queue.listedCopies?.() ?? []).some((row) =>
+    sameCopyIdentity({ logicalId: row.logicalId, record: row.state }, id)
   );
 }
 
@@ -363,8 +384,21 @@ export function noteRetainedCreate(
   record: ResourceState | undefined
 ): void {
   const attempt = attemptReader(op);
+  // With no record, the copy the seed holds for the op is marked kept by policy all the same.
+  const kept =
+    record ??
+    (typeof op.physicalId === 'string' && op.physicalId !== ''
+      ? {
+          physicalId: op.physicalId,
+          resourceType: op.resourceType,
+          properties: op.attemptedProperties ?? {},
+          dependencies: [],
+        }
+      : undefined);
   noteLeftLive(leftLive, [
-    ...(record === undefined ? [] : [{ logicalId: op.logicalId, record, byPolicy: true as const }]),
+    ...(kept === undefined
+      ? []
+      : [{ logicalId: op.logicalId, record: kept, byPolicy: true as const }]),
     ...(attempt === undefined ? [] : [attempt]),
   ]);
 }
@@ -411,9 +445,11 @@ export function leftLiveReadsOf(
   for (const reader of leftLive) {
     // A seeded copy no site noted is saved by no evidence write; a re-run seeds it again.
     if (reader.seeded === true || reader.waiting === true) continue;
+    const named = stateResources[reader.logicalId];
     if (
       isCopy(reader) &&
-      stateResources[reader.logicalId]?.physicalId === reader.record?.physicalId
+      named !== undefined &&
+      sameCopyIdentity({ logicalId: reader.logicalId, record: named }, identityOf(reader))
     ) {
       continue;
     }
@@ -749,6 +785,7 @@ export async function runMovedIdCleanups(
           kind: 'moved-off',
           logicalId,
           physicalId: sent.physicalId,
+          resourceType: sent.resourceType,
           record: sent,
           ...(Object.hasOwn(stateResources, logicalId) && { restored: stateResources[logicalId] }),
         },
@@ -797,7 +834,11 @@ export async function runMovedIdCleanups(
     } catch (deleteError) {
       const goneCause = oldCopyGoneCause(deleteError, sent.resourceType);
       if (goneCause !== undefined) {
-        confirmGone(queue, { logicalId, physicalId: sent.physicalId });
+        confirmGone(queue, {
+          logicalId,
+          physicalId: sent.physicalId,
+          resourceType: sent.resourceType,
+        });
         logger.warn(
           mask(
             `  ⚠ Rollback: the ${sent.resourceType} ${shownLogicalId(logicalId)} moved off (${shown}) ` +

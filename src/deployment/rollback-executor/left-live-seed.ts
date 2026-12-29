@@ -1,10 +1,12 @@
 import type { ResourceState } from '../../types/state.js';
 import {
   noteLeftLive,
+  sameCopyIdentity,
   type LeftLiveReader,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
+import { isIdentifierLike } from './delete-gate.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 function stringLeaves(value: unknown): string[] {
@@ -13,44 +15,40 @@ function stringLeaves(value: unknown): string[] {
   return Object.values(value).flatMap(stringLeaves);
 }
 
-/** What the record of `logicalId` says while it still names `physicalId`, else what the op sent. */
-function copyRecord(
-  stateResources: Record<string, ResourceState>,
-  logicalId: string,
-  physicalId: string,
-  fallback: Omit<ResourceState, 'physicalId'>
-): ResourceState {
-  const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
-  return record?.physicalId === physicalId ? record : { ...fallback, physicalId };
-}
-
-/** The logical ids whose recorded physical id the bag names: a failed create's journal has no edges. */
+/**
+ * The logical ids a bag may read: any record whose physical id, or a recorded attribute value (an
+ * ARN, a URL), appears in one of its strings. A journaled bag carries no edges of its own.
+ */
 function namedDependencies(
   properties: unknown,
   stateResources: Record<string, ResourceState>,
   self: string
 ): string[] {
-  const leaves = new Set(stringLeaves(properties));
+  const leaves = stringLeaves(properties);
+  if (leaves.length === 0) return [];
   return Object.entries(stateResources)
-    .filter(
-      ([id, record]) =>
-        id !== self &&
-        typeof record?.physicalId === 'string' &&
-        record.physicalId !== '' &&
-        [...leaves].some(
-          (leaf) =>
-            leaf === record.physicalId ||
-            leaf.endsWith(`/${record.physicalId}`) ||
-            leaf.endsWith(`:${record.physicalId}`)
-        )
-    )
+    .filter(([id, record]) => {
+      if (id === self || typeof record !== 'object' || record === null) return false;
+      const names = [
+        ...(typeof record.physicalId === 'string' && record.physicalId !== ''
+          ? [record.physicalId]
+          : []),
+        ...Object.values(record.attributes ?? {}).filter(isIdentifierLike),
+      ];
+      return leaves.some((leaf) => names.some((name) => leaf === name || leaf.includes(name)));
+    })
     .map(([id]) => id);
 }
+
+const union = (...lists: ReadonlyArray<readonly unknown[] | undefined>): string[] => [
+  ...new Set(lists.flatMap((l) => (l ?? []).filter((v): v is string => typeof v === 'string'))),
+];
 
 /**
  * Every copy the journal says may be live goes in the registry before the replay acts: a
  * replacement's two copies, a created resource, a custom resource's forward id, a failed create.
- * While a record names one it holds nothing; only a confirmed delete removes it.
+ * Its reads are the widest any record of it shows. While a record names one it holds nothing; only
+ * a confirmed delete removes it.
  */
 export function seedMayBeLive(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'>,
@@ -62,36 +60,72 @@ export function seedMayBeLive(
     if (typeof record.physicalId !== 'string' || record.physicalId === '') return;
     seeds.push({ logicalId, record, seeded: true });
   };
+  const named = (
+    logicalId: string,
+    physicalId: string,
+    resourceType: string
+  ): ResourceState | undefined => {
+    const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
+    return record !== undefined &&
+      sameCopyIdentity({ logicalId, record }, { logicalId, physicalId, resourceType })
+      ? record
+      : undefined;
+  };
   for (const op of ops.completed ?? []) {
     if (typeof op.physicalId !== 'string') continue;
-    const sent = {
-      resourceType: op.resourceType,
-      properties: op.properties ?? {},
-      dependencies: stateResources[op.logicalId]?.dependencies ?? [],
-    };
+    const prev = op.previousState;
+    const current = named(op.logicalId, op.physicalId, op.resourceType);
     // An earlier pass's landed delete of the new copy: its fate is closed.
     const gone = op.reversal?.newCopyDeleted !== undefined;
-    if (!gone && (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op))) {
-      seed(op.logicalId, copyRecord(stateResources, op.logicalId, op.physicalId, sent));
+    // A created resource no record names now went with a later segment's step.
+    const createdOpen = op.changeType !== 'CREATE' || current !== undefined;
+    if (
+      !gone &&
+      createdOpen &&
+      (op.changeType === 'CREATE' || isReplacementOp(op) || movedIdLeftForCleanup(op))
+    ) {
+      const properties = current?.properties ?? op.properties ?? {};
+      seed(op.logicalId, {
+        ...(current ?? {}),
+        physicalId: op.physicalId,
+        resourceType: current?.resourceType ?? op.resourceType,
+        properties,
+        dependencies: union(
+          current?.dependencies,
+          prev?.dependencies,
+          namedDependencies(op.properties, stateResources, op.logicalId),
+          namedDependencies(properties, stateResources, op.logicalId)
+        ),
+      });
     }
-    const prev = op.previousState;
     if (
       prev !== undefined &&
       isReplacementOp(op) &&
       (op.oldResourceRetained === true || op.oldResourceMaySurvive !== undefined)
     ) {
-      seed(op.logicalId, prev);
+      seed(op.logicalId, {
+        ...prev,
+        dependencies: union(
+          prev.dependencies,
+          namedDependencies(prev.properties, stateResources, op.logicalId)
+        ),
+      });
     }
   }
   for (const op of ops.failed ?? []) {
     if (typeof op.physicalId !== 'string' || op.changeType === 'DELETE') continue;
     const prev = op.previousState;
     if (op.changeType === 'UPDATE' && prev?.physicalId === op.physicalId) continue;
+    const current = named(op.logicalId, op.physicalId, op.resourceType);
     seed(op.logicalId, {
       physicalId: op.physicalId,
       resourceType: op.resourceType,
       properties: op.attemptedProperties ?? {},
-      dependencies: namedDependencies(op.attemptedProperties, stateResources, op.logicalId),
+      dependencies: union(
+        current?.dependencies,
+        prev?.dependencies,
+        namedDependencies(op.attemptedProperties, stateResources, op.logicalId)
+      ),
     });
   }
   noteLeftLive(queue.leftLiveReaders, seeds);

@@ -272,7 +272,11 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
     getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
-    confirmGone(s.movedIdCleanups, { logicalId: op.logicalId, physicalId: prev.physicalId });
+    confirmGone(s.movedIdCleanups, {
+      logicalId: op.logicalId,
+      physicalId: prev.physicalId,
+      resourceType: prev.resourceType,
+    });
     // Save now: a re-create that AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
     const settled = { logicalId: op.logicalId, supersededAt: 0, state };

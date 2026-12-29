@@ -361,7 +361,12 @@ export async function finishReverseReplacement(
         ]);
         // The step's save above may not have landed: the marker names the record first.
         const deleteNewAfterRecreate = await sendGatedDelete({
-          target: { kind: 'new-copy', logicalId: op.logicalId, physicalId: current.physicalId },
+          target: {
+            kind: 'new-copy',
+            logicalId: op.logicalId,
+            physicalId: current.physicalId,
+            resourceType: current.resourceType,
+          },
           registry: s.movedIdCleanups,
           provider: deleteNewAfterRecreateRoute.provider,
           resourceType: op.resourceType,
@@ -408,6 +413,7 @@ export async function finishReverseReplacement(
           confirmGone(s.movedIdCleanups, {
             logicalId: op.logicalId,
             physicalId: current.physicalId,
+            resourceType: current.resourceType,
           });
           noteDeletedCopy(stateResources, op, 'gone');
           logger.warn(
