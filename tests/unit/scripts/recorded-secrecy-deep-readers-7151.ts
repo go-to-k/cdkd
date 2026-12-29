@@ -64,6 +64,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
   },
+  'src/deployment/unsent-members.ts#entryNames#all.some(mentionsMask)': {
+    count: 1,
+    why: 'a masked text names no entry; a wrong yes leaves the list as the baseline had it (go-to-k/cdkd#9714)',
+  },
   'src/deployment/unsent-members.ts#isSecret#mentionsMask(value)': {
     count: 1,
     why: 'a hidden member is unknown: the template value stands for it, or the read, for the redaction that follows; `secretBearingKey` reads the provenance (go-to-k/cdkd#9714)',
