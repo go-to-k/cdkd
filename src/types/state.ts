@@ -147,6 +147,7 @@ export type {
   StateOutputReadEntry,
   StackState,
   ReferenceProvenance,
+  TrimmedEdge,
   PendingMoveOut,
   RecordedConditionVerdict,
   StackOrphanRecord,

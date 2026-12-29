@@ -12,7 +12,19 @@ import {
 } from './secret-redaction/reference-provenance.js';
 import type { RecordedSecretValues } from './secret-redaction/pairs.js';
 import { dynamicReferenceTokens } from './secret-redaction/redact-path.js';
+import { paddedPlaintextsIn } from './secret-redaction/pairs.js';
 import { isSingleDynamicReferenceToken } from './secret-redaction/rules.js';
+import {
+  type ReferenceTrims,
+  type TrimmedAtByToken,
+  carryTrimmedAt,
+  collectTrimmedAt,
+  hasRowTrims,
+  rowTrimEntry,
+  trimsOfValue,
+  validTrimmedAt,
+  withTrimmedAt,
+} from './trimmed-references.js';
 
 const SSM_VERSION = /^[0-9]{1,10}$/;
 const SECRETS_MANAGER_VERSION = /^[A-Za-z0-9_+=.@/-]{32,64}$/;
@@ -87,6 +99,8 @@ export function validateReferenceProvenance(
   if (Object.hasOwn(raw, 'throughParameter') && raw['throughParameter'] === true) {
     out.throughParameter = true;
   }
+  const trimmedAt = validTrimmedAt(Object.hasOwn(raw, 'trimmedAt') ? raw['trimmedAt'] : undefined);
+  if (trimmedAt !== undefined) out.trimmedAt = trimmedAt;
   if (
     Array.isArray(versionsRaw) &&
     versionsRaw.length > 0 &&
@@ -118,10 +132,11 @@ export function withTokenVersionsDropped(
   const out: Record<string, ReferenceProvenance> = { ...field };
   for (const token of tokens) {
     if (!Object.hasOwn(field, token)) continue;
-    const { region, throughParameter } = field[token]!;
+    const { region, throughParameter, trimmedAt } = field[token]!;
     out[token] = {
       ...(region !== undefined && { region }),
       ...(throughParameter && { throughParameter }),
+      ...(trimmedAt !== undefined && { trimmedAt }),
     };
   }
   return withReferenceProvenance(record, out);
@@ -238,6 +253,61 @@ export function outputReferenceProvenanceOf(
   return validatedBag(field[outputKey]);
 }
 
+/** The trims of an output's stored value, as its stack's record marks them. */
+export function outputTrimsOf(
+  state: unknown,
+  outputKey: string,
+  value: unknown
+): ReferenceTrims | undefined {
+  const field = outputReferenceProvenanceOf(state, outputKey);
+  if (field === undefined) return undefined;
+  return trimsOfValue(value, '', (token) =>
+    Object.hasOwn(field, token) ? field[token] : undefined
+  );
+}
+
+type OutputProvenance = Record<string, Record<string, ReferenceProvenance>>;
+
+function outputMarksText(field: OutputProvenance | undefined): string {
+  const marks = Object.entries(field ?? {}).flatMap(([key, entries]) =>
+    Object.entries(entries ?? {}).flatMap(([token, entry]) =>
+      Object.entries(entry?.trimmedAt ?? {}).map(([at, edge]) =>
+        JSON.stringify([key, token, at, edge])
+      )
+    )
+  );
+  return marks.sort().join('\n');
+}
+
+export function sameOutputTrims(
+  a: OutputProvenance | undefined,
+  b: OutputProvenance | undefined
+): boolean {
+  return outputMarksText(a) === outputMarksText(b);
+}
+
+/** The carried entries with this pass's marks: a value can be cut anew while its text is equal. */
+export function withOutputTrimsOf(
+  carried: OutputProvenance,
+  resolved: OutputProvenance | undefined
+): OutputProvenance {
+  if (sameOutputTrims(carried, resolved)) return carried;
+  const out = Object.create(null) as OutputProvenance;
+  for (const key of new Set([...Object.keys(carried), ...Object.keys(resolved ?? {})])) {
+    const before = Object.hasOwn(carried, key) ? carried[key]! : {};
+    const now = resolved !== undefined && Object.hasOwn(resolved, key) ? resolved[key]! : {};
+    const entries: Record<string, ReferenceProvenance> = {};
+    for (const token of new Set([...Object.keys(before), ...Object.keys(now)])) {
+      const { trimmedAt: _stale, ...rest } =
+        (Object.hasOwn(before, token) ? before[token] : now[token]) ?? {};
+      const trimmedAt = Object.hasOwn(now, token) ? now[token]!.trimmedAt : undefined;
+      entries[token] = { ...rest, ...(trimmedAt !== undefined && { trimmedAt }) };
+    }
+    out[key] = entries;
+  }
+  return { ...out };
+}
+
 function persistable(token: string, entry: ReferenceProvenance | undefined): ReferenceProvenance {
   return (entry === undefined ? undefined : validateReferenceProvenance(token, entry)) ?? {};
 }
@@ -274,15 +344,55 @@ function tokensUnderPaths(
  * In-place update: AWS keeps old values at create-only paths and carried attributes, so union
  * versions there.
  */
-export function provenanceForWrittenRecord(args: {
+export function provenanceForWrittenRecord(
+  args: WrittenRecordArgs
+): Record<string, ReferenceProvenance> | undefined {
+  const { record, sent, secrets, previous, inPlace } = args;
+  const entries = writtenRecordEntries(args);
+  const previousField = inPlace === undefined ? undefined : referenceProvenanceOf(previous);
+  if (
+    paddedPlaintextsIn(secrets) === undefined &&
+    !hasRowTrims(secrets) &&
+    !Object.values(previousField ?? {}).some((entry) => entry.trimmedAt !== undefined)
+  ) {
+    return entries;
+  }
+  const trimmed: TrimmedAtByToken = new Map();
+  collectTrimmedAt(record.properties, sent?.properties, '/properties', [secrets], trimmed);
+  collectTrimmedAt(record.attributes, sent?.attributes, '/attributes', [secrets], trimmed);
+  const before = (token: string): ReferenceProvenance | undefined =>
+    previousField !== undefined && Object.hasOwn(previousField, token)
+      ? previousField[token]
+      : undefined;
+  // A leaf the update carried over is still the reference text, not what it stands for.
+  carryTrimmedAt(record.properties, '/properties', before, trimmed, sent?.properties);
+  carryTrimmedAt(
+    record.attributes,
+    '/attributes',
+    (token) =>
+      rowTrimEntry(secrets, token) ??
+      (inPlace?.attributesCarried === true ? before(token) : undefined),
+    trimmed,
+    sent?.attributes
+  );
+  return withTrimmedAt(entries, trimmed);
+}
+
+interface WrittenRecordArgs {
   record: { properties?: unknown; attributes?: unknown; observedProperties?: unknown };
+  /** The same record before redaction. */
+  sent?: { properties?: unknown; attributes?: unknown };
   secrets: RecordedSecretValues | undefined;
   previous: ResourceState | undefined;
   inPlace: InPlaceWrite | undefined;
   walkWithoutPassProvenance?: boolean;
   /** Stamp versionsSent only where the caller proved the write sent that version. */
   attest?: ReadonlySet<string> | undefined;
-}): Record<string, ReferenceProvenance> | undefined {
+}
+
+function writtenRecordEntries(
+  args: WrittenRecordArgs
+): Record<string, ReferenceProvenance> | undefined {
   const { record, secrets, previous, inPlace, attest } = args;
   const previousField = inPlace === undefined ? undefined : referenceProvenanceOf(previous);
   if (
@@ -323,7 +433,7 @@ export function provenanceForWrittenRecord(args: {
         : undefined;
     if (pass === undefined) {
       // Carried, not sent by this write: never attest it.
-      const { versionsSent: _carried, ...carried } = before ?? {};
+      const { versionsSent: _carried, trimmedAt: _recomputed, ...carried } = before ?? {};
       out[token] = carried;
       continue;
     }
@@ -338,8 +448,11 @@ export function provenanceForWrittenRecord(args: {
  */
 export function importedReferenceProvenance(
   properties: unknown,
-  secrets: RecordedSecretValues
+  secrets: RecordedSecretValues,
+  sent?: unknown
 ): Record<string, ReferenceProvenance> | undefined {
+  const trimmed: TrimmedAtByToken = new Map();
+  collectTrimmedAt(properties, sent, '/properties', [secrets], trimmed);
   const out: Record<string, ReferenceProvenance> = {};
   for (const token of referenceTokensIn(properties)) {
     const { region, throughParameter } = persistable(token, passProvenanceFor(secrets, token));
@@ -348,7 +461,9 @@ export function importedReferenceProvenance(
       ...(throughParameter && { throughParameter }),
     };
   }
-  return Object.values(out).some((entry) => entry.throughParameter) ? out : undefined;
+  return trimmed.size > 0 || Object.values(out).some((entry) => entry.throughParameter)
+    ? withTrimmedAt(out, trimmed)
+    : undefined;
 }
 
 function unionWithPrevious(
@@ -375,6 +490,8 @@ export function outputProvenanceForPersist(args: {
   resolvedThisRun: boolean;
   carriedFrom: Pick<StackState, 'outputs' | 'outputReferenceProvenance'> | undefined;
   sinkOf: (outputKey: string) => RecordedSecretValues | undefined;
+  /** The outputs before redaction, and the bags of the passes that resolved them. */
+  sent?: { outputs: Record<string, unknown>; secrets: readonly RecordedSecretValues[] };
 }): Record<string, Record<string, ReferenceProvenance>> | undefined {
   const { outputs, resolvedThisRun, carriedFrom, sinkOf } = args;
   if (!resolvedThisRun) {
@@ -385,13 +502,18 @@ export function outputProvenanceForPersist(args: {
   let out: Record<string, Record<string, ReferenceProvenance>> | undefined;
   for (const [outputKey, value] of Object.entries(outputs)) {
     const sink = sinkOf(outputKey);
-    if (!hasPassProvenance(sink)) continue;
+    const trimmed: TrimmedAtByToken = new Map();
+    if (args.sent !== undefined && Object.hasOwn(args.sent.outputs, outputKey)) {
+      collectTrimmedAt(value, args.sent.outputs[outputKey], '', args.sent.secrets, trimmed);
+    }
+    if (!hasPassProvenance(sink) && trimmed.size === 0) continue;
     const tokens = referenceTokensIn(value);
     if (tokens.size === 0) continue;
-    const entries: Record<string, ReferenceProvenance> = {};
+    const resolved: Record<string, ReferenceProvenance> = {};
     for (const token of [...tokens].sort()) {
-      entries[token] = persistable(token, passProvenanceFor(sink, token));
+      resolved[token] = persistable(token, passProvenanceFor(sink, token));
     }
+    const entries = withTrimmedAt(resolved, trimmed)!;
     // Null prototype: an Export.Name alias key is template text.
     out ??= Object.create(null) as Record<string, Record<string, ReferenceProvenance>>;
     out[outputKey] = entries;

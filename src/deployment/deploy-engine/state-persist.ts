@@ -16,12 +16,14 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { replaceUnheldBaselineSecrets } from '../secret-redaction/redact-state/unheld-secrets.js';
+import { paddedPlaintextsIn } from '../secret-redaction/pairs.js';
 import { outputMapsEqual } from '../deploy-value-equality.js';
 import {
   KEEP_REFERENCE_PROVENANCE,
   outputProvenanceForPersist,
   provenanceForWrittenRecord,
   referenceTokensIn,
+  withOutputTrimsOf,
   withReferenceProvenance,
 } from '../reference-provenance-record.js';
 import { writeOnlyKeysKeptWhenOmittedCandidates } from '../../provisioning/write-only-properties.js';
@@ -370,17 +372,25 @@ export function outputReferenceProvenanceFor(
     !this.outputsRun.outputsResolvedThisRun.has(outputs) &&
     baseline !== undefined &&
     outputs === baseline.outputs &&
-    baseline.outputReferenceProvenance === undefined &&
     !baseline.tokenFree &&
     this.outputsRun.resolvedOutputsBag !== undefined &&
+    (baseline.outputReferenceProvenance === undefined ||
+      this.outputsRun.outputsPassSecretMaps.some((bag) => paddedPlaintextsIn(bag) !== undefined)) &&
     outputMapsEqual(redactOutputs(this.maskingDeps(), this.outputsRun.resolvedOutputsBag), redacted)
   ) {
-    return outputProvenanceForPersist({
+    const resolved = outputProvenanceForPersist({
       outputs: redacted,
       resolvedThisRun: true,
       carriedFrom: undefined,
       sinkOf,
+      sent: {
+        outputs: this.outputsRun.resolvedOutputTexts ?? {},
+        secrets: this.outputsRun.outputsPassSecretMaps,
+      },
     });
+    return baseline.outputReferenceProvenance === undefined
+      ? resolved
+      : withOutputTrimsOf(baseline.outputReferenceProvenance, resolved);
   }
   return outputProvenanceForPersist({
     outputs: redacted,
@@ -390,6 +400,11 @@ export function outputReferenceProvenanceFor(
         ? baseline
         : writtenBackReadFor(outputs, redacted),
     sinkOf,
+    sent: {
+      // `outputs` can already be redacted here.
+      outputs: this.outputsRun.resolvedOutputTexts ?? outputs,
+      secrets: this.outputsRun.outputsPassSecretMaps,
+    },
   });
 }
 
@@ -461,6 +476,7 @@ export function referenceProvenanceToPersist(
       : undefined;
   return provenanceForWrittenRecord({
     record: scrubbed,
+    sent: record,
     secrets,
     previous,
     inPlace,

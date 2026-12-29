@@ -46,6 +46,8 @@ export class OutputsRunState {
   maskReadOutputs = new Set<string>();
   outputsResolvedThisRun = new WeakSet<object>();
   resolvedOutputsBag: Record<string, unknown> | undefined = undefined;
+  /** The same outputs before an unchanged one took its stored text. Never persist or log. */
+  resolvedOutputTexts: Record<string, unknown> | undefined = undefined;
 
   importedCredentialNeedles(): string[] {
     return this.outputsPrintingBags.flatMap((bag) => [...(logOnlyValuesOf.get(bag) ?? [])]);

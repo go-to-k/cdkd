@@ -8,6 +8,8 @@ import {
   maskValueLeaves,
 } from './masking-display.js';
 import { outputNameLogText } from './masking.js';
+import { recordedProvenanceOf } from '../reference-provenance-record.js';
+import { pointerTo, rowTrimEntry, trimsOfValue } from '../trimmed-references.js';
 import type { ResourceState } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
@@ -287,16 +289,25 @@ export async function resolveGetAtt(
         const childRegion = nestedStackChildRegionFromLocalArn(resource.physicalId);
         const nestedOrigin = `nested stack ${logicalId} ${displayLeaf(resolver, attributeName, context)}`;
         const nestedSourceKey = crossStackSourceKey({ 'Fn::GetAtt': getAtt });
-        const routes =
-          context.recordedSecretValues === undefined || carriesSecretMask(flatValue)
-            ? undefined
-            : recordedTokenRoutes(flatValue, resource);
+        const reresolves =
+          context.recordedSecretValues !== undefined && !carriesSecretMask(flatValue);
+        // A row written in this run has its trims in its own bag, not yet in its record.
+        const rowBag = context.producerSecrets?.(logicalId);
+        const trims = reresolves
+          ? trimsOfValue(
+              flatValue,
+              pointerTo('/attributes', attributeName),
+              (token) => rowTrimEntry(rowBag, token) ?? recordedProvenanceOf(resource, token)
+            )
+          : undefined;
+        const readContext = trims === undefined ? context : { ...context, referenceTrims: trims };
+        const routes = reresolves ? recordedTokenRoutes(flatValue, resource) : undefined;
         if (routes !== undefined) {
           return await reresolveByRecordedRoutes(
             resolver,
             flatValue,
             logicalId,
-            context,
+            readContext,
             nestedOrigin,
             nestedSourceKey,
             routes,
@@ -307,7 +318,7 @@ export async function resolveGetAtt(
           resolver,
           flatValue,
           childRegion,
-          context,
+          readContext,
           nestedOrigin,
           nestedSourceKey
         );
