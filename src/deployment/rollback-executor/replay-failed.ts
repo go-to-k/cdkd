@@ -82,6 +82,7 @@ import {
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
+  withUnsentReferences,
 } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import {
@@ -684,15 +685,15 @@ export async function replayFailedOperationsUnbound(
           });
           const resolvedProps = noEcho.desired;
           refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
-          const resolvedPrevious = noEcho.onPreviousSide(
-            await resolveReplayProps(
-              attemptedBag ?? current.properties,
-              resolver,
-              secrets,
-              ctx,
-              op.logicalId,
-              attemptedBag === undefined ? current : undefined
-            )
+          const undone = attemptedBag ?? current.properties;
+          const undoneRecord = attemptedBag === undefined ? current : undefined;
+          const resolvedPrevious = await withUnsentReferences(
+            op.resourceType,
+            noEcho.onPreviousSide(
+              await resolveReplayProps(undone, resolver, secrets, ctx, op.logicalId, undoneRecord)
+            ),
+            resolvedProps,
+            { previous: undone, restored: sending.properties }
           );
           // Keys an earlier failed deploy left unsettled are excluded on both sides, so this
           // revert undoes nothing of that deploy's.

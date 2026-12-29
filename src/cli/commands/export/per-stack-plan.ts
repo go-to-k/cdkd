@@ -17,6 +17,7 @@ import { type NestedStackRow } from './stack-tree.js';
 import { phase2UpdateNeeded } from './template-overlay.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import {
+  isSupersededHeldBySameType,
   supersededHolderOf,
   supersededResourcesOf,
 } from '../../../deployment/superseded-resources.js';
@@ -30,10 +31,15 @@ function printOldCopiesLeftByExport(
   state: Pick<StackState, 'resources' | 'supersededResources'>
 ): void {
   const left = supersededResourcesOf(state).filter(
-    (entry) => supersededHolderOf(entry, state.resources) === undefined
+    (entry) => !isSupersededHeldBySameType(entry, state.resources)
   );
   if (left.length === 0) return;
-  withPrintingSecrets(orphanPrintingBag(state), () => printReleasedOldCopies(left));
+  withPrintingSecrets(orphanPrintingBag(state), () =>
+    printReleasedOldCopies(
+      left,
+      (entry) => supersededHolderOf(entry, state.resources)?.resourceType
+    )
+  );
 }
 
 /**

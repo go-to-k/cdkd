@@ -23,6 +23,7 @@ import {
 } from './journaled-holder.js';
 import type { ResourceDeleteResult, ResourceProvider } from '../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../types/state.js';
+import { shouldRetainResource } from '../types/state/helpers.js';
 import { reportDeleteGuards } from './delete-guard-scope.js';
 import { convertDeleteBag } from './scalar-coerce.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
@@ -183,26 +184,60 @@ export function sameSupersededEntry(
 const isRecord = (record: unknown): record is ResourceState =>
   typeof record === 'object' && record !== null;
 
+function holderEntriesOf(
+  entry: SupersededResourceRecord,
+  resources: Record<string, ResourceState>
+): Array<[string, ResourceState]> {
+  // A row kept for credential readers is never another record's copy:
+  // only IAM or a destroy drops it.
+  if (entry.heldForCredentialReaders !== undefined) return [];
+  return Object.entries(resources).filter(
+    ([logicalId, record]) =>
+      isRecord(record) &&
+      record.physicalId === entry.state.physicalId &&
+      (record.resourceType === entry.state.resourceType
+        ? namesSameResource(entry.state, record)
+        : // The entry's own logical id under another type is the other copy of a type change,
+          // not a holder.
+          logicalId !== entry.logicalId)
+  );
+}
+
 export function supersededHolderOf(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): ResourceState | undefined {
-  // A row kept for credential readers is never another record's copy:
-  // only IAM or a destroy drops it.
-  if (entry.heldForCredentialReaders !== undefined) return undefined;
-  const holders = Object.entries(resources)
-    .filter(
-      ([logicalId, record]) =>
-        isRecord(record) &&
-        record.physicalId === entry.state.physicalId &&
-        (record.resourceType === entry.state.resourceType
-          ? namesSameResource(entry.state, record)
-          : // The entry's own logical id under another type is the other copy of a type change,
-            // not a holder.
-            logicalId !== entry.logicalId)
-    )
-    .map(([, record]) => record);
+  const holders = holderEntriesOf(entry, resources).map(([, record]) => record);
   return holders.find((record) => record.resourceType === entry.state.resourceType) ?? holders[0];
+}
+
+/**
+ * The records of another type an entry waits for: its copy stays tracked until they are gone. Empty
+ * when nothing holds it, or when it is given up (a same-type or a retained record holds its id).
+ */
+export function supersededWaitsFor(
+  entry: SupersededResourceRecord,
+  resources: Record<string, ResourceState>
+): string[] {
+  const holders = holderEntriesOf(entry, resources);
+  return holders.some(
+    ([, record]) =>
+      record.resourceType === entry.state.resourceType ||
+      shouldRetainResource(record.deletionPolicy)
+  )
+    ? []
+    : holders.map(([logicalId]) => logicalId);
+}
+
+/** Whether the entry's copy stays listed: nothing holds its id, or it waits for the holder to go. */
+export function supersededStaysListed(
+  entry: SupersededResourceRecord,
+  resources: Record<string, ResourceState>
+): boolean {
+  return (
+    supersededHolderOf(entry, resources) === undefined ||
+    supersededWaitsFor(entry, resources).length > 0
+  );
 }
 
 export function isSupersededHeldBySameType(
@@ -224,6 +259,18 @@ export function supersededHeldByOtherTypeWarning(
     `was not deleted: a ${holderType} record of this stack has the same physical id, and cdkd never ` +
     `deletes an id a record names. If the ${entry.state.resourceType} still exists, delete it by hand; ` +
     `it is no longer tracked in state.`
+  );
+}
+
+/** A policy recorded by its parent's id frees that id once its own record is deleted. */
+export function supersededWaitsForOtherTypeNote(
+  entry: SupersededResourceRecord,
+  holderType: string
+): string {
+  return (
+    `the old ${entry.state.resourceType} of ${entry.logicalId} (${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) ` +
+    `was not deleted: a ${holderType} record of this stack has the same physical id. cdkd keeps it in ` +
+    `state and deletes it once that record is gone, on a later deploy or destroy.`
   );
 }
 

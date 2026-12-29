@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/replay-props.ts#withUnsentReferences#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'the restored template value: a hit only picks which version the previous side of a revert is compared at, never a redaction decision (go-to-k/cdkd#9674)',
+  },
   'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#hasSecretText#mentionsMask(value)': {
     count: 1,
     why: 'go-to-k/cdkd#9626: whether a value has a place of a secret to look at; a wrong yes only looks at more',
