@@ -12,6 +12,8 @@ import type {
   ResourceNotFound,
 } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
+import { withLateReadListMember } from '../../late-read-list-members.js';
 import {
   isFoldableMetricsEntry,
   ALL_GROUP_METRICS,
@@ -22,10 +24,7 @@ import {
   mapNotificationsToCfn,
 } from './shared.js';
 
-/**
- * Template baselines carry String sizes and tags with PropagateAtLaunch; the readback does not, so
- * fold both sides.
- */
+/** Template baselines carry String sizes, and can carry a tag's flag as text: fold both sides. */
 export function canonicalizeDriftProperties(
   this: ASGProvider,
   resourceType: string,
@@ -41,13 +40,12 @@ export function canonicalizeDriftProperties(
     if (typeof properties[key] === 'number') set(key, String(properties[key]));
   }
   const tags = properties['Tags'];
-  if (Array.isArray(tags) && tags.some((tag) => isPlainRecord(tag) && 'PropagateAtLaunch' in tag)) {
+  if (Array.isArray(tags) && tags.some((tag) => typeof flagOf(tag) === 'string')) {
     set(
       'Tags',
-      tags.map((tag) => {
-        if (!isPlainRecord(tag) || !('PropagateAtLaunch' in tag)) return tag;
-        const { PropagateAtLaunch: _dropped, ...rest } = tag;
-        return rest;
+      tags.map((tag: unknown) => {
+        const flag = coerceCfnBoolean(flagOf(tag));
+        return flag === undefined ? tag : { ...(tag as object), PropagateAtLaunch: flag };
       })
     );
   }
@@ -62,23 +60,31 @@ export function canonicalizeDriftProperties(
   return out;
 }
 
+const flagOf = (tag: unknown): unknown =>
+  isPlainRecord(tag) ? tag['PropagateAtLaunch'] : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
- * Rewrite only the baseline and only by adding metrics, so --accept persists nothing new and
+ * Rewrite only the baseline, and only by adding what it lacks, so --accept persists nothing new and
  * --revert never disables a metric.
  */
 export async function canonicalizeDriftPair(
   this: ASGProvider,
   resourceType: string,
-  baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
+  recordedBaseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> = {}
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') {
+    return { baseline: recordedBaseline, aws };
+  }
   const key = 'MetricsCollection';
+  const template = canonicalizeDriftProperties.call(this, resourceType, properties);
+  const baseline = withLateReadListMember(resourceType, recordedBaseline, aws, template);
   const unchanged = { baseline, aws };
-  if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') return unchanged;
   const recorded = baseline[key];
   if (!Array.isArray(recorded) || !recorded.every(isFoldableMetricsEntry)) return unchanged;
   const folded = foldMetricsCollection(recorded);
@@ -292,7 +298,11 @@ export async function readCurrentState(
   } else {
     result['DeletionProtection'] = 'none';
   }
-  result['Tags'] = normalizeAwsTagsToCfn(group.Tags);
+  const flags = new Map((group.Tags ?? []).map((tag) => [tag.Key, tag.PropagateAtLaunch]));
+  result['Tags'] = normalizeAwsTagsToCfn(group.Tags).map((tag) => ({
+    ...tag,
+    PropagateAtLaunch: flags.get(tag.Key) ?? false,
+  }));
 
   result['MetricsCollection'] = mapEnabledMetricsToCfn(group.EnabledMetrics);
   result['LifecycleHookSpecificationList'] = mapLifecycleHooksToCfn(lifecycleHooks);

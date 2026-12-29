@@ -36,7 +36,7 @@ aps-workspace-late-default	2026-12-25T04:30:04Z	PASS	296	verify.sh	rc ok, orph c
 asg-destroy-running-instances	2026-12-24T12:43:55Z	PASS	365	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 asg-ecs-capacity-removal	2026-12-24T12:56:49Z	PASS	1414	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
-asg-singular-notification	2026-12-24T01:29:30Z	PASS	667	verify.sh	#9064 at fd42fafcf2, us-east-1; rc ok, orph clean; RED on main (removal not sent)
+asg-singular-notification	2026-12-29T04:50:29Z	PASS	1066	verify.sh	PR #9659 sha 20a3c0213 (#9658 tag edits); rc=0, orph clean
 asg-update-policy	2026-12-22T09:26:18Z	PASS	926	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 asset-auto-create	2026-12-25T07:28:32Z	PASS	160	verify.sh	rc ok, orph clean
 asset-bootstrap	2026-12-26T01:13:46Z	PASS	177	verify.sh	PR 9338 at 221d8274: eu-west-2; rc ok, orph clean
@@ -136,7 +136,7 @@ cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
 cloudfront-continuous-deployment	2026-12-25T04:34:59Z	PASS	1083	verify.sh	#9260/#9262; rc ok, orph clean
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
-cloudtrail-trail	2026-12-23T15:30:00Z	PASS	492	verify.sh	PR 9022: rc ok, orph clean
+cloudtrail-trail	2026-12-29T04:50:29Z	PASS	677	verify.sh	PR #9659 sha 20a3c0213 (#9658 phase 2f); rc=0, orph clean
 cloudwatch	2026-12-03T15:38:23Z	PASS	446	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 cloudwatch-anomaly-detector	2026-12-18T23:06:34Z	PASS	380	verify.sh	rc ok, orph clean; #8604 Ref/GetAtt = AWS id
 cloudwatch-metric-stream-default-name	2026-12-24T17:11:27Z	PASS	454	verify.sh	us-east-1, PR #9154, Phase 3b2; rc ok, orph clean

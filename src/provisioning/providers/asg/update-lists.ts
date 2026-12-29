@@ -20,6 +20,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { removeMembers } from './absent-removal.js';
 import {
   type AttachmentKind,
@@ -201,8 +202,11 @@ export async function applyTagsDiff(
   const toUpsert: CfnTag[] = [];
   for (const [key, tag] of nextByKey) {
     const before = prevByKey.get(key);
-    if (JSON.stringify(before) === JSON.stringify(tag)) continue;
-    toUpsert.push(tag);
+    const held = coerceCfnBoolean(before?.PropagateAtLaunch);
+    const flag = coerceCfnBoolean(tag.PropagateAtLaunch) ?? held;
+    if (before && before.Value === tag.Value && held === flag) continue;
+    // AWS refuses a tag without it. A create sends `false` too.
+    toUpsert.push({ ...tag, PropagateAtLaunch: flag ?? false });
   }
   const valuesOf = (tags: Iterable<CfnTag>): Map<string, string> =>
     new Map([...tags].map((t) => [t.Key as string, String(t.Value ?? '')]));
@@ -219,9 +223,7 @@ export async function applyTagsDiff(
           ResourceType: 'auto-scaling-group',
           Key: t.Key as string,
           ...(t.Value !== undefined && { Value: t.Value }),
-          ...(t.PropagateAtLaunch !== undefined && {
-            PropagateAtLaunch: t.PropagateAtLaunch,
-          }),
+          PropagateAtLaunch: t.PropagateAtLaunch,
         })),
       })
     );

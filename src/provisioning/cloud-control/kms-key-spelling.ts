@@ -1,3 +1,4 @@
+import { withUnsetListMember } from '../late-read-list-members.js';
 import { namesAsRead } from './own-arn-spelling.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -15,7 +16,8 @@ const OWNER_ARN = /^(arn:[^:]+:)[^:]+(:[^:]*:[^:]*:)/;
 
 /**
  * For comparing only: `sent` with a key ARN spelled as the id `read` holds, when it is that key in
- * the partition, Region and account of the resource's own ARN; and a name as the ARN `read` holds.
+ * the partition, Region and account of the resource's own ARN; a name as the
+ * ARN `read` holds; and a list member left out as AWS's default.
  */
 export function sentAsRead<T extends Bag>(
   resourceType: string,
@@ -26,7 +28,7 @@ export function sentAsRead<T extends Bag>(
   return withKeyIds(
     resourceType,
     physicalId,
-    namesAsRead(physicalId, sent, read),
+    withUnsetListMember(resourceType, namesAsRead(physicalId, sent, read), read),
     (path, id) => valueAt(read, path) === id
   );
 }
@@ -41,7 +43,7 @@ export function sentAsReadLater<T extends Bag>(
   return withKeyIds(
     resourceType,
     physicalId,
-    sent,
+    withUnsetListMember(resourceType, sent, read),
     (path) => !KEY_ARN.test(String(valueAt(read, path)))
   );
 }
