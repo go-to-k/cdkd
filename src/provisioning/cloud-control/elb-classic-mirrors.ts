@@ -120,6 +120,10 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
     const held = namesOf(live['PolicyNames']);
     const isAsTemplate = [...wanted].every((name) => held.includes(name));
     const was = namesOf(entry['PolicyNames']);
+    // Beside a policy accepted from outside, a name may be another one accepted and deleted since.
+    const isAccepted = held.some(
+      (name) => was.includes(name) && !wanted.has(name) && !defaults.has(name)
+    );
     let isStale = false;
     const out = was.filter((name) => {
       if (wanted.has(name)) return true;
@@ -127,7 +131,7 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
       // Where the template defines the policy, AWS holds what it says.
       if (inTemplate.has(name) && !held.includes(name) && isAsTemplate) return false;
       // ELB attaches no policy it does not have: an earlier cdkd left the name of one removed.
-      const exists = isTemplate || !isRead || inBaseline.has(name) || inAws.has(name);
+      const exists = isAccepted || isTemplate || !isRead || inBaseline.has(name) || inAws.has(name);
       isStale ||= !exists;
       return exists;
     });
@@ -181,10 +185,15 @@ function cookiePolicies(bag: Bag, key: string): Map<string, Bag> {
 }
 
 /** Whether AWS lists a policy of the template's `Policies` under `key`. */
-export const listsDeclaredPolicy = (resourceType: string, declared: Bag, key: string): boolean =>
+export const listsDeclaredPolicy = (
+  resourceType: string,
+  declared: Bag,
+  baseline: Bag,
+  key: string
+): boolean =>
   resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
   hasOwnKey(STICKINESS_ATTRIBUTE, key) &&
-  !hasHiddenPolicy([declared]) &&
+  !hasHiddenPolicy([declared, baseline]) &&
   cookiePolicies(declared, key).size > 0;
 
 function settledCookies(
@@ -287,7 +296,8 @@ export function recordAttachedPolicies(
   from: Bag,
   declared: Bag
 ): void {
-  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || hasHiddenPolicy([declared, baseline])) return;
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || hasHiddenPolicy([declared, baseline, from]))
+    return;
   const known = definedPolicyNames([baseline]);
   const lost = new Set(
     arrayOf(baseline['Listeners'])

@@ -150,7 +150,12 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         ...undeclaredWrittenDriftKeys(resource).filter(
           (key) =>
             !comparedEmpty.includes(key) &&
-            !listsDeclaredPolicy(resource.resourceType, resource.properties ?? {}, key)
+            !listsDeclaredPolicy(
+              resource.resourceType,
+              resource.properties ?? {},
+              observedBaseline!,
+              key
+            )
         ),
         ...unattributableArchiveRulesKeys(
           resource.resourceType,

@@ -132,7 +132,7 @@ const WRITERS: Record<string, (given: Case) => Promise<unknown>> = {
 };
 const GOES_BACK = ['unchanged deploy', 'rollback', 'accept', 'revert', 'report'];
 
-const BASELINES = ['as AWS lists it', 'none', 'left by an earlier cdkd'] as const;
+const BASELINES = ['as AWS lists it', 'none', 'left by an earlier cdkd', 'with every value in the open'] as const;
 type Baseline = (typeof BASELINES)[number];
 
 /** An earlier cdkd kept the lists from before the policy where the template does not name it. */
@@ -155,26 +155,28 @@ function changeOutside(live: Live, how: Outside): void {
   }
 }
 
-function given(place: string, [from, to]: readonly [string, string], writer: string, baseline: Baseline, how: Outside): Case {
+function given(place: string, [from, to]: readonly [string, string], writer: string, baseline: Baseline, how: Outside, isMarked: boolean): Case {
   const own = PLACES[place]!;
   const [before, after] = [own(from), more(own(to))];
   const live = apply(undefined, {}, own(VALUE));
   const listed = recorded(read(live), from);
-  const state = record(before, baseline === 'none' ? undefined : baseline === 'as AWS lists it' ? listed : withoutPolicy(listed, before));
+  const state = record(before, baseline === 'none' ? undefined : baseline === 'as AWS lists it' ? listed : baseline === 'left by an earlier cdkd' ? withoutPolicy(listed, before) : read(live));
   // A cookie policy an earlier capture took for someone else's.
-  Object.assign(recordOf(state), {
-    undeclaredWrittenKeys: ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'].filter((key) => before[key] === undefined),
-  });
+  if (isMarked) {
+    Object.assign(recordOf(state), {
+      undeclaredWrittenKeys: ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'].filter((key) => before[key] === undefined),
+    });
+  }
   const now = GOES_BACK.includes(writer) ? live : apply(live, own(VALUE), more(own(VALUE)));
   changeOutside(now, how);
   return { before, after, live: now, state };
 }
 
-const CELLS = Object.keys(PLACES).flatMap((place) =>
-  Object.keys(WRITERS).flatMap((writer) => BASELINES.map((baseline) => [place, writer, baseline] as const)));
+const CELLS = [false, true].flatMap((isMarked) => Object.keys(PLACES).flatMap((place) =>
+  Object.keys(WRITERS).flatMap((writer) => BASELINES.map((baseline) => [place, writer, baseline, isMarked] as const))));
 
 describe('a hidden policy setting leaves every writer as it was', () => {
-  it.each(CELLS)('%s, %s, baseline: %s', async (place, writer, baseline) => {
+  it.each(CELLS)('%s, %s, baseline: %s, marked: %s', async (place, writer, baseline, isMarked) => {
     for (const hidden of Object.values(HIDDEN)) {
       // The record's own setting, or only the one the write started from, is hidden or plain.
       const other = writer === 'rollback' ? [hidden, VALUE] as const : [VALUE, hidden] as const;
@@ -184,7 +186,7 @@ describe('a hidden policy setting leaves every writer as it was', () => {
           const results = [];
           for (const on of [true, false]) {
             rule.on = on;
-            results.push(await WRITERS[writer]!(given(place, pair, writer, baseline, how)));
+            results.push(await WRITERS[writer]!(given(place, pair, writer, baseline, how, isMarked)));
           }
           expect(results[0], `${pair.join()} ${how}`).toEqual(results[1]);
         }
@@ -192,29 +194,43 @@ describe('a hidden policy setting leaves every writer as it was', () => {
     }
   });
 
+  // The template is comparable again, and what the write started from is not.
   const DROPS = CELLS.filter(([, writer]) => ['deploy', 'deploy after a killed one', 'rollback'].includes(writer));
-  it.each(DROPS)('%s, %s from a hidden setting to a plain one adds no drift, baseline: %s', async (place, writer, baseline) => {
+  it.each(DROPS)('%s, %s to a plain setting or none adds no false report and hides no detach, baseline: %s, marked: %s', async (place, writer, baseline, isMarked) => {
     for (const hidden of Object.values(HIDDEN)) {
-      const reports: string[][] = [];
-      for (const on of [true, false]) {
-        rule.on = on;
-        const one = given(place, writer === 'rollback' ? [VALUE, hidden] : [hidden, VALUE], writer, baseline, 'nothing');
-        const { printed: text } = await drift((await WRITERS[writer]!(one)) as Records, read(one.live), ['--json']);
-        reports.push([...text.matchAll(/"path": "([^"]+)"/g)].map((match) => match[1]!));
+      for (const how of OUTSIDE) {
+        for (const isRemoved of writer === 'deploy' ? [false, true] : [false]) {
+          const reports: string[][] = [];
+          for (const on of [true, false]) {
+            rule.on = on;
+            const one = given(place, writer === 'rollback' ? [VALUE, hidden] : [hidden, VALUE], writer, baseline, how, isMarked);
+            if (isRemoved) {
+              one.after = { Listeners: [one.live.listeners.has('443') ? https() : http()] };
+              one.live = apply(one.live, more(PLACES[place]!(VALUE)), one.after);
+            }
+            const { printed: text } = await drift((await WRITERS[writer]!(one)) as Records, read(one.live), ['--json']);
+            reports.push([...text.matchAll(/"path": "([^"]+)"/g)].map((match) => match[1]!));
+          }
+          const text = `${hidden} ${how} ${isRemoved}`;
+          // A change made outside may be reported where the rule turned off misses it.
+          if (how === 'nothing') expect(reports[1], text).toEqual(expect.arrayContaining(reports[0]!));
+          if (how === 'detached' && !isRemoved && reports[1]!.includes('Listeners') && baseline !== 'left by an earlier cdkd') {
+            expect(reports[0], text).toContain('Listeners');
+          }
+        }
       }
-      expect(reports[1]).toEqual(expect.arrayContaining(reports[0]!));
     }
   });
 });
 
 describe('a comparable policy setting is reported only where somebody changed it', () => {
-  it.each(CELLS)('%s, %s, baseline: %s', async (place, writer, baseline) => {
+  it.each(CELLS)('%s, %s, baseline: %s, marked: %s', async (place, writer, baseline, isMarked) => {
     // Without the policy's name, a baseline cannot tell a detach from one accepted before. Without a
     // baseline, a deploy that sends `Listeners` takes the policy AWS holds there, as before.
     const isUnknown =
       baseline === 'left by an earlier cdkd' || (place === 'SSL policy' && writer === 'deploy' && baseline === 'none');
     for (const isDetached of isUnknown ? [false] : [false, true]) {
-      const one = given(place, [VALUE, VALUE], writer, baseline, isDetached ? 'detached' : 'nothing');
+      const one = given(place, [VALUE, VALUE], writer, baseline, isDetached ? 'detached' : 'nothing', isMarked);
       const now = read(one.live);
       const result = await WRITERS[writer]!(one);
       const isReported = async (state: Records): Promise<boolean> =>
@@ -226,7 +242,7 @@ describe('a comparable policy setting is reported only where somebody changed it
       } else if (writer === 'revert') {
         const { sent } = result as { sent: Bag[] };
         expect(sent.length).toBe(isDetached ? 1 : 0);
-        const attached = read(given(place, [VALUE, VALUE], writer, 'none', 'nothing').live);
+        const attached = read(given(place, [VALUE, VALUE], writer, 'none', 'nothing', isMarked).live);
         const namesOf = (bag: Bag): unknown => (bag['Listeners'] as Bag[])[0]!['PolicyNames'];
         if (isDetached) expect(namesOf(sent[0]!)).toEqual(namesOf(attached));
       } else {

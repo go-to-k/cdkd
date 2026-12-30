@@ -2,6 +2,8 @@
  * Comparison-only: never write an inferred value to the baseline, which drift --revert sends.
  * Launch sets DeleteOnTermination true even over AMI false.
  */
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../../cloud-control/elb-classic-held-before.js';
+import { hasHiddenPolicy } from '../../cloud-control/elb-classic-mirrors.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -287,14 +289,21 @@ export function templateOf(
 const READ_PROJECTED_PATHS: Readonly<Record<string, readonly string[]>> = {
   'AWS::EC2::Instance': ['BlockDeviceMappings'],
   // Its empty `PolicyNames`, dropped for the comparison, says that no policy is attached.
-  'AWS::ElasticLoadBalancing::LoadBalancer': ['Listeners'],
+  [CLASSIC_ELB_RESOURCE_TYPE]: ['Listeners'],
 };
 
 export function acceptRawReadValue(
   resourceType: string,
   path: string,
-  rawAws: Record<string, unknown>
+  rawAws: Record<string, unknown>,
+  /** What the record holds: beside a hidden policy, a load balancer's change is saved as compared. */
+  recorded: readonly (Record<string, unknown> | undefined)[] = []
 ): { value: unknown } | undefined {
+  if (
+    resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+    hasHiddenPolicy(recorded.map((bag) => bag ?? {}))
+  )
+    return undefined;
   if (!(READ_PROJECTED_PATHS[resourceType] ?? []).includes(path)) return undefined;
   return Object.hasOwn(rawAws, path) ? { value: rawAws[path] } : undefined;
 }

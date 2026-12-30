@@ -206,6 +206,27 @@ describe('a change made outside cdkd stays reported', () => {
     expect(await driftOf(record(own, { ...baselineOf(state), Listeners: [http()] }), read(live))).toEqual([]);
   });
 
+  it('a policy an earlier cdkd accepted by name is reported when it goes beside another accepted one', async () => {
+    const { live, state } = start({ Listeners: [https()] });
+    swapSsl(live);
+    live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'c' });
+    attach(live, '443', 'x');
+    const accepted = { ...read(live), AppCookieStickinessPolicy: baselineOf(state)['AppCookieStickinessPolicy'] };
+    live.policies.delete('x');
+    detach(live, '443', 'x');
+    expect(await driftOf(record({ Listeners: [https()] }, accepted), read(live))).toEqual(['Listeners']);
+  });
+
+  it.each([['c', true], ['***', false]])('a setting is compared unless the baseline hides one (%s)', async (name, isCompared) => {
+    const own = port80(sticky('st', ['80']));
+    const { live, state } = start(own);
+    live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'c' });
+    Object.assign(recordOf(state), { undeclaredWrittenKeys: ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] });
+    baselineOf(state)['AppCookieStickinessPolicy'] = [{ PolicyName: 'x', CookieName: name }];
+    live.policies.get('st')!.value = '90';
+    expect((await driftOf(state, read(live))).includes('LBCookieStickinessPolicy')).toBe(isCompared);
+  });
+
   it('an accepted swap is reported again when its policy goes too', async () => {
     const own = port80(sticky('a', ['80']), sticky('b', []));
     const { live } = start(own);
