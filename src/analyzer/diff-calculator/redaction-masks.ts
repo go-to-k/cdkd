@@ -162,7 +162,7 @@ export async function maskUnchangedOutputReads(
   current: Record<string, unknown>,
   desired: Record<string, unknown>,
   fingerprinter: BindingFingerprinter,
-  readsMovedInput: MaskedDiffInputs['readsMovedInput']
+  { readsMovedInput, nestedPublicReferences: publicReferences }: MaskedDiffInputs
 ): Promise<Record<string, unknown>> {
   const out = { ...desired };
   for (const key of nestedOutputReadersOf(record)) {
@@ -175,7 +175,12 @@ export async function maskUnchangedOutputReads(
     if (before === undefined || now === undefined) continue;
     if (splitInputFingerprint(now).input !== splitInputFingerprint(before).input) continue;
     if ((await spelledReferencesVerdict(record, key, fingerprinter)) !== 'same') continue;
-    if (await fingerprinter.concrete(key)) out[key] = current[key];
+    if (
+      await publicReferencesMoved(record, key, rawDesired[key], publicReferences, fingerprinter)
+    ) {
+      continue;
+    }
+    if (await fingerprinter.concrete(key)) out[key] = maskedWhere(current[key], desired[key]);
   }
   return out;
 }
@@ -198,7 +203,8 @@ export interface MaskedDiffInputs {
   readsMovedOutput?: (value: unknown) => Promise<boolean>;
   /** A nested stack's own inputs, for {@link maskUnchangedOutputReads}. */
   nestedSources?: MaskedInputSources;
-  /** Whether a value reads a parameter the parent stack's deploy changes. */
+  nestedPublicReferences?: PublicReferenceOf;
+  /** Whether a value reads a parameter that the deploy changes, or that this diff cannot compare. */
   readsMovedInput?: (value: unknown) => boolean;
   /** For a stack without `sources`: whether a masked key is proven to read other inputs now. */
   readsOtherInputs?: (

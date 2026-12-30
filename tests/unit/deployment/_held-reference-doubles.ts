@@ -27,6 +27,8 @@ export function loggerModule(): object {
 }
 
 export const aws = {
+  /** Stands before each public parameter's value. */
+  open: '',
   calls: 0,
   secretReads: 0,
   secret: { long: 'plain-secret-value', short: 'q7' },
@@ -61,7 +63,7 @@ export const aws = {
     return {
       Parameter: name.startsWith('/app/secure')
         ? { Value: `${other}plain-secure-value`, Type: 'SecureString', Version: 1 }
-        : { Value: `${other}public-text`, Type: 'String', Version: 1 },
+        : { Value: `${aws.open}${other}public-text`, Type: 'String', Version: aws.open === '' ? 1 : 2 },
     };
   },
 };
@@ -116,6 +118,7 @@ export const kmsModule = (actual: object): object => ({
 });
 
 export function resetDoubles(): void {
+  aws.open = '';
   aws.calls = 0;
   aws.secret = { long: 'plain-secret-value', short: 'q7' };
   aws.missing = false;

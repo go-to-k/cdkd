@@ -281,6 +281,56 @@ it.each(['a://', 'b://'])('a reader two nested stacks deep: a change after %s', 
   expect((await w.diff(at(w, `new-${text}`))).changed).toEqual([]);
 });
 
+it.each(['spelled', 'in a parameter', 'in the same text', 'in what the parent passes'])(
+  'the diff lists a public value %s beside the output a nested stack is passed',
+  async (where) => {
+    const OPEN = '{{resolve:ssm:/app/public}}';
+    const holding = (value: Bag): Bag => ({
+      Type: 'AWS::Lambda::Function',
+      Properties: { Environment: { Variables: value } },
+    });
+    const P = { P: { Type: 'String' } };
+    const at = (w: World, extra: string): Bag => ({
+      Resources: {
+        C: w.nested(
+          { Parameters: P, Resources: { G: holding({ A: 'x' }) }, Outputs: { Out: { Value: { 'Fn::Sub': 'a://${P}' } } } },
+          { P: '{{resolve:secretsmanager:app:SecretString:long::}}' }
+        ),
+        N: w.nested(
+          {
+            Parameters: { ...P, X: { Type: 'String' }, Q: { Type: 'String', Default: OPEN } },
+            Resources: {
+              L: holding(
+                where === 'in the same text'
+                  ? { A: { 'Fn::Sub': `${'${P}'}-${OPEN}` } }
+                  : { A: { Ref: 'P' }, B: { spelled: OPEN, 'in a parameter': { Ref: 'Q' } }[where] ?? 'b' }
+              ),
+              M: holding({ X: { Ref: 'X' } }),
+            },
+          },
+          {
+            P:
+              where === 'in what the parent passes'
+                ? { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['C', 'Outputs.Out'] }, OPEN]] }
+                : { 'Fn::GetAtt': ['C', 'Outputs.Out'] },
+            X: extra,
+          }
+        ),
+      },
+    });
+    const w = new World();
+    expect(await w.deploy(at(w, 'one'))).toBeUndefined();
+    const { changed } = await w.diff(at(w, 'two'));
+    // Its value cannot be compared here, so the diff lists the reader whether it changed or not.
+    if (/parameter|parent/.test(where)) expect(changed).toContain('R~N/L');
+    else expect(changed).toEqual(['R/N', 'R~N/M']);
+    aws.open = 'other-';
+    expect((await w.diff(at(w, 'two'))).changed).toEqual(['R/N', 'R~N/L', 'R~N/M']);
+    expect(await w.deploy(at(w, 'two'))).toBeUndefined();
+    expect(w.sent.map(({ id }) => id).sort()).toEqual(['L', 'M']);
+  }
+);
+
 it('does not tell in state which branch a hidden condition took', async () => {
   const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
   const entries = [];
