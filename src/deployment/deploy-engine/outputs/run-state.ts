@@ -8,10 +8,7 @@ import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { logOnlyValuesOf } from '../../secret-redaction/log-only.js';
 
 export interface OutputsDeps {
-  options: Pick<
-    DeployEngineOptions,
-    'strictGetAtt' | 'inheritedSecrets' | 'parameters' | 'parentStackInfo'
-  >;
+  options: Pick<DeployEngineOptions, 'strictGetAtt' | 'inheritedSecrets' | 'parameters'>;
   logger: Pick<Logger, 'warn' | 'debug'>;
   resolver: Pick<IntrinsicFunctionResolver, 'resolve'>;
   buildResolverContext: BuildResolverContextFn;

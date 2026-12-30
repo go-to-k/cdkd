@@ -251,6 +251,9 @@ const hiddenOutput = (form: Form, text: string, level: string): boolean => {
  */
 const neverSent = (form: Form, text: string, level: string, move: string): boolean => {
   if (move !== 'another reference' || text === 'public') return false;
+  // Such an output is shown to hold its secret as a whole reference, which its reader's record names.
+  const shown = level === 'an output of a child' || level === 'given an output of a sibling';
+  if (shown && (text === 'secret' || text === 'script')) return false;
   if (level === 'an output of a child' && form === FORMS['alone']) return true;
   const refuses =
     form === FORMS['a name that cannot be replaced'] && level === 'given an output of a sibling';
@@ -305,9 +308,11 @@ describe.each(MOVES)('%s', (move) => {
     };
     const second = await run(to);
     expect(second.lines).not.toMatch(TEXT_AT_AWS);
-    // The diff cannot compare the base64 of an output that a state file holds as `***`.
+    // The diff reads no secret, so it takes an unchanged reference to stand for the same value.
     const unlisted =
-      move === 'rotation' && form === FORMS['alone'] && level === 'given an output of a sibling';
+      move === 'rotation' &&
+      (form === FORMS['alone'] || (form === FORMS['a selected part'] && text === 'script')) &&
+      level === 'given an output of a sibling';
     if (second.sent.includes('create') && !second.noted && !unlisted) {
       expect(second.shown).toHaveLength(1);
     }

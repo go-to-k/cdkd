@@ -10,7 +10,7 @@ import {
   splitInputFingerprint,
 } from './core.js';
 import { isPlainObject } from './input-walk.js';
-import { isUnnamed, type SpelledTexts } from './nested-outputs.js';
+import { isUnnamed, outputKeyOf, type SpelledTexts } from './nested-outputs.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -70,11 +70,24 @@ export async function spelledReferencesVerdict(
   const now = await textsOf(key, fingerprinter);
   if (now === undefined || digestsOf(now.entry).every(isUnnamed)) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
-  if (recorded === undefined) return 'unrecorded';
+  if (recorded === undefined) {
+    return now.used.some(({ changed }) => changed) ? 'moved' : 'unrecorded';
+  }
   const sent = digestsOf(recorded);
-  return now.used.every((input) => sent.includes(input.digest) || sent.includes(input.unnamed))
+  const moved = now.used.some(({ digest, unnamed, output, changed }) => {
+    if (sent.includes(digest)) return false;
+    // An entry of an earlier cdkd has no digest for a nested stack's output.
+    const told =
+      output === undefined ? !sent.includes(unnamed) : sent.some((d) => d.startsWith(output));
+    return told || changed;
+  });
+  if (moved) return 'moved';
+  return now.used.every(
+    ({ digest, unnamed, output }) =>
+      sent.includes(digest) || (output === undefined && sent.includes(unnamed))
+  )
     ? 'same'
-    : 'moved';
+    : 'unrecorded';
 }
 
 /**
@@ -84,11 +97,27 @@ export async function spelledReferencesVerdict(
 export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
   const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
   if (one === undefined || other === undefined) return false;
-  const texts = (entry: string, unnamed: boolean): string =>
-    [...new Set(digestsOf(entry).filter((digest) => isUnnamed(digest) === unnamed))]
+  const [mine, theirs] = [digestsOf(one), digestsOf(other)];
+  // An entry of an earlier cdkd has no digest for a nested stack's output.
+  const outputMoved = mine.some((digest) => {
+    const output = outputKeyOf(digest);
+    if (output === undefined || theirs.includes(digest)) return false;
+    return theirs.some((their) => their.startsWith(output));
+  });
+  const texts = (digests: string[], unnamed: boolean): string =>
+    [
+      ...new Set(
+        digests.filter(
+          (digest) => outputKeyOf(digest) === undefined && isUnnamed(digest) === unnamed
+        )
+      ),
+    ]
       .sort()
       .join(',');
-  return texts(one, true) === texts(other, true) && texts(one, false) !== texts(other, false);
+  return (
+    outputMoved ||
+    (texts(mine, true) === texts(theirs, true) && texts(mine, false) !== texts(theirs, false))
+  );
 }
 
 /** Whether the record names every reference the property reads now, and no other input moved. */
@@ -100,6 +129,12 @@ export function provesSameReferences(
   if (entry === undefined || digestsOf(entry).some(isUnnamed)) return false;
   return maskedPropertySpelledFingerprintsOf(record).get(key) === entry;
 }
+
+/** The properties recorded with the text of a nested stack's output. */
+export const nestedOutputReadersOf = (record: unknown): string[] =>
+  [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([key, entry]) =>
+    digestsOf(entry).some((digest) => outputKeyOf(digest) !== undefined) ? [key] : []
+  );
 
 /** Reads nothing for a record that this version did not write. */
 export async function readsOtherInputs(
@@ -121,8 +156,8 @@ export function unrecordedReferencesNote(logicalId: string, key: string, updated
   return (
     safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is ` +
     (updated
-      ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, the update planned for this resource sends that change too.'
-      : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
+      ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret, or an output of a nested stack it reads changed, since the last deploy, the update planned for this resource sends that change too.'
+      : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret, or an output of a nested stack it reads changed, since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
   );
 }
 

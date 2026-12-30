@@ -2470,9 +2470,11 @@ CloudFormation does.
 - `maskedPropertySpelledFingerprints` (`spelled-sha256:`, then after a `+` the
   property's input fingerprint) covers the inputs that fingerprint keeps as
   written because their value holds a `{{resolve:...}}` reference: a
-  parameter, a `Mappings` entry, or a cross-stack value recorded as a
-  reference. It holds one hash per such input, of its template node with that
-  TEXT, so a parameter pointed at another secret is sent. Every input counts,
+  parameter, a `Mappings` entry, a cross-stack value recorded as a reference,
+  or a nested stack's output whose recorded text was checked as for
+  `wholeReferenceOutputs`. It holds one hash per such input, of its template
+  node with that TEXT, so a parameter pointed at another secret is sent, and
+  so is a nested stack's output whose text changed. Every input counts,
   also one the property does not take (the other `Fn::If` branch, a skipped
   `Fn::Select` element, an unused `Fn::Sub` variable or `DefaultValue`); the
   comparison then asks only about those it takes, so the entry does not tell
@@ -2488,8 +2490,16 @@ CloudFormation does.
   secret was sent: the property counts as unchanged, `cdkd diff` and the
   deploy warn that a retarget made since the last deploy is not sent, and that
   deploy records the entry. Where the plan updates the resource anyway, that
-  update sends the retarget and records the entry. Later retargets are sent. An older cdkd ignores
-  the field.
+  update sends the retarget and records the entry. Later retargets are sent.
+  The hash of a nested stack's output stands behind `@`, a hash of its
+  template node and a `:`, so an entry written before cdkd compared these
+  outputs counts as not telling either (issue #9736). A nested stack's parameter that
+  reads such outputs has one such hash for each, used or not, and one for the
+  expression around them. An output whose text
+  cannot be checked is left out. Where the entry does not tell what was sent
+  but this deploy changes the output's recorded text, the property is sent;
+  a text that only gains a reference is warned about, since an older cdkd may
+  have recorded that secret as a value. An older cdkd ignores the field.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did
@@ -3096,7 +3106,7 @@ interface ResourceState {
   maskedPropertySpelledFingerprints?: Record<string, string> // optional, no bump: per such property, one hash per input kept as written, of the reference text it stands for, bound to the input fingerprint (issue #9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read to mask log lines, and to keep such an output, or any output of a row without this list, out of `wholeReferenceOutputs` (issues #3869, #7409)
-  wholeReferenceOutputs?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes that hold text around a secret, checked when saved against the child's template and the row's recorded `Parameters` to hold each secret as its whole reference. A deploy does not read these as `***`, and an output of a parent that is not nested itself is recorded as its text with the reference; text around a passed secret that could not be checked stays `***` there (issue #9675)
+  wholeReferenceOutputs?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes that hold text around a secret, checked when saved against the child's template and the row's recorded `Parameters` to hold each secret as its whole reference. A deploy does not read these as `***`, and an output of the parent that forwards one is recorded as its text with the reference; text around a passed secret that could not be checked stays `***` there (issue #9675)
   typedPayloadLeaves?: (string | number)[][]  // optional, no bump: custom resources only, the payload positions sent with their type kept (other numbers and booleans are sent as strings); `[]` = none, absent = the legacy rule (issue #6309)
   customResourceStackId?: string              // optional, no bump: custom resources only, the StackId sent on Create, carried verbatim (issue #7400)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0

@@ -1,3 +1,4 @@
+import { movedValueReader } from '../../../analyzer/cross-stack-preview.js';
 import type { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import {
@@ -5,10 +6,15 @@ import {
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
-import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
+import {
+  isSingleDynamicReferenceToken,
+  type RecordedSecretValues,
+} from '../../../deployment/secret-redaction.js';
+import { mayOpenPublicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stateSecretNameNeedles } from '../../../deployment/secret-name-needles.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
+import { unknownConditionNames } from './parameters-conditions.js';
 import { diffPrintingSecrets } from './printing.js';
 import type { ComputeStackDiffOptions } from './types.js';
 
@@ -62,6 +68,15 @@ export function diffInputSources({
     parameterInput: classified.parameterInput,
     conditions,
     childTemplate: childTemplateLoader(options.nestedTemplates),
+    // Only what a deploy checked: no row of a preview is written by this run.
+    nestedOutputText: (logicalId, attribute) => {
+      const row = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+      const text = row?.attributes?.[attribute];
+      if (typeof text !== 'string') return undefined;
+      return row?.wholeReferenceOutputs?.includes(attribute) || isSingleDynamicReferenceToken(text)
+        ? { text, changed: false }
+        : undefined;
+    },
     resolve: async (node: unknown) => {
       const secrets: RecordedSecretValues = new Map();
       const value = await resolver.resolve(structuredClone(node), {
@@ -79,4 +94,29 @@ export function diffInputSources({
     },
   };
   return { nestedChild, inputSources };
+}
+
+/**
+ * Whether a value in a nested stack reads a parameter that the deploy moves, or one whose text, or
+ * the parent's expression for it, holds a reference to a public value, which nothing here compares.
+ */
+export function nestedMovedInputReader(
+  template: CloudFormationTemplate,
+  sources: MaskedInputSources,
+  moved: ReadonlySet<string>
+): (value: unknown) => boolean {
+  const parameters = new Set(moved);
+  for (const name of Object.keys(template.Parameters ?? {})) {
+    const input = sources.parameterInput(name);
+    if (input.kind === 'unknown') continue;
+    const passed = input.kind === 'secret' ? (input.outputs?.reads ?? []) : [];
+    const texts = JSON.stringify([input.spelled, ...passed.map(({ text }) => text)]);
+    // An `Fn::Sub` form without variables holds an empty map.
+    if (mayOpenPublicReference(texts.replaceAll('{}', ''), false)) parameters.add(name);
+  }
+  return movedValueReader({
+    changes: new Map(),
+    template,
+    movedInputs: { parameters, conditions: unknownConditionNames(template, parameters) },
+  });
 }

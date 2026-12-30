@@ -173,7 +173,7 @@ assert_state() { # usage: assert_state "<when>"
     exit 1
   fi
   if ! jq -se 'any(.[].outputs?["cdkd-padded-secret-bound-url"]?;
-      type == "string" and test("^db://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
+      type == "string" and test("^'"${PADDED_SCHEME:-db}"'://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
     "${WORK}/state.json" >/dev/null; then
     echo "FAIL: $1: the parent's record does not hold its output as the text with the reference" >&2
     exit 1
@@ -262,7 +262,17 @@ run_cdkd 0 "${WORK}/after-revert.log" deploy "${STACK}" --yes
 assert_live "after the reverted update"
 assert_state "after the reverted update"
 
-echo "==> Phase 6: destroy"
+echo "==> Phase 6: a change of the text around the secret alone reaches the readers"
+export PADDED_SCHEME=db2
+URL="db2://u:  ${MARKER}@h"
+run_cdkd 0 "${WORK}/scheme.log" deploy "${STACK}" "${CONSUMER}" --yes
+assert_live "after the text changed"
+assert_state "after the text changed"
+BEFORE="$(sent_at)"
+run_cdkd 0 "${WORK}/scheme-again.log" deploy "${STACK}" "${CONSUMER}" --yes
+[ "$(sent_at)" = "${BEFORE}" ] || { echo "FAIL: the deploy after the text changed sent an update" >&2; exit 1; }
+
+echo "==> Phase 7: destroy"
 LEFT_KEYS="$(state_keys)"
 for stack in "${CONSUMER}" "${STACK}"; do
   rc=0

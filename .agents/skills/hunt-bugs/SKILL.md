@@ -31,10 +31,8 @@ is gone (§5).
 
 ### 1. Pick targets
 
-**First list what recent hunts already tried**, and (without an area hint)
-avoid repeating a resource family with the operation path it was tried with. Every deployed
-hunt stack, manual runs included, leaves versions of `cdkd/CdkdBughunt<run id><StackName>/.../state.json`
-in the versioned state bucket, and the stack name says what it tried:
+**List recent hunts first.** Use stack names as clues. Read relevant issue
+reproductions and merged patches for untested paths.
 ```bash
 SINCE=$(date -u -v-14d +%F 2>/dev/null || date -u -d '14 days ago' +%F)
 aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identity --query Account --output text)" \
@@ -45,46 +43,47 @@ aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identit
           r=substr(n,1,RLENGTH); if (!(r in g)) {o[++c]=r; d[r]=$1}
           g[r]=g[r]" "substr(n,RLENGTH+1)}
          END {for (i=1; i<=c; i++) print d[o[i]], o[i]":"g[o[i]]}'   # one line per run
-gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SINCE}" --limit 100
-gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
+gh issue list --state all --label bug --search "hunt in:body created:>=${SINCE} sort:created-desc" --limit 500
+gh pr list --state all --search "hunt in:body created:>=${SINCE} sort:created-desc" --limit 500
+gh pr list --state merged --search "fix in:title sort:created-desc" --limit 50
 ```
 
-**Plan 3-5 common, untested patterns per round.** Honor any area hint.
-Otherwise vary both resource families and operations within and across rounds
-and recent hunts. One operation across many types counts as one pattern.
-Prioritize deploy, destroy, `diff` and `drift` (especially `--revert`). List
-commands and flags from `node dist/cli.js --help` and each command's
-`--help`. If recent hunts leaned on common operations, include an unused one.
+**Plan 3–5 common, untested patterns per round.** Honor the area hint.
+For each, name a code path, its assumption, what could break it and the
+expected symptom. Ground at least two in source or a recent patch. Try a
+different caller of a fix or challenge a promise in `docs/`.
 
-**Give one or two patterns a realistic dependency chain** where the scope
-allows. For example, replace an SQS queue feeding a Lambda function.
-Check delivery, the event source mapping, IAM grants and the DLQ. Or change
-a producer shared across stacks and verify every consumer.
-Keep focused probes for narrow hypotheses. For custom resources, test how
-cdkd sends Create, Update and Delete requests, handles a changed physical
-ID on replacement and propagates outputs to dependents. Prefer CDK-provided
-handlers or a minimal handler that isolates that behavior. Leave the
-handler's application logic out of scope.
+**Each pattern needs a distinct assumption and triggering sequence.**
+Before scaffolding, compare state transitions within and across rounds.
+Ignore cosmetic service, value or flag changes, routine checks and
+mandatory §4 probes. Update → hand edit → revert or accept counts once.
+Keep focused probes across types together. Replace repeats until 3–5
+remain. A hint can fix the sequence. Where it allows, vary
+families and operations from recent hunts and avoid repeating their pairs.
 
-Cover both SDK and common Cloud Control types. Favor likely differences from
-CloudFormation in replacement, rollback, import, references, deletion order
-or switches between mutually exclusive properties. A scalar update on a
-covered type alone rarely finds anything.
+Prioritize deploy, destroy, `diff` and `drift --revert`. Check
+`node dist/cli.js --help` and each command's `--help` for unused options.
+Include an unused operation if recent hunts favored the common ones.
 
-**Plan a sequence for each hypothesis.** Between initial deploy and final
-destroy, run at least two cdkd operations that build on each other's state,
-including realistic failures or outside edits. Compare the same operation
-under different conditions chosen for the hypothesis, such as `drift --revert`
-before and after an update, or a deploy after creation versus import.
-Before scaffolding, write down what each step should leave in AWS and state,
-and the expected output and exit code. Check what should stay unchanged too.
+Cover SDK and common Cloud Control types. Favor likely CloudFormation
+differences in replacement, rollback, import, references, delete ordering
+or switching mutually exclusive properties. Scalar updates on covered
+types alone rarely help.
 
-**Start with a hypothesis.** Sources include:
-- A recent fix that covered one path, type or flag: try the other paths that
-  reach the same mechanism
-  (`gh pr list --state merged --search "fix in:title" --limit 50`).
-- A promise a `docs/` page makes about a command's behavior: design a scenario
-  that would break it, and check the promise at each step.
+**Use realistic dependencies** in one or two patterns where possible.
+Replace a Lambda source queue and check delivery, the mapping, grants and
+DLQ, or change a shared producer and check every consumer. Keep narrow
+probes too. For custom resources use CDK or minimal handlers to check
+Create, Update, Delete, physical ID changes and output propagation.
+Leave handler application logic out of scope.
+
+**Plan each sequence.** Between deploy and destroy, run at least
+two cdkd operations per pattern, each using the previous step's state.
+Include realistic failures or outside edits. Compare the same operation
+under different conditions. For example, hand-edit one list member,
+check drift, deploy a change to a sibling and check drift again. Can the
+deploy hide the untouched edit? Before scaffolding, record expected AWS
+and state values, unchanged fields, output and exit code for each step.
 
 ### 2. Scaffold a throwaway app
 
@@ -185,9 +184,10 @@ anything found during destroy. Finish §5 (`verify` then `clear`) every round.
   then follow §7.
 - **No confirmed bug after three rounds** ends the hunt. Report coverage
   and results.
-- **Otherwise** repeat §§1–5 with fresh hypotheses in this session. Keep
-  the run id, prepare fresh assemblies and register the new stacks before
-  deploying.
+- **Otherwise** repeat §§1–5 in this session. Change hypotheses and tactics
+  based on what passed. For example, after a clean replacement, fail a
+  dependent mid-deploy. Keep the run id, synthesize fresh assemblies and
+  register new stacks before deploy.
 
 **A finding, an exposure included, is a bug only if all three hold** (policy:
 [What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):

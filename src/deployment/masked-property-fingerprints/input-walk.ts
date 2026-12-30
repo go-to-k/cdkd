@@ -19,8 +19,9 @@ export type ParameterInput =
   /**
    * `spelled`: the text of a public parameter that holds a reference; absent for any secret value.
    * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
+   * `outputs`: what the parent passes, with the text of each nested stack's output in it.
    */
-  | { kind: 'secret'; spelled?: unknown; passed?: true; held?: true }
+  | { kind: 'secret'; spelled?: unknown; outputs?: PassedOutputs; passed?: true; held?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -32,11 +33,29 @@ export interface MaskedInputSources {
     node: unknown
   ): Promise<{ value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean }>;
   childTemplate?: ChildTemplateLoader | undefined;
+  nestedOutputText?: ((logicalId: string, attribute: string) => OutputText | undefined) | undefined;
   passedSecretMacs?: PassedSecretMacSources | undefined;
   /** Parameters whose parent passes the value of a public reference. */
   passedPublic?: ReadonlySet<string> | undefined;
   /** Keeps what an earlier cdkd kept as written where the text holds a public reference. */
   asEarlier?: true;
+}
+
+/**
+ * What a parent's expression for a parameter reads: each nested stack's output in it, and the
+ * expression around them. All of them, so that a record does not tell which branch was taken.
+ */
+export interface PassedOutputs {
+  reads: ReadonlyArray<SpelledInput & { output: true; text: unknown }>;
+  /** With those texts equal, nothing else in the expression can have changed unseen. */
+  concrete: boolean;
+}
+
+/** What a nested stack's row records for an output, its secrets as whole references. */
+export interface OutputText {
+  text: string;
+  /** This run gave the output another text. */
+  changed: boolean;
 }
 
 export interface PassedSecretMacSources {
@@ -102,6 +121,22 @@ export function spellsReference(value: unknown): boolean {
   return !holdsMaskLeaf(value) && mentionsDynamicReference(canonicalJson(value));
 }
 
+const passedOutputTexts = new WeakMap<
+  ReadonlyMap<string, unknown>,
+  ReadonlyMap<string, PassedOutputs>
+>();
+
+/**
+ * The parameters whose value reads a nested stack's output. Kept apart from `texts`, whose digests
+ * an earlier cdkd recorded without the text of an output.
+ */
+export function recordPassedOutputs(
+  texts: ReadonlyMap<string, unknown>,
+  outputs: ReadonlyMap<string, PassedOutputs>
+): void {
+  passedOutputTexts.set(texts, outputs);
+}
+
 /**
  * Only the parent's class vouches for a passed value, even one equal to `Default`: comparing
  * values would let the hash confirm a secret.
@@ -144,10 +179,13 @@ export function parameterInputsFor(args: {
       const passed =
         args.nestedChild === true &&
         (args.supplied === undefined || Object.hasOwn(args.supplied, name));
-      if (!noEcho && passed && args.passedTexts?.has(name)) {
+      const texts = noEcho || !passed ? undefined : args.passedTexts;
+      const outputs = texts && passedOutputTexts.get(texts)?.get(name);
+      if (texts?.has(name) || outputs !== undefined) {
         inputs.set(name, {
           kind: 'secret',
-          spelled: args.passedTexts.get(name),
+          ...(texts?.has(name) && { spelled: texts.get(name) }),
+          ...(outputs !== undefined && { outputs }),
           passed: true,
           ...(args.passedClasses?.get(name) === 'held' && { held: true as const }),
         });
@@ -202,6 +240,10 @@ export type Taint = 'clean' | 'tainted' | 'unknown';
 /** `used` never reaches a record: it can follow the verdict of a condition over a secret. */
 export interface SpelledInput {
   node: unknown;
+  /** A nested stack's output. Records of an earlier cdkd have no digest for one. */
+  output?: true;
+  /** This run gave it another text. */
+  changed?: boolean;
   /** Absent where a parent passes a secret whose reference it cannot name. */
   text?: unknown;
   used: boolean;
@@ -499,10 +541,18 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
         input.spelled !== undefined
           ? keptSpelled(node, input.spelled, walk)
           : { form: node, concrete: false };
-      if (input.passed === true && input.spelled === undefined) {
+      const used = walk.unused !== true;
+      for (const read of input.outputs?.reads ?? []) {
+        walk.spelled?.push({ ...read, node: { node, read: read.node }, used: used && read.used });
+      }
+      if (input.passed === true && input.spelled === undefined && input.outputs === undefined) {
         walk.spelled?.push({ node, used: walk.unused !== true });
       }
-      if (input.passed === true) part.concrete = walk.heldConcrete === true && input.held === true;
+      if (input.passed === true) {
+        part.concrete =
+          (walk.heldConcrete === true && input.held === true) ||
+          (walk.spelledConcrete === true && input.outputs?.concrete === true);
+      }
       return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
     }
     if (input.spelled !== undefined) {

@@ -1,3 +1,5 @@
+import { outputTextChanged } from '../nested-output-spelling.js';
+import { checkedOutputText } from '../intrinsic-resolver/cross-stack/attribute-read.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -205,6 +207,23 @@ export function maskedInputSources(
         ),
       }),
     childTemplate: deps.secretsRun().fingerprintChildTemplates,
+    nestedOutputText: (logicalId, attribute) => {
+      const run = deps.secretsRun();
+      const text = checkedOutputText(
+        {
+          template,
+          resources,
+          inheritedSecrets: deps.options.inheritedSecrets,
+          parameters: deps.options.parameters,
+          producerSecrets: (row) => run.perResourceSecrets.get(row),
+        },
+        logicalId,
+        attribute
+      );
+      if (text === undefined) return undefined;
+      const before = run.outputsBefore.get(logicalId)?.[attribute];
+      return { text, changed: outputTextChanged(before, text) };
+    },
     resolve: async (node: unknown) => {
       // No healer, probe phase: a physical-id fallback guess must not be hashed, counted or
       // warned.

@@ -1,3 +1,4 @@
+import { nestedOutputsOf } from '../nested-output-spelling.js';
 import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
@@ -217,6 +218,8 @@ export async function doDeployWithPrefetch(
       ssmNameHeals.push(...healed.heals);
     };
     healSsmNames();
+    // Before the mask: an older record's text still tells whether this run changes it.
+    engine.secretsRun.outputsBefore = nestedOutputsOf(currentState.resources ?? {});
     const legacyMaskedReads = maskLegacyTaintedRowOutputs(
       currentState,
       template,
