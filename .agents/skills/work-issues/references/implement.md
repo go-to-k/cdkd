@@ -75,11 +75,11 @@ done                                                               # RIGHT
   PLANNED change (plan-time refusal, ceiling) settles every `PropertyChange`
   flag as sent / maybe / not-sent before review 1.
   A fix to a state field with several writers (a drift baseline, its markers)
-  tables, before the first review, writer × value shape (absent, partial,
+  tables, before review 1, writer × value shape (absent, partial,
   masked, unread, reset to `''` / `0` / `false` / `{}`) × reader with the
-  expected result, in one table or generated test. A masked or referenced value
-  is not comparable: its row expects main's result (#9871). A row a review
-  adds redoes the table.
+  expected result, driven by one table or generated test. A masked or unresolved
+  value is not comparable: expect main's result, unless that is the bug. If
+  review adds a row, redo it all.
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one.
