@@ -383,6 +383,8 @@ export async function applySubConfigDiffs(
       if (!applied) retainPrevious('ObjectLockConfiguration');
     },
     async () => {
+      // A captured `{}` is a bucket without Object Lock: this call would turn it on for good.
+      if (isCapturedEmpty(previousProperties['ObjectLockConfiguration'])) return;
       await this.s3Client.send(
         new PutObjectLockConfigurationCommand({
           Bucket: bucketName,

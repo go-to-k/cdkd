@@ -279,6 +279,39 @@ describe('RDSProvider Multi-AZ DB cluster members (go-to-k/cdkd#5639)', () => {
       expect(modify()).toMatchObject({ AllocatedStorage: 100 });
     });
 
+    // What the failed update sent, by what AWS holds afterwards.
+    it.each([
+      { live: 100, pending: undefined, kept: undefined },
+      { live: 200, pending: undefined, kept: 200 },
+      { live: 100, pending: 200, kept: 200 },
+      { live: undefined, pending: undefined, kept: undefined },
+    ])(
+      'reverting a failed growth 100 -> 200 with $live GiB live, $pending pending, records what the cluster holds',
+      async ({ live, pending, kept }) => {
+        for (const attempted of [
+          { ...MULTI_AZ, AllocatedStorage: 200 },
+          // The fake never applies a pending size, so a sent one would be waited for without end.
+          ...(pending === undefined
+            ? [{ ...MULTI_AZ, AllocatedStorage: 200, Iops: 2000 }]
+            : []),
+        ]) {
+          mockSend.mockReset();
+          armLive({
+            ...MULTI_AZ,
+            AllocatedStorage: live,
+            ...(pending !== undefined && { PendingModifiedValues: { AllocatedStorage: pending } }),
+          });
+          const result = await update(MULTI_AZ, attempted, {
+            replayingState: true,
+            previousIsAttempted: true,
+          });
+          const sent = modify()['AllocatedStorage'];
+          expect(sent).toBe('Iops' in attempted && attempted.Iops === 2000 ? (kept ?? 100) : undefined);
+          expect(result.effectiveProperties?.['AllocatedStorage']).toBe(kept);
+        }
+      }
+    );
+
     it('a rollback replay growing the size sends it', async () => {
       armLive({ ...MULTI_AZ });
       await update({ ...MULTI_AZ, AllocatedStorage: 200 }, MULTI_AZ, { replayingState: true });

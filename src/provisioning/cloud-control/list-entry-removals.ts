@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { GetResourceCommand, type CloudControlClient } from '@aws-sdk/client-cloudcontrol';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -18,6 +19,12 @@ import {
   STACK_SET_TYPE,
   deleteDroppedStackInstances,
 } from './stack-set-instances.js';
+import {
+  BOT_ALIAS_TAGS,
+  CANARY_REPLICAS,
+  untagCanaryReplicas,
+  untagTestBotAlias,
+} from './tag-entry-removals.js';
 
 /**
  * Cloud Control builds the previous model from its own read, which omits write-only lists, so a
@@ -26,11 +33,17 @@ import {
 
 type Bag = Readonly<Record<string, unknown>>;
 
-interface RemovalInput {
+export interface RemovalInput {
   region: string;
   physicalId: string;
   previous: Bag;
   desired: Bag;
+  /** The live Cloud Control model. An update that sent no patch returns none. */
+  readModel: () => Promise<Bag>;
+  /** An error that names the resource and says the update itself was applied. */
+  failure: (detail: string) => Error;
+  /** `desired` is AWS's own read, which leaves the list out. */
+  fromReadback: boolean;
   dropped: (property: string) => string[];
   /** Live entries no list names, reported when a recorded entry is redacted: one may be it. */
   reportUnnamed: (property: string, live: () => Promise<string[]>) => Promise<void>;
@@ -39,6 +52,41 @@ interface RemovalInput {
 
 const POLL_MS = 2_000;
 const POLLS = 150;
+
+/** Whether a recorded value can be `value`, a redacted leaf standing for any value. */
+function canBe(recorded: unknown, value: unknown): boolean {
+  if (typeof recorded !== 'object' || recorded === null) {
+    return isDeepStrictEqual(recorded, value) || isRedactedRecordedValue(recorded);
+  }
+  if (typeof value !== 'object' || value === null) return false;
+  const keys = Object.keys(recorded);
+  return (
+    Array.isArray(recorded) === Array.isArray(value) &&
+    keys.length === Object.keys(value).length &&
+    keys.every(
+      (key) => Object.hasOwn(value, key) && canBe((recorded as Bag)[key], (value as Bag)[key])
+    )
+  );
+}
+
+/** Each desired entry accounts for one sent entry, exact matches first. */
+function lostEntry(sent: unknown[], desired: unknown[]): boolean {
+  const left = [...desired];
+  const unmatched = (entries: unknown[], matches: (a: unknown, b: unknown) => boolean): unknown[] =>
+    entries.filter((entry) => {
+      const at = left.findIndex((candidate) => matches(entry, candidate));
+      if (at >= 0) left.splice(at, 1);
+      return at < 0;
+    });
+  const present = sent.filter((entry) => entry !== null && entry !== undefined);
+  const hidden = unmatched(present, isDeepStrictEqual);
+  // The entry that can be the fewest goes first, or a wholly redacted one takes its only match.
+  const choices = (entry: unknown): number => left.filter((value) => canBe(entry, value)).length;
+  hidden.sort((a, b) => choices(a) - choices(b));
+  return unmatched(hidden, canBe).length > 0;
+}
+
+const topLevelOf = (path: string): string => path.split('.', 1)[0]!;
 
 export function droppedEntries(previous: unknown, desired: unknown): unknown[] {
   if (!Array.isArray(previous)) return [];
@@ -201,18 +249,70 @@ export const LIST_ENTRY_REMOVALS: ReadonlyMap<string, RemovalStep> = new Map([
       run: deleteDroppedStackInstances,
     },
   ],
+  [
+    'AWS::Lex::Bot',
+    {
+      properties: [BOT_ALIAS_TAGS],
+      permissions: 'cloudformation:GetResource, tag:UntagResources and lex:UntagResource',
+      run: untagTestBotAlias,
+    },
+  ],
+  [
+    'AWS::Synthetics::Canary',
+    {
+      properties: [CANARY_REPLICAS],
+      permissions:
+        "synthetics:GetCanary, synthetics:UntagResource and, for tags replicated to the replica's function, lambda:UntagResource",
+      run: untagCanaryReplicas,
+    },
+  ],
 ]);
+
+/** What tells the elements of one list apart, so that their inner lists are not mixed up. */
+const identityOf = (element: unknown): string =>
+  JSON.stringify(
+    Object.entries((element ?? {}) as Bag).filter(
+      ([name, value]) => /(?:Id|Name|Key)$/.test(name) && typeof value === 'string'
+    )
+  );
+
+/**
+ * The lists at a dotted path by the object that holds them; `*` steps through a list, `{}`
+ * through the values of a map.
+ */
+export function listsAt(bag: unknown, path: string): Map<string, unknown[]> {
+  let nodes: [holder: string, node: unknown][] = [['', bag]];
+  for (const segment of path.split('.')) {
+    nodes = nodes.flatMap(([holder, node]): [string, unknown][] => {
+      if (segment === '*') {
+        if (!Array.isArray(node)) return [];
+        return node.map((element: unknown) => [`${holder}/${identityOf(element)}`, element]);
+      }
+      if (node === null || typeof node !== 'object') return [];
+      if (segment === '{}') {
+        return Object.entries(node).map(([key, value]) => [`${holder}/${key}`, value]);
+      }
+      return Object.hasOwn(node, segment) ? [[holder, (node as Bag)[segment]]] : [];
+    });
+  }
+  const lists = new Map<string, unknown[]>();
+  for (const [holder, node] of nodes) {
+    if (Array.isArray(node))
+      lists.set(holder, [...(lists.get(holder) ?? []), ...(node as unknown[])]);
+  }
+  return lists;
+}
 
 /**
  * Every entry an update may have sent. After a failed update `previous` is AWS's own read, which
  * never holds the list.
  */
-function sentEntries(
-  property: string,
+function sentSides(
+  path: string,
   previous: Bag,
   context: UpdateContext | undefined
-): unknown[] {
-  const unsettled = context?.unsettledProperties?.has(property) === true;
+): Map<string, unknown[]>[] {
+  const unsettled = context?.unsettledProperties?.has(topLevelOf(path)) === true;
   const sides = [
     previous,
     ...(unsettled
@@ -223,8 +323,11 @@ function sentEntries(
         ]
       : []),
   ];
-  return sides.flatMap((side) => (Array.isArray(side?.[property]) ? side[property] : []));
+  return sides.map((side) => listsAt(side, path));
 }
+
+const sentEntries = (...args: Parameters<typeof sentSides>): unknown[] =>
+  sentSides(...args).flatMap((side) => [...side.values()].flat());
 
 export async function removeDroppedListEntries(
   resourceType: string,
@@ -236,6 +339,7 @@ export async function removeDroppedListEntries(
     context: UpdateContext | undefined;
     result: ResourceUpdateResult;
     region: () => Promise<string | undefined>;
+    cloudControl: Pick<CloudControlClient, 'send'>;
     warn: (message: string) => void;
   }
 ): Promise<ResourceUpdateResult> {
@@ -248,13 +352,21 @@ export async function removeDroppedListEntries(
   const shrunk = (properties: readonly string[]): string[] =>
     properties.filter((property) => dropped(property).length > 0);
 
-  const unreviewed = shrunk(UNREVIEWED_LIST_SHRINKS.get(resourceType) ?? []).filter((property) =>
-    Array.isArray(desired[property])
-  );
+  const unreviewed = (UNREVIEWED_LIST_SHRINKS.get(resourceType) ?? []).filter((path) => {
+    const lists = listsAt(desired, path);
+    const nested = path !== topLevelOf(path);
+    // A nested list can leave while the object around it stays, which nothing else reports.
+    const updated = nested ? desired[topLevelOf(path)] !== undefined : lists.size > 0;
+    const unread = context?.desiredFromAwsReadback === true && lists.size === 0;
+    if (!updated || unread) return false;
+    return sentSides(path, previous, context).some((side) =>
+      [...side].some(([holder, sent]) => lostEntry(sent, lists.get(holder) ?? []))
+    );
+  });
   for (const property of unreviewed) {
     step.warn(
       safeMsg`${logicalId} (${resourceType}): entries were taken out of ${property}, which AWS does not report back. ` +
-        'cdkd sent the shorter list but cannot tell whether AWS dropped the entries, and cdkd drift does not show it. Check the resource in AWS.'
+        'cdkd sent the new value but cannot tell whether AWS dropped the entries, and cdkd drift does not show it. Check the resource in AWS.'
     );
   }
 
@@ -290,6 +402,14 @@ export async function removeDroppedListEntries(
         ...Object.fromEntries(properties.map((p) => [p, sentEntries(p, previous, context)])),
       },
       desired,
+      readModel: async () => {
+        const { ResourceDescription } = await step.cloudControl.send(
+          new GetResourceCommand({ TypeName: resourceType, Identifier: physicalId })
+        );
+        return JSON.parse(ResourceDescription?.Properties ?? '{}') as Bag;
+      },
+      failure,
+      fromReadback: context?.desiredFromAwsReadback === true,
       dropped: (property) => [
         ...new Set(
           dropped(property)
@@ -310,7 +430,7 @@ export async function removeDroppedListEntries(
             'cdkd redacted a recorded entry because it came from a secret, so it cannot tell whether these are the ones you took out. Check them in AWS.'
         );
       },
-      warn: step.warn,
+      warn: (message) => step.warn(safeMsg`${logicalId} (${resourceType}): ` + message),
     });
   } catch (error) {
     // Only what AWS answered: cdkd's own errors keep their class.

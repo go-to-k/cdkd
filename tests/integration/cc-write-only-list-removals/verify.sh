@@ -9,6 +9,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 NAME="cdkd-integ-9761"
 SET="${NAME}-set"
+LOG="${TMPDIR:-/tmp}/${NAME}-deploy.log"
+WARNING="entries were taken out of"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
@@ -47,6 +49,12 @@ replicas() {
   aws payment-cryptography get-key --key-identifier "$1" --region "${REGION}" \
     --query 'Key.ReplicationStatus' --output json | jq -r '(. // {}) | keys | join(" ")'
 }
+auto_branches() { # the variables and patterns the Amplify app gives new branches, or "gone"
+  local out
+  out="$(aws amplify list-apps --region "${REGION}" --query "apps[?name=='${NAME}-app']" --output json)" || return 1
+  jq -r 'if length == 0 then "gone" else .[0] |
+    ((.autoBranchCreationConfig.environmentVariables // {} | keys) + (.autoBranchCreationPatterns // []) | sort | join(" ")) end' <<<"${out}"
+}
 expect() { # usage: expect <what> <actual> <expected>
   [ "$2" = "$3" ] || fail "$1: got '$2', expected '$3'"
   echo "    OK: $1: '$2'"
@@ -80,7 +88,7 @@ echo "==> Pre-run cleanup"; cleanup
 
 deploy() { # usage: deploy <phase>
   echo "==> Deploy (${1})"
-  CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG}"
 }
 
 deploy full # the roles and the stack set in one deploy
@@ -88,6 +96,8 @@ KEY="$(key_of_state)"
 expect "stack set Regions" "$(instances)" "$(printf '%s\n' "${REGION}" us-west-2 | sort | xargs)"
 expect "shared lists" "$(shared)" "${NAME}-one ${NAME}-two"
 expect "key replicas" "$(replicas "${KEY}")" "us-east-2 us-west-2"
+
+expect "auto branch settings" "$(auto_branches)" "ONE TWO one/* two/*"
 
 echo "==> Revert a change by hand"
 OP="$(aws cloudformation update-stack-set --stack-set-name "${SET}" --use-previous-template --description "by hand" \
@@ -103,6 +113,9 @@ expect "the reverted description" "$(aws cloudformation describe-stack-set --sta
 expect "stack set Regions after the revert" "$(instances)" "$(printf '%s\n' "${REGION}" us-west-2 | sort | xargs)"
 
 deploy shrunk
+grep -qF "${WARNING}" ../../../dist/*.js || fail "cdkd words the warning differently now: update WARNING"
+if grep -qF "${WARNING}" "${LOG}"; then fail "cdkd warned about a list with a verdict"; fi
+expect "auto branch settings after one left each list" "$(auto_branches)" "ONE one/*"
 expect "the same key" "$(key_of_state)" "${KEY}"
 expect "stack set Regions after one left the list" "$(instances)" "${REGION}"
 expect "shared lists after one left the list" "$(shared)" "${NAME}-one"
@@ -117,6 +130,7 @@ expect "stack set Regions after it came back" "$(instances)" "${REGION}"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+expect "the Amplify app after destroy" "$(auto_branches)" "gone"
 expect "the stack set after destroy" "$(instances)" "gone"
 [ "$(aws payment-cryptography get-key --key-identifier "${KEY}" --region "${REGION}" --query Key.KeyState --output text)" = "DELETE_PENDING" ] ||
   fail "the key is not pending deletion"
@@ -124,4 +138,4 @@ expect "the stack set after destroy" "$(instances)" "gone"
   fail "a prefix list is left"
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then fail "the state is left"; fi
 echo ""
-echo "[verify] PASS — cc-write-only-list-removals: entries left RAM, the payment key and the stack set; the stack set was created with its roles and deleted with its instances (#9761, #9762, #9763)"
+echo "[verify] PASS — cc-write-only-list-removals: entries left RAM, the payment key and the stack set; the stack set was created with its roles and deleted with its instances (#9761, #9762, #9763); a shorter nested list replaced the stored one (#9774)"
