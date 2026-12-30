@@ -104,6 +104,11 @@ export function runLinksRecord(moves: Moves, keep: (logicalId: string) => boolea
   return out;
 }
 
+/** Whether this run re-created any copy, which only a journal can tell a later run. */
+export function hasRunLinks(moves: Moves): boolean {
+  return [...(LINKS.get(moves)?.values() ?? [])].some((list) => list.some((link) => link.inRun));
+}
+
 /** Whether a link this run made cannot be saved (an unsafe id): a re-run would not know it. */
 export function hasUnsavableRunLink(moves: Moves): boolean {
   for (const [logicalId, list] of LINKS.get(moves) ?? []) {

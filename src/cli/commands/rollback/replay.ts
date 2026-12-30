@@ -591,10 +591,16 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     };
 
+    // A state save skipped while this run's re-create links were unsaved: owed before any pop.
+    let stateOwed = false;
     // Called only once the run has started, after `evidence` below is set.
     const saveLanded = async (): Promise<boolean> => {
       // No state lands before this run's re-create links do (#9741).
-      if (!declinedRewrite && !(await evidence.save())) return false;
+      if (!declinedRewrite && !(await evidence.save())) {
+        stateOwed = true;
+        return false;
+      }
+      stateOwed = false;
       await saveState();
       return stateSaved && !displacedUnsaved;
     };
@@ -632,7 +638,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       reverts?.done(logicalId);
       // A state save that records a re-created copy waits until its link is durable: else a
       // re-run finds the record back on that id with nothing saying this run re-created it.
-      if (!declinedRewrite && !(await evidence.save())) return;
+      if (!declinedRewrite && !(await evidence.save())) {
+        stateOwed = true;
+        return;
+      }
+      stateOwed = false;
       await saveState();
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
@@ -930,7 +940,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           break;
         }
         // The pop carries only saved links: without this run's, a re-run could not tell its copies.
-        if (!(await evidence.save())) {
+        // A step save they held is owed first, or the pop drops the step before its record lands.
+        if (!(await evidence.save()) || (stateOwed && !(await saveLanded()))) {
           totalFailures++;
           logger.error(
             'cdkd could not save which resources this step of the rollback re-created, so the ' +

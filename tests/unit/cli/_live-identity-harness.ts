@@ -157,6 +157,8 @@ export interface Options {
   lostFirstAck?: boolean;
   /** Every write of re-create evidence fails. */
   failEvidence?: boolean;
+  /** The first `n` evidence writes fail, as a transient refusal. */
+  failEvidenceTimes?: number;
   /** The id an update answers, by logical id (a handler answering another row's id). */
   answers?: Record<string, string>;
   /** Logical ids whose update reports a replacement under the same id. */
@@ -193,6 +195,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
   const updates: Array<{ physicalId: string; desired: Record<string, unknown> }> = [];
   const deletes: string[] = [];
   let evidenceFails = opts.failEvidence === true;
+  let evidenceFailuresLeft = opts.failEvidenceTimes ?? 0;
   const guardRefusals: string[] = [];
   const atDelete = new Map<string, StackState>();
   let dead = false;
@@ -327,7 +330,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
         },
         addRollbackJournalEvidence: async (stack, region, evidence, at) => {
           const e = evidence as Record<string, unknown>;
-          if (evidenceFails && e['recreatedCopies'] !== undefined) {
+          if ((evidenceFails || evidenceFailuresLeft-- > 0) && e['recreatedCopies'] !== undefined) {
             throw new Error('test: evidence write failed');
           }
           const out = await addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);

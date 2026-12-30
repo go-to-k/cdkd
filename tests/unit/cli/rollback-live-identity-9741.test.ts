@@ -304,6 +304,13 @@ describe('interrupts around the evidence write (#9741)', () => {
       expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
 
+    it(`a transient evidence failure, then a successful retry: the held state save lands before the pop (${kind})`, async () => {
+      const h = harness({ world: olderWorld(kind), failEvidenceTimes: 1, killAfterPop: 1 });
+      await h.run();
+      expect(h.journal.segments.length, 'the newer segment was popped').toBe(1);
+      expect(h.saved().resources?.['T']?.physicalId, 'popped before the record of the re-created copy landed').toBe(R);
+    }, 60_000);
+
     it(`the evidence write fails for a copy under the op's own id: no pop, and the reused name is never touched (${kind})`, async () => {
       const h = harness({ world: olderWorld(kind), failEvidence: true, createAnswers: D, killAfterPop: 1 });
       const segmentsBefore = h.journal.segments.length;

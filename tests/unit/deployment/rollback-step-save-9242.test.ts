@@ -148,4 +148,13 @@ describe('a step save of the automatic rollback (#9242)', () => {
     expect(await steps.save({ ...progress(), revisionMoves })).toBe(false);
     expect(engine.stateBackend.saveState).not.toHaveBeenCalled();
   });
+
+  it('with no journal segment, a step that re-created a copy saves no state and keeps the journal (#9741)', async () => {
+    const { steps, engine } = setup();
+    const revisionMoves = new Map();
+    noteRunLink(revisionMoves, 'T', { from: 'role-d', to: 'role-e', identity: 'AROA1' });
+    expect(await steps.save({ ...progress(), revisionMoves })).toBe(false);
+    expect(steps.readsUnsaved?.()).toBe(true);
+    expect(engine.stateBackend.saveState).not.toHaveBeenCalled();
+  });
 });

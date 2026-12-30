@@ -1,3 +1,4 @@
+import { hasRunLinks } from '../../rollback-executor/recreated-copy-vouch.js';
 import { crossStackReadsForPartialSave } from '../../deploy-engine.js';
 import { supersededAfterRollback, withoutSuperseded } from '../../superseded-resources.js';
 import {
@@ -109,9 +110,13 @@ export function rollbackStepSaves(
   // Another process wrote the record: no later step writes over it.
   let declined = false;
   let readsUnsaved = false;
-  // No segment to note what it left live on: an older segment's re-run would not know it.
+  // No segment to note what it left live on, or which copies it re-created: an older segment's
+  // re-run would not know it (#9741).
   const declineUnjournaled = (progress: RollbackProgress): void => {
-    if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
+    if (
+      evidence === undefined &&
+      ((progress.leftLiveReads?.() ?? []).length > 0 || hasRunLinks(progress.revisionMoves))
+    ) {
       declined = true;
       readsUnsaved = true;
     }
