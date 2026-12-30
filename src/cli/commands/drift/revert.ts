@@ -4,6 +4,7 @@ import {
 } from '../../../deployment/journaled-baseline-scope.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
+import { templateHeldMemberPaths } from '../../../provisioning/cloud-control/send-only-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { withDefinitionsMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
@@ -277,7 +278,7 @@ async function runRevert(
           resourceType: o.resourceType,
           provisionedBy: report.state.resources[o.logicalId]?.provisionedBy,
         }).provisionedBy === 'cc-api',
-        [...getSettledWriteOnlyPropertyPaths(o.resourceType), ...maskedMemberPaths(o.resourceType)]
+        templateHeldMemberPaths(o.resourceType)
       ),
     (o) => writeOnlyUnknown.has(o) || siblingRefusals.has(o) || maskedRefusals.has(o)
   );

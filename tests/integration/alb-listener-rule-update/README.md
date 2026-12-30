@@ -40,7 +40,7 @@ reference and no mask, and `cdkd drift` must exit 0. It then edits RuleE's path
 out of band and checks `cdkd drift` reports it and `--revert` restores it.
 
 An HTTPS listener on port 8443 (Refs #8427, #8428), on a self-signed
-certificate the script imports into ACM, has an `authenticate-oidc` default
+server certificate the script uploads to IAM, has an `authenticate-oidc` default
 action whose `ClientSecret` is write-only. The script changes its port out of
 band and checks `cdkd drift --revert` restores it, sending the template's
 secret (`ModifyListener` refuses an OIDC action without one) and printing it
@@ -53,6 +53,13 @@ the members AWS fills (`Scope`, `SessionCookieName`,
 one target group, read back with the `ForwardConfig` that target means, drops
 its read-back baseline at the same step and compares clean too.
 
+A deploy with `CDKD_TEST_OIDC_KEEP=true` then names that listener's secret no
+more and changes its scope (Refs #9822), and turns an OIDC rule from its secret
+to `UseExistingClientSecret: true` (Refs #9823). The script checks the scope
+reached AWS, nothing is left unsettled, `cdkd drift` is clean and an unchanged
+deploy sends nothing. It changes the rule's client id out of band and checks
+`cdkd drift --revert` restores it.
+
 A listener on port 8081 forwards to two target groups by weight, a template
 that leaves out the stickiness AWS fills (Refs #8442). The script then turns
 the OIDC and weighted listener records into Cloud Control ones with no
@@ -63,7 +70,7 @@ weights out of band, checks `cdkd drift` reports the weighted listener, puts
 them back and checks drift is clean again.
 
 It then destroys the stack and checks that the load balancer, VPC, state and
-the imported certificate are gone.
+the server certificate are gone.
 
 Build the repository first. The maintainer runs this fixture via `/run-integ
 alb-listener-rule-update`, with `STATE_BUCKET` and `AWS_REGION` set. It
