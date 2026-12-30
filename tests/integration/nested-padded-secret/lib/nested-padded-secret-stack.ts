@@ -96,13 +96,13 @@ export class PaddedSecretStack extends cdk.Stack {
     });
     const child = new ChildStack(this, 'Nested', {
       token,
-      parameters: { Passed: token, Login: `u:${token}`, Hidden: `u:${token}`, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
+      parameters: { Passed: token, Login: `u:${token}`, Hidden: `n:${token}`, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
     });
     const bound = new cdk.CfnOutput(child, 'Bound', { value: child.bound });
     const url = new cdk.CfnOutput(child, 'Url', {
       value: `${process.env.PADDED_SCHEME ?? 'db'}://${child.login}@h`,
     });
-    // State holds these two only as `***`.
+    // State holds these two only as `***`. `Hidden` differs from `Login`, whose text would be masked too.
     const scheme = process.env.PADDED_HIDDEN ?? 'one';
     const hidden = new cdk.CfnOutput(child, 'HiddenUrl', { value: `${scheme}://${child.hidden}@h` });
     const encoded = new cdk.CfnOutput(child, 'Encoded', {

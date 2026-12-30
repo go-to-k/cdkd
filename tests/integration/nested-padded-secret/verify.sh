@@ -40,7 +40,8 @@ PADDED_JSON="\"  ${MARKER}\\n\""
 BOUND_JSON="\"${MARKER}\""
 # The parameter is `u:` and the secret: only its own edges are trimmed.
 URL="db://u:  ${MARKER}@h"
-HIDDEN_URL="one://u:  ${MARKER}@h"
+HIDDEN_URL="one://n:  ${MARKER}@h"
+ENCODED_URL="one://u:  ${MARKER}@h"
 FUNCTION="cdkd-padded-secret-out"
 DOCUMENT="${FUNCTION}-document"
 SECRET_STRING="{\"pw\":${PADDED_JSON},\"document\":\"  ${DOCUMENT}\\n\"}"
@@ -164,7 +165,7 @@ assert_live() { # usage: assert_live "<when>"
   assert_value "$1" consumer URL "\"${URL}\""
   # Nested outputs that state holds as ***.
   assert_value "$1" masked URL "\"${HIDDEN_URL}\""
-  assert_value "$1" masked ENCODED "\"$(printf '%s' "${HIDDEN_URL}" | base64 | tr -d '\n')\""
+  assert_value "$1" masked ENCODED "\"$(printf '%s' "${ENCODED_URL}" | base64 | tr -d '\n')\""
 }
 assert_state() { # usage: assert_state "<when>"
   local key
@@ -180,6 +181,11 @@ assert_state() { # usage: assert_state "<when>"
       type == "string" and test("^'"${PADDED_SCHEME:-db}"'://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
     "${WORK}/state.json" >/dev/null; then
     echo "FAIL: $1: the parent's record does not hold its output as the text with the reference" >&2
+    exit 1
+  fi
+  if ! jq -se '[.[].resources[]? | select(.resourceType == "AWS::CloudFormation::Stack")
+      | .attributes | to_entries[] | select(.value == "***")] | length == 2' "${WORK}/state.json" >/dev/null; then
+    echo "FAIL: $1: the parent's record does not hold two nested outputs as ***" >&2
     exit 1
   fi
   if ! jq -se '[.[] | .resources[]? | select(.resourceType == "AWS::Lambda::Function")
@@ -278,7 +284,8 @@ run_cdkd 0 "${WORK}/scheme-again.log" deploy "${STACK}" "${CONSUMER}" --yes
 
 echo "==> Phase 7: nested outputs that state holds as *** reach their reader"
 export PADDED_HIDDEN=two
-HIDDEN_URL="two://u:  ${MARKER}@h"
+HIDDEN_URL="two://n:  ${MARKER}@h"
+ENCODED_URL="two://u:  ${MARKER}@h"
 run_cdkd 0 "${WORK}/hidden.log" deploy "${STACK}" "${CONSUMER}" --yes
 assert_live "after the text of a masked output changed"
 assert_state "after the text of a masked output changed"
