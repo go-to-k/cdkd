@@ -375,8 +375,8 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       val: 'events:PutEvents',
       base: { StatementId: 'grant', Principal: 'account' },
       cause:
-        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
-      next: 'keep Action without Statement, or use a new StatementId to replace the policy with a Statement',
+        'EventBridge requires an action without a Statement',
+      next: 'keep Action, or declare a Statement in place of Action, Principal and Condition',
     },
     {
       type: 'AWS::Events::EventBusPolicy',
@@ -384,8 +384,8 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       val: 'account',
       base: { StatementId: 'grant', Action: 'events:PutEvents' },
       cause:
-        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
-      next: 'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement',
+        'EventBridge requires a principal without a Statement',
+      next: 'keep Principal, or declare a Statement in place of Action, Principal and Condition',
     },
     {
       type: 'AWS::ApiGateway::RestApi',
@@ -612,7 +612,7 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
     },
   ];
 
-  it('does not promise that Statement supersedes the individual grant fields (#8310)', async () => {
+  it('sends a Statement that replaces the individual grant fields (#9856)', async () => {
     const type = 'AWS::Events::EventBusPolicy';
     const p = provider();
     const grant = { Action: 'events:PutEvents', Principal: 'account' };
@@ -620,14 +620,10 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       p,
       backend({ R: record(type, { StatementId: 'grant', ...grant }) })
     );
-    const error = await deployError(
-      engine,
-      template(type, { StatementId: 'grant', Statement: { ...grant, Effect: 'Allow' } })
-    );
-    expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
-    expect(error.message).toContain('cannot verify a switch to Statement');
-    expect(error.message).toContain('use a new StatementId to replace the policy with a Statement');
-    expect(p['update']).not.toHaveBeenCalled();
+    const desired = { StatementId: 'grant', Statement: { ...grant, Effect: 'Allow' } };
+    await engine.deploy(STACK, template(type, desired));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    expect(p['update']!.mock.calls[0]![3]).toEqual(desired);
   });
 
   it.each(measuredRemovals)(
