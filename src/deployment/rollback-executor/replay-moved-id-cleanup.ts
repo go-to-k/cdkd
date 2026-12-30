@@ -24,12 +24,7 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { replayStackMask } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
-import {
-  holdsAny,
-  registryHolders,
-  sendGatedDelete,
-  type GatedDeleteTarget,
-} from './delete-gate.js';
+import { sendGatedDelete } from './delete-gate.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
@@ -37,14 +32,7 @@ import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { EQUAL_ID_HOOK_TYPES, equalIdScopeBag } from '../type-change-guard.js';
 import { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
-import {
-  attemptReader,
-  depsOf,
-  isCopy,
-  movedIdNeedles,
-  movedIdReaders,
-  readsMovedId,
-} from './moved-id-readers.js';
+import { attemptReader, depsOf, isCopy, movedIdReaders } from './moved-id-readers.js';
 import { attemptCopy, attemptHolds, attemptReadsReader, attemptSpells } from './attempt-reads.js';
 
 export { attemptReader, movedIdReaders } from './moved-id-readers.js';
@@ -727,13 +715,13 @@ export async function queueMovedIdCleanup(
   });
   scope.ctx.logger.info(
     mask(
-      `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete once nothing ` +
-        `left to roll back or still in AWS reads it, by the end of the rollback at the latest`
+      `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete by the end of the ` +
+        `rollback, as soon as nothing left to roll back reads it, unless another resource still reads it`
     )
   );
 }
 
-interface CleanupScope {
+export interface CleanupScope {
   stateResources: Record<string, ResourceState>;
   stackName: string;
   ctx: RollbackExecutorContext;
@@ -755,100 +743,7 @@ export async function runMovedIdCleanups(
   await runCleanupEntries(entries, queue, scope);
 }
 
-/** A record the replay has yet to write, or to replay from: its current or its old version. */
-export type UnreplayedRecord = {
-  readonly logicalId: string;
-  readonly record: unknown;
-  /** The resource's record now, which a later step may leave live as it is. */
-  readonly current?: boolean;
-};
-
-function movedOffTarget(
-  entry: MovedIdCleanup,
-  stateResources: Record<string, ResourceState>
-): GatedDeleteTarget {
-  const { logicalId, sent } = entry;
-  return {
-    kind: 'moved-off',
-    logicalId,
-    physicalId: sent.physicalId,
-    resourceType: sent.resourceType,
-    properties: sent.properties,
-    provisionedBy: sent.provisionedBy,
-    record: sent,
-    ...(Object.hasOwn(stateResources, logicalId) && { restored: stateResources[logicalId] }),
-  };
-}
-
-// Ahead of the end only what the end would send now, past the gate too, and what no record still
-// to be replayed holds or reads.
-function sendableNow(
-  entry: MovedIdCleanup,
-  queue: MovedIdCleanupQueue,
-  scope: CleanupScope,
-  unreplayed: readonly UnreplayedRecord[]
-): boolean {
-  const { logicalId, sent } = entry;
-  const { stateResources, ctx } = scope;
-  const holds = (record: unknown): boolean =>
-    typeof record === 'object' &&
-    record !== null &&
-    (record as Partial<ResourceState>).physicalId === sent.physicalId;
-  if (
-    queue.pending.some(
-      (other) =>
-        other !== entry &&
-        ((Array.isArray(other.sent.dependencies) && other.sent.dependencies.includes(logicalId)) ||
-          namesSameResource(other.sent, sent))
-    )
-  ) {
-    return false;
-  }
-  if (Object.values(stateResources).some(holds)) return false;
-  const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
-  const readers = movedIdReaders(
-    logicalId,
-    sent,
-    stateResources,
-    listed,
-    holdingEntries(queue),
-    aliasesOf(queue, { ...sent, logicalId }),
-    queue.listedSince
-  );
-  if (readers.length > 0) return false;
-  if (holdsAny(registryHolders(movedOffTarget(entry, stateResources), queue))) return false;
-  const needles = movedIdNeedles(logicalId, sent, stateResources);
-  // A current record still to replay may be left live reading the id however it spells it (a
-  // Retain-kept create deriving from it): its dependency alone holds it, as the registry's note would.
-  return !unreplayed.some(
-    ({ logicalId: id, record, current }) =>
-      holds(record) ||
-      (id !== logicalId &&
-        ((current === true && depsOf(record as ResourceState | undefined).includes(logicalId)) ||
-          readsMovedId(record, logicalId, needles, false)))
-  );
-}
-
-/**
- * Sends each queued delete that is sendable now, one at a time, so a later step's reader check
- * no longer counts a moved-off copy this replay deleted.
- */
-export async function runReadyMovedIdCleanups(
-  queue: MovedIdCleanupQueue,
-  scope: CleanupScope & {
-    isInterrupted: () => boolean;
-    unreplayed: readonly UnreplayedRecord[];
-  }
-): Promise<void> {
-  for (;;) {
-    if (queue.pending.length === 0 || scope.isInterrupted()) return;
-    const entry = queue.pending.find((e) => sendableNow(e, queue, scope, scope.unreplayed));
-    if (entry === undefined) return;
-    await runCleanupEntries([entry], queue, { ...scope, interrupted: false });
-  }
-}
-
-async function runCleanupEntries(
+export async function runCleanupEntries(
   entries: readonly MovedIdCleanup[],
   queue: MovedIdCleanupQueue,
   scope: CleanupScope & { interrupted: boolean; deferWaiting?: boolean }
@@ -1016,7 +911,16 @@ async function runCleanupEntries(
         sent
       );
       const outcome = await sendGatedDelete({
-        target: movedOffTarget(entry, stateResources),
+        target: {
+          kind: 'moved-off',
+          logicalId,
+          physicalId: sent.physicalId,
+          resourceType: sent.resourceType,
+          properties: sent.properties,
+          provisionedBy: sent.provisionedBy,
+          record: sent,
+          ...(Object.hasOwn(stateResources, logicalId) && { restored: stateResources[logicalId] }),
+        },
         registry: queue,
         provider: entry.provider,
         resourceType: sent.resourceType,

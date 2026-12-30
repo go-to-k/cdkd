@@ -11,6 +11,7 @@
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
+     src/deployment/rollback-executor/ready-moved-id-cleanups.ts
      src/deployment/rollback-executor/listed-copy-readers.ts
      src/deployment/rollback-executor/delete-gate.ts
 
@@ -19,7 +20,7 @@
    read only what is tracked; NoDeleteUnderReader is judged on what is live.
 
      Mode = "D"        the fix: R's queued delete runs as soon as nothing left
-                       to replay can read the id (replay-moved-id-cleanup.ts
+                       to replay can read the id (ready-moved-id-cleanups.ts
                        `runReadyMovedIdCleanups`, called before each step in
                        replay-completed.ts), so C's and X's steps come after it.
                        A record holding the id leaves it to the end (`Drain`).
@@ -97,7 +98,7 @@ RevertR ==
   /\ phase' = IF Mode = "D" THEN "drain" ELSE "stepC"
   /\ UNCHANGED <<reads, rLive, rTracked, rTaken, cVars, xVars, bVars, interrupted>>
 
-\* replay-moved-id-cleanup.ts `sendableNow`: a record holding the id leaves it to the end.
+\* ready-moved-id-cleanups.ts `sendableNow`: a record holding the id leaves it to the end.
 Drain ==
   /\ phase = "drain" /\ ~interrupted
   /\ IF rQueued /\ ~rTaken

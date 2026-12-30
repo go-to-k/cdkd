@@ -17,11 +17,11 @@ import {
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
-  runReadyMovedIdCleanups,
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
 import type { RegistryHolders } from './delete-gate.js';
+import { readyMovedIdCleanups } from './ready-moved-id-cleanups.js';
 import type {
   ResourceState,
   StackOrphanRecord,
@@ -87,6 +87,7 @@ import {
   noteEarlierReplayCopy,
   settleLostCopyRevert,
   stringDependencies,
+  warnListedReaders,
   type LateFailedOpsRun,
 } from './replay-completed-settle.js';
 
@@ -105,7 +106,6 @@ import { replayRunOperations, replayRunView } from './replay-view.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
-  listedReadersOfDeletedCopies,
   replacementNewCopies,
   reversalNewCopyFate,
 } from './listed-copy-readers.js';
@@ -213,13 +213,10 @@ export async function replayRollbackUnbound(
           await stamps.flush();
           await copyStamps.write();
         };
+  const cleanupScope = { stateResources, stackName, ctx, result, afterOp };
   const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
-      stateResources,
-      stackName,
-      ctx,
-      result,
-      afterOp,
+      ...cleanupScope,
       interrupted: result.interrupted || options.isInterrupted?.() === true,
       deferWaiting,
     });
@@ -761,29 +758,13 @@ export async function replayRollbackUnbound(
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
   };
-  const stepsLeft = new Map<CompletedOperation, number>();
-  for (const { op } of steps) stepsLeft.set(op, (stepsLeft.get(op) ?? 0) + 1);
-  // A moved-off copy goes once nothing left to replay can read it, ahead of the copies it reads:
-  // their delete steps then count no reader that is gone.
-  const runReadyCleanups = async (): Promise<void> => {
-    if (options.stepSaved?.() === false) return;
-    await runReadyMovedIdCleanups(movedIdCleanups, {
-      stateResources,
-      stackName,
-      ctx,
-      result,
-      afterOp,
-      isInterrupted: () => result.interrupted || options.isInterrupted?.() === true,
-      unreplayed: [
-        ...[...stepsLeft].filter(([, left]) => left > 0).map(([op]) => op),
-        ...lateQueue,
-        ...(options.failedOperations ?? []),
-      ].flatMap((op) => [
-        { logicalId: op.logicalId, record: ownRecord(stateResources, op.logicalId), current: true },
-        { logicalId: op.logicalId, record: op.previousState },
-      ]),
-    });
-  };
+  const early = readyMovedIdCleanups(movedIdCleanups, {
+    ...cleanupScope,
+    stepSaved: options.stepSaved,
+    isInterrupted: () => result.interrupted || options.isInterrupted?.() === true,
+    steps: steps.map(({ op }) => op),
+    alsoUnreplayed: () => [...lateQueue, ...(options.failedOperations ?? [])],
+  });
   for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;
@@ -793,12 +774,12 @@ export async function replayRollbackUnbound(
     if (result.interrupted) break;
     await sweepReaders();
     if (result.interrupted) break;
-    await runReadyCleanups();
+    await early.beforeStep();
     if (options.isInterrupted?.()) {
       result.interrupted = true;
       break;
     }
-    stepsLeft.set(op, (stepsLeft.get(op) ?? 1) - 1);
+    early.stepDone(op);
     pendingOps.delete(op.logicalId);
     if (op.changeType === 'CREATE') {
       const failuresBefore = result.failures;
@@ -937,10 +918,7 @@ export async function replayRollbackUnbound(
 
   // An id only waiting copies read is decided once they are.
   await runCleanups(true);
-  const interruptedNow = (): boolean => {
-    if (options.isInterrupted?.() === true) result.interrupted = true;
-    return result.interrupted;
-  };
+  const interruptedNow = (): boolean => (result.interrupted ||= options.isInterrupted?.() === true);
   // A Ctrl-C during the last waiting delete holds the cleanup below.
   if (await leftLive.settle(interruptedNow)) interruptedNow();
   if (movedIdCleanups.pending.length > 0) await runCleanups();
@@ -949,21 +927,9 @@ export async function replayRollbackUnbound(
   await copyStamps.write();
 
   // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
-  const listedNow = options.listedCopies?.() ?? [];
   const keptHere = [...reversedAs].filter(([, ran]) => newCopyKept(ran)).map(([id]) => id);
   for (const id of keptHere) newCopies.delete(id);
-  for (const [reader, target] of listedReadersOfDeletedCopies(
-    operations,
-    newCopies,
-    listedNow,
-    stateResources
-  )) {
-    ctx.logger.warn(
-      safeMsg`Rollback: a copy of ${shownLogicalId(reader)} stays recorded as superseded, and it uses the new ${shownLogicalId(target)}, which state no longer tracks: this rollback deleted it or left it to you. ` +
-        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} deletes that copy, and the delete may fail without the new ${shownLogicalId(target)}.`
-    );
-    result.warnings++;
-  }
+  warnListedReaders(operations, newCopies, options.listedCopies?.() ?? [], cleanupScope);
 
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);

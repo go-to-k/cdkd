@@ -2,10 +2,12 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   newMovedIdCleanupQueue,
-  runReadyMovedIdCleanups,
   type LeftLiveReaders,
-  type UnreplayedRecord,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import {
+  runReadyMovedIdCleanups,
+  type UnreplayedRecord,
+} from '../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 const CR = 'Custom::Reader';

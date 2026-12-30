@@ -19,13 +19,14 @@ import {
 } from './_queued-reader-hold-harness.js';
 
 const early = vi.hoisted(() => ({ off: false }));
-vi.mock('../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js', async (original) => {
-  const actual =
-    await original<typeof import('../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js')>();
+vi.mock('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js', async (original) => {
+  const actual = await original<typeof import('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js')>();
   return {
     ...actual,
-    runReadyMovedIdCleanups: (...args: Parameters<typeof actual.runReadyMovedIdCleanups>) =>
-      early.off ? Promise.resolve() : actual.runReadyMovedIdCleanups(...args),
+    readyMovedIdCleanups: (...args: Parameters<typeof actual.readyMovedIdCleanups>) =>
+      early.off
+        ? { beforeStep: () => Promise.resolve(), stepDone: () => undefined }
+        : actual.readyMovedIdCleanups(...args),
   };
 });
 

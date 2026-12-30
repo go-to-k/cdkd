@@ -585,7 +585,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
       }
     };
-
     const saveLanded = async (): Promise<boolean> => {
       await saveState();
       return stateSaved && !displacedUnsaved;

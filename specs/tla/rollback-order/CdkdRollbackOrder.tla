@@ -18,6 +18,7 @@
      src/deployment/rollback-executor/replay-scope.ts
      src/deployment/rollback-executor/delete-first-readers.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
+     src/deployment/rollback-executor/ready-moved-id-cleanups.ts
      src/deployment/deploy-engine/dependencies.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/deploy-engine/execute.ts
@@ -281,7 +282,7 @@ Fix9465Off == FALSE
 Fix9465Order == TRUE
 Fix9465OrderOff == FALSE
 \* #9641 fix: a moved-off copy is deleted before the next step once nothing live or still to
-\* replay reads its id (replay-moved-id-cleanup.ts#runReadyMovedIdCleanups); else at the end.
+\* replay reads its id (ready-moved-id-cleanups.ts#runReadyMovedIdCleanups); else at the end.
 Fix9641 == TRUE
 Fix9641Off == FALSE
 \* ... and (Fix9641Order) a copy's delete waits for the readers of a reader that may move off its id.

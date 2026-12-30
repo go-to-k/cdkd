@@ -3,9 +3,9 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { replay, splitWorld } from './_queued-reader-hold-harness.js';
 
 // The split copy waits for the end cleanup only while the reader's id stays queued past its step.
-vi.mock('../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js', async (original) => ({
-  ...(await original<typeof import('../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js')>()),
-  runReadyMovedIdCleanups: () => Promise.resolve(),
+vi.mock('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js', async (original) => ({
+  ...(await original<typeof import('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js')>()),
+  readyMovedIdCleanups: () => ({ beforeStep: () => Promise.resolve(), stepDone: () => undefined }),
 }));
 
 describe('the waiting new-copy pass under a Ctrl-C (#9641)', () => {

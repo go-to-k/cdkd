@@ -319,6 +319,41 @@ describe('leave-live routes write the run registry (#9651)', () => {
     expect(calls).not.toContain('delete K k-1');
   });
 
+  it('#9641: a failed custom-resource revert that moves off its id holds, in the same pass, the failed create its record reads', async () => {
+    const old = rec('f-1', { ServiceToken: TOKEN, Name: 'f-1' }, { resourceType: CR, dependencies: ['R'] });
+    const f: FailedOperation = {
+      logicalId: 'F',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'f-1',
+      previousState: old,
+      attemptedProperties: { ServiceToken: TOKEN, Name: 'f-1', Target: 'n-new' },
+      acceptedWrite: true,
+    } as FailedOperation;
+    const r: FailedOperation = {
+      logicalId: 'R',
+      changeType: 'CREATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'n-new',
+      physicalIdRecoveredFromError: true,
+      attemptedProperties: { Type: 'String', Value: 'v' },
+    };
+    update = async (logicalId, physicalId) =>
+      logicalId === 'F'
+        ? { physicalId: 'f-2', wasReplaced: true, oldPhysicalIdLeftForCleanup: true }
+        : { physicalId, wasReplaced: false };
+    const state: Record<string, ResourceState> = { F: structuredClone(old) };
+    const host: Pick<StackState, 'supersededResources'> = {};
+    // Newest first: F's revert queues f-1, which depends on R, before R's failed create is deleted.
+    await replayFailedOperations([r, f], state, 'S', ctx, segmentCleanupOptions(true, host)).catch(
+      () => undefined
+    );
+    expect(calls).toContain('update F f-1');
+    expect(calls).not.toContain('delete R n-new');
+  });
+
   it("a failed re-create's leftover a copy left live names is kept, not deleted, by the gate", async () => {
     const w: FailedOperation = {
       logicalId: 'W',
