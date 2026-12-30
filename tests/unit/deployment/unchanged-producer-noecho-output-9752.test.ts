@@ -7,7 +7,10 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const logLines = vi.hoisted((): string[] => []);
 vi.mock('../../../src/utils/logger.js', () => {
-  const push = (...args: unknown[]): void => void logLines.push(args.map(String).join(' '));
+  // As the real logger: nothing under `withLogMuted`.
+  const push = (...args: unknown[]): void => {
+    if (!isLogMuted()) logLines.push(args.map(String).join(' '));
+  };
   const fake = {
     setLevel: (): void => {},
     debug: push,
@@ -28,10 +31,12 @@ vi.mock('../../../src/deployment/intrinsic-resolver/stack-state.js', async (impo
 }));
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { isLogMuted } from '../../../src/utils/log-mute.js';
 import { resolveTemplateOutputs } from '../../../src/analyzer/outputs-diff.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { intactStoredOutput } from '../../../src/deployment/secret-redaction/recorded-secrecy.js';
 import { clearRecoverableMaskedOutputs } from '../../../src/deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -438,6 +443,49 @@ describe.each(Object.entries(ROUTES))(
     });
   }
 );
+
+describe('resolving an output twice', () => {
+  const read = { 'Fn::ImportValue': EXPORT };
+  const middle = (value: unknown): CloudFormationTemplate => ({
+    Resources: {
+      Own: { Type: 'AWS::Example::Widget', Properties: { Value: 'v' } },
+    },
+    Outputs: { Out: { Value: value } },
+  });
+  beforeEach(async () => {
+    states.clear();
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    newRun();
+  });
+
+  it('prints each line once and no stand-in', async () => {
+    const unknown = { 'Fn::GetAtt': ['Own', 'Nonexistent'] };
+    await engine().deploy('One', middle({ 'Fn::Join': ['-', ['a', unknown]] }));
+    const once = logLines.filter((line) => line.includes('Nonexistent')).length;
+    expect(once).toBeGreaterThan(0);
+    logLines.length = 0;
+    await engine().deploy('Two', middle({ 'Fn::Join': ['-', [read, unknown]] }));
+    expect(logLines.filter((line) => line.includes('Nonexistent'))).toHaveLength(once);
+    expect(logLines.filter((line) => /[\u{E000}-\u{E002}]/u.test(line))).toEqual([]);
+    expect(states.get('Two')!.outputs).toEqual({ Out: '***' });
+  });
+
+  it.each([
+    ['v2-***', undefined],
+    [Buffer.from('v2-***').toString('base64'), undefined],
+    ['***', '***'],
+    ['v2-plain', 'v2-plain'],
+  ])('a stored %s is kept for a held version as %s', (stored, kept) => {
+    expect(intactStoredOutput(stored)).toBe(kept);
+  });
+
+  it('keeps a public piece split on a character of ordinary text', async () => {
+    const joined = { 'Fn::Join': ['-', [read, 'public']] };
+    await engine().deploy('M', middle({ 'Fn::Select': [1, { 'Fn::Split': ['-', joined] }] }));
+    expect(states.get('M')!.outputs).toEqual({ Out: 'public' });
+  });
+});
 
 describe('a piece of another stack\'s NoEcho output', () => {
   const piece = (description: string): CloudFormationTemplate =>

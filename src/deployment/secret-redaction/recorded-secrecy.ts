@@ -29,8 +29,16 @@ export function derivedFromMask(value: unknown): boolean {
   );
 }
 
-/** What a masked read answers in the second resolution `maskDerivedLeaves` compares with. */
-export const MASK_STAND_IN = 'cdkd-mask-stand-in';
+/**
+ * What a masked read answers in the second resolution `maskDerivedLeaves` compares with: private-use
+ * characters, so no template splits on one.
+ */
+export const MASK_STAND_IN = '\u{E000}\u{E001}\u{E002}';
+
+/** A stored output, unless it is text around a mask: that is never a value to keep. */
+export function intactStoredOutput(stored: unknown): unknown {
+  return stored !== SECRET_MASK && derivedFromMask(stored) ? undefined : stored;
+}
 
 /** `value` with each whole-mask leaf spelled `standIn`. */
 export function withMaskAs(value: unknown, standIn: string): unknown {

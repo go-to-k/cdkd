@@ -1,5 +1,6 @@
 import {
   holdsMaskLeaf,
+  intactStoredOutput,
   MASK_STAND_IN,
   maskDerivedLeaves,
 } from '../../secret-redaction/recorded-secrecy.js';
@@ -154,14 +155,16 @@ export async function resolveOutputs(
           provenanceSink,
           outputValue: output.Value,
         });
+        const readsMask = ownReads.some((read) => read.kind === 'cross-stack');
+        const stored = storedOutputs?.[outputKey];
         const resolved = await holdVersion(
           output.Value,
-          ownReads.some((read) => read.kind === 'cross-stack')
+          readsMask
             ? maskDerivedLeaves(asResolved, await probedWithoutMask(deps, output.Value, context))
             : asResolved,
-          storedOutputs?.[outputKey],
+          readsMask ? intactStoredOutput(stored) : stored,
           versionSources,
-          (value) => deps.resolver.resolve(value, context)
+          (value) => deps.resolver.resolve(value, { ...context, servesHeldOutputs: true })
         );
         refuseMaskedOutputReads(outputKey, ownReads);
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
@@ -400,14 +403,14 @@ async function keptAsBound(
   return resolved;
 }
 
-/** The output as `maskDerivedLeaves` compares it, recording nothing. */
+/** The output as `maskDerivedLeaves` compares it, recording and printing nothing. */
 function probedWithoutMask(
   deps: OutputsDeps,
   value: unknown,
   context: ResolverContext
 ): Promise<unknown> {
-  return deps.resolver
-    .resolve(value, {
+  return withLogMuted(() =>
+    deps.resolver.resolve(value, {
       ...context,
       recordedSecretValues: new Map(),
       printingSecrets: new Map(),
@@ -416,5 +419,5 @@ function probedWithoutMask(
       servesHeldOutputs: true,
       onMaskServed: () => MASK_STAND_IN,
     })
-    .catch(() => undefined);
+  ).catch(() => undefined);
 }

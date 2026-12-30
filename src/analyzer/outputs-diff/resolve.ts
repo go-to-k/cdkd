@@ -1,6 +1,8 @@
+import { withLogMuted } from '../../utils/log-mute.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
 import {
+  intactStoredOutput,
   MASK_STAND_IN,
   maskDerivedLeaves,
   mentionsDynamicReference,
@@ -264,12 +266,15 @@ export async function resolveTemplateOutputs(
       value = await resolveValue(structuredClone(output.Value));
       if (maskServed && outputsPass !== undefined) {
         const probe = outputsPass.resolveInto(new Map(), () => MASK_STAND_IN);
-        value = maskDerivedLeaves(value, await probe(structuredClone(output.Value)));
+        const probed = await withLogMuted(() => probe(structuredClone(output.Value))).catch(
+          () => undefined
+        );
+        value = maskDerivedLeaves(value, probed);
       }
       value = await holdVersion(
         output.Value,
         value,
-        storedOutputs?.[outputKey],
+        maskServed ? intactStoredOutput(storedOutputs?.[outputKey]) : storedOutputs?.[outputKey],
         versionSources,
         resolveValue
       );
