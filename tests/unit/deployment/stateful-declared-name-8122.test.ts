@@ -96,7 +96,7 @@ describe('the hint table covers every stateful type the schema names', () => {
 });
 
 describe('the hint table never decides a refusal, proof or deletion', () => {
-  it('is imported by the two refusals alone', () => {
+  it('is imported by the two refusals and the collision message alone', () => {
     const hintTable = join(
       repoRoot,
       'src/deployment/deploy-engine/update-replace/declared-name.js'
@@ -117,6 +117,8 @@ describe('the hint table never decides a refusal, proof or deletion', () => {
     };
     walk(join(repoRoot, 'src'));
     expect(importers.sort()).toEqual([
+      // Only words the collision error, after the holder proof has decided.
+      join('src', 'deployment', 'deploy-engine', 'update-replace', 'create-first.ts'),
       join('src', 'deployment', 'deploy-engine', 'update-replace', 'preflight.ts'),
       join('src', 'deployment', 'replace-resource-targets.ts'),
     ]);
