@@ -10,11 +10,18 @@ export interface RevertVerifiedCounts {
   totalWithheld: number;
   totalUnverified: number;
   totalIntroduced: number;
+  totalRemovalLeft?: number;
 }
 
 export function finishRevertRun(
   tally: RevertTally,
-  { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced }: RevertVerifiedCounts,
+  {
+    totalNotApplied,
+    totalWithheld,
+    totalUnverified,
+    totalIntroduced,
+    totalRemovalLeft = 0,
+  }: RevertVerifiedCounts,
   writeAheadFailedStacks: readonly string[],
   logger: ConsoleLogger
 ): void {
@@ -35,6 +42,8 @@ export function finishRevertRun(
   const summaryParts = [`${totalSucceeded} reverted`];
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
   if (totalWithheld > 0) summaryParts.push(`${totalWithheld} withheld by cdkd`);
+  if (totalRemovalLeft > 0)
+    summaryParts.push(`${totalRemovalLeft} holding another value after a removal was sent again`);
   if (totalUnverified > 0) summaryParts.push(`${totalUnverified} not verified`);
   if (totalIntroduced > 0)
     summaryParts.push(`${totalIntroduced} differ where nothing drifted before`);
@@ -65,7 +74,14 @@ export function finishRevertRun(
     totalWithheld > 0
       ? `${totalWithheld} reverted resource(s) still differ where cdkd withheld a write; each line above names why and the next step.`
       : '';
-  const notDoneSentence = [notAppliedSentence, withheldSentence].filter((t) => t !== '').join(' ');
+  const removalLeftSentence =
+    totalRemovalLeft > 0
+      ? `${totalRemovalLeft} resource(s) hold another value than the recorded one after the revert ` +
+        `sent the last deploy's removal again; each line above names the next step.`
+      : '';
+  const notDoneSentence = [notAppliedSentence, withheldSentence, removalLeftSentence]
+    .filter((t) => t !== '')
+    .join(' ');
   const deletedRefSentence =
     deletedRefRefused > 0
       ? `${deletedRefRefused} resource(s) were refused because their revert names a resource this ` +
@@ -114,7 +130,7 @@ export function finishRevertRun(
     );
   }
 
-  if (totalNotApplied > 0 || totalWithheld > 0) {
+  if (notDoneSentence !== '') {
     throw new PartialFailureError(
       `${notDoneSentence} Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} ` +
         `to see what still differs.`

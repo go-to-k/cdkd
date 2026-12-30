@@ -246,18 +246,18 @@ drift-revert-create-only	2026-12-26T04:34:11Z	PASS	411	verify.sh	PR for #9364 #9
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
 drift-revert-firehose	2026-12-24T11:58:46Z	PASS	1569	verify.sh	PR #9136; rc ok, orph clean
 drift-revert-nested-write-only	2026-12-28T06:39:06Z	PASS	216	verify.sh	PR 9546: rc ok, orph clean
-drift-revert-readback-placeholders	2026-12-30T00:00:00Z	PASS	1361	verify.sh	rc=0 (#9714 phase 16), orph clean
+drift-revert-readback-placeholders	2026-12-30T08:46:25Z	PASS	1598	verify.sh	rc ok, orph clean
 drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
-drift-revert-untouched-list-entries	2026-12-25T17:14:24Z	PASS	160	verify.sh	rc ok, orph clean
+drift-revert-untouched-list-entries	2026-12-30T09:01:05Z	PASS	175	verify.sh	rc ok, orph clean
 drift-revert-vpc	2026-12-30T06:41:11Z	PASS	517	verify.sh	PR 9771 at 76c85efc6d: rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-30T00:00:51Z	PASS	167	verify.sh	rc=0, orph clean
-drift-sdk-unset-keys	2026-12-25T14:38:39Z	PASS	1032	verify.sh	PR 9292 at c04ad7cf4f; rc ok, orph clean
+drift-sdk-unset-keys	2026-12-30T09:38:05Z	PASS	782	verify.sh	rc ok, own bucket, orph clean
 drift-sg-sibling-rules	2026-12-29T23:53:09Z	PASS	950	verify.sh	rc=0 (#9714 phase 6f), orph clean
 drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
-drift-unapplied-update	2026-12-30T04:28:57Z	PASS	255	verify.sh	rc ok, orph clean (us-west-2)
+drift-unapplied-update	2026-12-30T08:58:10Z	PASS	686	verify.sh	rc ok, orph clean
 drift-unread-properties	2026-12-28T02:41:13Z	PASS	758	verify.sh	PR #9542; rc ok, orph clean
 drift-verbatim-readback	2026-12-29T15:56:03Z	PASS	2209	verify.sh	rc ok, orph clean; PR #9689
 drift-vpn-tunnel-options	2026-12-28T17:12:25Z	PASS	1892	verify.sh	PR #9617 sha f9d0325c2 (#9614); rc=0, orph clean
@@ -783,7 +783,7 @@ stateless-replacements	2026-12-30T12:00:22Z	PASS	342	verify.sh	rc ok, orph clean
 stepfunctions	2026-12-24T03:55:10Z	PASS	195	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 stepfunctions-logging	2026-12-02T03:05:27Z	PASS	201	verify.sh	rc ok, orph clean; #7538 removal keep
 stepfunctions-removal-keep	2026-12-05T01:16:27Z	PASS	140	verify.sh	rc ok, destroy 0 errors 0 orphans (6 deleted); Phase 1b removed Level resets to OFF (#7712); pre-fix probe RED at Phase 1b (ALL kept)
-stepfunctions-s3-definition	2026-12-30T08:49:03Z	PASS	75	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
+stepfunctions-s3-definition	2026-12-30T09:48:07Z	PASS	126	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
 stepfunctions-sync-managed-rule	2026-11-29T12:45:51Z	PASS	79	verify.sh	rc ok, orph clean; #7208 full sweep
 stream-delete-redeploy	2026-12-08T13:12:46Z	PASS	1520	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep

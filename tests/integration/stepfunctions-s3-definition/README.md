@@ -27,6 +27,9 @@ backfill (issue #609).
   `definition.asl.yaml`; `MovedMachine` moves from the JSON file to the YAML one
   in the `-c phase=2` redeploy. Step Functions takes JSON only, so cdkd converts
   the text after the substitutions, as CloudFormation does.
+- Issue #9783: `StepFunctionsS3BadStack` holds a state machine whose definition
+  Step Functions refuses. Its role is created in the same deploy, and the deploy
+  still has to fail on the first answer.
 
 ## Assertions (`verify.sh`, real AWS)
 
