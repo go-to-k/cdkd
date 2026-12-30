@@ -130,10 +130,26 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
       ['EvaluatorConfig.CodeBased.LambdaConfig', ['LambdaArn']],
       ['EvaluatorConfig.Derived', ['BaseEvaluatorId', 'ModelConfig']],
       ['EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.LlmAsAJudge', ['Instructions', 'ModelConfig', 'RatingScale']],
       ['EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.LlmAsAJudge.RatingScale.Categorical', ['Definition', 'Label']],
       [
         'EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional',
@@ -2632,7 +2648,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::BedrockAgentCore::Evaluator',
-    '{"EvaluatorConfig":{"CodeBased":{"$":["LambdaConfig"],"LambdaConfig":{"$":["LambdaArn"]}},"Derived":{"$":["BaseEvaluatorId","ModelConfig"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"]},"ResponsesEvaluatorModelConfig":{"$":["ModelId"]}}},"LlmAsAJudge":{"$":["Instructions","ModelConfig","RatingScale"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"]},"ResponsesEvaluatorModelConfig":{"$":["ModelId"]}},"RatingScale":{"Categorical":{"$":["Definition","Label"]},"MultiDimensional":{"$":["DimensionInstruction","DimensionName","DimensionRatingScale"],"DimensionRatingScale":{"Categorical":{"$":["Definition","Label"]},"Numerical":{"$":["Definition","Label","Value"]}}},"Numerical":{"$":["Definition","Label","Value"]}}}},"Tags":{"$":["Key","Value"]}}',
+    '{"EvaluatorConfig":{"CodeBased":{"$":["LambdaConfig"],"LambdaConfig":{"$":["LambdaArn"]}},"Derived":{"$":["BaseEvaluatorId","ModelConfig"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}},"ResponsesEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}}}},"LlmAsAJudge":{"$":["Instructions","ModelConfig","RatingScale"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}},"ResponsesEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}}},"RatingScale":{"Categorical":{"$":["Definition","Label"]},"MultiDimensional":{"$":["DimensionInstruction","DimensionName","DimensionRatingScale"],"DimensionRatingScale":{"Categorical":{"$":["Definition","Label"]},"Numerical":{"$":["Definition","Label","Value"]}}},"Numerical":{"$":["Definition","Label","Value"]}}}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::BedrockAgentCore::Gateway',
@@ -4877,7 +4893,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::Route53Resolver::OutpostResolver', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::Route53Resolver::ResolverEndpoint',
-    '{"IpAddresses":{"$":["SubnetId"]},"Tags":{"$":["Key","Value"]}}',
+    '{"IpAddresses":{"$":["SubnetId"]},"Tags":{"$":["Key","Value"]},"UpdateIpAddresses":{"$":["IpId","Ipv6"]}}',
   ],
   ['AWS::Route53Resolver::ResolverRule', '{"Tags":{"$":["Key","Value"]}}'],
   [

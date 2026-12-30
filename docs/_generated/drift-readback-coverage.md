@@ -214,7 +214,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 A scan of what each read builds, checked against `scripts/drift-readback-members-baseline.ts`. Undecided means that the scan cannot follow the code, not that the member is left out.
 
 - Read back: **5785**
-- Read-only in the schema, or not in the SDK: **70**
+- Read-only in the schema, or not in the SDK: **78**
 - Undecided: **280**
 
 | Type | Left out | Reason |
