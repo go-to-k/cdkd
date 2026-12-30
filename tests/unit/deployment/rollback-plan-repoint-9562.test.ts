@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import { PlanWalk, newVisit } from '../../../src/cli/commands/rollback/preview-walk.js';
 import { PlannedGate } from '../../../src/cli/commands/rollback/preview-left-live.js';
 import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
@@ -1764,6 +1765,16 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           '(nested stack P~C~Done: its revert is decided at run time, so the plan does not preview it)'
         );
         expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
+      });
+
+      it("the overlay takes a row's child preview only when it names the same nested stack", () => {
+        const tree = newVisit();
+        const logger = {} as never;
+        expect(new PlanWalk(true, tree, logger).descend('0|c|A', true, 'P~A')).toBeDefined();
+        const overlay = new PlanWalk(false, tree, logger);
+        expect(overlay.descend('0|c|A', true, 'P~A')?.visit.name).toBe('P~A');
+        expect(overlay.descend('0|c|A', true, 'P~B')).toBeUndefined();
+        expect(overlay.descend('0|c|B', true, 'P~B')).toBeUndefined();
       });
 
       it('a child previewed three times in one run shows and reads its grandchild only under the visit that reverts it', async () => {

@@ -257,12 +257,16 @@ async function mainPlan(s: Scenario): Promise<{ calls: string[]; lines: string[]
   }
 }
 
-const ROW = /^( *)- (?:\([^)]*\)|[a-z][a-z-]*) +(\S+) \(/;
-const CHILD = /^( *)\(?(?:a )?nested stack (\S+?)(?::| replays)(?! its revert is decided at run time)/;
+const ROW = /^( *)- (?:\([^)]*\) +)?(?:[a-z][a-z-]* +)?(\S+) \(/;
+// The generator names every nested stack plainly, so no preview reads `a nested stack whose name`.
+const CHILD = /^( *)\(?nested stack (\S+?)(?::| replays)(?! its revert is decided at run time)/;
+const SEGMENT = /^ *Segment (\d+)\//;
 
-/** A plan's rows and child previews, in order, each with its depth. */
+/** A plan's segments, rows and child previews, in order, each with its depth. */
 function rowsOf(lines: readonly string[]): string[] {
   return lines.flatMap((l) => {
+    const segment = SEGMENT.exec(l);
+    if (segment) return [`segment ${segment[1]}`];
     const row = ROW.exec(l);
     if (row) return [`row ${row[1]!.length} ${row[2]}`];
     const child = CHILD.exec(l);
@@ -314,7 +318,7 @@ async function findings(s: Scenario): Promise<string[]> {
   // Runs where main's walk shows rows, and nested-stack previews, for the walk property to keep.
   const mainRows = rowsOf(main.lines);
   if (mainRows.some((t) => t.startsWith('row '))) stats.walkRows++;
-  if (mainRows.some((t) => t.startsWith('child ') && !t.startsWith('child 0'))) stats.walkChildren++;
+  if (mainRows.some((t) => t.startsWith('child '))) stats.walkChildren++;
   if (mainCalls.some((k) => k.startsWith('S3.getState(S~'))) stats.childReads++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource('))) stats.awsAsks++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource(') && k.includes('-d1,'))) stats.awsDifferent++;
@@ -536,6 +540,33 @@ const SHAPES: Array<[string, string]> = [
     '{"stack":{"nSeg":3,"a":{"seg":0},"b":{"seg":0,"dep":"A"},"r":{"target":"A","custom":false,"place":"failed","seg":2,"moves":"fresh","accepted":true},"held":false,"rows":[null,null,null]},"revertFailed":false}',
   ],
 ];
+
+describe("the walk property's parser", () => {
+  it('reads each row form the plan prints, with its segment and depth', () => {
+    expect(
+      rowsOf([
+        '  Segment 2/2 (no-rollback-failure, run r2):',
+        '  - (decided at run time; if not kept) delete   X (AWS::SNS::Topic)',
+        '  - (decided at run time) Y (AWS::SNS::Topic) — may delete it',
+        '  - revert   C (AWS::CloudFormation::Stack)',
+        '      nested stack S~C replays its own journal:',
+        '      - skip     KA (AWS::SNS::Topic) — already reverted',
+        '      (nested stack S~D: its revert is decided at run time, so the plan does not preview it)',
+        '      (nested stack S~E: no journal record for this run — its revert will FAIL and the segment is kept)',
+        '  - (left as-is) F (AWS::SNS::Topic) — its UPDATE FAILED mid-deploy',
+      ])
+    ).toEqual([
+      'segment 2',
+      'row 2 X',
+      'row 2 Y',
+      'row 2 C',
+      'child 6 S~C',
+      'row 6 KA',
+      'child 6 S~E',
+      'row 2 F',
+    ]);
+  });
+});
 
 describe('the shapes the oracle found (#9562)', () => {
   it.each(SHAPES)('%s', async (_what, json) => {

@@ -8,13 +8,19 @@ type ChildBackend = Pick<S3StateBackend, 'getState' | 'loadRollbackJournal'>;
 
 /** One preview of one stack as main's walk made it: what it read, and each child it previewed. */
 export interface Visit {
+  /** The nested stack this visit previews. */
+  readonly name?: string;
   read?: { state: Promise<unknown>; both: Promise<unknown> };
   readonly rechecks: Map<number, FailedOpPlanItem[]>;
   /** By row of this visit, the child preview main's walk made from it. */
   readonly children: Map<string, Visit>;
 }
 
-export const newVisit = (): Visit => ({ rechecks: new Map(), children: new Map() });
+export const newVisit = (name?: string): Visit => ({
+  ...(name !== undefined && { name }),
+  rechecks: new Map(),
+  children: new Map(),
+});
 
 /**
  * Main's walk (`recording`) reads, asks AWS and descends by main's rules, building a tree of
@@ -33,14 +39,17 @@ export class PlanWalk {
     this.logger = logger;
   }
 
-  /** The walk into a row's child: main's rule in main's walk, the tree's answer in the overlay. */
-  descend(row: string, mainReads: boolean): PlanWalk | undefined {
+  /**
+   * The walk into a row's child: main's rule in main's walk, the tree's answer in the overlay. A
+   * row is its op's logical id: the overlay's view may order a segment's rows otherwise.
+   */
+  descend(row: string, mainReads: boolean, name: string): PlanWalk | undefined {
     if (!this.recording) {
       const child = this.visit.children.get(row);
-      return child && new PlanWalk(false, child, this.logger);
+      return child?.name === name ? new PlanWalk(false, child, this.logger) : undefined;
     }
     if (!mainReads) return undefined;
-    const child = newVisit();
+    const child = newVisit(name);
     this.visit.children.set(row, child);
     return new PlanWalk(true, child, this.logger);
   }
