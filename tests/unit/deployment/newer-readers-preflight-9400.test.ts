@@ -509,6 +509,14 @@ describe("a nested child's plan reads the copies newer rollbacks left live (#976
     });
     expect(lines).toContain('May be REFUSED at run time: Not rolling back this journal segment: the copy of K at k-2');
   });
+  it("marks a segment a newer replacement's new copy UpdateReplacePolicy Retain may keep reads, from the record before its restore", async () => {
+    const replaceX = op('X', { physicalId: 'x-1', previousState: rec('x-0'), reads: ['A'] });
+    const lines = await preview(
+      { segments: [actsOnA, segment('r1', 2, [replaceX])] },
+      { X: rec('x-1', [], { updateReplacePolicy: 'Retain' }) }
+    );
+    expect(lines).toContain('May be REFUSED at run time: Not rolling back this journal segment: the copy of X at x-1');
+  });
 });
 
 describe("a nested child's plan reads the moves its revert would (#9400)", () => {
