@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { deploySentKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
-import { withClassicElbMirrors, withHiddenPolicyNames } from '../../../src/provisioning/cloud-control/elb-classic-mirrors.js';
+import { withClassicElbMirrors } from '../../../src/provisioning/cloud-control/elb-classic-mirrors.js';
 import { recordMirrorSources } from '../../../src/cli/commands/drift/baseline-keys.js';
 import {
   type Bag, type Live, DEFAULT, ELB, PP, app, apply, attach, baselineOf, converge, defined, deploy, detach, driftOf, http, https,
@@ -229,22 +229,84 @@ describe('a change made outside cdkd stays reported', () => {
     expect(withClassicElbMirrors(ELB, sides)['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'k', CookieName: 'k' }, { PolicyName: 'a', CookieName: '***' }]);
   });
 
-  it('hides a cookie list without a baseline while one of its values is unresolved', async () => {
-    const own = port80(app('a', ['80'], SECRET), app('b', []));
-    const live = read(apply(undefined, {}, port80(app('a', ['80'], 'mycookie'), app('b', []))));
-    expect(await driftOf(record(own, own), live)).toEqual([]);
+  it.each([SECRET, '***'])('a record without a baseline compares the policies beside a hidden setting (%s)', async (hidden) => {
+    const of = (value: string, plain = 'c'): Bag => port80(app('a', ['80'], value), app('b', [], plain));
+    const own = of(hidden);
+    const live = (plain?: string): Bag => read(apply(undefined, {}, of('mycookie', plain)));
+    expect(await driftOf(record(own, own), live())).toEqual([]);
+    expect(await driftOf(record(own, own), live('outside'))).toEqual(['AppCookieStickinessPolicy']);
+    const pair = await providerOf({}).canonicalizeDriftPair(ELB, own, live('outside'), own);
+    expect(JSON.stringify(pair)).not.toContain('mycookie');
+    // Beside a policy the template declares at that property itself.
+    const both = { ...port80(app('a', ['80'], hidden)), AppCookieStickinessPolicy: [{ PolicyName: 'k', CookieName: 'k' }] };
+    const now = read(apply(undefined, {}, { ...both, ...port80(app('a', ['80'], 'mycookie')) }));
+    expect(await driftOf(record(both, both), now)).toEqual([]);
   });
 
-  it('hides an attached policy without a baseline while its name is unresolved', async () => {
-    const of = (name: string): Bag => port80(app(name, ['80']), app('b', []));
-    const live = read(apply(undefined, {}, of('mycookie')));
-    expect(await driftOf(record(of(SECRET), of(SECRET)), live)).toEqual([]);
-    // One attached outside is reported, and AWS's names are shown as the reference.
-    const extra: Bag = { ...live, Listeners: [http('80', ['mycookie', 'x'])] };
-    expect(await driftOf(record(of(SECRET), of(SECRET)), extra)).toEqual(['Listeners']);
-    const pair = { baseline: { Listeners: [http('80', [SECRET])] }, aws: extra };
-    const shown = withHiddenPolicyNames(ELB, pair.baseline, pair.aws);
-    expect(shown.aws['Listeners']).toEqual([http('80', [SECRET, SECRET])]);
+  it('a session cookie policy has no setting, and one set outside cdkd is reported', async () => {
+    const own = { Listeners: [http('80', ['session'])], LBCookieStickinessPolicy: [{ PolicyName: 'session' }] };
+    const now = (more: Bag): Bag => ({ Listeners: [http('80', ['session'])], Policies: [], LBCookieStickinessPolicy: [{ PolicyName: 'session', ...more }] });
+    expect(await driftOf(record(own, now({})), now({}))).toEqual([]);
+    expect(await driftOf(record(own, now({})), now({ CookieExpirationPeriod: '60' }))).toEqual(['LBCookieStickinessPolicy']);
+  });
+
+  it.each(['added', 'renamed'])('a policy whose name is a reference is saved by it at the listener: %s', async (how) => {
+    const first = how === 'added' ? port80() : port80(app('st', ['80']));
+    const { live, state } = start(first);
+    const now = read(apply(live, first, port80(app('hidden', ['80']))));
+    const next = await deploy(state, port80(app(SECRET, ['80'])), now);
+    expect((baselineOf(next)['Listeners'] as Bag[])[0]!['PolicyNames']).toEqual([SECRET]);
+    expect(await driftOf(resolved(next, 'hidden'), now)).toEqual([]);
+  });
+
+  it('a policy whose name is a reference is not listed at its own key, nor added beside its value', async () => {
+    const [own, now] = [port80(app(SECRET, ['80'])), read(apply(undefined, {}, port80(app('hidden', ['80']))))];
+    expect(await driftOf(record(own, own), now)).toEqual(['Listeners']);
+    const next = await deploy(record(own, now), { ...own, HealthCheck: { Target: 'TCP:80' } }, now);
+    expect(baselineOf(next)['Listeners']).toEqual(now['Listeners']);
+    const sides = { declared: own, sentFrom: [own], earlier: now, read: now };
+    expect(withClassicElbMirrors(ELB, sides)['Listeners']).toEqual(now['Listeners']);
+  });
+
+  it('a mask gives way to the setting the template has now', async () => {
+    const masked = { ...read(apply(undefined, {}, secretApp('a', 'old'))), AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: '***' }] };
+    const now = read(apply(undefined, {}, secretApp('a', 'plain')));
+    const next = await deploy(record(secretApp('a', '***'), masked), secretApp('a', 'plain'), now);
+    expect(baselineOf(next)['AppCookieStickinessPolicy']).toEqual(now['AppCookieStickinessPolicy']);
+  });
+
+  it('a hidden setting the template declares at the property itself is compared as before', async () => {
+    const own = { ...port80(), AppCookieStickinessPolicy: [{ PolicyName: 'k', CookieName: '***' }] };
+    const now = read(apply(undefined, {}, { ...own, AppCookieStickinessPolicy: [{ PolicyName: 'k', CookieName: 'c' }] }));
+    const pair = await providerOf({}).canonicalizeDriftPair(ELB, own, now, own);
+    expect(pair.aws['AppCookieStickinessPolicy']).toEqual(now['AppCookieStickinessPolicy']);
+  });
+
+  it('a setting changed outside cdkd and accepted stays accepted', async () => {
+    const own = port80(sticky('st', ['80']));
+    const { live } = start(own);
+    live.policies.get('st')!.value = '7';
+    const now = read(live);
+    expect(await driftOf(await deploy(record(own, now), { ...own, HealthCheck: { Target: 'TCP:80' } }, now), now)).toEqual([]);
+  });
+
+  it('a policy detached outside cdkd and accepted is not attached again', async () => {
+    const own = port80(sticky('st', ['80']));
+    const { live, state } = start(own);
+    detach(live, '80', 'st');
+    const now = read(live);
+    // Accept removes the member AWS no longer lists.
+    const accepted: Bag = { ...baselineOf(state), Listeners: [http()] };
+    recordMirrorSources(ELB, accepted, ['Listeners'], now, own);
+    expect(accepted['Listeners']).toEqual([http('80', [])]);
+    expect(await driftOf(record(own, accepted), now)).toEqual([]);
+  });
+
+  it('an accepted baseline has the reference of a setting, never AWS\'s value', () => {
+    const now = read(apply(undefined, {}, secretApp('a', 'mycookie')));
+    const accepted = { ...now };
+    recordMirrorSources(ELB, accepted, ['Listeners'], now, secretApp('a'));
+    expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'a', CookieName: SECRET }]);
   });
 
   it('a reference for a policy name moves to another reference', () => {
@@ -252,14 +314,6 @@ describe('a change made outside cdkd stays reported', () => {
     const at = (name: string): Bag => read(apply(undefined, {}, port80(app(name, ['80']))));
     const sides = { declared: port80(app(two, ['80'])), sentFrom: [port80(app(one, ['80']))], earlier: at(one), read: at(two) };
     expect(withClassicElbMirrors(ELB, sides)['Listeners']).toEqual(at(two)['Listeners']);
-  });
-
-  it('an accepted detachment stays accepted beside a policy kept by name', () => {
-    const { live } = start(secretApp('a', 'c'));
-    detach(live, '80', 'a');
-    const earlier = { ...read(live), Policies: [{ PolicyName: 'x' }] };
-    const sides = { declared: secretApp('a', 'c'), sentFrom: [secretApp('a', 'c')], earlier, read: read(live) };
-    expect(withClassicElbMirrors(ELB, sides)['Listeners']).toEqual(read(live)['Listeners']);
   });
 
   it('a policy name from a reference, in a record without a baseline', async () => {
@@ -272,14 +326,11 @@ describe('a change made outside cdkd stays reported', () => {
     expect(await driftOf(state, read(live))).toEqual(['AppCookieStickinessPolicy', 'Listeners']);
   });
 
-  it.each([['resolved', 'mycookie'], ['not resolved', SECRET]])('a cookie name %s, in a record without a baseline', async (_how, value) => {
-    const own = port80(app('a', ['80'], SECRET));
-    const now = read(apply(undefined, {}, port80(app('a', ['80'], 'mycookie'))));
-    const [template] = [port80(app('a', ['80'], value))];
-    const settled = withClassicElbMirrors(ELB, { declared: own, sentFrom: [], earlier: template, read: now });
-    expect(JSON.stringify(settled['AppCookieStickinessPolicy'] ?? [])).not.toContain('resolve');
-    // Unresolved, the property is not compared: a report would print AWS's value.
-    expect(settled['AppCookieStickinessPolicy']).toEqual(value === SECRET ? undefined : now['AppCookieStickinessPolicy']);
+  it('a resolved cookie name, in a record without a baseline', async () => {
+    const [own, live] = [secretApp('a'), apply(undefined, {}, secretApp('a', 'mycookie'))];
+    expect(await driftOf(record(own, secretApp('a', 'mycookie')), read(live))).toEqual([]);
+    live.policies.get('a')!.value = 'other';
+    expect(await driftOf(record(own, secretApp('a', 'mycookie')), read(live))).toEqual(['AppCookieStickinessPolicy']);
   });
 
   it.each([[SECRET, true], ['c', false]])('an accepted name takes no setting of its policy beside a secret (%s)', async (value, isHidden) => {
@@ -287,12 +338,16 @@ describe('a change made outside cdkd stays reported', () => {
     const from = { ...read(start(port80()).live), Listeners: [http('80', ['x'])], AppCookieStickinessPolicy: [{ PolicyName: 'x', CookieName: 'mycookie' }] };
     const accepted: Bag = { ...from, AppCookieStickinessPolicy: [] };
     recordMirrorSources(ELB, accepted, ['Listeners'], from, own);
-    expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x', ...(!isHidden && { CookieName: 'mycookie' }) }]);
+    expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x', CookieName: isHidden ? '***' : 'mycookie' }]);
     const { live } = start(port80());
     live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'mycookie' });
     attach(live, '80', 'x');
     const state = record({ ...port80(), Tags: [{ Key: 'k', Value: value }] }, { ...accepted, Listeners: read(live)['Listeners'] });
     expect(await driftOf(state, read(live))).toEqual([]);
+    const own2 = { ...recordOf(state).properties, HealthCheck: { Target: 'TCP:80' } };
+    for (const next of [await deploy(state, own2, read(live)), await converge(state, own2, own2, read(live)), await converge(state, own2, own2, read(live), true), await rollBack(state, own2, read(live))]) {
+      expect(baselineOf(next)['AppCookieStickinessPolicy']).toEqual(accepted['AppCookieStickinessPolicy']);
+    }
     live.policies.delete('x');
     detach(live, '80', 'x');
     expect(await driftOf(state, read(live))).toEqual(['AppCookieStickinessPolicy', 'Listeners']);

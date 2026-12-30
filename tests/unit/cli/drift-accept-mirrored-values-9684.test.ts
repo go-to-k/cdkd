@@ -164,23 +164,27 @@ it.each([
   expect(provider.update.mock.calls[0]![3]).toEqual(read('declared'));
 });
 
-it('drift --accept records a policy attached by hand by its name alone beside a secret', async () => {
-  const listener = (names: string[]) => [{ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', PolicyNames: names }];
+it.each(['***', '{{resolve:secretsmanager:s}}'])('drift --accept without a baseline saves no hidden cookie name (%s)', async (hidden) => {
   const seeded = state();
-  const read = { Listeners: listener([]), Policies: [], LBCookieStickinessPolicy: [] };
-  Object.assign(seeded.state.resources['M']!, {
+  const listener = (port: string) => ({ LoadBalancerPort: '80', InstancePort: port, Protocol: 'HTTP' });
+  const { observedProperties: _none, ...rest } = seeded.state.resources['M']!;
+  seeded.state.resources['M'] = {
+    ...rest,
     resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
     properties: {
-      Listeners: [{ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' }],
-      Policies: [{ PolicyName: 'pp', PolicyType: '***', Attributes: [], InstancePorts: [], LoadBalancerPorts: [] }],
+      Listeners: [listener('80')],
+      Policies: [{
+        PolicyName: 'a', PolicyType: 'AppCookieStickinessPolicyType', LoadBalancerPorts: ['80'],
+        Attributes: [{ Name: 'CookieName', Value: hidden }],
+      }],
     },
-    observedProperties: read,
-  });
+  };
   mockGetState.mockResolvedValue(seeded);
   provider.readCurrentState.mockResolvedValue({
-    ...read, Listeners: listener(['x']), AppCookieStickinessPolicy: [{ PolicyName: 'x', CookieName: 'mycookie' }],
+    Listeners: [{ ...listener('81'), PolicyNames: ['a'] }], Policies: [], LBCookieStickinessPolicy: [],
+    AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: 'mycookie' }],
   });
   await runDrift(['--accept', '--yes']);
-  expect(saved().observedProperties!['Listeners']).toEqual(listener(['x']));
-  expect(saved().observedProperties!['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x' }]);
+  expect(JSON.stringify(saved().observedProperties)).toContain('"InstancePort":"81"');
+  expect(JSON.stringify(saved())).not.toContain('mycookie');
 });

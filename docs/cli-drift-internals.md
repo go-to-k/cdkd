@@ -748,7 +748,7 @@ stays drift, except where AWS then holds what the template says. An unfinished
 deploy leaves two gaps: a change at a listener only it added, and a detach that
 puts a listener back to what it held before that deploy. A secret cookie setting
 of `Policies` is kept as the template's reference or mask, never AWS's value, and
-a policy name drift cannot resolve is compared by count. Which other types read one value at two properties is mostly
+is not compared while it is unresolved. Which other types read one value at two properties is mostly
 unmeasured: `scripts/mirrored-values-unmeasured-baseline.txt` lists the candidates.
 
 `--revert` on a Cloud Control routed record sends the template's value at
