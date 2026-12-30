@@ -65,7 +65,7 @@ done                                                               # RIGHT
 
 - A fix round owes the same sweep, over the CODE not the diff's files:
   `grep -rn "<field / helper / message changed>" src/ tests/integration/` —
-  `verify.sh` greps pin wording no unit test sees. A change
+  `verify.sh` pins wording no unit test sees. A change
   REFUSING what it accepted greps `tests/integration/*/{lib,verify.sh}` for the
   property: fixtures deploy malformed values ON PURPOSE.
 - **Count the population BEFORE the fix, assert it afterwards** — a checker's
