@@ -25,7 +25,7 @@ function reversedWhole(op: CompletedOperation, before: ResourceState, planned: b
   return (
     ((planned &&
       fact === undefined &&
-      (op.oldResourceRetained === true ||
+      ((op.oldResourceRetained ?? op.previousState?.updateReplacePolicy === 'Retain') ||
         op.oldResourceMaySurvive === 'kept' ||
         op.oldResourceMaySurvive === 'deferred')) ||
       (fact?.oldCopy === 'readopted' &&
@@ -55,10 +55,10 @@ export function restoredByReplay(
     /** For a plan: what the run proves if each replacement it reverses comes out whole. */
     planned?: boolean | undefined;
     /**
-     * The ids a newer segment left unproven: a copy it kept may still be live beside the record,
-     * which a replacement reversed here says nothing of.
+     * The ids a newer deploy wrote (`writtenByNewer`): a copy it made may still be live beside the
+     * record, which a replacement reversed here says nothing of, whatever proof followed.
      */
-    leftByNewer?: ReadonlySet<string> | undefined;
+    writtenByNewer?: ReadonlySet<string> | undefined;
   } = {}
 ): RestoredRecords {
   const planned = opts.planned === true;
@@ -73,7 +73,7 @@ export function restoredByReplay(
       before !== undefined &&
       // A replacement that took the old id does not tell the two copies apart.
       ((op.wasReplaced !== true && !isReplacementOp(op)) ||
-        (opts.leftByNewer?.has(logicalId) !== true && reversedWhole(op, before, planned))) &&
+        (opts.writtenByNewer?.has(logicalId) !== true && reversedWhole(op, before, planned))) &&
       record.physicalId === before.physicalId &&
       record.resourceType === before.resourceType &&
       deepEqual(record.properties, before.properties) &&
@@ -86,22 +86,44 @@ export function restoredByReplay(
   return out;
 }
 
+/**
+ * Every id a deploy newer than `segment` wrote, proven put back or not: what the pops carried onto
+ * it, and the ops of `newer`, the segments above it not removed yet.
+ */
+export function writtenByNewer(
+  segment: Pick<RollbackJournalSegment, 'supersededLogicalIds'>,
+  newer: readonly Pick<RollbackJournalSegment, 'operations' | 'failedOperations'>[]
+): Set<string> {
+  return new Set([
+    ...(segment.supersededLogicalIds ?? []),
+    ...newer.flatMap((n) =>
+      [...n.operations, ...(n.failedOperations ?? [])].map((op) => op.logicalId)
+    ),
+  ]);
+}
+
 /** The newer ids of each segment `cdkd rollback` replays, newest first, as the pops carry them on disk. */
 export function newerIdsWalk(records: Readonly<Record<string, ResourceState>>): {
   of(segment: RollbackJournalSegment): Set<string>;
+  /** Every id a deploy newer than `segment` wrote (`writtenByNewer`), this run's pops included. */
+  written(segment: RollbackJournalSegment): Set<string>;
   /** `newerIds`: what `of` answered before `segment` was replayed. */
   popped(segment: RollbackJournalSegment, newerIds: ReadonlySet<string>): void;
 } {
   let left = NOTHING_NEWER;
+  const poppedSegments: RollbackJournalSegment[] = [];
+  const written = (segment: RollbackJournalSegment) => writtenByNewer(segment, poppedSegments);
   return {
     of: (segment) => newerIdsOf(segment, left, records),
+    written,
     popped: (segment, newerIds) => {
       left = newerIdsLeftBy(
         segment,
         newerIds,
         left,
-        restoredByReplay(segment, records, records, { leftByNewer: newerIds })
+        restoredByReplay(segment, records, records, { writtenByNewer: written(segment) })
       );
+      poppedSegments.push(segment);
     },
   };
 }

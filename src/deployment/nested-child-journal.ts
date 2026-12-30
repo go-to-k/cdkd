@@ -10,7 +10,7 @@ import type { RestoredRecords } from '../types/rollback-journal.js';
 import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
 import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER, stillRestored } from '../state/newer-ids.js';
-import { restoredByReplay } from './rollback-executor/restored-records.js';
+import { restoredByReplay, writtenByNewer } from './rollback-executor/restored-records.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -868,12 +868,18 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      const all = journal?.segments ?? [];
+      const at = all.indexOf(segment);
+      const written = writtenByNewer(segment, [
+        ...segments.slice(s + 1),
+        ...(at < 0 ? [] : all.slice(at + 1)),
+      ]);
       restoredNow.set(
         segment,
-        restoredByReplay(segment, stateResources, stateResources, { leftByNewer: newerIds })
+        restoredByReplay(segment, stateResources, stateResources, { writtenByNewer: written })
       );
       if (!(await keepRetained(segment))) failures++;
-      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources, newerIds))) {
+      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources, written))) {
         failures++;
       }
       if (failures > 0) break;

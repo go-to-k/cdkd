@@ -510,6 +510,22 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
       Object.hasOwn(restoredByReplay({ operations: [o] }, { Q: before }, { Q: before }, { planned: true }), 'Q');
     expect(planned(op({ reversal: undefined }))).toBe(true);
     expect(planned(op({ reversal: undefined, oldResourceMaySurvive: undefined, oldResourceRetained: true }))).toBe(true);
+    // An older journal without the flag: the run re-adopts by the old record's policy.
+    const retainOld = { ...before, updateReplacePolicy: 'Retain' } as ResourceState;
+    expect(
+      Object.hasOwn(
+        restoredByReplay(
+          { operations: [op({ reversal: undefined, oldResourceMaySurvive: undefined, previousState: retainOld })] },
+          { Q: retainOld },
+          { Q: retainOld },
+          { planned: true }
+        ),
+        'Q'
+      )
+    ).toBe(true);
+    expect(
+      planned(op({ reversal: undefined, oldResourceMaySurvive: undefined, oldResourceRetained: false, previousState: retainOld }))
+    ).toBe(false);
     expect(planned(op({ reversal: undefined, oldResourceMaySurvive: undefined }))).toBe(false);
     expect(planned(op({ reversal: undefined, oldResourceMaySurvive: 'unconfirmed' }))).toBe(false);
     expect(planned(op({ reversal: { newCopy: 'retained', oldCopy: 'readopted' } }))).toBe(false);
@@ -517,9 +533,9 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     expect(planned(op())).toBe(true);
   });
 
-  it('proves nothing of an id a newer segment left: its kept copy may still be live', () => {
+  it('proves no replacement of an id a newer deploy wrote: its kept copy may still be live', () => {
     const ids = (left: ReadonlySet<string>): string[] =>
-      Object.keys(restoredByReplay({ operations: [op()] }, { Q: before }, { Q: before }, { leftByNewer: left }));
+      Object.keys(restoredByReplay({ operations: [op()] }, { Q: before }, { Q: before }, { writtenByNewer: left }));
     expect(ids(new Set(['Q']))).toEqual([]);
     expect(ids(new Set(['Other']))).toEqual(['Q']);
     // Three segments: the newest kept its new queue live, the middle one reversed its own whole.
@@ -532,6 +548,25 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     walk.popped(newest, walk.of(newest));
     walk.popped(middle, walk.of(middle));
     expect([...walk.of(oldest)]).toContain('Q');
+  });
+
+  it('keeps a newer kept copy binding past an in-place revert between the two replacements', () => {
+    const seg = (timestamp: number, o: CompletedOperation): RollbackJournalSegment =>
+      ({ timestamp, reason: 'no-rollback-failure', initialDeploy: false, operations: [o] }) as RollbackJournalSegment;
+    const newest = seg(4, op({ physicalId: 'q-c', previousState: { ...before, physicalId: 'q-new' }, reversal: { newCopy: 'retained', newCopyId: 'q-c', oldCopy: 'readopted' } }));
+    const inPlace = seg(3, { logicalId: 'Q', changeType: 'UPDATE', resourceType: QUEUE, physicalId: 'q-new', previousState: { ...before, physicalId: 'q-new' } });
+    const replaced = seg(2, op());
+    const oldest = seg(1, op({ physicalId: 'q-old', previousState: { ...before, physicalId: 'q-0' }, reversal: undefined }));
+    // Each replay leaves the record as its segment found it.
+    const records: Record<string, ResourceState> = { Q: { ...before, physicalId: 'q-c' } };
+    const walk = newerIdsWalk(records);
+    for (const segment of [newest, inPlace, replaced]) {
+      const newerIds = walk.of(segment);
+      records['Q'] = segment.operations[0]!.previousState!;
+      walk.popped(segment, newerIds);
+    }
+    expect([...walk.of(oldest)]).toContain('Q');
+    expect([...walk.written(oldest)].sort()).toEqual(['Q']);
   });
 
   it('proves nothing when the same segment also failed on it', () => {

@@ -670,8 +670,8 @@ export function recreatedCopiesSaver(
     moves: RevisionMoves,
     segment: LoadedSegment,
     records: Record<string, ResourceState>,
-    /** What newer segments left unproven (`restoredByReplay`'s `leftByNewer`). */
-    leftByNewer?: ReadonlySet<string>
+    /** Every id a newer deploy wrote (`writtenByNewer`). */
+    writtenByNewer?: ReadonlySet<string>
   ): Promise<boolean>;
   /**
    * Pop `segment`, carrying the moves, the regenerated secrets and what it left in the record to the
@@ -682,7 +682,7 @@ export function recreatedCopiesSaver(
     moves: RevisionMoves,
     segment: LoadedSegment,
     records: Record<string, ResourceState>,
-    leftByNewer?: ReadonlySet<string>
+    writtenByNewer?: ReadonlySet<string>
   ): Promise<void>;
 } {
   let at:
@@ -707,12 +707,12 @@ export function recreatedCopiesSaver(
           logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
       );
     },
-    markLeft: async (moves, segment, records, leftByNewer) => {
+    markLeft: async (moves, segment, records, writtenByNewer) => {
       if (state.declined()) return true;
       const leftCopies = takeLeftCopies(moves, segment, records);
       // An absent `leftCopies` says the segment never ran here: `{}` is written to say it did.
       const saved = segment.leftCopies;
-      const restored = restoredByReplay(segment, records, records, { leftByNewer });
+      const restored = restoredByReplay(segment, records, records, { writtenByNewer });
       if (
         saved !== undefined &&
         sameHeldCopies(leftCopies, saved) &&
@@ -733,14 +733,14 @@ export function recreatedCopiesSaver(
         return false;
       }
     },
-    pop: async (popper, moves, segment, records, leftByNewer) => {
+    pop: async (popper, moves, segment, records, writtenByNewer) => {
       const left = takeLeftCopies(moves, segment, records);
       await popper.popRollbackJournalSegment(
         stackName,
         region,
         movesRecord(moves),
         regeneratedSecretsSoFar(),
-        ...leftArguments(left, restoredByReplay(segment, records, records, { leftByNewer }))
+        ...leftArguments(left, restoredByReplay(segment, records, records, { writtenByNewer }))
       );
     },
   };

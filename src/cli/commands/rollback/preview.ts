@@ -1,5 +1,8 @@
 import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER } from '../../../state/newer-ids.js';
-import { restoredByReplay } from '../../../deployment/rollback-executor/restored-records.js';
+import {
+  restoredByReplay,
+  writtenByNewer,
+} from '../../../deployment/rollback-executor/restored-records.js';
 import {
   childFailedOpLeftWarning,
   nestedChildFailedOps,
@@ -295,14 +298,15 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       markPlannedLeft(moves, plan, held, planStateView, segment);
     }
     // What a row the run decides leaves is not known here.
+    const written = writtenByNewer(segment, journal.segments.slice(s + 1));
     const restored = undecided
       ? {}
-      : restoredByReplay(segment, planStateView, planStateView, { leftByNewer: newerIds });
+      : restoredByReplay(segment, planStateView, planStateView, { writtenByNewer: written });
     const restoredIfWhole = undecided
       ? {}
       : restoredByReplay(segment, planStateView, planStateView, {
           planned: true,
-          leftByNewer: sureIds,
+          writtenByNewer: written,
         });
     popped = newerIdsLeftBy(segment, newerIds, popped, restored);
     poppedIfWhole = newerIdsLeftBy(segment, sureIds, poppedIfWhole, restoredIfWhole);
@@ -711,13 +715,15 @@ export async function previewNestedChildRevert(
         );
       if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
       if (!parentUndecided && !CHILD_UNDECIDED.has(revisionMoves)) {
+        const all = journal?.segments ?? [];
+        const written = writtenByNewer(segments[s]!, all.slice(all.indexOf(segments[s]!) + 1));
         planned.set(
           segments[s]!.timestamp,
-          restoredByReplay(segments[s]!, view, view, { leftByNewer: newerIds })
+          restoredByReplay(segments[s]!, view, view, { writtenByNewer: written })
         );
         plannedIfWhole.set(
           segments[s]!.timestamp,
-          restoredByReplay(segments[s]!, view, view, { planned: true, leftByNewer: sureIds })
+          restoredByReplay(segments[s]!, view, view, { planned: true, writtenByNewer: written })
         );
       }
     }
