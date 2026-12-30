@@ -49,7 +49,7 @@ STATE="$(mktemp)"
 
 # The REST stage's access log needs the account-wide API Gateway logging role. Use the account's own
 # while it exists; other runs share the setting.
-LOG_ROLE="cdkd-integ-drift-nested-unset-api-log"
+LOG_ROLE="cdkd-integ-drift-nested-unset-api-log-${REGION}"
 LOG_ROLE_POLICY="arn:aws:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs"
 account_log_role() {
   aws apigateway get-account --region "${REGION}" --query cloudwatchRoleArn --output text
@@ -68,8 +68,8 @@ set_account_log_role() { # usage: set_account_log_role <arn-or-empty>
 ensure_log_role() {
   local now arn
   now="$(account_log_role)"
-  if [ "${now}" != "None" ] && [ "${now##*/}" != "${LOG_ROLE}" ] \
-    && aws iam get-role --role-name "${now##*/}" >/dev/null 2>&1; then
+  # Only a not-found answer means the role is gone; any other failure stops the run.
+  if [ "${now}" != "None" ] && ! gone_probe aws iam get-role --role-name "${now##*/}"; then
     return 0
   fi
   arn="$(aws iam create-role --role-name "${LOG_ROLE}" --query Role.Arn --output text --assume-role-policy-document \
@@ -78,10 +78,10 @@ ensure_log_role() {
   set_account_log_role "${arn}"
 }
 drop_log_role() {
-  aws iam get-role --role-name "${LOG_ROLE}" >/dev/null 2>&1 || return 0
-  case "$(account_log_role)" in
-    *":role/${LOG_ROLE}") set_account_log_role "" || return 1 ;;
-  esac
+  local now
+  if gone_probe aws iam get-role --role-name "${LOG_ROLE}"; then return 0; fi
+  now="$(account_log_role)" || return 1
+  if [ "${now##*/}" = "${LOG_ROLE}" ]; then set_account_log_role "" || return 1; fi
   aws iam detach-role-policy --role-name "${LOG_ROLE}" --policy-arn "${LOG_ROLE_POLICY}" || true
   aws iam delete-role --role-name "${LOG_ROLE}"
 }
