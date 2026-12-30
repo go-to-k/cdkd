@@ -530,20 +530,6 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason: 'the stored baselines of the journal and of the state, mixed by key and tag, with the declared tags where neither read them (#9634, #9665)',
   },
   {
-    file: 'src/deployment/rollback-executor/revision-readers.ts',
-    fn: 'readersToRepoint',
-    count: 1,
-    kind: 'stored-rewrite',
-    reason: 'a stored baseline whose recorded revision ids are replaced by the ones that exist now',
-  },
-  {
-    file: 'src/deployment/rollback-executor/revision-readers.ts',
-    fn: 'withRevisionReaderProperties',
-    count: 1,
-    kind: 'stored-rewrite',
-    reason: "the journal's stored baseline whose recorded revision ids are replaced by the ones that exist now",
-  },
-  {
     file: 'src/provisioning/unread-keys.ts',
     fn: 'putDeclaredTagsWhereNeverRead',
     count: 1,

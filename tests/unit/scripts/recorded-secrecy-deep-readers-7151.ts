@@ -76,7 +76,15 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a member spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9714)',
   },
-  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(memberOf(bag, key))': {
+  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(merged[key])': {
+    count: 1,
+    why: 'a property that holds a mask keeps the baseline as it is; a wrong yes leaves the names of a policy the rollback moved (go-to-k/cdkd#9867)',
+  },
+  'src/provisioning/cloud-control/elb-classic-mirrors.ts#settledListeners#[...inBaseline].some(mentionsMask)': {
+    count: 1,
+    why: 'a masked policy name can be any of the names a listener lists, so none is taken for stale; a wrong yes keeps the baseline as it is (go-to-k/cdkd#9867)',
+  },
+  'src/deployment/unsent-members.ts#newerMembersOf#mentionsMask(memberOf(bag, key))': {
     count: 1,
     why: 'two redacted baselines are not mixed inside a property that holds a mask in either; a wrong yes keeps the older one whole (go-to-k/cdkd#9714)',
   },

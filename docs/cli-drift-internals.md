@@ -735,6 +735,18 @@ carries any drift; where it declares the member alone, the top-level value is
 the one dropped. A side that holds the member without its top-level value,
 which AWS never returns, is an older record's stale copy and drops it too.
 
+A Classic ELB does this with list entries (`cloud-control/elb-classic-mirrors.ts`,
+go-to-k/cdkd#9867): `Listeners[].PolicyNames` names every attached policy, also
+one that `Policies[].LoadBalancerPorts` attached; a cookie policy of `Policies`
+is listed under `LBCookieStickinessPolicy` or `AppCookieStickinessPolicy`; and
+ELB adds its default SSL policy to `Policies` once a listener has TLS. Nothing
+is dropped here. The baseline follows what a deploy or a rollback attached and
+detached, and the comparison settles an older record the same way: a name the
+template defines but does not attach there, and neither does AWS, or whose policy
+neither the baseline nor AWS lists, is stale. A policy attached, detached or replaced outside cdkd
+stays drift. Which other types read one value at two properties is mostly
+unmeasured: `scripts/mirrored-values-unmeasured-baseline.txt` lists the candidates.
+
 `--revert` on a Cloud Control routed record sends the template's value at
 every write-only position (`revertWriteOnlyResendNames` /
 `withDeclaredWriteOnlyValues` in `drift/revert-write-only.ts`,

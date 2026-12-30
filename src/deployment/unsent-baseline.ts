@@ -15,10 +15,12 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
 import {
   mirroredTopLevelValues,
   repickedMembers,
+  withMirroredEntries,
   withMirroredMembers,
 } from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
@@ -48,6 +50,15 @@ const ACCESS_KEYS: readonly string[] = [
   'ResourcePolicy',
 ];
 
+/** Where AWS lists a policy the template declares, or attaches, at another property. */
+const POLICY_LIST_KEYS: Readonly<Record<string, readonly string[]>> = {
+  [CLASSIC_ELB_RESOURCE_TYPE]: [
+    'Policies',
+    'LBCookieStickinessPolicy',
+    'AppCookieStickinessPolicy',
+  ],
+};
+
 /** The undeclared keys to keep. AWS may move any other with a value the write sent. */
 export function keptUndeclaredKeys(resourceType: string, declared: Bag | undefined): string[] {
   return [
@@ -55,6 +66,7 @@ export function keptUndeclaredKeys(resourceType: string, declared: Bag | undefin
     ...undeclaredEmptyComparedDriftKeys(resourceType),
     ...Object.keys(propertyScrutinies(resourceType)),
     ...ACCESS_KEYS,
+    ...(POLICY_LIST_KEYS[resourceType] ?? []),
   ].filter((key) => !hasOwnKey(declared ?? {}, key));
 }
 
@@ -244,33 +256,37 @@ type UnsentArgs = ExpectedBaselineArgs & { provider: ResourceProvider; unsent: B
 /** `record` carries the earlier baseline's markers, with the template's properties. */
 export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
   const { resourceType } = given.record;
-  const declared = given.record.properties ?? {};
+  const template = given.record.properties ?? {};
   // A member is looked up in the template by the changed path, so both bags take its keys.
   const args = {
     ...given,
-    read: alignMapKeys(resourceType, declared, given.read),
-    unsent: alignMapKeys(resourceType, declared, given.unsent),
+    read: alignMapKeys(resourceType, template, given.read),
+    unsent: alignMapKeys(resourceType, template, given.unsent),
   };
   const { read } = args;
+  const own = { earlier: template, read };
+  const declared = withMirroredEntries(resourceType, template, [], own, args.keys ?? new Set());
   const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
   const sentFrom = args.sentFrom ?? [];
   const mirrored = [
-    ...((await args.provider.getMirroredMembers?.(resourceType, declared, sentFrom, read)) ?? []),
-    ...mirroredTopLevelValues(resourceType, declared, sentFrom),
+    ...((await args.provider.getMirroredMembers?.(resourceType, template, sentFrom, read)) ?? []),
+    ...mirroredTopLevelValues(resourceType, template, sentFrom),
     ...repickedMembers(given.record, [...sentFrom, ...(args.sentSince ?? [])]),
   ];
-  const unsent = withMirroredMembers(
-    earlier,
-    read,
-    mirrored,
-    new Set(
-      [...(args.keys ?? [])].filter(
-        (key) =>
-          args.byTemplate?.(key) !== true &&
-          !secretBearingKey(args.record, read, key) &&
-          !secretBearingKey(args.record, earlier, key)
-      )
+  const comparable = new Set(
+    [...(args.keys ?? [])].filter(
+      (key) =>
+        args.byTemplate?.(key) !== true &&
+        !secretBearingKey(args.record, read, key) &&
+        !secretBearingKey(args.record, earlier, key)
     )
+  );
+  const unsent = withMirroredEntries(
+    resourceType,
+    template,
+    sentFrom,
+    { earlier: withMirroredMembers(earlier, read, mirrored, comparable), read },
+    comparable
   );
   const record = { ...args.record, observedProperties: unsent };
   // A mask cannot be compared with AWS's value, so only the template decides there.
