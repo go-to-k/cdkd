@@ -855,3 +855,111 @@ describe("the parent's plan hands each child's moves from one parent segment to 
   });
 });
 
+
+describe('newerReaderHit: a newer failed update the run leaves (#9838)', () => {
+  const withFailed = (
+    operations: CompletedOperation[],
+    state: Record<string, ResourceState>,
+    failedNewer: Record<string, string[]>,
+    orphans: string[] = [],
+    orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>
+  ) =>
+    newerReaderHit({
+      operations,
+      failedOperations: [],
+      stateResources: state,
+      newerIds: new Set(Object.keys(failedNewer)),
+      orphanLogicalIds: new Set(orphans),
+      moves: new Map(),
+      orphanedReaders,
+      failedNewer: new Map(Object.entries(failedNewer)),
+    });
+
+  it('refuses a call on the failed record itself, naming --revert-failed', () => {
+    const state = { T: rec('t') };
+    const found = withFailed([inPlace('T', 't')], state, { T: [] });
+    expect(found).toEqual({ reader: 'T', target: 'T', failed: true });
+    const message = newerReaderRefusal(found!, 'S', false).message;
+    expect(message).toContain('`cdkd rollback S --revert-failed`');
+    expect(message).toContain('Nothing was changed');
+    expect(newerReaderRefusal(found!, 'S/Child', true).message).toContain(
+      "top-level stack's rollback with --revert-failed"
+    );
+    // Without that failed update the same revert runs.
+    expect(withFailed([inPlace('T', 't')], state, {})).toBeUndefined();
+  });
+
+  it('walks what the failed update read, beside what its record says', () => {
+    const state = { A: rec('a'), T: rec('t') };
+    expect(withFailed([inPlace('A', 'a')], state, { T: ['A'] })).toEqual({
+      reader: 'T',
+      target: 'A',
+    });
+    expect(withFailed([inPlace('A', 'a')], state, { T: [] })).toBeUndefined();
+  });
+
+  it("walks it even where this segment's op finds it already done: its record is not what AWS holds", () => {
+    const state = {
+      A: rec('a'),
+      T: rec('t', [], { properties: { DisplayName: 'T-before' } }),
+    };
+    expect(withFailed([inPlace('A', 'a'), inPlace('T', 't')], state, { T: ['A'] })).toEqual({
+      reader: 'T',
+      target: 'A',
+    });
+  });
+
+  it('not a revert held behind an --orphaned replacement: it sends nothing', () => {
+    const state = { R: rec('r-new'), T: rec('t', ['R']) };
+    const replaceR = op('R', { physicalId: 'r-new', previousState: rec('r-old'), wasReplaced: true });
+    const heldT = inPlace('T', 't', {
+      previousState: rec('t', ['R'], { properties: { DisplayName: 'T-before' } }),
+    });
+    expect(withFailed([replaceR, heldT], state, { T: [] }, ['R'])).toBeUndefined();
+    expect(withFailed([replaceR, heldT], state, { T: [] })).toEqual({
+      reader: 'T',
+      target: 'T',
+      failed: true,
+    });
+  });
+
+  it('not a create whose delete an --orphan reader holds: the copy and its record stay', () => {
+    const state = { O: rec('o', ['T']), T: rec('t') };
+    const createT = op('T', { changeType: 'CREATE', physicalId: 't' });
+    const holds = new Map([['O', new Set(['T'])]]);
+    expect(withFailed([createT], state, { T: [] }, ['O'], holds)).toBeUndefined();
+    expect(withFailed([createT], state, { T: [] })).toEqual({
+      reader: 'T',
+      target: 'T',
+      failed: true,
+    });
+  });
+});
+
+describe('newerReaderHit: an --orphan reader behind a moved id (#9838)', () => {
+  const replace = (id: string, deps: string[] = []) =>
+    op(id, { physicalId: `${id}-new`, previousState: rec(`${id}-old`, deps), wasReplaced: true });
+
+  it('an --orphan replacement moves nothing a held reader reads', () => {
+    const state = { A: rec('A-new'), C: rec('c', ['A']), O: rec('o', ['C']) };
+    const createC = op('C', { changeType: 'CREATE', physicalId: 'c' });
+    const holds = new Map([['O', new Set(['C'])]]);
+    // A moves: the held create C is repointed to A's old copy, a change under O.
+    expect(hit([replace('A'), createC], state, ['O'], [], new Map(), ['O'], holds)).toEqual({
+      reader: 'O',
+      target: 'C',
+    });
+    // A is --orphan: its copy stays, so nothing repoints C.
+    expect(
+      hit([replace('A'), createC], state, ['O'], [], new Map(), ['O', 'A'], holds)
+    ).toBeUndefined();
+  });
+
+  it("a held replacement's record goes back to its old copy: nothing repoints it", () => {
+    const state = { A: rec('A-new'), B: rec('B-new', ['A']), O: rec('o', ['B']) };
+    const holds = new Map([['O', new Set(['B'])]]);
+    expect(
+      hit([replace('A'), replace('B', ['A'])], state, ['O'], [], new Map(), ['O'], holds)
+    ).toBeUndefined();
+  });
+});

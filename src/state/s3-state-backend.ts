@@ -848,9 +848,10 @@ export class S3StateBackend {
     secrets?: Iterable<string>,
     held?: HeldCopies,
     restored?: RestoredRecords,
-    copies?: Parameters<typeof popRollbackJournalSegment>[6]
+    copies?: Parameters<typeof popRollbackJournalSegment>[6],
+    leftFailed?: Parameters<typeof popRollbackJournalSegment>[7]
   ): Promise<number> {
-    const left = [held, restored, copies] as const;
+    const left = [held, restored, copies, leftFailed] as const;
     return popRollbackJournalSegment.call(this, stack, region, moves, secrets, ...left);
   }
 

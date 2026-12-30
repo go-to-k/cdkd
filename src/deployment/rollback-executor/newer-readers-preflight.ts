@@ -19,6 +19,7 @@ import {
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
 import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
+import { heldBehind, orphanedReplacements } from './unrestored-replacements.js';
 import type {
   CompletedOperation,
   FailedOpActionKind,
@@ -80,6 +81,8 @@ export interface NewerReaderHit {
   target: string;
   /** Set when `reader` is a copy a newer segment's rollback left in AWS and state names nowhere. */
   copy?: { physicalId: string; resourceType: string };
+  /** Set when `reader` is `target`, whose newer failed update this run leaves as AWS holds it. */
+  failed?: true;
 }
 
 /**
@@ -101,6 +104,11 @@ export function newerReaderHit(args: {
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
   /** The copies a policy left live that this segment must not change the reads of (`copiesBeside`). */
   leftLive?: readonly LeftLiveReaderCopy[];
+  /**
+   * The newer failed ops this run leaves as AWS holds them (`failedNewerOf`), with what each one's
+   * template read: AWS may hold those reads, whatever the record says (#9838).
+   */
+  failedNewer?: ReadonlyMap<string, readonly string[]>;
 }): NewerReaderHit | undefined {
   const { stateResources } = args;
   const leftLive = args.leftLive ?? [];
@@ -133,18 +141,41 @@ export function newerReaderHit(args: {
   const acting = new Map<string, Exclude<Act, 'none'>>();
   // What a copy outside state may read: any act that sends AWS a call (a policy restore sends none).
   const sending = new Set<string>();
-  const note = (id: string, act: Act, sends = act !== 'none') => {
+  // The ids an op of this segment sends a call for. A revert reading an `--orphan` copy waits.
+  const sent = new Set<string>();
+  const note = (id: string, act: Act, sends = act !== 'none', waits = false) => {
     if (act !== 'none') acting.set(id, acting.get(id) === 'change' ? 'change' : act);
     if (sends) sending.add(id);
+    if (sends && !waits) sent.add(id);
   };
+  // A revert naming the old copy of an `--orphan`ed replacement waits, as the replay's (#9401).
+  const unrestored = orphanedReplacements(args.operations, stateResources, orphans);
+  const waitsBehind = (op: CompletedOperation | FailedOperation): boolean =>
+    heldBehind(op.previousState, op.logicalId, unrestored) !== undefined;
+  // A create's drop an `--orphan` reader holds keeps the copy and its record; a replacement's
+  // still moves the record back to the old copy.
+  const heldDrops = new Set(
+    [...(args.orphanedReaders ?? [])].flatMap(([reader, held]) =>
+      [...held].filter((id) => id !== reader)
+    )
+  );
   for (const op of operations) {
     const verdict = verdictOf(op);
-    note(op.logicalId, ACT[verdict], ACT[verdict] !== 'none' && verdict !== 'restore-policies');
+    const waits =
+      (op.changeType === 'CREATE' && ACT[verdict] === 'drop' && heldDrops.has(op.logicalId)) ||
+      waitsBehind(op);
+    note(
+      op.logicalId,
+      ACT[verdict],
+      ACT[verdict] !== 'none' && verdict !== 'restore-policies',
+      waits
+    );
   }
   // The failed-op pass takes no `--orphan` hold: its drop counts as a change, which none stops.
   for (const op of args.failedOperations) {
     const act = ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)];
-    note(op.logicalId, act === 'drop' ? 'change' : act);
+    const kind = act === 'drop' ? 'change' : act;
+    note(op.logicalId, kind, kind !== 'none', waitsBehind(op));
   }
   // A record reading an id any op of this segment names may be sent a repoint, which no op
   // journals and no verdict predicts (a re-create, a reversal a re-run finds done): every one.
@@ -154,15 +185,34 @@ export function newerReaderHit(args: {
   }
   // A held drop of a record that reads an id a replacement's op moves still repoints it to the
   // copy the rollback keeps (#9838): a change under an `--orphan` reader, which no hold stops.
+  const failedNewer = args.failedNewer ?? new Map<string, readonly string[]>();
+  // What a record reads: its dependencies, and a newer failed update's template reads.
+  const readsOfRecord = (id: string): string[] => [
+    ...new Set([
+      ...stringDependencies(stateResources[id]?.dependencies),
+      ...(failedNewer.get(id) ?? []),
+    ]),
+  ];
+  // An `--orphan` id, an op this segment leaves, or a revert held behind one moves nothing.
   const moved = new Set([
     ...operations
       .filter((op) => op.wasReplaced === true || isReplacementOp(op))
+      .filter((op) => ACT[verdictOf(op)] !== 'none' && !waitsBehind(op))
       .map((op) => op.logicalId),
     ...args.failedOperations
-      .filter((op) => op.replacedPhysicalId !== undefined)
+      .filter((op) => op.replacedPhysicalId !== undefined && !waitsBehind(op))
       .map((op) => op.logicalId),
   ]);
+  for (const id of orphans) moved.delete(id);
+  // A held create, or a revert held behind an `--orphan`ed replacement, keeps its record on the new
+  // copy, which a repoint then changes; a held replacement's record goes back to the old copy.
+  const keepsRecord = new Set(
+    operations
+      .filter((op) => op.changeType === 'CREATE' || waitsBehind(op))
+      .map((op) => op.logicalId)
+  );
   const repointed = (id: string): boolean =>
+    keepsRecord.has(id) &&
     stringDependencies(stateResources[id]?.dependencies).some(
       (dep) => dep !== id && moved.has(dep)
     );
@@ -181,13 +231,20 @@ export function newerReaderHit(args: {
     }
   }
   if (acting.size === 0 || args.newerIds.size === 0) return undefined;
+  // Without `--revert-failed` the run keeps a newer failed update as AWS holds it: an older
+  // segment's call on that resource would revert it silently.
+  for (const id of [...failedNewer.keys()].sort()) {
+    if (Object.hasOwn(stateResources, id) && sent.has(id)) {
+      return { reader: id, target: id, failed: true };
+    }
+  }
   // `orphanReaders` keeps a copy from being dropped, never from a change: an `--orphan` reader is
   // left out only while every act on what it reads here is a drop the run holds.
   const heldForOrphan = (id: string): boolean => {
     const held = args.orphanedReaders?.get(id);
     return (
       held !== undefined &&
-      stringDependencies(stateResources[id]?.dependencies).every((dep) => {
+      readsOfRecord(id).every((dep) => {
         const act = acting.get(dep);
         return act === undefined || (act === 'drop' && held.has(dep) && !repointed(dep));
       })
@@ -197,7 +254,11 @@ export function newerReaderHit(args: {
   // older deploy's, whose own dependencies this segment's ordering already serves.
   const unowned = new Set(
     [...args.newerIds].filter(
-      (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
+      (id) =>
+        Object.hasOwn(stateResources, id) &&
+        !heldForOrphan(id) &&
+        // A failed update's record says nothing of what AWS holds.
+        (failedNewer.has(id) || !owned(id))
     )
   );
   const reachedFrom = new Map<string, string>();
@@ -209,7 +270,7 @@ export function newerReaderHit(args: {
   while (queue.length > 0) {
     const id = queue.shift()!;
     const reader = reachedFrom.get(id)!;
-    for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
+    for (const dep of readsOfRecord(id)) {
       if (dep !== reader && acting.has(dep)) return { reader, target: dep };
       if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
       reachedFrom.set(dep, reader);
@@ -307,6 +368,7 @@ export function newerReaderRefusal(
   stackName: string,
   nestedChild: boolean
 ): CdkdError {
+  if (hit.failed === true) return failedNewerRefusal(hit.reader, stackName, nestedChild);
   const reader =
     hit.copy === undefined
       ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}, which this segment's rollback would change while that newer resource may still read what the newer deploy left. `
@@ -319,6 +381,19 @@ export function newerReaderRefusal(
           ? `Re-deploy the top-level stack to converge it; its success sets the journal aside.`
           : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge ` +
             `the stack; its success sets the journal aside.`),
+      ROLLBACK_SEGMENT_READ_BY_NEWER
+    )
+  );
+}
+
+function failedNewerRefusal(id: string, stackName: string, nestedChild: boolean): CdkdError {
+  return markNonRetryable(
+    new CdkdError(
+      safeMsg`Not rolling back this journal segment: a newer deploy's update of ${shownLogicalId(id)} failed, and this rollback leaves it as AWS holds it, but this segment's rollback would change ${shownLogicalId(id)} again, silently undoing what AWS kept of that update. ` +
+        `Nothing was changed, and no older segment was replayed. ` +
+        (nestedChild
+          ? `Re-run the top-level stack's rollback with --revert-failed to revert that update first, or re-deploy the top-level stack; its success sets the journal aside.`
+          : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd rollback', stackName, '--revert-failed'), '`')} to revert that update first, or ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge the stack.`),
       ROLLBACK_SEGMENT_READ_BY_NEWER
     )
   );

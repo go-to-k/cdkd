@@ -293,10 +293,13 @@ attempt a reverted adoption consumed does not count again. The ones whose record
 rollback put back are also named in `restoredRecords`, with a digest of that record
 (`ownRestoredRecords` on a replayed nested segment that stays journaled; both
 additive). While the record still has that digest, the id does not stop an older
-segment's rollback. The ids of the failed ops it left as AWS holds them (no
-`--revert-failed`) go to `failedNewerIds` (additive; an older cdkd ignores it): AWS
-may hold part of that deploy's update whatever the record says, so they are newer
-records for that check, never proven (#9838). A rollback also saves
+segment's rollback. The ids of the failed ops the rollback left as AWS holds
+them (not sent: no `--revert-failed`, or a revert AWS refused) go to
+`failedNewerReads`, each with what its op's template read (`reads`; additive,
+absent when none, and an older cdkd ignores it). AWS may hold part of that
+deploy's update whatever the record says, so for that check they are newer
+records that also read what the attempt read, never proven, and an older
+segment may not send a call for one itself (#9838). A rollback also saves
 on the segment it replays the old-to-new ids of the copies it re-created
 (`recreatedCopies`, before each state save), and records the copies its ops left
 in the record as the older segment's `heldCopies`, which no older op treats as its

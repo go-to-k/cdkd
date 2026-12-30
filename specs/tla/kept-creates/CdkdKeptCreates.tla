@@ -62,7 +62,7 @@
               T as put back when Proven (main) and StepT did not leave it.  A
               failed op left as AWS holds it is carried when CarryFailed
               (#9838; newer-ids.ts `newerIdsOf`, shared.ts
-              `carrySupersededIds` `failedNewerIds`) and never proven.
+              `carrySupersededIds` `failedNewerReads`) and never proven.
      StepA    S1: the check, then A's op (a reversal or revert changes A).  Chain: T reads M, another
               record a newer deploy wrote and S1 leaves, and M reads A; the
               walk follows M's dependencies when Closure (main).

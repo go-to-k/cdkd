@@ -1,3 +1,4 @@
+import { type FailedNewerReads } from '../../types/rollback-journal.js';
 import type { JournalPopper, JournalSegmentKey, RollbackEvidenceWriter } from './evidence-types.js';
 import { leftArguments, restoredByReplay } from './restored-records.js';
 import type { ResourceState, StackState } from '../../types/state.js';
@@ -679,7 +680,9 @@ export function recreatedCopiesSaver(
     popper: JournalPopper,
     moves: RevisionMoves,
     segment: LoadedSegment,
-    records: Record<string, ResourceState>
+    records: Record<string, ResourceState>,
+    /** The ids of its failed ops this run left as AWS holds them (#9838). */
+    leftFailed?: Readonly<FailedNewerReads>
   ): Promise<void>;
 } {
   let at:
@@ -731,15 +734,15 @@ export function recreatedCopiesSaver(
         return false;
       }
     },
-    pop: async (popper, moves, segment, records) => {
+    pop: async (popper, moves, segment, records, leftFailed = {}) => {
       const left = takeLeftCopies(moves, segment, records);
-      await popper.popRollbackJournalSegment(
-        stackName,
-        region,
-        movesRecord(moves),
-        regeneratedSecretsSoFar(),
-        ...leftArguments(left, restoredByReplay(segment, records))
-      );
+      const carried = leftArguments(left, restoredByReplay(segment, records));
+      const pop = popper.popRollbackJournalSegment.bind(popper);
+      const [moved, secrets] = [movesRecord(moves), regeneratedSecretsSoFar()];
+      if (Object.keys(leftFailed).length === 0)
+        await pop(stackName, region, moved, secrets, ...carried);
+      else
+        await pop(stackName, region, moved, secrets, carried[0], carried[1], undefined, leftFailed);
     },
   };
 }

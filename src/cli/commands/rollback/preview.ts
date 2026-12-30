@@ -1,4 +1,10 @@
-import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER } from '../../../state/newer-ids.js';
+import { withFailedNewerReads } from '../../../types/rollback-journal.js';
+import {
+  failedNewerOf,
+  newerIdsLeftBy,
+  newerIdsOf,
+  NOTHING_NEWER,
+} from '../../../state/newer-ids.js';
 import { restoredByReplay } from '../../../deployment/rollback-executor/restored-records.js';
 import {
   childFailedOpLeftWarning,
@@ -166,6 +172,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         moves,
         orphanedReaders,
         ...copiesBeside(undefined, journal, segment, kept),
+        failedNewer: failedNewerOf(segment, popped),
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
@@ -312,7 +319,17 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     }
     // What a row the run decides leaves is not known here.
     const restored = undecided ? {} : restoredByReplay(segment, planStateView);
-    popped = newerIdsLeftBy(segment, newerIds, popped, restored);
+    // As the run: the failed ops it does not send are a newer deploy's records to older segments.
+    const leftFailed = (segment.failedOperations ?? []).filter(
+      (op) => !failedToReplay.includes(op)
+    );
+    popped = newerIdsLeftBy(
+      segment,
+      newerIds,
+      popped,
+      restored,
+      withFailedNewerReads({}, leftFailed)
+    );
   }
 }
 

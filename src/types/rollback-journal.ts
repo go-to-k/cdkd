@@ -78,11 +78,12 @@ export interface RollbackJournalSegment {
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
   /**
-   * The ids a removed newer segment's failed op left as AWS holds them (no `--revert-failed`):
-   * AWS may hold part of that deploy's update, whatever the record says (#9838). Carried like
-   * `supersededLogicalIds`; an older cdkd ignores it.
+   * The ids a removed newer segment's failed ops left as AWS holds them (no `--revert-failed`), each
+   * with what its op's template read (`reads`, `[]` when unknown): AWS may hold part of that
+   * deploy's update, whatever the record says (#9838). Carried like `supersededLogicalIds`; absent
+   * when none, and an older cdkd ignores it.
    */
-  failedNewerIds?: string[];
+  failedNewerReads?: FailedNewerReads;
   /**
    * Those of `supersededLogicalIds` whose record the removed segment's rollback proved it put back,
    * so it reads nothing the newer deploy left. Absent = none proven.
@@ -695,17 +696,33 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         refuseMalformedOperation(shownStack, `segments[${s}].failedOperations[${i}]`, op)
       );
     }
-    for (const field of ['supersededLogicalIds', 'failedNewerIds'] as const) {
-      const ids = seg[field];
-      if (
-        ids !== undefined &&
-        (!Array.isArray(ids) || !ids.every((id: unknown) => typeof id === 'string'))
-      ) {
-        refuseMalformed(
-          shownStack,
-          `segments[${s}].${field} must be an array of strings when present.`
-        );
-      }
+    const ids = seg['supersededLogicalIds'];
+    if (
+      ids !== undefined &&
+      (!Array.isArray(ids) || !ids.every((id: unknown) => typeof id === 'string'))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].supersededLogicalIds must be an array of strings when present.`
+      );
+    }
+    const failedReads = seg['failedNewerReads'];
+    if (
+      failedReads !== undefined &&
+      (failedReads === null ||
+        typeof failedReads !== 'object' ||
+        Array.isArray(failedReads) ||
+        !Object.entries(failedReads).every(
+          ([logicalId, reads]: [string, unknown]) =>
+            safeMoveKey(logicalId) &&
+            Array.isArray(reads) &&
+            reads.every((id: unknown) => typeof id === 'string')
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].failedNewerReads must map logical ids to arrays of strings when present.`
+      );
     }
     for (const field of ['restoredRecords', 'ownRestoredRecords'] as const) {
       const bag = seg[field];
@@ -967,6 +984,29 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
     region: j.region ?? '',
     segments: j.segments,
   };
+}
+
+/** A failed op's id and what its template read, as `failedNewerReads` holds them. */
+export type FailedNewerReads = Record<string, string[]>;
+
+/** `reads` as the ops `withFailedNewerReads` takes. */
+export const failedNewerEntries = (reads: Readonly<FailedNewerReads> | undefined) =>
+  Object.entries(reads ?? {}).map(([logicalId, ids]) => ({ logicalId, reads: ids }));
+
+/** `into` with `ops`' ids and reads added: `[]` where an op's reads are unknown (an older journal). */
+export function withFailedNewerReads(
+  into: Readonly<FailedNewerReads> | undefined,
+  ops: Iterable<{ readonly logicalId: string; readonly reads?: readonly string[] | undefined }>
+): FailedNewerReads {
+  const out = new Map<string, Set<string>>(
+    Object.entries(into ?? {}).map(([id, reads]) => [id, new Set(reads)])
+  );
+  for (const op of ops) {
+    const reads = out.get(op.logicalId) ?? new Set<string>();
+    for (const id of Array.isArray(op.reads) ? op.reads : []) reads.add(id);
+    out.set(op.logicalId, reads);
+  }
+  return Object.fromEntries([...out].map(([id, reads]) => [id, [...reads].sort()]));
 }
 
 /**

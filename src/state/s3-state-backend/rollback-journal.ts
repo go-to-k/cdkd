@@ -1,3 +1,8 @@
+import {
+  failedNewerEntries,
+  withFailedNewerReads,
+  type FailedNewerReads,
+} from '../../types/rollback-journal.js';
 import type { ResourceState } from '../../types/state.js';
 import { dropVoidProofs } from '../newer-ids.js';
 import type { LeftLiveReaderCopy, RestoredRecords } from '../../types/rollback-journal.js';
@@ -308,11 +313,18 @@ export async function reduceRollbackJournalToFailedOperations(
   );
   // Never carry a kept op's own id: demoteSupersededOrphans would demote that op on the next read.
   const keptIds = new Set(keptBySegment.flat().map((op) => op.logicalId));
+  // A dropped failed op was left as AWS holds it: a newer deploy's record to older segments (#9838).
+  let failedNewer: FailedNewerReads = {};
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     for (const op of segment.operations) carried.add(op.logicalId);
     for (const id of segment.supersededLogicalIds ?? []) carried.add(id);
     const failed = keptBySegment[s]!;
+    const failedHere = failedNewer;
+    failedNewer = withFailedNewerReads(
+      withFailedNewerReads(failedNewer, failedNewerEntries(segment.failedNewerReads)),
+      (segment.failedOperations ?? []).filter((op) => !keptIds.has(op.logicalId))
+    );
     if (failed.length === 0) continue;
     const reduced: RollbackJournalSegment = {
       ...segment,
@@ -330,6 +342,9 @@ export async function reduceRollbackJournalToFailedOperations(
       reduced,
       [...carried].filter((id) => !keptIds.has(id) || segment.supersededLogicalIds?.includes(id))
     );
+    const reads = withFailedNewerReads(failedHere, failedNewerEntries(segment.failedNewerReads));
+    if (Object.keys(reads).length > 0) reduced.failedNewerReads = reads;
+    else delete reduced.failedNewerReads;
     kept.unshift(reduced);
     count += failed.length;
   }
@@ -494,7 +509,9 @@ export async function popRollbackJournalSegment(
   /** The ids of the popped segment's ops whose record its rollback put back. */
   restored: RestoredRecords = {},
   /** The copies its rollback left that no record names: they go onto the older segment. */
-  leftLiveCopies: readonly LeftLiveReaderCopy[] = []
+  leftLiveCopies: readonly LeftLiveReaderCopy[] = [],
+  /** The ids of its failed ops the rollback left as AWS holds them (#9838). */
+  leftFailed?: Readonly<FailedNewerReads>
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -503,7 +520,7 @@ export async function popRollbackJournalSegment(
   }
   const held = keysBefore(journal);
   const popped = journal.segments.pop()!;
-  carrySupersededIds(popped, journal.segments[journal.segments.length - 1], restored);
+  carrySupersededIds(popped, journal.segments.at(-1), restored, leftFailed ?? {});
   const older = journal.segments[journal.segments.length - 1];
   if (older !== undefined) {
     const regenerated = new Set([

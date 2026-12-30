@@ -197,7 +197,7 @@ describe('a saved proof counts only while the record is the one put back', () =>
   });
 
   it('is void while a newer update of it failed', () => {
-    const newer = { ids: new Set<string>(), failed: new Set(['T']), restored: {} };
+    const newer = { ids: new Set<string>(), failed: new Set(['T']), restored: {}, failedLeft: {} };
     expect([...newerIdsOf(proven, newer, NOW)]).toEqual(['T']);
     const older = structuredClone(proven);
     carrySupersededIds(segmentOf('failed'), older);

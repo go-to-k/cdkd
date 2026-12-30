@@ -1,3 +1,8 @@
+import {
+  failedNewerEntries,
+  withFailedNewerReads,
+  type FailedNewerReads,
+} from '../../types/rollback-journal.js';
 import { NoSuchKey } from '@aws-sdk/client-s3';
 import type { RollbackJournalSegment, RestoredRecords } from '../../types/rollback-journal.js';
 import { displaySafe } from '../../utils/display-safe.js';
@@ -183,7 +188,9 @@ export function carrySupersededIds(
   removed: RollbackJournalSegment,
   older: RollbackJournalSegment | undefined,
   /** The records of its ops the removed segment's rollback put back. */
-  restored: RestoredRecords = removed.ownRestoredRecords ?? {}
+  restored: RestoredRecords = removed.ownRestoredRecords ?? {},
+  /** The ids of its failed ops left as AWS holds them (#9838): a drop, which replays none, leaves all. */
+  leftFailed: Readonly<FailedNewerReads> = withFailedNewerReads({}, removed.failedOperations ?? [])
 ): void {
   if (older === undefined) return;
   const putBack = carriedRestoredRecords(removed, older, restored);
@@ -191,12 +198,15 @@ export function carrySupersededIds(
     ...removed.operations.map((op) => op.logicalId),
     ...(removed.supersededLogicalIds ?? []),
   ]);
-  const failed = new Set([
-    ...(older.failedNewerIds ?? []),
-    ...(removed.failedNewerIds ?? []),
-    ...(removed.failedOperations ?? []).map((op) => op.logicalId),
-  ]);
-  if (failed.size > 0) older.failedNewerIds = [...failed];
+  const failed = [
+    older.failedNewerReads,
+    removed.failedNewerReads,
+    leftFailed,
+  ].reduce<FailedNewerReads>(
+    (into, reads) => withFailedNewerReads(into, failedNewerEntries(reads)),
+    {}
+  );
+  if (Object.keys(failed).length > 0) older.failedNewerReads = failed;
   if (Object.keys(putBack).length > 0) older.restoredRecords = putBack;
   else delete older.restoredRecords;
   const deleted = { ...older.deletedNewCopies, ...removed.deletedNewCopies };

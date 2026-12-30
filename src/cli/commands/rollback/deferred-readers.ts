@@ -188,6 +188,8 @@ export async function replayDeferredReaders(
     ctx: RollbackExecutorContext;
     printing: Parameters<typeof withPrintingSecrets>[0];
     journal: FailedOpsJournal;
+    /** Gathers the ops a pass left unsent, which AWS still holds as they failed (#9838). */
+    unsent?: Set<FailedOperation>;
   },
   options: NonNullable<Parameters<typeof replayFailedOperations>[4]>,
   completedOpsRemain = false
@@ -207,6 +209,7 @@ export async function replayDeferredReaders(
       })
     )
   );
+  for (const op of result.remainingFailedOps) scope.unsent?.add(op);
   const handled = deferred.filter(
     (op) =>
       !result.remainingFailedOps.includes(op) && !keptAfterHandled(op, result, completedOpsRemain)
@@ -266,7 +269,7 @@ export async function firstFailedOpPass(
   options: Parameters<typeof replayDeferredReaders>[3],
   emitEnvelope: boolean
 ): Promise<FailedOpReplayResult> {
-  return await withPrintingSecrets(scope.printing, () =>
+  const result = await withPrintingSecrets(scope.printing, () =>
     withPrintingSecrets(journaledOrphanPrintingBag([...ops], scope.stateResources), () =>
       replayFailedOperations([...ops], scope.stateResources, scope.stackName, scope.ctx, {
         ...options,
@@ -274,6 +277,8 @@ export async function firstFailedOpPass(
       })
     )
   );
+  for (const op of result.remainingFailedOps) scope.unsent?.add(op);
+  return result;
 }
 
 export { addRestoredMoves } from '../../../deployment/rollback-executor/revision-readers.js';

@@ -3,7 +3,13 @@ import {
   mentionsMask,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
 import { createHash } from 'node:crypto';
-import type { RestoredRecords, RollbackJournalSegment } from '../types/rollback-journal.js';
+import {
+  failedNewerEntries,
+  withFailedNewerReads,
+  type FailedNewerReads,
+  type RestoredRecords,
+  type RollbackJournalSegment,
+} from '../types/rollback-journal.js';
 import type { ResourceState } from '../types/state.js';
 
 type Records = Readonly<Record<string, ResourceState>>;
@@ -81,9 +87,28 @@ export interface NewerLeft {
   readonly failed: ReadonlySet<string>;
   /** The proofs of the others: an older segment's rollback may write such a record again. */
   readonly restored: RestoredRecords;
+  /** The failed ops their rollbacks left as AWS holds them, with what each one's template read. */
+  readonly failedLeft: Readonly<FailedNewerReads>;
 }
 
-export const NOTHING_NEWER: NewerLeft = { ids: new Set(), failed: new Set(), restored: {} };
+export const NOTHING_NEWER: NewerLeft = {
+  ids: new Set(),
+  failed: new Set(),
+  restored: {},
+  failedLeft: {},
+};
+
+/** The failed ops newer segments left as AWS holds them (#9838), with what each one's template read. */
+export function failedNewerOf(
+  segment: Pick<RollbackJournalSegment, 'failedNewerReads'>,
+  newer: NewerLeft
+): Map<string, readonly string[]> {
+  return new Map(
+    Object.entries(
+      withFailedNewerReads(segment.failedNewerReads, failedNewerEntries(newer.failedLeft))
+    )
+  );
+}
 
 /** The saved proofs whose record is still the one that was put back. */
 export function stillRestored(
@@ -106,7 +131,7 @@ export function stillRestored(
 export function newerIdsOf(
   segment: Pick<
     RollbackJournalSegment,
-    'supersededLogicalIds' | 'restoredRecords' | 'failedNewerIds'
+    'supersededLogicalIds' | 'restoredRecords' | 'failedNewerReads'
   >,
   newer: NewerLeft,
   records: Records
@@ -116,9 +141,8 @@ export function newerIdsOf(
   const now = stillRestored(newer.restored, records);
   return new Set([
     ...newer.ids,
-    // A failed update left as AWS holds it is a newer deploy's record, whatever state says.
-    ...newer.failed,
-    ...(segment.failedNewerIds ?? []),
+    ...Object.keys(newer.failedLeft),
+    ...Object.keys(segment.failedNewerReads ?? {}),
     ...Object.keys(newer.restored).filter((id) => !Object.hasOwn(now, id)),
     ...(segment.supersededLogicalIds ?? []).filter((id) => !proven(id)),
   ]);
@@ -128,18 +152,28 @@ export function newerIdsOf(
 export function newerIdsLeftBy(
   segment: Pick<
     RollbackJournalSegment,
-    'operations' | 'failedOperations' | 'restoredRecords' | 'failedNewerIds'
+    'operations' | 'failedOperations' | 'restoredRecords' | 'failedNewerReads'
   >,
   newerIds: ReadonlySet<string>,
   newer: NewerLeft,
-  restored: RestoredRecords
+  restored: RestoredRecords,
+  /** Its failed ops the rollback left as AWS holds them: a newer deploy's records, whatever state says. */
+  leftFailed: Readonly<FailedNewerReads> = withFailedNewerReads({}, segment.failedOperations ?? [])
 ): NewerLeft {
+  const failedLeft = withFailedNewerReads(
+    withFailedNewerReads(newer.failedLeft, failedNewerEntries(segment.failedNewerReads)),
+    failedNewerEntries(leftFailed)
+  );
   const failed = new Set([
     ...newer.failed,
-    ...(segment.failedNewerIds ?? []),
+    ...Object.keys(failedLeft),
     ...(segment.failedOperations ?? []).map((op) => op.logicalId),
   ]);
-  const ids = new Set([...newerIds, ...segment.operations.map((op) => op.logicalId)]);
+  const ids = new Set([
+    ...newerIds,
+    ...segment.operations.map((op) => op.logicalId),
+    ...Object.keys(failedLeft),
+  ]);
   for (const id of Object.keys(restored)) if (!failed.has(id)) ids.delete(id);
   const proofs = { ...segment.restoredRecords, ...newer.restored, ...restored };
   return {
@@ -148,6 +182,7 @@ export function newerIdsLeftBy(
     restored: Object.fromEntries(
       Object.entries(proofs).filter(([id]) => !ids.has(id) && !failed.has(id))
     ),
+    failedLeft,
   };
 }
 

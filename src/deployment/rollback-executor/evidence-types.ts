@@ -1,3 +1,4 @@
+import { type FailedNewerReads } from '../../types/rollback-journal.js';
 import type {
   HeldCopies,
   LeftLiveReaderCopy,
@@ -32,6 +33,7 @@ export interface JournalPopper {
     regeneratedSecrets?: Iterable<string>,
     heldCopies?: HeldCopies,
     restored?: RestoredRecords,
-    leftLiveCopies?: readonly LeftLiveReaderCopy[]
+    leftLiveCopies?: readonly LeftLiveReaderCopy[],
+    leftFailed?: Readonly<FailedNewerReads>
   ): Promise<number>;
 }

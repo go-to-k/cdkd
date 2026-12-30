@@ -1,3 +1,4 @@
+import { withFailedNewerReads } from '../../../types/rollback-journal.js';
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
 import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
@@ -90,6 +91,7 @@ import {
   producerRegionsFromState,
   movedOutputs,
   recreatedCopiesSaver,
+  type FailedOperation,
   type FailedOpReplayResult,
   type RevisionMoves,
   type RollbackExecutorContext,
@@ -686,6 +688,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         for (const op of displaced) logger.warn(displacedOpLabel(op, segment).trim());
         recordDisplacedSkips(ctx.recordEvent, stackName, displaced);
         let nestedRun: NestedRevertRun | undefined;
+        // The failed ops this run leaves as AWS holds them (#9838): replay never sends them.
+        let leftFailed: ReadonlySet<FailedOperation> = new Set();
         const result = await withNestedStackContext(
           {
             stateBackend: setup.stateBackend,
@@ -731,6 +735,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     stateResources,
                     completedOps
                   );
+                  const sent = new Set([...failedToReplay, ...deferredReaders, ...lateRecreates]);
+                  const unsent = new Set(failedForGuard.filter((op) => !sent.has(op)));
                   const newerHit = newerReaderHit({
                     operations: completedOps,
                     failedOperations: [...failedToReplay, ...deferredReaders, ...lateRecreates],
@@ -740,6 +746,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     moves: revisionMoves,
                     orphanedReaders: orphaned,
                     ...copiesBeside(supersededHost, journal, segment),
+                    failedNewer: newer.failedOf(segment),
                   });
                   if (newerHit !== undefined) {
                     newerRefusal = newerReaderRefusal(
@@ -765,7 +772,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     ctx,
                     printing: failedOpsPrinting,
                     journal: failedJournal,
+                    unsent,
                   };
+                  leftFailed = unsent;
                   const failedOpOptions = {
                     afterOp: saveAfterStep,
                     isInterrupted: () => interrupted,
@@ -911,10 +920,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           totalFailures++;
           break;
         }
-        await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
+        const leftIds = withFailedNewerReads({}, leftFailed);
+        await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources, leftIds);
         journal.segments.pop();
         carryCopiesDown(journal.segments, segment);
-        newer.popped(segment, newerIds);
+        newer.popped(segment, newerIds, leftIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
           stateBackend: setup.stateBackend,

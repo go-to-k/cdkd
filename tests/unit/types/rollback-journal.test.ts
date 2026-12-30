@@ -1079,16 +1079,22 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     );
   });
 
-  // #9838: the ids a removed newer segment's failed op left as AWS holds them.
-  it('round-trips failedNewerIds, and refuses one that is not an array of strings', () => {
-    expect(parseRollbackJournal(body({ failedNewerIds: ['Sub'] }), 'S').segments[0]).toMatchObject({
-      failedNewerIds: ['Sub'],
-    });
-    for (const value of ['Sub', ['Sub', 7]]) {
-      expect(() => parseRollbackJournal(body({ failedNewerIds: value }), 'S')).toThrow(
-        /segments\[0\]\.failedNewerIds must be an array of strings when present/
+  // #9838: the ids a removed newer segment's failed ops left as AWS holds them, with their reads.
+  it('round-trips failedNewerReads, and refuses one that does not map ids to string arrays', () => {
+    expect(
+      parseRollbackJournal(body({ failedNewerReads: { Sub: ['Topic'] } }), 'S').segments[0]
+    ).toMatchObject({ failedNewerReads: { Sub: ['Topic'] } });
+    for (const value of [['Sub'], null, 'Sub', { Sub: 'Topic' }, { Sub: ['Topic', 7] }, { '': [] }]) {
+      expect(() => parseRollbackJournal(body({ failedNewerReads: value }), 'S')).toThrow(
+        /segments\[0\]\.failedNewerReads must map logical ids to arrays of strings when present/
       );
     }
+    expect(() =>
+      parseRollbackJournal(
+        body({ failedNewerReads: JSON.parse('{"__proto__": ["Topic"]}') as unknown }),
+        'S'
+      )
+    ).toThrow(/failedNewerReads must map/);
   });
 
   // go-to-k/cdkd#4523: the resources `cdkd import` adopted after the segment.

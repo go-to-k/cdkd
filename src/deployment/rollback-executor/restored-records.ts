@@ -1,4 +1,6 @@
+import { type FailedNewerReads } from '../../types/rollback-journal.js';
 import {
+  failedNewerOf,
   newerIdsLeftBy,
   newerIdsOf,
   NOTHING_NEWER,
@@ -50,14 +52,22 @@ export function restoredByReplay(
 /** The newer ids of each segment `cdkd rollback` replays, newest first, as the pops carry them on disk. */
 export function newerIdsWalk(records: Readonly<Record<string, ResourceState>>): {
   of(segment: RollbackJournalSegment): Set<string>;
+  /** The newer failed ops left as AWS holds them, with what each read (`failedNewerOf`). */
+  failedOf(segment: RollbackJournalSegment): Map<string, readonly string[]>;
   /** `newerIds`: what `of` answered before `segment` was replayed. */
-  popped(segment: RollbackJournalSegment, newerIds: ReadonlySet<string>): void;
+  popped(
+    segment: RollbackJournalSegment,
+    newerIds: ReadonlySet<string>,
+    leftFailed: Readonly<FailedNewerReads>
+  ): void;
 } {
   let left = NOTHING_NEWER;
   return {
     of: (segment) => newerIdsOf(segment, left, records),
-    popped: (segment, newerIds) => {
-      left = newerIdsLeftBy(segment, newerIds, left, restoredByReplay(segment, records));
+    failedOf: (segment) => failedNewerOf(segment, left),
+    popped: (segment, newerIds, leftFailed) => {
+      const restored = restoredByReplay(segment, records);
+      left = newerIdsLeftBy(segment, newerIds, left, restored, leftFailed);
     },
   };
 }
