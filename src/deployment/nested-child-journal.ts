@@ -615,6 +615,7 @@ async function revertNestedChildScoped(args: {
       () => (readsUnsaved = true)
     );
     let readsUnsaved = false;
+    let linksUnsaved = false;
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
@@ -876,7 +877,11 @@ async function revertNestedChildScoped(args: {
       }
       restoredNow.set(segment, restoredByReplay(segment, stateResources));
       if (!(await keepRetained(segment))) failures++;
-      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
+      // The drop carries only saved re-create links: without this run's, keep the segment.
+      else if (!displacedUnsaved && !(await evidence.save())) {
+        failures++;
+        linksUnsaved = true;
+      } else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
       if (failures > 0) break;
     }
     warnings += failedOps.left.length;
@@ -911,6 +916,11 @@ async function revertNestedChildScoped(args: {
     const recreatedSettled = restoring && execCtx.deleteMarks?.dropRecreated?.() === true;
     await save();
     saver.throwIfDeclined();
+    if (linksUnsaved) {
+      refuse(
+        'which resources its revert re-created could not be saved to the rollback journal, so its journal is kept.'
+      );
+    }
     if (readsUnsaved) {
       refuse(
         'which resources its revert left in AWS and what they still read could not be saved to the rollback journal, so its state was not saved.'

@@ -297,6 +297,29 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(del).not.toHaveBeenCalledWith('NestedTopic', RECREATED, expect.anything(), expect.anything());
   });
 
+  // A drop carries only saved re-create links: without this run's, the segment is kept (#9741).
+  it("a child segment whose re-create links cannot be saved stops the revert, so it is not dropped", async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    addRecreated.mockImplementation(async (...args: unknown[]) => {
+      if ('recreatedLinks' in (args[2] as object)) throw new Error('test: the journal write was refused');
+    });
+    const errors = await harness([segment('r1', [inPlace]), segment('r2', [reversal])], ['r2', 'r1'])();
+    expect(errors.some((e) => String(e).includes('which resources its revert re-created could not be saved'))).toBe(true);
+    // The leftCopies write that precedes the drop never ran.
+    expect(addRecreated).not.toHaveBeenCalledWith(CHILD, REGION, expect.objectContaining({ leftCopies: expect.anything() }), expect.anything());
+  });
+
   // Another process took the child's record: this run saves no more evidence for it (#9446).
   it("once the child's state save is declined, no re-create evidence is saved", async () => {
     const reversal = {

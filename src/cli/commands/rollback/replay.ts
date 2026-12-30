@@ -924,7 +924,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           totalFailures++;
           break;
         }
-        // A pop carries no re-create link: a re-run could not tell this run's copies otherwise.
+        // The pop carries only saved links: without this run's, a re-run could not tell its copies.
         if (!(await evidence.save())) {
           totalFailures++;
           logger.error(

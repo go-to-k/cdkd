@@ -52,6 +52,7 @@ import {
   legacyLinked,
   linked,
   olderWorld,
+  createD,
   harness as worldHarness,
   rec,
   segment,
@@ -235,6 +236,21 @@ describe('a copy an earlier run re-created under the op\'s own id (#9741)', () =
       expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
   }
+});
+
+describe('a vouch lasts one rollback (#9741)', () => {
+  it("a later rollback in the same process deletes its own copy at that id, with its own identity", async () => {
+    const first = harness({ world: olderWorld('CREATE'), createAnswers: D, killAfterPop: 1 });
+    await first.run();
+    await first.run();
+    expect(first.deletes).toContain(D);
+    const later = harness({
+      world: { segments: [segment(1, [createD])], resources: { T: rec(D, 'v1') }, live: [[D, { DisplayName: 'v1' }]] },
+    });
+    const run = await later.run();
+    expect(run.failed).toBe(false);
+    expect(later.deletes).toContain(D);
+  }, 60_000);
 });
 
 describe('a copy a link did not vouch for is never re-pointed (#9741)', () => {
