@@ -83,12 +83,12 @@ done                                                               # RIGHT
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
-- **A class closes as a CLASS** — a recurrence (`recurrence of #N`, or
-  `gh issue list --state all --search '<root-cause concept>'` finds a closed
-  one, `filing.md`) or a sibling the fix or review turns up proves one. A fix
-  keyed on this instance's shape leaves the third open; a name or doc wording
-  that decides coverage is a hand list, so its check fails on every NEW
-  input until reviewed. The PR owes three things, named in its body, item 3
+- **A recurrence or sibling found in a fix or review proves a class.**
+  `gh issue list --state all --search '<cause>'`: check closing code and
+  tests against all input sources and consumers. Lists based on names or
+  wording must fail on new inputs until reviewed. For a missed input, derive
+  the audit population independently of registered rows. Fail on missing rows.
+  List unmeasured inputs. The PR owes three things, named in its body, item 3
   as its own `Class-closure-test: <path>` line, never inside a numbered
   item; only item 3 may move, to a same-run PR
   (`Class-closure-test: none — <that PR>`), never `next` reason (b) (#8215):
@@ -100,12 +100,19 @@ done                                                               # RIGHT
   3. **A generated invariant test over the class's input space** (write
      sites: a fence over all), in its own file, never the known instances
      alone; a broken mechanism must fail cases neither instance covered. Several
-     entry points: drive EACH one's input selection, not the core (#7339).
+     entry points: drive EACH one's input selection, not the core (#7339). A
+     rollback case runs `replayRollback` (`replayFailedOperations` for the failed
+     resource), as a guessed provider call can be the wrong one: a Route 53
+     record rename is undone by a create, not an update (#9727).
 - A defect this lane is NOT fixing gets FILED (§5-f).
 
 ### 5-c. The fix itself
 
 Fix in the lane's tree, matching the existing pattern. Make the unit test **fail without the fix and pass with it**. An
+upgrade test starts from a record main's code WROTE, never a hand-edited one,
+and each deploy in it clears module-level registries, as a new process does. A
+`cdkd diff` change is tested against what the next deploy SENDS, on an
+unchanged app too (#9740). An
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
@@ -177,14 +184,13 @@ or a prose edit, and the test that must fail); the prober applies it verbatim.
   name the discriminator (which client, which region) and assert THAT.
   `.claude/rules/testing.md` → "Mutation probes" owns the rest.
 - **NO discrimination is a claim about the FENCE — check three things first.**
-  The edit landed in the PRODUCTION file (`grep -c` before, `git diff` after —
-  `cmp` against the byte copy for a file still UNTRACKED, where `git diff` is
-  always empty (#6505); `perl -0pi` without `/g` hits only the first match); a
+  The edit landed in the PRODUCTION file (`cmp` against the byte copy; `perl
+  -0pi` without `/g` hits only the first match); a
   case REACHES the line by EVERY arm, degenerate ones too (empty map, shape
   divergence; #5049), licensing a case per arm, never a fence change nor
   DELETING a guard as "implied"; and the command ran where you think
   (gotchas.md), over EVERY test file the PR adds or changes, not only the TSV's
-  named one (a guess). Read the TALLY.
+  named one.
 
 ### 5-f'. Scanner/fence calibration (when the fix ships a repo-wide check)
 
@@ -199,8 +205,7 @@ parser and fails CLOSED on anything unmodelled.
   the pool it guards drops the subject out instead of failing: derive from a
   relation the write CANNOT omit, and take a count as a LITERAL the fence does
   not read. Commit the fence's population function FIRST, generate lanes'
-  lists FROM it, then read each type excluded by a single verb or name-prefix rule (#8118:
-  `s3` matched `s3tables`).
+  lists FROM it, then read each type excluded by a single verb or name-prefix rule (#8118).
 - **A CLASSIFIER change cannot be fenced by hand-picked cases** — walk an
   enumerated input space against a transcription of the old implementation
   (`git show origin/main:<path>`), failing on any difference outside the
@@ -217,7 +222,7 @@ refutes is corrected on the issue before the PR closes it, #8175) — an
 AWS precondition (call ORDER, a value AWS may refuse, which list or key a
 response puts an item under, #7937) too: probe it on ONE throwaway resource or
 copy it from a passing fixture before a mock or fixture arm encodes it, and SHIP
-those literals verbatim — a probe proves only what it SENT (#5830), so a pattern
+those literals verbatim (#5830), so a pattern
 ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
@@ -228,13 +233,9 @@ BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `S
 mid-task report ends NOTHING: the lane goes on unless the parent SAYS stop.
 Never wait on quiet lanes: list the agents; send "REPORT ONLY" to any
 `completed`, or running with a frozen tool count and its PR green (#5593); ask
-any lane silent past 30 min what is pending plus an ETA, saying "reply, then
-continue — this is not a handback" (#6282), and relay it to the user
-unasked. Check the PR and tree before believing a completion;
-a table's counts and verdicts come from its ROWS, not its headline
-(#6628); a
-completion still waiting on a reply you already sent crossed it: resend it
-(#6512).
+any lane silent past 30 min what is pending and an ETA (#6282), and
+relay it to the user unasked. Check the PR and tree before believing a completion;
+a table's verdict is its ROWS, not its headline (#6628).
 
 **Guardrails every lane prompt must carry:**
 
@@ -251,8 +252,8 @@ completion still waiting on a reply you already sent crossed it: resend it
   Each runs `vp test run <its own suite>` in gotchas.md's guarded form: quote
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
   each reviewer's (#7683). `--changed` misses fences that READ files
-  (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061,changelog-entry-uniqueness,observed-properties-redaction}.test.ts`,
-  `tests/unit/{cli/commands/rollback,deployment/{deadline-loop-population,deploy-engine-cross-stack-read-writers,fresh-read-baseline-writers-9580,fresh-read-save-output-provenance-7110,kept-key-sites-8841,orphan-record-persist-fences},provisioning/verbatim-readback-population-9238,state/{malformed-resources-bag,resource-properties-writer-population,stack-instance-id-carriers,state-writer-choke-point-7061}}.test.ts`
+  (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061,template-keyed-bag-reads,changelog-entry-uniqueness,observed-properties-redaction}.test.ts`,
+  `tests/unit/{cli/commands/rollback,deployment/{secret-redaction-dynamic-reference-pattern,deadline-loop-population,deploy-engine-cross-stack-read-writers,fresh-read-baseline-writers-9580,fresh-read-save-output-provenance-7110,kept-key-sites-8841,orphan-record-persist-fences},provisioning/{verbatim-readback-population-9238,boolean-literal-readers-8038},state/{malformed-resources-bag,resource-properties-writer-population,stack-instance-id-carriers,state-writer-choke-point-7061}}.test.ts`
   (#8568, #9729) and every test naming a changed `src/` path, any ANCESTOR directory
   of it, or a function it changes or calls more (`grep -rlF` over `tests/unit`, then each
   test importing a hit `_*.ts` helper: path-pinning fences; #9294). Before

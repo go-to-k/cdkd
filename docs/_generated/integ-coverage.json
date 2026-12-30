@@ -446,6 +446,7 @@
         "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
+        "nested-stack-move-holder",
         "noecho-restapi-body-mac",
         "schema-v16-to-v17-migration",
         "sdk-to-cc-identifier",
@@ -521,6 +522,9 @@
         ],
         "local-start-api-user-pool-authorizer": [
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-restapi-body-mac": [
           "l1",
@@ -2644,6 +2648,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -2894,6 +2899,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -3227,6 +3235,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -3462,6 +3471,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -3869,6 +3881,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -4106,6 +4119,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -4426,6 +4442,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -4670,6 +4687,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -5012,6 +5032,7 @@
         "lambda-vpc-update-while-pending",
         "local-start-alb-from-state",
         "multi-stack-deps",
+        "nested-stack-move-holder",
         "nlb-private-link-enforcement-drift",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5253,6 +5274,9 @@
         ],
         "multi-stack-deps": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "nlb-private-link-enforcement-drift": [
           "l2"
@@ -5524,6 +5548,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-hook-role-late-refusal",
@@ -5836,6 +5861,9 @@
           "l1"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -6260,6 +6288,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -6492,6 +6521,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -6851,6 +6883,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-hook-role-late-refusal",
@@ -7227,6 +7260,9 @@
           "literal"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -7705,6 +7741,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -7953,6 +7990,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -8361,6 +8401,7 @@
         "drift-sdk-unset-keys",
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
@@ -8417,6 +8458,9 @@
         "ecs-cluster-capacity-settings": [
           "l1",
           "literal"
+        ],
+        "ecs-codedeploy-moved": [
+          "l2"
         ],
         "ecs-fargate": [
           "l2"
@@ -8496,6 +8540,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-service-circuit-breaker-rollback",
@@ -8538,6 +8583,10 @@
         ],
         "ecs-bluegreen": [
           "l2"
+        ],
+        "ecs-codedeploy-moved": [
+          "l2",
+          "literal"
         ],
         "ecs-fargate": [
           "l2"
@@ -8612,6 +8661,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
@@ -8661,6 +8711,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -9085,6 +9138,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-vpc",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "listener-cert-vgw-propagation",
@@ -9138,6 +9192,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "generated-name-lifecycle": [
@@ -10093,6 +10150,7 @@
       "integs": [
         "asg-update-policy",
         "asset-migration",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "codebuild-drift-readback",
         "codebuild-webhook",
@@ -10115,6 +10173,7 @@
         "iam-secret-derived-principals",
         "import-migrate-pending-change",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "require-approval-broadening",
         "rollback-deferred-old-gone",
         "ssm-generated-name-grant"
@@ -10125,6 +10184,9 @@
         ],
         "asset-migration": [
           "literal"
+        ],
+        "cc-write-only-list-removals": [
+          "l2"
         ],
         "cdk-cross-account-lookup-role": [
           "l1",
@@ -10195,6 +10257,10 @@
         "migrate-from-cfn": [
           "literal"
         ],
+        "nested-stack-move-holder": [
+          "l1",
+          "literal"
+        ],
         "require-approval-broadening": [
           "l1",
           "l2",
@@ -10249,6 +10315,7 @@
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-common-types-6",
         "cc-write-only-create-only",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "ci-cd",
         "cloudtrail-trail",
@@ -10375,6 +10442,7 @@
         "nested-old-copy-retry",
         "nested-padded-secret",
         "nested-stack",
+        "nested-stack-move-holder",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "noecho-parameter-masking",
@@ -10551,6 +10619,9 @@
           "l2"
         ],
         "cc-write-only-create-only": [
+          "l2"
+        ],
+        "cc-write-only-list-removals": [
           "l2"
         ],
         "cdk-cross-account-lookup-role": [
@@ -10956,6 +11027,9 @@
         ],
         "nested-stack": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "no-wait-cr-nat-egress": [
           "l2"
@@ -14545,6 +14619,7 @@
         "export-common-shapes",
         "import-migrate-removed-resource",
         "inline-parent-move",
+        "nested-stack-move-holder",
         "noecho-named-producer",
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
@@ -14586,6 +14661,9 @@
         "inline-parent-move": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-named-producer": [
           "l1",
@@ -15274,6 +15352,7 @@
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "macro-expansion",
+        "macro-include-asset",
         "microservices",
         "migrate-from-cfn",
         "multi-resource",
@@ -15731,6 +15810,9 @@
         ],
         "macro-expansion": [
           "l2"
+        ],
+        "macro-include-asset": [
+          "l1"
         ],
         "microservices": [
           "l2"
@@ -16191,6 +16273,7 @@
         "cc-getatt-readback",
         "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "cfn-managed-dependency",
         "codecommit",
@@ -16397,6 +16480,9 @@
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
+          "literal"
+        ],
+        "cc-write-only-list-removals": [
           "literal"
         ],
         "cdk-cross-account-lookup-role": [
@@ -17779,6 +17865,8 @@
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",
     "AWS::OpenSearchServerless::SecurityPolicy",
+    "AWS::PaymentCryptography::Key",
+    "AWS::RAM::ResourceShare",
     "AWS::RDS::DBClusterEndpoint",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",

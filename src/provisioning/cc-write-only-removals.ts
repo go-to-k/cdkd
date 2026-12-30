@@ -79,6 +79,13 @@ const MEASURED_IN_8040 = {
   evidence: '#8040',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
+/** `list-entry-removals.ts` takes every entry out. */
+const LIST_ENTRY_STEP = {
+  verdict: 'update-step-cfn-parity',
+  measuredOn: '2026-12-30',
+  evidence: '#9761',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
 const MEASURED_IN_9373 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-26',
@@ -449,6 +456,8 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     },
   ],
   ['AWS::ServiceCatalog::Portfolio', { AcceptLanguage: MEASURED }],
+  ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
+  ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
   [
     'AWS::Cassandra::Table',
     {

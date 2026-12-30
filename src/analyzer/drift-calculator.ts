@@ -7,7 +7,6 @@ import {
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
-import { isBucketConfigurationList } from '../provisioning/positional-list-classification.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
@@ -32,6 +31,13 @@ import {
   isOmittedVersionDefault,
   isVerbatimStatementPath,
 } from './drift-verbatim-paths.js';
+
+// Bucket strings (including nested filters and tag values) never carry JSON documents.
+const LITERAL_STRING_TYPES = new Set([
+  'AWS::S3::Bucket',
+  'AWS::S3Express::DirectoryBucket',
+  'AWS::S3Outposts::Bucket',
+]);
 
 export interface PropertyDrift {
   path: string;
@@ -135,8 +141,7 @@ export function calculateResourceDrift(
       union,
       unionPaths,
       childNode(options?.sentScalarTypes, key),
-      // S3 prefixes and IDs are literal even when they happen to parse as JSON.
-      isBucketConfigurationList(options?.resourceType, key) ? Object.is : undefined
+      LITERAL_STRING_TYPES.has(options?.resourceType ?? '') ? Object.is : undefined
     );
   }
   return drifts;

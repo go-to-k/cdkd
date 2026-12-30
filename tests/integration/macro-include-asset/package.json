@@ -1,0 +1,18 @@
+{
+  "name": "cdkd-example-macro-include-asset",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS test: AWS::Include snippets that are file assets of the same app are expanded before the assets are published.",
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

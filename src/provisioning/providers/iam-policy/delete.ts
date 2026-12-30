@@ -208,15 +208,14 @@ export async function deleteImpl(
     if (fromSecret(kind, name)) detached?.add(injectiveKey(kind, name));
   };
   // Skip principals another resource of this deploy already wrote this name onto.
-  const claimAnswers = new Map<string, boolean>();
+  // Only a yes is final: another stack may take the policy over until its removal is sent.
+  const claims = new Set<string>();
   const isClaimed = (kind: InlinePolicyPrincipalKind, name: string): boolean => {
     const key = injectiveKey(kind, name);
-    let answer = claimAnswers.get(key);
-    if (answer === undefined) {
-      answer = context?.inlinePolicyClaimed?.(kind, name, policyName) === true;
-      claimAnswers.set(key, answer);
+    if (!claims.has(key) && context?.inlinePolicyClaimed?.(kind, name, policyName) === true) {
+      claims.add(key);
     }
-    return answer;
+    return claims.has(key);
   };
   const claimed = (kind: InlinePolicyPrincipalKind, name: string): boolean => {
     if (!isClaimed(kind, name)) {

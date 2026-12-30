@@ -1981,11 +1981,14 @@ to send the template's value again). The next capture by a newer binary rewrites
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
-Older versions could mark an S3 bucket configuration list as unconfirmed
-when S3 returned its entries in a different order. For metrics, analytics,
-Intelligent-Tiering and inventory, `drift --revert` checks the saved read
-against the full write. If the entries match, that old mark no longer
-blocks a revert ([#9717](https://github.com/go-to-k/cdkd/issues/9717)).
+Older versions could mark a list as unconfirmed when AWS returned its
+entries in a different order. For a list the registry, a measurement or the
+recorded provider identifies as unordered, `drift --revert` checks the saved
+read against the entire property. Both sides use the same list ordering.
+The check keeps duplicate counts and compares sibling values literally.
+For S3 configurations it also accounts for empty settings AWS omits by ID.
+A missing, masked or different value cannot confirm the write
+([#9743](https://github.com/go-to-k/cdkd/issues/9743)).
 
 `migratedStackName` (issue
 [#9357](https://github.com/go-to-k/cdkd/issues/9357)) needs no bump. `cdkd import
@@ -4059,7 +4062,7 @@ commands are now in it:
 | --- | --- | --- |
 | `rollback-journal.json` | every successful `cdkd deploy`, every clean `cdkd rollback`, `cdkd destroy` / `cdkd state destroy` | `failedOperations[].attemptedProperties` — the properties of the FAILED write, verbatim. Measured on a repo fixture as four versions each carrying a literal `"MasterUserPassword"` |
 | custom-resource response object | `cdkd deploy` (the provider's own cleanup) and `cdkd gc` | the handler's FULL cfn-response, `Data` included — where a handler-minted password or API key lands |
-| transient CFn template | `cdkd import --migrate-from-cloudformation`, `cdkd export`, and MACRO EXPANSION during `cdkd deploy` / `cdkd diff` (any template over the 51,200-byte inline ceiling) | the template body, which carries a secret only if the template does (an inline `Code.ZipFile`, a hand-written literal) |
+| transient CFn template | `cdkd import --migrate-from-cloudformation`, `cdkd export`, and MACRO EXPANSION during `cdkd deploy` / `cdkd diff` (any template over the 51,200-byte inline ceiling, and any `AWS::Include` snippet that is a file asset) | the template or snippet body, which carries a secret only if the template does (an inline `Code.ZipFile`, a hand-written literal) |
 | `cdkd-bootstrap/{region}.json` | `cdkd bootstrap --destroy` | the asset bucket and container-repo names. No secret; listed for completeness |
 | `stack-instance.json` | the first state save of a stack carrying its id, and every `deleteState` (`cdkd destroy`, `cdkd state destroy`, `cdkd state orphan`, `cdkd export`, a rolled-back first deploy) | the stack's lifetime id. No secret: `state.json` holds the same id |
 | `lock.json` | every command that RELEASES a stack lock, plus the expired-lock takeover and `cdkd force-unlock` | the lock heartbeat: `owner`, `timestamp`, `expiresAt`, `operation`. No secret -- one row per two-minute renewal, which is why it was the fastest-growing key in the bucket. **Reported differently: see below** |

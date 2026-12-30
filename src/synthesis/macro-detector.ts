@@ -1,4 +1,3 @@
-/** Skip `Metadata` when walking: CloudFormation does not expand transforms there. */
 export function containsMacro(template: unknown): boolean {
   if (!template || typeof template !== 'object' || Array.isArray(template)) {
     return false;
@@ -75,8 +74,7 @@ function hasFnTransformDeep(value: unknown): boolean {
   if (obj['Fn::Transform'] !== undefined && obj['Fn::Transform'] !== null) {
     return true;
   }
-  for (const [key, sub] of Object.entries(obj)) {
-    if (key === 'Metadata') continue;
+  for (const sub of Object.values(obj)) {
     if (hasFnTransformDeep(sub)) return true;
   }
   return false;
@@ -94,8 +92,7 @@ function collectFnTransformNames(value: unknown, seen: Set<string>, out: string[
     const name = (fnT as Record<string, unknown>)['Name'];
     if (typeof name === 'string') pushName(name, seen, out);
   }
-  for (const [key, sub] of Object.entries(obj)) {
-    if (key === 'Metadata') continue;
+  for (const sub of Object.values(obj)) {
     collectFnTransformNames(sub, seen, out);
   }
 }

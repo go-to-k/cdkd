@@ -1,4 +1,5 @@
 import { updateCaptureContext } from './update-in-place/capture-context.js';
+import { updateLeavingSharedIds } from '../same-id-holder.js';
 import { ccBaselineOf } from '../complete-live-read.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
@@ -310,10 +311,11 @@ export async function updateInPlace(
     recordedProperties: currentResource.properties ?? {},
     ccBaseline: ccBaselineOf(currentResource),
   };
+  const sentByFailedUpdates = engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [];
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
     names: unsettled,
-    sent: engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [],
+    sent: sentByFailedUpdates,
     previous: previousForUpdate,
     desired: updateProps,
     attemptedItems: unsettledItems,
@@ -415,7 +417,7 @@ export async function updateInPlace(
           warn: (message: string) => engine.logger.warn(message),
         };
         const send = (previousSide: Record<string, unknown>) =>
-          updateProvider.update(
+          updateLeavingSharedIds(updateProvider).update(
             logicalId,
             currentResource.physicalId,
             resourceType,
@@ -474,6 +476,7 @@ export async function updateInPlace(
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
+              ...(sentByFailedUpdates.length > 0 && { sentByFailedUpdates }),
               ...(unchangedWriteOnlySecrets !== undefined && {
                 unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
               }),

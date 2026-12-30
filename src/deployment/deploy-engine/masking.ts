@@ -10,7 +10,7 @@ import {
   credentialFingerprint,
 } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { derivedFromMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   type FreshNoEchoReadback,
   type ReadDenial,
@@ -179,7 +179,8 @@ export function rememberRecoverableMaskedOutputs(
   resolved: Record<string, unknown>,
   redacted: Record<string, unknown>,
   /** Keys whose resolution read a masked value; never record them as recoverable plaintext. */
-  maskReadOutputs: ReadonlySet<string> = new Set()
+  maskReadOutputs: ReadonlySet<string> = new Set(),
+  producerUnchanged = false
 ): void {
   if (resolved === redacted) return;
   // Recorded under the identity that produced it: readers compute the same fingerprint, so another
@@ -190,18 +191,15 @@ export function rememberRecoverableMaskedOutputs(
     const plaintext = resolved[key];
     if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
     if (maskReadOutputs.has(key) || derivedFromMask(plaintext)) continue;
-    recordRecoverableMaskedOutput(identity, stackName, deps.stackRegion, key, plaintext);
+    recordRecoverableMaskedOutput(
+      identity,
+      stackName,
+      deps.stackRegion,
+      key,
+      plaintext,
+      producerUnchanged
+    );
   }
-}
-
-function derivedFromMask(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  if (mentionsMask(value)) return true;
-  return (
-    value.length % 4 === 0 &&
-    /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
-    mentionsMask(Buffer.from(value, 'base64').toString('utf8'))
-  );
 }
 
 export function absorbOutputsPassSecrets(deps: MaskingDeps): void {

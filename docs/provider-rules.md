@@ -857,14 +857,31 @@ Route, Glue Job, Glue Trigger or Logs Delivery that exists and that no record of
 the stack names is refused at create, as CloudFormation refuses it (issue
 [#9709](https://github.com/go-to-k/cdkd/issues/9709)).
 
-A deploy's or a rollback's delete of a type this table names (not the "any type"
-row) or of a Route 53 record also counts the records of the other stacks of the nested tree
+A deploy's or a rollback's delete of any Cloud Control resource, of a type this
+table names, of an inline IAM policy or of a Route 53 record also counts the records of the other stacks of the nested tree
 (`src/deployment/stack-tree-records.ts`), so a construct can move between a stack
 and its nested stack. A stack that did not run in the deploy may hold a record
 from an interrupted one, so its saved state is read. `cdkd destroy` removes the
 whole tree and does not ask. A nested stack that is itself being removed is not a
 holder, whatever it keeps with `Retain` (issue
-[#9720](https://github.com/go-to-k/cdkd/issues/9720)).
+[#9720](https://github.com/go-to-k/cdkd/issues/9720)). An inline IAM policy
+counts as held when another stack declares it as a policy resource or in the
+principal's own `Policies`
+(`src/deployment/inline-policy-claims/other-stacks.ts`), written or being
+written (one whose write then fails without a rollback stays attached until the
+next deploy); its document is never rewritten, only warned about. A step of such a delete that changes other
+resources sees only its own stack's records. An SDK type outside
+these is safe only while its create refuses a held name or always makes a new
+object: `surviving-object-delete-9727.test.ts` runs every registered type and
+every classified Cloud Control type through each delete route, with the second
+record in the same stack and, for a type that asks them, the parent, a child and a
+sibling, and fails for a type that is none of these (issue
+[#9727](https://github.com/go-to-k/cdkd/issues/9727)).
+
+An `update()` that deletes the old object and makes another
+(`REPLACED_IN_UPDATE_TYPES`) counts the other stacks' records too, and so does one that takes an
+inline policy off a principal. One that drops any other member of a list does
+not, as CloudFormation removes that member.
 
 An `update()` that removes a member of a shared object asks the same question,
 of the settled records and of the ones being written beside it, and takes one
@@ -1873,7 +1890,8 @@ Removing `After` from an SES receipt rule moves the rule to the head of its
 rule set, as CloudFormation does: an `update-step-cfn-parity` row is applied by
 a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
 (`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
-fails, the update fails.
+fails, the update fails. The list rows of a RAM share and a payment key are
+applied the same way (`src/provisioning/cloud-control/list-entry-removals.ts`).
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.
@@ -2516,10 +2534,12 @@ Checklist when writing or reviewing an `update()`:
   end state on a real resource UPDATE, so the retained value is CFn's
   behavior too and normalizing it away would DIVERGE. (The END STATE is what
   was measured; that CFn's handler submits the same partial to
-  `UpdateService` is the inference.) The same run settled the whole-block
-  removal the #1160 audit had left open for this field: CFn issued a real
-  UPDATE and did NOT reset the configuration, so passing `undefined` is
-  right and adding a reset would have been the divergence.
+  `UpdateService` is the inference.) **The answer is per MEMBER, not per
+  block**: CloudFormation resets a removed `Strategy`, `BakeTimeInMinutes`,
+  `LifecycleHooks` or `Alarms`, also when the whole block goes, while the
+  percentages, the breaker and `EarlySuccessCriteria` stay (issue #9756).
+  `ecs-deployment-configuration-removals-9756.test.ts` holds every member's
+  verdict.
   **One level DOWN the answer flips, and the flip is the part worth
   remembering.** A kept `DeploymentCircuitBreaker` missing `Rollback` has the
   nested struct REPLACED, not merged — the SDK ACCEPTS it and a live
@@ -2654,9 +2674,7 @@ Checklist when writing or reviewing an `update()`:
     only those two, and only while BOTH template sides still declare the
     `DeploymentCircuitBreaker` block — are routed through
     `clearOnUpdateRemoval` in `ECSProvider.resolveDeploymentConfiguration`, so
-    a declared-then-dropped member is now sent as its AWS default. Everything
-    else in the property still ships as the verbatim pass-through the parity
-    rows measured.
+    a declared-then-dropped member is now sent as its AWS default.
 
   The `LifecycleHooks` ARRAY is replaced WHOLESALE, so a per-element drop is a
   non-issue. Three things generalize:
@@ -3246,7 +3264,7 @@ Path matching uses the same shared `matchesPathPrefix` rule as `getDriftUnknownP
 
 Four element shapes are sorted, each only when the array is **homogeneous** in it: every element a plain string (sorted lexically), every element a finite number (sorted numerically, issue [#7271](https://github.com/go-to-k/cdkd/issues/7271)), every element an array (an array of arrays, by canonical JSON, issue [#7279](https://github.com/go-to-k/cdkd/issues/7279)), or every element a plain object (sorted by a key-order-independent canonical JSON — issue [#1620](https://github.com/go-to-k/cdkd/issues/1620)). Key order deliberately does not participate: AWS's readback order for an object's own keys is no more guaranteed than its order for the list, so sorting on a raw `JSON.stringify` would reintroduce the phantom drift the pass exists to remove. A MIXED array is left alone, so a mis-declared path can never reorder a heterogeneous list; an inner list of an array of arrays is reached only by an `<item>` entry.
 
-**A list the registry schema marks `"insertionOrder": false` needs no declaration, on either route** (issues [#7271](https://github.com/go-to-k/cdkd/issues/7271), [#7274](https://github.com/go-to-k/cdkd/issues/7274)): `calculateResourceDrift` adds every such array of the record's type to the provider's own declarations, and `CloudControlProvider.getDriftUnorderedPaths` answers the same list. Each path is leaf-only and comes from a committed snapshot (`src/provisioning/unordered-paths-snapshot.generated.ts`, rendered by `vp run gen:unordered-paths` from `tests/fixtures/cfn-registry-unordered-paths.json`, which the daily schema refresh re-captures), so drift makes no `DescribeType` call for it. A list the schema marks `insertionOrder: true`, or leaves unmarked (the registry default), stays positional, which is how CloudFormation drift detection reads the keyword, except for an unmarked list measured live to come back in AWS's own order: a `measured-unordered` row in `POSITIONAL_LIST_CLASSIFICATION` (`src/provisioning/positional-list-classification.ts`, issues [#7412](https://github.com/go-to-k/cdkd/issues/7412), [#7414](https://github.com/go-to-k/cdkd/issues/7414)). Add one only with a read showing the reorder, since `uniqueItems: true` is no evidence (a Lambda `ImageConfig.Command` carries it). A type with a row classifies every positional `uniqueItems` list its schema has (`measured-unordered`, `measured-kept`, `order-significant` or `unmeasured`, the last three staying positional), read from `tests/fixtures/cfn-registry-positional-set-paths.json`, which the daily schema refresh re-captures; a unit test fails on a list the row leaves out. A list the schema marks neither way (no `uniqueItems` either) that a live read showed AWS reorders goes in `UNMARKED_UNORDERED_LISTS` in the same file, with what was sent, what was read and the date (Classic ELB `Listeners`, issue [#8144](https://github.com/go-to-k/cdkd/issues/8144)); a type listed there has every array of its schema decided, which a unit test checks against the registry property-shape capture. Two segment tokens name what a dotted path cannot ([#7279](https://github.com/go-to-k/cdkd/issues/7279)). `<key>` matches any map key, as one segment even when the key holds a `.`. `<item>` names the inner lists of an array of arrays. A plain entry never reaches an inner list. To keep a schema-unordered list positional on purpose (AWS acts on its order), add its path to `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` in `src/analyzer/drift-normalize.ts`, which keeps it out of every sort; your provider's `getDriftUnorderedPaths` only adds paths.
+**A list the registry schema marks `"insertionOrder": false` needs no declaration, on either route** (issues [#7271](https://github.com/go-to-k/cdkd/issues/7271), [#7274](https://github.com/go-to-k/cdkd/issues/7274)): `calculateResourceDrift` adds every such array of the record's type to the provider's own declarations, and `CloudControlProvider.getDriftUnorderedPaths` answers the same list. Each path is leaf-only and comes from a committed snapshot (`src/provisioning/unordered-paths-snapshot.generated.ts`, rendered by `vp run gen:unordered-paths` from `tests/fixtures/cfn-registry-unordered-paths.json`, which the daily schema refresh re-captures), so drift makes no `DescribeType` call for it. A list the schema marks `insertionOrder: true`, or leaves unmarked (the registry default), stays positional, which is how CloudFormation drift detection reads the keyword, except for an unmarked list measured live to come back in AWS's own order: a `measured-unordered` row in `POSITIONAL_LIST_CLASSIFICATION` (`src/provisioning/positional-list-classification.ts`, issues [#7412](https://github.com/go-to-k/cdkd/issues/7412), [#7414](https://github.com/go-to-k/cdkd/issues/7414)). Add one only with a read showing the reorder, since `uniqueItems: true` is no evidence (a Lambda `ImageConfig.Command` carries it). The daily schema refresh captures all positional `uniqueItems` lists in `tests/fixtures/cfn-registry-positional-set-paths.json`. A unit test checks every type and path against the classification table or, for types without a row, `tests/fixtures/positional-lists-unmeasured.json`. When measuring the first list of a type, move all its paths into the table. Only `measured-unordered` changes the registry comparison. Keep the other decisions (`measured-kept`, `order-significant` and `unmeasured`) positional. A list the schema marks neither way (no `uniqueItems` either) that a live read showed AWS reorders goes in `UNMARKED_UNORDERED_LISTS` in the same file, with what was sent, what was read and the date (Classic ELB `Listeners`, issue [#8144](https://github.com/go-to-k/cdkd/issues/8144)); a type listed there has every array of its schema decided, which a unit test checks against the registry property-shape capture. Two segment tokens name what a dotted path cannot ([#7279](https://github.com/go-to-k/cdkd/issues/7279)). `<key>` matches any map key, as one segment even when the key holds a `.`. `<item>` names the inner lists of an array of arrays. A plain entry never reaches an inner list. To keep a schema-unordered list positional on purpose (AWS acts on its order), add its path to `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` in `src/analyzer/drift-normalize.ts`, which keeps it out of every sort; your provider's `getDriftUnorderedPaths` only adds paths.
 
 `ElasticLoadBalancingV2::TargetGroup.Targets` is the object-array case. It also shows the two things a readback of an unordered set has to get right that no amount of sorting fixes.
 

@@ -133,7 +133,9 @@ the command reads the assembly and reports on it.
 To expand macros, cdkd creates a temporary `cdkd-macro-expand-<uuid>` stack
 and change set, and then deletes them. When the template exceeds
 CloudFormation's inline size limit, cdkd uploads it to the cdkd state
-bucket. `cdkd deploy`, `cdkd diff` and `cdkd list` defer that expansion to a
+bucket. An `AWS::Include` snippet that is a file asset of the app is uploaded
+there too, since the asset itself is not published yet. Both copies are
+deleted after the expansion. `cdkd deploy`, `cdkd diff` and `cdkd list` defer that expansion to a
 later phase.
 
 ## CDK annotations

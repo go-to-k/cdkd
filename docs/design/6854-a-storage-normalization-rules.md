@@ -103,7 +103,7 @@ bucket policy) is tested in that provider's own suites under
 
 | Rule | Where | Why AWS treats the spellings as one | Boundary (what stays different) | Verdict |
 | --- | --- | --- | --- | --- |
-| `MetricsConfigurations`, `InventoryConfigurations` are sets | `s3-directory-bucket-provider.ts` `getDriftUnorderedPaths` | Keyed by `Id`; S3 documents no list order. The only inner list, `OptionalFields`, is a set. | Lifecycle rules stay ordered; any member change. | Correct |
+| `MetricsConfigurations`, `InventoryConfigurations` are sets | `s3-directory-bucket-provider.ts` `getDriftUnorderedPaths` | S3 lists configurations by ID in a different order from the write. | Lifecycle rules and inventory `OptionalFields` stay ordered. List and Get preserved an order-only update ([#9746](https://github.com/go-to-k/cdkd/issues/9746)). | Correct |
 | `BucketKeyEnabled` at its implied value dropped | `s3-directory-bucket/configurations.ts` | Off for SSE-S3; always on for SSE-KMS in a directory bucket (`PutBucketEncryption` reference). | The other value (`aws:kms` + `false`, `AES256` + `true`). | Correct |
 | A lifecycle rule's empty `Prefix` dropped | same | An empty prefix matches every object, as no scope does. | A non-empty prefix. | Correct |
 

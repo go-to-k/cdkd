@@ -76,6 +76,7 @@ const mockLoadUserCdkJson = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/cli/config-loader.js', () => ({
   loadCdkJson: () => mockLoadCdkJson(),
   loadUserCdkJson: () => mockLoadUserCdkJson(),
+  resolveStateBucket: (flag?: string) => flag,
 }));
 
 const mockStsSend = vi.hoisted(() => vi.fn());

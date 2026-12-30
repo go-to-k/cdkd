@@ -1,0 +1,32 @@
+{
+  "physicalId": "pl-test",
+  "resourceType": "AWS::EC2::PrefixList",
+  "provisionedBy": "cc-api",
+  "properties": {
+    "Entries": [
+      {
+        "Cidr": "10.10.0.0/16",
+        "Description": "integ-a"
+      },
+      {
+        "Cidr": "10.20.0.0/16",
+        "Description": "integ-b"
+      }
+    ]
+  },
+  "observedProperties": {
+    "Entries": [
+      {
+        "Cidr": "10.20.0.0/16",
+        "Description": "integ-b"
+      },
+      {
+        "Cidr": "10.10.0.0/16",
+        "Description": "integ-a"
+      }
+    ]
+  },
+  "sentUnshownKeys": [
+    "Entries"
+  ]
+}

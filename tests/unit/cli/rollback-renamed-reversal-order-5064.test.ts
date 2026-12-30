@@ -54,6 +54,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: vi.fn(() => ({})),
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
+  getCurrentNestedStackContext: () => undefined,
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
 }));
 vi.mock('../../../src/provisioning/resource-name.js', () => ({

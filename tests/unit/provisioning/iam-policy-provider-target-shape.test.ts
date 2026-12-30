@@ -824,7 +824,8 @@ describe('IAMPolicyProvider.delete keeps a name another resource of the deploy c
       { PolicyName: 'x', Roles: ['r'] },
       { inlinePolicyClaimed }
     );
-    expect(inlinePolicyClaimed).toHaveBeenCalledTimes(1);
+    // Before the principals are verified, and again right before the removal.
+    expect(inlinePolicyClaimed).toHaveBeenCalledTimes(2);
     expect(inputs()).toEqual([del('Role', 'r', 'x')]);
   });
 

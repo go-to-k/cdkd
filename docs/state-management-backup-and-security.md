@@ -216,7 +216,7 @@ for.
 | --- | --- |
 | `rollback-journal.json` | The properties of a failed write, such as a literal password |
 | `custom-resource-responses/` objects | A handler's full response, `Data` included |
-| `cdkd-migrate-tmp/` templates | A template body |
+| `cdkd-migrate-tmp/` objects | A template body or an `AWS::Include` snippet |
 | `deployments/` event streams | Event text, which cdkd treats as sensitive |
 | `cdkd-bootstrap/{region}.json` | Bucket and repository names; no secret |
 | `_cdkd-gc/{region}.json` | A run state, a run id and a time; no secret |

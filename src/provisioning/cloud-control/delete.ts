@@ -1,3 +1,4 @@
+import { withOwnStackRecords } from '../../deployment/stack-records-scope.js';
 import {
   userDeleteTracked,
   trackCloudControlUserDelete,
@@ -341,6 +342,29 @@ export async function deleteInIdLogScope(
     );
   }
 
+  return withOwnStackRecords(() =>
+    deleteUnheld.call(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      context,
+      indeterminateGuard
+    )
+  );
+}
+
+/** The delete once no other record holds the resource. */
+async function deleteUnheld(
+  this: CloudControlProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown> | undefined,
+  context: DeleteContext | undefined,
+  indeterminateGuard: Awaited<ReturnType<CloudControlProvider['confirmDeleteTargetIdentity']>>
+): Promise<void | ResourceDeleteResult> {
   // Every path from here compares the recorded id before its first write.
   const comparedByDelegate = removeProtectionDelegateComparesIdentity(resourceType, context);
   if (!comparedByDelegate) {
