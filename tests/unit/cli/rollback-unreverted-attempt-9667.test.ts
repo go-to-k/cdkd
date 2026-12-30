@@ -231,6 +231,8 @@ const failedX = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 const HELD = 'X, whose failed update this rollback has not reverted';
+const WAY_OUT =
+  'The failed update of X, which this rollback has not reverted, also holds the new resource: re-run `cdkd rollback --revert-failed` while the rollback journal still records that update, or run `cdkd deploy S` to re-converge it.';
 
 describe('cdkd rollback holds what an unreverted failed update reads (#9667)', () => {
   beforeEach(() => {
@@ -451,6 +453,127 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
     });
   }
 
+  // R's revert (to a value reading nothing) fails while R names T's new copy, and X's attempt orders
+  // after T by DependsOn alone: a plain re-run retries R but leaves X, so the way out names both.
+  it("names --revert-failed for a delete-first T a failed reader and X's attempt both hold", async () => {
+    const t = { ...replaced('T', SSM, 't-old', 't-new'), oldDeletedBeforeCreate: true };
+    const r = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'r-1',
+      properties: { Name: 'r-1', Value: 't-new' },
+      previousState: rec('r-1', SSM, { Name: 'r-1', Value: 'none' }),
+      wasReplaced: false,
+      reads: ['T'],
+    };
+    install(
+      {
+        X: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }, ['T']),
+        R: rec('r-1', SSM, { Name: 'r-1', Value: 't-new' }, ['T']),
+        T: rec('t-new', SSM, { Name: 't-new' }),
+      },
+      [
+        segment(1, {
+          operations: [t, r] as never,
+          failedOperations: [
+            failedX({
+              previousState: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }, ['T']),
+              attemptedProperties: { Name: 'x-1', Value: 'gate' },
+            }),
+          ] as never,
+        }),
+      ]
+    );
+    failUpdate.add('update r-1');
+    const error = await stopped({});
+    expect((error as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+    expect(calls.filter((c) => c.startsWith('delete') || c.startsWith('create'))).toEqual([]);
+    expect(state.resources['T']?.physicalId).toBe('t-new');
+    const text = [...printed.warn, String((error as Error | undefined)?.message)].join('\n');
+    expect(text).toContain(`keep the new resource. Re-running \`cdkd rollback\` retries R. ${WAY_OUT}`);
+    expect(text).not.toContain('then reverses it');
+
+    failUpdate.clear();
+    calls = [];
+    printed.warn.length = 0;
+    expect(await stopped({ revertFailed: true })).toBeUndefined();
+    expect(calls).toEqual(['update X x-1', 'update R r-1', 'delete T t-new', 'create T']);
+    expect(state.resources['T']?.physicalId).toBe('t-re');
+    expect(journal.segments).toEqual([]);
+  });
+
+  it("promises no reversal when X's failed op sits in a newer segment the plain run pops", async () => {
+    const t = { ...replaced('T', SSM, 't-old', 't-new'), oldDeletedBeforeCreate: true };
+    const r = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'r-1',
+      properties: { Name: 'r-1', Value: 't-new' },
+      previousState: rec('r-1', SSM, { Name: 'r-1', Value: 'none' }),
+      wasReplaced: false,
+      reads: ['T'],
+    };
+    const xRecord = rec('x-1', SSM, { Name: 'x-1', Value: 'old' }, ['T']);
+    install(
+      { X: xRecord, R: rec('r-1', SSM, { Name: 'r-1', Value: 't-new' }, ['T']), T: rec('t-new', SSM, { Name: 't-new' }) },
+      [
+        segment(1, { operations: [t, r] as never }),
+        segment(2, {
+          operations: [],
+          failedOperations: [failedX({ previousState: xRecord, attemptedProperties: { Name: 'x-1', Value: 'gate' } })] as never,
+        }),
+      ]
+    );
+    failUpdate.add('update r-1');
+    const error = await stopped({});
+    expect((error as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+    const text = [...printed.warn, String((error as Error | undefined)?.message)].join('\n');
+    expect(text).toContain(WAY_OUT);
+    expect(text).not.toContain('then reverses it');
+
+    failUpdate.clear();
+    calls = [];
+    await stopped({ revertFailed: true });
+    expect(calls.filter((c) => / T /.test(c))).toEqual([]);
+    expect(state.resources['T']?.physicalId).toBe('t-new');
+  });
+
+  it('gives the way out when the failed reader is itself the unreverted failed update', async () => {
+    // X's completed update names T's new copy and its revert fails; a newer segment's update of X
+    // failed after AWS took it. A plain re-run reverting X would not release T.
+    const t = { ...replaced('T', SSM, 't-old', 't-new'), oldDeletedBeforeCreate: true };
+    const x = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'x-1',
+      properties: { Name: 'x-1', Value: 't-new' },
+      previousState: rec('x-1', SSM, { Name: 'x-1', Value: 'none' }),
+      wasReplaced: false,
+      reads: ['T'],
+    };
+    const xRecord = rec('x-1', SSM, { Name: 'x-1', Value: 't-new' }, ['T']);
+    install({ X: xRecord, T: rec('t-new', SSM, { Name: 't-new' }) }, [
+      segment(1, { operations: [t, x] as never }),
+      segment(2, {
+        operations: [],
+        failedOperations: [failedX({ previousState: xRecord, attemptedProperties: { Name: 'x-1', Value: 'gate' } })] as never,
+      }),
+    ]);
+    failUpdate.add('update x-1');
+    const error = await stopped({});
+    expect((error as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+    expect(state.resources['T']?.physicalId).toBe('t-new');
+    const text = [...printed.warn, String((error as Error | undefined)?.message)].join('\n');
+    expect(text).toContain(`keep the new resource. ${WAY_OUT}`);
+    expect(text).not.toContain('then reverses it');
+  });
+
   it('points at --revert-failed when only the failed update keeps a kept old copy from re-adoption', async () => {
     // An inline policy cannot be listed, so re-adopting the old one would delete the new one.
     const POLICY = 'AWS::IAM::RolePolicy';
@@ -468,7 +591,42 @@ describe('cdkd rollback holds what an unreverted failed update reads (#9667)', (
     expect(calls.filter((c) => c.startsWith('delete T'))).toEqual([]);
     const refusal = printed.warn.find((l) => l.includes('Not re-adopting'));
     expect(refusal).toContain('X did not revert and still uses its new resource');
-    expect(refusal).toContain('--revert-failed');
-    expect(refusal).toContain('reverts X first');
+    expect(refusal).toContain(WAY_OUT);
+  });
+
+  it('points at --revert-failed when a failed reader and the failed update both keep the old copy from re-adoption', async () => {
+    const POLICY = 'AWS::IAM::RolePolicy';
+    const t = { ...replaced('T', POLICY, 't-old', 't-new'), oldResourceRetained: true };
+    const r = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: 'r-1',
+      properties: { Name: 'r-1', Value: 't-new' },
+      previousState: rec('r-1', SSM, { Name: 'r-1', Value: 'none' }),
+      wasReplaced: false,
+      reads: ['T'],
+    };
+    install(
+      {
+        X: rec('x-1', SSM, { Name: 'x-1', Value: 'old' }),
+        R: rec('r-1', SSM, { Name: 'r-1', Value: 't-new' }, ['T']),
+        T: rec('t-new', POLICY, { Name: 't-new' }),
+      },
+      [
+        segment(1, {
+          operations: [t, r] as never,
+          failedOperations: [failedX({ attemptedProperties: { Name: 'x-1', Value: 't-new' } })] as never,
+        }),
+      ]
+    );
+    failUpdate.add('update r-1');
+    await rollback();
+    expect(calls.filter((c) => c.startsWith('delete T'))).toEqual([]);
+    const refusal = printed.warn.find((l) => l.includes('Not re-adopting'));
+    expect(refusal).toContain('R, X did not revert');
+    expect(refusal).toContain(`Re-running \`cdkd rollback\` retries R. ${WAY_OUT}`);
+    expect(refusal).not.toContain('then deletes it');
   });
 });

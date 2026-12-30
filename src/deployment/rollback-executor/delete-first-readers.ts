@@ -7,7 +7,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
-import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
+import { attemptHeldWayOut, rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import type { CompletedOperation, RollbackExecutorContext } from './types.js';
 import { classifyRollbackOp, isReplacementOp, type ReplayMoves } from './plan/classify.js';
@@ -188,11 +188,23 @@ export function refuseRemovingFailedReadersCopy(
           : 'which this reversal cannot keep. ') +
         (onlyRefused
           ? `State and the rollback journal keep the new resource.`
-          : `State and the rollback journal keep the new resource; re-running ` +
-            `${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then reverses it.`) +
+          : `State and the rollback journal keep the new resource` +
+            rerunAfter(s, holders, readers.settledAttempting ?? [])) +
         refusedReadersWayOut(s.ctx, refused, onlyRefused, nestedRows, unrestorable) +
         orphanToo,
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );
+}
+
+/** Retrying the readers' reverts alone cannot release a copy an unreverted failed update holds. */
+function rerunAfter(
+  s: ReplayOpScope,
+  holders: readonly string[],
+  attempting: readonly string[]
+): string {
+  const wayOut = attemptHeldWayOut(s.ctx, s.stackName, holders, attempting);
+  if (wayOut !== undefined) return `. ${wayOut}`;
+  const plain = proseQuoted(cdkdRemedy('cdkd rollback'), '`');
+  return `; re-running ${rerunRollbackPhrase(s.ctx, plain)} reverts ${holders.length === 1 ? 'it' : 'them'} first, then reverses it.`;
 }
