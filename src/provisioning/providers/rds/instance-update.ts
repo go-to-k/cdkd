@@ -432,7 +432,10 @@ export async function updateDBInstance(
           return undefined;
         }
       );
-      zoneKept = liveZone === desiredZone;
+      // A failed update cannot have moved the instance, so its revert keeps the zone on no answer.
+      zoneKept =
+        liveZone === desiredZone ||
+        (liveZoneRead === 'unreadable' && context?.previousIsAttempted !== undefined);
     }
     if (!zoneKept && context?.replayingState !== true) {
       throw new ResourceUpdateNotSupportedError(
