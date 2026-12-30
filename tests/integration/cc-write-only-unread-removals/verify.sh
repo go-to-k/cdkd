@@ -129,7 +129,7 @@ bus_policy() {
 }
 stream_read() {
   aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" --output json |
-    jq -c '.DeliveryStreamDescription.Destinations[0].ExtendedS3DestinationDescription.BufferingHints | [.IntervalInSeconds, .SizeInMBs]'
+    jq -c '.DeliveryStreamDescription.Destinations[0].ExtendedS3DestinationDescription | [.BufferingHints.IntervalInSeconds, (.ProcessingConfiguration.Enabled // false)]'
 }
 key_expiry() { # AWS returns no ExpireTime for a key that never expires
   aws location describe-key --key-name "${NAME}" --region "${REGION}" --output json | jq -c '[.Description, (.ExpireTime // "never")]'
@@ -166,7 +166,7 @@ eq "phase 1: app" "$(app_read)" '["one",true,true,["feat/*"]]'
 eq "phase 1: branch" "$(branch_read)" '["one",true]'
 eq "phase 1: alias" "$(alias_read)" '["one",["1",100]]'
 eq "phase 1: bus policy" "$(bus_policy)" '[["s","*",true]]'
-eq "phase 1: stream" "$(stream_read)" '[60,5]'
+eq "phase 1: stream" "$(stream_read)" '[60,false]'
 eq "phase 1: key" "$(key_expiry)" '["one","never"]'
 echo "    OK: all nine on Cloud Control, every value checked here is live"
 
@@ -179,7 +179,7 @@ eq "phase 2: app keeps its settings" "$(app_read)" '["two",true,true,["feat/*"]]
 eq "phase 2: branch keeps its settings" "$(branch_read)" '["two",true]'
 eq "phase 2: alias on the new version" "$(alias_read)" '["two",["2",100]]'
 eq "phase 2: bus policy" "$(bus_policy)" '[["s",{"AWS":"arn:aws:iam::<ACCOUNT_ID>:root"},false]]'
-eq "phase 2: stream" "$(stream_read)" '[120,5]'
+eq "phase 2: stream" "$(stream_read)" '[120,true]'
 eq "phase 2: key" "$(key_expiry)" '["two","never"]'
 eq "phase 2: descriptions" "$(descriptions | paste -sd, -)" "two,two"
 for pair in App:BasicAuthConfig App:AutoBranchCreationConfig Branch:BasicAuthConfig Alias:DeploymentPreference \
@@ -203,14 +203,15 @@ RC=$?
 set -e
 mask <"${LOG}"
 [ "${RC}" != "0" ] || { echo "FAIL: phase 3 deploy exited 0; the failing queue did not fail" >&2; exit 1; }
-for needle in "App restored successfully" "Alias restored successfully" "BusPolicy restored successfully" "Stream restored successfully"; do
+for needle in "App restored successfully" "Alias restored successfully" "BusPolicy restored successfully" "Stream restored successfully" \
+  "leaves ProcessingConfiguration of the previous ExtendedS3DestinationConfiguration in effect"; do
   grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 3 output lacks '${needle}'" >&2; exit 1; }
 done
 eq "phase 3: physical ids" "$(physical_ids)" "${IDS}"
 eq "phase 3: app" "$(app_read)" '["two",true,true,["feat/*"]]'
 eq "phase 3: alias" "$(alias_read)" '["two",["2",100]]'
 eq "phase 3: bus policy" "$(bus_policy)" '[["s",{"AWS":"arn:aws:iam::<ACCOUNT_ID>:root"},false]]'
-eq "phase 3: stream" "$(stream_read)" '[120,5]'
+eq "phase 3: stream" "$(stream_read)" '[120,true]'
 STATE="$(state_json)"
 eq "phase 3: the record holds the phase 2 spellings" "$(jq -c '.resources | [
   (.App.properties | has("BasicAuthConfig")),

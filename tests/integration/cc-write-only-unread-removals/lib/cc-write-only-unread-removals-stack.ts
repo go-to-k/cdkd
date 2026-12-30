@@ -34,11 +34,13 @@ export class CcWriteOnlyUnreadRemovalsStack extends cdk.Stack {
     const readded = declared || phase === '3';
     const off = phase === '4';
     const text = declared ? 'one' : 'two';
+    // Its own text shows on AWS whether the rollback put the app and the alias back.
+    const rolledBack = phase === '3' ? 'three' : text;
 
     const basicAuth = { enableBasicAuth: true, username: 'cdkd', password: 'cdkd-integ-dummy' };
     const app = new amplify.CfnApp(this, 'App', {
       name,
-      description: text,
+      description: rolledBack,
       basicAuthConfig: readded ? basicAuth : off ? { enableBasicAuth: false } : undefined,
       autoBranchCreationConfig: off
         ? { enableAutoBranchCreation: false }
@@ -80,7 +82,7 @@ export class CcWriteOnlyUnreadRemovalsStack extends cdk.Stack {
     const current = declared ? first : version('Second', machine.attrStateMachineRevisionId);
     const alias = new sfn.CfnStateMachineAlias(this, 'Alias', {
       name: 'live',
-      description: text,
+      description: rolledBack,
       deploymentPreference: readded
         ? { stateMachineVersionArn: current.ref, type: 'ALL_AT_ONCE' }
         : undefined,
@@ -123,7 +125,20 @@ export class CcWriteOnlyUnreadRemovalsStack extends cdk.Stack {
       deliveryStreamName: name,
       deliveryStreamType: 'DirectPut',
       s3DestinationConfiguration: readded ? destination : undefined,
-      extendedS3DestinationConfiguration: readded ? undefined : destination,
+      extendedS3DestinationConfiguration: readded
+        ? undefined
+        : {
+            ...destination,
+            processingConfiguration: {
+              enabled: true,
+              processors: [
+                {
+                  type: 'AppendDelimiterToRecord',
+                  parameters: [{ parameterName: 'Delimiter', parameterValue: '\\n' }],
+                },
+              ],
+            },
+          },
     });
 
     new cdk.CfnStackSet(this, 'StackSet', {

@@ -16,6 +16,7 @@ import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import { s3SwitchKeepsWarning } from '../../firehose-s3-switch.js';
 import { assertRegionMatch } from '../../region-check.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
@@ -244,19 +245,8 @@ export async function applyUpdate(
       await this.applyS3DestinationUpdate(logicalId, physicalId, nextDest);
     }
     if (prevDestKey === 'ExtendedS3DestinationConfiguration') {
-      const kept = Object.keys(prevDest).filter((key) => {
-        const value = prevDest[key];
-        const disabled =
-          typeof value === 'object' &&
-          value !== null &&
-          (value as Record<string, unknown>)['Enabled'] === false;
-        return !S3_SHAPE_MEMBERS.has(key) && !disabled;
-      });
-      if (kept.length > 0) {
-        this.logger.warn(
-          safeMsg`${logicalId} (AWS::KinesisFirehose::DeliveryStream): the switch to S3DestinationConfiguration leaves ${kept.join(', ')} of the previous ExtendedS3DestinationConfiguration in effect, since the legacy shape cannot express them. Switch back to ExtendedS3DestinationConfiguration to change them, or replace the stream.`
-        );
-      }
+      const warning = s3SwitchKeepsWarning(logicalId, prevDest);
+      if (warning !== undefined) this.logger.warn(warning);
     }
   }
 
@@ -371,17 +361,6 @@ export async function applyUpdate(
     }),
   };
 }
-
-const S3_SHAPE_MEMBERS: ReadonlySet<string> = new Set([
-  'BucketARN',
-  'BufferingHints',
-  'CloudWatchLoggingOptions',
-  'CompressionFormat',
-  'EncryptionConfiguration',
-  'ErrorOutputPrefix',
-  'Prefix',
-  'RoleARN',
-]);
 
 const S3_SHAPES: ReadonlySet<string> = new Set([
   'ExtendedS3DestinationConfiguration',

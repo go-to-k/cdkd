@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-write-only-removals.js';
 import { CC_READ_BACK_EXCLUSIVE_KEYS } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { ccWriteOnlyRemovalText } from '../../../src/provisioning/cc-write-only-removals.js';
 import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -87,6 +88,9 @@ describe('removals CloudFormation completes (go-to-k/cdkd#9856)', () => {
     const unresolved = [{ StateMachineVersionArn: { Ref: 'V2' }, Weight: 100 }];
     expect(refused(ALIAS, recorded, { Name: 'live', RoutingConfiguration: unresolved })).toEqual([]);
     expect(refused(ALIAS, recorded, { Name: 'live' })).toEqual(['DeploymentPreference']);
+    expect(ccWriteOnlyRemovalText('A', ALIAS, 'DeploymentPreference').nextStep).toContain(
+      'declare RoutingConfiguration in its place'
+    );
   });
 
   it('a revert to the fixed version does not send the gradual deployment beside it', () => {
@@ -103,6 +107,10 @@ describe('removals CloudFormation completes (go-to-k/cdkd#9856)', () => {
     const short = { Action: 'events:PutEvents', Principal: '*', Condition: { Key: 'k' } };
     const Statement = { Effect: 'Allow' };
     expect(refused(BUS, short, { Statement })).toEqual([]);
+    // EventBridge refuses a Statement beside what is left of the short form.
+    expect(refused(BUS, short, { Statement, Action: short.Action, Principal: '*' })).toEqual([
+      'Condition',
+    ]);
     // Another short-form key changing beside it carries no condition: still refused.
     const { Condition: _c, ...unconditional } = short;
     expect(refused(BUS, short, { ...unconditional, Action: 'events:*' })).toEqual(['Condition']);

@@ -47,8 +47,8 @@ export const CC_WRITE_ONLY_ALTERNATIVES: ReadonlyMap<
 
 /**
  * A group sibling supersedes only if no other group member can reach the handler from the read
- * model. The read-back spelling of an exclusive pair supersedes each write-only one: AWS refuses
- * the two together.
+ * model. The read-back spelling of an exclusive pair supersedes its write-only ones once none of
+ * them stays declared: AWS refuses the two together.
  */
 export function supersedingAlternative(
   resourceType: string,
@@ -66,7 +66,10 @@ export function supersedingAlternative(
     ? CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!
     : [];
   const respelled = exclusive.find(
-    (pair) => pair.writtenAs.includes(property) && sent(pair.readBack)
+    (pair) =>
+      pair.writtenAs.includes(property) &&
+      sent(pair.readBack) &&
+      !pair.writtenAs.some((key) => key !== property && declared(key))
   );
   if (respelled !== undefined && writeOnly.has(property)) return respelled.readBack;
   if (group === undefined) return undefined;

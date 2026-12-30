@@ -430,7 +430,7 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       ),
       ExtendedS3DestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
-        'keep ExtendedS3DestinationConfiguration declared with the intended bucket and role'
+        'keep ExtendedS3DestinationConfiguration declared with the intended bucket and role, or declare S3DestinationConfiguration in its place'
       ),
       RedshiftDestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
