@@ -9,6 +9,7 @@ import {
   recordHoldsId,
 } from '../orphan-identity.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -48,7 +49,10 @@ export async function applySuccessRule(
         continue;
       }
       const opId = op.physicalId;
-      if (Object.values(stateResources).some((r) => recordHoldsId(r, op.resourceType, opId))) {
+      const holders = isCustomResourceType(op.resourceType)
+        ? [Object.hasOwn(stateResources, op.logicalId) ? stateResources[op.logicalId] : undefined]
+        : Object.values(stateResources);
+      if (holders.some((r) => recordHoldsId(r, op.resourceType, opId))) {
         tracked.add(op);
         continue;
       }

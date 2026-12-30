@@ -4,7 +4,8 @@ Removing `StaticMembers` or `ExcludedMembers` from an
 `AWS::RDS::DBClusterEndpoint` is a replacement, as under CloudFormation
 ([#8875](https://github.com/go-to-k/cdkd/issues/8875)). The endpoint identifier
 is required, so CloudFormation refuses the replacement while it stays the same
-("a custom-named resource requires replacing"), and cdkd refuses it at the plan.
+("a custom-named resource requires replacing"), and cdkd's create of the new endpoint fails on the taken
+identifier, leaving the old endpoint in place.
 
 `verify.sh` deploys an endpoint with `StaticMembers`, asserts its removal is
 refused naming `DBClusterEndpointIdentifier`, swaps the list for

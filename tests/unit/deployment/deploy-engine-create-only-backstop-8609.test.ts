@@ -98,8 +98,6 @@ const ROLE = 'arn:aws:iam::123456789012:role/fh';
 interface Case {
   readonly name: string;
   readonly type: string;
-  /** A type whose replacement the stateful guard refuses without the flag. */
-  readonly stateful?: true;
   /** The diff previews the replacement (a nested ceiling): the up-front prompt asks. */
   readonly previewed?: true;
   /** The reader's template properties: `cr` is the custom resource's attribute read. */
@@ -137,7 +135,6 @@ const CASES: readonly Case[] = [
     // deploy compares it: the diff previews the ceiling.
     name: 'a nested create-only path of a write-only property (Glue ConnectionInput.Name)',
     type: 'AWS::Glue::Connection',
-    stateful: true,
     previewed: true,
     properties: (cr) => ({ CatalogId: '123456789012', ConnectionInput: GLUE_INPUT(cr, 'd') }),
     recorded: (v) => ({ CatalogId: '123456789012', ConnectionInput: GLUE_INPUT(v, 'd') }),
@@ -322,10 +319,7 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
   describe.each(CASES)('$name', (c) => {
     it('is REPLACED when the value it reads moved in this deploy', async () => {
       crReturns(ARN_B);
-      await makeEngine(c.stateful ? { forceStatefulRecreation: true } : {}).deploy(
-        STACK,
-        arrange(c)
-      );
+      await makeEngine().deploy(STACK, arrange(c));
 
       expect(callsFor(provider.update, 'Reader')).toHaveLength(0);
       expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
@@ -389,7 +383,13 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
 
   it('the replacement goes through the stateful guard like a planned one', async () => {
     crReturns(ARN_B);
-    await expect(makeEngine().deploy(STACK, arrange(CASES[1]!))).rejects.toThrow(
+    const table: Case = {
+      name: 'a Glue table name',
+      type: 'AWS::Glue::Table',
+      properties: (cr) => ({ CatalogId: '123456789012', DatabaseName: 'd', TableInput: { Name: cr } }),
+      recorded: (v) => ({ CatalogId: '123456789012', DatabaseName: 'd', TableInput: { Name: v } }),
+    };
+    await expect(makeEngine().deploy(STACK, arrange(table))).rejects.toThrow(
       'Failed to update resource Reader'
     );
     expect(callsFor(provider.create, 'Reader')).toHaveLength(0);

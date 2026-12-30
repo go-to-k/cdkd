@@ -5,6 +5,7 @@
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceState } from '../../types/state.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { FailedOperation, RollbackExecutorContext } from './types.js';
@@ -81,7 +82,9 @@ export function orphanDeleteNeedsIdentity(
   return (
     !mintedIdIsProof(resourceType, physicalId) &&
     !CONTENT_COMPARED_DELETE_TYPES.has(resourceType) &&
-    !CDKD_NAMESPACE_ID_TYPES.has(resourceType)
+    !CDKD_NAMESPACE_ID_TYPES.has(resourceType) &&
+    // The id is only what its own handler is told to delete.
+    !isCustomResourceType(resourceType)
   );
 }
 
@@ -230,6 +233,7 @@ export async function askForeignHolder(
   foreignHolder: (resourceType: string, physicalId: string) => Promise<ForeignHolding>,
   op: Pick<FailedOperation, 'resourceType'> & { physicalId: string }
 ): Promise<ForeignHolding> {
+  if (isCustomResourceType(op.resourceType)) return undefined;
   try {
     return await foreignHolder(op.resourceType, op.physicalId);
   } catch {

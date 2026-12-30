@@ -15,7 +15,12 @@ const mockStsSend = vi.fn(() => Promise.resolve({ Account: '123456789012' }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     lambda: { send: mockLambdaSend },
-    sns: { send: mockSnsSend },
+    sns: {
+      send: (command: { constructor: { name: string } }) =>
+        command.constructor.name === 'ListSubscriptionsByTopicCommand'
+          ? Promise.resolve({ Subscriptions: [] })
+          : mockSnsSend(command),
+    },
     s3: { send: mockS3Send },
     sts: { send: mockStsSend },
   }),
@@ -692,7 +697,7 @@ describe('CustomResourceProvider', () => {
             'arn:aws:lambda:us-east-1:123456789012:function:provider-framework-onEvent',
         })
       ).rejects.toThrow(
-        /Timeout waiting for custom resource response.*Provider framework with isCompleteHandler/
+        /Timeout waiting for custom resource response.*sent no answer within the timeout/
       );
     });
 

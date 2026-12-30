@@ -308,6 +308,8 @@ export async function provisionCreateUpdateNode(
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
       ...(change.changeType === 'CREATE' &&
+        engine.replacementRun.sentCustomRequests.get(logicalId)),
+      ...(change.changeType === 'CREATE' &&
         nameTakenCreateFields({
           error: provisionError,
           logicalId,

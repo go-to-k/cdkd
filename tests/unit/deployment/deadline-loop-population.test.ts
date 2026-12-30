@@ -334,6 +334,8 @@ const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> 
 
 const RETRACT_WITHOUT_KEEP_GOING: Record<string, string> = {
   'src/provisioning/created-resource-sink.ts': 'defines it',
+  'src/provisioning/providers/custom-resource/failed-create-id.ts':
+    'no cleanup: AWS refused the request, so the handler never ran',
   'src/provisioning/providers/rds-dbproxy-targetgroup-provider.ts':
     'retireRegistrationAfterFailedCreate, whose every caller (rds-dbproxy-targetgroup/create.ts) wraps it',
 };

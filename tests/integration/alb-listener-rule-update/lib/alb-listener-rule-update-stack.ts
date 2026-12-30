@@ -112,12 +112,14 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
     // go-to-k/cdkd#8427 / #8428: an HTTPS listener whose default action is
     // authenticate-oidc. Its ClientSecret is write-only: AWS never returns it,
     // and ModifyListener refuses an OIDC action without it. The certificate is
-    // a self-signed one verify.sh imports into ACM. go-to-k/cdkd#8430: the
+    // a self-signed one verify.sh uploads to IAM. go-to-k/cdkd#8430: the
     // members AWS fills when omitted (Scope, SessionCookieName,
     // OnUnauthenticatedRequest, the fixed response's ContentType) are left
     // out, and SessionTimeout is the string CDK synthesizes, which AWS reads
     // back as a number: a template-baseline comparison stays clean anyway.
     const certificateArn = process.env['CDKD_TEST_OIDC_CERT_ARN'];
+    // go-to-k/cdkd#9822, #9823: the next deploy names the secret no more and keeps the stored one.
+    const keepSecret = process.env['CDKD_TEST_OIDC_KEEP'] === 'true';
     if (certificateArn) {
       const oidcListener = new elbv2.CfnListener(this, 'OidcListener', {
         loadBalancerArn: lb.loadBalancerArn,
@@ -135,7 +137,7 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
               userInfoEndpoint: 'https://idp.example.com/userinfo',
               clientId: 'cdkd-integ',
               // A dummy: nothing authenticates against it.
-              clientSecret: 'cdkd-integ-oidc-dummy-8427',
+              ...(keepSecret ? { scope: 'openid email' } : { clientSecret: 'cdkd-integ-oidc-dummy-8427' }),
               sessionTimeout: '3600',
             },
           },
@@ -147,6 +149,28 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
         ],
       });
       new cdk.CfnOutput(this, 'OidcListenerArn', { value: oidcListener.ref });
+      const oidcRule = new elbv2.CfnListenerRule(this, 'OidcRule', {
+        listenerArn: oidcListener.ref,
+        priority: 10,
+        conditions: [{ field: 'path-pattern', pathPatternConfig: { values: ['/oidc*'] } }],
+        actions: [
+          {
+            type: 'authenticate-oidc',
+            order: 1,
+            authenticateOidcConfig: {
+              issuer: 'https://idp.example.com',
+              authorizationEndpoint: 'https://idp.example.com/authorize',
+              tokenEndpoint: 'https://idp.example.com/token',
+              userInfoEndpoint: 'https://idp.example.com/userinfo',
+              clientId: 'cdkd-integ',
+              ...(!keepSecret && { clientSecret: 'cdkd-integ-oidc-dummy-8427' }),
+              useExistingClientSecret: keepSecret,
+            },
+          },
+          { type: 'fixed-response', order: 2, fixedResponseConfig: { statusCode: '200' } },
+        ],
+      });
+      new cdk.CfnOutput(this, 'OidcRuleArn', { value: oidcRule.ref });
     }
 
     // go-to-k/cdkd#8430: a listener forwarding to one target group, which AWS
