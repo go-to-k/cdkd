@@ -88,13 +88,13 @@ export async function installExpectedBaseline(
         against: 'template' as const,
         keys: keysReadDifferently(keys, earlier, held),
         unsent: earlier,
-        sentFrom: [
-          since?.properties,
+        sentFrom: since?.properties === undefined ? [] : [since.properties],
+        sentSince: [
           // Going back to the template of `since` is a write too.
           ...(since !== undefined && since === journaled?.record ? journaled.later : []),
           // So is sending an unsettled key again, whatever it holds.
-          resent.size > 0 ? withKeysNotKnown(since?.properties ?? {}, resent) : undefined,
-        ].filter((bag) => bag !== undefined),
+          ...(resent.size > 0 ? [withKeysNotKnown(since?.properties ?? {}, resent)] : []),
+        ],
         // The two routes spell a resource differently, and an unsettled key was sent again.
         byTemplate: (key: string) =>
           since?.provisionedBy !== target.provisionedBy || resent.has(key),
