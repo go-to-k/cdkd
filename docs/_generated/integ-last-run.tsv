@@ -12,7 +12,7 @@ agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-25T21:18:58Z	PASS	757	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-12-30T00:07:02Z	PASS	1232	verify.sh	PR 9731 at 6a4a5f20c1: rc ok, orph clean
+alb-listener-rule-update	2026-12-30T00:48:43Z	PASS	1263	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-23T15:26:04Z	PASS	216	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 apigateway	2026-12-26T14:57:10Z	PASS	160	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
@@ -400,7 +400,7 @@ import-attribute-readback-misc	2026-12-29T15:42:50Z	PASS	255	verify.sh	rc ok, or
 import-attribute-readback-network	2026-11-29T10:50:28Z	PASS	302	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attributes	2026-12-16T20:41:31Z	PASS	75	verify.sh	rc ok, orph clean; Phase 6b ok (#8468, PR #8478)
 import-auto-mode	2026-12-23T16:48:52Z	PASS	115	verify.sh	rc ok, orph clean, #9034 #9045
-import-deployed-parameter-secret	2026-12-29T23:46:30Z	PASS	436	verify.sh	PR 9731 at 6a4a5f20c1: rc ok, orph clean
+import-deployed-parameter-secret	2026-12-30T00:27:40Z	PASS	446	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -620,7 +620,7 @@ ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc 
 refactor-command	2026-12-23T15:22:57Z	PASS	110	verify.sh	rc ok, orph clean, #9031
 refactor-lambda-version	2026-11-30T12:59:00Z	PASS	301	verify.sh	rc ok, orph clean; #7389 permission arm
 refactor-move	2026-12-24T17:41:12Z	PASS	196	verify.sh	#9172; rc ok, orph clean
-refresh-observed-declared-drift	2026-12-29T23:54:16Z	PASS	466	verify.sh	PR 9731 at 6a4a5f20c1: rc ok, orph clean
+refresh-observed-declared-drift	2026-12-30T00:35:31Z	PASS	471	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
 remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph clean; #7208 full sweep
 removal-delete-failure-kept	2026-12-25T16:08:21Z	PASS	171	verify.sh	us-east-1, PR 9321 2cf79d47e; rc ok, orph clean
 remove-protection	2026-12-28T03:14:08Z	PASS	788	verify.sh	rc ok, orph clean
@@ -723,8 +723,8 @@ sdk-to-cc-autoroute	2026-12-16T20:47:27Z	PASS	301	verify.sh	rc ok, orph clean (P
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-12-29T16:36:41Z	PASS	1100	verify.sh	PR #9680 at 9598d6e4da; rc ok, orph clean
-secret-substring-literal	2026-12-29T23:53:21Z	PASS	411	verify.sh	PR 9731 at 6a4a5f20c1: rc ok, orph clean
-secrets-array-nested	2026-12-29T23:55:06Z	PASS	516	verify.sh	PR 9731 at 6a4a5f20c1: rc ok, orph clean
+secret-substring-literal	2026-12-30T00:35:06Z	PASS	446	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
+secrets-array-nested	2026-12-30T00:36:26Z	PASS	526	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
 secrets-dynamic-ref	2026-12-29T21:11:34Z	PASS	988	verify.sh	PR 9733 at 00e956ce8: rc ok, orph clean
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
