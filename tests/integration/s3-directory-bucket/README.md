@@ -26,9 +26,11 @@ and an inventory destination bucket) and verifies:
   stack). The fixture reads each back with the AWS CLI after the create,
   asserts the bucket's `provisionedBy` is `sdk`, and runs `cdkd drift` (whose
   baseline is the deploy's own readback, so a clean run shows the readback is
-  stable, not that it equals the template). It changes a metrics filter
-  and the inventory destination from `[2024]` to `[ 2024 ]`, then checks
-  drift and restores both literal prefixes in the original bucket.
+  stable, not that it equals the template). It changes only the order of
+  inventory optional fields and checks drift. With that order restored, it
+  changes the lifecycle and metrics filters and the inventory destination
+  from `[2024]` to `[ 2024 ]`. It checks drift and restores all three
+  literal prefixes without replacing either bucket.
   The `CDKD_TEST_UPDATE=true`
   redeploy changes one lifecycle rule and drops the other, swaps one metrics
   configuration for another and removes the inventory configuration; the

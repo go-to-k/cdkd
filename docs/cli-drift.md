@@ -320,8 +320,9 @@ is compared by its content only with an object, as for `Content` of
 S3 metrics and inventory configurations on both general purpose and
 directory buckets are compared by ID regardless of their order. The same
 applies to analytics and Intelligent-Tiering on general purpose buckets.
-Strings in these settings are literal. For example, the prefixes `[2024]`
-and `[ 2024 ]` select different object keys.
+The order of inventory `OptionalFields` is preserved. Bucket strings,
+including lifecycle filters on S3 on Outposts, are literal. For example,
+the prefixes `[2024]` and `[ 2024 ]` select different object keys.
 
 An older cdkd may have recorded a successful update as unconfirmed because
 AWS returned a list in a different order. If the list is now known to be

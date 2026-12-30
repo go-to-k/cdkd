@@ -509,14 +509,8 @@ export function liveMatchesDesired(name: string, desired: Json, live: Json): boo
     };
   }
   if (name === 'MetricsConfigurations' || name === 'InventoryConfigurations') {
-    const withSortedFields = (item: unknown): unknown =>
-      isRecord(item) && Array.isArray(item['OptionalFields'])
-        ? { ...item, OptionalFields: [...(item['OptionalFields'] as unknown[])].map(String).sort() }
-        : item;
     const asSet = (v: unknown): string[] =>
-      Array.isArray(v)
-        ? v.map((item) => canonicalJson(withSortedFields(item))).sort()
-        : [canonicalJson(v)];
+      Array.isArray(v) ? v.map(canonicalJson).sort() : [canonicalJson(v)];
     return sameJson(asSet(d), asSet(l));
   }
   return sameJson(d, l);

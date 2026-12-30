@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { alignAwsSpellings } from '../../../analyzer/drift-aws-spellings.js';
 import {
+  canonicalizeTagListsDeep,
   canonicalizeUnorderedArraysAtPaths,
   LEAF_ONLY_PATH_SUFFIX,
   orderSignificantIdArrayPaths,
@@ -58,8 +59,10 @@ export function savedListShowsWrite(
   const observed = byId ? alignAwsSpellings(resourceType, before, after) : after;
   // Ordinary drift can omit members or parse JSON strings. Here the entire write must match.
   if (!byId && isDeepStrictEqual(before, observed)) return false;
-  return isDeepStrictEqual(
-    canonicalizeUnorderedArraysAtPaths(before, paths),
-    canonicalizeUnorderedArraysAtPaths(observed, paths)
-  );
+  const normalize = (value: Record<string, unknown>) =>
+    canonicalizeUnorderedArraysAtPaths(
+      byId ? canonicalizeTagListsDeep(value, orderSignificantIdArrayPaths(resourceType)) : value,
+      paths
+    );
+  return isDeepStrictEqual(normalize(before), normalize(observed));
 }

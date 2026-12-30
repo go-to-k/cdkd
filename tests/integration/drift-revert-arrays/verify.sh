@@ -32,8 +32,7 @@ lid_of() { # usage: lid_of <type> <logical-id prefix>
     | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const ids=Object.keys(r).filter(k=>k.startsWith(process.argv[2])&&r[k].resourceType===process.argv[1]);if(ids.length!==1)throw new Error(`expected one ${process.argv[1]} ${process.argv[2]}, found ${ids.length}`);process.stdout.write(ids[0]);})' "$1" "$2"
 }
 
-cleanup() {
-  rc=$?
+cleanup_files() {
   # `:-` is required: cleanup can run under `set -u` before STATE_TMP is created (step 6b).
   rm -f "${DRIFT_OUT}" "${STATE_TMP:-}"
   if [ -n "${REVERT_WORK:-}" ]; then
@@ -41,6 +40,11 @@ cleanup() {
     rm -f "${REVERT_WORK}/pl-before" "${REVERT_WORK}/pl-after"
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
+}
+
+cleanup() {
+  rc=$?
+  cleanup_files
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting destroy to clean up"
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
@@ -349,5 +353,6 @@ echo "[verify] step 7: cdkd destroy --force"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 
 trap - EXIT INT TERM
+cleanup_files
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 echo "[verify] PASS"

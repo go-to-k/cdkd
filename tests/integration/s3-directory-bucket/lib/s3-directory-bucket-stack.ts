@@ -48,7 +48,7 @@ export class S3DirectoryBucketStack extends cdk.Stack {
         ],
       });
       bucket.addPropertyOverride('LifecycleConfiguration', {
-        Rules: [{ Id: 'guard-expire', Status: 'Enabled', Prefix: 'old/', ExpirationInDays: 30 }],
+        Rules: [{ Id: 'guard-expire', Status: 'Enabled', Prefix: '[2024]', ExpirationInDays: 30 }],
       });
     }
 

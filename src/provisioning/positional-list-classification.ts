@@ -16,6 +16,12 @@ export interface PositionalListRow {
 
 const UNMEASURED: PositionalListRow = { verdict: 'unmeasured', evidence: 'not measured' };
 
+const INVENTORY_FIELDS: PositionalListRow = {
+  verdict: 'measured-kept',
+  evidence:
+    'go-to-k/cdkd#9746: both bucket types returned Size, LastModifiedDate and then the reverse on List and Get after an order-only CloudFormation update',
+};
+
 const S3_CONFIGURATIONS: PositionalListRow = {
   verdict: 'measured-unordered',
   literalId: 'Id',
@@ -133,7 +139,7 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
     'IntelligentTieringConfigurations.TagFilters[]': UNMEASURED,
     'IntelligentTieringConfigurations.Tierings[]': UNMEASURED,
     'InventoryConfigurations[]': S3_CONFIGURATIONS,
-    'InventoryConfigurations.OptionalFields[]': UNMEASURED,
+    'InventoryConfigurations.OptionalFields[]': INVENTORY_FIELDS,
     'LifecycleConfiguration.Rules[]': UNMEASURED,
     'LifecycleConfiguration.Rules.NoncurrentVersionTransitions[]': UNMEASURED,
     'LifecycleConfiguration.Rules.TagFilters[]': UNMEASURED,
@@ -150,7 +156,7 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   'AWS::S3Express::DirectoryBucket': {
     'BucketEncryption.ServerSideEncryptionConfiguration[]': UNMEASURED,
     'InventoryConfigurations[]': DIRECTORY_CONFIGURATIONS,
-    'InventoryConfigurations.OptionalFields[]': UNMEASURED,
+    'InventoryConfigurations.OptionalFields[]': INVENTORY_FIELDS,
     'LifecycleConfiguration.Rules[]': UNMEASURED,
     'MetricsConfigurations[]': DIRECTORY_CONFIGURATIONS,
   },
