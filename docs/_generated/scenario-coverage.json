@@ -2367,6 +2367,11 @@
       "scenarios": []
     },
     {
+      "name": "globalaccelerator-list-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "globaltable-absent-billing-mode",
       "annotated": false,
       "scenarios": []
@@ -5969,6 +5974,7 @@
     "getatt-rds-docdb-attributes",
     "getatt-vpc-managed-policy",
     "global-cluster-and-force-options",
+    "globalaccelerator-list-order",
     "globaltable-absent-billing-mode",
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",

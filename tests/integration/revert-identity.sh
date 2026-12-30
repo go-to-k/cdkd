@@ -141,6 +141,9 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws batch describe-compute-environments --region "${region}" --compute-environments "${pid}" --query "computeEnvironments[?status!='DELETING' && status!='DELETED'].computeEnvironmentArn | [0]")" || rc=$? ;;
     AWS::GuardDuty::Detector)
       cls=gen-id; val="$(_revert_identity_aws guardduty get-detector --region "${region}" --detector-id "${pid}" --query 'CreatedAt')" || rc=$? ;;
+    AWS::GlobalAccelerator::EndpointGroup)
+      # Global Accelerator answers on its us-west-2 endpoint only.
+      cls=gen-id; val="$(_revert_identity_aws globalaccelerator describe-endpoint-group --region us-west-2 --endpoint-group-arn "${pid}" --query 'EndpointGroup.EndpointGroupArn')" || rc=$? ;;
     AWS::ElasticLoadBalancingV2::Listener)
       cls=gen-id; val="$(_revert_identity_aws elbv2 describe-listeners --region "${region}" --listener-arns "${pid}" --query 'Listeners[0].ListenerArn')" || rc=$? ;;
     AWS::ElasticLoadBalancingV2::TargetGroup)
