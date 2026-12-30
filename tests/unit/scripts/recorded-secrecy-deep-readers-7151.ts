@@ -464,6 +464,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "a NoEcho-served parameter is persisted as the mask, which this sees; key-level provenance names only `Parameters` whole and would taint every output; a legacy row has no provenance",
   },
+  "src/deployment/nested-output-spelling.ts#boundText#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "a masked parameter leaves the output that reads it unproven, so that output stays masked: a wider `masked` would only prove fewer",
+  },
+  "src/deployment/nested-output-spelling.ts#readsNoSecret#mentionsDynamicReference(node)": {
+    count: 1,
+    why: "reads the child's template, not a record: a value that names a reference is not public text, and the output that reads it stays masked",
+  },
   "src/deployment/masked-baseline-recapture.ts#isWhollyMasked#isMaskLeaf(value)": {
     count: 1,
     why: "the healed readback, not a record: a hit keeps the baseline's own mask instead of taking a value that shows nothing but masks",

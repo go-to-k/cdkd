@@ -2,6 +2,7 @@ import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
+import { ownStackOf } from '../nested-output-templates.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
 import { readRefactorMarker } from '../../state/refactor-marker.js';
@@ -216,7 +217,13 @@ export async function doDeployWithPrefetch(
       ssmNameHeals.push(...healed.heals);
     };
     healSsmNames();
-    const legacyMaskedReads = maskLegacyTaintedRowOutputs(currentState, template, stackName);
+    const legacyMaskedReads = maskLegacyTaintedRowOutputs(
+      currentState,
+      template,
+      stackName,
+      undefined,
+      ownStackOf(template, engine.options.inheritedSecrets, engine.options.parameters)
+    );
     const nestedSsmCheck = checkNestedSsmNames({
       state: currentState,
       template,

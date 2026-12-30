@@ -170,10 +170,16 @@ export interface ResourceState {
   noEchoExactEchoLeaves?: string[][] | undefined;
 
   /**
-   * Nested-stack attribute keys (never values) holding a secret-derived child name; used only to
-   * mask logs.
+   * Nested-stack attribute keys (never values) holding a secret-derived child name: masks
+   * logs, and keeps the output out of `wholeReferenceOutputs`.
    */
   secretNamedAttributes?: string[] | undefined;
+
+  /**
+   * On a nested-stack row: the `Outputs.<Key>` whose text holds secrets as their whole references,
+   * checked against the child's template when the row was saved.
+   */
+  wholeReferenceOutputs?: string[];
 
   /**
    * Attributes the provider declared NoEcho; source from the declaration, not from which hold
