@@ -15,12 +15,13 @@ import {
 
 export type ParameterInput =
   /** `spelled`: the text of the public reference whose value a parent passes. */
-  | { kind: 'value'; value: unknown; spelled?: unknown; changed?: boolean }
+  | { kind: 'value'; value: unknown; spelled?: unknown }
   /**
    * `spelled`: the text of a public parameter that holds a reference; absent for any secret value.
    * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
+   * `outputs`: what the parent passes, with the text of each nested stack's output in it.
    */
-  | { kind: 'secret'; spelled?: unknown; changed?: boolean; passed?: true; held?: true }
+  | { kind: 'secret'; spelled?: unknown; outputs?: PassedOutputText; passed?: true; held?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -38,6 +39,15 @@ export interface MaskedInputSources {
   passedPublic?: ReadonlySet<string> | undefined;
   /** Keeps what an earlier cdkd kept as written where the text holds a public reference. */
   asEarlier?: true;
+}
+
+/** What a parent passes, with the text of each nested stack's output in it. */
+export interface PassedOutputText {
+  /** Absent where it holds no output whose text can be told. */
+  text?: string;
+  changed: boolean;
+  /** The outputs in it whose text cannot be told. */
+  untold: readonly unknown[];
 }
 
 /** What a nested stack's row records for an output, its secrets as whole references. */
@@ -110,18 +120,21 @@ export function spellsReference(value: unknown): boolean {
   return !holdsMaskLeaf(value) && mentionsDynamicReference(canonicalJson(value));
 }
 
-const changedByParent = new WeakMap<ReadonlyMap<string, unknown>, ReadonlySet<string>>();
+const passedOutputTexts = new WeakMap<
+  ReadonlyMap<string, unknown>,
+  ReadonlyMap<string, PassedOutputText>
+>();
 
-/** Which of the texts a parent passes hold one that this run changed. */
-export function recordTextsChangedByParent(
+/**
+ * The parameters whose value reads a nested stack's output. Kept apart from `texts`, whose digests
+ * an earlier cdkd recorded without the text of an output.
+ */
+export function recordPassedOutputTexts(
   texts: ReadonlyMap<string, unknown>,
-  names: ReadonlySet<string>
+  outputs: ReadonlyMap<string, PassedOutputText>
 ): void {
-  changedByParent.set(texts, names);
+  passedOutputTexts.set(texts, outputs);
 }
-
-const textChangedByParent = (texts: ReadonlyMap<string, unknown>, name: string): boolean =>
-  changedByParent.get(texts)?.has(name) === true;
 
 /**
  * Only the parent's class vouches for a passed value, even one equal to `Default`: comparing
@@ -165,11 +178,13 @@ export function parameterInputsFor(args: {
       const passed =
         args.nestedChild === true &&
         (args.supplied === undefined || Object.hasOwn(args.supplied, name));
-      if (!noEcho && passed && args.passedTexts?.has(name)) {
+      const texts = noEcho || !passed ? undefined : args.passedTexts;
+      const outputs = texts && passedOutputTexts.get(texts)?.get(name);
+      if (texts?.has(name) || outputs !== undefined) {
         inputs.set(name, {
           kind: 'secret',
-          spelled: args.passedTexts.get(name),
-          changed: textChangedByParent(args.passedTexts, name),
+          ...(texts?.has(name) && { spelled: texts.get(name) }),
+          ...(outputs !== undefined && { outputs }),
           passed: true,
           ...(args.passedClasses?.get(name) === 'held' && { held: true as const }),
         });
@@ -185,11 +200,7 @@ export function parameterInputsFor(args: {
       inputs.set(name, {
         kind: 'value',
         value,
-        ...(fromParent &&
-          args.passedTexts?.has(name) && {
-            spelled: args.passedTexts.get(name),
-            changed: textChangedByParent(args.passedTexts, name),
-          }),
+        ...(fromParent && args.passedTexts?.has(name) && { spelled: args.passedTexts.get(name) }),
       });
       bound[name] = value;
     }
@@ -250,6 +261,10 @@ export interface Walk {
   heldConcrete?: true;
   /** Puts the text in the form. Never set for the input fingerprint. */
   spelledInForm?: true;
+  /** With `spelledInForm`: also the text of each nested stack's output. */
+  outputsInForm?: true;
+  /** Collects the outputs whose text cannot be told. */
+  untold?: unknown[];
   sources: MaskedInputSources;
   resources: Record<string, unknown>;
   parameters: Record<string, unknown>;
@@ -476,8 +491,8 @@ export function mapReadClass(
   return carriesSecretValue(map, []) ? 'secret' : 'clean';
 }
 
-function keptSpelled(node: unknown, text: unknown, walk: Walk, changed = false): InputForm {
-  walk.spelled?.push({ node, text, changed, used: walk.unused !== true });
+function keptSpelled(node: unknown, text: unknown, walk: Walk): InputForm {
+  walk.spelled?.push({ node, text, used: walk.unused !== true });
   return {
     form: walk.spelledInForm === true ? text : node,
     concrete: walk.spelledConcrete === true || walk.heldConcrete === true,
@@ -527,16 +542,23 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
     if (input.kind === 'secret') {
       const part =
         input.spelled !== undefined
-          ? keptSpelled(node, input.spelled, walk, input.changed)
+          ? keptSpelled(node, input.spelled, walk)
           : { form: node, concrete: false };
-      if (input.passed === true && input.spelled === undefined) {
+      const { text, changed = false, untold = [] } = input.outputs ?? {};
+      if (walk.unused !== true) walk.untold?.push(...untold);
+      if (text !== undefined) {
+        if (walk.outputsInForm === true && walk.unused !== true) part.form = text;
+        // Another set of untold outputs makes another text, which is no change.
+        const key = untold.length > 0 ? { node, untold } : node;
+        walk.spelled?.push({ node: key, output: true, text, changed, used: walk.unused !== true });
+      } else if (input.passed === true && input.spelled === undefined) {
         walk.spelled?.push({ node, used: walk.unused !== true });
       }
       if (input.passed === true) part.concrete = walk.heldConcrete === true && input.held === true;
       return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
     }
     if (input.spelled !== undefined) {
-      const kept = keptSpelled(node, input.spelled, walk, input.changed);
+      const kept = keptSpelled(node, input.spelled, walk);
       if (walk.spelledInForm === true) return kept;
     }
     return walk.sources.asEarlier === true && walk.sources.passedPublic?.has(name) === true

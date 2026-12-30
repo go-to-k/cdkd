@@ -26,7 +26,7 @@ import {
   NESTED_STACK_TYPE,
   newShared,
   newWalk,
-  recordTextsChangedByParent,
+  recordPassedOutputTexts,
   resolvedInput,
   subPlaceholders,
   taintOf,
@@ -36,6 +36,7 @@ import {
   type MaskedInputSources,
   type NestedShared,
   type NestedTemplate,
+  type PassedOutputText,
   type ParameterInput,
   type Taint,
   type Walk,
@@ -387,13 +388,17 @@ export async function nestedOutputInput(
       attribute === undefined
         ? undefined
         : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
+    if (output === undefined && walk.unused !== true) walk.untold?.push(node);
     // A text that cannot be told is left out: recorded as unknown, it would hide a later change.
     if (output !== undefined) {
       const { text, changed } = output;
       walk.spelled?.push({ node, output: true, text, changed, used: walk.unused !== true });
     }
     return {
-      form: output !== undefined && walk.spelledInForm === true ? output.text : node,
+      form:
+        output !== undefined && walk.outputsInForm === true && walk.unused !== true
+          ? output.text
+          : node,
       concrete: output !== undefined && walk.spelledConcrete === true,
     };
   }
@@ -600,17 +605,27 @@ export async function passedParameterTextsFor(
   const texts = new Map<string, unknown>();
   const parameters = nestedRowParametersByName(rowParameters);
   if (parameters === undefined) return texts;
-  const changedNames = new Set<string>();
-  recordTextsChangedByParent(texts, changedNames);
+  const outputs = new Map<string, PassedOutputText>();
+  recordPassedOutputTexts(texts, outputs);
   for (const [name, expression] of Object.entries(parameters)) {
     try {
       const spelled: SpelledInput[] = [];
+      const untold: unknown[] = [];
       const { form } = await inputForm(expression, {
         ...newWalk(sources),
         spelledInForm: true,
         spelled,
+        untold,
       });
-      if (spelled.some(({ changed, used }) => changed === true && used)) changedNames.add(name);
+      const read = spelled.filter(({ output, used }) => output === true && used);
+      if (read.length > 0 || untold.length > 0) {
+        const walk = { ...newWalk(sources), spelledInForm: true, outputsInForm: true } as const;
+        outputs.set(name, {
+          ...(read.length > 0 && { text: canonicalJson((await inputForm(expression, walk)).form) }),
+          changed: read.some(({ changed }) => changed === true),
+          untold,
+        });
+      }
       if (spellsReference(form)) texts.set(name, form);
       else {
         let told = true;

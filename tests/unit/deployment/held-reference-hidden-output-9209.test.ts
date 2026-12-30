@@ -3,6 +3,7 @@
  * an edit of what it stands for cannot be told, so a deploy that leaves AWS with the value of the
  * one before says so, and one that has nothing to send says nothing.
  */
+import { SPELLED_FINGERPRINT_PREFIX } from '../../../src/deployment/masked-property-fingerprints/core.js';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/logger.js', async () =>
@@ -149,6 +150,102 @@ describe('edit the text around the secret', () => {
     }
     expect(await w.deploy(at(w, 'new'))).toBeUndefined();
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe('a value beside the output a nested stack is passed', () => {
+  const SECRET = (field: string): string => `{{resolve:secretsmanager:app:SecretString:${field}::}}`;
+  const OUT = { 'Fn::GetAtt': ['C', 'Outputs.Out'] };
+  const READS: Record<string, { value: unknown; reads: boolean }> = {
+    'beside a reference': { value: { 'Fn::Join': ['/', [OUT, SECRET('short')]] }, reads: true },
+    'beside a reference, Fn::Sub': {
+      value: { 'Fn::Sub': [`${SECRET('short')}/${'${V}'}`, { V: OUT }] },
+      reads: true,
+    },
+    alone: { value: OUT, reads: true },
+    'beside an output that cannot be told': {
+      value: { 'Fn::Join': ['/', [OUT, { 'Fn::GetAtt': ['D', 'Outputs.Out'] }]] },
+      reads: true,
+    },
+    'not selected': {
+      value: { 'Fn::Select': [0, [{ 'Fn::Join': ['', ['x-', SECRET('short')]] }, OUT]] },
+      reads: false,
+    },
+    'not chosen': { value: { 'Fn::If': ['No', OUT, `x-${SECRET('short')}`] }, reads: false },
+  };
+  const holding = (value: unknown): Bag => ({
+    Type: 'AWS::Lambda::Function',
+    Properties: { Environment: { Variables: { A: value } } },
+  });
+  const at = (w: World, read: string, text: string, other: string, named: boolean, inner = 'x'): Bag => ({
+    Conditions: { No: { 'Fn::Equals': ['a', 'b'] } },
+    Resources: {
+      C: w.nested(
+        {
+          Parameters: { P: { Type: 'String' } },
+          Resources: { G: holding('x') },
+          Outputs: { Out: { Value: { 'Fn::Sub': `${text}://${'${P}'}@${named ? '${G}' : 'h'}` } } },
+        },
+        { P: SECRET('long') }
+      ),
+      D: w.nested(
+        {
+          Parameters: { P: { Type: 'String' } },
+          Resources: { G2: holding(inner) },
+          Outputs: { Out: { Value: { 'Fn::Sub': 'd://${P}@${G2}' } } },
+        },
+        { P: SECRET('short') }
+      ),
+      N: w.nested(
+        {
+          Parameters: { P: { Type: 'String' }, Q: { Type: 'String' } },
+          Resources: { L: holding({ Ref: 'P' }), O: holding({ Ref: 'Q' }) },
+        },
+        { P: READS[read]!.value, Q: other }
+      ),
+    },
+  });
+  /** As a cdkd wrote it that told no text of an output. */
+  const older = (w: World): void => {
+    for (const state of w.states.values()) {
+      for (const row of Object.values((state as { resources: Record<string, Bag> }).resources)) {
+        const kept = row['maskedPropertySpelledFingerprints'] as Record<string, string> | undefined;
+        for (const [key, entry] of Object.entries(kept ?? {})) {
+          const digests = entry.slice(SPELLED_FINGERPRINT_PREFIX.length).split(',');
+          const told = digests.filter((digest) => !digest.startsWith('@'));
+          if (told.length === 0) delete kept![key];
+          else kept![key] = `${SPELLED_FINGERPRINT_PREFIX}${told.join(',')}`;
+        }
+      }
+    }
+  };
+
+  it.each(
+    Object.keys(READS).flatMap((read) =>
+      [false, true].flatMap((upgraded) =>
+        [false, true].map((named) => [read, upgraded, named] as const)
+      )
+    )
+  )('%s, upgraded %s, a resource in the text %s: sent only with a change', async (read, upgraded, named) => {
+    const w = new World();
+    expect(await w.deploy(at(w, read, 'a', '1', named))).toBeUndefined();
+    if (upgraded) older(w);
+    // Told again once its nested stack is deployed.
+    const { D } = w.states.get('R')!.resources;
+    if (read === 'beside an output that cannot be told') delete D!.wholeReferenceOutputs;
+    const sent = (): string[] => w.sent.map(({ id }) => id).sort();
+    for (const other of ['2', '3']) {
+      expect(await w.deploy(at(w, read, 'a', other, named))).toBeUndefined();
+      expect([other, sent()]).toEqual([other, ['O']]);
+    }
+    expect(await w.deploy(at(w, read, 'b', '4', named))).toBeUndefined();
+    expect(sent()).toEqual(READS[read]!.reads ? ['L', 'O'] : ['O']);
+    for (const other of ['5', '6']) {
+      expect(await w.deploy(at(w, read, 'b', other, named, 'y'))).toBeUndefined();
+      expect([other, sent()]).toEqual([other, other === '5' ? ['G2', 'O'] : ['O']]);
+    }
+    expect(await w.deploy(at(w, read, 'c', '7', named, 'y'))).toBeUndefined();
+    expect(sent()).toEqual(READS[read]!.reads ? ['L', 'O'] : ['O']);
   });
 });
 

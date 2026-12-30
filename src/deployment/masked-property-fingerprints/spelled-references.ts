@@ -76,12 +76,16 @@ export async function spelledReferencesVerdict(
   const sent = digestsOf(recorded);
   const moved = now.used.some(({ digest, unnamed, output, changed }) => {
     if (sent.includes(digest)) return false;
+    // An entry of an earlier cdkd has no digest for a nested stack's output.
     const told =
-      !sent.includes(unnamed) && (output === undefined || sent.some((d) => d.startsWith(output)));
+      output === undefined ? !sent.includes(unnamed) : sent.some((d) => d.startsWith(output));
     return told || changed;
   });
   if (moved) return 'moved';
-  return now.used.every(({ digest, unnamed }) => sent.includes(digest) || sent.includes(unnamed))
+  return now.used.every(
+    ({ digest, unnamed, output }) =>
+      sent.includes(digest) || (output === undefined && sent.includes(unnamed))
+  )
     ? 'same'
     : 'unrecorded';
 }

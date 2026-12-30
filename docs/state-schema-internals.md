@@ -2493,10 +2493,13 @@ CloudFormation does.
   update sends the retarget and records the entry. Later retargets are sent.
   The hash of a nested stack's output stands behind `@`, a hash of its
   template node and a `:`, so an entry written before cdkd compared these
-  outputs counts as not telling either (issue #9736). An output whose text
+  outputs counts as not telling either (issue #9736). A nested stack's parameter that
+  reads such an output has both hashes, the one behind `@` over the parameter's
+  whole text and the outputs in it that cannot be checked. An output whose text
   cannot be checked is left out. Where the entry does not tell what was sent
-  but this deploy changes the output's recorded text, the property is sent. An older cdkd ignores
-  the field.
+  but this deploy changes the output's recorded text, the property is sent;
+  a text that only gains a reference is warned about, since an older cdkd may
+  have recorded that secret as a value. An older cdkd ignores the field.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did
