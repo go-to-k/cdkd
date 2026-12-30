@@ -38,6 +38,8 @@ export { leftLiveCopiesOf } from './left-live-copies.js';
 import { attemptCopy, attemptHolds, attemptReadsReader, attemptSpells } from './attempt-reads.js';
 
 export { attemptReader, movedIdReaders } from './moved-id-readers.js';
+import { aliasesOf } from './copy-aliases.js';
+export { aliasesOf } from './copy-aliases.js';
 
 export interface MovedIdCleanup {
   readonly logicalId: string;
@@ -260,29 +262,6 @@ export function noteLeftLiveCopy(
       ...(how !== 'unrecorded' && { byPolicy: true as const }),
       ...(how === 'policy' && { retained: true as const, stepKept: true as const }),
     },
-  ]);
-}
-
-/** The logical ids naming the target's resource: its own, and any whose record, entry or row may. */
-export function aliasesOf(
-  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'> &
-    Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
-  target: CopyRef & { readonly logicalId: string }
-): Set<string> {
-  // A custom resource's id is its handler's to mint, per logical id as it likes: another logical
-  // id answering the same one is no evidence it is the same resource.
-  if (isCustomResourceType(target.resourceType)) return new Set([target.logicalId]);
-  return new Set([
-    target.logicalId,
-    ...Object.entries(queue.records ?? {})
-      .filter(([, record]) => mayNameCopy(record, target))
-      .map(([id]) => id),
-    ...queue.leftLiveReaders
-      .filter((r) => isCopy(r) && mayNameCopy(r.record, target))
-      .map((r) => r.logicalId),
-    ...(queue.listedCopies?.() ?? [])
-      .filter((row) => mayNameCopy(row.state, target))
-      .map((row) => row.logicalId),
   ]);
 }
 
