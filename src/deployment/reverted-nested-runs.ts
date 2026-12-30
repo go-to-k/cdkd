@@ -1,4 +1,7 @@
-import { TemplateParser } from '../analyzer/template-parser.js';
+import {
+  getAttRefsForPromotion,
+  readsMovingAttribute,
+} from '../analyzer/diff-calculator/in-place-promotion.js';
 import {
   CHILD_RECORD_CHANGED_KEY,
   isMarkedChildRow,
@@ -6,12 +9,13 @@ import {
 } from '../state/nested-child-record.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
+import type { ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { findMaskedCrossStackReads } from './create-only-credential-reads.js';
 import type { DeployEngine } from './deploy-engine.js';
 import { nestedChildStackName } from './nested-child-journal.js';
 import type { ResolverContext } from './intrinsic-function-resolver.js';
+import { lacksMaskedValue, type MaskedReadScope } from './masked-read-runs.js';
 import {
   unfinishedChildNote,
   unfinishedNestedChildrenInBackend,
@@ -50,8 +54,8 @@ async function runsOnlyForReverted(args: {
   }
 }
 
-const isUnsettledRow = (row: ResourceState): boolean =>
-  row.resourceType === NESTED_STACK_TYPE &&
+const isUnsettledRow = (row: ResourceState | undefined): boolean =>
+  row?.resourceType === NESTED_STACK_TYPE &&
   row.properties[CHILD_RECORD_CHANGED_KEY] === 'unsettled';
 
 async function holdsOnlyReverted(
@@ -72,47 +76,41 @@ async function holdsOnlyReverted(
   return true;
 }
 
-/** A resource and each that reads it, directly or through another. */
+/** A nested stack and each resource that a run of it can have updated, by the plan's own rule. */
 function withReaders(logicalId: string, template: CloudFormationTemplate): string[] {
-  const parser = new TemplateParser();
-  const reads = Object.entries(template.Resources ?? {}).map(
-    ([id, { Properties }]) => [id, parser.extractReferences(Properties)] as const
-  );
-  const found = new Set([logicalId]);
-  for (const from of found) {
-    for (const [id, read] of reads) if (read.has(from)) found.add(id);
+  const resources = Object.entries(template.Resources ?? {});
+  const moved = new Map([[logicalId, new Set<string>()]]);
+  for (let again = true; again;) {
+    again = false;
+    for (const [id, { Properties }] of resources) {
+      for (const [property, value] of Object.entries(Properties ?? {})) {
+        if (id === logicalId || moved.get(id)?.has(property) === true) continue;
+        const reads = [...getAttRefsForPromotion(value)].some(([from, attributes]) => {
+          const type = template.Resources?.[from]?.Type;
+          return (
+            moved.has(from) &&
+            readsMovingAttribute(type, attributes, moved.get(from), () => undefined)
+          );
+        });
+        if (!reads) continue;
+        moved.set(id, (moved.get(id) ?? new Set()).add(property));
+        again = true;
+      }
+    }
   }
-  return [...found];
+  return [...moved.keys()];
 }
 
-/**
- * The unfinished nested stacks this deploy runs again. One that only a rollback left so is not run
- * where that would make the deploy refuse a reader for another stack's masked value.
- */
-export async function nestedStacksToFinish(
+/** Whether a resource reads a masked value of another stack that this run does not hold. */
+export function lacksElsewhereIn(
   engine: DeployEngine,
-  unfinished: ReadonlySet<string>,
-  plan: {
-    state: StackState;
-    template: CloudFormationTemplate;
-    conditions: Record<string, boolean>;
-    stackName: string;
-    context: ResolverContext;
-  }
-): Promise<ReadonlySet<string>> {
-  const { state, template, conditions, stackName, context } = plan;
-  const { stackRegion: region, stateBackend } = engine;
-  const run = new Set<string>();
-  const maskedReaderOf = async (logicalId: string): Promise<string | undefined> => {
-    const readers = withReaders(logicalId, template).filter((id) =>
-      Object.hasOwn(state.resources, id)
-    );
-    const changes = readers.map((id): [string, ResourceChange] => [
-      id,
-      { logicalId: id, changeType: 'UPDATE', resourceType: state.resources[id]!.resourceType },
-    ]);
+  { template, conditions, context }: Pick<Plan, 'template' | 'conditions' | 'context'>
+): (logicalId: string) => Promise<boolean> {
+  const answers = new Map<string, Promise<boolean>>();
+  const ask = async (logicalId: string): Promise<boolean> => {
+    const resourceType = template.Resources?.[logicalId]?.Type ?? '';
     const found = await findMaskedCrossStackReads({
-      changes: new Map(changes),
+      changes: new Map([[logicalId, { logicalId, changeType: 'UPDATE', resourceType }]]),
       template,
       conditions,
       resolve: (node, reads, servesHeld) =>
@@ -128,47 +126,86 @@ export async function nestedStacksToFinish(
           subFloorNoEchoReads: new Set(context.subFloorNoEchoReads),
         }),
     });
-    return found.find(({ identity }) => identity !== true)?.consumer;
+    return found.some(({ identity }) => identity !== true);
   };
+  return (logicalId) => {
+    const answer = answers.get(logicalId) ?? ask(logicalId);
+    answers.set(logicalId, answer);
+    return answer;
+  };
+}
+
+interface Plan {
+  state: StackState;
+  template: CloudFormationTemplate;
+  conditions: Record<string, boolean>;
+  stackName: string;
+  context: ResolverContext;
+}
+
+/**
+ * The unfinished nested stacks this deploy leaves as they are: only a rollback left them so, and
+ * a run would make the deploy refuse a resource for a masked value that this deploy does not have.
+ */
+export async function nestedStacksToLeave(
+  engine: DeployEngine,
+  unfinished: ReadonlySet<string>,
+  plan: Plan,
+  scope: MaskedReadScope
+): Promise<ReadonlySet<string>> {
+  const { state, template, conditions, stackName } = plan;
+  const { stackRegion: region, stateBackend } = engine;
+  const left = new Map<string, string>();
   // A dry run that resolves no outputs cannot tell whether the deploy produces the value.
   const decides = !engine.options.dryRun || engine.options.onOutputsPlanned !== undefined;
-  for (const logicalId of unfinished) {
-    const row = state.resources[logicalId];
-    const reader =
-      decides && row !== undefined && isUnsettledRow(row)
-        ? await maskedReaderOf(logicalId)
-        : undefined;
-    if (
-      reader === undefined ||
-      !(await runsOnlyForReverted({
+  const lackingReaderOf = async (logicalId: string): Promise<string | undefined> => {
+    const notRun = new Set(left.keys());
+    for (const id of withReaders(logicalId, template)) {
+      if (await lacksMaskedValue(id, { ...scope, notRun }, conditions)) return id;
+    }
+    return undefined;
+  };
+  const marked = [...unfinished].filter((id) => isUnsettledRow(state.resources[id]));
+  // One left as it is gives no output, which another can need.
+  for (let again = decides; again;) {
+    again = false;
+    for (const logicalId of marked) {
+      const reader = left.has(logicalId) ? undefined : await lackingReaderOf(logicalId);
+      if (reader === undefined) continue;
+      const only = await runsOnlyForReverted({
         logicalId,
         state,
         template,
         stackName,
         region,
-        stateOf: async (name) =>
-          (await stateBackend.getState(name, region, { readOnly: true }))?.state,
+        stateOf: scope.stateOf,
         loadJournal: (name, at) => stateBackend.loadRollbackJournal(name, at),
-      }))
-    ) {
+      });
+      if (!only) continue;
+      left.set(logicalId, reader);
+      again = true;
+    }
+  }
+  for (const logicalId of unfinished) {
+    const reader = left.get(logicalId);
+    if (reader === undefined) {
       engine.logger.info(unfinishedChildNote(logicalId));
-      run.add(logicalId);
       continue;
     }
     engine.logger.warn(leftBehindWarning(logicalId, reader));
     engine.options.onNestedStackLeftBehind?.();
   }
-  return run;
+  return new Set(left.keys());
 }
 
 function leftBehindWarning(logicalId: string, reader: string): string {
   const why =
     reader === logicalId
-      ? 'its Parameters read a value of another stack that cdkd stores masked'
-      : safeMsg`${reader}, which reads its outputs, also reads a value of another stack that cdkd stores masked`;
+      ? 'its Parameters read a value that cdkd stores masked'
+      : safeMsg`${reader}, which reads from it, also reads a value that cdkd stores masked`;
   return (
     safeMsg`${logicalId}: its resources may still hold a value that a deploy sent before it was rolled back. ` +
-    `This deploy does not run the nested stack again to put it back, because ${why}. ` +
-    `To put it back, deploy this stack together with that one.`
+    `This deploy does not run the nested stack again to put it back, because ${why} and this deploy does not have. ` +
+    `To put it back, deploy this stack together with the stack that value comes from, or change the resource that gives it.`
   );
 }

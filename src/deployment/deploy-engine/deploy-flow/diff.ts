@@ -63,7 +63,7 @@ import {
   numberSpellingsOf,
 } from '../../number-spelling-refusal.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
-import { nestedStacksToFinish } from '../../reverted-nested-runs.js';
+import { lacksElsewhereIn, nestedStacksToLeave } from '../../reverted-nested-runs.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 
 export async function calculateDeployDiff(
@@ -193,16 +193,28 @@ export async function calculateDeployDiff(
         engine.options.inheritedSecrets,
       ]),
     };
-  const unfinishedChildren =
+  const plan = {
+    state: currentState,
+    template: effectiveTemplate,
+    conditions,
+    stackName,
+    context: diffResolverContext,
+  };
+  const maskedReadScope = {
+    stackName,
+    template: effectiveTemplate,
+    resources: currentState.resources,
+    childTemplate: engine.secretsRun.fingerprintChildTemplates,
+    unfinished,
+    lacksElsewhere: lacksElsewhereIn(engine, plan),
+    stateOf: async (child: string) =>
+      (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
+  };
+  const notRun =
     engine.asEarlier || engine.comparesOnly || unfinished === undefined
-      ? unfinished
-      : await nestedStacksToFinish(engine, unfinished, {
-          state: currentState,
-          template: effectiveTemplate,
-          conditions,
-          stackName,
-          context: diffResolverContext,
-        });
+      ? new Set<string>()
+      : await nestedStacksToLeave(engine, unfinished, plan, maskedReadScope);
+  const unfinishedChildren = unfinished && new Set([...unfinished].filter((id) => !notRun.has(id)));
   let maskedInputs: ReturnType<typeof maskedInputsFor>;
   clock.lap('journal, parameters, conditions, DAG build');
   const subFloorTainted = subFloorDisplayTainted(
@@ -443,15 +455,7 @@ export async function calculateDeployDiff(
     const hidden = unknownConditionNames(effectiveTemplate, sources?.parameters ?? new Set());
     const runs = await runStacksForMaskedReads(
       changes,
-      {
-        stackName,
-        template: effectiveTemplate,
-        resources: currentState.resources,
-        childTemplate: engine.secretsRun.fingerprintChildTemplates,
-        notRun: new Set([...(unfinished ?? [])].filter((id) => !unfinishedChildren?.has(id))),
-        stateOf: async (child) =>
-          (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
-      },
+      { ...maskedReadScope, resources: currentState.resources, notRun },
       {
         conditions,
         nestedChild: engine.options.parentStackInfo !== undefined,

@@ -31,6 +31,24 @@ export interface MaskedReadScope {
   everyBranch?: true;
   /** Unfinished nested stacks that this deploy must leave as they are. */
   notRun?: ReadonlySet<string> | undefined;
+  /** Unfinished nested stacks: each runs whatever its inputs are, unless it is in `notRun`. */
+  unfinished?: ReadonlySet<string> | undefined;
+  /** Whether a resource reads a masked value of another stack that this run does not hold. */
+  lacksElsewhere?: ((logicalId: string) => Promise<boolean>) | undefined;
+}
+
+/** Whether a send of a resource would lack a masked value: no run of this deploy gives it. */
+export async function lacksMaskedValue(
+  logicalId: string,
+  scope: MaskedReadScope,
+  conditions: Conditions
+): Promise<boolean> {
+  if ((await scope.lacksElsewhere?.(logicalId)) === true) return true;
+  const properties = scope.template.Resources?.[logicalId]?.Properties;
+  for (const [row, attribute] of maskedReads(properties, scope.resources, conditions)) {
+    if (!(await runGives(row, attribute, { ...scope, everyBranch: true }, conditions))) return true;
+  }
+  return false;
 }
 
 /**
@@ -266,6 +284,7 @@ async function runGives(
     return false;
   }
   if (scope.notRun?.has(row) === true) return false;
+  if ((await scope.lacksElsewhere?.(row)) === true) return false;
   const given = async (node: unknown, at: MaskedReadScope, known: Conditions): Promise<boolean> => {
     const branches = unknownBranches(node, known);
     // Which branch the output takes is not known here. A run without its value sends nothing, but
@@ -282,7 +301,8 @@ async function runGives(
   };
   const declared = template.Resources?.[row];
   const inputs = maskedReads(declared?.Properties, resources, conditions);
-  if (inputs.length === 0 && !mayForceNestedRow(resources[row], declared)) return false;
+  const forced = scope.unfinished?.has(row) === true || mayForceNestedRow(resources[row], declared);
+  if (inputs.length === 0 && !forced) return false;
   if (!(await given(declared?.Properties, scope, conditions))) return false;
   const child = scope.childTemplate?.(row);
   const outputs = child?.template.Outputs ?? {};
@@ -300,6 +320,8 @@ async function runGives(
       resources: state.resources,
       childTemplate: child.childTemplate,
       notRun: undefined,
+      unfinished: undefined,
+      lacksElsewhere: undefined,
     },
     undefined
   );

@@ -470,8 +470,7 @@ export async function replayFailedOperationsUnbound(
             resourceType: op.resourceType,
             provisionedBy: deleteProvisionedBy,
           });
-          // Delete reads template guard opt-ins (auto-delete tags, EmptyOnDelete) from these
-          // properties; not re-resolved, as no secret is needed.
+          // Delete reads opt-ins (auto-delete tags, EmptyOnDelete) here; no secret, so not re-resolved.
           const failedCreateClaimed = inlinePolicyWriters.claimedFor(
             op.resourceType,
             op.logicalId,

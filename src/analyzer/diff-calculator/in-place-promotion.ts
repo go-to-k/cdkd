@@ -207,7 +207,7 @@ export function getAttRefsForPromotion(
   return refs;
 }
 
-function readsMovingAttribute(
+export function readsMovingAttribute(
   upstreamType: string | undefined,
   attrs: ReadonlySet<string>,
   changedProps: ReadonlySet<string> | undefined,

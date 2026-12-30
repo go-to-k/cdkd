@@ -521,7 +521,7 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
       expect(await w.deploy(of('two'), recorded())).toBeInstanceOf(Error);
       expect(await w.deploy(of('one'))).toBeUndefined();
       expect(w.sent).toEqual([]);
-      expect(logged.warn.filter((line) => line.startsWith('N: an earlier deploy left the update'))).toHaveLength(1);
+      expect(logged.warn.filter((line) => line.startsWith('N: its resources may still hold a value'))).toHaveLength(1);
       expect((await w.diff(of('one'))).changed).toContain('R/N');
     });
   });
