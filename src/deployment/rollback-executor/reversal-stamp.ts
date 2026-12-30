@@ -195,6 +195,13 @@ export class PendingReversalStamps {
     if (this.record !== undefined) this.pending.set(op, fact ?? this.pending.get(op));
   }
 
+  /** `replayed`: the copy of `op` this replay ran, which the revert wrote its names on. */
+  addMaskedValuesLeft(op: CompletedOperation, replayed: CompletedOperation): void {
+    if (replayed.maskedValuesLeft === undefined) return;
+    op.maskedValuesLeft = replayed.maskedValuesLeft;
+    this.add(op);
+  }
+
   async flush(): Promise<void> {
     if (this.record === undefined) return;
     for (const [op, fact] of [...this.pending]) {

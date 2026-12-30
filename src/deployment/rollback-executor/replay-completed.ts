@@ -86,6 +86,7 @@ import {
 } from './revision-readers.js';
 import {
   noteEarlierReplayCopy,
+  REVERSAL_ACTIONS,
   settleLostCopyRevert,
   stringDependencies,
   warnListedReaders,
@@ -528,10 +529,7 @@ export async function replayRollbackUnbound(
                   reversalFact(replayed, newCopyFate, retainedSurvivorId(forwardRecord!, op))
                 );
               }
-              if (replayed.maskedValuesLeft !== undefined) {
-                op.maskedValuesLeft = replayed.maskedValuesLeft;
-                stamps.add(op);
-              }
+              stamps.addMaskedValuesLeft(op, replayed);
             }
             await afterOp(logicalId);
           }
@@ -998,8 +996,3 @@ export async function replayRollbackUnbound(
   );
   return result;
 }
-
-const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
-  'reverse-replacement',
-  'reverse-replacement-readopt',
-]);
