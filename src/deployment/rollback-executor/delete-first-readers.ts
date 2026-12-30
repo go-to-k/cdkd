@@ -188,7 +188,7 @@ export function refuseRemovingFailedReadersCopy(
           : 'which this reversal cannot keep. ') +
         (onlyRefused
           ? `State and the rollback journal keep the new resource.`
-          : `State and the rollback journal keep the new resource; re-running ` +
+          : `State and the rollback journal keep the new resource` +
             rerunAfter(s, holders, readers.settledAttempting ?? [])) +
         refusedReadersWayOut(s.ctx, refused, onlyRefused, nestedRows, unrestorable) +
         orphanToo,
@@ -203,11 +203,8 @@ function rerunAfter(
   holders: readonly string[],
   attempting: readonly string[]
 ): string {
-  const them = holders.length === 1 ? 'it' : 'them';
+  const wayOut = attemptHeldWayOut(s.ctx, s.stackName, holders, attempting);
+  if (wayOut !== undefined) return `. ${wayOut}`;
   const plain = proseQuoted(cdkdRemedy('cdkd rollback'), '`');
-  const failed = attempting.filter((id) => !holders.includes(id));
-  if (failed.length === 0) {
-    return `${rerunRollbackPhrase(s.ctx, plain)} reverts ${them} first, then reverses it.`;
-  }
-  return `${rerunRollbackPhrase(s.ctx, plain)} retries ${them}. ${attemptHeldWayOut(s.ctx, s.stackName, failed)}`;
+  return `; re-running ${rerunRollbackPhrase(s.ctx, plain)} reverts ${holders.length === 1 ? 'it' : 'them'} first, then reverses it.`;
 }

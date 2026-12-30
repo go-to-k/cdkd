@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { isNestedRecordName } from '../../state/nested-stack-name.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -456,18 +457,31 @@ export function rerunRollbackPhrase(
 export function attemptHeldWayOut(
   ctx: Pick<RollbackExecutorContext, 'nestedChildStack' | 'nestedChildRevert'>,
   stackName: string,
+  holders: readonly string[],
   attempting: readonly string[]
-): string {
+): string | undefined {
+  if (attempting.length === 0) return undefined;
   const ids = [...new Set(attempting)].sort().map(shownLogicalId).join(', ');
+  const retried = holders.filter((id) => !attempting.includes(id));
+  const plain = rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'));
+  const retry =
+    retried.length === 0
+      ? ''
+      : safeMsg`Re-running ${plain} retries ${retried.map(shownLogicalId).join(', ')}. `;
   const rerun =
     ctx.nestedChildStack === undefined
       ? proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')
       : `${rerunRollbackPhrase(ctx, '')} with --revert-failed`;
   const deploy =
-    ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
+    ctx.nestedChildRevert === true ||
+    ctx.nestedChildStack !== undefined ||
+    isNestedRecordName(stackName)
       ? 're-deploy the top-level stack'
       : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')}`;
-  return safeMsg`The failed update of ${ids}, which this rollback has not reverted, also holds it: re-run ${rerun} while the rollback journal still records that update, or ${deploy} to re-converge it.`;
+  return (
+    retry +
+    safeMsg`The failed update of ${ids}, which this rollback has not reverted, also holds the new resource: re-run ${rerun} while the rollback journal still records that update, or ${deploy} to re-converge it.`
+  );
 }
 
 /** Other Snapshot shapes deliberately plain-delete: refusing would strand the revert half-done. */

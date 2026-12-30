@@ -264,7 +264,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
                       ? `re-deploy the top-level stack to re-converge it.`
                       : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`)
                   : attemptingHolders.length > 0
-                    ? `State and the rollback journal keep the new resource. ${attemptHeldWayOut(ctx, stackName, attemptingHolders)}`
+                    ? `State and the rollback journal keep the new resource. ${attemptHeldWayOut(ctx, stackName, holders, attemptingHolders)}`
                     : `State and the rollback journal keep the new resource; re-running ` +
                       `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
           refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
