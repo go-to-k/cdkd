@@ -28,6 +28,7 @@
      src/deployment/rollback-executor/in-update-repoint.ts
      src/deployment/rollback-executor/left-live-seed.ts
      src/deployment/rollback-executor/registry-identity.ts
+     src/deployment/rollback-executor/copy-aliases.ts
      src/deployment/rollback-executor/moved-id-readers.ts
      src/cli/commands/rollback/deferred-readers.ts
      src/types/rollback-journal-left-live-reads.ts
@@ -145,7 +146,7 @@
    op made it.  A delete of a resource sends unless an entry, live, reads it; a delete that lands
    retires the entries matching it (delete-gate.ts `retire`).  Match and reads follow the code:
    ResourceIdentity matches by resource and reads through every logical id whose record names the
-   target (registry-identity.ts `namesCopy`, replay-moved-id-cleanup.ts `aliasesOf`), else by logical id;
+   target (registry-identity.ts `namesCopy`, copy-aliases.ts `aliasesOf`), else by logical id;
    UnknownReads lets a copy with no record read anything (left-live-seed.ts `readsUnknown`), else
    only what a needle spots in its bag; PeerProvenance: a failed op's copy reads no copy another
    failed op of its segment made (`namesNone`).  Y1 and Y2 are two copies of one logical id, Y2
