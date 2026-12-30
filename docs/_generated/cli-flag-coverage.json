@@ -2072,6 +2072,7 @@
         "ecs-service-gateway-connectors",
         "efs-replication",
         "eventbridge-archive",
+        "export-composite-identifiers",
         "force-delete-options",
         "foreign-holder-creates",
         "generated-name-lifecycle",

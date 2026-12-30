@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { showRecordValue } from './render.js';
 import { parseWebACLArn } from '../../../provisioning/providers/wafv2-arn.js';
 import {
@@ -19,6 +20,13 @@ import {
   resolveRouteDestination,
   restApiChildSplitter,
 } from './composite-id-shapes.js';
+
+export const UNBUILDABLE_IDENTIFIER_REMEDY =
+  `To keep the resource, detach it from cdkd with ${cdkdRemedy('cdkd state orphan')} and --resource (the ` +
+  'AWS resource stays) and remove it from the app before exporting, then adopt it into the ' +
+  'CloudFormation stack with a CloudFormation resource import (cdk import); or destroy it ' +
+  'first and let CloudFormation create it fresh. Please also open a cdkd issue naming the ' +
+  'resource type (https://github.com/go-to-k/cdkd/issues).';
 
 /**
  * `resourceIdentifier` must hold every primaryIdentifier field; `propertiesOverlay` must omit
@@ -228,20 +236,26 @@ export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
     childFirstInCompositeId: false,
     narrowOverlayToRestApiId: true,
   }),
-  'AWS::ApiGatewayV2::Integration': (physicalId, properties) => {
-    const apiId = readStringProperty(properties, 'ApiId', 'AWS::ApiGatewayV2::Integration');
-    return {
-      resourceIdentifier: { ApiId: apiId, IntegrationId: physicalId },
-      propertiesOverlay: { ApiId: apiId },
-    };
-  },
-  'AWS::ApiGatewayV2::Route': (physicalId, properties) => {
-    const apiId = readStringProperty(properties, 'ApiId', 'AWS::ApiGatewayV2::Route');
-    return {
-      resourceIdentifier: { ApiId: apiId, RouteId: physicalId },
-      propertiesOverlay: { ApiId: apiId },
-    };
-  },
+  'AWS::ApiGatewayV2::Integration': parentChildSplitter({
+    resourceType: 'AWS::ApiGatewayV2::Integration',
+    parentField: 'ApiId',
+    childField: 'IntegrationId',
+    parentPattern: APIGWV2_GENERATED_ID_PATTERN,
+    childPattern: APIGWV2_GENERATED_ID_PATTERN,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: true,
+    narrowOverlayToParent: true,
+  }),
+  'AWS::ApiGatewayV2::Route': parentChildSplitter({
+    resourceType: 'AWS::ApiGatewayV2::Route',
+    parentField: 'ApiId',
+    childField: 'RouteId',
+    parentPattern: APIGWV2_GENERATED_ID_PATTERN,
+    childPattern: APIGWV2_GENERATED_ID_PATTERN,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: true,
+    narrowOverlayToParent: true,
+  }),
   'AWS::CustomerProfiles::IntentDefinition': (physicalId) => {
     const parts = physicalId.split('|');
     if (parts.length !== 2 || !parts[0] || !parts[1]) {
@@ -401,34 +415,39 @@ export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
       );
     }
     const recorded = properties['Cluster'];
-    const resolved =
-      typeof recorded === 'string' && recorded
-        ? recorded
-        : (cluster ?? ECS_SERVICE_ARN_PATTERN.exec(serviceArn)?.[1] ?? 'default');
+    const known = cluster ?? ECS_SERVICE_ARN_PATTERN.exec(serviceArn)?.[1];
+    const nameOf = (value: string): string => value.slice(value.lastIndexOf('/') + 1);
+    let resolved = known ?? 'default';
+    if (typeof recorded === 'string' && recorded) {
+      if (known !== undefined && nameOf(recorded) !== nameOf(known)) {
+        throw new Error(
+          `the service is in the cluster ${showRecordValue(known)}, not in the recorded Cluster ` +
+            `${showRecordValue(recorded)}: the record is stale; re-deploy the resource to refresh state`
+        );
+      }
+      resolved = recorded;
+    }
     return {
       resourceIdentifier: { ServiceArn: serviceArn, Cluster: resolved },
       propertiesOverlay: { Cluster: resolved },
     };
   },
   // State holds the ARN (SDK) or `name|id|scope` (Cloud Control).
-  'AWS::WAFv2::WebACL': (physicalId) => {
-    if (!physicalId.startsWith('arn:')) {
-      return splitCloudControlIdentifier(
-        'AWS::WAFv2::WebACL',
-        ['Name', 'Id', 'Scope'],
-        physicalId,
-        {}
-      );
+  'AWS::WAFv2::WebACL': (physicalId, properties) => {
+    let joined = physicalId;
+    if (physicalId.startsWith('arn:')) {
+      const { name, id, scope } = parseWebACLArn(physicalId);
+      joined = [name, id, scope].join('|');
     }
-    const { name, id, scope } = parseWebACLArn(physicalId);
-    if (!name || !id) {
-      throw new Error(
-        `${showRecordValue(displayPhysicalId('AWS::WAFv2::WebACL', physicalId))} is not a web ACL ARN`
-      );
-    }
+    const { resourceIdentifier } = splitCloudControlIdentifier(
+      'AWS::WAFv2::WebACL',
+      ['Name', 'Id', 'Scope'],
+      joined,
+      properties
+    );
     return {
-      resourceIdentifier: { Name: name, Id: id, Scope: scope },
-      propertiesOverlay: { Name: name, Scope: scope },
+      resourceIdentifier,
+      propertiesOverlay: { Name: resourceIdentifier['Name']!, Scope: resourceIdentifier['Scope']! },
     };
   },
   'AWS::AppConfig::Environment': parentChildSplitter({
@@ -461,16 +480,41 @@ export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
     parentAndChildShapesOverlap: false,
     narrowOverlayToParent: true,
   }),
-  'AWS::Glue::Connection': parentChildSplitter({
-    resourceType: 'AWS::Glue::Connection',
-    parentField: 'CatalogId',
-    childField: 'Name',
-    parentPattern: /./,
-    childPattern: /./,
-    childFirstInCompositeId: false,
-    parentAndChildShapesOverlap: true,
-    narrowOverlayToParent: true,
-  }),
+  // State holds the name (SDK), which may itself hold a `|`, or `catalogId|name` (Cloud Control).
+  'AWS::Glue::Connection': (physicalId, properties) => {
+    const catalogId = readStringProperty(properties, 'CatalogId', 'AWS::Glue::Connection');
+    const name = physicalId.startsWith(`${catalogId}|`)
+      ? physicalId.slice(catalogId.length + 1)
+      : physicalId;
+    if (!name.trim()) {
+      throw new Error('empty connection name in the physical id of AWS::Glue::Connection');
+    }
+    return {
+      resourceIdentifier: { CatalogId: catalogId, Name: name },
+      propertiesOverlay: { CatalogId: catalogId },
+    };
+  },
+  // Without a `BasePath`, Cloud Control's id ends in an empty value. An import identifier value
+  // cannot be empty: it is API Gateway's name for that mapping, `(none)`.
+  'AWS::ApiGateway::BasePathMapping': (physicalId, properties) => {
+    // CloudFormation compares `(none)` with the declared value, and fails the IMPORT on `''`.
+    if (properties['BasePath'] === '') {
+      throw new Error(
+        "the base path mapping declares an empty BasePath (basePath: ''), which CloudFormation " +
+          'cannot import; remove basePath from the app, deploy, then export'
+      );
+    }
+    const { resourceIdentifier } = splitCloudControlIdentifier(
+      'AWS::ApiGateway::BasePathMapping',
+      ['DomainName', 'BasePath'],
+      physicalId.endsWith('|') ? physicalId.concat('(none)') : physicalId,
+      properties
+    );
+    return {
+      resourceIdentifier,
+      propertiesOverlay: { DomainName: resourceIdentifier['DomainName']! },
+    };
+  },
 };
 
 /**
@@ -484,7 +528,15 @@ export function splitCloudControlIdentifier(
   properties: Record<string, unknown>
 ): CompositeIdResult {
   const shown = (): string => showRecordValue(displayPhysicalId(resourceType, physicalId));
-  const recorded = fields.map((field) => properties[field]);
+  const recorded = fields.map((field) =>
+    field
+      .split('.')
+      .reduce<unknown>(
+        (at, key) =>
+          at !== null && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined,
+        properties
+      )
+  );
   // A value may itself hold a `|`: the recorded values decide when they rebuild the whole id.
   const parts =
     recorded.every((value) => typeof value === 'string') && recorded.join('|') === physicalId
@@ -493,23 +545,26 @@ export function splitCloudControlIdentifier(
   if (parts.length !== fields.length || parts.some((part) => !part.trim())) {
     throw new Error(
       `${shown()} does not hold one value for each of ${fields.join(', ')}, which CloudFormation ` +
-        `identifies ${resourceType} by; re-deploy the resource to refresh state`
+        `identifies ${resourceType} by. ${UNBUILDABLE_IDENTIFIER_REMEDY}`
     );
   }
   const resourceIdentifier: Record<string, string> = {};
+  const propertiesOverlay: Record<string, string> = {};
   fields.forEach((field, index) => {
     const part = parts[index]!;
     const declared = recorded[index];
-    if (typeof declared === 'string' && declared !== part) {
+    const numeric = typeof declared === 'number';
+    if ((numeric || typeof declared === 'string') && String(declared) !== part) {
       throw new Error(
         `${shown()} does not carry the recorded ${field} ${showRecordValue(declared)}, so cdkd ` +
-          'cannot tell which resource CloudFormation would import; re-deploy the resource to ' +
-          'refresh state'
+          `cannot tell which resource CloudFormation would import. ${UNBUILDABLE_IDENTIFIER_REMEDY}`
       );
     }
     resourceIdentifier[field] = part;
+    // The overlay writes strings: leave a number as the template declares it.
+    if (!numeric) propertiesOverlay[field] = part;
   });
-  return { resourceIdentifier };
+  return { resourceIdentifier, propertiesOverlay };
 }
 
 export function hasCompositeIdSplitter(resourceType: string): boolean {

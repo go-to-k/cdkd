@@ -337,12 +337,14 @@ Some types have an identifier with more than one field. For a resource that
 Cloud Control manages ([Provisioning Layers](provisioning-layers.md)), the
 physical id cdkd recorded holds every field, so cdkd builds the identifier of
 any such type. The export refuses a record whose physical id does not match its
-recorded properties.
+recorded properties. An `AWS::ApiGateway::BasePathMapping` without a `BasePath`
+is identified as `(none)`, the name API Gateway gives it; one that declares an
+empty `BasePath` is refused, because CloudFormation cannot import it.
 
 For a resource that one of cdkd's SDK providers manages, cdkd builds the
-identifier of the types below from the physical id. Where a field is the parent's id (`ApiId`, `FunctionName`,
-`RestApiId`, `UserPoolId`) and the physical id holds only the child's,
-cdkd takes it from the recorded properties.
+identifier of the types below from the physical id. Where a field is the
+parent's id (`ApiId`, `FunctionName`, `RestApiId`, `UserPoolId`) and the
+physical id holds only the child's, cdkd takes it from the recorded properties.
 
 | Service | Resource types |
 | --- | --- |

@@ -12,10 +12,10 @@
  *   a mechanical verdict (cdkd never deploys it, export never imports it, or
  *   only Cloud Control manages it, so its physical id is the joined identifier,
  *   go-to-k/cdkd#9853). Without either, export refuses the type with the
- *   "composite primary identifier" error; a splitter whose type turned single-member would be skipped, and the single-key
- *   path would send the whole joined physical id as the identifier. Each
- *   splitter's output, on a sample physical id, must be the identifier the
- *   sample expects; each expected identifier is written with the registry's
+ *   "composite primary identifier" error; a splitter whose type turned
+ *   single-member would be skipped, and the single-key path would send the
+ *   whole joined physical id as the identifier. Each splitter's output, on a
+ *   sample physical id, must be the identifier the sample expects; each expected identifier is written with the registry's
  *   members in the registry's order, so a registry change to either fails.
  */
 import { createRequire } from 'node:module';
@@ -236,6 +236,11 @@ const SPLITTER_SAMPLES: Readonly<
     'auth123|api123',
     { ApiId: 'api123' },
     { AuthorizerId: 'auth123', ApiId: 'api123' },
+  ],
+  'AWS::ApiGateway::BasePathMapping': [
+    'api.example.com|',
+    { DomainName: 'api.example.com' },
+    { DomainName: 'api.example.com', BasePath: '(none)' },
   ],
   'AWS::ECS::Service': [
     'arn:aws:ecs:us-east-1:123456789012:service/my-cluster/my-service',

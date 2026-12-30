@@ -634,6 +634,7 @@
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
@@ -687,6 +688,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "import-migrate-cfn-drift": [
           "l1"
@@ -781,6 +785,7 @@
         "drift-nested-unset-members",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -810,6 +815,11 @@
           "l2"
         ],
         "export-common-shapes": [
+          "l2",
+          "literal"
+        ],
+        "export-composite-identifiers": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -851,6 +861,7 @@
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -882,6 +893,10 @@
           "l2"
         ],
         "export-common-shapes": [
+          "l2",
+          "literal"
+        ],
+        "export-composite-identifiers": [
           "l2",
           "literal"
         ],
@@ -923,6 +938,7 @@
         "drift-revert",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
@@ -961,6 +977,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "import-migrate-cfn-drift": [
           "l1",
@@ -17778,6 +17797,7 @@
     "AWS::AccessAnalyzer::Analyzer",
     "AWS::AccessAnalyzer::ArchiveRule",
     "AWS::Amplify::App",
+    "AWS::ApiGateway::BasePathMapping",
     "AWS::ApiGateway::ClientCertificate",
     "AWS::ApiGateway::GatewayResponse",
     "AWS::ApiGateway::Model",

@@ -1,5 +1,9 @@
 import * as cdk from 'aws-cdk-lib';
+import * as apigateway from 'aws-cdk-lib/aws-apigateway';
+import * as apigatewayv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpUrlIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as appconfig from 'aws-cdk-lib/aws-appconfig';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -10,6 +14,9 @@ import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 
 /**
+ * covers: AWS::ApiGateway::BasePathMapping
+ * covers: AWS::ApiGatewayV2::Integration
+ * covers: AWS::ApiGatewayV2::Route
  * covers: AWS::AppConfig::Environment
  * covers: AWS::ApplicationAutoScaling::ScalableTarget
  * covers: AWS::ApplicationAutoScaling::ScalingPolicy
@@ -104,6 +111,41 @@ export class ExportCompositeIdentifiersStack extends cdk.Stack {
       },
     });
 
+    // `domainName` maps the API with no BasePath.
+    const domainName = process.env.CDKD_TEST_DOMAIN ?? 'cdkd-export.example.com';
+    const restApi = new apigateway.RestApi(this, 'RestApi', {
+      endpointTypes: [apigateway.EndpointType.REGIONAL],
+      cloudWatchRole: false,
+      domainName: {
+        domainName,
+        endpointType: apigateway.EndpointType.REGIONAL,
+        certificate: acm.Certificate.fromCertificateArn(
+          this,
+          'Certificate',
+          process.env.CDKD_TEST_CERT_ARN ??
+            'arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000'
+        ),
+      },
+    });
+    restApi.root.addMethod('GET', new apigateway.MockIntegration());
+
+    // verify.sh moves the route and the unused integration to Cloud Control (API Gateway refuses to
+    // delete an integration a route uses).
+    const httpApi = new apigatewayv2.HttpApi(this, 'HttpApi');
+    const [route] = httpApi.addRoutes({
+      path: '/items',
+      methods: [apigatewayv2.HttpMethod.GET],
+      integration: new HttpUrlIntegration('Items', 'https://example.com/items'),
+    });
+    (route.node.defaultChild as cdk.CfnResource).overrideLogicalId('ItemsRoute');
+    new apigatewayv2.CfnIntegration(this, 'UnusedIntegration', {
+      apiId: httpApi.apiId,
+      integrationType: 'HTTP_PROXY',
+      integrationMethod: 'GET',
+      integrationUri: 'https://example.com/unused',
+      payloadFormatVersion: '1.0',
+    });
+    new cdk.CfnOutput(this, 'HttpApiId', { value: httpApi.apiId });
     new cdk.CfnOutput(this, 'UserPoolId', { value: pool.userPoolId });
     new cdk.CfnOutput(this, 'LogGroupName', { value: logGroup.logGroupName });
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName });

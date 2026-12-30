@@ -1,5 +1,4 @@
 import { getLogger } from '../../../utils/logger.js';
-import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { describeTypeWithThrottleRetry } from '../../../provisioning/describe-type.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
@@ -12,6 +11,7 @@ import {
   COMPOSITE_ID_SPLITTERS,
   type CompositeIdResult,
   splitCloudControlIdentifier,
+  UNBUILDABLE_IDENTIFIER_REMEDY,
 } from './composite-id-splitters.js';
 import { quotedOrNotShown, safeDetail } from './render.js';
 
@@ -23,13 +23,6 @@ export type PrimaryIdentifierCacheEntry = {
   fields: string[];
   importSupport: 'importable' | 'unsupported' | 'unknown';
 };
-
-export const UNBUILDABLE_IDENTIFIER_REMEDY =
-  `To keep the resource, detach it from cdkd with ${cdkdRemedy('cdkd state orphan')} and --resource (the ` +
-  'AWS resource stays) and remove it from the app before exporting, then adopt it into the ' +
-  'CloudFormation stack with a CloudFormation resource import (cdk import); or destroy it ' +
-  'first and let CloudFormation create it fresh. Please also open a cdkd issue naming the ' +
-  'resource type (https://github.com/go-to-k/cdkd/issues).';
 
 export async function resolveResourceIdentifier(
   resourceType: string,
@@ -166,7 +159,8 @@ export const MEASURED_WITHOUT_READ_HANDLER: ReadonlySet<string> = new Set([
 function primaryIdentifierFields(primary: unknown): string[] | undefined {
   if (!Array.isArray(primary) || primary.length === 0) return undefined;
   if (!primary.every((p): p is string => typeof p === 'string')) return undefined;
-  return primary.map((p) => p.replace(/^\/properties\//, ''));
+  // CloudFormation names a nested member with dots: `Schedule.ScheduleId`.
+  return primary.map((p) => p.replace(/^\/properties\//, '').replaceAll('/', '.'));
 }
 
 export async function fetchPrimaryIdentifier(
