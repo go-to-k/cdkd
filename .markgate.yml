@@ -448,6 +448,8 @@ gates:
       - "src/analyzer/anomaly-band-delete-edges.ts"
       - "src/analyzer/ecs-service-runtime-edges.ts"
       - "src/provisioning/created-resource-sink.ts"
+      - "src/provisioning/providers/custom-resource/response-url-renewal.ts"
+      - "src/provisioning/providers/custom-resource/waiter-execution.ts"
       - "src/provisioning/providers/custom-resource/delete.ts"
       - "src/provisioning/providers/nested-stack/delete.ts"
       - "src/provisioning/providers/kms/read-state.ts"

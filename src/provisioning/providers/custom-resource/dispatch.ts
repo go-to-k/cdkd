@@ -26,6 +26,7 @@ import {
   localCustomResourceRuntimeActive,
   noteSentToEmulatorRuntime,
 } from '../../../local/custom-resource-runtime-gate.js';
+import { ResponseUrlRenewal } from './response-url-renewal.js';
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
 import { noteAcceptedCall } from '../../../utils/accepted-writes.js';
 import {
@@ -46,7 +47,8 @@ export async function sendRequest(
   logicalId: string,
   operation: string,
   onDelivered: () => void,
-  mask: MaskerFn | undefined
+  mask: MaskerFn | undefined,
+  urlExpiresAt?: number
 ): Promise<{ response: CfnCustomResourceResponse; logResult?: string }> {
   if (this.isSnsServiceToken(serviceToken)) {
     this.logger.debug(`ServiceToken is SNS topic, publishing to: ${serviceToken}`);
@@ -68,6 +70,15 @@ export async function sendRequest(
 
   await this.waitForBackingLambdaReady(serviceToken, logicalId, mask);
 
+  const renewal =
+    urlExpiresAt === undefined || typeof request['RequestId'] !== 'string'
+      ? undefined
+      : new ResponseUrlRenewal(this, logicalId, {
+          serviceToken,
+          requestId: request['RequestId'],
+          responseKey,
+          expiresAt: urlExpiresAt,
+        });
   const invokeResponse = await this.invokeLambda(serviceToken, request);
   onDelivered();
   return {
@@ -77,7 +88,8 @@ export async function sendRequest(
       logicalId,
       operation,
       mask,
-      typeof request['ResourceType'] === 'string' ? request['ResourceType'] : undefined
+      typeof request['ResourceType'] === 'string' ? request['ResourceType'] : undefined,
+      ...(renewal === undefined ? [] : [renewal])
     ),
     ...(invokeResponse.LogResult === undefined ? {} : { logResult: invokeResponse.LogResult }),
   };
