@@ -258,7 +258,6 @@ drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
 drift-unapplied-update	2026-12-30T11:17:16Z	PASS	265	verify.sh	PR 9799 at 0d3b5ce7ad (us-west-2): rc ok, orph clean
-drift-unapplied-update	2026-12-30T08:58:10Z	PASS	686	verify.sh	rc ok, orph clean
 drift-unread-properties	2026-12-28T02:41:13Z	PASS	758	verify.sh	PR #9542; rc ok, orph clean
 drift-verbatim-readback	2026-12-29T15:56:03Z	PASS	2209	verify.sh	rc ok, orph clean; PR #9689
 drift-vpn-tunnel-options	2026-12-28T17:12:25Z	PASS	1892	verify.sh	PR #9617 sha f9d0325c2 (#9614); rc=0, orph clean
