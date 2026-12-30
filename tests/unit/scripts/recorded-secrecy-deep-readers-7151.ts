@@ -80,6 +80,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a property that holds a mask keeps the baseline as it is; a wrong yes leaves the names of a policy the rollback moved (go-to-k/cdkd#9867)',
   },
+  'src/provisioning/cloud-control/elb-classic-mirrors.ts#isSecretText#mentionsMask(value)': {
+    count: 1,
+    why: 'a hidden policy name or setting is not taken from the template, and an accept beside one records a policy by its name alone; a hit only compares or records less, except for a setting the deploy just sent, where the read stands for it and is redacted when saved (go-to-k/cdkd#9867)',
+  },
+  'src/provisioning/cloud-control/elb-classic-mirrors.ts#isSecretText#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a hidden policy name or setting is not taken from the template, and an accept beside one records a policy by its name alone; a hit only compares or records less, except for a setting the deploy just sent, where the read stands for it and is redacted when saved (go-to-k/cdkd#9867)',
+  },
   'src/provisioning/cloud-control/elb-classic-mirrors.ts#settledListeners#[...inBaseline].some(mentionsMask)': {
     count: 1,
     why: 'a masked policy name can be any of the names a listener lists, so none is taken for stale; a wrong yes keeps the baseline as it is (go-to-k/cdkd#9867)',

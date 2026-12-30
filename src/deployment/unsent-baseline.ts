@@ -283,7 +283,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
   );
   // A reference beside it does not hide which policy moved; a mask does.
   const unmasked = new Set(
-    [...(args.keys ?? [])].filter(
+    [...(resourceType === CLASSIC_ELB_RESOURCE_TYPE ? (args.keys ?? []) : [])].filter(
       (key) =>
         args.byTemplate?.(key) !== true &&
         [read, earlier, template].every((bag) => maskedLeafCoordinatesOf(bag[key]).length === 0)

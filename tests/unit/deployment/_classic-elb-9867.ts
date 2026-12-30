@@ -87,7 +87,7 @@ export function attach(live: Live, port: string, name: string): void {
 function settleDefaults(live: Live): void {
   for (const at of live.listeners.values()) {
     at.names = at.names.filter((name) => live.policies.has(name));
-    if (at.protocol !== 'HTTPS') continue;
+    if (!['HTTPS', 'SSL'].includes(at.protocol)) continue;
     live.policies.set(DEFAULT, live.policies.get(DEFAULT) ?? { type: SSL, value: DEFAULT });
     if (!at.names.some((name) => live.policies.get(name)!.type === SSL)) at.names.push(DEFAULT);
   }

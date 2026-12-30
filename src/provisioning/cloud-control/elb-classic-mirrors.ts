@@ -76,6 +76,9 @@ function typesIn(bags: readonly Bag[]): Map<string, string> {
   return out;
 }
 
+const isSecretText = (value: unknown): boolean =>
+  mentionsMask(value) || valueMentionsDynamicReference(value);
+
 /** Cloud Control reads both port lists of a policy as `[]`, and no cookie policy here. */
 const isOfTemplate = (entry: unknown): boolean =>
   isObject(entry) &&
@@ -105,11 +108,9 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
     const port = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
     const live = port === undefined ? undefined : listenerAt(read, port);
     if (!isObject(entry) || port === undefined || live === undefined) return entry;
-    const wanted = new Set(
-      [...(wantedBy.get(port) ?? [])].filter(
-        (name) => !mentionsMask(name) && !valueMentionsDynamicReference(name)
-      )
-    );
+    const wanted = wantedBy.get(port) ?? new Set<string>();
+    // Settled, an entry shows AWS's names, one of which may then be the secret.
+    if ([...wanted].some(isSecretText)) return entry;
     const held = namesOf(live['PolicyNames']);
     const fromTemplate = isTemplate || entry['PolicyNames'] === undefined;
     const was = namesOf(entry['PolicyNames']);
@@ -188,6 +189,16 @@ function settledCookies(
   const own = new Set(arrayOf(declared[key]).map(policyName));
   const wanted = cookiePolicies(declared, key);
   const isTemplate = arrayOf(earlier['Policies']).some(isOfTemplate);
+  if (isTemplate) {
+    // The record keeps a reference where a baseline made from the template has its value.
+    const resolved = cookiePolicies(earlier, key);
+    for (const [name, entry] of wanted) {
+      if (!isSecretText(entry)) continue;
+      const known = resolved.get(name);
+      if (known === undefined || isSecretText(known)) wanted.delete(name);
+      else wanted.set(name, known);
+    }
+  }
   const before = sentFrom.map((bag) => cookiePolicies(bag, key));
   const isSame = (a: unknown, b: unknown): boolean =>
     isObject(a) && isObject(b) && String(a[attribute]) === String(b[attribute]);
@@ -204,8 +215,9 @@ function settledCookies(
   });
   for (const [name, entry] of wanted) {
     const live = liveOf(name);
-    const isHeld = isSame(live, entry);
     const isSent = before.some((policies) => !isSame(policies.get(name), entry));
+    // The text of a reference is no value to compare: the read stands for it, redacted when saved.
+    const isHeld = isSame(live, entry) || (isSent && isSecretText(entry) && live !== undefined);
     if (!isHeld && !isSent && !isTemplate) continue;
     const at = out.findIndex((one) => policyName(one) === name);
     if (at >= 0 && isSame(out[at], entry)) continue;
@@ -273,7 +285,12 @@ export function withClassicElbMirrors(resourceType: string, sides: MirrorSides):
 }
 
 /** A name in `Listeners` whose policy `baseline` lists nowhere reads as stale, so it is added. */
-export function recordAttachedPolicies(resourceType: string, baseline: Bag, from: Bag): void {
+export function recordAttachedPolicies(
+  resourceType: string,
+  baseline: Bag,
+  from: Bag,
+  record?: Bag
+): void {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return;
   const known = definedPolicyNames([baseline]);
   const lost = new Set(
@@ -282,8 +299,12 @@ export function recordAttachedPolicies(resourceType: string, baseline: Bag, from
       .filter((name) => !known.has(name))
   );
   if (lost.size === 0) return;
+  // Copied from AWS, another policy's setting can be a secret of the record: only its name is safe.
+  const isHidden = record !== undefined && [record, baseline].some(isSecretText);
   for (const key of CLASSIC_ELB_MIRROR_KEYS.filter((one) => one !== 'Listeners')) {
-    const entries = arrayOf(from[key]).filter((entry) => lost.has(policyName(entry) ?? ''));
+    const entries = arrayOf(from[key])
+      .filter((entry) => lost.has(policyName(entry) ?? ''))
+      .map((entry) => (isHidden ? { PolicyName: policyName(entry) } : entry));
     if (entries.length > 0) {
       baseline[key] = [...arrayOf(baseline[key]), ...(structuredClone(entries) as unknown[])];
     }
