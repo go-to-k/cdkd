@@ -563,6 +563,11 @@ describe("a nested child's plan reads the copies newer rollbacks left live (#976
       expect(lines).not.toContain('Not rolling back this journal segment');
     });
 
+    it('refuses it while the child state lists an orphan of the id', async () => {
+      const lines = await plan({ orphans: [{ logicalId: 'Sub', orphanedAt: 1, state: subAt('s-9', 't-1') }] });
+      expect(lines).toContain('Not rolling back this journal segment: Sub, which a newer deploy wrote');
+    });
+
     it('refuses it while state lists another copy of the id', async () => {
       const lines = await plan({
         supersededResources: [{ logicalId: 'Sub', supersededAt: 1, state: subAt('s-9', 't-1') }],

@@ -115,7 +115,25 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     expect(held).toEqual({ reader: 'Sub', target: 'Topic' });
   });
 
-  it('is a newer reader where --orphan holds back its revert, as of a queue it also reads', () => {
+  describe('as --orphan holds back the undo behind a replacement it leaves (#9401)', () => {
+    const QUEUE = 'AWS::SQS::Queue';
+    const queueOp: CompletedOperation = {
+      logicalId: 'Queue',
+      changeType: 'UPDATE',
+      resourceType: QUEUE,
+      physicalId: 'q-1',
+      properties: { QueueName: 'q-1' },
+      previousState: rec('q-0', { resourceType: QUEUE, properties: { QueueName: 'q-0' } }),
+      wasReplaced: true,
+      oldResourceRetained: false,
+    };
+    const queueInPlace: CompletedOperation = {
+      ...queueOp,
+      physicalId: 'q-0',
+      properties: { QueueName: 'q-0', DelaySeconds: 1 },
+      wasReplaced: undefined,
+      oldResourceRetained: undefined,
+    } as CompletedOperation;
     const topicOp: CompletedOperation = {
       logicalId: 'Topic',
       changeType: 'UPDATE',
@@ -124,28 +142,42 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
       properties: { TopicName: 't-1', DisplayName: 'new' },
       previousState: rec('t-1'),
     };
-    const subOp: CompletedOperation = {
+    const readsBoth = { dependencies: ['Topic', 'Queue'] };
+    const subInPlace: CompletedOperation = {
       logicalId: 'Sub',
       changeType: 'UPDATE',
       resourceType: SUB,
       physicalId: 's-1',
       properties: { TopicArn: 't-1', Endpoint: 'q-1' },
-      previousState: subRec('s-1', 't-1', { dependencies: ['Topic', 'Queue'] }),
+      previousState: subRec('s-1', 't-1', readsBoth),
     };
-    const state = {
+    const subReplaced: CompletedOperation = {
+      ...subInPlace,
+      previousState: subRec('s-0', 't-1', readsBoth),
+      wasReplaced: true,
+      oldResourceRetained: false,
+    };
+    const state = (queue: string) => ({
       Topic: rec('t-1', { properties: { TopicName: 't-1', DisplayName: 'new' } }),
-      Queue: rec('q-1'),
-      Sub: subRec('s-1', 't-1', {
-        properties: { TopicArn: 't-1', Endpoint: 'q-1' },
-        dependencies: ['Topic', 'Queue'],
-      }),
-    };
-    expect(hit(state, [], [topicOp, subOp], { orphans: ['Queue'] })).toEqual({
-      reader: 'Sub',
-      target: 'Topic',
+      Queue: rec(queue, { resourceType: QUEUE, properties: { QueueName: queue } }),
+      Sub: subRec('s-1', 't-1', { properties: { TopicArn: 't-1', Endpoint: 'q-1' }, ...readsBoth }),
     });
-    expect(hit(state, [], [topicOp, subOp])).toBeUndefined();
+
+    it.each([
+      ['its revert', subInPlace],
+      ['its reversal', subReplaced],
+    ])('is a newer reader where it holds back %s', (_label, subOp) => {
+      expect(hit(state('q-1'), [], [topicOp, queueOp, subOp], { orphans: ['Queue'] })).toEqual({
+        reader: 'Sub',
+        target: 'Topic',
+      });
+    });
+
+    it('is no newer reader where the --orphaned id was updated in place, which holds nothing back', () => {
+      expect(hit(state('q-0'), [], [topicOp, queueInPlace, subReplaced], { orphans: ['Queue'] })).toBeUndefined();
+    });
   });
+
 
   it.each<[string, () => Record<string, ResourceState>, ListedCopy[]?]>([
     ['the newer deploy left other properties', () => ({ ...forward(), Sub: subRec('s-1', 't-2') })],
@@ -177,6 +209,16 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     expect(hit(forward(), [], created)).toBeUndefined();
   });
 
+  it('is no newer reader where this segment created it and its rollback deletes it with a final snapshot', () => {
+    const DB = 'AWS::RDS::DBInstance';
+    const created = [
+      ops[0]!,
+      { ...ops[1]!, resourceType: DB, changeType: 'CREATE', previousState: undefined } as CompletedOperation,
+    ];
+    const state = { ...forward(), Sub: { ...subRec('s-1', 't-1'), resourceType: DB } };
+    expect(hit(state, [], created)).toBeUndefined();
+  });
+
   it('is a newer reader where this segment has no op on its id', () => {
     expect(hit(forward(), [], [ops[0]!])).toEqual({ reader: 'Sub', target: 'Topic' });
   });
@@ -191,7 +233,7 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     const moves: RevisionMoves = new Map();
     loadSegmentMoves(moves, { heldCopies: { Sub: ['s-0'] } } as never);
     expect(
-      hit(forward(), [{ logicalId: 'Sub', state: { physicalId: 's-0' } }], ops, { moves })
+      hit(forward(), [{ logicalId: 'Sub', state: subRec('s-0', 't-0') }], ops, { moves })
     ).toEqual({ reader: 'Sub', target: 'Topic' });
   });
 

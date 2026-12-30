@@ -10,6 +10,7 @@ import { mergedLeftLiveCopies } from '../../types/rollback-journal-left-live-rea
 import { restoredFingerprint } from '../../state/newer-ids.js';
 import { isCopy } from './moved-id-readers.js';
 import { leftLiveReadersOf } from './replay-moved-id-cleanup.js';
+import { heldBehind, orphanedReplacements } from './unrestored-replacements.js';
 import { newerLeftLiveCopies } from './left-live-reads.js';
 import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
@@ -85,6 +86,13 @@ const UNDOING: ReadonlySet<string> = new Set([
   'delete-with-final-snapshot',
 ]);
 
+/** The verdicts the run holds back behind an unrestored replacement (`heldBehind`). */
+const HELD_BEHIND: ReadonlySet<string> = new Set([
+  'revert',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+]);
+
 /** A copy of a logical id state or the journal knows beside its record. */
 export interface ListedCopy {
   readonly logicalId: string;
@@ -158,19 +166,20 @@ export function newerReaderHit(args: {
   // nothing a newer deploy made while no other copy of its id is live (#9767). A skip (as of a copy
   // a newer op left in the record, held), an act `--orphan` holds back, a failed op, or a held copy
   // proves nothing, as ids recur; a copy is the same one only by id, type and properties.
+  // As the run holds back a revert or reversal whose record before reads an --orphaned replacement.
+  const unrestored = orphanedReplacements(args.operations, stateResources, orphans);
   const undoes = (op: CompletedOperation): boolean => {
     const verdict = verdictOf(op);
     if (!UNDOING.has(verdict)) return false;
     return (
-      verdict !== 'revert' ||
-      !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep))
+      !HELD_BEHIND.has(verdict) ||
+      heldBehind(op.previousState, op.logicalId, unrestored) === undefined
     );
   };
   const same = (row: ListedCopy, rec: ResourceState | undefined): boolean =>
     rec !== undefined &&
     row.state.physicalId === rec.physicalId &&
     row.state.resourceType === rec.resourceType &&
-    row.state.properties !== undefined &&
     deepEqual(row.state.properties, rec.properties);
   const forwardResult = (id: string): boolean => {
     const record = stateResources[id];
