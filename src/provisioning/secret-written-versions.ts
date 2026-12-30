@@ -75,6 +75,12 @@ function nameOf(id: string): string {
   return (readings.find((r) => r.full) ?? readings[0])?.name ?? id;
 }
 
+/** `...:secret:my-secret` may be the full ARN of `my` or a partial ARN of `my-secret`. */
+function namesOf(id: string): string[] {
+  const readings = arnReadings(id);
+  return readings.length === 0 ? [id] : [...new Set(readings.map((r) => r.name))];
+}
+
 function countWrite(key: string): void {
   writes.set(key, (writes.get(key) ?? 0) + 1);
 }
@@ -110,7 +116,7 @@ export function forgetWrittenSecretVersion(ids: readonly unknown[]): void {
         written.delete(key);
       }
     }
-    if (!exact) countWrite(`name:${name}`);
+    if (!exact) for (const n of namesOf(id)) countWrite(`name:${n}`);
   }
 }
 
@@ -176,7 +182,8 @@ export function writtenSecretVersion(
 
 /** A value cached at an older count is stale, however long ago, whatever cleared the version. */
 export function secretWriteCount(secretId: string, place?: SecretReadPlace): number {
-  let count = writes.get(`name:${nameOf(secretId)}`) ?? 0;
+  let count = 0;
+  for (const n of namesOf(secretId)) count += writes.get(`name:${n}`) ?? 0;
   for (const [key, n] of writes) {
     if (!key.startsWith('name:') && sameSecret(key, secretId, place)) count += n;
   }

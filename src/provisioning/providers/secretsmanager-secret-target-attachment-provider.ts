@@ -59,7 +59,8 @@ import {
   forgetWrittenSecretVersion,
   noteWrittenSecretVersion,
   readWrittenVersion,
-  writtenSecretVersion,
+  readPlaceMatters,
+  writtenSecretEntry,
 } from '../secret-written-versions.js';
 
 const TYPE = 'AWS::SecretsManager::SecretTargetAttachment';
@@ -350,7 +351,9 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     orCurrent = true
   ): Promise<GetSecretValueCommandOutput> {
     const sm = this.getClients().sm;
-    const version = writtenSecretVersion(secretId);
+    const place = readPlaceMatters(secretId) ? { region: await sm.config.region() } : undefined;
+    const written = writtenSecretEntry(secretId, place);
+    const version = written?.versionId;
     const current = () => sm.send(new GetSecretValueCommand({ SecretId: secretId }));
     if (version === undefined) return current();
     try {
@@ -362,6 +365,11 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       // An unreadable version is not a deleted secret: ask the secret itself.
       if (!errorNamed(error, 'ResourceNotFoundException')) throw error;
       if (orCurrent) return current();
+      if (written!.arn !== secretId) {
+        // A name in another account is another secret, which never held this version.
+        const other = await current();
+        if (typeof other.ARN === 'string' && other.ARN !== written!.arn) return other;
+      }
       // A merge into the current version would write an older value back; and a delete must not
       // read this as a deleted secret.
       throw new Error(

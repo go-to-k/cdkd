@@ -167,8 +167,8 @@ export async function resolveSecretsManagerReference(
     () =>
       readWrittenVersion(() => client.send(command), written !== undefined).catch(
         async (error: unknown) => {
-          // A bare name in another account is another secret: it never held this version.
-          if (writtenTo === undefined || secretId.startsWith('arn:')) throw error;
+          // Matched by name or partial ARN, it may be another secret, which never held this version.
+          if (writtenTo === undefined || writtenTo.arn === secretId) throw error;
           if ((error as { name?: unknown } | null)?.name !== 'ResourceNotFoundException')
             throw error;
           const current = await client.send(new GetSecretValueCommand({ SecretId: secretId }));

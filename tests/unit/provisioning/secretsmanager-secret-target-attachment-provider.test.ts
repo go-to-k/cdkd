@@ -257,6 +257,43 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     }
   });
 
+  it('by name, reads the version written to that secret, and a foreign secret of that name as it is (#9805)', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    writtenVersionReadDelays.sleep = async () => {};
+    const DB_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:db-AbCdEf';
+    try {
+      noteWrittenSecretVersion([DB_ARN], 'v-new');
+      let foreign = false;
+      responses['GetSecretValueCommand'] = () => {
+        const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+        const { VersionId } = get.at(-1)![0].input as { VersionId?: string };
+        if (VersionId === 'v-new' && !foreign) {
+          return { ARN: DB_ARN, SecretString: JSON.stringify({ password: 'regenerated' }) };
+        }
+        if (VersionId !== undefined) throw awsError('ResourceNotFoundException', 'no version');
+        return { ARN: foreign ? 'arn:aws:secretsmanager:us-east-1:999999999999:secret:db-XyZ123' : DB_ARN, SecretString: JSON.stringify({ password: 'theirs' }) };
+      };
+      await provider().create('Attachment', TYPE, props(CLUSTER.targetType));
+      expect(written()).toEqual({ password: 'regenerated', ...CLUSTER.adds });
+      noteWrittenSecretVersion([DB_ARN], 'v-new');
+      foreign = true;
+      send.mockClear();
+      await provider().create('Attachment', TYPE, props(CLUSTER.targetType));
+      expect(written()).toEqual({ password: 'theirs', ...CLUSTER.adds });
+      // The same secret by name, its written version still unreadable: no merge into an older one.
+      noteWrittenSecretVersion([DB_ARN], 'v-unreadable');
+      foreign = false;
+      send.mockClear();
+      await expect(provider().create('Attachment', TYPE, props(CLUSTER.targetType))).rejects.toThrow(
+        /still not readable/
+      );
+      expect(commands()).not.toContain('PutSecretValueCommand');
+    } finally {
+      forgetAllWrittenSecretVersions();
+      delete writtenVersionReadDelays.sleep;
+    }
+  });
+
   it('writes no new version when the secret already holds the same information', async () => {
     responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
     secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds });

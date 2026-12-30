@@ -229,6 +229,16 @@ describe('a secret named by name or partial ARN', () => {
     expect(other).toBe(id === NAME ? undefined : OLD);
   });
 
+  it('a partial ARN whose name looks suffixed moves the count of either reading', () => {
+    const partial = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:my-secret';
+    const before = secretWriteCount(NAME, here);
+    forgetWrittenSecretVersion([partial]);
+    expect(secretWriteCount(NAME, here)).toBeGreaterThan(before);
+    const byPartial = secretWriteCount(partial);
+    forgetWrittenSecretVersion([NAME]);
+    expect(secretWriteCount(partial)).toBeGreaterThan(byPartial);
+  });
+
   it('a write of a name cdkd never noted still moves the count readers by that name see', () => {
     const before = secretWriteCount(NAME, here);
     forgetWrittenSecretVersion([NAME]);
