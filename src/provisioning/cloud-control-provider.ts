@@ -26,6 +26,7 @@ import type { CcProtectionEntry } from './cc-protection-properties.js';
 import { isNonProvisionable } from './unsupported-types.js';
 import { enterCcOperation } from './slow-cc-operation-timeouts.js';
 import type { InterruptWatch } from './interrupt-watch.js';
+import type { RecordedProvenanceFields } from '../deployment/secret-redaction/recorded-secrecy.js';
 import type { Logger } from '../types/config.js';
 import type {
   CreateContext,
@@ -828,13 +829,14 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    provenance?: RecordedProvenanceFields & { observedMaskedLeaves?: unknown }
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     baseline = withLateServiceDefaultsSettled(resourceType, baseline, aws, properties ?? {});
     baseline = withSiblingDerivedMembersLive(resourceType, baseline, aws, properties ?? {});
     const mirrors = { declared: properties ?? {}, sentFrom: [], earlier: baseline, read: aws };
     baseline = withClassicElbMirrors(resourceType, mirrors);
-    aws = withHiddenSettings(resourceType, properties ?? {}, baseline, aws);
+    aws = withHiddenSettings(resourceType, properties ?? {}, baseline, aws, provenance);
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
     if (isRdsParameterGroup(resourceType)) {
       const io = {

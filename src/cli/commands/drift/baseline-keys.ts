@@ -564,7 +564,14 @@ export function recordMirrorSources(
   /** The record's properties, where `from` is an unredacted read. */
   record?: Record<string, unknown>
 ): void {
-  if (kept.length > 0) recordAttachedPolicies(resourceType, baseline, from, record);
+  if (kept.length > 0) {
+    const isListenerKept = kept.some(
+      (address) =>
+        (typeof address === 'string' ? address : String(address[0])).split(/[.[]/)[0] ===
+        'Listeners'
+    );
+    recordAttachedPolicies(resourceType, baseline, from, record, isListenerKept);
+  }
   if (!hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return;
   for (const [parent, members] of Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!)) {
     for (const [member, source] of Object.entries(members)) {

@@ -188,3 +188,27 @@ it.each(['***', '{{resolve:secretsmanager:s}}'])('drift --accept without a basel
   expect(JSON.stringify(saved().observedProperties)).toContain('"InstancePort":"81"');
   expect(JSON.stringify(saved())).not.toContain('mycookie');
 });
+
+it('drift --accept never saves the secret a policy attached by hand repeats', async () => {
+  const seeded = state();
+  const hidden = '{{resolve:secretsmanager:s}}';
+  const listener = (names: string[]) => ({ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', PolicyNames: names });
+  const cookies = (...names: string[]) => names.map((name) => ({ PolicyName: name, CookieName: 'mycookie' }));
+  const read = { Policies: [], LBCookieStickinessPolicy: [] };
+  Object.assign(seeded.state.resources['M']!, {
+    resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
+    properties: {
+      Listeners: [{ ...listener([]), PolicyNames: undefined }],
+      Policies: [{
+        PolicyName: 'a', PolicyType: 'AppCookieStickinessPolicyType', LoadBalancerPorts: ['80'],
+        Attributes: [{ Name: 'CookieName', Value: hidden }],
+      }],
+    },
+    observedProperties: { ...read, Listeners: [listener(['a'])], AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: hidden }] },
+  });
+  mockGetState.mockResolvedValue(seeded);
+  provider.readCurrentState.mockResolvedValue({ ...read, Listeners: [listener(['x'])], AppCookieStickinessPolicy: cookies('a', 'x') });
+  await runDrift(['--accept', '--yes']);
+  expect(JSON.stringify(saved().observedProperties!['Listeners'])).toContain('"x"');
+  expect(JSON.stringify(saved())).not.toContain('mycookie');
+});

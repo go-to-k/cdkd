@@ -6,6 +6,7 @@ import {
   mentionsMask,
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { observedMaskedLeavesOf } from '../../deployment/secret-redaction/off-template-echo.js';
 import { hasOwnKey } from '../../utils/own-keys.js';
 import {
   arrayOf,
@@ -23,6 +24,7 @@ import {
 } from './elb-classic-policy-detach.js';
 
 type Bag = Record<string, unknown>;
+type Coordinate = (string | number)[];
 
 const SSL_TYPE = 'SSLNegotiationPolicyType';
 const COOKIE_TYPES = new Set(Object.values(STICKINESS_ATTRIBUTE).map(([, type]) => type));
@@ -110,6 +112,9 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
     if (!isObject(entry) || port === undefined || live === undefined) return entry;
     const wanted = wantedBy.get(port) ?? new Set<string>();
     const held = namesOf(live['PolicyNames']);
+    // `--revert` sends this bag, so an unresolved reference must not become a name there.
+    const isCompared = sentFrom.length === 0 && entry['PolicyNames'] !== undefined;
+    if (isCompared && [...wanted].some(isSecretText)) return entry;
     const fromTemplate = isTemplate || entry['PolicyNames'] === undefined;
     const was = namesOf(entry['PolicyNames']);
     if (was.some(mentionsMask)) return entry;
@@ -327,12 +332,18 @@ export function withHiddenSettings(
   resourceType: string,
   declared: Bag,
   baseline: Bag,
-  aws: Bag
+  aws: Bag,
+  /** Drift itself hides `observedMaskedLeaves` and names them as not compared. */
+  record: { observedMaskedLeaves?: unknown } = {}
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return aws;
   const out = { ...aws };
   for (const key of POLICY_KEYS.filter((one) => Array.isArray(aws[one]))) {
-    out[key] = withEntriesOf(aws[key], hiddenEntries(declared, baseline, key));
+    const hidden = hiddenEntries(declared, baseline, key);
+    for (const [top, at] of observedMaskedLeavesOf(record) ?? []) {
+      if (top === key) hidden.delete(policyName(arrayOf(baseline[key])[Number(at)]) ?? '');
+    }
+    out[key] = withEntriesOf(aws[key], hidden);
   }
   return out;
 }
@@ -350,12 +361,31 @@ const withMaskedSetting = (entry: unknown): unknown =>
     })
   );
 
+/** Where `recordAttachedPolicies` masked a setting: unmarked, a mask is taken for a public text. */
+export function maskedCopiesIn(resourceType: string, saved: Bag, before: Bag): Coordinate[] {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return [];
+  return POLICY_KEYS.flatMap((key) => {
+    const known = new Set(arrayOf(before[key]).map(policyName));
+    return arrayOf(saved[key]).flatMap((entry, i): Coordinate[] => {
+      if (!isObject(entry) || known.has(policyName(entry))) return [];
+      return Object.entries(entry).flatMap(([member, value]): Coordinate[] => {
+        if (value === '***') return [[key, i, member]];
+        if (member !== 'Attributes') return [];
+        return arrayOf(value).flatMap((one, j): Coordinate[] =>
+          isObject(one) && one['Value'] === '***' ? [[key, i, member, j, 'Value']] : []
+        );
+      });
+    });
+  });
+}
+
 /** A name in `Listeners` whose policy `baseline` lists nowhere reads as stale, so it is added. */
 export function recordAttachedPolicies(
   resourceType: string,
   baseline: Bag,
   from: Bag,
-  record?: Bag
+  record?: Bag,
+  isListenerKept = true
 ): void {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return;
   // Without the key an entry reads as the template's, which attaches its policies again.
@@ -363,7 +393,7 @@ export function recordAttachedPolicies(
     const port = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
     const names = port === undefined ? undefined : listenerAt(from, port)?.['PolicyNames'];
     const isEmpty = Array.isArray(names) && names.length === 0;
-    return isEmpty && (entry as Bag)['PolicyNames'] === undefined
+    return isListenerKept && isEmpty && (entry as Bag)['PolicyNames'] === undefined
       ? { ...(entry as Bag), PolicyNames: [] }
       : entry;
   });
