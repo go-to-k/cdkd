@@ -196,6 +196,18 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
     await redeploys(s);
   });
 
+  it("after the deploy's own rollback stopped and cdkd rollback finished it", TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 1 });
+    const deploy = await s.run('deploy', ALL, ['last', 'author']);
+    expect(deploy.output).toContain('Rollback: Web1 restored successfully');
+    const resumed = await s.run('rollback', ['R', '--yes']);
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.output).not.toContain('Web1 restored');
+    expect(resumed.told).toEqual([]);
+    await redeploys(s);
+  });
+
   it('after a rollback of two failed deploys', TIMEOUT, async () => {
     const s = await begin('Fn::ImportValue');
     s.publish({ revision: 'r2', attempt: 1 });
@@ -230,24 +242,22 @@ it("another stack's value moved, and so did an attribute AWS answers", () => {
   const record = (Status: string) =>
     ({ resourceType: 'T', properties: { Value: '***' }, attributes: { Status } }) as never;
   const op = { logicalId: 'Reader', changeType: 'UPDATE', previousState: record('OLD') } as never;
-  const { unexplained } = maskedUpdatesOf([op], { Reader: record('NEW') }, true);
+  const { unexplained } = maskedUpdatesOf([op], { Reader: record('NEW') });
   expect([...unexplained]).toEqual([['Reader', ['Value']]]);
 });
 
-it('an update an earlier run of the rollback reverted is explained', () => {
-  const properties = { Value: '***', Size: 1 };
-  const record = { resourceType: 'T', properties } as never;
-  const named = (op: Json, journaled: boolean) =>
-    maskedUpdatesOf(
-      [{ logicalId: 'Reader', changeType: 'UPDATE', previousState: record, ...op }] as never,
-      { Reader: record },
-      journaled
-    ).unexplained.size;
-  expect(named({ properties }, true)).toBe(1);
-  expect(named({ properties: { ...properties, Size: 2 } }, true)).toBe(0);
-  expect(named({ properties, maskedValuesLeft: ['Value'] }, true)).toBe(0);
-  // A deploy's own rollback holds the secret itself, which differs from the mask.
-  expect(named({ properties: { ...properties, Value: 'secret' } }, false)).toBe(1);
+it.each([
+  ['nothing', {}, 1],
+  // A save that never landed looks the same as a revert by the record alone.
+  ['other values journaled', { properties: { Value: '***', Size: 2 } }, 1],
+  ['a revert that landed', { maskedValuesLeft: [] }, 0],
+])('names an update the records do not explain, given %s', (_what, op, count) => {
+  const record = { resourceType: 'T', properties: { Value: '***', Size: 1 } } as never;
+  const { unexplained } = maskedUpdatesOf(
+    [{ logicalId: 'Reader', changeType: 'UPDATE', previousState: record, ...op }] as never,
+    { Reader: record }
+  );
+  expect(unexplained.size).toBe(count);
 });
 
 describe('a reverted failed update (go-to-k/cdkd#9784)', () => {

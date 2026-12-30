@@ -248,11 +248,7 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
-  const masked = maskedUpdatesOf(
-    operations,
-    ctx.forwardRecords ?? stateResources,
-    ctx.liveRecordsInMemory !== true
-  );
+  const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
   const startedReaders = new Map<CompletedOperation, string[]>();
   const startedOf = (target: CompletedOperation): string[] => {
     let readers = startedReaders.get(target);

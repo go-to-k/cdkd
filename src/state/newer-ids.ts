@@ -45,11 +45,15 @@ export function dropVoidProofs(
   added: Pick<RollbackJournalSegment, 'operations' | 'failedOperations'>,
   saved?: () => Records
 ): void {
+  const ops = [...added.operations, ...(added.failedOperations ?? [])];
+  const wrote = new Set(ops.map((op) => op.logicalId));
+  for (const op of older.flatMap((segment) => segment.operations)) {
+    // The newer write can leave a mark of the same name that a revert still has to settle.
+    if (wrote.has(op.logicalId)) delete op.maskedValuesLeft;
+  }
   const fields = ['restoredRecords', 'ownRestoredRecords'] as const;
   if (!older.some((segment) => fields.some((field) => segment[field] !== undefined))) return;
   const records = saved?.() ?? {};
-  const ops = [...added.operations, ...(added.failedOperations ?? [])];
-  const wrote = new Set(ops.map((op) => op.logicalId));
   for (const segment of older) {
     for (const field of fields) {
       const proofs = segment[field];

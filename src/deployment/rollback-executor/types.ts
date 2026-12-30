@@ -82,9 +82,9 @@ export interface CompletedOperation {
    */
   nothingSent?: true | undefined;
   /**
-   * The unsettled marks this op's landed revert put on the record, for masked values it could not
-   * send back: they leave a re-run nothing to replay. ADDITIVE, no `journalVersion` bump: absent
-   * is none, or unknown.
+   * This op's landed revert met masked values it could not send back: the unsettled marks it put
+   * on the record for them, which leave a re-run nothing to replay. Dropped once a newer deploy
+   * writes the resource. ADDITIVE, no `journalVersion` bump: absent says nothing.
    */
   maskedValuesLeft?: string[] | undefined;
   nameGeneration?: number | undefined;
