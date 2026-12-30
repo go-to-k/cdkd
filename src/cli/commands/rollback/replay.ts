@@ -1,4 +1,5 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
+import { heldStateSave } from './held-state-save.js';
 import {
   clearCrossRunVouches,
   takeLinkSkips,
@@ -591,20 +592,17 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     };
 
-    // A state save skipped while this run's re-create links were unsaved: owed before any pop.
-    let stateOwed = false;
     // Called only once the run has started, after `evidence` below is set.
-    const saveLanded = async (): Promise<boolean> => {
-      // No state lands before this run's re-create links do (#9741).
-      if (!declinedRewrite && !(await evidence.save())) {
-        stateOwed = true;
-        stateSaved = false;
-        return false;
-      }
-      await saveState();
-      stateOwed = !stateSaved;
-      return stateSaved && !displacedUnsaved;
-    };
+    const held = heldStateSave({
+      declined: () => declinedRewrite,
+      linksSaved: () => evidence.save(),
+      write: async () => {
+        await saveState();
+        return stateSaved;
+      },
+      markUnsaved: () => (stateSaved = false),
+    });
+    const saveLanded = async (): Promise<boolean> => (await held.save()) && !displacedUnsaved;
     ctx.deleteMarks = replayDeleteMarks(
       baseState,
       async (onStart) => {
@@ -637,15 +635,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
-      // A state save that records a re-created copy waits until its link is durable: else a
-      // re-run finds the record back on that id with nothing saying this run re-created it.
-      if (!declinedRewrite && !(await evidence.save())) {
-        stateOwed = true;
-        stateSaved = false;
-        return;
-      }
-      await saveState();
-      stateOwed = !stateSaved;
+      await held.save();
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
@@ -943,7 +933,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
         // The pop carries only saved links: without this run's, a re-run could not tell its copies.
         // A step save they held is owed first, or the pop drops the step before its record lands.
-        if (!(await evidence.save()) || (stateOwed && !(await saveLanded()))) {
+        if (!(await evidence.save()) || (held.owed() && !(await saveLanded()))) {
           totalFailures++;
           logger.error(
             'cdkd could not save which resources this step of the rollback re-created, so the ' +
