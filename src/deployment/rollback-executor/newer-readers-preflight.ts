@@ -285,8 +285,9 @@ export function newerReaderHit(args: {
     const reader = reachedFrom.get(id)!;
     for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
       if (dep !== reader && relaxed.has(id) && proven(dep)) {
-        // Only where the walk would hit or pass: what else it reads, this segment's ordering serves.
-        if ((acting.has(dep) || unowned.has(dep)) && !reachedFrom.has(dep)) {
+        // Only where the walk would hit: what else it reads, this segment's ordering serves (a newer
+        // record the walk passes is walked from itself).
+        if (acting.has(dep) && !reachedFrom.has(dep)) {
           reachedFrom.set(dep, reader);
           relaxed.add(dep);
           queue.push(dep);
