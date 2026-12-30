@@ -42,9 +42,8 @@ function secretName(arn: string): string | undefined {
 }
 
 function mayWrite(given: string | undefined, secretId: string): boolean {
-  if (given === undefined || given.includes(secretId)) return true;
-  const name = secretName(secretId);
-  return name !== undefined && given.includes(name);
+  // The name is in every spelling of the ARN, and in a reference by name.
+  return given === undefined || given.includes(secretName(secretId) ?? secretId);
 }
 
 /**

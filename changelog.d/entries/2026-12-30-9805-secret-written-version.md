@@ -9,7 +9,8 @@
   secret. cdkd now keeps, for a minute, the version id each SDK-provider write
   returns, and resolves such a reference by that id, retrying for about 15 seconds
   while it is not yet readable and failing the reader rather than sending an older
-  value. A reference by name, a write through Cloud Control, a rotation and a
-  custom resource keep the previous behavior. New
+  value. A reference by name, a write through Cloud Control, a rotation, and a
+  secret named in a running custom resource's properties keep the previous
+  behavior. New
   `src/provisioning/secret-written-versions.ts`; fixture
   `rollback-regenerated-secret`.
