@@ -342,6 +342,8 @@ it('a nested stack that a failed deploy left unfinished still refuses the deploy
 type Lacking =
   | 'an import, beside a resource it would replace'
   | 'an import that an output gives, read by a new resource'
+  | 'an import by a parameter that an output gives, read by a new resource'
+  | 'one of two outputs, read by a new resource'
   | 'an attribute that this deploy gives again'
   | 'an attribute'
   | 'an attribute, beside the Ref'
@@ -365,20 +367,28 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
     Properties: { ServiceToken: HANDLER, ...(again && { Ask: `ask-${attempt}` }) },
   };
   const answered = { 'Fn::GetAtt': ['Source', 'Secret'] };
-  const inside = lacking.includes('read by a');
-  const imported = lacking.startsWith('an import that');
+  const inside = lacking.includes('read by a new');
+  const byName = lacking.startsWith('an import by a parameter');
+  const both = lacking.startsWith('one of two');
+  const imported = byName || lacking.startsWith('an import that');
+  const importName = byName ? { Ref: 'ExportName' } : 'mask-key';
+  const name = { Type: 'String' };
   const C = {
-    Parameters: { ...(producer['Parameters'] as Json), ...(imported && { G: secret }) },
+    Parameters: { ...(producer['Parameters'] as Json), ...((imported || both) && { G: secret }), ...(byName && { ExportName: name }) },
     Resources: {
       T: service('source', { 'Fn::Join': ['', [text, { Ref: 'Secret' }]] }),
       ...(inside && { Source }),
     },
     Outputs: { Key: key, Pub: { Value: 'published' },
-      ...(inside && { Answer: { Value: imported ? { 'Fn::ImportValue': 'mask-key' } : answered } }),
+      ...(inside && { Answer: { Value: imported ? { 'Fn::ImportValue': importName } : answered } }),
     },
   };
-  const Resources: Json = { C: nested(C, imported ? { G: output('A') } : {}) };
-  if (imported) Resources['A'] = nested(nestedProducer);
+  const Resources: Json = { C: nested(C, {
+      ...((imported || both) && { G: output('A') }),
+      ...(byName && { ExportName: 'mask-key' }),
+    }),
+  };
+  if (imported || both) Resources['A'] = nested(nestedProducer);
   if (lacking === 'an import, beside a resource it would replace') {
     Resources['Named'] = service(output('C', 'Pub') as never, 'x');
     Resources['L'] = service('inner', 'x', {}, [{ Ref: 'Named' }, { 'Fn::ImportValue': 'mask-key' }]);
@@ -399,12 +409,12 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
   const DependsOn = Object.keys(Resources);
   if (inside && attempt === 2) {
     Resources['Early'] = service('early', 'x');
-    Resources['New'] = service('new', output('C', 'Answer'), { DependsOn: ['Early'] });
+    Resources['New'] = service('new', output('C', 'Answer'), { DependsOn: ['Early'] }, [output('C')]);
   }
   Resources['Last'] = service('last', `a${attempt % 2}`, { DependsOn });
   // Its removal has the checks look for importers.
   const Outputs = attempt === 2 ? {} : { Old: { Value: 'old', Export: { Name: 'old-export' } } };
-  world.writeApp({ P: producer, R: { Resources, Outputs } } as never, files as never, ['P', 'R'] as never);
+  world.writeApp({ P: producer, R: { Resources, Outputs, ...(byName && { Parameters: { ExportName: { ...name, Default: 'public-key' } } }) } } as never, files as never, ['P', 'R'] as never);
 }
 
 it.each<Lacking>([
@@ -473,10 +483,13 @@ it.each<Lacking>(['an attribute, beside the Ref', 'an attribute that this deploy
 }
 );
 
-it('a new reader of an import that a nested stack gives is refused before anything is sent', { timeout: 60_000 }, async () => {
-  const lacking = 'an import that an output gives, read by a new resource';
+it.each<Lacking>([
+  'an import that an output gives, read by a new resource',
+  'an import by a parameter that an output gives, read by a new resource',
+  'one of two outputs, read by a new resource',
+])('with no rollback before it, a new resource is refused before anything is sent: %s', { timeout: 60_000 }, async (lacking) => {
   world = new TwinWorld();
-  world.answer = () => ({});
+  world.answer = () => ({ NoEcho: true, Data: { Secret: 'ANSWERED-once-9738' } });
   const deploy = (...args: string[]) => world.run('deploy', [...args, '--yes']);
   publishLacking(lacking, 'one-', 0);
   expect((await deploy('--all')).exitCode).toBe(0);
@@ -486,6 +499,7 @@ it('a new reader of an import that a nested stack gives is refused before anythi
   expect(exitCode).toBe(1);
   expect(lines.join('\n')).toContain('New reads C.Outputs.Answer');
   expect(world.sent).toEqual([]);
+  if (lacking !== 'an import that an output gives, read by a new resource') return;
   expect((await deploy('--all')).exitCode).toBe(0);
   expect(passwordOf('new')).toBe(SECRET);
 });

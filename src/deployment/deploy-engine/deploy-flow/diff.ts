@@ -71,6 +71,20 @@ import type { PhaseClock } from '../../../utils/phase-timings.js';
 import { crossStackReadNodes } from '../../create-only-credential-reads.js';
 import type { RedactedAttributeRead, ResolverContext } from '../../intrinsic-resolver/context.js';
 
+/** Whether the operand of a cross-stack read says the same in each stack of this region. */
+function readsOnlyByLiterals(read: unknown): boolean {
+  const literal = (value: unknown): boolean => {
+    if (value === null || typeof value !== 'object') return true;
+    if (Array.isArray(value)) return value.every(literal);
+    return Object.entries(value).every(([key, held]) =>
+      key === 'Ref'
+        ? held === 'AWS::Region' || held === 'AWS::AccountId' || held === 'AWS::Partition'
+        : !key.startsWith('Fn::') && literal(held)
+    );
+  };
+  return Object.values(read as Record<string, unknown>).every(literal);
+}
+
 export function maskedReadScopeOf(
   engine: DeployEngine,
   {
@@ -94,6 +108,8 @@ export function maskedReadScopeOf(
       const reads: RedactedAttributeRead[] = [];
       try {
         for (const { node: read } of crossStackReadNodes(node, undefined)) {
+          // The nested stack can give a parameter of the same name another value.
+          if (!readsOnlyByLiterals(read)) return true;
           await engine.resolver.resolve(read, {
             ...context,
             redactedAttributeReads: reads,

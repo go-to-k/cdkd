@@ -89,6 +89,7 @@ export async function runStacksForMaskedReads(
   const declared = template.Resources ?? {};
   const pending: unknown[] = [];
   const added = new Set<string>();
+  const lacking = new Map<string, Set<string>>();
   for (const change of changes.values()) await sendReverted(change, changes, scope, given);
   if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) return [];
   const { moves, spread } = await mayBeSent(changes, scope, given);
@@ -112,8 +113,12 @@ export async function runStacksForMaskedReads(
         pending.push(...spread(row).map((id) => declared[id]?.Properties));
         if (marksPlanned) change.nestedChildHeal = true;
       }
-      if (change.changeType !== 'NO_CHANGE') continue;
-      if (!(await runGives(row, attribute, scope, conditions))) continue;
+      if (change.changeType !== 'NO_CHANGE' && !added.has(row)) continue;
+      if (!(await runGives(row, attribute, scope, conditions))) {
+        lacking.set(row, (lacking.get(row) ?? new Set()).add(attribute));
+        continue;
+      }
+      if (added.has(row)) continue;
       change.changeType = 'UPDATE';
       change.propertyChanges = [];
       change.nestedChildHeal = true;
@@ -126,6 +131,10 @@ export async function runStacksForMaskedReads(
     if (change.changeType === 'UPDATE' && !moves.has(change.logicalId)) {
       change.onlyIfReadMoves = true;
     }
+  }
+  for (const row of added) {
+    const outputs = lacking.get(row);
+    if (outputs !== undefined) changes.get(row)!.nestedOutputsLacking = outputs;
   }
   return [...added];
 }

@@ -578,8 +578,12 @@ export async function findMaskedCrossStackReads(input: {
     if (change.changeType !== 'CREATE' && !recreated) {
       continue;
     }
-    for (const node of nestedOutputReadNodes(definition.Properties, input.conditions, (id) =>
-      isUntouchedNestedRow(id, definitions, input.changes)
+    for (const node of nestedOutputReadNodes(
+      definition.Properties,
+      input.conditions,
+      (id, output) =>
+        input.changes.get(id)?.nestedOutputsLacking?.has(output) === true ||
+        isUntouchedNestedRow(id, definitions, input.changes)
     )) {
       const reads: RedactedAttributeRead[] = [];
       try {
@@ -611,7 +615,7 @@ function isUntouchedNestedRow(
 function nestedOutputReadNodes(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  isRow: (logicalId: string) => boolean
+  isRow: (logicalId: string, output: string) => boolean
 ): unknown[] {
   const out: unknown[] = [];
   const walk = (value: unknown): void => {
@@ -641,7 +645,8 @@ function nestedOutputReadNodes(
             variables !== null && typeof variables === 'object' ? (variables as object) : {};
           for (const match of text.matchAll(/\$\{([^!}.][^}.]*)\.(Outputs\.[^}]+)\}/g)) {
             const [, target, attribute] = match;
-            if (Object.hasOwn(shadowed, `${target}.${attribute}`) || !isRow(target!)) continue;
+            if (Object.hasOwn(shadowed, `${target}.${attribute}`) || !isRow(target!, attribute!))
+              continue;
             out.push({ 'Fn::GetAtt': [target, attribute] });
           }
         }
@@ -659,7 +664,7 @@ function nestedOutputReadNodes(
           typeof target === 'string' &&
           typeof attribute === 'string' &&
           attribute.startsWith('Outputs.') &&
-          isRow(target)
+          isRow(target, attribute)
         ) {
           out.push(value);
         }

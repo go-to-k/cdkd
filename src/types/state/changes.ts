@@ -29,6 +29,8 @@ export interface ResourceChange {
 
   /** Set with `nestedChildHeal` when the row runs only to give again an output state masks. */
   nestedChildMaskedRead?: true;
+  /** With `nestedChildMaskedRead`: the masked outputs that a run does not give again. */
+  nestedOutputsLacking?: ReadonlySet<string>;
 
   /** Planned only because of what it reads: nothing to send where none of that was sent. */
   onlyIfReadMoves?: true;

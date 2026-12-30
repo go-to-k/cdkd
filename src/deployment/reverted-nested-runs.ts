@@ -7,7 +7,7 @@ import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { CdkdError, StateError } from '../utils/error-handler.js';
+import { AccountIdUnavailableError, CdkdError, StateError } from '../utils/error-handler.js';
 import { withLogMuted } from '../utils/log-mute.js';
 import type { DeployEngine } from './deploy-engine.js';
 import { calculateDeployDiff, maskedReadScopeOf } from './deploy-engine/deploy-flow/diff.js';
@@ -102,7 +102,9 @@ function withOwnRecords<T extends object>(run: T): T {
 
 /** A refusal of the plan, whose text names only template ids; not a failed AWS or S3 call. */
 const isRefusal = (error: unknown): error is CdkdError =>
-  error instanceof CdkdError && !(error instanceof StateError) && error.cause === undefined;
+  error instanceof CdkdError &&
+  !(error instanceof StateError || error instanceof AccountIdUnavailableError) &&
+  error.cause === undefined;
 
 interface Trial {
   refused?: string;
