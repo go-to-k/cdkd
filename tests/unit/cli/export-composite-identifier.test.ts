@@ -7,7 +7,7 @@ import {
   splitCompositePhysicalId,
   groupBlockedReasons,
 } from '../../../src/cli/commands/export.js';
-import { UNBUILDABLE_IDENTIFIER_REMEDY } from '../../../src/cli/commands/export/type-schema.js';
+import { UNBUILDABLE_IDENTIFIER_REMEDY } from '../../../src/cli/commands/export/composite-id-splitters.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 import { PASTE_PAYLOADS, spansThatRun, withPasteDir } from '../utils/paste-harness.js';
