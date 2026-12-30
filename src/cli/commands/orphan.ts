@@ -589,8 +589,8 @@ export async function confirmPrompt(prompt: string): Promise<boolean> {
 export function createOrphanCommand(): Command {
   const cmd = new Command('orphan')
     .description(
-      'Remove one or more resources from cdkd state by construct path (does NOT delete AWS ' +
-        "resources). Mirrors aws-cdk-cli's 'cdk orphan --unstable=orphan'. Synth-driven; for " +
+      'Experimental. Remove one or more resources from cdkd state by construct path (does NOT ' +
+        "delete AWS resources). Mirrors aws-cdk-cli's 'cdk orphan --unstable=orphan'. Synth-driven; for " +
         "the previous whole-stack-orphan behavior, use 'cdkd state orphan <stack>'."
     )
     .argument(
