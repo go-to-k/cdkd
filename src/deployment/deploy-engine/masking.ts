@@ -179,7 +179,8 @@ export function rememberRecoverableMaskedOutputs(
   resolved: Record<string, unknown>,
   redacted: Record<string, unknown>,
   /** Keys whose resolution read a masked value; never record them as recoverable plaintext. */
-  maskReadOutputs: ReadonlySet<string> = new Set()
+  maskReadOutputs: ReadonlySet<string> = new Set(),
+  producerUnchanged = false
 ): void {
   if (resolved === redacted) return;
   // Recorded under the identity that produced it: readers compute the same fingerprint, so another
@@ -190,7 +191,14 @@ export function rememberRecoverableMaskedOutputs(
     const plaintext = resolved[key];
     if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
     if (maskReadOutputs.has(key) || derivedFromMask(plaintext)) continue;
-    recordRecoverableMaskedOutput(identity, stackName, deps.stackRegion, key, plaintext);
+    recordRecoverableMaskedOutput(
+      identity,
+      stackName,
+      deps.stackRegion,
+      key,
+      plaintext,
+      producerUnchanged
+    );
   }
 }
 

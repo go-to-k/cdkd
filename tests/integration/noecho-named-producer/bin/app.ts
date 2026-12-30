@@ -19,6 +19,7 @@ const producer = new NoEchoNamedProducerStack(app, 'CdkdNoEchoNamedProducerExamp
 const consumer = new NoEchoNamedConsumerStack(app, 'CdkdNoEchoNamedProducerConsumer', {
   description: "cdkd: imports the NoEcho-named topic's exported ARN (go-to-k/cdkd#4849)",
   env,
+  producerName: producer.stackName,
 });
 // `Fn.importValue` is a synth-time token and carries no stack dependency.
 consumer.addDependency(producer);

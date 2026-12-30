@@ -45,7 +45,11 @@ export class NoEchoNamedProducerStack extends cdk.Stack {
  * covers: AWS::SSM::Parameter
  */
 export class NoEchoNamedConsumerStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(
+    scope: Construct,
+    id: string,
+    props?: cdk.StackProps & { producerName?: string }
+  ) {
     super(scope, id, props);
     new ssm.CfnParameter(this, 'ImportedArn', {
       name:
@@ -53,5 +57,16 @@ export class NoEchoNamedConsumerStack extends cdk.Stack {
       type: 'String',
       value: cdk.Fn.importValue(TOPIC_ARN_EXPORT),
     });
+    const reader = process.env['CDKD_TEST_NOECHO_READER'];
+    if (reader) {
+      new ssm.CfnParameter(this, 'NameReader', {
+        name: `${process.env['CDKD_TEST_NOECHO_PRODUCER_PARAM'] ?? '/cdkd-test/noecho-producer/unset'}/name`,
+        type: 'String',
+        description: reader,
+        value: cdk.Token.asString({
+          'Fn::GetStackOutput': { StackName: props?.producerName, OutputName: 'NameOut' },
+        }),
+      });
+    }
   }
 }

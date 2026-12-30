@@ -29,6 +29,7 @@ import {
   SECRET_MASK,
   recordFreshNoEchoValuesIn,
   recordPhysicalNameCopy,
+  heldMaskedOutput,
   recoverMaskedOutput,
   subFloorComputedReadKey,
   subFloorLeavesOf,
@@ -40,6 +41,18 @@ import {
   recordCredentialNeedlesOfState,
   recordProducerCredentialNeedles,
 } from './producer-credentials.js';
+
+function maskedOutputServed(
+  producer: { stackName: string; region: string; outputKey: string },
+  refusable: boolean
+): unknown {
+  const at = [producer.stackName, producer.region, producer.outputKey] as const;
+  const identity = credentialFingerprint(ambientCredentialConfig());
+  return (
+    recoverMaskedOutput(identity, ...at) ??
+    (refusable ? heldMaskedOutput(identity, ...at) : undefined)
+  );
+}
 
 /**
  * Persisted outputs hold `{{resolve:}}` tokens; re-resolve in the PRODUCER's region before handing
@@ -87,12 +100,7 @@ export async function reresolveCrossStackValue(
     const recovered =
       producerOutput === undefined || producerOutput.crossAccount === true
         ? undefined
-        : recoverMaskedOutput(
-            credentialFingerprint(ambientCredentialConfig()),
-            producerOutput.stackName,
-            producerOutput.region,
-            producerOutput.outputKey
-          );
+        : maskedOutputServed(producerOutput, context.redactedAttributeReads !== undefined);
     const publicTokens = new Set(publicNoEchoTokens(resolver, context));
     if (producerOutput !== undefined) {
       publicTokens.add(producerOutput.stackName);

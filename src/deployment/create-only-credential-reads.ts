@@ -675,10 +675,10 @@ function renderCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
     `only as ***:\n${lines.join('\n')}\n` +
     `The producing stack keeps the value out of state (a credential AWS returns only when ` +
     `it is created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), ` +
-    `and this run did not produce it again. Produce it again in the same run as this ` +
-    `stack: for an access key, change its Serial property and deploy both stacks together ` +
-    `(${cdkdRemedy('cdkd deploy', '--all')}). The old key is then deleted, so everything ` +
-    `that uses it must switch to the new one.`
+    `and this run did not produce it again. Produce it again in the same run as this stack ` +
+    `(${cdkdRemedy('cdkd deploy', '--all')}): for a NoEcho parameter, deploy both stacks ` +
+    `together; for an access key, change its Serial property and deploy both stacks together. ` +
+    `The old key is then deleted, so everything that uses it must switch to the new one.`
   );
 }
 

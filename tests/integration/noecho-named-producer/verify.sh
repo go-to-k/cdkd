@@ -48,6 +48,7 @@ RUN_HEX="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 TOKEN="cdkd-test-noecho-producer-${RUN_HEX}"
 QUEUE_NAME="cdkd-test-noecho-producer-q-${RUN_HEX}"
 PARAM_NAME="/cdkd-test/noecho-producer/${RUN_HEX}"
+READER_NAME="${PARAM_NAME}/name"
 if [ "${#RUN_HEX}" -ne 16 ]; then
   echo "FAIL: premise: could not generate the per-run value" >&2
   exit 1
@@ -81,6 +82,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws ssm delete-parameter --name "${PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   local queue_url
   queue_url=$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" \
@@ -238,6 +240,36 @@ if [ "${P3_SHAPE}" != '[true,true,"***",true,true]' ]; then
 fi
 echo "    OK: the edited reader redeployed; the edit reached AWS on the topic's one subscription"
 
+reader_deploy() { # reader_deploy <label> <reader description> <expected version>
+  set +e
+  DEPLOY_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER="$2" node "${LOCAL_DIST}" deploy "${CONSUMER}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
+  local rc=$?
+  set -e
+  assert_value_only_in_arn "the $1 output" "${DEPLOY_OUT}"
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: the $1 exited ${rc}: a consumer deployed with its unchanged producer was refused (go-to-k/cdkd#9752)" >&2
+    printf '%s\n' "${DEPLOY_OUT}" >&2
+    exit 1
+  fi
+  if ! grep -q 'No changes detected. Stack is up to date.' <<< "${DEPLOY_OUT}"; then
+    echo "FAIL: premise: the producer was not unchanged in the $1" >&2
+    exit 1
+  fi
+  local live
+  live=$(aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" \
+    --query 'Parameter.[Value,Version]' --output text) || return 1
+  if [ "${live}" != "${TOKEN}"$'\t'"$3" ]; then
+    echo "FAIL: after the $1, the reader does not hold the NoEcho value at version $3 (version ${live##*$'\t'})" >&2
+    exit 1
+  fi
+}
+echo "==> Phase 3b: an unchanged producer serves its NoEcho output to a consumer of the same run"
+reader_deploy "deploy that adds a reader" one 1
+reader_deploy "deploy that edits the reader" two 2
+reader_deploy "deploy that changes nothing" two 2
+echo "    OK: the added and the edited reader got the value; the unchanged one was not sent"
+
 echo "==> Phase 4: no object version carries the value outside the ARN"
 VERSIONS_SCANNED=0
 INDEX_VERSIONS_SCANNED=0
@@ -273,6 +305,8 @@ node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --re
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${PARAM_NAME} exists after destroy" \
   aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
+assert_gone "${READER_NAME} exists after destroy" \
+  aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_ARN} exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "subscription ${SUB_ARN_P3} exists after destroy" \

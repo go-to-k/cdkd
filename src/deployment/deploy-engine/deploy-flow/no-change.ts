@@ -16,7 +16,7 @@ import {
 import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
 import { supersededHolderOf, supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
-import { redactOutputs } from '../masking.js';
+import { redactOutputs, rememberRecoverableMaskedOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
 import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
@@ -104,21 +104,27 @@ export async function deployWithoutChanges(
   let currentEtag = loadedEtag;
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
   if (!engine.options.dryRun) {
-    const resolvedOutputs = redactOutputs(
-      engine.maskingDeps(),
-      await withSharedDrainBudget(() =>
-        resolveOutputs(
-          engine.outputsRun,
-          engine.outputsDeps(),
-          effectiveTemplate,
-          currentState.resources,
-          stackName,
-          outputsDigestSource,
-          parameterValues,
-          conditions,
-          currentState.outputs
-        )
+    const outputsBeforeRedaction = await withSharedDrainBudget(() =>
+      resolveOutputs(
+        engine.outputsRun,
+        engine.outputsDeps(),
+        effectiveTemplate,
+        currentState.resources,
+        stackName,
+        outputsDigestSource,
+        parameterValues,
+        conditions,
+        currentState.outputs
       )
+    );
+    const resolvedOutputs = redactOutputs(engine.maskingDeps(), outputsBeforeRedaction);
+    rememberRecoverableMaskedOutputs(
+      engine.maskingDeps(),
+      stackName,
+      outputsBeforeRedaction,
+      resolvedOutputs,
+      engine.outputsRun.maskReadOutputs,
+      true
     );
     // Drain BEFORE deciding the outputs bag: a secret recorded during this await must be seen by
     // the save-time check.
