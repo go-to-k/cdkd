@@ -33,7 +33,7 @@ import {
   recordNestedOutputDigests,
 } from '../../../src/deployment/secret-redaction/fresh-noecho.js';
 import { World } from './_held-reference-world.js';
-import { withRevertedOutputs } from '../../../src/deployment/masked-property-fingerprints/spelled-references.js';
+import { maskedPropertySpelledFingerprintsOf, revertedPropertiesOf, withRevertedOutputs } from '../../../src/deployment/masked-property-fingerprints/spelled-references.js';
 import { maskedValueMoved } from '../../../src/deployment/rollback-executor/plan/masked-value-moved.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -89,6 +89,10 @@ const READERS: Record<string, { on: unknown; sent: (text: string) => string }> =
   'the output': { on: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, sent: (t) => t },
   'text around the output': { on: { 'Fn::Sub': 'x-${C.Outputs.Out}' }, sent: (t) => `x-${t}` },
 };
+
+/** Lets a failed deploy roll its nested stacks back. */
+let runs = 0;
+const recorded = (): Bag => ({ eventRecorder: { runId: `run-${++runs}`, record: () => undefined } });
 
 interface Edit {
   scheme?: string;
@@ -165,6 +169,11 @@ function answering(w: World, answer: string | number): void {
       const made = await create(id, type, props);
       return id === 'Source' ? { ...made, attributes: { Secret: answer } } : made;
     };
+    const update = provider.update.bind(provider);
+    provider.update = async (id: string, physicalId: string, type: string, props: Bag, previous?: Bag, context?: object) => {
+      const made = await update(id, physicalId, type, props, previous as Bag, context as never);
+      return id === 'Source' ? { ...made, attributes: { Secret: answer } } : made;
+    };
     return made;
   };
 }
@@ -219,11 +228,66 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     const live = (): unknown[] => ['K', 'L'].map((id) => (w.live.get(id)!['Environment'] as Bag)['Variables']);
     expect(await w.deploy(templateOf('db'))).toBeUndefined();
     w.failing.add('Z');
-    expect(await w.deploy(templateOf('pg', true))).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf('pg', true), recorded())).toBeInstanceOf(Error);
     expect(await w.deploy(templateOf('db'))).toBeUndefined();
     expect(live()).toEqual([{ A: 'db://literal-secret@h' }, { B: 'db://literal-secret@h' }]);
     expect(await w.deploy(templateOf('db'))).toBeUndefined();
     expect(w.sent).toEqual([]);
+  });
+
+  describe.each([
+    { type: 'AWS::RDS::DBInstance', name: 'MasterUsername', other: 'AllocatedStorage' },
+    { type: 'AWS::SQS::Queue', name: 'QueueName', other: 'VisibilityTimeout' },
+    { type: 'AWS::EC2::Instance', name: 'UserData', other: 'InstanceType' },
+  ])('$name of $type reads the output', ({ type, name, other }) => {
+    const templateOf = (edited: string, scheme = 'db', broken = false): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text(scheme) } },
+      };
+      return {
+        Resources: {
+          C: nestedIn(child, { P: 'literal-secret' }),
+          K: { Type: type, Properties: { [name]: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, [other]: edited } },
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
+        },
+      };
+    };
+    let nestedIn: World['nested'];
+
+    it('a rolled back edit of a record of an earlier cdkd fails no later deploy', async () => {
+      const w = new World();
+      nestedIn = w.nested.bind(w);
+      expect(await w.deploy(templateOf('1'))).toBeUndefined();
+      for (const state of w.states.values() as Iterable<StackState>) {
+        for (const row of Object.values(state.resources) as unknown as Bag[]) {
+          delete row['nestedOutputDigests'];
+          delete row['maskedPropertySpelledFingerprints'];
+        }
+      }
+      w.failing.add('Z');
+      expect(await w.deploy(templateOf('2', 'db', true), recorded())).toBeInstanceOf(Error);
+      const sent: string[][] = [];
+      for (const _ of [1, 2, 3]) {
+        expect(await w.deploy(templateOf('1'))).toBeUndefined();
+        sent.push(w.sent.map(({ id }) => id));
+      }
+      expect(sent.slice(1).flat()).not.toContain('K');
+    });
+
+    it.each(['completed', 'failed'])('a rolled back edit beside it, %s, sends the output no more', async (how) => {
+      const w = new World();
+      nestedIn = w.nested.bind(w);
+      expect(await w.deploy(templateOf('1'))).toBeUndefined();
+      if (how === 'completed') w.failing.add('Z');
+      else w.acceptedThenFailing.add('K');
+      expect(await w.deploy(templateOf('2', 'db', how === 'completed'), recorded())).toBeInstanceOf(Error);
+      for (const _ of [1, 2]) {
+        expect(await w.deploy(templateOf('1'))).toBeUndefined();
+        expect(w.sent.map(({ id }) => id)).not.toContain('K');
+      }
+    });
   });
 
   it('an update that AWS took before it failed is taken back by the next deploy', async () => {
@@ -238,9 +302,36 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     };
     expect(await w.deploy(templateOf('db'))).toBeUndefined();
     w.acceptedThenFailing.add('K');
-    expect(await w.deploy(templateOf('pg'))).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf('pg'), recorded())).toBeInstanceOf(Error);
     expect(await w.deploy(templateOf('db'))).toBeUndefined();
     expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'db://literal-secret@h' } } });
+  });
+
+  it('a value no run gives again fails no deploy after a rollback, and stays marked', async () => {
+    const w = new World();
+    const templateOf = (around: string, broken = false): Bag => {
+      const child = {
+        Resources: {
+          Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: around } },
+        },
+        Outputs: { Out: { Value: { 'Fn::Sub': `${around}-${'${Source.Secret}'}` } } },
+      };
+      return {
+        Resources: {
+          C: w.nested(child),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
+        },
+      };
+    };
+    answering(w, 'answer-one');
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    answering(w, 'answer-two');
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf('two', true), recorded())).toBeInstanceOf(Error);
+    expect(revertedPropertiesOf((w.states.get('R') as StackState).resources['K'])).toEqual(['Environment']);
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    expect(revertedPropertiesOf((w.states.get('R') as StackState).resources['K'])).toEqual(['Environment']);
   });
 
   it('a resumed rollback does not count a property it could not put back as moved', async () => {
@@ -260,10 +351,10 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     const before = await rowOf('db');
     const after = await rowOf('pg');
     expect(maskedValueMoved(after, before)).toBe(true);
-    const reverted = withRevertedOutputs(before, after);
+    const reverted = withRevertedOutputs(before, maskedPropertySpelledFingerprintsOf(after));
     expect(reverted).not.toEqual(before);
     expect(maskedValueMoved(reverted, before)).toBe(false);
-    expect(withRevertedOutputs(before, before)).toEqual(before);
+    expect(withRevertedOutputs(before, maskedPropertySpelledFingerprintsOf(before))).toEqual(before);
   });
 
   it('a flipped hidden condition is sent when another output changes', async () => {
@@ -625,12 +716,12 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
   });
 
   it('the diff lists every resource that the deploy sends', async () => {
-    const recorded = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
+    const written = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
     const upgraded = (): World => {
       kms.usable = usable;
       const w = new World();
-      for (const [name, state] of Object.entries(recorded.states)) w.states.set(name, structuredClone(state) as never);
-      for (const [id, props] of Object.entries(recorded.live)) w.live.set(id, structuredClone(props));
+      for (const [name, state] of Object.entries(written.states)) w.states.set(name, structuredClone(state) as never);
+      for (const [id, props] of Object.entries(written.live)) w.live.set(id, structuredClone(props));
       return w;
     };
     const starts = [deployed, ...(reader === 'the output' ? [async () => upgraded()] : [])];
@@ -646,14 +737,16 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
   });
 
   it.runIf(reader === 'the output')('a first update that was rolled back is taken back by the next deploy', async () => {
-    const recorded = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
+    const written = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
     const w = new World();
-    for (const [name, state] of Object.entries(recorded.states)) w.states.set(name, structuredClone(state) as never);
-    for (const [id, props] of Object.entries(recorded.live)) w.live.set(id, structuredClone(props));
+    for (const [name, state] of Object.entries(written.states)) w.states.set(name, structuredClone(state) as never);
+    for (const [id, props] of Object.entries(written.live)) w.live.set(id, structuredClone(props));
     w.failing.add('Z');
-    expect(await w.deploy(templateOf(w, { scheme: 'pg', late: true }))).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf(w, { scheme: 'pg', late: true }), recorded())).toBeInstanceOf(Error);
     expect(await w.deploy(templateOf(w))).toBeUndefined();
     expect([live(w, 'K'), live(w, 'L')]).toEqual([at('db'), at('db')]);
+    expect(await w.deploy(templateOf(w))).toBeUndefined();
+    expect(w.sent).toEqual([]);
   });
 
   it.runIf(reader === 'the output')('a record of an earlier cdkd is brought up once', async () => {

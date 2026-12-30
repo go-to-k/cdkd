@@ -809,7 +809,10 @@ export async function replayFailedOperationsUnbound(
                 await withRefreshedObservedBaseline(
                   withRegeneratedVersions(
                     recordAfterRollbackUpdate(
-                      withRevertedOutputs(restoredOnUpdatedId(prev, current), undefined),
+                      withRevertedOutputs(
+                        restoredOnUpdatedId(prev, current),
+                        ctx.sentReferences?.(op.logicalId)
+                      ),
                       revertFailedResult,
                       warnIdentity,
                       { held: op.previousState!, sent: desiredProps }

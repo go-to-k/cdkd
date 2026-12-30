@@ -54,7 +54,7 @@ export async function maskedSpelledFingerprintsFor(
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-function maskedPropertySpelledFingerprintsOf(record: unknown): ReadonlyMap<string, string> {
+export function maskedPropertySpelledFingerprintsOf(record: unknown): ReadonlyMap<string, string> {
   const field = (record as { maskedPropertySpelledFingerprints?: unknown } | undefined)
     ?.maskedPropertySpelledFingerprints;
   if (!isPlainObject(field)) return new Map();
@@ -73,12 +73,6 @@ export async function spelledReferencesVerdict(
   if (now === undefined || digestsOf(now.entry).every(isUnnamed)) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
   const sent = digestsOf(recorded).filter((digest) => digest !== REVERTED);
-  if (
-    sent.length < digestsOf(recorded).length &&
-    now.used.some(({ output }) => output !== undefined)
-  ) {
-    return 'moved';
-  }
   if (sent.length === 0) {
     return now.used.some(({ changed }) => changed) ? 'moved' : 'unrecorded';
   }
@@ -105,7 +99,7 @@ export async function spelledReferencesVerdict(
 export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
   const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
   if (one === undefined || other === undefined) return false;
-  // Only the next deploy counts the mark: a resumed rollback would replay it every time.
+  // A resumed rollback that counted the mark would replay it every time.
   const [mine, theirs] = [one, other].map((entry) =>
     digestsOf(entry).filter((digest) => digest !== REVERTED)
   ) as [string[], string[]];
@@ -136,21 +130,20 @@ const REVERTED = 'reverted';
 
 /**
  * `restored` for a resource whose rollback could not put back a property held as `***`: the next
- * deploy sends it where it reads a nested stack's output. `current` is the record of what AWS
- * holds, where the update did not fail.
+ * deploy sends it where a nested stack gives its value again. `sent` is what the update taken back
+ * was sent, by property; without it any such property may have moved.
  */
 export function withRevertedOutputs(
   restored: ResourceState,
-  current: ResourceState | undefined
+  sent: ReadonlyMap<string, string> | undefined
 ): ResourceState {
-  const [before, sent] = [restored, current].map(maskedPropertySpelledFingerprintsOf);
+  const before = maskedPropertySpelledFingerprintsOf(restored);
   const inputs = maskedPropertyInputFingerprintsOf(restored);
   const entries = Object.entries(restored.properties ?? {}).flatMap(([key, value]) => {
     const input = inputs.get(key);
     if (!mentionsMask(value) || input === undefined) return [];
-    // A row this run updated has no entry yet: nothing proves that the value stayed.
-    if (sent!.has(key) && sent!.get(key) === before!.get(key)) return [];
-    const digests = [...new Set([...digestsOf(before!.get(key)), REVERTED])].join(',');
+    if (sent?.has(key) === true && sent.get(key) === before.get(key)) return [];
+    const digests = [...new Set([...digestsOf(before.get(key)), REVERTED])].join(',');
     return [
       [key, `${SPELLED_FINGERPRINT_PREFIX}${digests}${TEXT_HALF_SEPARATOR}${input}`] as const,
     ];
@@ -159,6 +152,12 @@ export function withRevertedOutputs(
     ? restored
     : withSpelledBackfill(restored, Object.fromEntries(entries));
 }
+
+/** The properties that AWS can still hold as the deploy sent them that a rollback took back. */
+export const revertedPropertiesOf = (record: unknown): string[] =>
+  [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([key, entry]) =>
+    digestsOf(entry).includes(REVERTED) ? [key] : []
+  );
 
 /** Whether the record names every reference the property reads now, and no other input moved. */
 export function provesSameReferences(

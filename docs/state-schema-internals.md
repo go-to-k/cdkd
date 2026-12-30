@@ -2507,8 +2507,10 @@ CloudFormation does.
   for a value this deploy cannot supply (a custom resource's `NoEcho` answer
   whose handler did not run) or whose template spells a secret, is left out. A
   condition over a secret keeps both of its branches, so that no hash tells which
-  one is taken. After a rollback, which cannot send a value recorded as `***`, the
-  digest reads `reverted`, so the next deploy sends the property. Where the entry does not tell what was sent
+  one is taken. A rollback cannot send a value recorded as `***`: where the update
+  it takes back was sent other digests, or none to compare, it adds the word
+  `reverted`, and the first deploy that can have the value sends the property and
+  drops the word. Where the entry does not tell what was sent
   but this deploy changes the output's recorded text, the property is sent;
   a text that only gains a reference is warned about, since an older cdkd may
   have recorded that secret as a value. An older cdkd ignores the field.

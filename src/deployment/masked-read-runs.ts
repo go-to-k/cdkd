@@ -3,6 +3,7 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
+import { revertedPropertiesOf } from './masked-property-fingerprints/spelled-references.js';
 import { nestedChildStackName } from './nested-child-journal.js';
 import { attributeReads } from './nested-output-digests.js';
 import { takenBranch } from './nested-output-form.js';
@@ -53,6 +54,7 @@ export async function runStacksForMaskedReads(
   const declared = template.Resources ?? {};
   const pending: unknown[] = [];
   const added = new Set<string>();
+  for (const change of changes.values()) await sendReverted(change, scope, conditions);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
     if (Object.hasOwn(declared, logicalId)) pending.push(declared[logicalId]?.Properties);
@@ -79,6 +81,35 @@ export async function runStacksForMaskedReads(
     }
   }
   return [...added];
+}
+
+/** Plans an update of a resource that a rollback left with a value it could not put back. */
+async function sendReverted(
+  change: ResourceChange,
+  scope: MaskedReadScope,
+  conditions: Conditions
+): Promise<void> {
+  const { logicalId, changeType } = change;
+  const record = scope.resources[logicalId];
+  const declared = scope.template.Resources?.[logicalId]?.Properties;
+  if (changeType !== 'NO_CHANGE' || declared === undefined) return;
+  for (const path of revertedPropertiesOf(record)) {
+    const reads = maskedReads(declared[path], scope.resources, conditions);
+    let given = reads.length > 0;
+    for (const [row, attribute] of reads) {
+      given &&= await runGives(row, attribute, scope, conditions);
+    }
+    if (!given) continue;
+    const value = record?.properties[path];
+    change.changeType = 'UPDATE';
+    (change.propertyChanges ??= []).push({
+      path,
+      oldValue: value,
+      newValue: value,
+      requiresReplacement: false,
+      unsettled: true,
+    });
+  }
 }
 
 /** Whether a run of an unchanged nested stack has the value of an output that state masks. */
