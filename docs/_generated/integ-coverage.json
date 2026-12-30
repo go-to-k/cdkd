@@ -9126,6 +9126,7 @@
           "literal"
         ],
         "listener-cert-vgw-propagation": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -9249,6 +9250,7 @@
           "l1"
         ],
         "listener-cert-vgw-propagation": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -9323,6 +9325,7 @@
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
+        "listener-cert-vgw-propagation",
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -9369,6 +9372,9 @@
         "import-migrate-cfn-drift": [
           "l1",
           "literal"
+        ],
+        "listener-cert-vgw-propagation": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l1",
@@ -17898,6 +17904,7 @@
     "AWS::HealthImaging::Datastore",
     "AWS::IAM::GroupPolicy",
     "AWS::IAM::RolePolicy",
+    "AWS::IAM::ServerCertificate",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
     "AWS::IVS::AdConfiguration",
