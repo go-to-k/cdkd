@@ -15,7 +15,8 @@ import { describe, expect, it } from 'vite-plus/test';
  * desired: what it records comes from the desired side.
  * malformed: keeps a previous value only where the desired one is unusable.
  * planRefused: the plan refuses the change that would keep a previous value.
- * caller: its caller hands it a previous side already checked, or it only delegates.
+ * caller: its caller hands it a previous side already checked, or it only delegates (what
+ * `s3-bucket/apply-diffs.ts` retains by itself is `malformed`).
  * emulator: registered only for the emulator.
  */
 type Verdict = 'attempted' | 'live' | 'desired' | 'malformed' | 'planRefused' | 'caller' | 'emulator';

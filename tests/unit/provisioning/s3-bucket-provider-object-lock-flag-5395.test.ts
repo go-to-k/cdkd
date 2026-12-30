@@ -391,6 +391,9 @@ describe('the revert of a failed update that adds Object Lock or notifications (
     'lock without a rule': lock(),
     'the attempted rule': lock(RULE),
     'a hand-made rule': lock(HAND_RULE),
+    'the attempted rule with a hand-made event hold': lock({
+      DefaultRetention: { ...RULE.DefaultRetention, DefaultEventHold: { Days: 1 } },
+    }),
     unreadable: 'fails',
   } as const;
   const lockCases = [lock(), lock(RULE)].flatMap((attempted) =>
@@ -434,7 +437,7 @@ describe('the revert of a failed update that adds Object Lock or notifications (
       live === 'no lock' && !('VersioningConfiguration' in restored) ? ['Suspended'] : []
     );
     const leavesSomething =
-      !sameRule && ['unreadable', 'the attempted rule', 'a hand-made rule'].includes(live);
+      !sameRule && live !== 'no lock' && live !== 'lock without a rule';
     expect(warnings().includes('is left as it is')).toBe(leavesSomething);
   });
 
@@ -444,14 +447,30 @@ describe('the revert of a failed update that adds Object Lock or notifications (
     QueueConfigurations: [{ Event: 's3:ObjectCreated:*', Queue: QUEUE }],
   };
   const eventBridge = { EventBridgeConfiguration: { EventBridgeEnabled: true } };
+  const APPLIED = { Id: 'made-up-by-s3', QueueArn: QUEUE, Events: ['s3:ObjectCreated:*'] };
+  const HAND = { Id: 'hand', QueueArn: HAND_QUEUE, Events: ['s3:ObjectCreated:*'] };
+  const SAME_QUEUE = { Id: 'hand', QueueArn: QUEUE, Events: ['s3:ObjectRemoved:*'] };
+  const FILTERED = {
+    ...APPLIED,
+    Filter: { Key: { FilterRules: [{ Name: 'Prefix', Value: 'a/' }] } },
+  };
+  const LEFT = 'left';
+  // `puts`: what the revert sends, or LEFT for nothing plus a warning.
   it.each([
-    ['the attempted queue is there', queueConfig, { QueueConfigurations: [{ QueueArn: QUEUE }] }, 1],
-    ['a hand-made queue', queueConfig, { QueueConfigurations: [{ QueueArn: HAND_QUEUE }] }, 0],
-    ['hand-made EventBridge', queueConfig, { EventBridgeConfiguration: {} }, 0],
-    ['nothing there', queueConfig, {}, 0],
-    ['unreadable', queueConfig, 'fails', 1],
-    ['the attempted EventBridge is there', eventBridge, { EventBridgeConfiguration: {} }, 1],
-    ['EventBridge not applied', eventBridge, {}, 0],
+    ['only the attempted queue', queueConfig, { QueueConfigurations: [APPLIED] }, {}],
+    ['nothing there', queueConfig, {}, {}],
+    ['a hand-made queue', queueConfig, { QueueConfigurations: [HAND] }, LEFT],
+    ['the same queue, another event', queueConfig, { QueueConfigurations: [SAME_QUEUE] }, LEFT],
+    ['the same queue, a filter', queueConfig, { QueueConfigurations: [FILTERED] }, LEFT],
+    ['hand-made EventBridge', queueConfig, { EventBridgeConfiguration: {} }, LEFT],
+    ['unreadable', queueConfig, 'fails', LEFT],
+    [
+      'the attempted queue beside hand-made ones',
+      queueConfig,
+      { QueueConfigurations: [APPLIED, HAND], EventBridgeConfiguration: {} },
+      { QueueConfigurations: [HAND], EventBridgeConfiguration: {} },
+    ],
+    ['the attempted EventBridge', eventBridge, { EventBridgeConfiguration: {} }, {}],
   ])('notifications, %s', async (_name, attempted, live, puts) => {
     const base = answering('absent');
     mockSend.mockImplementation((cmd: unknown) => {
@@ -459,10 +478,12 @@ describe('the revert of a failed update that adds Object Lock or notifications (
       return live === 'fails' ? Promise.reject(named('AccessDenied')) : Promise.resolve(live);
     });
     await revert({ ...VERSIONED }, { ...VERSIONED, NotificationConfiguration: attempted });
-    expect(sent('PutBucketNotificationConfigurationCommand')).toHaveLength(puts);
-    expect(warnings().includes('is left as it is')).toBe(
-      puts === 0 && Object.keys(live as object).length > 0
+    const configs = sent('PutBucketNotificationConfigurationCommand').map(
+      (cmd) =>
+        (cmd as { input: { NotificationConfiguration: unknown } }).input.NotificationConfiguration
     );
+    expect(configs).toEqual(puts === LEFT ? [] : [puts]);
+    expect(warnings().includes('is left as it is')).toBe(puts === LEFT);
   });
 
   it('a captured empty Object Lock block is nothing to clear', async () => {

@@ -331,12 +331,19 @@ async function withHeldSubConfigs(
     const live = await readForRevert.call(this, 'notification configuration', () =>
       this.readNotification(bucketName)
     );
-    const attempted = notificationTargetsOf(previousProperties['NotificationConfiguration']);
-    const present = live === undefined ? undefined : notificationTargetsOf(live);
-    if (present !== undefined && !attempted.some((target) => present.includes(target))) {
+    if (live === undefined) {
       delete held['NotificationConfiguration'];
-      if (present.length > 0) {
-        leftAsItIs('notification configuration', 'has no target the failed update declared');
+      leftAsItIs('notification configuration', 'could not be read');
+    } else {
+      const others = notificationsNotIn(live, previousProperties['NotificationConfiguration']);
+      if (others.kept > 0) {
+        delete held['NotificationConfiguration'];
+        // The put replaces the whole configuration, so send back what the update did not declare.
+        if (others.dropped > 0)
+          await this.applyNotificationConfiguration(bucketName, others.config);
+        else {
+          leftAsItIs('notification configuration', 'has no entry the failed update declared');
+        }
       }
     }
   }
@@ -356,33 +363,72 @@ async function readForRevert(
   }
 }
 
-const NO_RETENTION = JSON.stringify(['', '', '']);
-
 function retentionOf(lock: unknown): string {
   const rule = isPlainObject(lock) ? lock['Rule'] : undefined;
   const retention = isPlainObject(rule) ? rule['DefaultRetention'] : undefined;
   const members = isPlainObject(retention) ? retention : {};
-  return JSON.stringify(['Mode', 'Days', 'Years'].map((key) => String(members[key] ?? '')));
+  const hold = isPlainObject(members['DefaultEventHold']) ? members['DefaultEventHold'] : {};
+  return JSON.stringify(
+    [members['Mode'], members['Days'], members['Years'], hold['Days'], hold['Years']].map((value) =>
+      String(value ?? '')
+    )
+  );
 }
 
-function notificationTargetsOf(config: unknown): string[] {
-  if (!isPlainObject(config)) return [];
-  const targets = (
-    [
-      ['TopicConfigurations', 'Topic'],
-      ['QueueConfigurations', 'Queue'],
-      ['LambdaConfigurations', 'Function'],
-    ] as const
-  ).flatMap(([family, key]) => {
-    const items = config[family];
-    return Array.isArray(items)
-      ? items.map((item: unknown) => (isPlainObject(item) ? String(item[key]) : ''))
-      : [];
-  });
-  const eventBridge = config['EventBridgeConfiguration'];
-  return eventBridge != null && eventBridgeEnabledOf(eventBridge)
-    ? [...targets, 'EventBridge']
-    : targets;
+const NO_RETENTION = retentionOf(undefined);
+
+const NOTIFICATION_TARGETS = {
+  TopicConfigurations: 'Topic',
+  QueueConfigurations: 'Queue',
+  LambdaConfigurations: 'Function',
+} as const;
+
+/** The live entries `declared` does not name. An `Id` is no part of it: S3 makes one up. */
+function notificationsNotIn(
+  live: Record<string, unknown>,
+  declared: unknown
+): { config: Record<string, unknown>; kept: number; dropped: number } {
+  const declaredBag = isPlainObject(declared) ? declared : {};
+  const config: Record<string, unknown> = {};
+  let kept = 0;
+  let dropped = 0;
+  for (const [family, target] of Object.entries(NOTIFICATION_TARGETS)) {
+    const itemsOf = (bag: Record<string, unknown>): Record<string, unknown>[] => {
+      const items = bag[family];
+      return Array.isArray(items) ? items.filter(isPlainObject) : [];
+    };
+    const names = new Set(itemsOf(declaredBag).map((item) => notificationKey(item, target)));
+    const items = itemsOf(live);
+    const others = items.filter((item) => !names.has(notificationKey(item, target)));
+    if (others.length > 0) config[family] = others;
+    kept += others.length;
+    dropped += items.length - others.length;
+  }
+  const eventBridgeOf = (bag: Record<string, unknown>): boolean =>
+    bag['EventBridgeConfiguration'] != null &&
+    eventBridgeEnabledOf(bag['EventBridgeConfiguration']);
+  if (eventBridgeOf(live)) {
+    if (eventBridgeOf(declaredBag)) dropped++;
+    else {
+      config['EventBridgeConfiguration'] = live['EventBridgeConfiguration'];
+      kept++;
+    }
+  }
+  return { config, kept, dropped };
+}
+
+function notificationKey(item: Record<string, unknown>, target: string): string {
+  const events = item['Event'] !== undefined ? [item['Event']] : item['Events'];
+  const filter = isPlainObject(item['Filter']) ? item['Filter']['S3Key'] : undefined;
+  const rules = isPlainObject(filter) && Array.isArray(filter['Rules']) ? filter['Rules'] : [];
+  return JSON.stringify([
+    String(item[target]),
+    (Array.isArray(events) ? events.map(String) : []).sort(),
+    rules
+      .filter(isPlainObject)
+      .map((rule) => `${String(rule['Name']).toLowerCase()}=${String(rule['Value'])}`)
+      .sort(),
+  ]);
 }
 
 /**
