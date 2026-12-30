@@ -10,6 +10,7 @@
      src/provisioning/cloud-control/list-entry-removals.ts
      src/provisioning/cloud-control/stack-set-instances.ts
      src/deployment/resent-updates.ts
+     src/cli/commands/drift/revert-apply.ts
 
    Code map:
      Known      list-entry-removals.ts#sentEntries.  Evidence = "all" is the
@@ -17,15 +18,19 @@
                 unsettled, what each failed one sent
                 (resent-updates.ts#sentByFailedUpdates).  "recorded" leaves the
                 failed ones out; "none" is no step at all.
-     Update     one deploy, or a revert, to template t: it succeeds, fails before
+     Update     one deploy, or a rollback, to template t: it succeeds, fails before
                 the handler, after it, or after the step.
+     DriftRevert  `cdkd drift --revert` of another property: it sends the record
+                and is not told what a failed update sent.  MarkKept is the
+                code (revert-apply.ts#applyRevertUpdateInScope keeps the mark
+                of these lists); FALSE lets the revert settle it.
      ByHand     someone adds the foreign entry out of band.
 
    Abstraction: a set of entries stands for the list.  A late or partial removal
    is the step's own wait and a failed update. *)
 EXTENDS Naturals
 
-CONSTANTS Evidence, MaxSteps
+CONSTANTS Evidence, MarkKept, MaxSteps
 
 VARIABLES live, rec, tried, unsettled, n
 
@@ -51,16 +56,19 @@ Fails(t) == /\ live' \in {live, Added(t), Landed(t)}
 \* A template equal to the record is sent again only over a failed update.
 Update(t) == (t # rec \/ unsettled) /\ (Succeeds(t) \/ Fails(t))
 
+DriftRevert == /\ live' = live \cup rec
+               /\ unsettled' = (unsettled /\ MarkKept) /\ UNCHANGED <<rec, tried>>
+
 ByHand == live' = live \cup {Foreign} /\ UNCHANGED <<rec, tried, unsettled>>
 
-Next == n < MaxSteps /\ n' = n + 1 /\ (ByHand \/ \E t \in SUBSET Own : Update(t))
+Next == n < MaxSteps /\ n' = n + 1 /\ (ByHand \/ DriftRevert \/ \E t \in SUBSET Own : Update(t))
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ live \subseteq Own \cup {Foreign} /\ rec \subseteq Own
           /\ tried \subseteq Own /\ unsettled \in BOOLEAN /\ n \in 0..MaxSteps
 
-(* After a deploy that reports success, AWS holds what the template declares, and
+(* While no failed update is owed, AWS holds what the template declares, and
    beyond it only what this stack never sent. *)
 SuccessIsDeployed == ~unsettled => live \cap Own = rec
 

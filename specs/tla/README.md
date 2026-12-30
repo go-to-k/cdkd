@@ -652,9 +652,10 @@ the model changed so that an invariant that held on main no longer does.
 | `unread-removal/U` | `Evidence = "owned"` (main), 6 steps, each an update that applies, is reported but not applied, or fails before or after it lands, or a change by hand | TypeOK, RecordedIsApplied, RecordedTurnsOff, AttemptTurnsOff, LeavesUnowned | holds (CI) — #9041 fixed |
 | `unread-removal/U-prefix` | `Evidence = "previous"`: the step asks the previous side alone, which after a failed update is AWS's read-back | RecordedTurnsOff | **violated: #9041**, pre-fix witness |
 | `unread-removal/U-prefix-marks` | `Evidence = "marks"`: any key a failed update left unsettled counts as this stack's | LeavesUnowned | **violated**: turns off a feature that was on before the update |
-| `list-entry-removal/E` | `Evidence = "all"` (main), 5 steps, each an update that succeeds or fails at any point, or an entry added by hand | TypeOK, SuccessIsDeployed, KeepsForeign | holds (CI) — #9761 fix |
+| `list-entry-removal/E` | `Evidence = "all"` (main), 5 steps, each an update that succeeds or fails at any point, a drift revert, or an entry added by hand | TypeOK, SuccessIsDeployed, KeepsForeign | holds (CI) — #9761 fix |
 | `list-entry-removal/E-prefix` | `Evidence = "none"`: only the handler, which sees no previous list | SuccessIsDeployed | **violated: #9761**, pre-fix witness |
 | `list-entry-removal/E-recorded` | `Evidence = "recorded"`: the record alone, not what a failed update sent | SuccessIsDeployed | **violated**: an entry only a failed deploy added stays |
+| `list-entry-removal/E-revert` | `MarkKept = FALSE`: a drift revert settles the list it was not told about | SuccessIsDeployed | **violated**: the next deploy no longer removes an entry only a failed deploy added |
 | `lattice-target-drain/D-prefix-delete` | as D with `WaitDrain = FALSE`: the delete is sent while a target drains (main before #9083) | NoStuckDelete | **violated: #9083**, pre-fix witness |
 | `state-destroy-order/S` | `ConsumersFirst = TRUE` (main), a chain c→b→a, all three named in any order | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI) — #9137 fixed |
 | `state-destroy-order/U` | as S, with a consumer that is not named | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI): the unnamed consumer still blocks its producer |

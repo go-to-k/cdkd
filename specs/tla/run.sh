@@ -315,7 +315,7 @@ CI_CONFIGS="$CI_CONFIGS unread-removal/U"
 BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
 # list-entry-removal/CdkdListEntryRemoval.tla (#9761).
 CI_CONFIGS="$CI_CONFIGS list-entry-removal/E"
-BUG_CONFIGS="$BUG_CONFIGS list-entry-removal/E-prefix:SuccessIsDeployed list-entry-removal/E-recorded:SuccessIsDeployed"
+BUG_CONFIGS="$BUG_CONFIGS list-entry-removal/E-prefix:SuccessIsDeployed list-entry-removal/E-recorded:SuccessIsDeployed list-entry-removal/E-revert:SuccessIsDeployed"
 # pending-id-add/CdkdPendingIdAdd.tla (#9372).
 CI_CONFIGS="$CI_CONFIGS pending-id-add/P"
 BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
