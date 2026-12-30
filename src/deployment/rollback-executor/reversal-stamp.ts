@@ -15,7 +15,8 @@ export type ReversedNewCopy = ReversalFact['newCopy'];
  */
 export type RecordReversal = (
   op: CompletedOperation,
-  fact: ReversalFact,
+  /** Absent for an in-place revert, stamped for its `maskedValuesLeft` alone. */
+  fact: ReversalFact | undefined,
   restamp?: boolean
 ) => Promise<boolean>;
 
@@ -40,9 +41,9 @@ function sameJournaledOp(journaled: CompletedOperation, op: CompletedOperation):
   );
 }
 
-function sameFact(a: ReversalFact | undefined, b: ReversalFact): boolean {
+function sameFact(a: ReversalFact | undefined, b: ReversalFact | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
   return (
-    a !== undefined &&
     a.newCopy === b.newCopy &&
     a.newCopyId === b.newCopyId &&
     a.oldCopy === b.oldCopy &&
@@ -61,7 +62,8 @@ export function journalReversalStamp(
   return async (op, fact, restamp = false) => {
     if (op.changeType !== 'UPDATE') return true;
     if (!restamp && !target.saved()) return false;
-    op.reversal = fact;
+    if (fact !== undefined) op.reversal = fact;
+    const { maskedValuesLeft } = op;
     if (target.writable?.() === false) return true;
     try {
       await target.backend.rewriteRollbackJournalOperations(
@@ -69,7 +71,13 @@ export function journalReversalStamp(
         target.region,
         (journaled, segment) => {
           if (!ours(segment) || !sameJournaledOp(journaled, op)) return journaled;
-          return sameFact(journaled.reversal, fact) ? journaled : { ...journaled, reversal: fact };
+          const moved = fact !== undefined && !sameFact(journaled.reversal, fact);
+          if (!moved && maskedValuesLeft === undefined) return journaled;
+          return {
+            ...journaled,
+            ...(moved && { reversal: fact }),
+            ...(maskedValuesLeft !== undefined && { maskedValuesLeft }),
+          };
         }
       );
     } catch (error) {
@@ -167,9 +175,9 @@ export function reversalFact(
  * record whose own step save failed. A save outside the steps stamps nothing.
  */
 export class PendingReversalStamps {
-  private readonly pending = new Map<CompletedOperation, () => ReversalFact>();
+  private readonly pending = new Map<CompletedOperation, (() => ReversalFact) | undefined>();
   private readonly record: RecordReversal | undefined;
-  private readonly stamped = new Map<CompletedOperation, ReversalFact>();
+  private readonly stamped = new Map<CompletedOperation, ReversalFact | undefined>();
 
   constructor(record: RecordReversal | undefined) {
     this.record = record;
@@ -179,7 +187,7 @@ export class PendingReversalStamps {
     return this.record !== undefined;
   }
 
-  add(op: CompletedOperation, fact: () => ReversalFact): void {
+  add(op: CompletedOperation, fact?: () => ReversalFact): void {
     if (this.record !== undefined) this.pending.set(op, fact);
   }
 
@@ -187,9 +195,10 @@ export class PendingReversalStamps {
     if (this.record === undefined) return;
     for (const [op, fact] of [...this.pending]) {
       const last = this.stamped.get(op);
-      const next = fact();
-      if (sameFact(last, next)) continue;
-      if (await this.record(op, next, last !== undefined)) this.stamped.set(op, next);
+      const next = fact?.();
+      const restamp = this.stamped.has(op);
+      if (restamp && sameFact(last, next)) continue;
+      if (await this.record(op, next, restamp)) this.stamped.set(op, next);
     }
   }
 }

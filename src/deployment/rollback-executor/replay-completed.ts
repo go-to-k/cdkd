@@ -248,7 +248,11 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
-  const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
+  const masked = maskedUpdatesOf(
+    operations,
+    ctx.forwardRecords ?? stateResources,
+    ctx.liveRecordsInMemory !== true
+  );
   const startedReaders = new Map<CompletedOperation, string[]>();
   const startedOf = (target: CompletedOperation): string[] => {
     let readers = startedReaders.get(target);
@@ -515,7 +519,8 @@ export async function replayRollbackUnbound(
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
-      (revertMayMoveRevision(op) || newCopyFate !== undefined) && afterOp !== undefined
+      (revertMayMoveRevision(op) || newCopyFate !== undefined || action === 'revert') &&
+        afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
               if (revertMayMoveRevision(op)) {
@@ -526,6 +531,10 @@ export async function replayRollbackUnbound(
                 stamps.add(op, () =>
                   reversalFact(replayed, newCopyFate, retainedSurvivorId(forwardRecord!, op))
                 );
+              }
+              if (replayed.maskedValuesLeft !== undefined) {
+                op.maskedValuesLeft = replayed.maskedValuesLeft;
+                stamps.add(op);
               }
             }
             await afterOp(logicalId);

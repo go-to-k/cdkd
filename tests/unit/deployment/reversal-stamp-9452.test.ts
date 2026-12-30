@@ -8,6 +8,7 @@ import type { CompletedOperation } from '../../../src/deployment/rollback-execut
 import {
   journalCopyDeletedStamp,
   journalReversalStamp,
+  PendingReversalStamps,
 } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 import {
   parseRollbackJournal,
@@ -81,6 +82,40 @@ describe('journalReversalStamp (#9452)', () => {
     expect(await stamp(inMemory, FACT)).toBe(false);
     expect(inMemory.reversal).toBeUndefined();
     expect(backend.rewriteRollbackJournalOperations).not.toHaveBeenCalled();
+  });
+
+  it("stamps an in-place revert's masked marks once, and no reversal", async () => {
+    const held = segments();
+    const backend = backendOver(held);
+    const inPlace = { ...op(), maskedValuesLeft: ['Data'] };
+    const stamps = new PendingReversalStamps(
+      journalReversalStamp(
+        { backend, stackName: STACK, region: REGION, logger: { debug: vi.fn() }, saved: () => true },
+        (segment) => segment.runId === 'b'
+      )
+    );
+    stamps.add(inPlace);
+    await stamps.flush();
+    await stamps.flush();
+    expect(backend.rewriteRollbackJournalOperations).toHaveBeenCalledOnce();
+    expect(inPlace.reversal).toBeUndefined();
+    const journaled = held.flatMap((s) => s.operations);
+    expect(journaled.map((o) => o.maskedValuesLeft)).toEqual([undefined, ['Data'], undefined, undefined]);
+    expect(journaled.every((o) => !('reversal' in o))).toBe(true);
+  });
+
+  it('the journal parser refuses malformed masked marks', () => {
+    const journal = (maskedValuesLeft: unknown) =>
+      JSON.stringify({
+        journalVersion: 1,
+        stackName: STACK,
+        region: REGION,
+        segments: [{ timestamp: 1, operations: [{ ...op(), maskedValuesLeft }] }],
+      });
+    expect(() => parseRollbackJournal(journal(['Data']), STACK)).not.toThrow();
+    for (const bad of ['Data', null, [''], [1]]) {
+      expect(() => parseRollbackJournal(journal(bad), STACK)).toThrow(/maskedValuesLeft/);
+    }
   });
 
   it('writes nothing after a declined rewrite, and survives a failed write', async () => {

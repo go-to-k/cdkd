@@ -185,8 +185,13 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
     const s = await begin('Fn::ImportValue');
     s.publish({ lead: 'db://new:', revision: 'r2', attempt: 1 });
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
-    expect((await s.run('rollback', ['R', '--yes'], ['author'])).exitCode).toBe(2);
-    expect((await s.run('rollback', ['R', '--yes'])).exitCode).toBe(0);
+    const first = await s.run('rollback', ['R', '--yes'], ['author']);
+    expect(first.exitCode).toBe(2);
+    expect(first.output).toContain('Rollback: Web1 restored successfully');
+    const second = await s.run('rollback', ['R', '--yes']);
+    expect(second.exitCode).toBe(0);
+    expect(second.output).not.toContain('Web1 restored');
+    expect(second.told).toEqual([]);
     expect(s.web1.Password).toBe(NEW);
     await redeploys(s);
   });
@@ -225,8 +230,24 @@ it("another stack's value moved, and so did an attribute AWS answers", () => {
   const record = (Status: string) =>
     ({ resourceType: 'T', properties: { Value: '***' }, attributes: { Status } }) as never;
   const op = { logicalId: 'Reader', changeType: 'UPDATE', previousState: record('OLD') } as never;
-  const { unexplained } = maskedUpdatesOf([op], { Reader: record('NEW') });
+  const { unexplained } = maskedUpdatesOf([op], { Reader: record('NEW') }, true);
   expect([...unexplained]).toEqual([['Reader', ['Value']]]);
+});
+
+it('an update an earlier run of the rollback reverted is explained', () => {
+  const properties = { Value: '***', Size: 1 };
+  const record = { resourceType: 'T', properties } as never;
+  const named = (op: Json, journaled: boolean) =>
+    maskedUpdatesOf(
+      [{ logicalId: 'Reader', changeType: 'UPDATE', previousState: record, ...op }] as never,
+      { Reader: record },
+      journaled
+    ).unexplained.size;
+  expect(named({ properties }, true)).toBe(1);
+  expect(named({ properties: { ...properties, Size: 2 } }, true)).toBe(0);
+  expect(named({ properties, maskedValuesLeft: ['Value'] }, true)).toBe(0);
+  // A deploy's own rollback holds the secret itself, which differs from the mask.
+  expect(named({ properties: { ...properties, Value: 'secret' } }, false)).toBe(1);
 });
 
 describe('a reverted failed update (go-to-k/cdkd#9784)', () => {

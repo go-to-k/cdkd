@@ -91,7 +91,12 @@ export function withMaskedValuesLeft(
       else if (!nextDeployCompares(key, previous)) unproven.add(key);
     }
   }
-  return withLeft(record, reverted, proven, unproven);
+  const left = withLeft(record, reverted, proven, unproven);
+  // A mark the revert's own send left is not one of these: a re-run sends that one again.
+  const before = unsettledPropertiesOf(record);
+  const names = [...unsettledPropertiesOf(left)].filter((name) => !before.has(name));
+  if (names.length > 0) op.maskedValuesLeft = names;
+  return left;
 }
 
 /**
@@ -232,12 +237,17 @@ function updatedMaskedSources(
  */
 function unexplainedMaskedUpdates(
   operations: readonly CompletedOperation[],
-  records: Records
+  records: Records,
+  journaled: boolean
 ): ReadonlyMap<string, readonly string[]> {
   const found = new Map<string, readonly string[]>();
-  for (const { logicalId, changeType, previousState, nothingSent } of operations) {
+  for (const op of operations) {
+    const { logicalId, changeType, previousState, nothingSent, properties } = op;
     const record = Object.hasOwn(records, logicalId) ? records[logicalId] : undefined;
     if (changeType !== 'UPDATE' || nothingSent || !record || !previousState) continue;
+    // An earlier run of this rollback reverted it, and named what that left.
+    if (op.maskedValuesLeft !== undefined) continue;
+    if (journaled && properties && !deepEqual(properties, previousState.properties)) continue;
     // A nested stack's row also updates for its template alone.
     if (record.resourceType === NESTED_STACK_ROW_TYPE) continue;
     if (unsettledPropertiesOf(previousState).size > 0) continue;
@@ -257,14 +267,18 @@ export interface MaskedUpdates {
   readonly unexplained: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Ask before the replay, with the records in the form state saves them. */
+/**
+ * Ask before the replay, with the records in the form state saves them. `journaled`: the
+ * operations are in that form too; a deploy's own rollback holds them with their secrets.
+ */
 export function maskedUpdatesOf(
   operations: readonly CompletedOperation[],
-  records: Records
+  records: Records,
+  journaled: boolean
 ): MaskedUpdates {
   return {
     sources: updatedMaskedSources(operations, records),
-    unexplained: unexplainedMaskedUpdates(operations, records),
+    unexplained: unexplainedMaskedUpdates(operations, records, journaled),
   };
 }
 

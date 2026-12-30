@@ -81,6 +81,12 @@ export interface CompletedOperation {
    * ADDITIVE, no `journalVersion` bump: absent is an older journal, or an update that was sent.
    */
   nothingSent?: true | undefined;
+  /**
+   * The unsettled marks this op's landed revert put on the record, for masked values it could not
+   * send back: they leave a re-run nothing to replay. ADDITIVE, no `journalVersion` bump: absent
+   * is none, or unknown.
+   */
+  maskedValuesLeft?: string[] | undefined;
   nameGeneration?: number | undefined;
   /**
    * On a credential rotation: whether anything may read the new copy's credential. ADDITIVE, no
