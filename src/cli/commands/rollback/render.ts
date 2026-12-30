@@ -390,7 +390,7 @@ export function actionLabel(
     case 'unrecoverable-delete':
       return `  - (cannot restore) ${safe(op.logicalId)} (${safe(op.resourceType)}) — was DELETED, unrecoverable`;
     case 'skip-mismatch':
-      return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — physical id changed, needs manual attention`;
+      return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — physical id changed, or only an earlier run re-created it; needs manual attention`;
     case 'skip-absent':
       return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — no longer in state`;
     case 'refuse-stale-update':

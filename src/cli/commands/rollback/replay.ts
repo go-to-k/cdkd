@@ -924,6 +924,15 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           totalFailures++;
           break;
         }
+        // A pop carries no re-create link: a re-run could not tell this run's copies otherwise.
+        if (!(await evidence.save())) {
+          totalFailures++;
+          logger.error(
+            'cdkd could not save which resources this step of the rollback re-created, so the ' +
+              'rollback journal keeps the step.'
+          );
+          break;
+        }
         await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
         newer.popped(segment, newerIds);

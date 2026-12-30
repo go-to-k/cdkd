@@ -104,12 +104,9 @@ export function runLinksRecord(moves: Moves, keep: (logicalId: string) => boolea
   return out;
 }
 
-/** A self-link carries only an identity; the parser refuses an unsafe id. */
+/** The parser refuses an unsafe id. A self-link with no identity still tells a re-run to skip. */
 function savable(link: RecreatedLink): boolean {
-  if (link.from === '' || link.to === '' || !safeMoveKey(link.from) || !safeMoveKey(link.to)) {
-    return false;
-  }
-  return link.from !== link.to || link.identity !== undefined;
+  return link.from !== '' && link.to !== '' && safeMoveKey(link.from) && safeMoveKey(link.to);
 }
 
 function withoutUndefined(link: RecreatedLink): RecreatedLink {

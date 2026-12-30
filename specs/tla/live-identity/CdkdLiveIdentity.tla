@@ -186,8 +186,9 @@ Carried(s) == \E i \in 1..Len(s) : s[i] \notin own
 
 Vouches(s) == LastVouches(s) /\ ChainVouches(s)
 
-(* The older op acts on the copy the record names (deletes it, reverses the
-   replacement or reverts it in place).  Its state save may be lost: the
+(* The older op acts on the copy the record names (deletes it or reverses the
+   replacement; an in-place revert has no guard, and is #9445's).  Its
+   state save may be lost: the
    record still names the id, and a re-run may act again. *)
 \* A record back on the op's own id acts by id: only the provider's guard stands in the way.
 SelfCarried == ~\E l \in own : l.to = P0 /\ l.ident = rec[2]

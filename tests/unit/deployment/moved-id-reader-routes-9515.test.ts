@@ -444,7 +444,9 @@ describe('every reader route reaches the moved-id cleanup (#9515)', () => {
         await replayRollback([createdN], state, 'S', ctx, {
           ...cleanup,
           orphanLogicalIds: new Set(['N']),
-          afterOp: () => evidence.save(),
+          afterOp: async () => {
+            await evidence.save();
+          },
         });
         expect(state['N']).toBeUndefined();
       }

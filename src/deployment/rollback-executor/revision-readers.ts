@@ -411,7 +411,19 @@ export function noteRecreatedCopy(
 ): void {
   const { logicalId, fromId, createdId, replacedId } = recreated;
   if (typeof fromId !== 'string' || typeof createdId !== 'string') return;
-  if (createdId === replacedId) return;
+  const link = {
+    from: fromId,
+    to: createdId,
+    ...(recreated.identity !== undefined && { identity: recreated.identity }),
+    ...(recreated.replacedIdentity !== undefined && {
+      replacedIdentity: recreated.replacedIdentity,
+    }),
+  };
+  // The copy it replaced answered the same id: a re-run must still know this run re-created it.
+  if (createdId === replacedId) {
+    if (createdId === fromId) noteRunLink(moves, logicalId, link);
+    return;
+  }
   if ([...moves.values()].some((pairs) => [...pairs.values()].includes(createdId))) return;
   if ([...listedIds].includes(createdId) || runSet(KNOWN, moves).has(createdId)) return;
   const recorded = Object.entries(stateResources).some(
@@ -420,14 +432,7 @@ export function noteRecreatedCopy(
   if (recorded) return;
   const owned = ownedMovesOf(moves);
   owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [fromId, createdId]]));
-  noteRunLink(moves, logicalId, {
-    from: fromId,
-    to: createdId,
-    ...(recreated.identity !== undefined && { identity: recreated.identity }),
-    ...(recreated.replacedIdentity !== undefined && {
-      replacedIdentity: recreated.replacedIdentity,
-    }),
-  });
+  noteRunLink(moves, logicalId, link);
 }
 
 /** A re-create's result, with the identity its create returned and the copy's it re-created. */
@@ -622,7 +627,7 @@ export function loadNewerSegmentMoves(
   }
 }
 
-const FLUSHING = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Promise<void>>();
+const FLUSHING = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Promise<boolean>>();
 
 /**
  * Save this run's evidence to the journal when it changed since the last save. Call before the
@@ -636,18 +641,20 @@ export function saveRecreatedCopies(
     recreatedLinks: RecreatedLinks;
   }) => Promise<void>,
   onError: (error: unknown) => void
-): Promise<void> {
-  const next = (FLUSHING.get(moves) ?? Promise.resolve()).then(async () => {
+): Promise<boolean> {
+  const next = (FLUSHING.get(moves) ?? Promise.resolve(true)).then(async () => {
     const owned = savableMoves(movesRecord(ownedMovesOf(moves)));
     const links = runLinksRecord(moves, safeMoveKey);
-    if (Object.keys(owned).length === 0 && Object.keys(links).length === 0) return;
+    if (Object.keys(owned).length === 0 && Object.keys(links).length === 0) return true;
     const text = JSON.stringify([owned, links]);
-    if (FLUSHED.get(moves) === text) return;
+    if (FLUSHED.get(moves) === text) return true;
     try {
       await save({ recreatedCopies: owned, recreatedLinks: links });
       FLUSHED.set(moves, text);
+      return true;
     } catch (error) {
       onError(error);
+      return false;
     }
   });
   FLUSHING.set(moves, next);
@@ -681,7 +688,8 @@ export function recreatedCopiesSaver(
     moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
     target: JournalSegmentKey | LoadedSegment
   ): void;
-  save(): Promise<void>;
+  /** `false`: this run's re-create links are not durable, so the segment must not be popped. */
+  save(): Promise<boolean>;
   /**
    * A nested child's segments are dropped, not popped: save what `segment` left on it as
    * `leftCopies`, which the drop marks on the older segment. `false`: not saved, so the caller keeps
@@ -715,9 +723,9 @@ export function recreatedCopiesSaver(
     loadNewer: (moves, all, replayed, records) =>
       loadNewerSegmentMoves(moves, all, replayed, records),
     save: async () => {
-      if (at === undefined || state.declined()) return;
+      if (at === undefined || state.declined()) return true;
       const { moves, key } = at;
-      await saveRecreatedCopies(
+      return await saveRecreatedCopies(
         moves,
         (evidence) => backend.addRollbackJournalEvidence(stackName, region, evidence, key),
         (error) =>

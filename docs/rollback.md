@@ -123,7 +123,7 @@ Names are reused: a fixed-name resource deleted and created again between the
 two runs gets the same id. The delete compares that identity with the live
 resource and sends nothing when another resource holds the name; a reversal
 that re-creates the old copy first reads the identity before it creates
-anything. This holds for an IAM role, user, group, instance profile or managed
+anything. An in-place revert on such a copy is sent as before. This holds for an IAM role, user, group, instance profile or managed
 policy and an ECR repository deployed through the SDK. Any other step on such a
 copy (one that would take it as already reverted, or a copy of another type, a
 record without the identity, or a link an older cdkd wrote) leaves it as it is,

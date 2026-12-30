@@ -9,8 +9,9 @@
   record carries that identity and the provider's delete compares it with the
   live resource: IAM roles, users, groups, instance profiles and managed
   policies and ECR repositories deployed through the SDK. A reversal that
-  re-creates the old copy first reads the identity before it creates. Every
-  other step on such a copy, every other type, a record without the identity or
+  re-creates the old copy first reads the identity before it creates. An
+  in-place revert on such a copy is sent as before. Every other step on such a
+  copy, every other type, a record without the identity or
   an older cdkd's link is left with a warning naming the id and exit 2, where it
   used to be deleted, reverted or taken as done; the journal is kept. An id AWS
   generates acts with no identity. The plan before the prompt shows the same

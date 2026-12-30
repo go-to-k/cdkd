@@ -153,7 +153,10 @@ describe('a link the record and AWS do not both confirm never acts: the older op
       const skips = skipsOf(run.warnings, 'T', R);
       expect(skips).toHaveLength(1);
       expect(skips[0]).toContain('the record does not carry the identity that copy was created with');
-      expect(skips[0]).toContain('cdkd state show');
+      // Only a CREATE's rollback deletes the copy: any other step names only `cdkd deploy`.
+      if (kind === 'CREATE') expect(skips[0]).toContain('delete it by hand');
+      else expect(skips[0]).not.toContain('delete it by hand');
+      expect(skips[0]).toContain('cdkd deploy');
       expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
 
@@ -280,6 +283,19 @@ describe('interrupts around the evidence write (#9741)', () => {
       const rerun = await h.run();
       expect(h.deletes).toEqual([]);
       expect(rerun.warnings.some((l) => l.includes('Skipping T'))).toBe(true);
+    }, 60_000);
+
+    it(`the evidence write fails for a copy under the op's own id: no pop, and the reused name is never touched (${kind})`, async () => {
+      const h = harness({ world: olderWorld(kind), failEvidence: true, createAnswers: D, killAfterPop: 1 });
+      const segmentsBefore = h.journal.segments.length;
+      const first = await h.run();
+      expect(first.failed).toBe(true);
+      expect(h.journal.segments.length).toBe(segmentsBefore);
+      h.reuse(D, { DisplayName: 'v1', owner: 'another' });
+      await h.run();
+      expect(h.deletes, 'the reused name was deleted').toEqual([]);
+      expect(h.updates.filter((u) => u.physicalId === D), 'the reused name was updated').toEqual([]);
+      expect(h.live.get(D)).toEqual({ DisplayName: 'v1', owner: 'another' });
     }, 60_000);
   }
 });

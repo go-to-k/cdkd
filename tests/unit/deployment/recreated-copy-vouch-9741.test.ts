@@ -11,13 +11,16 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   addCarriedLinks,
   assertCrossRunIdentitySent,
+  carriedCopyAt,
+  clearCrossRunVouches,
+  runLinksRecord,
   crossRunVouchable,
   noteRunLink,
   recreatedLinkIdentities,
   vouches,
 } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { EMPTY_DELETE_REGISTRY, sendGatedDelete } from '../../../src/deployment/rollback-executor/delete-gate.js';
-import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { noteRecreatedCopy, replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -279,5 +282,37 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
     const inRun = new Map();
     noteRunLink(inRun, 'T', { from: 'z', to: 'r' });
     expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(inRun))).toBe('skip-already-done');
+  });
+});
+
+describe('the vouch registry and self-links (#9741)', () => {
+  it("this run's re-create of the copy drops an earlier run's vouch for it", () => {
+    const moves = carried([{ from: 'a', to: 'r-own', identity: 'AROA1' }]);
+    expect(vouches(moves, 'T', 'a', record('r-own', 'AROA1'))).toBe(true);
+    noteRunLink(moves, 'T', { from: 'a', to: 'r-own', identity: 'AROA2' });
+    expect(() =>
+      assertCrossRunIdentitySent({ logicalId: 'T', physicalId: 'r-own' }, ROLE, { recordedAttributes: { RoleId: 'AROA2' } } as never)
+    ).not.toThrow();
+  });
+
+  it('a new run starts with no vouch', () => {
+    const moves = carried([{ from: 'a', to: 'r-clear', identity: 'AROA1' }]);
+    expect(vouches(moves, 'T', 'a', record('r-clear', 'AROA1'))).toBe(true);
+    clearCrossRunVouches();
+    expect(() => assertCrossRunIdentitySent({ logicalId: 'T', physicalId: 'r-clear' }, ROLE, undefined)).not.toThrow();
+  });
+
+  it('a self-link with no identity is saved, so a re-run knows the copy is not its own', () => {
+    const moves = new Map();
+    noteRunLink(moves, 'T', { from: 'q', to: 'q' });
+    expect(runLinksRecord(moves, () => true)).toEqual({ T: [{ from: 'q', to: 'q' }] });
+    const reloaded = carried([{ from: 'q', to: 'q' }]);
+    expect(carriedCopyAt(reloaded, 'T', 'q')).toBe(true);
+  });
+
+  it('a re-create that answered the id it replaced still notes a link (#9741)', () => {
+    const moves = new Map();
+    noteRecreatedCopy(moves, {}, { logicalId: 'T', fromId: 'q', createdId: 'q', replacedId: 'q' }, []);
+    expect(runLinksRecord(moves, () => true)).toEqual({ T: [{ from: 'q', to: 'q' }] });
   });
 });

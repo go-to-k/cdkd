@@ -762,17 +762,27 @@ describe('saveRecreatedCopies (#9446)', () => {
     );
     const onError = vi.fn();
     await saveRecreatedCopies(moves, save, onError);
-    expect(save).not.toHaveBeenCalled();
+    // A same-id re-create saves its link: a re-run must still skip that copy (#9741).
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenLastCalledWith({
+      recreatedCopies: {},
+      recreatedLinks: { R: [{ from: 'same', to: 'same' }] },
+    });
     view.noteOwned!('R', 'a', 'b');
     save.mockRejectedValueOnce(new Error('denied'));
     await saveRecreatedCopies(moves, save, onError);
     expect(onError).toHaveBeenCalledTimes(1);
     await saveRecreatedCopies(moves, save, onError);
     await saveRecreatedCopies(moves, save, onError);
-    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(3);
     expect(save).toHaveBeenLastCalledWith({
       recreatedCopies: { R: { a: 'b' } },
-      recreatedLinks: { R: [{ from: 'a', to: 'b' }] },
+      recreatedLinks: {
+        R: [
+          { from: 'same', to: 'same' },
+          { from: 'a', to: 'b' },
+        ],
+      },
     });
     const journal = {
       journalVersion: 1,

@@ -178,7 +178,11 @@ export async function replaySingle(
             : recreatedSkipCause(movedView, op, current, stateResources);
         if (current !== undefined && why !== undefined) {
           noteLinkSkip(ctx, op.logicalId);
-          const next = safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is that copy, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`;
+          // Only a CREATE's rollback would have deleted the copy; never suggest deleting a live one.
+          const next =
+            op.changeType === 'CREATE'
+              ? safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is that copy, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`
+              : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge it.`;
           logger.warn(
             safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, which a run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
           );

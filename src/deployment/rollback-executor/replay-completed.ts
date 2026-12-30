@@ -716,7 +716,10 @@ export async function replayRollbackUnbound(
         createdInSegment,
         options.onRolledBackCreate,
         undefined,
-        movedIdCleanups
+        movedIdCleanups,
+        undefined,
+        // A reader on a copy only an earlier run re-created skips like any op (#9741).
+        movedView
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) {
         failedOps.add(readerOp);
