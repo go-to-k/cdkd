@@ -3,7 +3,8 @@
 #
 # #9465: `cdkd rollback` reverses a delete-first replacement by deleting the new copy first. A reader
 # whose revert fails stays on its new record, so while it still names that copy the reversal must
-# not delete it; a re-run reverts the reader and then reverses the replacement.
+# not delete it; a re-run with --revert-failed reverts the failed Gate and the reader, then reverses
+# the replacement.
 
 set -euo pipefail
 
@@ -323,12 +324,14 @@ if [ "$(reader_value)" != "${SUB_2}" ]; then
 fi
 echo "    OK: ${SUB_2} kept, live and recorded while ${READER_ID} still names it"
 
-echo "==> Phase 4: re-run cdkd rollback: ${READER_ID} reverts, then ${SUB_ID} is reversed"
+echo "==> Phase 4: re-run cdkd rollback --revert-failed: Gate and ${READER_ID} revert, then ${SUB_ID} is reversed"
 aws ssm delete-parameter --name "${ROOT}/block-reader" --region "${REGION}" >/dev/null
+# Gate's failed update, left unreverted, would hold every resource it orders after, Sub included.
 set +e
 RB2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --revert-failed \
   --force 2>&1)
 RB2_RC=$?
 set -e

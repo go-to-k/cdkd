@@ -6,7 +6,8 @@
 # one after. No `supersededResources` entry can list an inline policy, so when that reader's revert
 # fails the delete still runs, and the rollback must warn that the reader may name the deleted copy.
 # A re-run with the revert still failing warns again from the journal (#9579). A re-run then
-# reverts the reader.
+# reverts the reader. Every rollback passes --revert-failed: Gate's failed update, left unreverted,
+# would hold every copy of Policy it orders after.
 
 set -euo pipefail
 
@@ -246,6 +247,7 @@ set +e
 RB1_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --revert-failed \
   --force 2>&1)
 RB1_RC=$?
 set -e
@@ -302,6 +304,7 @@ set +e
 RB1B_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --revert-failed \
   --force 2>&1)
 RB1B_RC=$?
 set -e
@@ -335,6 +338,7 @@ set +e
 RB2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --revert-failed \
   --force 2>&1)
 RB2_RC=$?
 set -e
