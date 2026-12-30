@@ -279,17 +279,41 @@ function rowsOf(lines: readonly string[]): string[] {
  * under its parent row, and no child preview main's plan does not show.
  */
 function walkDiffers(plan: readonly string[], main: readonly string[]): string | undefined {
-  const mine = rowsOf(plan);
-  const theirs = rowsOf(main);
-  const children = (t: string[]) => t.filter((x) => x.startsWith('child ')).join(' | ');
+  const mine = blocksOf(rowsOf(plan));
+  const theirs = blocksOf(rowsOf(main));
+  const children = (b: Block[]) =>
+    b.map((x) => x.head).filter((h) => h.startsWith('child ')).join(' | ');
   if (children(mine) !== children(theirs)) return `children ${children(theirs)} -> ${children(mine)}`;
+  // Each of main's blocks meets the plan's under the same header, in order. Within one, rows may
+  // come in another order: past a refusal main makes, the overlay's view orders them anew.
   let at = 0;
-  for (const token of theirs) {
-    const next = mine.indexOf(token, at);
-    if (next < 0) return `missing ${token}`;
-    at = next + 1;
+  for (const block of theirs) {
+    while (at < mine.length && mine[at]!.head !== block.head) at++;
+    if (at === mine.length) return `missing ${block.head}`;
+    const left = [...mine[at]!.rows];
+    for (const row of block.rows) {
+      const i = left.indexOf(row);
+      if (i < 0) return `missing ${row} under ${block.head}`;
+      left.splice(i, 1);
+    }
+    at++;
   }
   return undefined;
+}
+
+interface Block {
+  head: string;
+  rows: string[];
+}
+
+/** Rows grouped under the segment or child preview header they follow. */
+function blocksOf(tokens: readonly string[]): Block[] {
+  const out: Block[] = [{ head: 'start', rows: [] }];
+  for (const t of tokens) {
+    if (t.startsWith('row ')) out.at(-1)!.rows.push(t);
+    else out.push({ head: t, rows: [] });
+  }
+  return out;
 }
 
 /** Where the plan's calls and main's differ, by key and count: `+` the plan's own, `-` main's. */
@@ -472,8 +496,9 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.awsAsks).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.15));
       expect(stats.awsDifferent).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.05));
       expect(stats.revisits).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.06));
-      // The walk property sees main's rows in every run, and its nested previews in half.
-      expect(stats.walkRows).toBe(RUNS);
+      // The walk property sees main's rows in nearly every run (a plan refused at once has none),
+      // and its nested previews in half.
+      expect(stats.walkRows).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.99));
       expect(stats.walkChildren).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.5));
     },
     600_000

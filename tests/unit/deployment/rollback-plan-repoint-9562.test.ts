@@ -1789,6 +1789,17 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(overlay.repeated('0|c|B')).toBe(false);
       });
 
+      it('a row main notes twice but walks once gives the overlay no child preview', () => {
+        const tree = newVisit();
+        const logger = {} as never;
+        const main = new PlanWalk(true, tree, logger);
+        main.noteRows(['0|c|A', '0|c|A']);
+        expect(main.descend('0|c|A', true, 'P~A')).toBeDefined();
+        const overlay = new PlanWalk(false, tree, logger);
+        expect(overlay.descend('0|c|A', true, 'P~A')).toBeUndefined();
+        expect(overlay.repeated('0|c|A')).toBe(true);
+      });
+
       it('a nested row journaled twice in one segment shows its child as not previewed', async () => {
         const n = stackRow('N', 'new', 'old');
         const held = stackRow('N', 'new', 'new');
