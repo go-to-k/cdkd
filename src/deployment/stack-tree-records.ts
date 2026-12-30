@@ -89,6 +89,21 @@ async function otherStacksRecords(): Promise<(() => Records) | undefined> {
       });
 }
 
+/** The records another stack is writing now; one with an unknown new bag keeps its recorded one. */
+function writesOf(stack: string, view: StackRecordsView): Array<readonly [string, ResourceState]> {
+  const recorded = new Map(view.recorded?.() ?? []);
+  return [...(view.inFlight?.() ?? [])].map((write) => {
+    const before = recorded.get(write.logicalId);
+    const record = {
+      ...before,
+      physicalId: before?.physicalId ?? '',
+      resourceType: write.resourceType,
+      properties: write.properties() ?? before?.properties ?? {},
+    };
+    return [`${stack}/${write.logicalId}`, record as ResourceState] as const;
+  });
+}
+
 /**
  * This stack's records, whose survivors also count the other stacks of its nested tree. Any Cloud
  * Control create may overwrite an existing object and return its id, so every such copy asks.
@@ -108,6 +123,13 @@ export async function treeRecordsFor(
     ...own,
     own,
     survivors: () => [...own.survivors(), ...others()],
+    // A rollback counts the records another stack goes back to.
+    ...(own.replaying !== true && {
+      writing: () =>
+        [...(views ?? [])]
+          .filter(([, view]) => view.runKey !== own.runKey)
+          .flatMap(([stack, view]) => writesOf(stack, view)),
+    }),
     writtenFreshThisRun: (holder) => {
       const at = holder.indexOf('/');
       if (at < 0) return own.writtenFreshThisRun?.(holder) === true;

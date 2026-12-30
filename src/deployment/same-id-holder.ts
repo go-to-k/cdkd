@@ -160,7 +160,7 @@ export function leavingSharedIds(
         const result = await withStackRecords(records, () =>
           provider.delete(logicalId, physicalId, resourceType, properties, asking)
         );
-        await across?.settle();
+        across?.warnOfOtherDocuments();
         return result;
       }
       getLogger().info(
@@ -189,7 +189,7 @@ async function updateLeavingInlinePolicies(
     ...context,
     inlinePolicyClaimed: across.claimed,
   });
-  await across.settle();
+  across.warnOfOtherDocuments();
   return result;
 }
 

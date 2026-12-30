@@ -1,11 +1,7 @@
 import { holderShown } from '../../provisioning/surviving-holders.js';
-import {
-  holdsUnresolvedValue,
-  policyContentKey,
-} from '../../provisioning/policy-document-content.js';
+import { policyContentKey } from '../../provisioning/policy-document-content.js';
 import type { InlinePolicyClaimed, InlinePolicyPrincipalKind } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
-import { getAwsClients } from '../../utils/aws-clients.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 import type { StackRecordsView } from '../stack-records-scope.js';
@@ -63,22 +59,21 @@ export function updateDropsInlinePolicy(
 
 export interface AcrossStacksClaim {
   readonly claimed: InlinePolicyClaimed;
-  /** Gives each policy that was left, but holds another document, the one its holder records. */
-  readonly settle: () => Promise<void>;
+  /** Names each policy that was left with a document its holder may not declare. */
+  readonly warnOfOtherDocuments: () => void;
 }
 
-async function putBack(
-  kind: InlinePolicyPrincipalKind,
-  { principal: name, policyName: PolicyName, document }: InlinePolicyHolder
-): Promise<void> {
-  const iam = await import('@aws-sdk/client-iam');
-  const client = getAwsClients().iam;
-  const PolicyDocument = typeof document === 'string' ? document : JSON.stringify(document);
-  const rest = { PolicyName, PolicyDocument };
-  if (kind === 'role') await client.send(new iam.PutRolePolicyCommand({ RoleName: name, ...rest }));
-  else if (kind === 'user')
-    await client.send(new iam.PutUserPolicyCommand({ UserName: name, ...rest }));
-  else await client.send(new iam.PutGroupPolicyCommand({ GroupName: name, ...rest }));
+const NAME_PROPERTY: Record<string, string> = {
+  'AWS::IAM::Policy': 'PolicyName',
+  'AWS::IAM::Role': 'RoleName',
+  'AWS::IAM::User': 'UserName',
+  'AWS::IAM::Group': 'GroupName',
+};
+
+/** The record another stack is about to have: its removals already ask, so neither leaves it. */
+function writtenRecord(record: ResourceState): ResourceState {
+  const name = record.properties[NAME_PROPERTY[record.resourceType] ?? ''];
+  return typeof name === 'string' ? { ...record, physicalId: name } : record;
 }
 
 /**
@@ -103,42 +98,47 @@ export function claimedAcrossStacks(
   ) {
     return undefined;
   }
+  const writing = (): Array<readonly [string, ResourceState]> => [...(records.writing?.() ?? [])];
   const holdersOf = (
     kind: InlinePolicyPrincipalKind,
     principal: string,
     policyName: string
   ): InlinePolicyHolder[] => {
-    const others: Record<string, ResourceState> = Object.fromEntries(
-      [...records.survivors()].filter(([holder]) => holder.includes('/'))
-    );
+    const others: Record<string, ResourceState> = Object.fromEntries([
+      ...[...records.survivors()].filter(([holder]) => holder.includes('/')),
+      ...writing().map(([holder, record]) => [holder, writtenRecord(record)] as const),
+    ]);
     return inlinePolicyHolders(others, kind, principal, policyName).holders;
   };
-  const stale = new Map<string, readonly [InlinePolicyPrincipalKind, InlinePolicyHolder]>();
+  const isCurrent = (holders: InlinePolicyHolder[], policyName: string): boolean => {
+    const held = documentOf(resourceType, properties, policyName);
+    const beingWritten = new Set(writing().map(([holder]) => holder));
+    return holders.some(
+      ({ logicalId: holder, document }) =>
+        beingWritten.has(holder) ||
+        records.writtenFreshThisRun?.(holder) === true ||
+        sameDocument(document, held)
+    );
+  };
+  const left = new Map<string, Parameters<typeof holdersOf>>();
   return {
     claimed: (kind, principal, policyName) => {
-      const own = claimed?.(kind, principal, policyName) === true;
+      if (claimed?.(kind, principal, policyName) === true) return true;
       const holders = holdersOf(kind, principal, policyName);
-      if (own || holders.length === 0) return own;
-      const held = documentOf(resourceType, properties, policyName);
-      const current = holders.some(
-        ({ logicalId: holder, document }) =>
-          records.writtenFreshThisRun?.(holder) === true || sameDocument(document, held)
-      );
-      if (!current) stale.set(removalKey(kind, principal, policyName), [kind, holders[0]!]);
+      if (holders.length === 0) return false;
+      if (!isCurrent(holders, policyName)) {
+        left.set(removalKey(kind, principal, policyName), [kind, principal, policyName]);
+      }
       return true;
     },
-    settle: async () => {
-      for (const [kind, holder] of stale.values()) {
-        const shown = holderShown(holder.logicalId);
-        if (holder.document === undefined || holdsUnresolvedValue(holder.document)) {
-          getLogger().warn(
-            safeMsg`${logicalId}: ${shown} declares the same inline policy, so it was left in place, but its recorded document is absent or redacted. Check that the policy holds what ${holder.logicalId} declares.`
-          );
-          continue;
-        }
-        await putBack(kind, holder);
-        getLogger().info(
-          safeMsg`${logicalId}: ${shown} declares the same inline policy, so it was given that document instead of being deleted`
+    warnOfOtherDocuments: () => {
+      for (const asked of left.values()) {
+        // The other stack may have written or dropped it since.
+        const holders = holdersOf(...asked);
+        if (holders.length === 0 || isCurrent(holders, asked[2])) continue;
+        const holder = holders[0]!.logicalId;
+        getLogger().warn(
+          safeMsg`${logicalId}: ${holderShown(holder)} declares the same inline policy, so it was left in place, but it may still hold the document of ${logicalId}. Check that it holds what ${holder} declares.`
         );
       }
     },

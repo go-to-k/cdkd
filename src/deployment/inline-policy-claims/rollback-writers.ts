@@ -7,6 +7,7 @@ import {
   PRINCIPAL_KINDS,
   isStandaloneInlinePolicyType,
   removalKey,
+  policyNameOfId,
   sameIamName,
   standaloneInlinePolicyOf,
 } from './names.js';
@@ -194,8 +195,9 @@ export function inlinePolicyHolders(
       continue;
     }
     if (record.resourceType === 'AWS::IAM::Policy') {
-      const nameMatches = sameIamName(record.physicalId, policyName);
-      if (!nameMatches && !unnamed(record.physicalId)) continue;
+      const heldName = policyNameOfId(record.physicalId);
+      const nameMatches = sameIamName(heldName, policyName);
+      if (!nameMatches && !unnamed(heldName)) continue;
       const listed = props[POLICY_LIST_FIELDS[kind]];
       const entries = Array.isArray(listed) ? (listed as unknown[]) : [];
       const named = entries.find((p) => sameIamName(p, principal));
@@ -203,7 +205,7 @@ export function inlinePolicyHolders(
         holders.push({
           logicalId,
           principal: named,
-          policyName: record.physicalId,
+          policyName: heldName as string,
           document: props['PolicyDocument'],
         });
       } else if (named !== undefined || entries.some(unnamed)) {

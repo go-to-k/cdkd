@@ -867,19 +867,20 @@ holder, whatever it keeps with `Retain` (issue
 [#9720](https://github.com/go-to-k/cdkd/issues/9720)). An inline IAM policy
 counts as held when another stack declares it as a policy resource or in the
 principal's own `Policies`
-(`src/deployment/inline-policy-claims/other-stacks.ts`), and gets that stack's
-document when it holds another. A step of such a delete that changes other
+(`src/deployment/inline-policy-claims/other-stacks.ts`), written or being
+written; its document is never rewritten, only warned about. A step of such a delete that changes other
 resources sees only its own stack's records. An SDK type outside
 these is safe only while its create refuses a held name or always makes a new
 object: `surviving-object-delete-9727.test.ts` runs every registered type and
 every classified Cloud Control type through each delete route, with the second
-record in the same stack, the parent, a child and a sibling, and fails for a type
-that is none of these (issue
+record in the same stack and, for a type that asks them, the parent, a child and a
+sibling, and fails for a type that is none of these (issue
 [#9727](https://github.com/go-to-k/cdkd/issues/9727)).
 
 An `update()` that deletes the old object and makes another
-(`REPLACED_IN_UPDATE_TYPES`) counts the other stacks' records too; one that only
-drops a member of a list does not, as CloudFormation removes that member.
+(`REPLACED_IN_UPDATE_TYPES`) counts the other stacks' records too, and so does one that takes an
+inline policy off a principal. One that drops any other member of a list does
+not, as CloudFormation removes that member.
 
 An `update()` that removes a member of a shared object asks the same question,
 of the settled records and of the ones being written beside it, and takes one

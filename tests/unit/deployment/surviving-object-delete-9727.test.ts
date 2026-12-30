@@ -82,6 +82,9 @@ import {
   NestedCleanupQueue,
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
+import { claimedAcrossStacks } from '../../../src/deployment/inline-policy-claims/other-stacks.js';
+import { treeRecordsFor } from '../../../src/deployment/stack-tree-records.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { leavingSharedIds, updateLeavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   ID_NOT_WHOLE_TYPES,
@@ -636,6 +639,19 @@ describe('an inline IAM policy', () => {
     expect(await silent(providerOf(type), HOLDERS[type]!, other)).toEqual([]);
   });
 
+  it.each([['the same document', POLICY, 0], ['another document', { Statement: [] }, 1]] as const)(
+    'left for a record with %s warns only when they differ',
+    async (_name, PolicyDocument, warnings) => {
+      const [from, to] = PLACES['a child'];
+      const old = HOLDERS['AWS::IAM::Policy']!;
+      const kept = { ...old, properties: { ...old.properties, PolicyDocument } };
+      const scene = ROUTES['a later `cdkd rollback`']!(old, { Kept: kept }, from, to);
+      expect(await writesOf(providerOf('AWS::IAM::Policy'), old, scene, from)).toEqual([]);
+      const warned = vi.mocked(getLogger().warn).mock.calls.map(([line]) => String(line));
+      expect(warned.filter((line) => line.includes('may still hold the document'))).toHaveLength(warnings);
+    }
+  );
+
   it.each(pairs.filter(([type, holder]) => type !== holder))(
     'of %s that %s of the same stack has written is left',
     async (type, holder) => {
@@ -723,14 +739,64 @@ describe('an update that takes an inline policy off its principal', () => {
     expect(await sent(update, PLACES[place], replaying, {})).toEqual(['DeleteRolePolicyCommand']);
   });
 
-  it.each(Object.keys(CASES))('%s: a kept policy gets the document its holder records', async (name) => {
-    const writes = await sent(CASES[name]!, PLACES['a child'], true, KEPT['AWS::IAM::Policy']!, OTHER);
-    expect(writes).toEqual([`PutRolePolicyCommand ${JSON.stringify(POLICY)}`]);
+  it('a member that leaves the principals of a policy resource', async () => {
+    const two = (document: unknown): Bag => ({ ...policy('p', document), Users: ['u'], Groups: ['g'] });
+    const drop = { type: 'AWS::IAM::Policy', id: 'p', previous: two, desired: { ...policy('p'), Users: ['v'], Groups: ['h'] } };
+    const removed = (writes: string[]): string[] => writes.filter((write) => write.startsWith('Delete')).sort();
+    const kept = { Kept: record('AWS::IAM::Policy', 'p', two(POLICY)) };
+    expect(removed(await sent(drop, PLACES['a child'], false, kept))).toEqual([]);
+    expect(removed(await sent(drop, PLACES['a child'], false, {}))).toEqual(['DeleteGroupPolicyCommand', 'DeleteUserPolicyCommand']);
   });
 
-  it('a redacted document is not written back', async () => {
-    const kept = { Kept: record('AWS::IAM::Policy', 'p', policy('p', { Statement: '***' })) };
-    expect(await sent(CASES['a role that drops it']!, PLACES['a child'], true, kept)).toEqual([]);
+  it('an older record that spells the id <policy>:<principal> still declares it', async () => {
+    const kept = { Kept: record('AWS::IAM::Policy', 'p:r', policy('p')) };
+    expect(await sent(CASES['a role that drops it']!, PLACES['a child'], false, kept)).toEqual([]);
+  });
+
+  it.each(Object.keys(CASES))('%s: a kept policy with another document is warned about, never rewritten', async (name) => {
+    expect(await sent(CASES[name]!, PLACES['a child'], true, KEPT['AWS::IAM::Policy']!, OTHER)).toEqual([]);
+    expect(getLogger().warn).toHaveBeenCalledWith(expect.stringContaining('may still hold the document'));
+  });
+});
+
+describe('an inline policy that another stack is writing now', () => {
+  const POLICY_ROW = { PolicyName: 'p', Roles: ['r'], PolicyDocument: POLICY };
+  const inline = (names: string[]): Bag => ({
+    RoleName: 'r',
+    Policies: names.map((PolicyName) => ({ PolicyName, PolicyDocument: POLICY })),
+  });
+  /** Whether the claim holds while the child writes `after` over `before`. */
+  const claimedDuring = async (type: string, before: Bag | undefined, after: Bag | undefined): Promise<boolean | undefined> => {
+    const nested = { C: record(ROW, 'arn:cdkd:P~C') };
+    const id = type === 'AWS::IAM::Policy' ? 'p' : 'r';
+    const child = deployStackRecordsView(
+      before ? { Busy: record(type, id, before) } : {},
+      {},
+      new Set(),
+      () => true,
+      () => [{ logicalId: 'Busy', resourceType: type, properties: () => after, settled: Promise.resolve(true) }]
+    );
+    const queue = new NestedCleanupQueue();
+    const own = deploying(nested, nested);
+    queue.tree.views.set('P', own);
+    queue.tree.views.set('P~C', child);
+    const records = await withNestedCleanupQueue(queue, () =>
+      withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1' } as never, () =>
+        withStackRecords(own, () => treeRecordsFor('AWS::IAM::Policy', 'sdk'))
+      )
+    );
+    const removed = { logicalId: 'Old', resourceType: 'AWS::IAM::Policy', properties: POLICY_ROW };
+    return claimedAcrossStacks(records, removed, undefined)?.claimed('role', 'r', 'p');
+  };
+
+  it.each([
+    ['a role whose update keeps it', 'AWS::IAM::Role', inline(['p']), inline(['p']), true],
+    ['a role whose update drops it', 'AWS::IAM::Role', inline(['p']), inline([]), false],
+    ['a role whose new values are not known yet', 'AWS::IAM::Role', inline(['p']), undefined, true],
+    ['a policy being created', 'AWS::IAM::Policy', undefined, POLICY_ROW, true],
+    ['a policy being renamed away', 'AWS::IAM::Policy', POLICY_ROW, { ...POLICY_ROW, PolicyName: 'q' }, false],
+  ] as const)('%s', async (_name, type, before, after, claimed) => {
+    expect(await claimedDuring(type, before, after)).toBe(claimed);
   });
 });
 

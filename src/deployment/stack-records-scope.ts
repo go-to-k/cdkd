@@ -26,6 +26,8 @@ export interface StackRecordsView {
    */
   readonly survivors: () => Iterable<readonly [string, ResourceState]>;
   readonly inFlight?: () => Iterable<InFlightWrite>;
+  /** What the other stacks of the nested tree are writing, as their records will be. */
+  readonly writing?: () => Iterable<readonly [string, ResourceState]>;
   /** Each waiting write and the one it waits for. */
   readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;

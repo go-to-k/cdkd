@@ -5,6 +5,11 @@ export function sameIamName(a: unknown, b: string): boolean {
   return typeof a === 'string' && IAM_NAME.test(a) && a.toLowerCase() === b.toLowerCase();
 }
 
+/** An older record's id is `<policy>:<principal>`; an IAM name holds no colon. */
+export function policyNameOfId(physicalId: unknown): unknown {
+  return typeof physicalId === 'string' ? physicalId.split(':')[0] : physicalId;
+}
+
 export function removalKey(
   kind: InlinePolicyPrincipalKind,
   principal: string,

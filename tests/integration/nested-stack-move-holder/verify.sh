@@ -288,6 +288,7 @@ assert_gone "the role is left" aws iam get-role --role-name "${STACK}-role"
 assert_gone "the API is left" aws apigateway get-rest-api --region "${REGION}" --rest-api-id "${API}"
 assert_gone "the user is left" aws iam get-user --user-name "${STACK}-user"
 assert_gone "the queue is left" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-queue"
+assert_gone "the second queue is left" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-other"
 
 assert_gone "the topic is left" aws sns get-topic-attributes --region "${REGION}" --topic-arn "${TOPIC}"
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
