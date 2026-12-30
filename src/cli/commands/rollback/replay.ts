@@ -913,7 +913,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           totalFailures++;
           break;
         }
-        await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
+        await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources, newerIds);
         journal.segments.pop();
         newer.popped(segment, newerIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.

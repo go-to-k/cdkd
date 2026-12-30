@@ -17,12 +17,17 @@ import type { CompletedOperation } from './types.js';
 /**
  * A replacement whose journaled reversal re-adopted the old copy and deleted the new one, under
  * two ids: nothing that deploy made of it is left. A custom resource's handler may answer any id.
- * `planned`: an op with no reversal yet is taken as reversed so, which only its run can show.
+ * `planned`: an op with no reversal yet whose old copy may be re-adopted is taken as reversed so,
+ * which only its run can show.
  */
 function reversedWhole(op: CompletedOperation, before: ResourceState, planned: boolean): boolean {
   const fact = op.reversal;
   return (
-    ((planned && fact === undefined) ||
+    ((planned &&
+      fact === undefined &&
+      (op.oldResourceRetained === true ||
+        op.oldResourceMaySurvive === 'kept' ||
+        op.oldResourceMaySurvive === 'deferred')) ||
       (fact?.oldCopy === 'readopted' &&
         fact.newCopy === 'deleted' &&
         fact.newCopyDeleted === 'readopt' &&
@@ -46,9 +51,17 @@ export function restoredByReplay(
   records: Readonly<Record<string, ResourceState>>,
   /** The records as state saves them, where `records` may still hold a secret in the clear. */
   saved: Readonly<Record<string, ResourceState>> = records,
-  /** For a plan: what the run proves if each replacement it reverses comes out whole. */
-  planned = false
+  opts: {
+    /** For a plan: what the run proves if each replacement it reverses comes out whole. */
+    planned?: boolean | undefined;
+    /**
+     * The ids a newer segment left unproven: a copy it kept may still be live beside the record,
+     * which a replacement reversed here says nothing of.
+     */
+    leftByNewer?: ReadonlySet<string> | undefined;
+  } = {}
 ): RestoredRecords {
+  const planned = opts.planned === true;
   const unproven = new Set((segment.failedOperations ?? []).map((op) => op.logicalId));
   const out: RestoredRecords = {};
   for (const op of segment.operations) {
@@ -59,7 +72,8 @@ export function restoredByReplay(
       record !== undefined &&
       before !== undefined &&
       // A replacement that took the old id does not tell the two copies apart.
-      ((op.wasReplaced !== true && !isReplacementOp(op)) || reversedWhole(op, before, planned)) &&
+      ((op.wasReplaced !== true && !isReplacementOp(op)) ||
+        (opts.leftByNewer?.has(logicalId) !== true && reversedWhole(op, before, planned))) &&
       record.physicalId === before.physicalId &&
       record.resourceType === before.resourceType &&
       deepEqual(record.properties, before.properties) &&
@@ -82,7 +96,12 @@ export function newerIdsWalk(records: Readonly<Record<string, ResourceState>>): 
   return {
     of: (segment) => newerIdsOf(segment, left, records),
     popped: (segment, newerIds) => {
-      left = newerIdsLeftBy(segment, newerIds, left, restoredByReplay(segment, records));
+      left = newerIdsLeftBy(
+        segment,
+        newerIds,
+        left,
+        restoredByReplay(segment, records, records, { leftByNewer: newerIds })
+      );
     },
   };
 }

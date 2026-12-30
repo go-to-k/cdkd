@@ -868,9 +868,14 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
-      restoredNow.set(segment, restoredByReplay(segment, stateResources));
+      restoredNow.set(
+        segment,
+        restoredByReplay(segment, stateResources, stateResources, { leftByNewer: newerIds })
+      );
       if (!(await keepRetained(segment))) failures++;
-      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
+      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources, newerIds))) {
+        failures++;
+      }
       if (failures > 0) break;
     }
     warnings += failedOps.left.length;

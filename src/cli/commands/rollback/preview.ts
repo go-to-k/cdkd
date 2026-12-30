@@ -295,10 +295,15 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       markPlannedLeft(moves, plan, held, planStateView, segment);
     }
     // What a row the run decides leaves is not known here.
-    const restored = undecided ? {} : restoredByReplay(segment, planStateView);
+    const restored = undecided
+      ? {}
+      : restoredByReplay(segment, planStateView, planStateView, { leftByNewer: newerIds });
     const restoredIfWhole = undecided
       ? {}
-      : restoredByReplay(segment, planStateView, planStateView, true);
+      : restoredByReplay(segment, planStateView, planStateView, {
+          planned: true,
+          leftByNewer: sureIds,
+        });
     popped = newerIdsLeftBy(segment, newerIds, popped, restored);
     poppedIfWhole = newerIdsLeftBy(segment, sureIds, poppedIfWhole, restoredIfWhole);
   }
@@ -706,10 +711,13 @@ export async function previewNestedChildRevert(
         );
       if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
       if (!parentUndecided && !CHILD_UNDECIDED.has(revisionMoves)) {
-        planned.set(segments[s]!.timestamp, restoredByReplay(segments[s]!, view));
+        planned.set(
+          segments[s]!.timestamp,
+          restoredByReplay(segments[s]!, view, view, { leftByNewer: newerIds })
+        );
         plannedIfWhole.set(
           segments[s]!.timestamp,
-          restoredByReplay(segments[s]!, view, view, true)
+          restoredByReplay(segments[s]!, view, view, { planned: true, leftByNewer: sureIds })
         );
       }
     }

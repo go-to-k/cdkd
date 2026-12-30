@@ -669,7 +669,9 @@ export function recreatedCopiesSaver(
   markLeft(
     moves: RevisionMoves,
     segment: LoadedSegment,
-    records: Record<string, ResourceState>
+    records: Record<string, ResourceState>,
+    /** What newer segments left unproven (`restoredByReplay`'s `leftByNewer`). */
+    leftByNewer?: ReadonlySet<string>
   ): Promise<boolean>;
   /**
    * Pop `segment`, carrying the moves, the regenerated secrets and what it left in the record to the
@@ -679,7 +681,8 @@ export function recreatedCopiesSaver(
     popper: JournalPopper,
     moves: RevisionMoves,
     segment: LoadedSegment,
-    records: Record<string, ResourceState>
+    records: Record<string, ResourceState>,
+    leftByNewer?: ReadonlySet<string>
   ): Promise<void>;
 } {
   let at:
@@ -704,12 +707,12 @@ export function recreatedCopiesSaver(
           logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
       );
     },
-    markLeft: async (moves, segment, records) => {
+    markLeft: async (moves, segment, records, leftByNewer) => {
       if (state.declined()) return true;
       const leftCopies = takeLeftCopies(moves, segment, records);
       // An absent `leftCopies` says the segment never ran here: `{}` is written to say it did.
       const saved = segment.leftCopies;
-      const restored = restoredByReplay(segment, records);
+      const restored = restoredByReplay(segment, records, records, { leftByNewer });
       if (
         saved !== undefined &&
         sameHeldCopies(leftCopies, saved) &&
@@ -730,14 +733,14 @@ export function recreatedCopiesSaver(
         return false;
       }
     },
-    pop: async (popper, moves, segment, records) => {
+    pop: async (popper, moves, segment, records, leftByNewer) => {
       const left = takeLeftCopies(moves, segment, records);
       await popper.popRollbackJournalSegment(
         stackName,
         region,
         movesRecord(moves),
         regeneratedSecretsSoFar(),
-        ...leftArguments(left, restoredByReplay(segment, records))
+        ...leftArguments(left, restoredByReplay(segment, records, records, { leftByNewer }))
       );
     },
   };

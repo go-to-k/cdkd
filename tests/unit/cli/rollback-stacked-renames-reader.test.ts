@@ -46,7 +46,10 @@ import {
   addRollbackJournalEvidence,
   popRollbackJournalSegment,
 } from '../../../src/state/s3-state-backend/rollback-journal.js';
-import { restoredByReplay } from '../../../src/deployment/rollback-executor/restored-records.js';
+import {
+  newerIdsWalk,
+  restoredByReplay,
+} from '../../../src/deployment/rollback-executor/restored-records.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -365,6 +368,8 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     const { journal, box } = install(w);
     expect(await rollback()).toBe('PartialFailureError');
     expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
+    // The pop carried the proof that the subscription is the first deploy's again.
+    expect(Object.keys(journal.segments[0]!.restoredRecords ?? {})).toContain('Sub');
     vi.clearAllMocks();
     expect(await rollback()).toBeUndefined();
     expect(lines('error').filter((l) => l.includes(REFUSED))).toEqual([]);
@@ -498,6 +503,35 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     ['a record with other dependencies', {}, { ...before, dependencies: ['A', 'B'] }],
   ])('proves nothing with %s', (_label, over, record) => {
     expect(proven(op(over), record)).toBe(false);
+  });
+
+  it('in a plan, takes a re-adopt not run yet as whole, and nothing a journaled fact denies', () => {
+    const planned = (o: CompletedOperation): boolean =>
+      Object.hasOwn(restoredByReplay({ operations: [o] }, { Q: before }, { Q: before }, { planned: true }), 'Q');
+    expect(planned(op({ reversal: undefined }))).toBe(true);
+    expect(planned(op({ reversal: undefined, oldResourceMaySurvive: undefined, oldResourceRetained: true }))).toBe(true);
+    expect(planned(op({ reversal: undefined, oldResourceMaySurvive: undefined }))).toBe(false);
+    expect(planned(op({ reversal: undefined, oldResourceMaySurvive: 'unconfirmed' }))).toBe(false);
+    expect(planned(op({ reversal: { newCopy: 'retained', oldCopy: 'readopted' } }))).toBe(false);
+    expect(planned(op({ reversal: { ...whole, oldCopy: 'recreated' } }))).toBe(false);
+    expect(planned(op())).toBe(true);
+  });
+
+  it('proves nothing of an id a newer segment left: its kept copy may still be live', () => {
+    const ids = (left: ReadonlySet<string>): string[] =>
+      Object.keys(restoredByReplay({ operations: [op()] }, { Q: before }, { Q: before }, { leftByNewer: left }));
+    expect(ids(new Set(['Q']))).toEqual([]);
+    expect(ids(new Set(['Other']))).toEqual(['Q']);
+    // Three segments: the newest kept its new queue live, the middle one reversed its own whole.
+    const seg = (timestamp: number, o: CompletedOperation): RollbackJournalSegment =>
+      ({ timestamp, reason: 'no-rollback-failure', initialDeploy: false, operations: [o] }) as RollbackJournalSegment;
+    const newest = seg(3, op({ physicalId: 'q-3', previousState: { ...before, physicalId: 'q-new' }, reversal: { newCopy: 'retained', newCopyId: 'q-3', oldCopy: 'readopted' } }));
+    const middle = seg(2, op());
+    const oldest = seg(1, op({ physicalId: 'q-old', previousState: { ...before, physicalId: 'q-0' }, reversal: undefined }));
+    const walk = newerIdsWalk({ Q: before });
+    walk.popped(newest, walk.of(newest));
+    walk.popped(middle, walk.of(middle));
+    expect([...walk.of(oldest)]).toContain('Q');
   });
 
   it('proves nothing when the same segment also failed on it', () => {

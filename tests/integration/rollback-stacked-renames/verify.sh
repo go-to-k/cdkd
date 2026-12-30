@@ -179,7 +179,7 @@ CDKD_TEST_SUFFIX=a run_cdkd rollback "${STACK}" --yes
 # segment runs. The first subscription's entry still names Queue, so queue c stays listed and the
 # run reports it (exit 2).
 # The plan may print "May be REFUSED at run time"; only the run's own refusal fails this.
-if grep -F -- "Not rolling back this journal segment" "${LOG}" | grep -qvF "REFUSED"; then
+if grep -F -- "Not rolling back this journal segment" "${LOG}" | grep -qvF "May be REFUSED at run time"; then
   fail_log "the rollback refused the older segment"
 fi
 expect_no_log "Journal preserved"
