@@ -917,4 +917,108 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(namedMovedOff(older, 'Reader')).toBe(true);
     });
   });
+
+  describe('newer-reader checks a move decides on new main', () => {
+    const a = (tag: string): ResourceState => ({ ...upstream('a-1', tag), dependencies: [] });
+    const inPlaceA = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      properties: { Tag: 'new' },
+      previousState: a('old'),
+    } as unknown as CompletedOperation;
+
+    it("a newer record proven put back that a move may rewrite still decides the older segment's check", async () => {
+      // K's newer op is proven restored and X's only op failed, so no newer id is left unproven;
+      // X's re-create may still move K, whose rewritten record the run's check then reads.
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+      } as unknown as FailedOperation;
+      const k = { ...reader('k-1', 'x-old-1', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const journal: Journal = {
+        segments: [{ ops: [inPlaceA] }, { ops: [unchangedReader('K', k)], failed: [failedX] }],
+        state: { X: upstream('x-old-1', 'old'), A: a('new'), K: k },
+        revertFailed: true,
+      };
+      const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+      expect(older).toMatch(/^ {4}May be REFUSED at run time/m);
+      expect(older).not.toMatch(/^ {4}REFUSED:/m);
+    });
+
+    it("a nested child's newer record proven put back that a move may rewrite still decides its check", async () => {
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+      } as unknown as FailedOperation;
+      const k = { ...reader('k-1', 'x-old-1', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const segment = (timestamp: number, operations: CompletedOperation[], failed?: FailedOperation[]) => ({
+        timestamp,
+        runId: 'r1',
+        operations,
+        ...(failed !== undefined && { failedOperations: failed }),
+        // The child's own failed deploy: its failed ops replay with the parent's revert of that run.
+        reason: failed !== undefined ? 'no-rollback-failure' : 'nested-pending-parent',
+        initialDeploy: false,
+      });
+      const lines = await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~C',
+              region: 'us-east-1',
+              outputs: {},
+              lastModified: 0,
+              resources: { X: upstream('x-old-1', 'old'), A: a('new'), K: k },
+            },
+          })),
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn().mockResolvedValue({
+              segments: [segment(1, [inPlaceA]), segment(2, [unchangedReader('K', k)], [failedX])],
+            }),
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      );
+      expect(lines.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
+    });
+
+    it('a sure refusal a move may still change shows as possible, with the rows past it', async () => {
+      // T is never proven (a dynamic reference), so main stops; a dependency a nested revert puts
+      // back is one the plan cannot pin, so the run decides the check.
+      const t = {
+        ...reader('t-1', 'x-old-1', PLAIN_READER_TYPE),
+        properties: { Target: 'x', Secret: '{{resolve:secretsmanager:s}}' },
+        dependencies: ['A'],
+      };
+      const journal: Journal = {
+        segments: [
+          { ops: [inPlaceA] },
+          { ops: [unchangedReader('T', t)], previousDependencies: { T: ['A'] } },
+        ],
+        state: { A: a('new'), T: t },
+      };
+      const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+      expect(older).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+      expect(older).toMatch(/A \(AWS::SNS::Topic\)/);
+    });
+  });
 });

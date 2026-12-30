@@ -411,6 +411,29 @@ describe('the shapes the oracle found (#9562)', () => {
   });
 });
 
+/** A delete the run's registry holds (delete-gate.ts): the plan shows it decided at run time. */
+const HELD: Array<[string, string, string]> = [
+  ['a copy a failed create left live', 'B', SHAPES.find(([w]) => w.startsWith("a failed create's copy"))![1]],
+  ['a failed update AWS accepted', 'B', SHAPES.find(([w]) => w.startsWith('a failed update AWS accepted'))![1]],
+  [
+    "a nested child's copy left live",
+    'KB',
+    '{"stack":{"nSeg":3,"held":false,"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":0,"mode":"create-first","recreateOld":false},"b":{"seg":1,"dep":"X"},"held":false,"own":true,"f":{"seg":2},"rows":[null,null,null]}},"revertFailed":false}',
+  ],
+];
+
+describe('deletes the run holds for what it leaves live (#9562)', () => {
+  it.each(HELD)('%s', async (_what, id, json) => {
+    const s = build(JSON.parse(json));
+    const out = await runCommand(s, true);
+    // Not vacuous: the run kept it.
+    expect(out.deleted.filter((d) => d.startsWith(`${id}:`))).toEqual([]);
+    expect(out.errors.join('\n')).toMatch(new RegExp(`keeping created ${id} `));
+    expect(out.plan.join('\n')).toMatch(new RegExp(`\\(decided at run time\\) ${id} \\(`));
+    expect(await findings(s)).toEqual([]);
+  });
+});
+
 describe('minimize', () => {
   it.skipIf(process.env['MIN_SPEC'] === undefined)('greedily drops parts of a failing spec', async () => {
     const fs = await import('node:fs');
