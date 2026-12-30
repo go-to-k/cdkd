@@ -104,6 +104,15 @@ describe('a copy a policy kept holds what it reads from an older segment (#9767)
     ).toEqual({ reader: 'K', target: 'R', copy: { physicalId: 'k-2', resourceType: TYPE } });
   });
 
+  it('predicts no copy for a re-create CloudFormation applies in place, which its reversal reverts in place', () => {
+    const op: CompletedOperation = {
+      ...update(record({ physicalId: 'x-0' })),
+      reads: ['Y'],
+      cfnUpdatesInPlace: true,
+    };
+    expect(newerRetainedCreates([{ operations: [op] }], [{ X: record({ updateReplacePolicy: 'Retain' }) }])).toEqual([]);
+  });
+
   it('predicts the new copy a record at the plan start keeps, though a restore in the view dropped the policy', () => {
     const op: CompletedOperation = { ...update(record({ physicalId: 'x-0' })), reads: ['Y'] };
     expect(

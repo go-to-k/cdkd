@@ -285,8 +285,8 @@ state no longer names is no longer managed by cdkd: no deploy or destroy deletes
 it. While an older segment remains, the rollback saves the copy on it in the
 rollback journal before the state save of the step that kept it, and names the
 copy in a warning. An older segment whose rollback would change anything that
-copy reads (revert, delete or replace, or the update that repoints a reader) is
-refused (exit `2`, nothing changed), on that run and on any re-run; `cdkd deploy`
+copy reads (revert, delete or replace), or that names in any op a resource a
+record the copy reads depends on (which a repoint may update), is refused (exit `2`, nothing changed), on that run and on any re-run; `cdkd deploy`
 converges the stack. The plan shows such a segment as `May be REFUSED` when a
 newer segment may keep a copy. A copy with no recorded reads holds every older
 segment that acts on anything. A copy a failure or `--orphan` left is not kept

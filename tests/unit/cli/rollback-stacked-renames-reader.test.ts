@@ -640,6 +640,50 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect(copiesOn(journal)).toEqual([['extra']]);
   });
 
+  it("plans a maybe refusal for a newer replacement's new copy UpdateReplacePolicy Retain may keep, from the record before its restore", async () => {
+    const w = world({ queueReadsDlq: true, dlqInPlace: true, deploys: 1 });
+    const url = (name: string) => `https://sqs.${REGION}.amazonaws.com/123456789012/${name}`;
+    w.live.set(url('extra-0'), { QueueName: 'extra-0' });
+    w.live.set(url('extra-1'), { QueueName: 'extra-1' });
+    const old: ResourceState = {
+      physicalId: url('extra-0'),
+      resourceType: QUEUE,
+      properties: { QueueName: 'extra-0' },
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    };
+    w.state.resources['Extra'] = {
+      ...old,
+      physicalId: url('extra-1'),
+      properties: { QueueName: 'extra-1' },
+      updateReplacePolicy: 'Retain',
+    };
+    w.segments.push({
+      runId: 'run-2',
+      timestamp: 2,
+      reason: 'no-rollback-failure',
+      initialDeploy: false,
+      operations: [
+        {
+          logicalId: 'Extra',
+          changeType: 'UPDATE',
+          resourceType: QUEUE,
+          provisionedBy: 'sdk',
+          physicalId: url('extra-1'),
+          properties: { QueueName: 'extra-1' },
+          previousState: old,
+          reads: ['Dlq'],
+        } as CompletedOperation,
+      ],
+    } as RollbackJournalSegment);
+    install(w);
+    await rollback();
+    expect(lines('info')).toContainEqual(
+      expect.stringContaining(`May be REFUSED at run time: Not rolling back this journal segment: the copy of Extra at ${url('extra-1')}`)
+    );
+  });
+
   it('neither plans nor makes a refusal for a failed create Retain kept that the rollback leaves as it is without --revert-failed', async () => {
     const { w } = withRetainedFailedCreate();
     const { journal } = install(w);

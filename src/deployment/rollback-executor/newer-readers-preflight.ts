@@ -236,10 +236,9 @@ export function newerRetainedCreates(
   /** The views whose record may carry the policy: the plan's start, before any restore, among them. */
   views: readonly Record<string, ResourceState>[] = []
 ): LeftLiveReaderCopy[] {
-  // Any record of the op's that says so: a restore in the plan's view may have replaced the new one.
+  // Any view's record that says so: a restore in the plan's view may have replaced the new copy's.
   const policies = (op: CompletedOperation): Set<unknown> =>
     new Set([
-      op.previousState?.updateReplacePolicy,
       ...views.map((view) =>
         Object.hasOwn(view, op.logicalId) ? view[op.logicalId]!.updateReplacePolicy : undefined
       ),
@@ -250,7 +249,8 @@ export function newerRetainedCreates(
         const policy = policies(op);
         // A reversal keeps a new copy only by Retain; a custom resource's moved-off id by Snapshot too.
         return (
-          (policy.has('Retain') && isReplacementOp(op)) ||
+          // A re-create CloudFormation applies in place is reverted in place: no copy is kept.
+          (policy.has('Retain') && isReplacementOp(op) && op.cfnUpdatesInPlace !== true) ||
           ((policy.has('Retain') || policy.has('Snapshot')) && movedIdLeftForCleanup(op))
         );
       })

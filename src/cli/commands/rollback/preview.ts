@@ -584,7 +584,7 @@ export async function previewNestedChildRevert(
           operations: n.operations,
           failedOperations: failed.replay.get(n) ?? [],
         })),
-        [view]
+        [childState.state.resources, view]
       );
       const sureHit = hitBy(newerIds);
       const newerHit =
