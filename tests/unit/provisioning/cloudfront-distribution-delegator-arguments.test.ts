@@ -102,7 +102,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['tags', 'computeTagDiff', 'computeTagDiff', 4],
   ['tags', 'toSdkTags', 'toSdkTags', 1],
   ['update-config', 'completeRequiredUpdateFields', 'completeRequiredUpdateFields', 2],
-  ['update-config', 'mergeUpdateConfig', 'mergeUpdateConfig', 6],
+  ['update-config', 'mergeUpdateConfig', 'mergeUpdateConfig', 7],
 ];
 
 describe('CloudFrontDistributionProvider delegators hand each argument to the moved body', () => {

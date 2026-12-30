@@ -150,7 +150,10 @@ describe('AWS::S3Express::DirectoryBucket removal verdicts', () => {
       () => {}
     );
     expect(recordN.unsettledProperties).toEqual(['MetricsConfigurations']);
-    expect(recordN.unsettledItems).toEqual({ MetricsConfigurations: ['m'] });
+    expect(recordN.unsettledItems).toEqual({
+      MetricsConfigurations: ['m'],
+      'MetricsConfigurations.dropped': ['/'],
+    });
     // Deploy N+1: the record no longer declares `m`; its attempted items still
     // name it, so the convergence read keeps it and the proof keeps the name.
     const { unsettledItems } = unsettledContextOf(recordN);

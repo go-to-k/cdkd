@@ -2,11 +2,14 @@ import type { Logger } from '../../types/config.js';
 import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
+  HOLDS_FAILED_VALUE,
+  unsettledItemsOf,
+  unsettledItemsTopKey,
   unsettledPropertiesOf,
   unsettledReplacedKeysOf,
+  withoutUnsettledProperties,
   withUnsettledItems,
   withUnsettledProperties,
-  withoutUnsettledProperties,
 } from '../../state/unsettled-properties.js';
 import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -28,7 +31,16 @@ import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { withUnsentAsDeclared } from '../unsent-members.js';
-import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
+import {
+  droppedMemberItems,
+  sentDesiredOf,
+  sentValueComparator,
+  sentValueUnheld,
+} from '../unsettled-convergence.js';
+import { holdsOther, type KeptMember, withKeptMembers } from '../kept-members.js';
+import { droppedMembersPath } from '../aws-filled-members.js';
+import type { OwnWriteSent } from './own-write-omissions.js';
+import { keptPositions } from '../../provisioning/kept-list-members.js';
 import {
   sentNestedTagsOnly,
   sentTagsOnly,
@@ -118,6 +130,11 @@ interface TagsNotSent {
   sends?: readonly TagSend[] | undefined;
 }
 
+/** What says how the write differs from the template. */
+interface WriteNotes extends TagsNotSent {
+  kept?: readonly KeptMember[] | undefined;
+}
+
 function notSentOf(
   { noted, sends }: TagsNotSent,
   holder: string,
@@ -140,7 +157,7 @@ interface SentReadback {
   prior: ResourceState | undefined;
   record: ResourceState;
   readback: Record<string, unknown>;
-  tagsNotSent?: TagsNotSent | undefined;
+  tagsNotSent?: WriteNotes | undefined;
 }
 
 export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
@@ -161,7 +178,7 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       record.properties
     );
     const previous = prior!.properties!;
-    const current = record.properties!;
+    const current = withKeptMembers(record.properties!, tagsNotSent?.kept, readback);
     const sentCurrent = sentDesiredOf(cmp, current);
     // An unsettled key's update starts from the live read, so it may remove entries neither
     // template names.
@@ -194,11 +211,12 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       const [was, now] = [before, readback].map((bag) =>
         withoutDroppedTags(bag, [previous], current)
       );
-      const sentPrevious = sentDesiredOf(cmp, previous);
+      const held = withKeptMembers(previous, keptPositions(record.resourceType, previous), before);
+      const sentHeld = sentDesiredOf(cmp, held);
       for (const key of candidates) {
         const proven = isAdded(previous, key)
           ? unrespellable(current[key], cmp.sentScalarTypes?.[key])
-          : !sentValueUnheld(cmp, key, previous, sentPrevious, before);
+          : !sentValueUnheld(cmp, key, held, sentHeld, before);
         const moved = calculateResourceDrift(
           cmp.canonical({ [key]: was![key] }),
           cmp.canonical({ [key]: now![key] }),
@@ -275,6 +293,49 @@ async function sentUnheldMarkKeys(
   }
 }
 
+/**
+ * Marks a property where this read shows a failed update's value, or is `late` to show what was sent:
+ * the check after the update may have read AWS too early, or not have seen the property.
+ */
+async function markFailedValues(
+  provider: ResourceProvider,
+  record: ResourceState,
+  prior: ResourceState,
+  readback: Record<string, unknown>,
+  { keptMembers, failed = [] }: OwnWriteSent,
+  late: ReadonlySet<string>
+): Promise<void> {
+  const properties = record.properties ?? {};
+  const names = [
+    ...new Set(
+      failed
+        .filter(
+          (position) =>
+            late.has(String(position.path[0])) || holdsOther(readback, properties, position)
+        )
+        .map(({ path }) => String(path[0]))
+    ),
+  ];
+  if (names.length === 0) return;
+  const { resourceType, physicalId } = record;
+  const cmp = await sentValueComparator(provider, resourceType, physicalId, properties);
+  const current = withKeptMembers(properties, keptMembers, readback);
+  const sent = sentDesiredOf(cmp, current);
+  const held = names.filter((name) => sentValueUnheld(cmp, name, current, sent, readback));
+  if (held.length === 0) return;
+  const marked = withUnsettledItems(
+    withUnsettledItems(
+      withUnsettledProperties(record, held),
+      new Map(
+        [...unsettledItemsOf(prior)].filter(([path]) => held.includes(unsettledItemsTopKey(path)))
+      )
+    ),
+    new Map(held.map((name) => [droppedMembersPath(name), [HOLDS_FAILED_VALUE]]))
+  );
+  record.unsettledProperties = marked.unsettledProperties!;
+  record.unsettledItems = marked.unsettledItems!;
+}
+
 export async function markUnappliedSentKeys(
   logger: Pick<Logger, 'warn'>,
   route: { provider: ResourceProvider } | undefined,
@@ -283,8 +344,9 @@ export async function markUnappliedSentKeys(
   prior: ResourceState | undefined,
   readback: Record<string, unknown>,
   readContext?: () => ReadCurrentStateContext,
-  tagsNotSent?: TagsNotSent
+  notes?: TagsNotSent & { own?: OwnWriteSent }
 ): Promise<void> {
+  const tagsNotSent = notes && { ...notes, kept: notes.own?.keptMembers };
   const provider = route?.provider;
   if (prior === undefined) {
     setSentUnshownKeys(record, []);
@@ -324,11 +386,18 @@ export async function markUnappliedSentKeys(
     ],
     readContext
   );
+  if (notes?.own !== undefined) {
+    const late = new Set([...proven, ...possible]);
+    await markFailedValues(provider, record, prior, readback, notes.own, late);
+  }
   const keys = waits && moving !== undefined ? proven.filter((key) => !moving.has(key)) : [];
   if (keys.length === 0) return;
   const marked = withUnsettledItems(
     withUnsettledProperties(record, keys),
-    new Map(Object.entries(ownAliasItems(record.resourceType, keys, [prior.properties])))
+    new Map<string, Iterable<string>>([
+      ...Object.entries(ownAliasItems(record.resourceType, keys, [prior.properties])),
+      ...droppedMemberItems(provider, keys, [prior.properties], record.properties),
+    ])
   );
   if (marked.unsettledProperties !== undefined) {
     record.unsettledProperties = marked.unsettledProperties;

@@ -32,7 +32,7 @@ export {
 export function createRefactorCommand(): Command {
   const cmd = new Command('refactor')
     .description(
-      "Keep resources whose logical IDs a construct rename changed, instead of replacing them (mirrors 'cdk refactor'). Rewrites cdkd state only; AWS resources are not touched."
+      "Experimental. Keep resources whose logical IDs a construct rename changed, instead of replacing them (mirrors 'cdk refactor'). Rewrites cdkd state only; AWS resources are not touched."
     )
     .argument(
       '[stacks...]',

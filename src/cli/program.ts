@@ -13,6 +13,7 @@ import { handleError } from '../utils/error-handler.js';
 import {
   addAwsEmulatorOptions,
   guardAwsEmulatorValues,
+  markAwsEmulatorOptionsExperimental,
   prepareAwsEmulatorForCommand,
 } from './aws-emulator.js';
 import { setLocalCustomResourceRuntimeEnabled } from '../local/custom-resource-runtime-gate.js';
@@ -129,6 +130,7 @@ export function buildProgram(): Command {
   guardStackRegionOptions(program);
 
   addAwsEmulatorOptions(program);
+  markAwsEmulatorOptionsExperimental(program);
   guardAwsEmulatorValues(program);
 
   setPasteableVerbFlags(collectVerbFlags(program));

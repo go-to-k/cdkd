@@ -449,7 +449,8 @@ When an update leaves a custom origin's `OriginSSLProtocols` out of an
 already has. This includes removing it from a template that declared it.
 CloudFormation instead resets it to its default, `SSLv3` and `TLSv1`, which
 would turn SSLv3 back on. cdkd warns when it keeps a value the previous
-template declared. A rollback that restores a template without
+template declared. The value it keeps is not drift, and the next deploy does not
+send the distribution again. A rollback that restores a template without
 `OriginSSLProtocols` puts back the value the origin held before the failed
 deploy, read from the snapshot cdkd recorded after the last successful deploy.
 When that snapshot has no usable value for the origin, the rollback leaves the

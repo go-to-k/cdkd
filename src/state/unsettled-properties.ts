@@ -111,6 +111,12 @@ function keyOrderFreeJson(value: unknown): string | undefined {
 export const UNSETTLED_ITEMS_PER_PATH_CAP = 100;
 export const UNSETTLED_ITEM_LENGTH_CAP = 255;
 
+/** A `<name>.dropped` entry: the update dropped members of the property the list does not name. */
+export const DROPPED_WHOLE = '/';
+
+/** A `<name>.dropped` entry: what AWS holds beside the template there is a failed update's. */
+export const HOLDS_FAILED_VALUE = '/-';
+
 export function unsettledItemsTopKey(path: string): string {
   const cut = path.search(/[.[]/);
   return cut === -1 ? path : path.slice(0, cut);
@@ -172,6 +178,7 @@ export function withUnsettledItems<R extends ResourceState>(
   const field: Record<string, string[]> = {};
   for (const [path, set] of [...merged].sort(([a], [b]) => a.localeCompare(b))) {
     if (set.size <= UNSETTLED_ITEMS_PER_PATH_CAP) field[path] = [...set].sort();
+    else if (path.endsWith('.dropped')) field[path] = [DROPPED_WHOLE];
   }
   return { ...record, unsettledItems: field };
 }

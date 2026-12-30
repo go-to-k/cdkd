@@ -30,6 +30,7 @@ import type {
 } from '../../../types/resource.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
+import type { KeptMember } from '../../../deployment/kept-members.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -240,6 +241,7 @@ export async function update(
 
     // Reverting a used policy or function changes the ETag concurrently: re-read and re-merge on
     // PreconditionFailed.
+    let keptMembers: KeptMember[] = [];
     for (let attempt = 1; ; attempt++) {
       throwIfDeadlineExpired();
       const getConfigResponse = await this.cloudFrontClient.send(
@@ -248,13 +250,15 @@ export async function update(
       const etag = getConfigResponse.ETag!;
       const currentConfig = getConfigResponse.DistributionConfig!;
 
+      keptMembers = [];
       const sdkConfig = this.mergeUpdateConfig(
         currentConfig as unknown as Record<string, unknown>,
         newDistributionConfig,
         previousDistributionConfig,
         logicalId,
         context?.replayingState === true,
-        context?.restoredObservedProperties
+        context?.restoredObservedProperties,
+        keptMembers
       );
 
       try {
@@ -300,6 +304,7 @@ export async function update(
     return {
       physicalId,
       wasReplaced: false,
+      ...(keptMembers.length > 0 && { keptMembers }),
       attributes: definedAttributes({
         Id: physicalId,
         DistributionId: physicalId,
