@@ -238,6 +238,93 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     expect(hit(forward(), [], [topicPolicy, ops[1]!], { newerIds: ['Sub', 'Topic'] })).toBeUndefined();
   });
 
+  it('is a newer reader where what it reads has a value not settled', () => {
+    const topicPolicy: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { deletionPolicy: 'Retain' }),
+    };
+    const state = { ...forward(), Topic: rec('t-1', { unsettledProperties: ['TopicName'] }) };
+    expect(hit(state, [], [topicPolicy, ops[1]!])).toEqual({ reader: 'Sub', target: 'Topic' });
+    expect(hit(forward(), [], [topicPolicy, ops[1]!])).toBeUndefined();
+  });
+
+  it('is a newer reader where what it reads has a failed op here', () => {
+    const topicPolicy: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { deletionPolicy: 'Retain' }),
+    };
+    const failed = [
+      { logicalId: 'Topic', changeType: 'UPDATE', resourceType: TOPIC, physicalId: 't-1', previousState: rec('t-1'), attemptedProperties: { TopicName: 't-1', DisplayName: 'x' } },
+    ] as never[];
+    expect(hit(forward(), [], [topicPolicy, ops[1]!], { failedOperations: failed })).toEqual({
+      reader: 'Sub',
+      target: 'Topic',
+    });
+  });
+
+  it('walks no further than the walk does from what it reads that this segment leaves', () => {
+    // Topic is as this segment left it and nothing here changes it; what Topic reads is the older
+    // deploy's ordering to serve, as for any record.
+    const PARAM = 'AWS::SSM::Parameter';
+    const topicSame: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { dependencies: ['Param'] }),
+    };
+    const paramOp: CompletedOperation = {
+      logicalId: 'Param',
+      changeType: 'UPDATE',
+      resourceType: PARAM,
+      physicalId: 'p-1',
+      properties: { Name: 'p-1', Value: 'r1' },
+      previousState: rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1', Value: 'r0' } }),
+    };
+    const state = {
+      ...forward(),
+      Topic: rec('t-1', { dependencies: ['Param'] }),
+      Param: rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1', Value: 'r1' }, unsettledProperties: ['Value'] }),
+    };
+    expect(hit(state, [], [topicSame, paramOp, ops[1]!])).toBeUndefined();
+  });
+
+  it('is a newer reader where what it reads reads a record a newer deploy left otherwise', () => {
+    // Sub reads Topic, which reads Param: this segment changed only their policies, and Param still
+    // carries a newer deploy's value, which this segment reverts.
+    const PARAM = 'AWS::SSM::Parameter';
+    const policyOnly = (logicalId: string, type: string, pid: string, deps: string[]): CompletedOperation => ({
+      logicalId,
+      changeType: 'UPDATE',
+      resourceType: type,
+      physicalId: pid,
+      properties: { Name: pid },
+      previousState: rec(pid, { resourceType: type, properties: { Name: pid }, dependencies: deps, deletionPolicy: 'Retain' }),
+    });
+    const topicOp = policyOnly('Topic', TOPIC, 't-1', ['Param']);
+    const paramOp = policyOnly('Param', PARAM, 'p-1', []);
+    const world = (value: string) => ({
+      Sub: subRec('s-1', 't-1'),
+      Topic: rec('t-1', { properties: { Name: 't-1' }, dependencies: ['Param'] }),
+      Param: rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1', ...(value !== '' && { Value: value }) } }),
+    });
+    const newerIds = ['Sub', 'Topic', 'Param'];
+    expect(hit(world('r1'), [], [topicOp, paramOp, ops[1]!], { newerIds })).toEqual({
+      reader: 'Sub',
+      target: 'Param',
+    });
+    expect(hit(world(''), [], [topicOp, paramOp, ops[1]!], { newerIds })).toBeUndefined();
+  });
+
   it('is a newer reader where a listed row of its id names no copy', () => {
     const created = [ops[0]!, { ...ops[1]!, changeType: 'CREATE', previousState: undefined } as CompletedOperation];
     expect(hit(forward(), [{ logicalId: 'Sub', state: {} }], created)).toEqual({ reader: 'Sub', target: 'Topic' });

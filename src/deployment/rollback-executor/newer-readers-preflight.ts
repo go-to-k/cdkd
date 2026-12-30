@@ -175,17 +175,18 @@ export function newerReaderHit(args: {
         op.properties !== undefined &&
         deepEqual(record.properties, op.properties)
     );
-  // Held, it reads what it depends on as it is: a record a newer deploy wrote among them must be as
-  // this segment's deploy left it too.
-  const readsOwn = (id: string, record: ResourceState): boolean =>
-    stringDependencies(record.dependencies).every((dep) => {
-      const read = stateResources[dep];
-      return (
-        dep === id ||
-        !args.newerIds.has(dep) ||
-        (read !== undefined && oursOf(dep, read).length > 0)
-      );
-    });
+  // A record no newer deploy wrote, or one as this segment's deploy wrote it, settled either way (a
+  // copy a newer op left is a newer id's).
+  const proven = (id: string): boolean => {
+    const record = stateResources[id];
+    return (
+      record !== undefined &&
+      typeof record.physicalId === 'string' &&
+      restoredFingerprint(record) !== undefined &&
+      !args.failedOperations.some((op) => op.logicalId === id) &&
+      (!args.newerIds.has(id) || oursOf(id, record).length > 0)
+    );
+  };
   const forwardResult = (id: string): boolean => {
     const record = stateResources[id];
     const pid = record?.physicalId;
@@ -200,7 +201,7 @@ export function newerReaderHit(args: {
     if ([...(args.orphanedReaders?.values() ?? [])].some((held) => held.has(id))) return false;
     const ours = oursOf(id, record);
     const run = operations.filter((op) => op.logicalId === id);
-    if (ours.length === 0 || !run.every(undoes) || !readsOwn(id, record)) {
+    if (ours.length === 0 || !run.every(undoes)) {
       return false;
     }
     // The old copy the reversal takes back, never a held one.
@@ -265,15 +266,17 @@ export function newerReaderHit(args: {
   };
   // Only through records a newer deploy wrote and this segment leaves: any other record is the
   // older deploy's, whose own dependencies this segment's ordering already serves.
-  const unowned = new Set(
-    [...args.newerIds].filter(
-      (id) =>
-        Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id) && !forwardResult(id)
-    )
+  const walked = [...args.newerIds].filter(
+    (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
   );
+  // A forward record, held, reads its dependencies as they are: one this segment's deploy wrote is
+  // read as a rollback of that deploy alone reads it, so it is walked through, never a hit (#9767).
+  // A record a newer deploy left otherwise, or a value not settled, is a hit as from any reader.
+  const relaxed = new Set(walked.filter(forwardResult));
+  const unowned = new Set(walked.filter((id) => !relaxed.has(id)));
   const reachedFrom = new Map<string, string>();
   const queue: string[] = [];
-  for (const id of [...unowned].sort()) {
+  for (const id of walked.sort()) {
     reachedFrom.set(id, id);
     queue.push(id);
   }
@@ -281,6 +284,15 @@ export function newerReaderHit(args: {
     const id = queue.shift()!;
     const reader = reachedFrom.get(id)!;
     for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
+      if (dep !== reader && relaxed.has(id) && proven(dep)) {
+        // Only where the walk would hit or pass: what else it reads, this segment's ordering serves.
+        if ((acting.has(dep) || unowned.has(dep)) && !reachedFrom.has(dep)) {
+          reachedFrom.set(dep, reader);
+          relaxed.add(dep);
+          queue.push(dep);
+        }
+        continue;
+      }
       if (dep !== reader && acting.has(dep)) return { reader, target: dep };
       if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
       reachedFrom.set(dep, reader);
