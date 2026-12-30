@@ -477,6 +477,21 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect(managedWarnings()).toEqual([]);
   });
 
+  it('--orphan of the queue holds the older reversal of the subscription back: the rollback ends, keeping it as that deploy left it', async () => {
+    const w = world({ subOnlySecond: true });
+    const olderSub = w.segments[0]!.operations.find((op) => op.logicalId === 'Sub')!.physicalId as string;
+    const { journal, box } = install(w);
+    // Partial: Sub's reversal is held, leaving it as the older deploy left it.
+    expect(await rollback({ orphan: ['Queue'] })).toBe('PartialFailureError');
+    expect([...lines('info'), ...lines('error')].some((l) => l.includes('Not rolling back this journal segment'))).toBe(false);
+    expect(warned()).toContainEqual(expect.stringContaining('Rollback: leaving Sub as the deploy left it'));
+    expect(journal.segments).toEqual([]);
+    expect(box.saved.resources['Sub']!.physicalId).toBe(olderSub);
+    expect(w.live.has(olderSub)).toBe(true);
+    expect(box.saved.resources['Queue']!.physicalId).toContain('/q-1');
+    expect(queues(w)).toContain('q-1');
+  });
+
   it.each([
     ['re-adopted', true],
     ['re-created', false],

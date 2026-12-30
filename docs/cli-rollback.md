@@ -157,8 +157,10 @@ In order, the command does the following:
 > deploy wrote that are still in state and that the older segment does not put
 > back (an in-place revert puts its record back; a policies restore or an
 > already-reverted record only while the record still equals what the segment
-> restores; a record exactly as the older segment's own deploy left it, which
-> that segment's rollback reverses, reverts or deletes, while state and the
+> restores; a record exactly as the older segment's own deploy left it, whose
+> op in that segment is a reversal, revert or delete, even where the rollback
+> then holds that op back, and whose dependencies a newer deploy wrote are
+> also as the older segment's deploy left them, while state and the
 > journal name no other copy of it but the old copy its reversal takes back). If one of them depends, directly or through other such resources, on a
 > resource the older segment would change (revert, delete or replace), or a copy
 > a newer segment's rollback kept in AWS by policy (see

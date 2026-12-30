@@ -71,13 +71,13 @@ const hit = (
   state: Record<string, ResourceState>,
   listedCopies: ListedCopy[] = [],
   operations = ops,
-  extra: { moves?: RevisionMoves; failedOperations?: never[]; orphans?: string[] } = {}
+  extra: { moves?: RevisionMoves; failedOperations?: never[]; orphans?: string[]; newerIds?: string[] } = {}
 ) =>
   newerReaderHit({
     operations,
     failedOperations: extra.failedOperations ?? [],
     stateResources: state,
-    newerIds: new Set(['Sub']),
+    newerIds: new Set(extra.newerIds ?? ['Sub']),
     orphanLogicalIds: new Set(extra.orphans),
     moves: extra.moves ?? new Map(),
     listedCopies,
@@ -217,6 +217,25 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     ['state lists another copy of its id', forward, [{ logicalId: 'Sub', state: { physicalId: 's-2' } }]],
   ])('is a newer reader where %s', (_label, state, listed) => {
     expect(hit(state(), listed)).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where what it reads is a record a newer deploy left otherwise', () => {
+    // This segment changed only the topic's policy; a newer deploy's value is still on it, which the
+    // subscription, held, would read while this segment reverts the topic.
+    const topicPolicy: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { deletionPolicy: 'Retain' }),
+    };
+    const state = { ...forward(), Topic: rec('t-1', { properties: { TopicName: 't-1', DisplayName: 'r1' } }) };
+    expect(hit(state, [], [topicPolicy, ops[1]!], { newerIds: ['Sub', 'Topic'] })).toEqual({
+      reader: 'Sub',
+      target: 'Topic',
+    });
+    expect(hit(forward(), [], [topicPolicy, ops[1]!], { newerIds: ['Sub', 'Topic'] })).toBeUndefined();
   });
 
   it('is a newer reader where a listed row of its id names no copy', () => {

@@ -165,6 +165,27 @@ export function newerReaderHit(args: {
     row.state.physicalId === rec.physicalId &&
     row.state.resourceType === rec.resourceType &&
     deepEqual(row.state.properties, rec.properties);
+  // This segment's own ops whose result the record is, by id, type and properties.
+  const oursOf = (id: string, record: ResourceState): CompletedOperation[] =>
+    args.operations.filter(
+      (op) =>
+        op.logicalId === id &&
+        op.physicalId === record.physicalId &&
+        op.resourceType === record.resourceType &&
+        op.properties !== undefined &&
+        deepEqual(record.properties, op.properties)
+    );
+  // Held, it reads what it depends on as it is: a record a newer deploy wrote among them must be as
+  // this segment's deploy left it too.
+  const readsOwn = (id: string, record: ResourceState): boolean =>
+    stringDependencies(record.dependencies).every((dep) => {
+      const read = stateResources[dep];
+      return (
+        dep === id ||
+        !args.newerIds.has(dep) ||
+        (read !== undefined && oursOf(dep, read).length > 0)
+      );
+    });
   const forwardResult = (id: string): boolean => {
     const record = stateResources[id];
     const pid = record?.physicalId;
@@ -177,16 +198,9 @@ export function newerReaderHit(args: {
     }
     if (args.failedOperations.some((op) => op.logicalId === id)) return false;
     if ([...(args.orphanedReaders?.values() ?? [])].some((held) => held.has(id))) return false;
-    const ours = args.operations.filter(
-      (op) =>
-        op.logicalId === id &&
-        op.physicalId === pid &&
-        op.resourceType === record.resourceType &&
-        op.properties !== undefined &&
-        deepEqual(record.properties, op.properties)
-    );
+    const ours = oursOf(id, record);
     const run = operations.filter((op) => op.logicalId === id);
-    if (ours.length === 0 || !run.every(undoes)) {
+    if (ours.length === 0 || !run.every(undoes) || !readsOwn(id, record)) {
       return false;
     }
     // The old copy the reversal takes back, never a held one.
