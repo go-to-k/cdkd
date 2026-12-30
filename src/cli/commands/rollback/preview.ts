@@ -46,6 +46,7 @@ import { asIsMessage, isPasteableIdent, safeMsg } from '../../../utils/display-s
 import type { StateSetup } from '../state.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type {
+  LeftLiveReaderCopy,
   RollbackJournal,
   RollbackJournalSegment,
   RestoredRecords,
@@ -64,6 +65,8 @@ import type { RollbackOptions } from './options.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
+  copiesBeside,
+  newerRetainedCreates,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
   leftNewCopies,
@@ -139,7 +142,17 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       journal.segments.slice(s + 1),
       planStateView
     );
-    const hitBy = (ids: ReadonlySet<string>) =>
+    // What a newer segment's run keeps by policy is known only then: its Retain failed creates.
+    const mayLeave = newerRetainedCreates(
+      journal.segments.slice(s + 1).map((n) => ({
+        failedOperations: failedOpsToReplay(
+          n.failedOperations ?? [],
+          options.revertFailed === true,
+          orphanLogicalIds
+        ),
+      }))
+    );
+    const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
       newerReaderHit({
         operations: completedOps.replay,
         failedOperations: failedToReplay,
@@ -148,10 +161,12 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         orphanLogicalIds,
         moves,
         orphanedReaders,
+        ...copiesBeside(undefined, journal, segment, kept),
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
-    const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure]));
+    const newerHit =
+      sureHit ?? hitBy(newerIds, mayLeave) ?? hitBy(new Set([...newerIds, ...unsure]), mayLeave);
     if (newerHit !== undefined) {
       const refusal = newerReaderRefusal(
         newerHit,
@@ -161,7 +176,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       if (
         !undecided &&
         sureHit !== undefined &&
-        !mayYetSettle(planStateView, newerHit.reader, options.revertFailed ? popped.failed : [])
+        !(
+          newerHit.copy === undefined &&
+          mayYetSettle(planStateView, newerHit.reader, options.revertFailed ? popped.failed : [])
+        )
       ) {
         logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
         break;
@@ -544,7 +562,7 @@ export async function previewNestedChildRevert(
         newer,
         view
       );
-      const hitBy = (ids: ReadonlySet<string>) =>
+      const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
         newerReaderHit({
           operations: childOps.replay,
           failedOperations: failed.replay.get(segments[s]!) ?? [],
@@ -552,12 +570,17 @@ export async function previewNestedChildRevert(
           newerIds: ids,
           orphanLogicalIds: new Set(),
           moves: revisionMoves,
+          ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept),
         });
       const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
         planned.get(newer.timestamp)
       );
+      const mayLeave = newerRetainedCreates(
+        newer.map((n) => ({ failedOperations: failed.replay.get(n) ?? [] }))
+      );
       const sureHit = hitBy(newerIds);
-      const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure]));
+      const newerHit =
+        sureHit ?? hitBy(newerIds, mayLeave) ?? hitBy(new Set([...newerIds, ...unsure]), mayLeave);
       const undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
       const revertedNow = (journal?.segments ?? [])
         .filter((segment) => planned.has(segment.timestamp))
@@ -567,7 +590,7 @@ export async function previewNestedChildRevert(
         if (
           !undecided &&
           sureHit !== undefined &&
-          !mayYetSettle(view, newerHit.reader, revertedNow)
+          !(newerHit.copy === undefined && mayYetSettle(view, newerHit.reader, revertedNow))
         ) {
           lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;

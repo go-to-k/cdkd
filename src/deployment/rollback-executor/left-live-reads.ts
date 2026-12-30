@@ -1,13 +1,16 @@
-import type { ResourceState, StackState } from '../../types/state.js';
+import type { ResourceState, StackOrphanRecord, StackState } from '../../types/state.js';
 import {
+  mergedLeftLiveCopies,
   mergedLeftLiveReads,
   type JournalEvidence,
   type LeftLiveRead,
+  type LeftLiveReaderCopy,
 } from '../../types/rollback-journal.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
-import { leftLiveReadersOf, leftLiveReadsOf } from './replay-moved-id-cleanup.js';
+import { leftLiveCopiesOf, leftLiveReadersOf, leftLiveReadsOf } from './replay-moved-id-cleanup.js';
 import { supersededResourcesOf } from '../superseded-resources.js';
 import type { JournalSegmentKey } from './evidence-types.js';
 import type { recreatedCopiesSaver } from './revision-readers.js';
@@ -30,6 +33,66 @@ export const LEFT_LIVE_UNSAVED: [true, string, string] = [
   're-run the rollback once the state bucket accepts writes',
 ];
 
+/** A copy left in AWS that state no longer names: cdkd does not manage it any more. */
+export function unmanagedCopyLine(copy: LeftLiveReaderCopy): string {
+  return safeMsg`${copy.logicalId} (${copy.resourceType}) ${displayPhysicalId(copy.resourceType, copy.physicalId)} stays in AWS and is no longer managed by cdkd: no deploy or destroy deletes it, as with a CloudFormation Retain. While this rollback journal lasts, no older segment changes what it reads. Delete it by hand once nothing needs it.`;
+}
+
+/** The copies this run saved for `host`: each went onto a segment older than the one that left it. */
+const savedCopiesByHost = new WeakMap<object, LeftLiveReaderCopy[]>();
+
+type SegmentRef = { readonly timestamp: number; readonly runId?: string | undefined };
+
+interface JournalKept {
+  /** The orphans state keeps, which name their copies as listed rows do. */
+  orphans(): readonly StackOrphanRecord[];
+  /** Whether `segment` is the journal's oldest: its removal removes the journal, copies too. */
+  oldest(segment: SegmentRef): boolean;
+}
+
+export function journalKept(
+  base: { readonly orphans?: readonly StackOrphanRecord[] | undefined },
+  minted: readonly StackOrphanRecord[],
+  journal: () => { readonly segments: readonly SegmentRef[] } | null | undefined
+): JournalKept {
+  return {
+    orphans: () => [...(base.orphans ?? []), ...minted],
+    oldest: (s) => {
+      const first = journal()?.segments[0];
+      return first !== undefined && first.timestamp === s.timestamp && first.runId === s.runId;
+    },
+  };
+}
+
+const sameKey = (a: SegmentRef, b: SegmentRef): boolean =>
+  a.timestamp === b.timestamp && a.runId === b.runId;
+
+/**
+ * The copies left live that `segment`'s rollback must not change the reads of: those on it or on a
+ * newer segment (a pop carries them down), and those this run saved as a newer segment left.
+ */
+export function newerLeftLiveCopies(
+  host: object | undefined,
+  journal:
+    | {
+        readonly segments: readonly (SegmentRef & {
+          readonly leftLiveCopies?: readonly LeftLiveReaderCopy[] | undefined;
+        })[];
+      }
+    | undefined,
+  segment: SegmentRef
+): LeftLiveReaderCopy[] {
+  const segments = journal?.segments ?? [];
+  const at = segments.findIndex((s) => sameKey(s, segment));
+  return mergedLeftLiveCopies(
+    ...segments.slice(Math.max(at, 0)).map((s) => s.leftLiveCopies),
+    host === undefined ? [] : savedCopiesByHost.get(host)
+  );
+}
+
+const sameCopy = (a: LeftLiveReaderCopy, b: LeftLiveReaderCopy): boolean =>
+  a.logicalId === b.logicalId && a.physicalId === b.physicalId && a.resourceType === b.resourceType;
+
 export function leftLiveReadsUnsavedLine(errorText: string): string {
   return safeMsg`Could not save to the rollback journal which resources this rollback left in AWS and what they still read: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run does not know them and may delete what they read.`;
 }
@@ -42,16 +105,19 @@ export function leftLiveReadsWriter(
   backend: EvidenceBackend,
   stackName: string,
   region: string,
-  logger: { warn(line: string): void }
+  logger: { warn(line: string): void },
+  host?: object
 ): {
   /** The segment the next writes go to, with what it held when loaded. */
   at(segment: JournalSegmentKey & { leftLiveReads?: readonly LeftLiveRead[] }): void;
-  /** `false` when the journal did not take them. */
-  write(reads: readonly LeftLiveRead[]): Promise<boolean>;
+  /** `false` when the journal did not take them; `copies` go onto the segment below `at`'s. */
+  write(reads: readonly LeftLiveRead[], copies?: readonly LeftLiveReaderCopy[]): Promise<boolean>;
   held(): LeftLiveRead[];
 } {
   let at: JournalSegmentKey | undefined;
   let held: LeftLiveRead[] = [];
+  // What this writer saved onto the journal: the journal keeps them as long as it lives.
+  let heldCopies: LeftLiveReaderCopy[] = [];
   return {
     at: (segment) => {
       const { timestamp, runId } = segment;
@@ -59,12 +125,33 @@ export function leftLiveReadsWriter(
       held = mergedLeftLiveReads(segment.leftLiveReads);
     },
     held: () => held,
-    write: async (reads) => {
+    write: async (reads, copies = []) => {
       const merged = mergedLeftLiveReads(held, reads);
-      if (at === undefined || JSON.stringify(merged) === JSON.stringify(held)) return true;
+      const mergedCopies = mergedLeftLiveCopies(heldCopies, copies);
+      const newCopies = JSON.stringify(mergedCopies) !== JSON.stringify(heldCopies);
+      if (at === undefined || (JSON.stringify(merged) === JSON.stringify(held) && !newCopies)) {
+        return true;
+      }
       try {
-        await backend.addRollbackJournalEvidence(stackName, region, { leftLiveReads: merged }, at);
+        await backend.addRollbackJournalEvidence(
+          stackName,
+          region,
+          { leftLiveReads: merged, ...(newCopies && { leftLiveCopies: mergedCopies }) },
+          at
+        );
+        if (newCopies) {
+          for (const copy of mergedCopies.filter((c) => !heldCopies.some((h) => sameCopy(h, c)))) {
+            logger.warn(unmanagedCopyLine(copy));
+          }
+        }
         held = merged;
+        heldCopies = mergedCopies;
+        if (host !== undefined && newCopies) {
+          savedCopiesByHost.set(
+            host,
+            mergedLeftLiveCopies(savedCopiesByHost.get(host), mergedCopies)
+          );
+        }
         return true;
       } catch (error) {
         logger.warn(leftLiveReadsUnsavedLine(displaySafe(describeAwsFailure(error).detail)));
@@ -89,13 +176,16 @@ export function withLeftLiveReads(
     logger: { warn(line: string): void };
     host: Pick<StackState, 'supersededResources'>;
     stateResources: Record<string, ResourceState>;
+    /** What the run's journal and state keep beside the records (`journalKept`). */
+    kept?: JournalKept;
   },
   declined: () => boolean,
   onUnsaved: () => void
 ): EvidenceSaver & {
   saveReads(leaving?: boolean | ((logicalId: string) => boolean)): Promise<boolean>;
 } {
-  const writer = leftLiveReadsWriter(backend, run.stackName, run.region, run.logger);
+  const writer = leftLiveReadsWriter(backend, run.stackName, run.region, run.logger, run.host);
+  let target: JournalSegmentKey | undefined;
   const saveReads = (
     leaving: boolean | ((logicalId: string) => boolean) = false
   ): Promise<boolean> =>
@@ -107,14 +197,24 @@ export function withLeftLiveReads(
             run.stateResources,
             supersededResourcesOf(run.host),
             leaving
-          )
+          ),
+          // Saved as a journal entry leaves: until then a re-run seeds the copy from it again.
+          leaving === false || (target !== undefined && run.kept?.oldest(target) === true)
+            ? []
+            : leftLiveCopiesOf(
+                leftLiveReadersOf(run.host),
+                run.stateResources,
+                [...supersededResourcesOf(run.host), ...(run.kept?.orphans() ?? [])],
+                leaving
+              )
         );
   return {
     ...evidence,
     saveReads,
-    replaying: (moves, target) => {
-      evidence.replaying(moves, target);
-      writer.at(target as JournalSegmentKey & { leftLiveReads?: readonly LeftLiveRead[] });
+    replaying: (moves, segment) => {
+      evidence.replaying(moves, segment);
+      target = segment as JournalSegmentKey;
+      writer.at(segment as JournalSegmentKey & { leftLiveReads?: readonly LeftLiveRead[] });
     },
     save: async () => {
       await evidence.save();

@@ -1,4 +1,8 @@
-import type { HeldCopies, RestoredRecords } from '../../types/rollback-journal.js';
+import type {
+  HeldCopies,
+  LeftLiveReaderCopy,
+  RestoredRecords,
+} from '../../types/rollback-journal.js';
 
 export interface RollbackEvidenceWriter {
   addRollbackJournalEvidence(
@@ -27,6 +31,7 @@ export interface JournalPopper {
     moves?: Record<string, Record<string, string>>,
     regeneratedSecrets?: Iterable<string>,
     heldCopies?: HeldCopies,
-    restored?: RestoredRecords
+    restored?: RestoredRecords,
+    leftLiveCopies?: readonly LeftLiveReaderCopy[]
   ): Promise<number>;
 }

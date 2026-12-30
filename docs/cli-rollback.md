@@ -158,7 +158,10 @@ In order, the command does the following:
 > back (an in-place revert puts its record back; a policies restore or an
 > already-reverted record only while the record still equals what the segment
 > restores). If one of them depends, directly or through other such resources, on a
-> resource the older segment would change (revert, delete or replace), the segment is
+> resource the older segment would change (revert, delete or replace), or a copy
+> a newer segment's rollback kept in AWS by policy (see
+> [DeletionPolicy on a rolled-back CREATE](#deletionpolicy-on-a-rolled-back-create))
+> reads one, the segment is
 > refused (`ROLLBACK_SEGMENT_READ_BY_NEWER`): nothing in it runs, the journal is
 > kept and the run exits 2. `cdkd deploy` re-converges the stack and its success
 > clears the journal; in a nested stack, re-deploy the top-level stack.
@@ -275,6 +278,20 @@ The plan says which of these will happen before you confirm.
 
 The same table applies to the delete of a CREATE that failed partway, on every
 path that deletes one.
+
+A copy a rollback leaves in AWS because of the template's `DeletionPolicy` or
+`UpdateReplacePolicy` (for example a failed replacement kept by `Retain`) that
+state no longer names is no longer managed by cdkd: no deploy or destroy deletes
+it. The rollback names it in a warning, and the rollback journal keeps it on the
+next older segment while the journal lasts. An older segment whose rollback
+would change anything that copy reads (revert, delete or replace) is refused
+(exit `2`, nothing changed), on that run and on any re-run; `cdkd deploy`
+converges the stack. A copy with no recorded reads holds every older segment
+that acts on anything. A copy a failure or `--orphan` left is not kept this way:
+the rollback keeps the copy it reads instead, as before. Delete the copy by hand
+once nothing needs it. A journal that holds such a copy is written at
+`journalVersion` 2, which a cdkd older than this one refuses with an upgrade
+message.
 
 ### Edge cases
 

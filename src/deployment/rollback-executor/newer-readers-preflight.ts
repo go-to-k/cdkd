@@ -2,7 +2,11 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import type { ResourceState } from '../../types/state.js';
+import type { LeftLiveReaderCopy } from '../../types/rollback-journal.js';
+import { newerLeftLiveCopies } from './left-live-reads.js';
 import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
@@ -72,6 +76,8 @@ export interface NewerReaderHit {
   reader: string;
   /** The id this segment's rollback acts on, which `reader` reaches. */
   target: string;
+  /** Set when `reader` is a copy a newer segment's rollback left in AWS and state names nowhere. */
+  copy?: { physicalId: string; resourceType: string };
 }
 
 /**
@@ -91,9 +97,12 @@ export function newerReaderHit(args: {
   moves: RevisionMoves;
   /** This run's `--orphan` readers (`orphanReaders`): what each reads every segment holds. */
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The copies a policy left live that this segment must not change the reads of (`copiesBeside`). */
+  leftLive?: readonly LeftLiveReaderCopy[];
 }): NewerReaderHit | undefined {
   const { stateResources } = args;
-  if (args.newerIds.size === 0) return undefined;
+  const leftLive = args.leftLive ?? [];
+  if (args.newerIds.size === 0 && leftLive.length === 0) return undefined;
   // Listed copies matter only when a step notes a re-created copy, which classifying never does.
   const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
@@ -120,16 +129,36 @@ export function newerReaderHit(args: {
       );
     });
   const acting = new Map<string, Exclude<Act, 'none'>>();
-  const note = (id: string, act: Act) => {
+  // What a copy outside state may read: any act that sends AWS a call (a policy restore sends none).
+  const sending = new Set<string>();
+  const note = (id: string, act: Act, sends = act !== 'none') => {
     if (act !== 'none') acting.set(id, acting.get(id) === 'change' ? 'change' : act);
+    if (sends) sending.add(id);
   };
-  for (const op of operations) note(op.logicalId, ACT[verdictOf(op)]);
+  for (const op of operations) {
+    const verdict = verdictOf(op);
+    note(op.logicalId, ACT[verdict], ACT[verdict] !== 'none' && verdict !== 'restore-policies');
+  }
   // The failed-op pass takes no `--orphan` hold: its drop counts as a change, which none stops.
   for (const op of args.failedOperations) {
     const act = ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)];
     note(op.logicalId, act === 'drop' ? 'change' : act);
   }
-  if (acting.size === 0) return undefined;
+  // A copy a template's policy kept, which no deploy or destroy will touch again, reads by id
+  // whatever this segment's ops would move or change: none of it may change here. Unknown reads
+  // may be any.
+  for (const copy of [...leftLive].sort((a, b) => (a.physicalId < b.physicalId ? -1 : 1))) {
+    const reads = copy.readsUnknown === true ? [...sending] : (copy.reads ?? []);
+    const target = [...reads].sort().find((id) => id !== copy.logicalId && sending.has(id));
+    if (target !== undefined) {
+      return {
+        reader: copy.logicalId,
+        target,
+        copy: { physicalId: copy.physicalId, resourceType: copy.resourceType },
+      };
+    }
+  }
+  if (acting.size === 0 || args.newerIds.size === 0) return undefined;
   // `orphanReaders` keeps a copy from being dropped, never from a change: an `--orphan` reader is
   // left out only while every act on what it reads here is a drop the run holds.
   const heldForOrphan = (id: string): boolean => {
@@ -168,17 +197,57 @@ export function newerReaderHit(args: {
   return undefined;
 }
 
+/**
+ * The copies a policy left live that `segment`'s rollback must not change the reads of: those the
+ * journal holds on it or a newer segment, those this run saved as a newer one left (`host`'s), and
+ * `kept`, the ones a plan predicts newer segments leave.
+ */
+export function copiesBeside(
+  host: object | undefined,
+  journal: Parameters<typeof newerLeftLiveCopies>[1],
+  segment: { readonly timestamp: number; readonly runId?: string | undefined },
+  kept: readonly LeftLiveReaderCopy[] = []
+): { leftLive: LeftLiveReaderCopy[] } {
+  return { leftLive: [...newerLeftLiveCopies(host, journal, segment), ...kept] };
+}
+
+/** An id no AWS record carries, as no copy's needle can match it, for a copy of unknown id. */
+const unknownCopy = (logicalId: string): string => `(unknown copy of ${logicalId})`;
+
+/** The failed creates of `segments` their run keeps by `DeletionPolicy: Retain`, with their reads. */
+export function newerRetainedCreates(
+  segments: readonly { readonly failedOperations?: readonly FailedOperation[] | undefined }[]
+): LeftLiveReaderCopy[] {
+  return segments.flatMap((segment) =>
+    (segment.failedOperations ?? [])
+      .filter(
+        (op) =>
+          op.changeType === 'CREATE' &&
+          effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
+            'Retain'
+      )
+      .map((op) => ({
+        logicalId: op.logicalId,
+        physicalId: op.physicalId ?? unknownCopy(op.logicalId),
+        resourceType: op.resourceType,
+        ...(Array.isArray(op.reads) ? { reads: [...op.reads] } : { readsUnknown: true as const }),
+      }))
+  );
+}
+
 export function newerReaderRefusal(
   hit: NewerReaderHit,
   stackName: string,
   nestedChild: boolean
 ): CdkdError {
+  const reader =
+    hit.copy === undefined
+      ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}, which this segment's rollback would change while that newer resource may still read what the newer deploy left. `
+      : safeMsg`the copy of ${shownLogicalId(hit.reader)} at ${displayPhysicalId(hit.copy.resourceType, hit.copy.physicalId)}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads ${shownLogicalId(hit.target)}, which this segment's rollback would change. `;
   return markNonRetryable(
     new CdkdError(
-      safeMsg`Not rolling back this journal segment: ${shownLogicalId(hit.reader)}, which a newer ` +
-        safeMsg`deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}, ` +
-        `which this segment's rollback would change while that newer resource may still read ` +
-        `what the newer deploy left. Nothing was changed, and no older segment was replayed. ` +
+      `Not rolling back this journal segment: ${reader}` +
+        `Nothing was changed, and no older segment was replayed. ` +
         (nestedChild
           ? `Re-deploy the top-level stack to converge it; its success sets the journal aside.`
           : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge ` +

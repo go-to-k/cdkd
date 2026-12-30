@@ -109,6 +109,7 @@ export function rollbackStepSaves(
   // Another process wrote the record: no later step writes over it.
   let declined = false;
   let readsUnsaved = false;
+  let last: RollbackProgress | undefined;
   // No segment to note what it left live on: an older segment's re-run would not know it.
   const declineUnjournaled = (progress: RollbackProgress): void => {
     if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
@@ -135,8 +136,11 @@ export function rollbackStepSaves(
     }),
     readsUnsaved: () => readsUnsaved,
     flushReads: async (progress) => {
+      last = progress;
       if (evidence === undefined) declineUnjournaled(progress);
     },
+    // Read at the pop, after the last step: a step's copy may still be put back or deleted.
+    leftCopies: () => (evidence === undefined ? [] : (last?.leftLiveCopies?.() ?? [])),
     save: async (progress) => {
       declineUnjournaled(progress);
       if (declined) return false;

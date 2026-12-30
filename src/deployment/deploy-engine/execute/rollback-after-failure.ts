@@ -429,7 +429,8 @@ export async function rollbackFailedDeploy(
           ownRunMarked,
           rollbackRegeneratedSecrets,
           rollbackSteps?.savedReads?.(),
-          restoredRecords()
+          restoredRecords(),
+          rollbackSteps?.leftCopies?.()
         )
       );
     }
@@ -462,7 +463,8 @@ export async function rollbackFailedDeploy(
             ownRunMarked,
             rollbackRegeneratedSecrets,
             rollbackSteps?.savedReads?.(),
-            restoredRecords()
+            restoredRecords(),
+            rollbackSteps?.leftCopies?.()
           )
         );
       }
