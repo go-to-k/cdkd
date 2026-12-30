@@ -121,6 +121,14 @@ cdkd deploy ConsumerStack     # the consumer no longer records the import
 cdkd destroy ProducerStack    # now succeeds
 ```
 
+Inlining the same value works even when no resource needs an update. For
+that shortcut, cdkd must be able to rule out the old import in the consumer's
+template. For example, an unresolved import name, a nested stack or a
+cross-region reference can keep the producer protected until a successful
+consumer deploy with resource changes. This can also happen after a resource
+was removed, renamed or moved, or on an older stack without an instance ID.
+After a move, deploy the destination first so it records the imports it uses.
+
 ### Do not use `cdkd state orphan` for this
 
 `cdkd state orphan ConsumerStack` would also clear the refusal, but at too

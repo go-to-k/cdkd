@@ -362,6 +362,9 @@ BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry expor
 # import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks;
 # #9308: the producer deploy, D-mark-after and D-renew-drops: wrong orderings).
 CI_CONFIGS="$CI_CONFIGS import-destroy-race/I import-destroy-race/D"
+# #9724: a producer scan after its consumer inlined the imported value.
+CI_CONFIGS="$CI_CONFIGS import-destroy-race/R-deploy import-destroy-race/R-destroy"
+BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/R-prefix:ScanMatchesReads"
 BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/D-prefix:NoImportOfRetiredExport import-destroy-race/D-mark-after:NoImportOfRetiredExport import-destroy-race/D-renew-drops:NoImportOfRetiredExport"
 BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/I-prefix:NoImportOfDestroyedProducer import-destroy-race/I-lock-only:NoImportOfDestroyedProducer import-destroy-race/I-concurrent:NoImportOfDestroyedProducer import-destroy-race/I-skip-listed:NoImportOfDestroyedProducer"
 

@@ -14,6 +14,10 @@
    name when C reads it, and a `deploy` lock alone says nothing, so C ends
    holding an import of an export that no longer exists.
 
+   go-to-k/cdkd#9724 (RefreshSpec). C inlines the value it used to import,
+   with no resource diff. P runs alone after C. A stale row in C's record
+   still blocks both P's deploy and its destroy (UnionSpec).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/import-producer-recheck.ts
      src/deployment/deploy-engine/execute.ts
@@ -56,6 +60,12 @@
                  (main, renewal.ts#doRenewLock spreads the held body) keeps
                  the names.
      Crash       the producer dies holding the lock, which then expires.
+     Refresh     no-change.ts#deployWithoutChanges: decide whether to save
+                 and which reads to persist (priorReadsForNoChange).
+                 One import key at a time, a
+                 readable active consumer, no other blockers. A partial
+                 save includes a failed run's union. A failed write that
+                 never lands leaves the old record outside this transition.
 
    Assumptions: one import, one producer run, consumer deploys run one at a
    time; a refused consumer deploy is rolled back and keeps the import
@@ -76,8 +86,7 @@ VARIABLES c, p, record, exported, locked, marked, listed, sawLock, sawRecord
 
 vars == <<c, p, record, exported, locked, marked, listed, sawLock, sawRecord>>
 
-Init ==
-  /\ c = "start"
+InitialRecords ==
   /\ p = "idle"
   /\ record = TRUE
   /\ exported = TRUE
@@ -86,6 +95,8 @@ Init ==
   /\ listed \in BOOLEAN
   /\ sawLock = "unread"
   /\ sawRecord = "unread"
+
+Init == InitialRecords /\ c = "start"
 
 \* ---- consumer deploy ----------------------------------------------------
 
@@ -207,5 +218,34 @@ NoImportOfDestroyedProducer == ~(c = "done" /\ p = "destroyed")
 \* Nor of an export its producer's run removed, by a destroy or a deploy.
 NoImportOfRetiredExport ==
   ~(c = "done" /\ p \in {"destroyed", "deployed", "crashed"} /\ ~(record /\ exported))
+
+\* ---- producer scan after a consumer refresh (#9724) ----------------------
+
+\* Absence needs positive evidence from the template. Unresolved names,
+\* nested templates and carried outputs all count as uncertain. A read
+\* during resolution always wins, independently of the template evidence.
+RefreshInit ==
+  /\ InitialRecords
+  /\ c \in [old : {listed}, read : BOOLEAN, evidence : {"absent", "named", "uncertain"},
+           complete : BOOLEAN, otherSave : BOOLEAN, finished : {FALSE}]
+
+Refresh(prune) ==
+  /\ ~c.finished
+  /\ LET remove == prune /\ listed /\ c.complete /\ c.evidence = "absent" /\ ~c.read
+         save == c.otherSave \/ (c.read /\ ~listed) \/ remove
+     IN listed' = IF save THEN (listed /\ ~remove) \/ c.read ELSE listed
+  /\ c' = [c EXCEPT !.finished = TRUE]
+  /\ UNCHANGED <<p, record, exported, locked, marked, sawLock, sawRecord>>
+
+RefreshNext(prune) ==
+  \/ Refresh(prune)
+  \/ c.finished /\ (Lock \/ MarkBefore \/ Scan \/ Delete \/ Drop \/ Release)
+
+RefreshSpec == RefreshInit /\ [][RefreshNext(TRUE)]_vars
+UnionSpec == RefreshInit /\ [][RefreshNext(FALSE)]_vars
+
+ScanMatchesReads ==
+  p \in {"scanned", "refusing"} =>
+    ((p = "refusing") = (c.read \/ (c.old /\ (~c.complete \/ c.evidence # "absent"))))
 
 =============================================================================
