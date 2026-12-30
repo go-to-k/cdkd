@@ -967,7 +967,7 @@ if [ "${CONNECT_MARKS}" != "[[],[]]" ]; then
 fi
 connect_live() {
   aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${CONNECT_SERVICE_NAME}" --region "${REGION}" \
-    --query 'services[0].deployments[0].serviceConnectConfiguration' --output json
+    --query "services[0].deployments[?status=='PRIMARY'] | [0].serviceConnectConfiguration" --output json
 }
 connect_port() {
   connect_live | jq -r '.services[0].clientAliases[0].port'

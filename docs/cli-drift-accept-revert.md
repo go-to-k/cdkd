@@ -197,7 +197,9 @@ What to do for each:
   next `cdkd deploy` sends your app's value again (`--dry-run` marks nothing).
   An entry the deploy left in place in a list it changed, such as a managed
   policy or a security group rule added outside cdkd, does not count as not
-  shown, so the revert removes it.
+  shown, so the revert removes it. Neither does a member AWS filled into a list
+  entry that your last template did not set, nor a KMS alias AWS answers with
+  its key: the revert asks KMS which key the alias names.
   The line can also say that an earlier failed update left a property
   unsettled and cdkd could not read it from AWS. Then nothing is sent for the
   whole resource and its marks stay. Run `--revert` again once cdkd can read it.

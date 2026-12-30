@@ -1243,6 +1243,13 @@ if [ "${P3D2_MARKS}" != "[[],[]]" ]; then
 fi
 aws emr modify-cluster-attributes --cluster-id "${CID_P3D}" --region "${REGION}" --unhealthy-node-replacement \
   || { echo "FAIL [9815]: modify-cluster-attributes on ${CID_P3D} failed" >&2; exit 1; }
+P3D2_OOB="$(aws emr describe-cluster --cluster-id "${CID_P3D}" --region "${REGION}" \
+  --query 'Cluster.UnhealthyNodeReplacement' --output text)" \
+  || { echo "FAIL [9815]: DescribeCluster ${CID_P3D} failed" >&2; exit 1; }
+if [ "${P3D2_OOB}" != "True" ]; then
+  echo "FAIL [9815]: the out-of-band UnhealthyNodeReplacement did not land (${P3D2_OOB}); the revert below would be vacuous" >&2
+  exit 1
+fi
 P3D2_LOG="$(mktemp)"
 P3D2_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \

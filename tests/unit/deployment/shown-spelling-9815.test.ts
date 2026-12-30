@@ -4,7 +4,12 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { markUnappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
-import { withoutFilledInEntries } from '../../../src/deployment/aws-filled-members.js';
+import { droppedMembers, withoutFilledInEntries } from '../../../src/deployment/aws-filled-members.js';
+import {
+  sentValueComparator,
+  sentValueUnheld,
+  unsettledAfterUpdate,
+} from '../../../src/deployment/unsettled-convergence.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -22,6 +27,8 @@ async function capture(args: {
   read: Bag;
   kept?: Bag;
   marks?: string[];
+  /** More of the earlier record. */
+  prior?: Partial<ResourceState>;
 }): Promise<ResourceState> {
   const real = args.provider ?? realAws.getProviderFor({ resourceType: args.type }).provider;
   // Neither may be asked: that is an AWS call.
@@ -40,6 +47,7 @@ async function capture(args: {
     properties: args.previous,
     observedProperties: args.before,
     ...(args.marks && { sentUnshownKeys: args.marks }),
+    ...args.prior,
   } as ResourceState;
   await markUnappliedSentKeys(
     { warn: () => {} },
@@ -113,7 +121,8 @@ describe('the read of a real deploy (go-to-k/cdkd#9815)', () => {
     expect(applied.observedProperties).toEqual(value(2, true));
     const stale = await capture({ ...states, read: value(1, true) });
     const key = Object.keys(value(1))[0]!;
-    expect([...(stale.sentUnshownKeys ?? []), ...(stale.unsettledProperties ?? [])]).toEqual([key]);
+    // Proven, though the read before the write shows the filled member too.
+    expect(stale.unsettledProperties).toEqual([key]);
   });
 
   it('names a Service Connect alias name the template dropped', async () => {
@@ -249,6 +258,167 @@ describe('a member only AWS shows in a list entry', () => {
   });
 });
 
+describe('what the earlier record says of a member only AWS shows', () => {
+  const plain = {} as ResourceProvider;
+  const list = (Size: number, more: Bag = {}): Bag => ({ Setting: [{ Id: 'x', Size, ...more }] });
+  const X = { Extra: 'v' };
+  const unsettled = { unsettledProperties: ['Setting'] };
+  const extra = droppedMembers([list(1, X)['Setting']], list(2)['Setting']);
+  const dropped = { unsettledItems: { 'Setting.dropped': extra } };
+
+  it.each<[string, { before?: Bag; previous?: Bag; prior?: Partial<ResourceState> }, boolean]>([
+    ['settled: nobody named it', {}, false],
+    ['settled: the property is new', { previous: {}, before: {} }, false],
+    ['the property is new and AWS had it before', { previous: {}, before: list(1, X) }, true],
+    [
+      'the property is new and the read before was missed',
+      { previous: {}, before: {}, prior: { observedCaptureMissed: true } },
+      true,
+    ],
+    ['unsettled: the baseline lacks it', { before: list(1), prior: unsettled }, true],
+    ['unsettled: the baseline has it', { before: list(1, X), prior: unsettled }, false],
+    [
+      'unsettled: the baseline has it, and a failed update dropped it',
+      { before: list(1, X), prior: { ...unsettled, ...dropped } },
+      true,
+    ],
+  ])('%s', async (_what, given, named) => {
+    const record = await capture({
+      type: 'Test::Earlier::Entry',
+      provider: plain,
+      previous: list(1),
+      before: list(1, X),
+      sent: list(2),
+      read: list(2, X),
+      ...given,
+    });
+    const marks = [...(record.sentUnshownKeys ?? []), ...(record.unsettledProperties ?? [])];
+    expect(marks.includes('Setting')).toBe(named);
+  });
+
+  it.each<[string, Bag, Bag, Map<string, ReadonlySet<string>> | undefined, boolean]>([
+    ['the baseline shows it', list(1, X), list(1), undefined, false],
+    ['the baseline lacks it', list(1), list(1), undefined, true],
+    ['the record names it', list(1, X), list(1, X), undefined, true],
+    [
+      'a failed update dropped it',
+      list(1, X),
+      list(1),
+      new Map([['Setting.dropped', new Set(extra)]]),
+      true,
+    ],
+  ])('the settle check after an update: %s', async (_what, before, recorded, items, kept) => {
+    const names = await unsettledAfterUpdate({
+      provider: {
+        readCurrentState: () => Promise.resolve(list(2, X)),
+      } as unknown as ResourceProvider,
+      resourceType: 'Test::Earlier::Entry',
+      physicalId: 'p-1',
+      logicalId: 'R',
+      names: new Set(['Setting']),
+      desired: list(2),
+      recordedProperties: recorded,
+      restoredObserved: before,
+      attemptedItems: items,
+    } as Parameters<typeof unsettledAfterUpdate>[0]);
+    expect(names).toEqual(kept ? ['Setting'] : []);
+  });
+
+  it('an unsettled key is not settled by a drift fold', async () => {
+    const entry = (Name: string, Size: number): Bag => ({ Setting: { Name, Size } });
+    const states = { type: 'Test::Earlier::Fold', provider: folding, previous: entry('b', 1) };
+    const args = { ...states, before: entry('b', 1), sent: entry('A', 2), read: entry('a', 2) };
+    expect((await capture(args)).sentUnshownKeys).toBeUndefined();
+    const record = await capture({ ...args, prior: unsettled });
+    const marks = [...(record.sentUnshownKeys ?? []), ...(record.unsettledProperties ?? [])];
+    expect(marks).toContain('Setting');
+  });
+
+  it('a member the send leaves out was still declared', async () => {
+    const drops = {
+      canonicalizeDesiredProperties: (_type: string, bag: Bag): Bag => ({
+        ...bag,
+        Setting: bag['Setting'].map(({ Extra: _left, ...rest }: Bag) => rest),
+      }),
+      canonicalizeDriftProperties: folding.canonicalizeDriftProperties,
+    } as unknown as ResourceProvider;
+    const type = 'Test::Earlier::Desired';
+    const own = (Size: number, Name: string, more: Bag = {}): Bag => list(Size, { Name, ...more });
+    const desired = own(2, 'a', { Extra: 'mine' });
+    const cmp = await sentValueComparator(drops, type, 'p-1', desired);
+    const sent = own(2, 'a');
+    const sides = { named: [own(1, 'a')['Setting']], before: undefined, beforeRead: true };
+    const unheld = (read: Bag, from = sent): boolean =>
+      sentValueUnheld(cmp, 'Setting', desired, from, read, 'p-1', { ...sides, unsettled: false });
+    // AWS holds another value of the declared member, and then only another spelling of the name.
+    expect(unheld(own(2, 'a', { Extra: 'v' }))).toBe(true);
+    expect(unheld(own(2, 'A'))).toBe(true);
+  });
+
+  it('pairs a member the send leaves out by entry where AWS reorders the list', async () => {
+    const provider = { getDriftUnorderedPaths: () => ['Setting'] } as unknown as ResourceProvider;
+    const other = { Id: 'y', Size: 2 };
+    const desired = { Setting: [{ Id: 'x', Size: 2, Extra: 'mine' }, other] };
+    const sent = { Setting: [{ Id: 'x', Size: 2 }, other] };
+    const read = { Setting: [other, { Id: 'x', Size: 2, ...X }] };
+    const cmp = await sentValueComparator(provider, 'Test::Earlier::Desired', 'p-1', desired);
+    const previous = [{ Id: 'x', Size: 1 }, other];
+    const sides = { named: [previous], before: previous, beforeRead: true, unsettled: false };
+    expect(sentValueUnheld(cmp, 'Setting', desired, sent, read, 'p-1', sides)).toBe(true);
+    expect(sentValueUnheld(cmp, 'Setting', sent, sent, read, 'p-1', sides)).toBe(false);
+  });
+});
+
+describe('an EMR group whose spelling AWS changes', () => {
+  const scaling = (count: number, cooldown?: number | string): Bag => ({
+    Constraints: { MinCapacity: 1, MaxCapacity: count },
+    Rules: [
+      {
+        Name: 'r',
+        Action: {
+          SimpleScalingPolicyConfiguration: {
+            ScalingAdjustment: 1,
+            ...(cooldown !== undefined && { CoolDown: cooldown }),
+          },
+        },
+        Trigger: { CloudWatchAlarmDefinition: { MetricName: 'm', Period: 300, Threshold: 1 } },
+      },
+    ],
+  });
+  const cluster = (size: number, devices: Bag[], policy: Bag): Bag => ({
+    Instances: {
+      TaskInstanceGroups: [
+        {
+          Name: 't',
+          InstanceCount: size,
+          EbsConfiguration: { EbsBlockDeviceConfigs: devices },
+          AutoScalingPolicy: policy,
+        },
+      ],
+    },
+  });
+  const spec = { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 } };
+  const sent = (n: number): Bag => cluster(n, [{ ...spec, VolumesPerInstance: 2 }], scaling(n));
+  const shown = (n: number): Bag => cluster(n, [spec, spec], scaling(n));
+
+  it('one device per volume is the count sent, and a stale read is not', async () => {
+    const states = { type: EMR, previous: sent(1), before: shown(1), sent: sent(2) };
+    const applied = await capture({ ...states, read: shown(2) });
+    expect([applied.sentUnshownKeys, applied.unsettledProperties]).toEqual([undefined, undefined]);
+    const stale = await capture({ ...states, read: shown(1) });
+    expect(stale.unsettledProperties).toEqual(['Instances']);
+  });
+});
+
+it('keeps the note of a deploy with no provider to read with', async () => {
+  const base = { physicalId: 'p-1', resourceType: 'Test::A', attributes: {}, dependencies: [] };
+  const bags = { properties: { Setting: 2 }, observedProperties: { Setting: 1 } };
+  const record = { ...base, ...structuredClone(bags) } as ResourceState;
+  const prior = { ...base, ...bags, sentUnshownKeys: ['Setting'] } as ResourceState;
+  await markUnappliedSentKeys({ warn: () => {} }, undefined, 'R', record, prior, { Setting: 2 });
+  expect(record.sentUnshownKeys).toEqual(['Setting']);
+});
+
 describe('list entries', () => {
   const group = (Name: string, more: Bag = {}): Bag => ({ Name, InstanceCount: 1, ...more });
   const groups = (...of: Bag[]): Bag => ({ Instances: { TaskInstanceGroups: of } });
@@ -369,6 +539,7 @@ const PAIR_FOLDS: Record<string, string> = {
   EMRClusterProvider: 'per-side hook; the rest are filled-in members',
   FSxFileSystemProvider: 'completes an older baseline',
   FirehoseProvider: 'completes an older baseline',
+  GlueJobProvider: 'covers members the template leaves out, which no update compares',
   GlueProvider: 'copies a member no read returns',
   LambdaEventSourceMappingProvider: 'completes an older baseline',
   LambdaFunctionProvider: 'completes an older baseline; a KMS alias is looked up by drift --revert',

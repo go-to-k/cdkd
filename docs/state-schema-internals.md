@@ -1995,7 +1995,7 @@ both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
 A member only AWS shows inside a list entry (a default it filled in) does not
-put a key in `sentUnshownKeys`, unless an earlier template named that member or
+put a key in `sentUnshownKeys`, unless the last template named that member or
 AWS showed it before cdkd set the property. An entry also survives a deploy that
 does not send the key, while the baseline is still the read taken after the
 earlier write and AWS shows another value (issue
