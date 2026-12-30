@@ -1,6 +1,7 @@
 /** Text around a masked value inside a nested stack, after a rollback that could not put it back. */
 import { createHash } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { LockManager } from '../../../src/state/lock-manager.js';
 import { HANDLER, SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
 
 const SECRET = 'QZXWfirst9738';
@@ -341,6 +342,7 @@ it('a nested stack that a failed deploy left unfinished still refuses the deploy
 /** Masked values that no run gives again, though no other stack holds them: a handler answered them once. */
 type Lacking =
   | 'an import, beside a resource it would replace'
+  | 'an import that an output gives, read by a new resource'
   | 'an attribute that this deploy gives again'
   | 'an attribute'
   | 'an attribute, beside the Ref'
@@ -364,18 +366,20 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
     Properties: { ServiceToken: HANDLER, ...(again && { Ask: `ask-${attempt}` }) },
   };
   const answered = { 'Fn::GetAtt': ['Source', 'Secret'] };
-  const inside = lacking === 'an output, read by a new resource';
+  const inside = lacking.includes('read by a');
+  const imported = lacking.startsWith('an import that');
   const C = {
-    Parameters: producer['Parameters'],
+    Parameters: { ...(producer['Parameters'] as Json), ...(imported && { G: secret }) },
     Resources: {
       T: service('source', { 'Fn::Join': ['', [text, { Ref: 'Secret' }]] }),
       ...(inside && { Source }),
     },
     Outputs: { Key: key, Pub: { Value: 'published' },
-      ...(inside && { Answer: { Value: answered } }),
+      ...(inside && { Answer: { Value: imported ? { 'Fn::ImportValue': 'mask-key' } : answered } }),
     },
   };
-  const Resources: Json = { C: nested(C) };
+  const Resources: Json = { C: nested(C, imported ? { G: output('A') } : {}) };
+  if (imported) Resources['A'] = nested(nestedProducer);
   if (lacking === 'an import, beside a resource it would replace') {
     Resources['Named'] = service(output('C', 'Pub') as never, 'x');
     Resources['L'] = service('inner', 'x', {}, [{ Ref: 'Named' }, { 'Fn::ImportValue': 'mask-key' }]);
@@ -399,7 +403,9 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
     Resources['New'] = service('new', output('C', 'Answer'), { DependsOn: ['Early'] });
   }
   Resources['Last'] = service('last', `a${attempt % 2}`, { DependsOn });
-  world.writeApp({ P: producer, R: { Resources } } as never, files as never, ['P', 'R'] as never);
+  // Its removal has the checks look for importers.
+  const Outputs = attempt === 2 ? {} : { Old: { Value: 'old', Export: { Name: 'old-export' } } };
+  world.writeApp({ P: producer, R: { Resources, Outputs } } as never, files as never, ['P', 'R'] as never);
 }
 
 it.each<Lacking>([
@@ -407,6 +413,7 @@ it.each<Lacking>([
   'a nested stack given another value',
   'an output, read by a new resource',
   'an import, beside a resource it would replace',
+  'an import that an output gives, read by a new resource',
 ])(
   'a nested stack is not run to put a value back where the deploy lacks %s',
   { timeout: 60_000 },
@@ -423,14 +430,17 @@ it.each<Lacking>([
     expect(passwordOf('source')).toBe(`two-${SECRET}`);
     world.sent.splice(0);
     publishLacking(lacking, 'one-', 2);
+    const listed = vi.spyOn(LockManager.prototype, 'listRetiringExports');
     for (const _ of [1, 2]) {
+      listed.mockClear();
       const { exitCode, lines } = await deploy('R', '--exclusively');
       const log = lines.join('\n');
       expect(log).toContain('C: its resources may still hold');
-      if (lacking === 'an output, read by a new resource') {
+      if (lacking.includes('read by a')) {
         expect(exitCode).toBe(1);
         expect(log).toContain('New reads C.Outputs.Answer');
         expect(world.sent).toEqual([]);
+        expect(listed).not.toHaveBeenCalled();
         continue;
       }
       expect(exitCode).toBe(0);
@@ -454,9 +464,30 @@ it.each<Lacking>(['an attribute, beside the Ref', 'an attribute that this deploy
   world.refused.clear();
   world.sent.splice(0);
   publishLacking(lacking, 'one-', 2);
+    const listed = vi.spyOn(LockManager.prototype, 'listRetiringExports');
+    listed.mockClear();
   const { exitCode, lines } = await deploy('R', '--exclusively');
   expect(exitCode).toBe(0);
   expect(lines.join('\n')).not.toContain('may still hold');
   expect(passwordOf('source')).toBe(`one-${SECRET}`);
+    // A trial of the plan writes no lock.
+    expect(listed).toHaveBeenCalledTimes(1);
 }
 );
+
+it('a new reader of an import that a nested stack gives is refused before anything is sent', { timeout: 60_000 }, async () => {
+  const lacking = 'an import that an output gives, read by a new resource';
+  world = new TwinWorld();
+  world.answer = () => ({});
+  const deploy = (...args: string[]) => world.run('deploy', [...args, '--yes']);
+  publishLacking(lacking, 'one-', 0);
+  expect((await deploy('--all')).exitCode).toBe(0);
+  world.sent.splice(0);
+  publishLacking(lacking, 'one-', 2);
+  const { exitCode, lines } = await deploy('R', '--exclusively');
+  expect(exitCode).toBe(1);
+  expect(lines.join('\n')).toContain('New reads C.Outputs.Answer');
+  expect(world.sent).toEqual([]);
+  expect((await deploy('--all')).exitCode).toBe(0);
+  expect(passwordOf('new')).toBe(SECRET);
+});

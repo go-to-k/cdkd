@@ -33,8 +33,8 @@ export interface MaskedReadScope {
   notRun?: ReadonlySet<string> | undefined;
   /** Unfinished nested stacks: each runs whatever its inputs are, unless it is in `notRun`. */
   unfinished?: ReadonlySet<string> | undefined;
-  /** Whether an output that reads another stack by itself counts as one a run cannot give. */
-  givesNoImports?: true;
+  /** Whether a node of a nested stack reads a value of another stack that this run does not hold. */
+  lacksImport?: ((node: unknown) => Promise<boolean>) | undefined;
 }
 
 /** Whether a planned resource reads a masked attribute that nothing the plan sends gives again. */
@@ -46,7 +46,7 @@ export async function lacksMaskedRead(
   scope: MaskedReadScope,
   conditions: Conditions
 ): Promise<boolean> {
-  const at: MaskedReadScope = { ...scope, everyBranch: true, givesNoImports: true };
+  const at: MaskedReadScope = { ...scope, everyBranch: true };
   const properties = scope.template.Resources?.[logicalId]?.Properties;
   for (const [row, attribute] of maskedReads(properties, scope.resources, conditions)) {
     if (changes.get(row)?.changeType !== 'NO_CHANGE' && !reverted.has(row)) continue;
@@ -297,6 +297,8 @@ async function runGives(
       if (first !== (scope.everyBranch === true)) return first;
       return given(branches[1], at, known);
     }
+    // The checks before the first change see only what this stack itself reads.
+    if ((at !== scope || depth > 0) && (await scope.lacksImport?.(node)) === true) return false;
     for (const [id, read] of maskedReads(node, at.resources, known)) {
       if (!(await runGives(id, read, at, known, depth + 1))) return false;
     }
@@ -314,7 +316,6 @@ async function runGives(
   const childName = nestedChildStackName(stackName, row);
   const state = await scope.stateOf(childName);
   if (state === undefined) return false;
-  if (scope.givesNoImports === true && readsAcrossStacks(outputs[name]?.Value)) return false;
   return given(
     outputs[name]?.Value,
     {

@@ -7,6 +7,7 @@ import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { CdkdError, StateError } from '../utils/error-handler.js';
 import { withLogMuted } from '../utils/log-mute.js';
 import type { DeployEngine } from './deploy-engine.js';
 import { calculateDeployDiff, maskedReadScopeOf } from './deploy-engine/deploy-flow/diff.js';
@@ -14,6 +15,8 @@ import { refuseUnsafePlan } from './deploy-engine/deploy-flow/plan-checks.js';
 import { silent } from './deploy-engine/untrimmed-run.js';
 import { collecting } from './earlier-comparison.js';
 import { nestedChildStackName } from './nested-child-journal.js';
+import { recreateTargetIdsFor } from './recreate-target-promotion.js';
+import { replaceResourceIdsFor } from './replace-resource-targets.js';
 import { lacksMaskedRead } from './masked-read-runs.js';
 import {
   unfinishedChildNote,
@@ -97,6 +100,10 @@ function withOwnRecords<T extends object>(run: T): T {
   );
 }
 
+/** A refusal of the plan, whose text names only template ids; not a failed AWS or S3 call. */
+const isRefusal = (error: unknown): error is CdkdError =>
+  error instanceof CdkdError && !(error instanceof StateError) && error.cause === undefined;
+
 interface Trial {
   refused?: string;
   changes?: ReadonlyMap<string, ResourceChange>;
@@ -125,6 +132,10 @@ async function trialWithout(
       ...(engine.options.onOutputsPlanned && { onOutputsPlanned: () => undefined }),
     },
     logger: silent,
+    lockManager: Object.assign(Object.create(engine.lockManager) as DeployEngine['lockManager'], {
+      // It writes to the lock object.
+      listRetiringExports: () => Promise.resolve(),
+    }),
     resolver: Object.create(engine.resolver) as DeployEngine['resolver'],
     diffCalculator: collecting(engine.diffCalculator, []),
     earlier: engine.earlier && { ...engine.earlier },
@@ -156,14 +167,24 @@ async function trialWithout(
       // The checks take a nested stack that runs as one that gives each of its outputs.
       const ran = withoutRows(reverted, left);
       const scope = {
-        ...maskedReadScopeOf(run, { stackName, currentState, effectiveTemplate }),
+        ...maskedReadScopeOf(run, {
+          stackName,
+          currentState,
+          effectiveTemplate,
+          context: diffResolverContext,
+        }),
         unfinished: unfinishedChildren,
         notRun: left,
       };
+      const recreated = new Set([
+        ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+        ...(replaceResourceIdsFor(engine.options.replaceResources, stackName) ?? []),
+      ]);
       for (const { logicalId, changeType } of changes.values()) {
         const added =
           changeType === 'UPDATE' && without?.get(logicalId)?.changeType === 'NO_CHANGE';
-        if ((changeType !== 'CREATE' && !added) || ran.has(logicalId)) continue;
+        if (changeType !== 'CREATE' && !added && !recreated.has(logicalId)) continue;
+        if (ran.has(logicalId)) continue;
         if (await lacksMaskedRead(logicalId, changes, ran, scope, conditions)) {
           return {
             changes,
@@ -173,7 +194,8 @@ async function trialWithout(
       }
       return { changes };
     } catch (error) {
-      return { refused: error instanceof Error ? error.message : String(error) };
+      if (!isRefusal(error)) throw error;
+      return { refused: error.message };
     }
   });
 }

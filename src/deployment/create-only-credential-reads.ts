@@ -722,7 +722,7 @@ function renderCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
   );
 }
 
-function crossStackReadNodes(
+export function crossStackReadNodes(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined
 ): Array<{ node: unknown; path: string[] }> {

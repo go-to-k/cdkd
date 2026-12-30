@@ -68,6 +68,8 @@ import {
 } from '../../number-spelling-refusal.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
+import { crossStackReadNodes } from '../../create-only-credential-reads.js';
+import type { RedactedAttributeRead, ResolverContext } from '../../intrinsic-resolver/context.js';
 
 export function maskedReadScopeOf(
   engine: DeployEngine,
@@ -75,13 +77,40 @@ export function maskedReadScopeOf(
     stackName,
     currentState,
     effectiveTemplate,
-  }: { stackName: string; currentState: StackState; effectiveTemplate: CloudFormationTemplate }
+    context,
+  }: {
+    stackName: string;
+    currentState: StackState;
+    effectiveTemplate: CloudFormationTemplate;
+    context: ResolverContext;
+  }
 ): MaskedReadScope {
   return {
     stackName,
     template: effectiveTemplate,
     resources: currentState.resources,
     childTemplate: engine.secretsRun.fingerprintChildTemplates,
+    lacksImport: async (node) => {
+      const reads: RedactedAttributeRead[] = [];
+      try {
+        for (const { node: read } of crossStackReadNodes(node, undefined)) {
+          await engine.resolver.resolve(read, {
+            ...context,
+            redactedAttributeReads: reads,
+            servesHeldOutputs: true,
+            recordedSecretValues: new Map(),
+            // Its own: the plan compares by what the reads of the deploy recorded.
+            recordedImports: [],
+            recordedOutputReads: [],
+            crossStackReads: new Map(),
+            subFloorNoEchoReads: new Set(context.subFloorNoEchoReads),
+          });
+        }
+      } catch {
+        return true;
+      }
+      return reads.length > 0;
+    },
     stateOf: async (child) =>
       (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
   };
@@ -458,7 +487,12 @@ export async function calculateDeployDiff(
     const runs = await runStacksForMaskedReads(
       changes,
       {
-        ...maskedReadScopeOf(engine, { stackName, currentState, effectiveTemplate }),
+        ...maskedReadScopeOf(engine, {
+          stackName,
+          currentState,
+          effectiveTemplate,
+          context: diffResolverContext,
+        }),
         unfinished: unfinishedChildren,
         notRun,
       },
