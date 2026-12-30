@@ -725,7 +725,7 @@ schema-v14-to-v15-migration	2026-11-29T19:58:25Z	PASS	1149	verify.sh	rc ok, orph
 schema-v15-to-v16-migration	2026-11-29T11:45:41Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v16-to-v17-migration	2026-11-29T11:24:47Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v17-to-v18-migration	2026-12-22T05:39:09Z	PASS	256	verify.sh	882642a42 us-east-1; own bucket, deleted; orph clean
-schema-v18-to-v19-migration	2026-12-24T03:12:43Z	PASS	706	verify.sh	PR 9073 at 81f5407237: rc ok, orph clean
+schema-v18-to-v19-migration	2026-12-30T17:35:25Z	PASS	832	verify.sh	refused-while-reading arm added: rc ok, orph clean
 schema-v5-to-v6-migration	2026-11-29T12:49:13Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
