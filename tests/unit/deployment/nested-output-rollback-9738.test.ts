@@ -182,6 +182,8 @@ const READERS = {
   'a resource, through another nested stack': ['through'],
   'a nested stack': ['nested'],
   'a nested stack that a new resource reads': ['nested', 'new'],
+  'a nested stack that reads no other': ['nested', 'only', 'read'],
+  'a nested stack that reads no other, and that a new resource reads': ['nested', 'only', 'new'],
 } satisfies Record<string, string[]>;
 type Reader = keyof typeof READERS;
 
@@ -202,7 +204,9 @@ function publishReader(reader: Reader, text: string, attempt: number, rotated?: 
   const elsewhere = { 'Fn::ImportValue': 'mask-key' };
   const output = (id: string, name = 'Key'): Json => ({ 'Fn::GetAtt': [id, `Outputs.${name}`] });
   const Resources: Json = {
-    C: nested({ ...nestedProducer, Resources: { T: service('source', around('Secret')) } }),
+    ...(!has('only') && {
+      C: nested({ ...nestedProducer, Resources: { T: service('source', around('Secret')) } }),
+    }),
   };
   if (has('nested')) {
     const template = {
@@ -210,7 +214,8 @@ function publishReader(reader: Reader, text: string, attempt: number, rotated?: 
       Resources: { L: service('inner', around('E'), {}, [{ Ref: 'G' }]) },
       Outputs: { X: { Value: { Ref: 'E' } } },
     };
-    Resources['N'] = nested(template, { E: elsewhere, G: output('C') });
+    Resources['N'] = nested(template, { E: elsewhere, G: has('only') ? 'g' : output('C') });
+    if (has('read')) Resources['Reads'] = service('reads', output('N', 'X'));
   } else {
     const M = {
       Parameters: { G: secret },
@@ -248,7 +253,7 @@ async function leaveReverted(reader: Reader) {
   world.refused.add('last');
   expect((await deploy('--all')).exitCode).toBe(1);
   world.refused.clear();
-  expect(passwordOf('source')).toBe(`two-${SECRET}`);
+  expect(passwordOf(reader.includes('reads no other') ? 'inner' : 'source')).toBe(`two-${SECRET}`);
   world.sent.splice(0);
   return deploy;
 }
@@ -283,6 +288,24 @@ it.each<Reader>([
     expect(settled.lines.join('\n')).not.toContain('may still hold');
   }
 );
+
+it.each<Reader>([
+  'a nested stack that reads no other',
+  'a nested stack that reads no other, and that a new resource reads',
+])('a deploy with the other stack puts the value back: %s', { timeout: 60_000 }, async (reader) => {
+  const deploy = await leaveReverted(reader);
+  publishReader(reader, 'one-', 2);
+  const all = await deploy('--all');
+  expect(all.exitCode).toBe(0);
+  expect(all.lines.join('\n')).not.toContain('may still hold');
+  expect(passwordOf('inner')).toBe(`one-${SECRET}`);
+  expect(passwordOf(reader.endsWith('new resource reads') ? 'new' : 'reads')).toBe(SECRET);
+  world.sent.splice(0);
+  for (const args of [['--all'], ['R', '--exclusively']]) {
+    expect((await deploy(...args)).exitCode).toBe(0);
+    expect(world.sent).toEqual([]);
+  }
+});
 
 it.each<[Reader, string | undefined, string]>([
   ['a resource', 'own-second', 'Failed to update resource L'],

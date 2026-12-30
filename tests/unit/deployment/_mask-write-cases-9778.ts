@@ -12,12 +12,17 @@ function readsOnlyTheMask(kind: Kind, { edit, scope }: Outcome['step']): boolean
   return kind === 'other' ? scope !== undefined && scope !== 'all' : edit !== "the source's stack too";
 }
 
+/** Its nested stack is marked to run again: a deploy that has the value puts it back. */
+const IN_NESTED_STACK = 'text inside the nested stack that is given it';
+
 /** The deploys that exit 0 while AWS holds another value than the app asks for. */
 function leavesAnotherValue(kind: Kind, path: string, text: string): boolean {
   // As in CloudFormation: a stack that is not deployed does not hand its new value on.
   if (path === "the reader's stack alone, the secret") return kind === 'other';
   // A rollback keeps the newer value under a mask, and nothing records that AWS holds it.
-  if (path === 'the old app after a rollback, the text') return kind === 'other' && text !== 'whole';
+  if (path === 'the old app after a rollback, the text') {
+    return kind === 'other' && text !== 'whole' && text !== IN_NESTED_STACK;
+  }
   if (path === 'the old app after a rollback, the secret') return kind === 'same';
   return false;
 }
@@ -60,7 +65,7 @@ function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly 
 const resends = (kind: Kind, path: string, text: string, index: number): number =>
   index === 1 &&
   ((path === 'the old app after a rollback, the text' &&
-    (kind === 'parameter' || kind === 'nested') &&
+    (kind === 'parameter' || kind === 'nested' || (kind === 'other' && text === IN_NESTED_STACK)) &&
     text !== 'whole') ||
     (path === 'the old app after a rollback, the secret' && kind !== 'same'))
     ? 1

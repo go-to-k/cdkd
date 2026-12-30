@@ -227,6 +227,8 @@ export async function provisionUpdate(
     !suppliesFreshMaskOnlyValue &&
     readsRedacted;
   if (healRowReadsRedacted) {
+    if (change.nestedChildUnfinished && (await heldOutputs.needed()))
+      return updateWithHeldOutputs();
     engine.logger.warn(healRowSkippedWarning(change, stackName));
     engine.options.onNestedStackLeftBehind?.();
   }
