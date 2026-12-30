@@ -29,6 +29,31 @@ export const DLM_FILLED_DEFAULTS = filledDefaultsFrom({
   ExcludeBootVolumes: [false],
 });
 
+const isBag = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Each schedule with AWS's defaults for what it omits, on the sent side and the read alike: list
+ * entries are compared whole. Leaving the defaults out instead would hide a declared `false` AWS
+ * does not hold.
+ */
+export function withScheduleDefaults(details: unknown): unknown {
+  if (!isBag(details) || !Array.isArray(details['Schedules'])) return details;
+  const Schedules = details['Schedules'].map((entry: unknown) => {
+    if (!isBag(entry)) return entry;
+    const { CreateRule, RetainRule } = entry;
+    return {
+      CopyTags: false,
+      ...entry,
+      ...(isBag(CreateRule) && {
+        CreateRule: { Location: 'CLOUD', Interval: 0, ...CreateRule },
+      }),
+      ...(isBag(RetainRule) && { RetainRule: { Interval: 0, ...RetainRule } }),
+    };
+  });
+  return { ...details, Schedules };
+}
+
 export const DLM_CONFIGURATION_KEYS: readonly string[] = [
   'PolicyDetails',
   ...DEFAULT_POLICY_SHORTHAND_KEYS,

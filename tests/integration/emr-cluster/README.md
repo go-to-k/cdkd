@@ -25,8 +25,9 @@ EMR clusters).
   instance profile cannot create it: the fixture asserts the configuration,
   not log delivery.
 - `AWS::EC2::VPC` — minimal network (1 AZ, public subnet only, no NAT).
-- `AWS::IAM::Role` + `AWS::IAM::InstanceProfile` — the EMR service role and
-  the EC2 (JobFlow) instance profile the cluster runs under.
+- `AWS::IAM::Role` + `AWS::IAM::InstanceProfile` — the EMR service role, the
+  EC2 (JobFlow) instance profile the cluster runs under, and the automatic
+  scaling role phase 3h's policy needs.
 
 ## Phases (verify.sh)
 
@@ -163,6 +164,10 @@ EMR clusters).
    `CDKD_TEST_INSTANCES_REMOVAL=true` drops it while the core group stays at
    2. CloudFormation fails this removal; cdkd sends EMR's default: the
    ClusterId must not change and the flag must read `True`.
+3h. **Automatic scaling policy** (issue #9821) — `CDKD_TEST_AUTO_SCALING=true`
+   adds an `AutoScalingPolicy` that never scales to the core group. EMR then
+   refuses `GetManagedScalingPolicy`, and `cdkd drift` must read that as "no
+   managed policy", not as an unread property.
 4. **Destroy** — terminates the Phase 3c replacement and `SessionCluster`.
    Asserts those cluster ids are `TERMINATED`, the Phase 3c SG and the
    VPC / state are gone. A leftover

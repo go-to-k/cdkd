@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   UNMEASURED_PROTECTION_PATHS,
   UNREVIEWED_HELD_KEY_TYPES,
-  UNREVIEWED_STATEFUL_TYPES,
+  POSSIBLY_STATEFUL_TYPES,
 } from '../../../src/provisioning/unreviewed-safety.generated.js';
 import {
   isStatefulRecreateTargetForReplace,
@@ -19,15 +19,23 @@ function lines(name: string): string[] {
 }
 
 describe('runtime safety follows the remaining baseline rows (#8310)', () => {
-  it('guards every unreviewed replacement without claiming measured data loss', () => {
-    const candidates = lines('stateful-unreviewed');
-    expect(UNREVIEWED_STATEFUL_TYPES).toEqual(new Set(candidates));
+  it('guards every GUARD verdict without claiming measured data loss', () => {
+    const candidates = readFileSync(
+      new URL('../../../scripts/stateful-replacement-verdicts.tsv', import.meta.url),
+      'utf8'
+    )
+      .split(/\r?\n/)
+      .map((row) => row.split('\t'))
+      .filter((row) => row[1] === 'GUARD')
+      .map((row) => row[0]!);
+    expect(candidates.length).toBeGreaterThanOrEqual(100);
+    expect(POSSIBLY_STATEFUL_TYPES).toEqual(new Set(candidates));
     for (const type of candidates) {
       expect(STATEFUL_TYPES.has(type), type).toBe(false);
-      expect(isStatefulRecreateTargetSync(type, {}, undefined), type).toBe('unreviewed');
-      expect(isStatefulRecreateTargetForReplace(type, undefined, {}), type).toBe('unreviewed');
+      expect(isStatefulRecreateTargetSync(type, {}, undefined), type).toBe('possible');
+      expect(isStatefulRecreateTargetForReplace(type, undefined, {}), type).toBe('possible');
     }
-    expect(renderStatefulReason('unreviewed')).toContain('may lose data');
+    expect(renderStatefulReason('possible')).toContain('may lose data');
     expect(isStatefulRecreateTargetForReplace('AWS::IAM::Role', {}, undefined)).toBeNull();
     expect(isStatefulRecreateTargetSync('AWS::EFS::FileSystem', {}, undefined)).toBe('always');
   });

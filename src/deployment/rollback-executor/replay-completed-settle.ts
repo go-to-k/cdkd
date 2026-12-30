@@ -1,6 +1,7 @@
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import type { ResourceState } from '../../types/state.js';
+import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
+import { listedReadersOfDeletedCopies } from './listed-copy-readers.js';
 import { recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
 import { namesMovableToken } from './revision-readers.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
@@ -216,4 +217,25 @@ function lostCopyProducers(
     walk((oldProps as Record<string, unknown>)[key], value);
   }
   return out;
+}
+
+export function warnListedReaders(
+  operations: readonly CompletedOperation[],
+  newCopies: ReadonlyMap<string, ResourceState>,
+  listed: readonly SupersededResourceRecord[],
+  scope: {
+    stateResources: Record<string, ResourceState>;
+    ctx: Pick<RollbackExecutorContext, 'logger'>;
+    stackName: string;
+    result: RollbackReplayResult;
+  }
+): void {
+  const pairs = listedReadersOfDeletedCopies(operations, newCopies, listed, scope.stateResources);
+  for (const [reader, target] of pairs) {
+    scope.ctx.logger.warn(
+      safeMsg`Rollback: a copy of ${shownLogicalId(reader)} stays recorded as superseded, and it uses the new ${shownLogicalId(target)}, which state no longer tracks: this rollback deleted it or left it to you. ` +
+        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', scope.stackName), '`')} deletes that copy, and the delete may fail without the new ${shownLogicalId(target)}.`
+    );
+    scope.result.warnings++;
+  }
 }

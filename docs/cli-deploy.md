@@ -187,7 +187,7 @@ flag in this group, except `--skip-final-snapshot`, which is on
 | --- | --- | --- |
 | `--replace` | `false` | Deprecated, removed in v1.0.0. Replace a resource whose in-place update AWS rejects. |
 | `--replace-resource <logicalId>` | | Deprecated, removed in v1.0.0. Plan one resource's update as a replacement, for a property AWS will not update in place. |
-| `--force-stateful-recreation` | `false` | Deprecated, removed in v1.0.0. Accept possible data loss when replacing a stateful resource or an unreviewed type with create-only properties. |
+| `--force-stateful-recreation` | `false` | Deprecated, removed in v1.0.0. Accept possible data loss when replacing a stateful resource or a type that can hold something the template does not. |
 | `--recreate-via-cc-api <logicalId>`, `--recreate-via-sdk-provider <logicalId>` | | Destroy and recreate one resource on the other provisioning route. |
 | `--pin-cc-api <logicalId>` | | Keep one resource on the Cloud Control route. |
 | `--prefer-sdk-route <entries>` | | Keep a resource on the SDK provider when a property would route it to Cloud Control. |

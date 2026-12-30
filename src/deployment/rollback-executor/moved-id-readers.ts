@@ -18,7 +18,7 @@ export function stringLeaves(value: unknown): string[] {
 }
 
 // Any containment keeps the id: a needless keep costs a warning, a wrong delete a resource.
-function readsMovedId(
+export function readsMovedId(
   record: unknown,
   logicalId: string,
   needles: readonly string[],
@@ -89,6 +89,25 @@ function leavesByPath(
   return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, [...path, key]));
 }
 
+/** The id `logicalId` moved off, and each attribute value of it the revert changed. */
+export function movedIdNeedles(
+  logicalId: string,
+  moved: Pick<ResourceState, 'physicalId' | 'attributes'>,
+  stateResources: Record<string, ResourceState>
+): string[] {
+  const reverted = new Map(
+    leavesByPath(
+      Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
+    )
+  );
+  return [
+    moved.physicalId,
+    ...leavesByPath(moved.attributes)
+      .filter(([path, value]) => reverted.get(path) !== value)
+      .map(([, value]) => value),
+  ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
+}
+
 /**
  * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`): a
  * record in state, a listed copy, or a resource the replay left in AWS and dropped from state,
@@ -107,17 +126,7 @@ export function movedIdReaders(
   const movedCopy = typeof moved.resourceType === 'string' ? (moved as CopyRef) : undefined;
   const dependsOnIt = (record: ResourceState): boolean =>
     depsOf(record).some((d) => aliases.has(d));
-  const reverted = new Map(
-    leavesByPath(
-      Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
-    )
-  );
-  const needles = [
-    moved.physicalId,
-    ...leavesByPath(moved.attributes)
-      .filter(([path, value]) => reverted.get(path) !== value)
-      .map(([, value]) => value),
-  ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
+  const needles = movedIdNeedles(logicalId, moved, stateResources);
   if (needles.length === 0) return [];
   const readers = [
     ...Object.entries(stateResources).map(([id, record]) => ({

@@ -84,6 +84,7 @@ import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { changedTagKeys, withNewerUnsentTags, withStaleTagsMasked } from '../unsent-tags.js';
+import { withChosenNoted } from '../mirrored-members.js';
 import { withNewerUnsentMembers } from '../unsent-members.js';
 import {
   createSecretMasker,
@@ -297,12 +298,8 @@ export async function withRefreshedObservedBaseline(
     );
     const compared = unreadRecord.observedProperties !== undefined;
     if (observed === undefined) {
-      warnUnchecked(
-        leftoverBagsOf(record, refresh, readContext.siblings, prior),
-        record,
-        refresh,
-        compared
-      );
+      const bags = leftoverBagsOf(record, refresh, readContext.siblings, prior);
+      warnUnchecked(bags, record, refresh, compared);
     } else {
       warnLeftovers(leftovers, record, refresh, compared);
     }
@@ -452,9 +449,8 @@ export async function withRefreshedObservedBaseline(
   ).observedProperties;
   if (scrubbed === undefined) return afterPutBack(unread(unreadRecord, refresh), putBack);
   // An earlier value is in state form already, and the claim above is about the read.
-  const carried = pick(baselineRead, kept);
   const refreshed = withOffTemplateEchoesMasked(
-    { ...record, observedProperties: { ...scrubbed, ...carried } },
+    { ...record, observedProperties: { ...scrubbed, ...pick(baselineRead, kept) } },
     { properties: restored.properties, readback: held },
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
@@ -467,7 +463,8 @@ export async function withRefreshedObservedBaseline(
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
-  return stamped;
+  if (!inPlace) return stamped;
+  return withChosenNoted(stamped, revertedBags(refresh), held, forward, record);
 }
 
 /** The earlier record as evidence only, never stored. */
@@ -952,12 +949,14 @@ function unread(
     return copy;
   }
   if (refresh.recreated === true) return record;
-  return withOffTemplateEchoesMasked(
+  const kept = withOffTemplateEchoesMasked(
     withoutReplacedBaseline(record),
     {},
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );
+  if (kept.observedProperties === undefined) return kept;
+  return withChosenNoted(kept, revertedBags(refresh), undefined);
 }
 
 function withoutReplacedBaseline(record: ResourceState): ResourceState {

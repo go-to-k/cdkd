@@ -11,6 +11,7 @@ import { isCapturedEmpty, siblingWrittenKeys } from '../../provisioning/cc-unset
 import { SIBLING_WRITE_PAIRS } from '../../provisioning/sibling-owned-members/pairs.js';
 import { EC2_AUTO_SCALING_WRITERS } from '../../provisioning/sibling-owned-members/scaling-owned.js';
 import { isRedactedRecordedValue } from '../../provisioning/redacted-delete-address.js';
+import { withoutRepicked } from '../../provisioning/repicked-members.js';
 import { defineOwnKey, ownValue } from '../../utils/own-keys.js';
 import {
   valueMentionsDynamicReference,
@@ -443,8 +444,11 @@ const sharesName = (a: string, b: string): boolean => a.endsWith(b) || b.endsWit
 /** Each path only the failed deploy declared where AWS still holds what that deploy set. */
 export function forwardLeftovers(bags: LeftoverBags): ForwardLeftover[] {
   const { desired, earlier, live, forwardRead } = bags;
-  const forward = bags.forward.filter((bag) => bag !== undefined);
-  if (earlier === undefined || desired === undefined || forward.length === 0) return [];
+  if (earlier === undefined || desired === undefined) return [];
+  const forward = bags.forward
+    .filter((bag) => bag !== undefined)
+    .map((bag) => withoutRepicked(bags.resourceType, bag, desired));
+  if (forward.length === 0) return [];
   const out: ForwardLeftover[] = [];
   for (const key of new Set(forward.flatMap((bag) => Object.keys(bag)))) {
     if (isTags(key, forward) || skips(bags, key)) continue;
