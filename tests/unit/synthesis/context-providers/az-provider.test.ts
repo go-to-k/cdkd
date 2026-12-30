@@ -41,7 +41,7 @@ describe('AZContextProvider', () => {
     vi.clearAllMocks();
   });
 
-  it('should return available AZ names sorted', async () => {
+  it('should return available AZ names in the order AWS lists them, as the CDK CLI does', async () => {
     mockSend.mockResolvedValue({
       AvailabilityZones: [
         { ZoneName: 'us-east-1c', State: 'available' },
@@ -53,7 +53,7 @@ describe('AZContextProvider', () => {
     const provider = new AZContextProvider({ region: 'us-east-1' });
     const result = await provider.resolve({});
 
-    expect(result).toEqual(['us-east-1a', 'us-east-1b', 'us-east-1c']);
+    expect(result).toEqual(['us-east-1c', 'us-east-1a', 'us-east-1b']);
     expect(mockDestroy).toHaveBeenCalled();
   });
 

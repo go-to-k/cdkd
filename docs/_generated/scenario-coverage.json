@@ -1234,6 +1234,11 @@
       "scenarios": []
     },
     {
+      "name": "context-lookups",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "context-test",
       "annotated": true,
       "scenarios": []
@@ -5796,6 +5801,7 @@
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",
+    "context-lookups",
     "create-only-resolved-move",
     "create-only-tags",
     "created-before-failure-revert",

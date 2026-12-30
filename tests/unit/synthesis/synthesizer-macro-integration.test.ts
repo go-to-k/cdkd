@@ -398,6 +398,26 @@ describe('Synthesizer — deferred / selection-aware macro expansion (issues #11
     expect(regions).toEqual(['ap-northeast-1', 'us-east-1']);
   });
 
+  it('tells the context lookups the caller account, found without any configured region', async () => {
+    const { STSClient } = await import('@aws-sdk/client-sts');
+    const { ContextProviderRegistry } =
+      await import('../../../src/synthesis/context-providers/index.js');
+    vi.stubEnv('AWS_REGION', undefined);
+    vi.stubEnv('AWS_DEFAULT_REGION', undefined);
+    (STSClient as unknown as ReturnType<typeof vi.fn>).mockClear();
+    vi.mocked(ContextProviderRegistry).mockClear();
+    mockStsSend.mockResolvedValue({ Account: '123456789012' });
+    mockAssemblyStacks.mockReturnValue([]);
+    await new Synthesizer()
+      .synthesize({ app: 'node app.js' })
+      .finally(() => vi.unstubAllEnvs());
+    const regions = vi.mocked(STSClient).mock.calls.map((c) => (c[0] as { region?: string }).region);
+    expect(regions).toContain('us-east-1');
+    expect(vi.mocked(ContextProviderRegistry)).toHaveBeenCalledWith({
+      callerAccount: '123456789012',
+    });
+  });
+
   it('threads options.profile into the SDK default-region client', async () => {
     const { STSClient } = await import('@aws-sdk/client-sts');
     (STSClient as unknown as ReturnType<typeof vi.fn>).mockClear();

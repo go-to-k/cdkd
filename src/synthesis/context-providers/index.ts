@@ -15,24 +15,32 @@ import {
   LoadBalancerListenerContextProvider,
 } from './load-balancer-provider.js';
 import { KeyContextProvider } from './key-provider.js';
+import { EndpointServiceAZContextProvider } from './endpoint-service-az-provider.js';
+import { lookupCredentials, type LookupCredentials } from './lookup-client.js';
 
 const PROVIDER_ERROR_KEY = '$providerError';
 const TRANSIENT_CONTEXT_KEY = '$dontSaveContext';
 
 export interface ContextProvider {
-  resolve(props: Record<string, unknown>): Promise<unknown>;
+  /** `credentials` are set for a lookup in another account than the caller's. */
+  resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<unknown>;
 }
 
 export interface ContextProviderAwsConfig {
   region?: string;
   profile?: string;
+  /** The account the current credentials belong to. */
+  callerAccount?: string;
 }
 
 export class ContextProviderRegistry {
   private logger = getLogger().child('ContextProviderRegistry');
   private providers = new Map<string, ContextProvider>();
 
+  private callerAccount: string | undefined;
+
   constructor(awsConfig?: ContextProviderAwsConfig) {
+    this.callerAccount = awsConfig?.callerAccount;
     this.register('availability-zones', new AZContextProvider(awsConfig));
     this.register('ssm', new SSMContextProvider(awsConfig));
     this.register('hosted-zone', new HostedZoneContextProvider(awsConfig));
@@ -43,6 +51,10 @@ export class ContextProviderRegistry {
     this.register('load-balancer', new LoadBalancerContextProvider(awsConfig));
     this.register('load-balancer-listener', new LoadBalancerListenerContextProvider(awsConfig));
     this.register('key-provider', new KeyContextProvider(awsConfig));
+    this.register(
+      'endpoint-service-availability-zones',
+      new EndpointServiceAZContextProvider(awsConfig)
+    );
   }
 
   register(name: string, provider: ContextProvider): void {
@@ -52,6 +64,7 @@ export class ContextProviderRegistry {
   async resolve(missing: MissingContext[]): Promise<Record<string, unknown>> {
     // Null prototype: a manifest key `__proto__` would otherwise be silently dropped.
     const results = nullPrototypeRecord();
+    const assumed = new Map<string, Promise<LookupCredentials>>();
 
     for (const entry of missing) {
       const provider = this.providers.get(entry.provider);
@@ -70,7 +83,10 @@ export class ContextProviderRegistry {
       const shownKey = displaySafe(entry.key);
       try {
         this.logger.debug(`Resolving context: ${shownProvider} (key: ${shownKey})`);
-        const value = await provider.resolve(entry.props);
+        const credentials = await lookupCredentials(entry.props, this.callerAccount, assumed);
+        const value = await (credentials
+          ? provider.resolve(entry.props, credentials)
+          : provider.resolve(entry.props));
         results[entry.key] = value;
         this.logger.debug(`Resolved context: ${shownKey}`);
       } catch (error) {

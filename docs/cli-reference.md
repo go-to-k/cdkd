@@ -199,26 +199,21 @@ of the run.
 
 Suppose the `ci` profile belongs to account `111111111111` and the role
 belongs to account `222222222222`. During synthesis, your CDK app learns the
-account from two sources, and they now disagree:
+account from two sources, and they can disagree:
 
 | What the app reads | Resolved by | Account |
 | --- | --- | --- |
 | `CDK_DEFAULT_ACCOUNT`, which an env-agnostic stack uses | cdkd, through `sts:GetCallerIdentity` | The role's |
-| `Vpc.fromLookup`, `HostedZone.fromLookup`, `StringParameter.valueFromLookup` | The app's own SDK chain | The profile's |
+| `Vpc.fromLookup`, `HostedZone.fromLookup`, `StringParameter.valueFromLookup` | cdkd, with the role's credentials | The stack's `env.account` ([how](cli-synth.md#aws-calls-synth-makes)) |
+| An AWS SDK call in the app's own code | The app's own SDK chain | The profile's |
 
 A stack with `env` unset, or with `account: process.env.CDK_DEFAULT_ACCOUNT`,
 is therefore synthesized for the role's account. That is correct, because the
-role's account is where cdkd deploys it. A lookup in the same app is the
-problem: it fails, or it answers from the profile's account.
+role's account is where cdkd deploys it. An SDK call the app makes itself is
+the problem: it fails, or it answers from the profile's account.
 
-There are two ways out. Either drop `--profile`, pass the region yourself and
-let `--role-arn` supply the identity, or set `env` on the stack explicitly:
-
-```ts
-new ApiStack(app, 'ApiStack', {
-  env: { account: '222222222222', region: 'us-east-1' },
-});
-```
+To avoid it, drop `--profile`, pass the region yourself and let `--role-arn`
+supply the identity.
 
 The role's account also decides which state bucket cdkd uses and who assumes
 a cross-account producer role. See

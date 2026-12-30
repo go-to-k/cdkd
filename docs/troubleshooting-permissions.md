@@ -243,7 +243,15 @@ needed.
 the app synthesizes, so the identity needs the matching read actions. The
 typical ones are `ec2:DescribeVpcs`, `DescribeSubnets`,
 `DescribeAvailabilityZones`, `DescribeImages`, `ssm:GetParameter`,
-`route53:ListHostedZonesByName` and `kms:ListAliases`.
+`route53:ListHostedZonesByName` and `kms:ListAliases`. Load balancer lookups
+need `elasticloadbalancing:DescribeLoadBalancers`, `DescribeListeners` and
+`DescribeTags`, and `lookupSupportedAzs` needs
+`ec2:DescribeVpcEndpointServices`.
+
+For a stack in another account than your credentials', cdkd assumes the lookup
+role of that account's bootstrap (`cdk-hnb659fds-lookup-role-…`), so the
+identity needs `sts:AssumeRole` on it. Bootstrap that account with
+`cdk bootstrap --trust-for-lookup <your account>`, or use its credentials.
 
 A denied context lookup fails before any provisioning starts.
 
