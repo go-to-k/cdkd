@@ -341,7 +341,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   ) {
     logger.warn(
       safeMsg`  ⚠ Rollback: skipping ${shownLogicalId(op.logicalId)}: ${CROSS_RUN_IDENTITY_SKIP_CAUSE}. ` +
-        `Settle it with ${cdkdRemedy('cdkd deploy')} or ${cdkdRemedy('cdkd destroy')}.`
+        safeMsg`Settle it with ${cdkdRemedy('cdkd deploy')} or ${cdkdRemedy('cdkd destroy')}.`
     );
     recordRollbackSkip(s, op, CROSS_RUN_IDENTITY_SKIP_CAUSE);
     noteLinkSkip(ctx, op.logicalId);

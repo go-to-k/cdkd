@@ -200,6 +200,7 @@ async function deploy(c: Case) {
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
       appendRollbackJournalSegment: vi.fn(),
+      addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,

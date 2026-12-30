@@ -230,6 +230,8 @@ describe('a gateway attachment or a route table association is replaced delete-f
     const engine = new DeployEngine(
       {
         getState: vi.fn(),
+        addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
+        appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
         saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
           saved.push(structuredClone(state));
           return 'etag';

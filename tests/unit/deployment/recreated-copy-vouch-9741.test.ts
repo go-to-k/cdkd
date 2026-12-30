@@ -283,6 +283,26 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
     noteRunLink(inRun, 'T', { from: 'z', to: 'r' });
     expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(inRun))).toBe('skip-already-done');
   });
+
+  it('acts on a copy whose id AWS minted: no other resource can take that id', () => {
+    const SUB = 'AWS::SNS::Subscription';
+    const sub = 'arn:aws:sns:us-east-1:123456789012:t:5f0c1a2e-0000-4000-8000-000000000001';
+    const op = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: SUB,
+      provisionedBy: 'sdk',
+      physicalId: 'x-new',
+      previousState: { ...record('x-old', undefined, SUB), properties: { P: 1 } },
+      previousResourceType: SUB,
+      wasReplaced: true,
+      oldResourceRetained: false,
+      properties: { P: 2 },
+    } as CompletedOperation;
+    const moves = carried([{ from: 'x-old', to: sub }]);
+    const current = { ...record(sub, undefined, SUB), properties: { P: 1 } };
+    expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
+  });
 });
 
 describe('the vouch registry and self-links (#9741)', () => {

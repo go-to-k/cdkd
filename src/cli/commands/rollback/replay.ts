@@ -36,7 +36,11 @@ import {
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import { retainedCopiesKeeper } from '../../../deployment/rollback-executor/retained-copies.js';
-import { plainOrDescribed, quotedOrDescribed } from '../../../utils/pasteable-command.js';
+import {
+  cdkdRemedy,
+  plainOrDescribed,
+  quotedOrDescribed,
+} from '../../../utils/pasteable-command.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { forwardSigtermToSigint } from '../../../utils/interrupt-signals.js';
 import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
@@ -958,7 +962,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       throw new PartialFailureError(
         `Rollback completed with ${totalWarnings} skipped/unrecoverable operation(s) (see warnings above).` +
           (keptForLinks
-            ? ` Journal preserved: settle the resources the warnings name with \`cdkd deploy\` or \`cdkd destroy\`.`
+            ? ` Journal preserved: settle the resources the warnings name with ${cdkdRemedy('cdkd deploy')} or ${cdkdRemedy('cdkd destroy')}.`
             : '')
       );
     }

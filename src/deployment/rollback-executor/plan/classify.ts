@@ -1,4 +1,5 @@
 import { linkFroms } from '../recreated-copy-vouch.js';
+import { physicalIdIsIdentity } from '../../recorded-identity-attributes.js';
 import { maskedValueMoved } from './masked-value-moved.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
@@ -422,12 +423,13 @@ export function classifyRollbackOp(
     current === undefined ||
     LEAVES_COPY.has(action) ||
     !hasAddressablePhysicalId(current) ||
-    moves.carriedCopy?.(op.logicalId, current.physicalId) !== true
+    moves.carriedCopy?.(op.logicalId, current.physicalId) !== true ||
+    physicalIdIsIdentity(current.resourceType, current.physicalId, current.provisionedBy)
   ) {
     return action;
   }
-  // Only an earlier run's re-create made the record's copy (#9741): act on it only by a delete
-  // the provider guards, on a vouched link; an in-place revert is #9445's.
+  // Only an earlier run's re-create made the record's copy (#9741), and its id can be reused: act
+  // on it only by a delete the provider guards, on a vouched link; an in-place revert is #9445's.
   if (action === 'revert' || action === 'restore-policies') return action;
   return GUARDED_ACTS.has(action) && carriedCopyVouched(op, current, moves)
     ? action
