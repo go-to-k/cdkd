@@ -141,15 +141,44 @@ export function newerReaderHit(args: {
   const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
   const orphans = new Set(args.orphanLogicalIds);
-  const verdictOf = (op: CompletedOperation): RollbackActionKind =>
-    classifyRollbackOp(withRevisionReaderProperties(op, args.moves), stateResources, orphans, view);
+  const verdicts = new Map<CompletedOperation, RollbackActionKind>();
+  const verdictOf = (op: CompletedOperation): RollbackActionKind => {
+    const known = verdicts.get(op);
+    if (known !== undefined) return known;
+    const verdict = classifyRollbackOp(
+      withRevisionReaderProperties(op, args.moves),
+      stateResources,
+      orphans,
+      view
+    );
+    verdicts.set(op, verdict);
+    return verdict;
+  };
+  // As the run holds back a revert or reversal whose record before reads an --orphaned replacement,
+  // and a reversal so held keeps its new copy for the reverts after it. Holds only the pass finds (a
+  // failed reversal, a held new copy, a listed reader) are not foreseen.
+  const unrestored = orphanedReplacements(args.operations, stateResources, orphans);
+  const heldBack = (op: CompletedOperation): boolean =>
+    HELD_BEHIND.has(verdictOf(op)) &&
+    heldBehind(op.previousState, op.logicalId, unrestored) !== undefined;
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const op of operations) {
+      if (unrestored.has(op.logicalId) || !isReplacementOp(op) || !heldBack(op)) continue;
+      unrestored.set(op.logicalId, 'left');
+      grew = true;
+    }
+  }
   const owned = (id: string): boolean =>
     operations.some((op) => {
       if (op.logicalId !== id) return false;
       const verdict = verdictOf(op);
       if (!OWNING_VERDICTS.has(verdict)) return false;
       if (verdict === 'revert') {
-        return !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep));
+        return (
+          !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep)) &&
+          !heldBack(op)
+        );
       }
       // Only a record still as this segment leaves it: a later deploy may have changed it since.
       const current = stateResources[id];
@@ -166,16 +195,7 @@ export function newerReaderHit(args: {
   // nothing a newer deploy made while no other copy of its id is live (#9767). A skip (as of a copy
   // a newer op left in the record, held), an act `--orphan` holds back, a failed op, or a held copy
   // proves nothing, as ids recur; a copy is the same one only by id, type and properties.
-  // As the run holds back a revert or reversal whose record before reads an --orphaned replacement.
-  const unrestored = orphanedReplacements(args.operations, stateResources, orphans);
-  const undoes = (op: CompletedOperation): boolean => {
-    const verdict = verdictOf(op);
-    if (!UNDOING.has(verdict)) return false;
-    return (
-      !HELD_BEHIND.has(verdict) ||
-      heldBehind(op.previousState, op.logicalId, unrestored) === undefined
-    );
-  };
+  const undoes = (op: CompletedOperation): boolean => UNDOING.has(verdictOf(op)) && !heldBack(op);
   const same = (row: ListedCopy, rec: ResourceState | undefined): boolean =>
     rec !== undefined &&
     row.state.physicalId === rec.physicalId &&

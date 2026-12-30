@@ -166,11 +166,37 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     it.each([
       ['its revert', subInPlace],
       ['its reversal', subReplaced],
+      ['its re-adopting reversal', { ...subReplaced, oldResourceRetained: true }],
     ])('is a newer reader where it holds back %s', (_label, subOp) => {
       expect(hit(state('q-1'), [], [topicOp, queueOp, subOp], { orphans: ['Queue'] })).toEqual({
         reader: 'Sub',
         target: 'Topic',
       });
+    });
+
+    it('is a newer reader where a reversal held behind the --orphaned id holds back its revert in turn', () => {
+      const midOp: CompletedOperation = {
+        logicalId: 'Mid',
+        changeType: 'UPDATE',
+        resourceType: QUEUE,
+        physicalId: 'm-1',
+        properties: { QueueName: 'm-1' },
+        previousState: rec('m-0', { resourceType: QUEUE, properties: { QueueName: 'm-0' }, dependencies: ['Queue'] }),
+        wasReplaced: true,
+        oldResourceRetained: false,
+      };
+      const readsMid = { dependencies: ['Topic', 'Mid'] };
+      const sub: CompletedOperation = { ...subInPlace, previousState: subRec('s-1', 't-1', readsMid) };
+      const world = {
+        ...state('q-1'),
+        Mid: rec('m-1', { resourceType: QUEUE, properties: { QueueName: 'm-1' }, dependencies: ['Queue'] }),
+        Sub: subRec('s-1', 't-1', { properties: { TopicArn: 't-1', Endpoint: 'q-1' }, ...readsMid }),
+      };
+      expect(hit(world, [], [topicOp, queueOp, midOp, sub], { orphans: ['Queue'] })).toEqual({
+        reader: 'Sub',
+        target: 'Topic',
+      });
+      expect(hit(world, [], [topicOp, queueOp, midOp, sub])).toBeUndefined();
     });
 
     it('is no newer reader where the --orphaned id was updated in place, which holds nothing back', () => {
