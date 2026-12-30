@@ -5259,6 +5259,7 @@
     "--integration-name",
     "--internet-gateway-id",
     "--internet-gateway-ids",
+    "--inventory-configuration",
     "--invocation-type",
     "--ip-permissions",
     "--ipam-id",

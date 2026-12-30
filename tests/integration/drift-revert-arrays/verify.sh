@@ -38,6 +38,7 @@ cleanup() {
   rm -f "${DRIFT_OUT}" "${STATE_TMP:-}"
   if [ -n "${REVERT_WORK:-}" ]; then
     rm -f "${REVERT_WORK}/revert-ids-5-before" "${REVERT_WORK}/revert-ids-5-after"
+    rm -f "${REVERT_WORK}/pl-before" "${REVERT_WORK}/pl-after"
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
   if [ "${rc}" -ne 0 ]; then
@@ -204,9 +205,22 @@ fi
 echo "[verify] step 6a ok: reordered targets are not drift"
 
 echo "[verify] step 6a2: a prefix list entry removed by hand is reverted, whatever order EC2 returns (#9607)"
-PL_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq -r '[.resources[] | select(.resourceType == "AWS::EC2::PrefixList") | .physicalId] | first // ""')"
+PL_LID="$(lid_of AWS::EC2::PrefixList ArraysPrefixList)"
+PL_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)"
+PL_ID="$(jq -er --arg lid "${PL_LID}" '.resources[$lid].physicalId' <<<"${PL_STATE}")"
 case "${PL_ID}" in pl-*) ;; *) echo "[verify] FAIL: premise (#9607): no prefix list id in state (got '${PL_ID}')"; exit 1 ;; esac
+# v0.388.6 recorded the EC2 read in reverse order and could not confirm the write.
+PL_OLD="$(jq -e --arg lid "${PL_LID}" --slurpfile prior ../../fixtures/prefix-list-v0.388.6.json '
+  .resources[$lid] |= (
+    $prior[0] as $old |
+    select(.provisionedBy == $old.provisionedBy and .resourceType == $old.resourceType and
+      .properties.Entries == $old.properties.Entries and
+      (.observedProperties.Entries | sort_by(.Cidr)) == ($old.observedProperties.Entries | sort_by(.Cidr))) |
+    .observedProperties.Entries = $old.observedProperties.Entries |
+    .sentUnshownKeys = $old.sentUnshownKeys
+  ) | select(.resources[$lid].sentUnshownKeys == ["Entries"])
+' <<<"${PL_STATE}")"
+aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors <<<"${PL_OLD}"
 pl_cidrs() {
   aws ec2 get-managed-prefix-list-entries --prefix-list-id "${PL_ID}" --region "${REGION}" \
     --query 'Entries[].Cidr' --output text | tr '\t' ' '
@@ -236,16 +250,20 @@ if [ "${rc}" -ne 1 ] || ! grep -q 'ArraysPrefixList' "${DRIFT_OUT}"; then
   echo "[verify] FAIL: premise (#9607): the removed prefix list entry was not reported (exit ${rc})"
   exit 1
 fi
+revert_identity_snapshot "${REVERT_WORK}/pl-before" "${STACK}" "${PL_LID}"
 set +e
 ${CLI} drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" >"${DRIFT_OUT}" 2>&1
 rc=$?
 set -e
+revert_identity_verify "${REVERT_WORK}/pl-before" "${REVERT_WORK}/pl-after" 1 "${DRIFT_OUT}"
 if [ "${rc}" -ne 0 ]; then
   cat "${DRIFT_OUT}"
   echo "[verify] FAIL: reverting the prefix list exited ${rc}, expected 0 (#9607: pre-fix 'not applied by AWS' at Entries)"
   exit 1
 fi
 pl_settle "10.10.0.0/16 10.20.0.0/16" || exit 1
+aws ec2 get-managed-prefix-list-entries --prefix-list-id "${PL_ID}" --region "${REGION}" --output json |
+  jq -e '[.Entries[] | [.Cidr,.Description]] | sort == [["10.10.0.0/16","integ-a"],["10.20.0.0/16","integ-b"]]' >/dev/null
 # AWS does not always answer in another order, so record the reverse of what drift will read.
 if ! PL_LIVE="$(aws cloudcontrol get-resource --type-name AWS::EC2::PrefixList --identifier "${PL_ID}" \
   --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -r '[.Entries[].Cidr] | join(" ")')"; then

@@ -107,8 +107,8 @@ export class S3DirectoryBucketStack extends cdk.Stack {
       ],
     });
     autoBucket.addPropertyOverride('MetricsConfigurations', [
+      updateMode ? { Id: 'tmp-prefix', Prefix: 'tmp/' } : { Id: 'logs-prefix', Prefix: '[2024]' },
       { Id: 'all-objects' },
-      updateMode ? { Id: 'tmp-prefix', Prefix: 'tmp/' } : { Id: 'logs-prefix', Prefix: 'logs/' },
     ]);
     if (!updateMode) {
       autoBucket.addPropertyOverride('InventoryConfigurations', [
@@ -121,7 +121,7 @@ export class S3DirectoryBucketStack extends cdk.Stack {
           Destination: {
             BucketArn: inventoryDest.bucketArn,
             Format: 'CSV',
-            Prefix: 'inventory/',
+            Prefix: '[2024]',
           },
         },
       ]);

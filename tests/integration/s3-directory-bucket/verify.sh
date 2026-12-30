@@ -29,6 +29,8 @@ cd "$(dirname "$0")"
 
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
+# shellcheck source=../revert-identity.sh
+. ../revert-identity.sh
 
 STACK="CdkdS3DirectoryBucketExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -51,6 +53,9 @@ SECRET_BUCKET=""
 PHASE5_LOG=""
 PHASE5_RUNS_LOG=""
 SECRET_FILE=""
+IDS_BEFORE=""
+IDS_AFTER=""
+REVERT_LOG=""
 
 hide() { sed "s/${SECRET_BASE}/<SECRET_BASE>/g"; }
 
@@ -96,6 +101,7 @@ cleanup() {
   rm -f "${UPDATE_LOG:-}"
   [ -n "${PHASE5_RUNS_LOG}" ] && rm -f "${PHASE5_RUNS_LOG}"
   [ -n "${SECRET_FILE}" ] && rm -f "${SECRET_FILE}"
+  rm -f "${IDS_BEFORE}" "${IDS_AFTER}" "${REVERT_LOG}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     # No version under the prefix may keep the secret. After a failed destroy, sweep only
     # noncurrent versions: recovery needs state.json.
@@ -246,16 +252,46 @@ expect_json "lifecycle rules" "$(read_lifecycle_rules)" '[
 ]'
 expect_json "metrics configurations" "$(read_metrics)" '[
   {"Id":"all-objects"},
-  {"Id":"logs-prefix","Filter":{"Prefix":"logs/"}}
+  {"Id":"logs-prefix","Filter":{"Prefix":"[2024]"}}
 ]'
 expect_json "inventory configurations" "$(read_inventory)" "[
-  {\"Id\":\"daily-inventory\",\"IsEnabled\":true,\"IncludedObjectVersions\":\"Current\",\"Schedule\":{\"Frequency\":\"Daily\"},\"OptionalFields\":[\"LastModifiedDate\",\"Size\"],\"Destination\":{\"Bucket\":\"${INV_DEST_ARN}\",\"Format\":\"CSV\",\"Prefix\":\"inventory/\"}}
+  {\"Id\":\"daily-inventory\",\"IsEnabled\":true,\"IncludedObjectVersions\":\"Current\",\"Schedule\":{\"Frequency\":\"Daily\"},\"OptionalFields\":[\"LastModifiedDate\",\"Size\"],\"Destination\":{\"Bucket\":\"${INV_DEST_ARN}\",\"Format\":\"CSV\",\"Prefix\":\"[2024]\"}}
 ]"
 expect_json "guard bucket lifecycle rules" "$(read_lifecycle_rules "${BUCKET}")" '[
   {"ID":"guard-expire","Status":"Enabled","Filter":{"Prefix":"old/"},"Expiration":{"Days":30}}
 ]'
 echo "    OK: encryption, lifecycle, metrics and inventory configurations landed"
 assert_drift_clean "Phase 1"
+
+echo "==> Phase 1b: detect and restore literal prefixes on the original directory bucket"
+aws s3api put-bucket-metrics-configuration --bucket "${AUTO_BUCKET}" --region "${REGION}" \
+  --id logs-prefix --metrics-configuration '{"Id":"logs-prefix","Filter":{"Prefix":"[ 2024 ]"}}'
+INVENTORY="$(aws s3api get-bucket-inventory-configuration --bucket "${AUTO_BUCKET}" \
+  --region "${REGION}" --id daily-inventory --output json |
+  jq -ce '.InventoryConfiguration | .Destination.S3BucketDestination.Prefix = "[ 2024 ]"')"
+aws s3api put-bucket-inventory-configuration --bucket "${AUTO_BUCKET}" --region "${REGION}" \
+  --id daily-inventory --inventory-configuration "${INVENTORY}"
+check_prefixes() {
+  read_metrics | jq -e --arg prefix "$1" '[.[] | select(.Id == "logs-prefix").Filter.Prefix] == [$prefix]' >/dev/null
+  read_inventory | jq -e --arg prefix "$1" '[.[] | select(.Id == "daily-inventory").Destination.Prefix] == [$prefix]' >/dev/null
+}
+check_prefixes '[ 2024 ]'
+DRIFT_RC=0
+REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DRIFT_RC=$?
+if [ "${DRIFT_RC}" -ne 1 ] || ! grep -qF MetricsConfigurations <<<"${REPORT}" || ! grep -qF InventoryConfigurations <<<"${REPORT}"; then
+  echo "FAIL: drift must report both literal prefix edits (exit ${DRIFT_RC}): ${REPORT}" >&2
+  exit 1
+fi
+IDS_BEFORE="$(mktemp)"
+IDS_AFTER="$(mktemp)"
+REVERT_LOG="$(mktemp)"
+revert_identity_snapshot "${IDS_BEFORE}" "${STACK}" AutoDeleteBucket
+REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_LOG}" 2>&1 || REVERT_RC=$?
+revert_identity_verify "${IDS_BEFORE}" "${IDS_AFTER}" 1 "${REVERT_LOG}"
+[ "${REVERT_RC}" -eq 0 ] || { cat "${REVERT_LOG}" >&2; exit 1; }
+check_prefixes '[2024]'
+assert_drift_clean "Phase 1b"
 
 echo "==> Phase 1c: UPDATE-mode redeploy (tag value change + tag removal)"
 # --verbose: removals are asserted from the log, since encryption reads SSE-S3 both before and

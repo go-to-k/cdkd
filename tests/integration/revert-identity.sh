@@ -118,6 +118,8 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws sns get-subscription-attributes --region "${region}" --subscription-arn "${pid}" --query 'Attributes.SubscriptionArn')" || rc=$? ;;
     AWS::Lambda::EventSourceMapping)
       cls=gen-id; val="$(_revert_identity_aws lambda get-event-source-mapping --region "${region}" --uuid "${pid}" --query 'UUID')" || rc=$? ;;
+    AWS::EC2::PrefixList)
+      cls=gen-id; val="$(_revert_identity_aws ec2 describe-managed-prefix-lists --region "${region}" --prefix-list-ids "${pid}" --query 'PrefixLists[0].PrefixListId')" || rc=$? ;;
     AWS::EC2::SecurityGroup)
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-security-groups --region "${region}" --group-ids "${pid}" --query 'SecurityGroups[0].GroupId')" || rc=$? ;;
     AWS::EC2::NatGateway)
@@ -176,6 +178,8 @@ _revert_identity_probe() {
         [ "${n:-0}" -gt 0 ] || exit 1
         printf '%s' "${pid}"
       )" || rc=$? ;;
+    AWS::S3Express::DirectoryBucket)
+      cls=unique; val="$(_revert_identity_aws s3api list-directory-buckets --region "${region}" --query "Buckets[?Name=='${pid}'].CreationDate | [0]" | grep -vx None | head -n 1)" || rc=$? ;;
     AWS::S3::Bucket)
       # S3 CreationDate can change on bucket edits (e.g. a bucket policy change), so it is no
       # identity.

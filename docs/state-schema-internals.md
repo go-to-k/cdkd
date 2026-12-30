@@ -1981,11 +1981,14 @@ to send the template's value again). The next capture by a newer binary rewrites
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
-Older versions could mark an S3 bucket configuration list as unconfirmed
-when S3 returned its entries in a different order. For metrics, analytics,
-Intelligent-Tiering and inventory, `drift --revert` checks the saved read
-against the full write. If the entries match, that old mark no longer
-blocks a revert ([#9717](https://github.com/go-to-k/cdkd/issues/9717)).
+Older versions could mark a list as unconfirmed when AWS returned its
+entries in a different order. For a list the registry, a measurement or the
+recorded provider identifies as unordered, `drift --revert` checks the saved
+read against the entire property. Both sides use the same list ordering.
+The check keeps duplicate counts and compares sibling values literally.
+For S3 configurations it also accounts for empty settings AWS omits by ID.
+A missing, masked or different value cannot confirm the write
+([#9743](https://github.com/go-to-k/cdkd/issues/9743)).
 
 `migratedStackName` (issue
 [#9357](https://github.com/go-to-k/cdkd/issues/9357)) needs no bump. `cdkd import

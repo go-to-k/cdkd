@@ -11,14 +11,23 @@ export type PositionalListVerdict =
 export interface PositionalListRow {
   readonly verdict: PositionalListVerdict;
   readonly evidence: string;
+  readonly literalId?: 'Id';
 }
 
 const UNMEASURED: PositionalListRow = { verdict: 'unmeasured', evidence: 'not measured' };
 
 const S3_CONFIGURATIONS: PositionalListRow = {
   verdict: 'measured-unordered',
+  literalId: 'Id',
   evidence:
     'go-to-k/cdkd#9717: all four ListBucket configuration APIs returned alpha, zulu after writes in zulu, alpha order',
+};
+
+const DIRECTORY_CONFIGURATIONS: PositionalListRow = {
+  verdict: 'measured-unordered',
+  literalId: 'Id',
+  evidence:
+    'go-to-k/cdkd#9746: ListBucketMetricsConfigurations and ListBucketInventoryConfigurations returned alpha, zulu after the directory bucket update sent zulu, alpha',
 };
 
 export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
@@ -137,6 +146,13 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
     'OwnershipControls.Rules[]': UNMEASURED,
     'ReplicationConfiguration.Rules[]': UNMEASURED,
     'ReplicationConfiguration.Rules.Filter.And.TagFilters[]': UNMEASURED,
+  },
+  'AWS::S3Express::DirectoryBucket': {
+    'BucketEncryption.ServerSideEncryptionConfiguration[]': UNMEASURED,
+    'InventoryConfigurations[]': DIRECTORY_CONFIGURATIONS,
+    'InventoryConfigurations.OptionalFields[]': UNMEASURED,
+    'LifecycleConfiguration.Rules[]': UNMEASURED,
+    'MetricsConfigurations[]': DIRECTORY_CONFIGURATIONS,
   },
 };
 
@@ -277,11 +293,13 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
   },
 };
 
-export function isBucketConfigurationList(resourceType: string | undefined, key: string): boolean {
-  return (
-    resourceType === 'AWS::S3::Bucket' &&
-    POSITIONAL_LIST_CLASSIFICATION[resourceType]?.[`${key}[]`]?.verdict === 'measured-unordered'
-  );
+export function literalConfigurationId(
+  resourceType: string | undefined,
+  key: string
+): 'Id' | undefined {
+  return resourceType === undefined
+    ? undefined
+    : POSITIONAL_LIST_CLASSIFICATION[resourceType]?.[`${key}[]`]?.literalId;
 }
 
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {

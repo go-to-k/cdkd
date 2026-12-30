@@ -317,10 +317,17 @@ hook's `HookDetails` written as a string reads back as an object). A YAML text
 is compared by its content only with an object, as for `Content` of
 `AWS::SSM::Document`. A changed value or a changed list order is reported.
 
-S3 metrics, analytics, Intelligent-Tiering and inventory configurations are
-compared by ID regardless of their order. Strings in these settings are
-literal. For example, the prefixes `[2024]` and `[ 2024 ]` select different
-object keys.
+S3 metrics and inventory configurations on both general purpose and
+directory buckets are compared by ID regardless of their order. The same
+applies to analytics and Intelligent-Tiering on general purpose buckets.
+Strings in these settings are literal. For example, the prefixes `[2024]`
+and `[ 2024 ]` select different object keys.
+
+An older cdkd may have recorded a successful update as unconfirmed because
+AWS returned a list in a different order. If the list is now known to be
+unordered and the saved read confirms the whole property, `--revert` can
+restore it after a manual edit. For example, it can restore an entry removed
+from an EC2 prefix list without changing the prefix list ID.
 
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.

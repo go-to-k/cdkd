@@ -7,7 +7,7 @@ import {
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
-import { isBucketConfigurationList } from '../provisioning/positional-list-classification.js';
+import { literalConfigurationId } from '../provisioning/positional-list-classification.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
@@ -136,7 +136,7 @@ export function calculateResourceDrift(
       unionPaths,
       childNode(options?.sentScalarTypes, key),
       // S3 prefixes and IDs are literal even when they happen to parse as JSON.
-      isBucketConfigurationList(options?.resourceType, key) ? Object.is : undefined
+      literalConfigurationId(options?.resourceType, key) ? Object.is : undefined
     );
   }
   return drifts;
