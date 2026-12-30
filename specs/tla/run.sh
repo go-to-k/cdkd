@@ -313,6 +313,9 @@ BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slo
 # unread-removal/CdkdUnreadRemoval.tla (#9041).
 CI_CONFIGS="$CI_CONFIGS unread-removal/U"
 BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
+# list-entry-removal/CdkdListEntryRemoval.tla (#9761).
+CI_CONFIGS="$CI_CONFIGS list-entry-removal/E"
+BUG_CONFIGS="$BUG_CONFIGS list-entry-removal/E-prefix:SuccessIsDeployed list-entry-removal/E-recorded:SuccessIsDeployed list-entry-removal/E-revert:SuccessIsDeployed"
 # pending-id-add/CdkdPendingIdAdd.tla (#9372).
 CI_CONFIGS="$CI_CONFIGS pending-id-add/P"
 BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
@@ -451,6 +454,7 @@ module_for() {
     nested-tags-revert) echo CdkdNestedTagsRevert.tla ;;
     unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
+    list-entry-removal) echo CdkdListEntryRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     throttled-destroy) echo CdkdThrottledDestroy.tla ;;
     endpoint-change) echo CdkdEndpointChange.tla ;;

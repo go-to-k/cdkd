@@ -45,6 +45,7 @@ import {
   unnamedReplayCollides,
 } from './create-held-key.js';
 import { withCreateSlot } from './create-slot.js';
+import { STACK_SET_TYPE } from './stack-set-instances.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
@@ -376,7 +377,14 @@ export async function cleanupFailedCreateRemnant(
     // The cleanup must finish past the per-resource deadline, or the remnant is left behind.
     const remnantId = error.physicalId;
     const cleanupResult = await continueAfterDeadline(() =>
-      deleteRemnantOnceSettled.call(this, logicalId, remnantId, resourceType, mask)
+      deleteRemnantOnceSettled.call(
+        this,
+        logicalId,
+        remnantId,
+        resourceType,
+        mask,
+        resourceType === STACK_SET_TYPE ? properties : undefined
+      )
     );
     if (cleanupResult?.outcome === 'skipped') {
       this.logger.warn(
@@ -458,13 +466,14 @@ async function deleteRemnantOnceSettled(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  mask: MaskerFn
+  mask: MaskerFn,
+  properties: Record<string, unknown> | undefined
 ): Promise<void | ResourceDeleteResult> {
   const watch = startInterruptWatch(`The remnant delete of ${logicalId}`);
   try {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.delete(logicalId, physicalId, resourceType, undefined, {
+        return await this.delete(logicalId, physicalId, resourceType, properties, {
           maskSecrets: mask,
           remnantOfFailedCreate: true,
         });

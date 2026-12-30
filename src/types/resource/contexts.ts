@@ -184,6 +184,9 @@ export interface UpdateContext extends SecretMaskingContext {
   /** Only compare with this; never send, log or record it (it may hold secret plaintext). */
   unsettledForwardValues?: Readonly<Record<string, unknown>> | undefined;
 
+  /** What each earlier failed update sent, newest first, secrets redacted. Only compare with it. */
+  sentByFailedUpdates?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
+
   /**
    * Unsettled names whose recorded and forward values are every value sent since AWS last held the
    * record's. Only a deploy's own rollback can know this.

@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 455
+# Ceiling: 453
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -187,7 +187,6 @@ AWS::OpenSearchServerless::Index Settings
 AWS::Organizations::Account RoleName
 AWS::PCAConnectorAD::Template ReenrollAllCertificateHolders
 AWS::Panorama::PackageVersion UpdatedLatestPatchVersion
-AWS::PaymentCryptography::Key ReplicationRegions
 AWS::QBusiness::Application IdentityCenterInstanceArn
 AWS::QuickSight::ActionConnector VpcConnectionArn
 AWS::QuickSight::Agent CustomPromptInput
@@ -201,7 +200,7 @@ AWS::QuickSight::OAuthClientApplication ClientId ClientSecret
 AWS::QuickSight::Template Definition SourceEntity ValidationStrategy VersionDescription
 AWS::QuickSight::VPCConnection SubnetIds
 AWS::RAM::PermissionAssociation PermissionTemplateParameters Replace
-AWS::RAM::ResourceShare PermissionArns PermissionTemplateParameters Principals ResourceArns Sources
+AWS::RAM::ResourceShare PermissionArns PermissionTemplateParameters Principals Sources
 AWS::RDS::DBShardGroup MinACU
 AWS::RTBFabric::Link HttpResponderAllowed ModuleConfigurationList
 AWS::Rbin::Rule LockConfiguration

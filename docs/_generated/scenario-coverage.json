@@ -1061,6 +1061,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-write-only-list-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-reapplied-inputs",
       "annotated": false,
       "scenarios": []
@@ -1952,6 +1957,11 @@
     },
     {
       "name": "ecs-cluster-capacity-settings",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "ecs-codedeploy-moved",
       "annotated": false,
       "scenarios": []
     },
@@ -5764,6 +5774,7 @@
     "cc-update-read-back-defaults",
     "cc-write-only-create-only",
     "cc-write-only-kept-beside",
+    "cc-write-only-list-removals",
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
@@ -5882,6 +5893,7 @@
     "ecr-replication-destroy",
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
+    "ecs-codedeploy-moved",
     "ecs-gateway-role-propagation",
     "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",

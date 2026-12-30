@@ -311,10 +311,11 @@ export async function updateInPlace(
     recordedProperties: currentResource.properties ?? {},
     ccBaseline: ccBaselineOf(currentResource),
   };
+  const sentByFailedUpdates = engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [];
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
     names: unsettled,
-    sent: engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [],
+    sent: sentByFailedUpdates,
     previous: previousForUpdate,
     desired: updateProps,
     attemptedItems: unsettledItems,
@@ -475,6 +476,7 @@ export async function updateInPlace(
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
+              ...(sentByFailedUpdates.length > 0 && { sentByFailedUpdates }),
               ...(unchangedWriteOnlySecrets !== undefined && {
                 unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
               }),
