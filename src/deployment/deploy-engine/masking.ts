@@ -94,6 +94,8 @@ export class SecretsRunState {
   storedNoEchoNamingValues: ReadonlyMap<string, RecordedSecretValues> = new Map();
   fingerprintParameters: ReturnType<typeof parameterInputsFor> | undefined = undefined;
   fingerprintChildTemplates: ChildTemplateLoader | undefined = undefined;
+  /** What each nested stack's row held when the run started. */
+  outputsBefore: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map();
   perResourceInputFingerprints = new Map<string, Record<string, string>>();
   perResourceReferenceFingerprints = new Map<string, Record<string, string>>();
   perResourceSpelledFingerprints = new Map<string, Record<string, string>>();

@@ -49,7 +49,8 @@ export function checkedOutputText(
 ): string | undefined {
   const row = Object.hasOwn(stack.resources, logicalId) ? stack.resources[logicalId] : undefined;
   if (row?.resourceType !== NESTED_STACK_RESOURCE_TYPE) return undefined;
-  const text = row.attributes?.[attribute];
+  const { attributes = {} } = row;
+  const text = Object.hasOwn(attributes, attribute) ? attributes[attribute] : undefined;
   if (typeof text !== 'string' || !mentionsDynamicReference(text)) return undefined;
   const declared = stack.template.Resources ?? {};
   const source = Object.hasOwn(declared, logicalId) ? declared[logicalId]?.Properties : undefined;

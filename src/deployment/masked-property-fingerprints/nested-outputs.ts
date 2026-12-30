@@ -382,12 +382,15 @@ export async function nestedOutputInput(
   const outputClass = await stackOutputClass(stackLogicalId, attribute, walk);
   if (outputClass === 'unread') throw new UnknownInput();
   if (outputClass !== 'clean') {
-    const text =
+    const output =
       attribute === undefined
         ? undefined
         : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
-    walk.spelled?.push({ node, text, output: true, used: walk.unused !== true });
-    return { form: node, concrete: false };
+    // A text that cannot be told is left out: recorded as unknown, it would hide a later change.
+    if (output !== undefined) {
+      walk.spelled?.push({ node, output, text: output.text, used: walk.unused !== true });
+    }
+    return { form: node, concrete: output !== undefined && walk.spelledConcrete === true };
   }
   return resolvedInput(node, walk);
 }
@@ -399,7 +402,7 @@ export interface SpelledTexts {
    * The digests of the inputs the property takes, each also as it is recorded where its reference
    * could not be named. Compare only; never record.
    */
-  used: ReadonlyArray<{ digest: string; unnamed: string; output?: string }>;
+  used: ReadonlyArray<{ digest: string; unnamed: string; output?: string; changed?: boolean }>;
 }
 
 const UNNAMED_DIGEST = '?';
@@ -441,7 +444,7 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
       .map((input) => ({
         digest: named(input),
         unnamed: unnamed(input),
-        ...(input.output && { output: outputKey(input) }),
+        ...(input.output && { output: outputKey(input), changed: input.output.changed }),
       })),
   };
 }

@@ -1,3 +1,4 @@
+import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
@@ -109,6 +110,13 @@ export async function calculateDeployDiff(
   // Leave secret dynamic references unresolved: state stores the expression, so resolving would
   // diff forever and fetch plaintext.
   diffResolverContext.skipDynamicReferences = true;
+  engine.secretsRun.outputsBefore = new Map(
+    Object.entries(currentState.resources).flatMap(([id, { resourceType, attributes }]) =>
+      resourceType === NESTED_STACK_RESOURCE_TYPE && attributes !== undefined
+        ? [[id, attributes] as const]
+        : []
+    )
+  );
   const crossStackReads = new Map<string, CrossStackRead>();
   diffResolverContext.crossStackReads = crossStackReads;
   const diffResolveFn = (value: unknown) => engine.resolver.resolve(value, diffResolverContext);

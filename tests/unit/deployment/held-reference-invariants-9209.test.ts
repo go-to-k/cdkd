@@ -251,6 +251,8 @@ const hiddenOutput = (form: Form, text: string, level: string): boolean => {
  */
 const neverSent = (form: Form, text: string, level: string, move: string): boolean => {
   if (move !== 'another reference' || text === 'public') return false;
+  // Such an output is shown to hold its secret as a whole reference, which its reader's record names.
+  if (level === 'an output of a child' && (text === 'secret' || text === 'script')) return false;
   if (level === 'an output of a child' && form === FORMS['alone']) return true;
   const refuses =
     form === FORMS['a name that cannot be replaced'] && level === 'given an output of a sibling';

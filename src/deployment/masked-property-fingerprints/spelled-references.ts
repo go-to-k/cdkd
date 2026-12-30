@@ -70,15 +70,19 @@ export async function spelledReferencesVerdict(
   const now = await textsOf(key, fingerprinter);
   if (now === undefined || digestsOf(now.entry).every(isUnnamed)) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
-  if (recorded === undefined) return 'unrecorded';
+  if (recorded === undefined) {
+    return now.used.some(({ changed }) => changed) ? 'moved' : 'unrecorded';
+  }
   const sent = digestsOf(recorded);
   const others = now.used.filter(
     (input) => !sent.includes(input.digest) && !sent.includes(input.unnamed)
   );
   if (others.length === 0) return 'same';
-  const unrecorded = ({ output }: (typeof others)[number]): boolean =>
-    output !== undefined && !sent.some((digest) => digest.startsWith(output));
-  return others.every(unrecorded) ? 'unrecorded' : 'moved';
+  const recordedOther = ({ output }: (typeof others)[number]): boolean =>
+    output === undefined || sent.some((digest) => digest.startsWith(output));
+  return others.some((input) => input.changed === true || recordedOther(input))
+    ? 'moved'
+    : 'unrecorded';
 }
 
 /**
@@ -88,18 +92,27 @@ export async function spelledReferencesVerdict(
 export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
   const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
   if (one === undefined || other === undefined) return false;
+  const [mine, theirs] = [digestsOf(one), digestsOf(other)];
   // An entry of an earlier cdkd has no digest for a nested stack's output.
-  const comparable = (entry: string, against: string): string[] => {
-    const outputs = digestsOf(against).map(outputKeyOf);
-    return digestsOf(entry).filter((digest) => {
-      const output = outputKeyOf(digest);
-      return output === undefined || outputs.includes(output);
-    });
-  };
+  const outputMoved = mine.some((digest) => {
+    const output = outputKeyOf(digest);
+    if (output === undefined || theirs.includes(digest)) return false;
+    return theirs.some((their) => their.startsWith(output));
+  });
   const texts = (digests: string[], unnamed: boolean): string =>
-    [...new Set(digests.filter((digest) => isUnnamed(digest) === unnamed))].sort().join(',');
-  const [mine, theirs] = [comparable(one, other), comparable(other, one)];
-  return texts(mine, true) === texts(theirs, true) && texts(mine, false) !== texts(theirs, false);
+    [
+      ...new Set(
+        digests.filter(
+          (digest) => outputKeyOf(digest) === undefined && isUnnamed(digest) === unnamed
+        )
+      ),
+    ]
+      .sort()
+      .join(',');
+  return (
+    outputMoved ||
+    (texts(mine, true) === texts(theirs, true) && texts(mine, false) !== texts(theirs, false))
+  );
 }
 
 /** Whether the record names every reference the property reads now, and no other input moved. */

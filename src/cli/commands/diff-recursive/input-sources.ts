@@ -5,7 +5,10 @@ import {
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
-import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
+import {
+  isSingleDynamicReferenceToken,
+  type RecordedSecretValues,
+} from '../../../deployment/secret-redaction.js';
 import { stateSecretNameNeedles } from '../../../deployment/secret-name-needles.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -66,8 +69,9 @@ export function diffInputSources({
     nestedOutputText: (logicalId, attribute) => {
       const row = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
       const text = row?.attributes?.[attribute];
-      return row?.wholeReferenceOutputs?.includes(attribute) && typeof text === 'string'
-        ? text
+      if (typeof text !== 'string') return undefined;
+      return row?.wholeReferenceOutputs?.includes(attribute) || isSingleDynamicReferenceToken(text)
+        ? { text, changed: false }
         : undefined;
     },
     resolve: async (node: unknown) => {

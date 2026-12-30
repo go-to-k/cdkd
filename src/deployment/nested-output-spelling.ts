@@ -273,6 +273,16 @@ function readsNoSecret(node: unknown, scope: Scope, depth = 0): boolean {
   });
 }
 
+/**
+ * Whether an output's text changed. False where it gained a reference: an older cdkd recorded some
+ * secrets beside a reference as their values.
+ */
+export function outputTextChanged(before: unknown, now: string): boolean {
+  if (typeof before !== 'string' || !mentionsDynamicReference(before)) return false;
+  if (dynamicReferenceSpans(before).length < dynamicReferenceSpans(now).length) return false;
+  return withoutReferencePadding(before) !== withoutReferencePadding(now);
+}
+
 /** A parameter keeps a secret's edge whitespace beside the reference, or drops it. */
 function withoutReferencePadding(text: string): string {
   let out = '';

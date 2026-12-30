@@ -173,7 +173,7 @@ assert_state() { # usage: assert_state "<when>"
     exit 1
   fi
   if ! jq -se 'any(.[].outputs?["cdkd-padded-secret-bound-url"]?;
-      type == "string" and test("^db2?://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
+      type == "string" and test("^'"${PADDED_SCHEME:-db}"'://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
     "${WORK}/state.json" >/dev/null; then
     echo "FAIL: $1: the parent's record does not hold its output as the text with the reference" >&2
     exit 1

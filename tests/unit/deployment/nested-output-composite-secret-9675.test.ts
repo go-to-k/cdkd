@@ -27,7 +27,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-import { aws, resetDoubles } from './_held-reference-doubles.js';
+import { aws, logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { REGION, World } from './_held-reference-world.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
@@ -320,6 +320,9 @@ describe('a value picked from a mapping', () => {
     };
     const picked = { 'Fn::Base64': { 'Fn::FindInMap': ['M', 'a', 'b'] } };
     expect(carriesWholeSecrets(own, { 'Fn::Join': ['', ['x-', picked]] })).toBe(expected);
+  });
+});
+
 describe('a reader of a nested output whose text changed', () => {
   const shape = 'text around a passed text';
   const text = SHAPES[shape]!.spelled.replaceAll(TOKEN, PLAIN);
@@ -337,6 +340,115 @@ describe('a reader of a nested output whose text changed', () => {
     w.sent.length = 0;
     expect(await deployWith(w, shape, 'new-')).toBeUndefined();
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe('what a reader was sent', () => {
+  const OTHER = '{{resolve:secretsmanager:app:SecretString:short::}}';
+  /** `K` reads the output beside a mapping's secret, and `S` selects the element before it. */
+  const stackOf = (w: World, { text = 'db', mapped = TOKEN, own = 'k', name = false, late = false } = {}): Bag => {
+    const child = {
+      Parameters: P,
+      Resources: { F: holding({ A: 'plain' }) },
+      Outputs: { Out: { Value: { 'Fn::Sub': `${text}://${'${P}'}@${name ? '${F}' : 'h'}` } } },
+    };
+    const beside = { 'Fn::Join': ['|', [OUT, { 'Fn::FindInMap': ['M', 'a', 'b'] }]] };
+    return {
+      Mappings: { M: { a: { b: mapped } } },
+      Resources: {
+        C: w.nested(child, { P: TOKEN }),
+        K: holding({ B: beside, Own: own }),
+        S: holding({ B: { 'Fn::Select': [0, [{ 'Fn::FindInMap': ['M', 'a', 'b'] }, OUT]] } }),
+        ...(late && { N: holding({ B: OUT }) }),
+      },
+    };
+  };
+  const ids = (w: World): string[] => w.sent.map(({ id }) => id).filter((id) => 'KSN'.includes(id));
+  const asWrittenBefore = (w: World): void => {
+    const { resources } = w.states.get('R')!;
+    delete resources['C']!.wholeReferenceOutputs;
+    for (const id of ['K', 'S']) {
+      const entry = resources[id]!.maskedPropertySpelledFingerprints ?? {};
+      for (const [key, value] of Object.entries(entry)) {
+        const [digests, input] = [value.slice(0, value.indexOf('+')), value.slice(value.indexOf('+'))];
+        const kept = digests.slice('spelled-sha256:'.length).split(',').filter((d) => !d.startsWith('@'));
+        entry[key] = `spelled-sha256:${kept.join(',')}${input}`;
+      }
+    }
+  };
+
+  it('sends nothing where an older record names only the secret beside the output', async () => {
+    const w = new World();
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    asWrittenBefore(w);
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    expect(ids(w)).toEqual([]);
+    expect(logged.warn.filter((line) => line.startsWith('K: '))).toHaveLength(1);
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    expect(logged.warn.filter((line) => line.startsWith('K: '))).toEqual([]);
+  });
+
+  it('sends the other secret of a property whose output is not recorded', async () => {
+    const w = new World();
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    asWrittenBefore(w);
+    expect(await w.deploy(stackOf(w, { mapped: OTHER }))).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe(`db://${PLAIN}@h|${aws.secret.short}`);
+  });
+
+  it('leaves alone a property that selects another element', async () => {
+    const w = new World();
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    expect(await w.deploy(stackOf(w, { text: 'new' }))).toBeUndefined();
+    expect(ids(w)).toEqual(['K']);
+  });
+
+  it.each([false, true])('sends the first change after an upgrade (names a resource: %s)', async (name) => {
+    for (const between of [undefined, { own: 'edited', late: true }]) {
+      const w = new World();
+      expect(await w.deploy(stackOf(w, { name }))).toBeUndefined();
+      asWrittenBefore(w);
+      if (between) expect(await w.deploy(stackOf(w, { name, ...between }))).toBeUndefined();
+      expect(await w.deploy(stackOf(w, { name, ...between, text: 'new' }))).toBeUndefined();
+      expect(ids(w).sort()).toEqual(between ? ['K', 'N'] : ['K']);
+      expect(sentTo(w, 'K')['B']).toMatch(/^new:/);
+      expect(await w.deploy(stackOf(w, { name, ...between, text: 'new' }))).toBeUndefined();
+      expect(ids(w)).toEqual([]);
+    }
+  });
+
+  it('reaches a reader inside a nested stack, over a secret its parent passed', async () => {
+    const w = new World();
+    const at = (text: string): Bag => {
+      const inner = {
+        Parameters: P,
+        Resources: { F: holding({ A: 'plain' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': `${text}://${'${P}'}@h` } } },
+      };
+      const read = { 'Fn::If': ['Yes', { 'Fn::GetAtt': ['G', 'Outputs.Out'] }, 'none'] };
+      const middle = {
+        Parameters: P,
+        Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+        Resources: { G: w.nested(inner, { P: { Ref: 'P' } }), K: holding({ B: read }) },
+      };
+      return { Resources: { M: w.nested(middle, { P: `u:${TOKEN}` }) } };
+    };
+    expect(await w.deploy(at('db'))).toBeUndefined();
+    expect(await w.deploy(at('db'))).toBeUndefined();
+    expect(ids(w)).toEqual([]);
+    expect(await w.deploy(at('new'))).toBeUndefined();
+    expect(sentTo(w, 'K')['B']).toBe(`new://u:${PLAIN}@h`);
+  });
+
+  it('is what the diff compares: nothing while unchanged, the reader while it waits', async () => {
+    const w = new World();
+    expect(await w.deploy(stackOf(w))).toBeUndefined();
+    expect((await w.diff(stackOf(w))).changed).toEqual([]);
+    const changed = stackOf(w, { text: 'new' }) as { Resources: Record<string, Bag> };
+    changed.Resources['Broken'] = { ...holding({ B: { 'Fn::GetAtt': ['Gone', 'Arn'] } }), DependsOn: ['C'] };
+    changed.Resources['K']!['DependsOn'] = ['Broken'];
+    expect(await w.deploy(changed, { noRollback: true } as never)).toBeInstanceOf(Error);
+    expect((await w.diff(stackOf(w, { text: 'new' }))).changed).toEqual(['R/K']);
   });
 });
 
@@ -371,6 +483,7 @@ describe('readers of a nested output, deploy after deploy', () => {
     const at = (name: string): string => `x-${deep ? 'm-' : ''}db://u:${PLAIN}@${name}`;
     expect(await w.deploy(stackOf(w, { deep }))).toBeUndefined();
     expect(sentTo(w, 'K')['B']).toBe(at('q-one'));
+    expect((await w.diff(stackOf(w, { deep }))).changed).toEqual([]);
     for (const options of [{}, { other: 'y' }, { other: 'y' }]) {
       expect(await w.deploy(stackOf(w, { deep, ...options }))).toBeUndefined();
       expect(sentK(w)).toEqual([]);

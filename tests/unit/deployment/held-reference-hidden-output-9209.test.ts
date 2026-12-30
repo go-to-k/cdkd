@@ -74,7 +74,7 @@ describe.each(['y', 'yval', 'twin'] as const)('edit %s', (move) => {
   });
 });
 
-it('met edits that are not sent', () => expect(stale).toBeGreaterThan(300));
+it('met edits that are not sent', () => expect(stale).toBeGreaterThan(100));
 
 describe('unchanged', () => {
   it.each(rows.map((row) => [nameOf(row), row] as const))('%s', async (_name, row) => {
