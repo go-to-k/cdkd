@@ -6,6 +6,7 @@ import {
   type DirectDelete,
 } from './write-only-delete-parameters.js';
 import { fraudDetectorEventTypeDelete } from './fraud-detector-event-type-delete.js';
+import { STACK_SET_TYPE, stackSetInstancesThenDelete } from './stack-set-instances.js';
 import { isNamed } from './write-only-delete-parameters/direct-delete-wait.js';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
@@ -186,6 +187,7 @@ function recordedMfaUsers(properties: Record<string, unknown> | undefined): stri
 
 export const MODEL_DEPENDENT_DELETES: ReadonlyMap<string, DirectDelete> = new Map([
   ['AWS::CloudFormation::HookTypeConfig', hookTypeConfigDisable],
+  [STACK_SET_TYPE, stackSetInstancesThenDelete],
   ['AWS::FraudDetector::EventType', fraudDetectorEventTypeDelete],
   ['AWS::IAM::VirtualMFADevice', virtualMfaDeviceDeactivateThenDelete],
 ]);

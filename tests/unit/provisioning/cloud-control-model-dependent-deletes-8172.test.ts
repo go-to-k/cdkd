@@ -644,11 +644,15 @@ describe('CloudControlProvider.delete: types whose delete handler needs the mode
       [HOOK]: { TypeArn: TYPE_ARN },
       [MFA]: { Users: ['alice'] },
       [EVENT_TYPE]: { Name: 'ev' },
+      'AWS::CloudFormation::StackSet': {
+        StackInstancesGroup: [{ DeploymentTargets: { Accounts: ['1'] }, Regions: ['us-east-1'] }],
+      },
     };
     const idFor: Record<string, string> = {
       [HOOK]: CFG_ARN,
       [MFA]: SERIAL,
       [EVENT_TYPE]: fraudArn('event-type/ev'),
+      'AWS::CloudFormation::StackSet': 'set:1',
     };
 
     it('every row has a record that applies here (a new row adds its own)', () => {

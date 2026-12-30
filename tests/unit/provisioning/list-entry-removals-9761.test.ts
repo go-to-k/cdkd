@@ -1,0 +1,273 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const { ram, pay, cfn, withClient } = vi.hoisted(() => ({
+  ram: vi.fn(),
+  pay: vi.fn(),
+  cfn: vi.fn(),
+  withClient:
+    (name: string, send: (command: unknown) => unknown) =>
+    async (importOriginal: () => Promise<unknown>) => ({
+      ...((await importOriginal()) as Record<string, unknown>),
+      [name]: vi.fn(() => ({ send, destroy: () => undefined })),
+    }),
+}));
+vi.mock('@aws-sdk/client-ram', withClient('RAMClient', ram));
+vi.mock('@aws-sdk/client-payment-cryptography', withClient('PaymentCryptographyClient', pay));
+vi.mock('@aws-sdk/client-cloudformation', withClient('CloudFormationClient', cfn));
+vi.mock('../../../src/provisioning/cloud-control/handler-settle.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  waitUnlessInterrupted: async () => true,
+}));
+
+import {
+  droppedEntries,
+  removeDroppedListEntries,
+} from '../../../src/provisioning/cloud-control/list-entry-removals.js';
+import {
+  deletionsOf,
+  instancesLeftBehind,
+  stackSetInstancesThenDelete,
+} from '../../../src/provisioning/cloud-control/stack-set-instances.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+
+type Bag = Record<string, unknown>;
+type Command = { constructor: { name: string }; input: Record<string, unknown> };
+const RAM = 'AWS::RAM::ResourceShare';
+const KEY = 'AWS::PaymentCryptography::Key';
+const SET = 'AWS::CloudFormation::StackSet';
+const warn = vi.fn();
+const marked = vi.fn();
+const sent = (mock: typeof ram, name: string) =>
+  mock.mock.calls.map(([c]) => c as Command).filter((c) => c.constructor.name === name);
+
+const run = (type: string, previous: Bag, desired: Bag, context: Bag = {}) =>
+  removeDroppedListEntries(type, previous, desired, {
+    logicalId: 'R',
+    physicalId: 'phys',
+    context: { markUnsettled: marked, ...context } as never,
+    result: { physicalId: 'phys', wasReplaced: false, sentNothing: true } as never,
+    region: async () => 'us-east-1',
+    warn,
+  });
+
+let shared: Map<string, string>;
+let replicas: Record<string, { Status: string }>;
+let instances: { Account: string; Region: string; OrganizationalUnitId?: string }[];
+let operationFailures: string[];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  shared = new Map([
+    ['a', 'ASSOCIATED'],
+    ['b', 'ASSOCIATED'],
+  ]);
+  ram.mockImplementation(async (c: Command) => {
+    if (c.constructor.name === 'DisassociateResourceShareCommand') {
+      for (const id of c.input['resourceArns'] as string[]) shared.set(id, 'DISASSOCIATING');
+      return {};
+    }
+    const answer = [...shared].map(([associatedEntity, status]) => ({ associatedEntity, status }));
+    for (const [id, status] of shared) if (status === 'DISASSOCIATING') shared.set(id, 'DISASSOCIATED');
+    return { resourceShareAssociations: answer };
+  });
+  replicas = { 'us-west-2': { Status: 'SYNCHRONIZED' }, 'us-east-2': { Status: 'SYNCHRONIZED' } };
+  pay.mockImplementation(async (c: Command) => {
+    if (c.constructor.name === 'RemoveKeyReplicationRegionsCommand')
+      for (const r of c.input['ReplicationRegions'] as string[]) delete replicas[r];
+    return { Key: { ReplicationStatus: { ...replicas } } };
+  });
+  instances = [
+    { Account: '1', Region: 'us-east-1' },
+    { Account: '1', Region: 'us-west-2' },
+  ];
+  operationFailures = [];
+  cfn.mockImplementation(async (c: Command) => {
+    switch (c.constructor.name) {
+      case 'ListStackInstancesCommand':
+        return { Summaries: instances.map((i) => ({ OrganizationalUnitId: '', ...i })) };
+      case 'DeleteStackInstancesCommand':
+        return { OperationId: 'op' };
+      case 'DescribeStackSetOperationCommand':
+        return { StackSetOperation: { Status: operationFailures.length > 0 ? 'FAILED' : 'SUCCEEDED' } };
+      case 'ListStackSetOperationResultsCommand':
+        return { Summaries: [{ StatusReason: operationFailures.shift() }] };
+      default:
+        return {};
+    }
+  });
+});
+
+const groups = (regions: string[], targets: Bag = { Accounts: ['1'] }): Bag => ({
+  StackInstancesGroup: [{ DeploymentTargets: targets, Regions: regions }],
+});
+
+describe('removeDroppedListEntries (#9761)', () => {
+  it('ends the sharing of a resource the list lacks now, and waits for it', async () => {
+    const result = await run(RAM, { ResourceArns: ['a', 'b'] }, { ResourceArns: ['a'] });
+    expect(sent(ram, 'DisassociateResourceShareCommand').map((c) => c.input)).toEqual([
+      { resourceShareArn: 'phys', resourceArns: ['b'] },
+    ]);
+    expect(shared.get('b')).toBe('DISASSOCIATED');
+    expect(shared.get('a')).toBe('ASSOCIATED');
+    expect(marked).toHaveBeenCalledWith('ResourceArns');
+    expect(result.sentNothing).toBeUndefined();
+  });
+
+  it('takes every entry out when the whole list is removed', async () => {
+    await run(RAM, { ResourceArns: ['a', 'b'] }, {});
+    expect(sent(ram, 'DisassociateResourceShareCommand')[0]!.input['resourceArns']).toEqual(['a', 'b']);
+  });
+
+  it.each([
+    ['unchanged', ['a', 'b'], ['a', 'b']],
+    ['reordered', ['a', 'b'], ['b', 'a']],
+    ['longer', ['a'], ['a', 'b']],
+  ])('calls nothing for a list that is %s', async (_name, before, after) => {
+    const result = await run(RAM, { ResourceArns: before }, { ResourceArns: after });
+    expect(ram).not.toHaveBeenCalled();
+    expect(result.sentNothing).toBe(true);
+  });
+
+  it('sends nothing for an entry AWS already let go', async () => {
+    shared.set('b', 'DISASSOCIATED');
+    await run(RAM, { ResourceArns: ['a', 'b'] }, { ResourceArns: ['a'] });
+    expect(sent(ram, 'DisassociateResourceShareCommand')).toEqual([]);
+  });
+
+  it('after a failed update, removes what the record and the failed update sent', async () => {
+    shared.set('c', 'ASSOCIATED').set('d', 'ASSOCIATED').set('e', 'ASSOCIATED');
+    await run(RAM, {}, { ResourceArns: ['a'] }, {
+      unsettledProperties: new Set(['ResourceArns']),
+      unsettledRecordedValues: { ResourceArns: ['a', 'b'] },
+      unsettledForwardValues: { ResourceArns: ['a', 'c'] },
+      sentByFailedUpdates: [{ ResourceArns: ['a'] }, { ResourceArns: ['a', 'd'] }],
+    });
+    expect(sent(ram, 'DisassociateResourceShareCommand')[0]!.input['resourceArns']).toEqual(['b', 'c', 'd']);
+  });
+
+  it('a drift revert that never read the list removes nothing', async () => {
+    await run(RAM, { ResourceArns: ['a', 'b'] }, {}, { desiredFromAwsReadback: true });
+    expect(ram).not.toHaveBeenCalled();
+  });
+
+  it('names the permissions when AWS denies the call, and does not retry it', async () => {
+    ram.mockRejectedValue(
+      Object.assign(new Error('not authorized'), { name: 'AccessDeniedException', $metadata: {} })
+    );
+    const error = await run(RAM, { ResourceArns: ['a', 'b'] }, { ResourceArns: ['a'] }).catch((e) => e);
+    expect(error.message).toContain('ram:DisassociateResourceShare');
+    expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('removes a key replica', async () => {
+    await run(KEY, { ReplicationRegions: ['us-west-2', 'us-east-2'] }, { ReplicationRegions: ['us-east-2'] });
+    expect(sent(pay, 'RemoveKeyReplicationRegionsCommand').map((c) => c.input)).toEqual([
+      { KeyIdentifier: 'phys', ReplicationRegions: ['us-west-2'] },
+    ]);
+  });
+
+  it('warns for a list nobody measured, only when entries left it', async () => {
+    const type = 'AWS::Kendra::FeaturedResultsSet';
+    await run(type, { FeaturedDocuments: [{ Id: 'x' }] }, { FeaturedDocuments: [{ Id: 'x' }, { Id: 'y' }] });
+    expect(warn).not.toHaveBeenCalled();
+    await run(type, { FeaturedDocuments: [{ Id: 'x' }, { Id: 'y' }] }, { FeaturedDocuments: [{ Id: 'x' }] });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain('FeaturedDocuments');
+  });
+
+  it('compares entries by value', () => {
+    expect(droppedEntries([{ a: 1 }, { a: 2 }, null], [{ a: 2 }])).toEqual([{ a: 1 }]);
+  });
+});
+
+describe('stack set instances (#9761, #9762)', () => {
+  it('deletes the stacks of a Region the group lacks now', async () => {
+    await run(SET, groups(['us-east-1', 'us-west-2']), groups(['us-east-1']));
+    expect(sent(cfn, 'DeleteStackInstancesCommand').map((c) => c.input)).toEqual([
+      {
+        StackSetName: 'phys',
+        DeploymentTargets: { Accounts: ['1'] },
+        Regions: ['us-west-2'],
+        RetainStacks: false,
+      },
+    ]);
+  });
+
+  it('keeps an instance the template never declared', () => {
+    const live = [...instances, { Account: '9', Region: 'us-west-2' }];
+    const { remove, undecided } = instancesLeftBehind(groups(['us-east-1', 'us-west-2']), {}, live);
+    expect(remove).toEqual(instances);
+    expect(undecided).toEqual([]);
+  });
+
+  it('keeps an instance another group still declares', () => {
+    const desired = {
+      StackInstancesGroup: [
+        { DeploymentTargets: { Accounts: ['2'] }, Regions: ['us-east-1'] },
+        { DeploymentTargets: { Accounts: ['1'] }, Regions: ['us-west-2'] },
+      ],
+    };
+    const { remove } = instancesLeftBehind(groups(['us-east-1', 'us-west-2']), desired, instances);
+    expect(remove).toEqual([instances[0]]);
+  });
+
+  it('leaves what an account filter decides, and says so', async () => {
+    const filter = { OrganizationalUnitIds: ['ou-1'], Accounts: ['1'], AccountFilterType: 'DIFFERENCE' };
+    instances = [{ Account: '2', Region: 'us-east-1', OrganizationalUnitId: 'ou-1' }];
+    await run(SET, groups(['us-east-1'], { OrganizationalUnitIds: ['ou-1'] }), groups(['us-east-1'], filter));
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
+    expect(warn.mock.calls[0]![0]).toContain('2/us-east-1');
+  });
+
+  it('never pairs a target with a Region that is to stay', () => {
+    expect(
+      deletionsOf([
+        { Account: '1', Region: 'us-east-1' },
+        { Account: '2', Region: 'us-west-2' },
+        { Account: '3', Region: 'us-west-2' },
+        { Account: '4', Region: 'eu-west-1', OrganizationalUnitId: 'ou-1' },
+      ])
+    ).toEqual([
+      { targets: { Accounts: ['1'] }, regions: ['us-east-1'] },
+      { targets: { Accounts: ['2', '3'] }, regions: ['us-west-2'] },
+      { targets: { OrganizationalUnitIds: ['ou-1'] }, regions: ['eu-west-1'] },
+    ]);
+  });
+
+  const destroy = (properties: Bag) =>
+    stackSetInstancesThenDelete.run({
+      region: 'us-east-1',
+      physicalId: 'phys',
+      logicalId: 'R',
+      properties,
+    } as never);
+
+  it('empties the stack set before it deletes it, as the delegated administrator if declared', async () => {
+    await destroy({ ...groups(['us-east-1', 'us-west-2']), CallAs: 'DELEGATED_ADMIN' });
+    const names = cfn.mock.calls.map(([c]) => (c as Command).constructor.name);
+    expect(names.indexOf('DeleteStackInstancesCommand')).toBeGreaterThan(-1);
+    expect(names.at(-1)).toBe('DeleteStackSetCommand');
+    expect(cfn.mock.calls.every(([c]) => (c as Command).input['CallAs'] === 'DELEGATED_ADMIN')).toBe(true);
+  });
+
+  const SPREADING =
+    "Account 1 should have 'exec' role with trust relationship to Role 'admin'.";
+
+  it('waits for roles made in the same deploy', async () => {
+    operationFailures = [SPREADING, SPREADING];
+    await destroy(groups(['us-east-1', 'us-west-2']));
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(3);
+    expect(sent(cfn, 'DeleteStackSetCommand')).toHaveLength(1);
+  });
+
+  it('keeps the stack set when an instance cannot be deleted', async () => {
+    operationFailures = ['the bucket is not empty'];
+    await expect(destroy(groups(['us-east-1', 'us-west-2']))).rejects.toThrow('the bucket is not empty');
+    expect(sent(cfn, 'DeleteStackSetCommand')).toEqual([]);
+  });
+
+  it('takes a stack set that is gone as deleted', async () => {
+    cfn.mockRejectedValue(Object.assign(new Error('gone'), { name: 'StackSetNotFoundException' }));
+    await expect(destroy(groups(['us-east-1']))).resolves.toBeUndefined();
+  });
+});

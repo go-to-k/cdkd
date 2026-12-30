@@ -635,6 +635,9 @@ gates:
       - "src/cli/commands/destroy-runner/under-lock-steps.ts"
       - "src/cli/commands/destroy-runner/helpers.ts"
       - "src/cli/commands/destroy-runner/preflight.ts"
+      # list-entry-removal/CdkdListEntryRemoval.tla (#9761).
+      - "src/provisioning/cloud-control/list-entry-removals.ts"
+      - "src/provisioning/cloud-control/stack-set-instances.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).
       - "src/provisioning/cc-unread-previous.ts"
       - "src/provisioning/cc-switch-removals.ts"

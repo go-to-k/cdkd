@@ -224,6 +224,12 @@ async function updateServiceInPlace(
     );
   }
   const isEcsController = deploymentControllerType === 'ECS';
+  // A CodeDeploy deployment moves these, and UpdateService accepts only their live value.
+  const codeDeployOwns = (key: string, neverLanded: boolean): boolean =>
+    deploymentControllerType === 'CODE_DEPLOY' &&
+    !desiredFromAwsReadback &&
+    (neverLanded ||
+      JSON.stringify(previousProperties[key] ?? null) === JSON.stringify(properties[key] ?? null));
 
   // UpdateService clears on `[]` and keeps an omitted list; a template removal keeps both
   // attached, as CloudFormation does.
@@ -277,9 +283,11 @@ async function updateServiceInPlace(
   // ones: add no removal reset without verifying CloudFormation.
   // cfn-verdict: ecs-deployment-circuit-breaker-required (dated in scripts/cfn-verdicts.ts, #8006)
   //     cfn-verdict: ecs-deployment-circuit-breaker-required (dated in scripts/cfn-verdicts.ts, #8006)
-  const capacityProviderStrategyInput = this.convertCapacityProviderStrategy(
-    properties['CapacityProviderStrategy'] as Array<Record<string, unknown>> | undefined
-  );
+  const capacityProviderStrategyInput = codeDeployOwns('CapacityProviderStrategy', false)
+    ? undefined
+    : this.convertCapacityProviderStrategy(
+        properties['CapacityProviderStrategy'] as Array<Record<string, unknown>> | undefined
+      );
   const placementConstraintsInput = this.convertPlacementConstraints(
     properties['PlacementConstraints'] as Array<Record<string, unknown>> | undefined
   );
@@ -288,7 +296,17 @@ async function updateServiceInPlace(
       | Array<Record<string, unknown>>
       | undefined
   );
-  const platformVersionInput = properties['PlatformVersion'] as string | undefined;
+  const platformVersionInput = codeDeployOwns('PlatformVersion', replayingState)
+    ? undefined
+    : (properties['PlatformVersion'] as string | undefined);
+  const taskDefinitionInput = codeDeployOwns('TaskDefinition', replayingState)
+    ? undefined
+    : (properties['TaskDefinition'] as string | undefined);
+  const networkConfigurationInput = codeDeployOwns('NetworkConfiguration', replayingState)
+    ? undefined
+    : this.convertNetworkConfiguration(
+        properties['NetworkConfiguration'] as Record<string, unknown> | undefined
+      );
   const healthCheckGracePeriodSecondsInput = properties['HealthCheckGracePeriodSeconds'] as
     | number
     | undefined;
@@ -471,11 +489,9 @@ async function updateServiceInPlace(
         new UpdateServiceCommand({
           cluster: properties['Cluster'] as string | undefined,
           service: physicalId,
-          taskDefinition: properties['TaskDefinition'] as string | undefined,
+          taskDefinition: taskDefinitionInput,
           desiredCount: properties['DesiredCount'] as number | undefined,
-          networkConfiguration: this.convertNetworkConfiguration(
-            properties['NetworkConfiguration'] as Record<string, unknown> | undefined
-          ),
+          networkConfiguration: networkConfigurationInput,
           capacityProviderStrategy: capacityProviderStrategyInput,
           deploymentConfiguration: deploymentConfigurationInput,
           placementConstraints: placementConstraintsInput,
