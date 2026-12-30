@@ -101,8 +101,9 @@ done                                                               # RIGHT
      sites: a fence over all), in its own file, never the known instances
      alone; a broken mechanism must fail cases neither instance covered. Several
      entry points: drive EACH one's input selection, not the core (#7339). A
-     rollback case runs `replayRollback`, as a guessed provider call can be the
-     wrong one: a rename is undone by a create, not an update (#9727).
+     rollback case runs `replayRollback` (`replayFailedOperations` for the failed
+     resource), as a guessed provider call can be the wrong one: a Route 53
+     record rename is undone by a create, not an update (#9727).
 - A defect this lane is NOT fixing gets FILED (§5-f).
 
 ### 5-c. The fix itself
