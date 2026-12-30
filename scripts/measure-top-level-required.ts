@@ -152,7 +152,9 @@ async function main(): Promise<void> {
   const tag = process.env['MEASURE_TAG'] ?? String(Date.now());
   const types: Record<string, TopLevelRequiredMeasurement> = {};
   const only = process.env['MEASURE_TYPES']?.split(',').filter(Boolean);
-  const queue = only?.filter((type) => requiredOf.has(type)) ?? population.map(([type]) => type);
+  const unknown = only?.filter((type) => !requiredOf.has(type)) ?? [];
+  if (unknown.length > 0) throw new Error(`no required list for ${unknown.join(', ')}`);
+  const queue = only ?? population.map(([type]) => type);
   const total = queue.length;
   let done = 0;
   const worker = async (w: number): Promise<void> => {
@@ -186,7 +188,7 @@ async function main(): Promise<void> {
     }
   };
   // allSettled, so every worker's `finally` deletes its stack shell before a failure ends the run.
-  const settled = await Promise.allSettled(Array.from({ length: WORKERS }, (_, w) => worker(w)));
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(WORKERS, total) }, (_, w) => worker(w)));
   const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failed) throw failed.reason;
   if (only) {
