@@ -159,12 +159,13 @@ export async function readCopyIdentity(
   };
   const answer = await boundedRead(s, resourceType, timeoutMs, async (provider, signal) => {
     // A survivor type's identity is its recorded attribute, which `resourceIdentity` answers.
+    const context = { expectedRegion: ctx.region, signal };
     const read = Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, resourceType)
       ? provider.resourceIdentity?.bind(provider)
       : provider.recreatedCopyIdentity?.bind(provider);
     if (read === undefined) return undefined;
     return await withGuardReadRetry(
-      () => read(physicalId, resourceType, { expectedRegion: ctx.region }),
+      () => read(physicalId, resourceType, context),
       resourceType,
       { signal, silent: true }
     );

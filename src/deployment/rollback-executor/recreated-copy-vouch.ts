@@ -76,7 +76,9 @@ export function addCarriedLinks(
   }
   for (const [logicalId, pairs] of Object.entries(legacy ?? {})) {
     for (const [from, to] of Object.entries(pairs)) {
-      const known = links?.[logicalId]?.some((link) => link.from === from && link.to === to);
+      const known = (
+        links !== undefined && Object.hasOwn(links, logicalId) ? links[logicalId] : undefined
+      )?.some((link) => link.from === from && link.to === to);
       if (known !== true) addLink(moves, logicalId, { from, to, inRun: false });
     }
   }

@@ -120,6 +120,11 @@ describe('the live read (#9741)', () => {
     );
     expect(provider.resourceIdentity).toHaveBeenCalledTimes(1);
     expect(provider.recreatedCopyIdentity).toHaveBeenCalledTimes(1);
+    // A read past its deadline is aborted, not left running.
+    expect(provider.recreatedCopyIdentity).toHaveBeenCalledWith('s', 'AWS::Kinesis::Stream', {
+      expectedRegion: 'us-east-1',
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('answers nothing when gone, unanswered, failing or without a reader', async () => {
