@@ -463,7 +463,7 @@ export async function withRefreshedObservedBaseline(
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
-  if (inPlace) noteChosenStillShown(stamped, revertedBags(refresh), held, forward);
+  if (inPlace) noteChosenStillShown(stamped, revertedBags(refresh), held, forward, record);
   return stamped;
 }
 
@@ -949,12 +949,14 @@ function unread(
     return copy;
   }
   if (refresh.recreated === true) return record;
-  return withOffTemplateEchoesMasked(
+  const kept = withOffTemplateEchoesMasked(
     withoutReplacedBaseline(record),
     {},
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );
+  if (kept.observedProperties === undefined) return kept;
+  return noteChosenStillShown({ ...kept }, revertedBags(refresh), undefined);
 }
 
 function withoutReplacedBaseline(record: ResourceState): ResourceState {

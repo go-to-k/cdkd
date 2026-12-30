@@ -73,7 +73,7 @@ import {
   KEPT_ON_REMOVAL,
   REPLACE_ONLY_KEYS,
   keptRemovedNames,
-  withEntryDefaults,
+  withScheduleDefaults,
 } from './dlm-lifecycle-policy/policy-fields.js';
 
 const createLifecyclePolicyLatch = new AmbiguousCreateLatch('dlm:CreateLifecyclePolicy');
@@ -663,7 +663,7 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     const { PolicyDetails, ...others } = properties;
     return PolicyDetails === undefined
       ? properties
-      : { ...others, PolicyDetails: withEntryDefaults(PolicyDetails) };
+      : { ...others, PolicyDetails: withScheduleDefaults(PolicyDetails) };
   }
 
   canonicalizeDriftPair(

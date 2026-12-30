@@ -459,7 +459,7 @@ export class ObservedCapture {
             () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
             sent && { noted: mark?.tagsNotSent, sends: sent.tagSends }
           );
-          if (prior) noteChosenStillShown(target, [prior.properties], observed, prior);
+          noteChosenStillShown(target, older?.later ?? [], observed, since, prior);
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
             this.deps.fingerprintNoEchoValues(),

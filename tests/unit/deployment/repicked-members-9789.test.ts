@@ -387,7 +387,31 @@ describe.each(['sdk', 'cc-api'] as const)('through %s', (route) => {
         live: edited(held, (one) => void (one['RetainRule'].Count = 1)),
       } as unknown as Dlm;
       expect((await rollBack(before, forward, lagging, route, held)).sentUnshownKeys).toEqual(['PolicyDetails']);
+      // An automatic rollback has no read of the failed deploy's; its own can be older still.
+      const older = { write: () => undefined, live: before.observedProperties } as unknown as Dlm;
+      const again = await rollBack(before, forward, older, route, {});
+      expect(again.sentUnshownKeys).toEqual(['PolicyDetails']);
       expect((await rollBack(before, forward, aws, route, held)).sentUnshownKeys).toBeUndefined();
+    }
+  });
+
+  it('a rollback AWS answers no read after is noted, and keeps the time it had', async () => {
+    const { aws, before } = start(policy([a, b]), route);
+    const unanswered = { live: undefined, write: () => undefined } as unknown as Dlm;
+    const after = await rollBack(before, policy([a, b], { Description: 'two', PolicyDetails: policy([fixed, b])['PolicyDetails'] }), unanswered, route, {});
+    expect(after.observedProperties!['PolicyDetails']).toEqual(aws.live['PolicyDetails']);
+    expect(after.sentUnshownKeys).toEqual(['PolicyDetails']);
+  });
+
+  it('a late read of the deploy after a failed one is noted', async () => {
+    const [from, to] = [policy([a, b]), policy([schedule('a', {}, 2), b])];
+    const { aws, before } = start(from, route);
+    const late = {
+      write: () => undefined,
+      live: edited(aws.live, (one) => void (one['RetainRule'].Count = 2)),
+    } as unknown as Dlm;
+    for (const again of [false, true]) {
+      expect((await failThenDeploy(again)({ before, to, aws: late, route })).sentUnshownKeys, `${again}`).toEqual(expect.arrayContaining(['PolicyDetails']));
     }
   });
 
@@ -465,15 +489,18 @@ it('every member AWS decides for a list element says whether an update chooses i
   );
 });
 
-it.each([
-  ['only one declares it, and AWS holds the default', { CopyTags: false }, {}, false, false],
-  ['only one declares it, and AWS holds the other value', { CopyTags: false }, {}, true, true],
-  ['none declares it, and AWS holds the default', {}, {}, false, false],
-])('of two copy rules %s', async (_what, one, two, live, unheld) => {
-  const of = (rules: Bag[]): Bag =>
-    policy([{ ...a, CrossRegionCopyRules: rules.map((rule, i) => ({ TargetRegion: `r${i}`, Encrypted: false, ...rule })) }]);
-  const sent = of([one, two]);
+const rules = (...copies: Bag[]): Bag => ({
+  CrossRegionCopyRules: copies.map((rule, i) => ({ TargetRegion: `r${i}`, Encrypted: false, ...rule })),
+});
+it.each<[string, Bag, Bag, boolean]>([
+  ['a declared false AWS holds as true', { CopyTags: false }, { CopyTags: true }, true],
+  ['a declared true AWS holds as false', { CopyTags: true }, { CopyTags: false }, true],
+  ['a default AWS fills', {}, { CopyTags: false }, false],
+  ['copy rules AWS holds otherwise', rules({ CopyTags: false }, {}), rules({ CopyTags: true }, { CopyTags: true }), true],
+  ['copy rules AWS adds members to', rules({}, {}), rules({ CopyTags: true }, { CopyTags: true }), false],
+])('whether AWS holds a sent schedule: %s', async (_what, declared, live, unheld) => {
+  const sent = policy([{ ...a, ...declared }]);
   const cmp = await sentValueComparator(new DLMLifecyclePolicyProvider() as ResourceProvider, TYPE, NAME, sent);
-  const read = of([{ CopyTags: live }, { CopyTags: live }]);
+  const read = policy([{ ...a, CopyTags: false, ...live }]);
   expect(sentValueUnheld(cmp, 'PolicyDetails', sent, sentDesiredOf(cmp, sent), read)).toBe(unheld);
 });

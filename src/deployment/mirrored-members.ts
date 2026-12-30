@@ -106,31 +106,38 @@ export function repickedMembers(
 
 /**
  * Names a property whose read right after the write still shows the value an earlier one had where
- * AWS chooses again: AWS may not have applied the write yet, and nothing else of it can tell.
+ * AWS chooses again: AWS may not have applied the write yet, and nothing else of it can tell. So
+ * does a write no read followed.
  */
 export function noteChosenStillShown(
   record: ResourceState,
   sentFrom: readonly Bag[],
-  read: Readonly<Bag>,
-  replaced: ResourceState | undefined
-): void {
+  read: Readonly<Bag> | undefined,
+  ...earlier: readonly (ResourceState | undefined)[]
+): ResourceState {
   // An unsettled key was sent again, whatever it holds.
-  const resent = unsettledPropertiesOf(replaced);
-  const known = Object.entries(replaced?.properties ?? {}).filter(([key]) => !resent.has(key));
-  const writes = resent.size > 0 ? [...sentFrom, Object.fromEntries(known)] : sentFrom;
+  const known = earlier.map((one) => {
+    const resent = unsettledPropertiesOf(one);
+    return Object.fromEntries(
+      Object.entries(one?.properties ?? record.properties).filter(([key]) => !resent.has(key))
+    );
+  });
+  const writes = [...sentFrom, ...known];
   const keys = repickedMembers(record, writes)
     .filter(({ path }) => {
       const at = (bag: unknown): unknown => path.reduce<unknown>(child, bag);
+      if (read === undefined) return true;
       const shown = at(read);
       return (
         shown !== undefined &&
-        [...sentFrom, replaced?.observedProperties].some(
+        [...writes, ...earlier.map((one) => one?.observedProperties)].some(
           (bag) => keyOrderFreeJson(at(bag)) === keyOrderFreeJson(shown)
         )
       );
     })
     .map(({ path: [key] }) => key as string);
   if (keys.length > 0) setSentUnshownKeys(record, [...sentUnshownKeysOf(record), ...keys]);
+  return record;
 }
 
 export function withMirroredMembers(
