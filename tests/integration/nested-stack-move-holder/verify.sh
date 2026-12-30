@@ -52,10 +52,28 @@ const text = require("fs").readFileSync(0, "utf8").trim();
 console.log(text === "None" ? "none" : JSON.parse(text).Statement.map((s) => s.Sid).join(" "));')"
   echo "record: $(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE}" --output text \
     --query "ResourceRecordSets[?Type=='TXT'].ResourceRecords[0].Value" | tr -d '"')"
+  echo "gateway response: $(aws apigateway get-gateway-response "${Q[@]}" --rest-api-id "${API}" \
+    --response-type DEFAULT_4XX --query statusCode)"
+  echo "egress ports: $(aws ec2 describe-security-group-rules "${Q[@]}" --filters "Name=group-id,Values=${GROUP}" \
+    --query 'SecurityGroupRules[?IsEgress].FromPort' | words)"
+}
+inline_policies() {
+  aws iam list-role-policies --role-name "${STACK}-role" --output text --query 'PolicyNames' | words
+}
+assert_inline() { # usage: assert_inline <phase>
+  local got
+  got="$(inline_policies)"
+  if [ "${got}" != "moved" ]; then
+    echo "FAIL: $1: the role holds the inline policies '${got}', expected 'moved'" >&2
+    exit 1
+  fi
 }
 zone_id() {
   aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" --max-items 1 --output text \
     --query "HostedZones[?Name=='${ZONE_NAME}'].Id"
+}
+api_id() {
+  aws apigateway get-rest-apis "${Q[@]}" --query "items[?name=='${STACK}-api'].id"
 }
 holder() { # prints the stacks whose state records the moved objects, one per object
   local name key out
@@ -66,7 +84,7 @@ holder() { # prints the stacks whose state records the moved objects, one per ob
     node -e '
 const s = JSON.parse(process.argv[2]);
 for (const id of Object.keys(s.resources)) {
-  if (/^(Association|Dhcp|Entry|Member|QueuePolicy|Record)([0-9A-F]{8})?$/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
+  if (/^(Association|Dhcp|Egress|Entry|Member|QueuePolicy|Record|Response)([0-9A-F]{8})?$/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
 }' "${name#"${STACK}"}" "${out}"
   done | sort | paste -sd' ' -
 }
@@ -78,7 +96,7 @@ state_key() { # usage: state_key <record name>; CDK appends hashes to a nested s
 }
 assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
   local got want at
-  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\ndhcp: moved.internal\nmembers: %s-user\nqueue policy: moved\nrecord: one' "${STACK}")"
+  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\ndhcp: moved.internal\nmembers: %s-user\nqueue policy: moved\nrecord: one\ngateway response: 418\negress ports: 443 80' "${STACK}")"
   got="$(live)"
   if [ "${got}" != "${want}" ]; then
     echo "FAIL: $1: AWS does not hold what the template declares" >&2
@@ -86,12 +104,12 @@ assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
     exit 1
   fi
   at="$(holder)"
-  want="$2/Association $2/Dhcp $2/Entry $2/Member $2/QueuePolicy $2/Record"
+  want="$2/Association $2/Dhcp $2/Egress $2/Entry $2/Member $2/QueuePolicy $2/Record $2/Response"
   if [ "${at}" != "${want}" ]; then
     echo "FAIL: $1: state records '${at}', expected '${want}'" >&2
     exit 1
   fi
-  echo "    $1: AWS holds all six objects, recorded once in '${STACK}$2'"
+  echo "    $1: AWS holds all eight objects, recorded once in '${STACK}$2'"
 }
 deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
   local place="$1"
@@ -99,7 +117,7 @@ deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
   CDKD_TEST_PLACE="${place}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
-deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after it created all six
+deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after it created all eight
   local rc=0 id out plain
   out="$(CDKD_TEST_UPDATE=fail deploy "$@" 2>&1)" || rc=$?
   echo "${out}"
@@ -108,7 +126,7 @@ deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after 
     exit 1
   fi
   plain="$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"${out}")"
-  for id in Association Dhcp Entry Member QueuePolicy Record; do
+  for id in Association Dhcp Egress Entry Member QueuePolicy Record Response; do
     if ! grep -qE " ${id} \\(AWS::[A-Za-z0-9:]+\\) created" <<<"${plain}"; then
       echo "FAIL: ${id} was not created before the failure" >&2
       exit 1
@@ -131,6 +149,12 @@ cleanup() {
   aws iam remove-user-from-group --group-name "${STACK}-group" --user-name "${STACK}-user" >/dev/null 2>&1
   aws iam delete-user --user-name "${STACK}-user" >/dev/null 2>&1
   aws iam delete-group --group-name "${STACK}-group" >/dev/null 2>&1
+  aws iam delete-role-policy --role-name "${STACK}-role" --policy-name moved >/dev/null 2>&1
+  aws iam delete-role --role-name "${STACK}-role" >/dev/null 2>&1
+  x="$(api_id 2>/dev/null)"
+  if [ -n "${x}" ] && [ "${x}" != "None" ]; then
+    aws apigateway delete-rest-api --region "${REGION}" --rest-api-id "${x}" >/dev/null 2>&1
+  fi
   aws sqs delete-queue --region "${REGION}" --queue-url "https://sqs.${REGION}.amazonaws.com/${v}/${STACK}-queue" >/dev/null 2>&1
   for x in One Two; do
     aws sns delete-topic --region "${REGION}" --topic-arn "arn:aws:sns:${REGION}:${v}:${STACK}-${x}" >/dev/null 2>&1
@@ -154,6 +178,9 @@ cleanup() {
     for x in $(aws ec2 describe-network-acls "${Q[@]}" --filters "Name=vpc-id,Values=${v}" --query 'NetworkAcls[?!IsDefault].NetworkAclId' 2>/dev/null); do
       aws ec2 delete-network-acl --network-acl-id "${x}" --region "${REGION}" >/dev/null 2>&1
     done
+    for x in $(aws ec2 describe-security-groups "${Q[@]}" --filters "Name=vpc-id,Values=${v}" --query "SecurityGroups[?GroupName!='default'].GroupId" 2>/dev/null); do
+      aws ec2 delete-security-group --group-id "${x}" --region "${REGION}" >/dev/null 2>&1
+    done
     aws ec2 delete-vpc --vpc-id "${v}" --region "${REGION}" >/dev/null 2>&1
   fi
   v="$(by_name describe-dhcp-options 'DhcpOptions[0].DhcpOptionsId' options 2>/dev/null)"
@@ -171,13 +198,15 @@ cleanup
 set -eu
 [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
 
-echo "==> Phase 1: the parent declares the six objects"
+echo "==> Phase 1: the parent declares the eight objects"
 deploy parent
 TABLE="$(by_name describe-route-tables 'RouteTables[0].RouteTableId' table)"
 ACL="$(by_name describe-network-acls 'NetworkAcls[0].NetworkAclId' acl)"
 VPC="$(by_name describe-vpcs 'Vpcs[0].VpcId' vpc)"
 QUEUE="$(aws sqs get-queue-url "${Q[@]}" --queue-name "${STACK}-queue" --query QueueUrl)"
 ZONE="$(zone_id)"
+API="$(api_id)"
+GROUP="$(aws ec2 describe-security-groups "${Q[@]}" --filters "Name=group-name,Values=${STACK}-sg" --query 'SecurityGroups[0].GroupId')"
 assert_live "phase 1" ""
 
 echo "==> Phase 2: they move into a nested stack"
@@ -202,14 +231,21 @@ assert_live "phase 6" ""
 
 echo "==> Phase 7: the same deploy stops half-way (--no-rollback), and the next one finishes it"
 deploy_fails One --no-rollback
-if [ "$(holder | wc -w | tr -d ' ')" != 12 ]; then
+if [ "$(holder | wc -w | tr -d ' ')" != 16 ]; then
   echo "FAIL: phase 7: the stopped deploy did not leave a record of each object in both stacks" >&2
   exit 1
 fi
 deploy One
 assert_live "phase 7" "~One"
 
-echo "==> Phase 8: destroy"
+echo "==> Phase 8: an inline policy moves from the nested stack into the role's own Policies"
+CDKD_TEST_INLINE=child deploy One
+assert_inline "phase 8, before the move"
+CDKD_TEST_INLINE=role deploy One
+assert_inline "phase 8"
+assert_live "phase 8" "~One"
+
+echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for name in "${STACK}" "${STACK}~One" "${STACK}~Two"; do
   key="$(state_key "${name}")"
@@ -221,9 +257,11 @@ done
 assert_gone "the VPC is left" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
 assert_gone "the hosted zone is left" aws route53 get-hosted-zone --id "${ZONE}"
 assert_gone "the group is left" aws iam get-group --group-name "${STACK}-group"
+assert_gone "the role is left" aws iam get-role --role-name "${STACK}-role"
+assert_gone "the API is left" aws apigateway get-rest-api --region "${REGION}" --rest-api-id "${API}"
 assert_gone "the user is left" aws iam get-user --user-name "${STACK}-user"
 assert_gone "the queue is left" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-queue"
 
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 trap - EXIT INT TERM
-echo "[verify] PASS — objects that move between a stack and its nested stacks (#9720), all 8 phases passed"
+echo "[verify] PASS — objects that move between a stack and its nested stacks (#9720, #9727), all 9 phases passed"

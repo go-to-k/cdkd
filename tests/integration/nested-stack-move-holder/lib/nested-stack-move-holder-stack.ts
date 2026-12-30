@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as route53 from 'aws-cdk-lib/aws-route53';
@@ -7,14 +8,16 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * `CDKD_TEST_PLACE` is the stack that declares the six objects: `parent`, or the nested stack
+ * `CDKD_TEST_PLACE` is the stack that declares the eight objects: `parent`, or the nested stack
  * `One` or `Two`. `CDKD_TEST_UPDATE=fail` adds a resource that fails after them, `flat` drops both
- * nested stacks.
+ * nested stacks. `CDKD_TEST_INLINE` puts a role's inline policy in the nested stack `One` as an
+ * `AWS::IAM::Policy` (`child`) or in the role's own `Policies` (`role`).
  */
 export class NestedStackMoveHolderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const place = process.env.CDKD_TEST_PLACE ?? 'parent';
+    const inline = process.env.CDKD_TEST_INLINE;
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
 
     const vpc = new ec2.CfnVPC(this, 'Vpc', {
@@ -42,6 +45,31 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
     const user = new iam.CfnUser(this, 'User', { userName: `${id}-user` });
     const queue = new sqs.CfnQueue(this, 'Queue', { queueName: `${id}-queue` });
 
+    const api = new apigateway.CfnRestApi(this, 'Api', { name: `${id}-api` });
+    const securityGroup = new ec2.CfnSecurityGroup(this, 'SecurityGroup', {
+      groupDescription: 'cdkd nested move',
+      groupName: `${id}-sg`,
+      vpcId: vpc.ref,
+      securityGroupEgress: [{ ipProtocol: 'tcp', fromPort: 80, toPort: 80, cidrIp: '10.79.0.0/16' }],
+    });
+    const inlinePolicy = {
+      policyName: 'moved',
+      policyDocument: {
+        Version: '2012-10-17',
+        Statement: [{ Effect: 'Allow', Action: 'sqs:ListQueues', Resource: '*' }],
+      },
+    };
+    const role = new iam.CfnRole(this, 'Role', {
+      roleName: `${id}-role`,
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
+        ],
+      },
+      policies: inline === 'role' ? [inlinePolicy] : undefined,
+    });
+
     const zoneName = 'cdkd-nested-move.internal';
     const cfnZone = new route53.CfnHostedZone(this, 'Zone', {
       name: zoneName,
@@ -54,6 +82,10 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
         stacks[name] = new cdk.NestedStack(this, name);
         new sns.CfnTopic(stacks[name], 'Topic', { topicName: `${id}-${name}` });
       }
+    }
+
+    if (inline === 'child') {
+      new iam.CfnPolicy(stacks['One']!, 'Inline', { ...inlinePolicy, roles: [role.ref] });
     }
 
     const home = stacks[place]!;
@@ -91,6 +123,18 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
             },
           ],
         },
+      }),
+      new apigateway.CfnGatewayResponse(home, 'Response', {
+        restApiId: api.ref,
+        responseType: 'DEFAULT_4XX',
+        statusCode: '418',
+      }),
+      new ec2.CfnSecurityGroupEgress(home, 'Egress', {
+        groupId: securityGroup.attrGroupId,
+        ipProtocol: 'tcp',
+        fromPort: 443,
+        toPort: 443,
+        cidrIp: '10.0.0.0/8',
       }),
     ];
 

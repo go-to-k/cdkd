@@ -9,6 +9,7 @@ import type { ResourceState } from '../types/state.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { canonicalJson } from './masked-property-fingerprints/core.js';
+import { claimedAcrossStacks } from './inline-policy-claims.js';
 import { ID_NOT_WHOLE_TYPES, PROVIDER_SETTLED_SHARED_TYPES } from './shared-id-types.js';
 import {
   awaitInFlightSibling,
@@ -132,7 +133,7 @@ export function leavingSharedIds(
       const stopIfLate = (): void => {
         if (context?.removeProtection !== true) throwIfDeadlineExpired();
       };
-      const records = await treeRecordsFor(resourceType);
+      const records = await treeRecordsFor(resourceType, copy.provisionedBy);
       stopIfLate();
       const view = getStackRecords();
       const waitedFor = new Set<string>();
@@ -146,8 +147,17 @@ export function leavingSharedIds(
         survivorNamingSameResource(logicalId, deleted)
       );
       if (holder === undefined) {
+        const inlinePolicyClaimed = claimedAcrossStacks(
+          records,
+          { logicalId, resourceType, properties: deleted.properties },
+          context?.inlinePolicyClaimed
+        );
+        const asking =
+          inlinePolicyClaimed === context?.inlinePolicyClaimed
+            ? context
+            : { ...context, inlinePolicyClaimed };
         return withStackRecords(records, () =>
-          provider.delete(logicalId, physicalId, resourceType, properties, context)
+          provider.delete(logicalId, physicalId, resourceType, properties, asking)
         );
       }
       getLogger().info(

@@ -79,10 +79,18 @@ async function otherStacksRecords(): Promise<Records> {
   return out;
 }
 
-/** This stack's records, whose survivors also count the other stacks of its nested tree. */
-export async function treeRecordsFor(resourceType: string): Promise<StackRecordsView | undefined> {
+/**
+ * This stack's records, whose survivors also count the other stacks of its nested tree. Any Cloud
+ * Control create may overwrite an existing object and return its id, so every such copy asks.
+ */
+export async function treeRecordsFor(
+  resourceType: string,
+  provisionedBy: 'sdk' | 'cc-api' | undefined
+): Promise<StackRecordsView | undefined> {
   const own = getStackRecords();
-  if (own === undefined || !TREE_SHARED_TYPES.has(resourceType)) return own;
+  if (own === undefined || (provisionedBy !== 'cc-api' && !TREE_SHARED_TYPES.has(resourceType))) {
+    return own;
+  }
   const others = await otherStacksRecords();
   if (others.length === 0) return own;
   const views = getNestedCleanupQueue()?.tree.views;

@@ -1,0 +1,644 @@
+/**
+ * No delete removes an object that another surviving record of the stack, or of its nested tree,
+ * names: for every registered type and every Cloud Control type, at every kind of delete, with the
+ * other record in the same stack, the parent, a child or a sibling (go-to-k/cdkd#9727).
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+interface Command {
+  readonly constructor: { readonly name: string };
+  readonly input: Record<string, unknown>;
+}
+const aws = vi.hoisted(() => ({
+  sent: [] as Array<{ name: string; input: Record<string, unknown> }>,
+  answers: {} as Record<string, (input: Record<string, unknown>) => unknown>,
+}));
+const client = vi.hoisted(() => ({
+  send: async (command: Command): Promise<unknown> => {
+    const name = command.constructor.name;
+    aws.sent.push({ name, input: command.input });
+    return aws.answers[name]?.(command.input) ?? {};
+  },
+  config: { region: async () => 'us-east-1' },
+  middlewareStack: { add: () => undefined },
+  destroy: () => undefined,
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () =>
+    new Proxy({}, { get: (_target, key) => (key === 'then' ? undefined : client) }),
+}));
+vi.mock('@aws-sdk/client-route-53', async () => ({
+  ...(await vi.importActual<object>('@aws-sdk/client-route-53')),
+  Route53Client: vi.fn(function () {
+    return client;
+  }),
+}));
+vi.mock('@aws-sdk/client-ecs', async () => ({
+  ...(await vi.importActual<object>('@aws-sdk/client-ecs')),
+  ECSClient: vi.fn(function () {
+    return client;
+  }),
+}));
+vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async () => ({
+  ...(await vi.importActual<object>('@aws-sdk/client-elastic-load-balancing-v2')),
+  ElasticLoadBalancingV2Client: vi.fn(function () {
+    return client;
+  }),
+}));
+vi.mock('@aws-sdk/client-cloudformation', async () => ({
+  ...(await vi.importActual<object>('@aws-sdk/client-cloudformation')),
+  CloudFormationClient: vi.fn(function () {
+    return client;
+  }),
+}));
+vi.mock('@aws-sdk/client-lakeformation', async () => ({
+  ...(await vi.importActual<object>('@aws-sdk/client-lakeformation')),
+  LakeFormationClient: vi.fn(function () {
+    return client;
+  }),
+}));
+// The slot holds the deleted record's value.
+vi.mock('../../../src/provisioning/cloud-control/parent-slot.js', async (original) => ({
+  ...(await original<object>()),
+  readParentSlot: async () => ({ kind: 'holds' }),
+}));
+vi.mock('../../../src/utils/logger.js', () => {
+  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
+  return { getLogger: () => logger };
+});
+
+import { HELD_KEY_CREATES } from '../../../scripts/held-key-creates.ts';
+import { CLOUD_CONTROL_SLOTS } from '../../../scripts/parent-slot-classification.ts';
+import { isInlinePolicyClaimedByCompletedWriter } from '../../../src/deployment/inline-policy-claims.js';
+import {
+  NestedCleanupQueue,
+  withNestedCleanupQueue,
+} from '../../../src/deployment/nested-cleanup-scope.js';
+import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
+import {
+  ID_NOT_WHOLE_TYPES,
+  PROVIDER_SETTLED_SHARED_TYPES,
+  TREE_SHARED_TYPES,
+} from '../../../src/deployment/shared-id-types.js';
+import {
+  deployStackRecordsView,
+  destroyStackRecordsView,
+  replayStackRecordsView,
+  withStackRecords,
+  type StackRecordsView,
+} from '../../../src/deployment/stack-records-scope.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { INLINE_PARENT_RULES } from '../../../src/provisioning/inline-parent-holders.js';
+import {
+  withNestedStackContext,
+  type NestedStackProviderContext,
+} from '../../../src/provisioning/nested-stack-context.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+type Bag = Record<string, unknown>;
+type Records = Record<string, ResourceState>;
+type Layer = 'sdk' | 'cc-api';
+
+const registry = new ProviderRegistry();
+registerAllProviders(registry, await loadProviderClasses());
+const SDK_TYPES = registry.getRegisteredTypes().slice().sort();
+
+const record = (
+  resourceType: string,
+  physicalId: string,
+  properties: Bag = {},
+  provisionedBy: Layer = 'sdk'
+): ResourceState =>
+  ({ resourceType, physicalId, properties, attributes: {}, dependencies: [], provisionedBy }) as ResourceState;
+const ROW = 'AWS::CloudFormation::Stack';
+const row = (name: string): ResourceState => record(ROW, `arn:cdkd:${name}`);
+
+/** Where the deleted record is, and where the one that outlives it. */
+const PLACES = {
+  'the same stack': ['P', 'P'],
+  'the parent': ['P~C', 'P'],
+  'a child': ['P', 'P~C'],
+  'a sibling': ['P~C', 'P~D'],
+} as const;
+type Place = keyof typeof PLACES;
+const STACKS = ['P', 'P~C', 'P~D'] as const;
+const ROWS: Record<string, Records> = { P: { C: row('P~C'), D: row('P~D') }, 'P~C': {}, 'P~D': {} };
+
+const deploying = (after: Records, before: Records): StackRecordsView =>
+  deployStackRecordsView(
+    after,
+    before,
+    new Set(Object.keys(before).filter((id) => !Object.hasOwn(after, id))),
+    () => false,
+    undefined,
+    (id) => !Object.hasOwn(before, id)
+  );
+
+interface Scene {
+  readonly view: StackRecordsView;
+  /** The other stacks, as the deploy runs them; without it, only their saved states. */
+  readonly views?: Record<string, StackRecordsView>;
+  readonly saved?: Record<string, Records>;
+}
+
+/** Each kind of delete, given the deleted record `old` in `from` and what outlives it in `to`. */
+const ROUTES: Record<string, (old: ResourceState, kept: Records, from: string, to: string) => Scene> = {
+  'a deploy that removes it': (old, kept, from, to) => {
+    const after = (stack: string): Records => ({ ...ROWS[stack], ...(stack === to && kept) });
+    const before = (stack: string): Records => ({ ...ROWS[stack], ...(stack === from && { Old: old }) });
+    const views = Object.fromEntries(STACKS.map((s) => [s, deploying(after(s), before(s))]));
+    return { view: views[from]!, views };
+  },
+  'the cleanup after a replacement': (old, kept, from, to) => {
+    const moved = { Old: { ...old, physicalId: 'another-id', properties: {} } };
+    const after = (stack: string): Records => ({ ...ROWS[stack], ...(stack === from && moved), ...(stack === to && kept) });
+    const before = (stack: string): Records => ({ ...ROWS[stack], ...(stack === from && { Old: old }) });
+    const views = Object.fromEntries(STACKS.map((s) => [s, deploying(after(s), before(s))]));
+    return { view: views[from]!, views };
+  },
+  'the rollback of the create that took it over': (old, kept, from, to) => {
+    const before = (stack: string): Records => ({ ...ROWS[stack], ...(stack === to && kept) });
+    const now = (stack: string): Records => ({ ...ROWS[stack], ...(stack === from && { Old: old }) });
+    const views = Object.fromEntries(STACKS.map((s) => [s, deploying(now(s), before(s))]));
+    return { view: replayStackRecordsView({ ...now(from), ...before(from) }), views };
+  },
+  'a later `cdkd rollback`': (old, kept, from, to) => {
+    const saved = Object.fromEntries(
+      STACKS.map((s) => [s, { ...ROWS[s], ...(s === from && { Old: old }), ...(s === to && kept) }])
+    );
+    return { view: replayStackRecordsView(saved[from]!), saved };
+  },
+  'the retried delete of an old copy': (_old, kept, from, to) => {
+    const saved = Object.fromEntries(STACKS.map((s) => [s, { ...ROWS[s], ...(s === to && kept) }]));
+    const own = Object.entries(saved[from]!);
+    return { view: { stackName: from, live: () => own, survivors: () => own }, saved };
+  },
+  'the removal of its whole nested stack': (old, kept, from, to) => {
+    const own = { ...ROWS[from], Old: old, ...(from === to && retained(kept)) };
+    const saved = Object.fromEntries(STACKS.map((s) => [s, { ...ROWS[s], ...(s === to && kept) }]));
+    const views = Object.fromEntries(
+      STACKS.filter((s) => s !== from).map((s) => [s, deploying(saved[s]!, ROWS[s]!)])
+    );
+    return { view: destroyStackRecordsView(own), views, saved };
+  },
+};
+const retained = (records: Records): Records =>
+  Object.fromEntries(
+    Object.entries(records).map(([id, r]) => [id, { ...r, deletionPolicy: 'Retain' as const }])
+  );
+
+const READ = /^(Get|List|Describe|BatchGet|Head)/;
+
+interface Asked {
+  readonly context?: Bag;
+  /** A write that gives the object the survivor's settings. */
+  readonly keeps?: (command: string, input: Bag) => boolean;
+}
+
+/** The writes AWS receives when `old` is deleted, and why the delete failed if it did. */
+async function writesOf(
+  provider: Pick<ResourceProvider, 'delete'>,
+  old: ResourceState,
+  { view, views, saved }: Scene,
+  from: string,
+  { context, keeps = () => false }: Asked = {}
+): Promise<string[]> {
+  const nested = {
+    parentStackName: from,
+    parentRegion: 'us-east-1',
+    stateBackend: {
+      getState: async (name: string) =>
+        saved?.[name] === undefined ? null : { state: { resources: saved[name] }, etag: 'e' },
+    },
+  } as unknown as NestedStackProviderContext;
+  const run = (): Promise<unknown> =>
+    withNestedStackContext(nested, () =>
+      withStackRecords(view, () =>
+        leavingSharedIds(provider as ResourceProvider, old).delete(
+          'Old',
+          old.physicalId,
+          old.resourceType,
+          old.properties,
+          { recordedAttributes: old.attributes, ...context } as never
+        )
+      )
+    );
+  aws.sent = [];
+  let failure: string[] = [];
+  const fail = (error: unknown): void => {
+    failure = [`failed: ${String(error)}`];
+  };
+  if (views === undefined) await run().catch(fail);
+  else {
+    const queue = new NestedCleanupQueue();
+    for (const [name, bound] of Object.entries(views)) queue.tree.views.set(name, bound);
+    await withNestedCleanupQueue(queue, run).catch(fail);
+  }
+  const writes = aws.sent.filter(({ name, input }) => !READ.test(name) && !keeps(name, input));
+  return [...writes.map(({ name }) => name), ...failure];
+}
+
+const CASES = Object.keys(ROUTES).flatMap((route) =>
+  (Object.keys(PLACES) as Place[]).map((place) => [route, place] as const)
+);
+
+/** Every kind of delete and place where the write reaches AWS although `kept` outlives it. */
+async function lost(
+  provider: Pick<ResourceProvider, 'delete'>,
+  old: ResourceState,
+  kept: ResourceState,
+  { places = Object.keys(PLACES) as Place[], ...asked }: Asked & { places?: readonly Place[] } = {}
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const [route, place] of CASES) {
+    if (!places.includes(place)) continue;
+    const [from, to] = PLACES[place];
+    const writes = await writesOf(provider, old, ROUTES[route]!(old, { Kept: kept }, from, to), from, asked);
+    if (writes.length > 0) out.push(`${route}, kept by ${place}: ${writes.join(' ')}`);
+  }
+  return out;
+}
+
+/** The kinds of delete that write nothing although no record outlives the object. */
+async function silent(
+  provider: Pick<ResourceProvider, 'delete'>,
+  old: ResourceState,
+  other?: ResourceState
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const route of Object.keys(ROUTES)) {
+    for (const from of ['P', 'P~C']) {
+      const writes = await writesOf(provider, old, ROUTES[route]!(old, other ? { Other: other } : {}, from, 'P~D'), from);
+      if (writes.length === 0 || writes[0]!.startsWith('failed')) {
+        out.push([`${route} in ${from}`, ...writes].join(': '));
+      }
+    }
+  }
+  return out;
+}
+
+const SUBSCRIPTION = 'arn:aws:sns:us-east-1:123456789012:t:4efc3a86-d9be-4898-b1b8-20825611e30b';
+const TOPIC = 'arn:aws:sns:us-east-1:123456789012:t';
+const QUEUE = 'https://sqs.us-east-1.amazonaws.com/123456789012/q';
+const POLICY = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:List*', Resource: '*' }] };
+const ADMIN = { DataLakePrincipalIdentifier: 'arn:aws:iam::123456789012:role/r' };
+const RECORD_SET = { Name: 'a.example.com', Type: 'TXT', TTL: '60', ResourceRecords: ['"v"'] };
+
+interface Shared {
+  readonly id: string;
+  readonly properties: Bag;
+  /** The other record's id, when AWS names the same object under another. */
+  readonly keptId?: string;
+  /** The code that asks who else names the object, outside `src/deployment/same-id-holder.ts`. */
+  readonly asks: { readonly file: string; readonly marker: string };
+  /** Its delete sends nothing at all. */
+  readonly noOp?: true;
+  readonly attributes?: Bag;
+  readonly answers?: Record<string, (input: Bag) => unknown>;
+  readonly keeps?: Asked['keeps'];
+}
+const P = 'src/provisioning/providers';
+
+/** The types the engine does not decide by id, with what their provider's delete reads. */
+const SETTLED_BY_PROVIDER: Record<string, Shared> = {
+  'AWS::ApiGateway::Account': {
+    id: 'ApiGatewayAccount',
+    properties: { CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r' },
+    asks: { file: `${P}/apigateway/account.ts`, marker: 'held-key guard: sends nothing' },
+    noOp: true,
+  },
+  'AWS::AppSync::GraphQLSchema': {
+    id: 'api-1|schema',
+    properties: { ApiId: 'api-1', Definition: 'type Query { a: String }' },
+    asks: { file: `${P}/appsync/errors-delete.ts`, marker: 'is deleted with its API, skipping' },
+    noOp: true,
+  },
+  'AWS::BedrockAgentCore::Browser': {
+    id: 'aws.browser.v1',
+    properties: {},
+    asks: { file: `${P}/agentcore-browser-provider.ts`, marker: 'No-op delete for' },
+    noOp: true,
+  },
+  'AWS::BedrockAgentCore::CodeInterpreter': {
+    id: 'aws.codeinterpreter.v1',
+    properties: {},
+    asks: { file: `${P}/agentcore-code-interpreter-provider.ts`, marker: 'No-op delete for' },
+    noOp: true,
+  },
+  'AWS::CloudWatch::AnomalyDetector': {
+    id: 'N|M|Average',
+    properties: { Namespace: 'N', MetricName: 'M', Stat: 'Average' },
+    asks: { file: `${P}/cloudwatch-anomaly-detector-provider.ts`, marker: 'await settleSharedSlot({' },
+  },
+  'AWS::EC2::SecurityGroupIngress': {
+    id: 'sg-1|tcp|443|443',
+    properties: { GroupId: 'sg-1', IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' },
+    asks: { file: `${P}/ec2/sg-ingress-update.ts`, marker: 'const holder = this.survivingIngressHolder(' },
+    answers: { RevokeSecurityGroupIngressCommand: () => ({ Return: true }) },
+    keeps: (command) => command === 'UpdateSecurityGroupRuleDescriptionsIngressCommand',
+  },
+  'AWS::EC2::SubnetNetworkAclAssociation': {
+    id: 'aclassoc-1',
+    keptId: 'aclassoc-2',
+    properties: { SubnetId: 'subnet-1', NetworkAclId: 'acl-1' },
+    asks: { file: `${P}/ec2/network-acl.ts`, marker: 'await settleHeldSubnetAssociation.call(' },
+    answers: {
+      DescribeNetworkAclsCommand: (input) => {
+        const text = JSON.stringify(input);
+        return text.includes('"default"')
+          ? { NetworkAcls: [{ NetworkAclId: 'acl-0', IsDefault: true, VpcId: 'vpc-1' }] }
+          : {
+              NetworkAcls: [
+                {
+                  NetworkAclId: 'acl-1',
+                  VpcId: 'vpc-1',
+                  Associations: ['aclassoc-1', 'aclassoc-2'].map((NetworkAclAssociationId) => ({
+                    NetworkAclAssociationId,
+                    NetworkAclId: 'acl-1',
+                    SubnetId: 'subnet-1',
+                  })),
+                },
+              ],
+            };
+      },
+    },
+    keeps: (_command, { NetworkAclId }) => NetworkAclId === 'acl-1',
+  },
+  'AWS::EC2::VPCGatewayAttachment': {
+    id: 'igw-1|vpc-1',
+    properties: { VpcId: 'vpc-1', InternetGatewayId: 'igw-1' },
+    asks: { file: `${P}/ec2/gateway-attachment.ts`, marker: ': survivingHolderOfPhysicalId(resourceType' },
+  },
+  'AWS::EC2::VPNGatewayRoutePropagation': {
+    id: 'Old',
+    keptId: 'Kept',
+    properties: { VpnGatewayId: 'vgw-1', RouteTableIds: ['rtb-1'] },
+    asks: { file: `${P}/ec2-vpn-gateway-route-propagation-provider.ts`, marker: 'const held = membersHeldBySurvivors(' },
+  },
+  'AWS::ECS::Service': {
+    id: 'arn:aws:ecs:us-east-1:123456789012:service/c/s',
+    properties: { Cluster: 'c', ServiceName: 's' },
+    asks: { file: `${P}/ecs/service-delete.ts`, marker: ': survivingHolderOfPhysicalId(resourceType' },
+    answers: { DescribeServicesCommand: () => ({ services: [{ status: 'INACTIVE' }] }) },
+  },
+  'AWS::ElasticLoadBalancingV2::Listener': {
+    id: 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/l/1/2',
+    properties: { Port: 80 },
+    asks: { file: `${P}/elbv2/listener.ts`, marker: 'const holder = survivingHolderOfPhysicalId(' },
+  },
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate': {
+    id: 'Old',
+    keptId: 'Kept',
+    properties: { ListenerArn: 'l', Certificates: [{ CertificateArn: 'c' }] },
+    asks: { file: `${P}/elbv2-listener-certificate-provider.ts`, marker: 'const held = membersHeldBySurvivors(' },
+  },
+  'AWS::IAM::UserToGroupAddition': {
+    id: 'Old',
+    keptId: 'Kept',
+    properties: { GroupName: 'g', Users: ['u'] },
+    asks: { file: `${P}/iam-user-group/user-to-group-addition.ts`, marker: 'const held = membersHeldBySurvivors(' },
+  },
+  'AWS::LakeFormation::DataLakeSettings': {
+    id: '123456789012',
+    properties: { Admins: [ADMIN] },
+    attributes: { 'cdkd:AddedSettings': JSON.stringify({ all: { Admins: [ADMIN.DataLakePrincipalIdentifier] } }) },
+    answers: {
+      GetDataLakeSettingsCommand: () => ({
+        DataLakeSettings: aws.sent.findLast(({ name }) => name === 'PutDataLakeSettingsCommand')?.input['DataLakeSettings'] ?? {
+          DataLakeAdmins: [ADMIN],
+        },
+      }),
+    },
+    asks: { file: `${P}/lakeformation-data-lake-settings/ownership.ts`, marker: 'const others = otherSurvivingRecordsOfType(' },
+  },
+  'AWS::Lambda::EventInvokeConfig': {
+    id: 'fn|$LATEST',
+    properties: { FunctionName: 'fn', Qualifier: '$LATEST', MaximumRetryAttempts: 1 },
+    asks: { file: `${P}/lambda-event-invoke-config-provider.ts`, marker: 'await settleSharedSlot({' },
+  },
+  'AWS::SNS::Subscription': {
+    id: SUBSCRIPTION,
+    properties: { TopicArn: TOPIC, Protocol: 'sqs', Endpoint: 'arn:aws:sqs:us-east-1:123456789012:q' },
+    asks: { file: `${P}/sns-subscription-provider.ts`, marker: 'const holder = otherSurvivingRecordsOfType(' },
+  },
+  'AWS::SNS::TopicPolicy': {
+    id: TOPIC,
+    properties: { Topics: [TOPIC], PolicyDocument: POLICY },
+    asks: { file: `${P}/sns-topic-policy-provider.ts`, marker: 'return settleSharedPolicyTarget({' },
+    answers: { GetTopicAttributesCommand: () => ({ Attributes: { Owner: '123456789012', TopicArn: TOPIC } }) },
+  },
+  'AWS::SQS::QueuePolicy': {
+    id: QUEUE,
+    properties: { Queues: [QUEUE], PolicyDocument: POLICY },
+    asks: { file: `${P}/sqs-queue-policy-provider.ts`, marker: 'return settleSharedPolicyTarget({' },
+  },
+  'AWS::Route53::RecordSet': {
+    id: 'Z1|a.example.com|TXT',
+    properties: { HostedZoneId: 'Z1', ...RECORD_SET },
+    asks: { file: `${P}/route53/record-holder.ts`, marker: 'const slot = slotAmong(' },
+  },
+  'AWS::Route53::RecordSetGroup': {
+    id: 'Z1|Old',
+    keptId: 'Z1|Kept',
+    properties: { HostedZoneId: 'Z1', RecordSets: [RECORD_SET] },
+    asks: { file: `${P}/route53/record-holder.ts`, marker: 'const slot = slotAmong(' },
+  },
+};
+const LIVE_RECORD_SETS = {
+  ListResourceRecordSetsCommand: () => ({
+    ResourceRecordSets: [{ Name: 'a.example.com.', Type: 'TXT', TTL: 60, ResourceRecords: [{ Value: '"v"' }] }],
+  }),
+};
+
+/** Asks through its delete context, so its cases are below. */
+const ASKS_BY_CONTEXT = ['AWS::IAM::Policy'];
+
+beforeEach(() => {
+  aws.answers = {};
+});
+
+describe('a type whose provider, not the engine, decides', () => {
+  it('has a row for every such type, naming code that is there', () => {
+    const exceptions = [...PROVIDER_SETTLED_SHARED_TYPES, ...ID_NOT_WHOLE_TYPES].sort();
+    expect([...Object.keys(SETTLED_BY_PROVIDER), ...ASKS_BY_CONTEXT].sort()).toEqual(exceptions);
+    for (const [type, { asks }] of Object.entries(SETTLED_BY_PROVIDER)) {
+      const source = readFileSync(join(import.meta.dirname, '../../..', asks.file), 'utf8');
+      expect(source, `${type}: ${asks.file}`).toContain(asks.marker);
+      const guard = HELD_KEY_CREATES[type]!.guard;
+      if (guard !== undefined && 'file' in guard) expect(asks.file, type).toBe(guard.file);
+    }
+  });
+
+  it.each(Object.keys(SETTLED_BY_PROVIDER))('%s: its delete leaves the object', async (type) => {
+    const { id, keptId = id, properties, attributes = {}, answers, noOp, keeps } = SETTLED_BY_PROVIDER[type]!;
+    aws.answers = { ...LIVE_RECORD_SETS, ...answers };
+    const provider = registry.getProvider(type);
+    if ('writeLoop' in provider) Object.assign(provider.writeLoop as object, { sleep: async () => undefined });
+    const old = { ...record(type, id, properties), attributes };
+    expect(await lost(provider, old, record(type, keptId, properties), { keeps })).toEqual([]);
+    expect(await silent(provider, old)).toHaveLength(noOp ? Object.keys(ROUTES).length * 2 : 0);
+  });
+});
+
+const engineDecides = (type: string): boolean =>
+  !PROVIDER_SETTLED_SHARED_TYPES.has(type) && !ID_NOT_WHOLE_TYPES.has(type);
+
+describe('a type the engine decides', () => {
+  const raw = {
+    delete: async (_id: string, physicalId: string) => {
+      await client.send({ constructor: { name: 'DeleteCommand' }, input: { physicalId } });
+    },
+  } as unknown as ResourceProvider;
+
+  it.each(SDK_TYPES.filter(engineDecides))('%s', async (type) => {
+    const old = record(type, 'id-1');
+    const places: Place[] | undefined = TREE_SHARED_TYPES.has(type) ? undefined : ['the same stack'];
+    expect(await lost(raw, old, record(type, 'id-1'), places && { places })).toEqual([]);
+    expect(await silent(raw, old, record(type, 'id-2'))).toEqual([]);
+  });
+
+  it('asks the other stacks unless no create can answer with an object that exists', () => {
+    const unasked = SDK_TYPES.filter((type) => !TREE_SHARED_TYPES.has(type));
+    expect(unasked.length).toBeGreaterThan(100);
+    const reachable = unasked.filter((type) => {
+      const ledger = HELD_KEY_CREATES[type];
+      return !(
+        ledger?.verdict === 'refuses' ||
+        ledger?.verdict === 'unique' ||
+        // The create refuses a name any resource outside its own stack holds.
+        ledger?.guard?.kind === 'name-refusal'
+      );
+    });
+    expect(reachable).toEqual([]);
+  });
+});
+
+describe('a type on Cloud Control, whose create may overwrite what exists', () => {
+  const CC_TYPES = Object.keys(CLOUD_CONTROL_SLOTS).sort();
+  const cc = (type: string, id: string): ResourceState => record(type, id, {}, 'cc-api');
+
+  it('reads a real population', () => expect(CC_TYPES.length).toBeGreaterThan(400));
+
+  it.each(CC_TYPES)('%s', async (type) => {
+    aws.answers = CC_ANSWERS;
+    const provider = new CloudControlProvider();
+    const id = type === 'AWS::CloudFormation::HookTypeConfig' ? HOOK : 'a|b';
+    expect(await lost(provider, cc(type, id), cc(type, id))).toEqual([]);
+    expect(await silent(provider, cc(type, id), cc(type, 'a|c'))).toEqual([]);
+  });
+});
+const DONE = { ProgressEvent: { OperationStatus: 'SUCCESS', RequestToken: 't', Identifier: 'a|b' } };
+const HOOK = 'arn:aws:cloudformation:us-east-1:123456789012:type-configuration/hook/A-B-C/default';
+const CC_ANSWERS = {
+  BatchDescribeTypeConfigurationsCommand: () => ({
+    TypeConfigurations: [{ Configuration: '{"CloudFormationConfiguration":{"HookConfiguration":{}}}' }],
+  }),
+  DeleteResourceCommand: () => DONE,
+  GetResourceRequestStatusCommand: () => DONE,
+};
+
+/** An object that is a resource of its own in one stack and a property of its parent in another. */
+const HELD_BY_A_PROPERTY: Record<string, { id: string; properties: Bag; layer?: Layer; parent: ResourceState; without: Bag }> = {
+  'AWS::SNS::Subscription': {
+    id: SUBSCRIPTION,
+    properties: { TopicArn: TOPIC, Protocol: 'sqs', Endpoint: 'q' },
+    layer: 'sdk',
+    parent: record('AWS::SNS::Topic', TOPIC, { Subscription: [{ Protocol: 'sqs', Endpoint: 'q' }] }),
+    without: {},
+  },
+  'AWS::EC2::EIPAssociation': {
+    id: 'eipassoc-1',
+    properties: { AllocationId: 'eipalloc-1', InstanceId: 'i-1' },
+    parent: record('AWS::EC2::EIP', '192.0.2.1|eipalloc-1', { InstanceId: 'i-1' }),
+    without: { InstanceId: 'i-2' },
+  },
+  'AWS::EC2::SubnetCidrBlock': {
+    id: 'subnet-cidr-assoc-1',
+    properties: { SubnetId: 'subnet-1', Ipv6CidrBlock: '2001:db8::/64' },
+    parent: record('AWS::EC2::Subnet', 'subnet-1', { Ipv6CidrBlock: '2001:db8::/64' }),
+    without: {},
+  },
+  'AWS::EC2::VolumeAttachment': {
+    id: 'vol-1|i-1',
+    properties: { VolumeId: 'vol-1', InstanceId: 'i-1' },
+    parent: record('AWS::EC2::Instance', 'i-1', { Volumes: [{ VolumeId: 'vol-1' }] }, 'cc-api'),
+    without: {},
+  },
+  'AWS::EC2::SecurityGroupEgress': {
+    id: 'sgr-1',
+    properties: { GroupId: 'sg-1', IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' },
+    parent: record('AWS::EC2::SecurityGroup', 'sg-1', {
+      SecurityGroupEgress: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }],
+    }),
+    without: { SecurityGroupEgress: [] },
+  },
+  'AWS::EC2::SecurityGroupIngress': {
+    ...SETTLED_BY_PROVIDER['AWS::EC2::SecurityGroupIngress']!,
+    layer: 'sdk',
+    parent: record('AWS::EC2::SecurityGroup', 'sg-1', {
+      SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }],
+    }),
+    without: {},
+  },
+};
+
+describe('an object another stack declares as a property of its parent', () => {
+  it('has a row for every such type', () => {
+    expect(Object.keys(HELD_BY_A_PROPERTY)).toEqual(expect.arrayContaining(Object.keys(INLINE_PARENT_RULES)));
+  });
+
+  it.each(Object.keys(HELD_BY_A_PROPERTY))('%s', async (type) => {
+    const { id, properties, layer = 'cc-api', parent, without } = HELD_BY_A_PROPERTY[type]!;
+    aws.answers = CC_ANSWERS;
+    const provider = layer === 'sdk' ? registry.getProvider(type) : new CloudControlProvider();
+    const old = record(type, id, properties, layer);
+    expect(await lost(provider, old, parent)).toEqual([]);
+    expect(await silent(provider, old, { ...parent, properties: without })).toEqual([]);
+  });
+});
+
+describe('an inline IAM policy', () => {
+  const NAME = 'p';
+  const HOLDERS: Record<string, ResourceState> = {
+    'AWS::IAM::Policy': record('AWS::IAM::Policy', NAME, { PolicyName: NAME, Roles: ['r'], PolicyDocument: POLICY }),
+    'AWS::IAM::RolePolicy': record('AWS::IAM::RolePolicy', `${NAME}|r`, { PolicyName: NAME, RoleName: 'r', PolicyDocument: POLICY }, 'cc-api'),
+    'AWS::IAM::Role': record('AWS::IAM::Role', 'r', { Policies: [{ PolicyName: NAME, PolicyDocument: POLICY }] }),
+  };
+  const providerOf = (type: string) =>
+    type === 'AWS::IAM::Policy' ? registry.getProvider(type) : new CloudControlProvider();
+  const pairs = ['AWS::IAM::Policy', 'AWS::IAM::RolePolicy'].flatMap((type) =>
+    Object.keys(HOLDERS).map((holder) => [type, holder] as const)
+  );
+
+  it.each(pairs)('of %s that %s of another stack declares is left', async (type, holder) => {
+    aws.answers = CC_ANSWERS;
+    const places: Place[] = ['the parent', 'a child', 'a sibling'];
+    expect(await lost(providerOf(type), HOLDERS[type]!, HOLDERS[holder]!, { places })).toEqual([]);
+    const other = { ...HOLDERS[holder]!, physicalId: 'x|y', properties: {} };
+    expect(await silent(providerOf(type), HOLDERS[type]!, other)).toEqual([]);
+  });
+
+  it.each(pairs.filter(([type, holder]) => type !== holder))(
+    'of %s that %s of the same stack has written is left',
+    async (type, holder) => {
+      aws.answers = CC_ANSWERS;
+      const inlinePolicyClaimed = (kind: 'role' | 'user' | 'group', principal: string, name: string): boolean =>
+        isInlinePolicyClaimedByCompletedWriter(
+          { selfLogicalId: 'Old', writers: new Map([['Kept', 'create']]), changes: new Map(), stateResources: { Kept: HOLDERS[holder]! } },
+          kind,
+          principal,
+          name
+        );
+      const asked = { places: ['the same stack'] as const, context: { inlinePolicyClaimed } };
+      expect(await lost(providerOf(type), HOLDERS[type]!, HOLDERS[holder]!, asked)).toEqual([]);
+    }
+  );
+});
