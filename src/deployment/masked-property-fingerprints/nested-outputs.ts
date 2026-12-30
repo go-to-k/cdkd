@@ -26,7 +26,7 @@ import {
   NESTED_STACK_TYPE,
   newShared,
   newWalk,
-  recordPassedOutputTexts,
+  recordPassedOutputs,
   resolvedInput,
   subPlaceholders,
   taintOf,
@@ -36,7 +36,7 @@ import {
   type MaskedInputSources,
   type NestedShared,
   type NestedTemplate,
-  type PassedOutputText,
+  type PassedOutputs,
   type ParameterInput,
   type Taint,
   type Walk,
@@ -388,17 +388,13 @@ export async function nestedOutputInput(
       attribute === undefined
         ? undefined
         : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
-    if (output === undefined && walk.unused !== true) walk.untold?.push(node);
     // A text that cannot be told is left out: recorded as unknown, it would hide a later change.
     if (output !== undefined) {
       const { text, changed } = output;
       walk.spelled?.push({ node, output: true, text, changed, used: walk.unused !== true });
     }
     return {
-      form:
-        output !== undefined && walk.outputsInForm === true && walk.unused !== true
-          ? output.text
-          : node,
+      form: node,
       concrete: output !== undefined && walk.spelledConcrete === true,
     };
   }
@@ -605,25 +601,30 @@ export async function passedParameterTextsFor(
   const texts = new Map<string, unknown>();
   const parameters = nestedRowParametersByName(rowParameters);
   if (parameters === undefined) return texts;
-  const outputs = new Map<string, PassedOutputText>();
-  recordPassedOutputTexts(texts, outputs);
+  const outputs = new Map<string, PassedOutputs>();
+  recordPassedOutputs(texts, outputs);
   for (const [name, expression] of Object.entries(parameters)) {
     try {
       const spelled: SpelledInput[] = [];
-      const untold: unknown[] = [];
       const { form } = await inputForm(expression, {
         ...newWalk(sources),
         spelledInForm: true,
         spelled,
-        untold,
       });
-      const read = spelled.filter(({ output, used }) => output === true && used);
-      if (read.length > 0 || untold.length > 0) {
-        const walk = { ...newWalk(sources), spelledInForm: true, outputsInForm: true } as const;
+      const reads = spelled.flatMap((input) =>
+        input.output === true && input.text !== undefined
+          ? [{ ...input, output: true as const, text: input.text }]
+          : []
+      );
+      if (reads.length > 0) {
+        const compared = await inputForm(expression, {
+          ...newWalk(sources),
+          spelledConcrete: true,
+          tokensConcrete: true,
+        });
         outputs.set(name, {
-          ...(read.length > 0 && { text: canonicalJson((await inputForm(expression, walk)).form) }),
-          changed: read.some(({ changed }) => changed === true),
-          untold,
+          reads: [...reads, { node: 'around', output: true, text: form, used: true }],
+          concrete: compared.concrete,
         });
       }
       if (spellsReference(form)) texts.set(name, form);

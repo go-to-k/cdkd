@@ -66,6 +66,7 @@ import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
+  maskUnchangedOutputReads,
   maskUnmovedRedactionMasks,
   reportUnverifiedPassedSecrets,
   unmovedMaskedTextKeys,
@@ -357,12 +358,23 @@ export async function calculateDiff(
       const desiredMasked = noEchoCompared?.desired ?? desiredPropsForCompare;
       const maskedFingerprinter =
         maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
-      const maskWhole = (desired: Record<string, unknown>): Promise<Record<string, unknown>> =>
+      const nestedSources = maskedInputs?.nestedSources;
+      const maskWhole = async (
+        desired: Record<string, unknown>
+      ): Promise<Record<string, unknown>> =>
         maskUnmovedRedactionMasks(
           currentResource,
           rawDesiredProps,
           currentCompared,
-          desired,
+          nestedSources === undefined
+            ? desired
+            : await maskUnchangedOutputReads(
+                currentResource,
+                rawDesiredProps,
+                currentCompared,
+                desired,
+                inputFingerprinter(rawDesiredProps, nestedSources)
+              ),
           maskedFingerprinter,
           maskedInputs?.publicReferences,
           (key) =>

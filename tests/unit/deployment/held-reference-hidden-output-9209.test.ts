@@ -3,7 +3,7 @@
  * an edit of what it stands for cannot be told, so a deploy that leaves AWS with the value of the
  * one before says so, and one that has nothing to send says nothing.
  */
-import { SPELLED_FINGERPRINT_PREFIX } from '../../../src/deployment/masked-property-fingerprints/core.js';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/logger.js', async () =>
@@ -138,7 +138,8 @@ describe('edit the text around the secret', () => {
       expect([pass, await w.deploy(at(w, 'db'))]).toEqual([pass, undefined]);
     }
     expect(w.sent).toEqual([]);
-    expect((await w.diff(at(w, 'db'))).changed.filter((id) => id === 'R/F')).toEqual([]);
+    const listed = (await w.diff(at(w, 'db'))).changed;
+    expect(listed).toEqual([]);
     if (failsFirst) {
       expect(await w.deploy(at(w, 'new', true), { noRollback: true })).toBeInstanceOf(Error);
       expect(w.live.get('F')).not.toEqual(right.live.get('F'));
@@ -205,19 +206,17 @@ describe('a value beside the output a nested stack is passed', () => {
       ),
     },
   });
-  /** As a cdkd wrote it that told no text of an output. */
-  const older = (w: World): void => {
-    for (const state of w.states.values()) {
-      for (const row of Object.values((state as { resources: Record<string, Bag> }).resources)) {
-        const kept = row['maskedPropertySpelledFingerprints'] as Record<string, string> | undefined;
-        for (const [key, entry] of Object.entries(kept ?? {})) {
-          const digests = entry.slice(SPELLED_FINGERPRINT_PREFIX.length).split(',');
-          const told = digests.filter((digest) => !digest.startsWith('@'));
-          if (told.length === 0) delete kept![key];
-          else kept![key] = `${SPELLED_FINGERPRINT_PREFIX}${told.join(',')}`;
-        }
-      }
-    }
+  /** What cdkd wrote for `at(…, 'a', '1', …)` before it told the text of an output. */
+  const RECORDS = readFileSync(new URL('./_nested-output-passed-records.jsonl', import.meta.url), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { read: string; named: boolean; states: Bag; live: Record<string, Bag> });
+  const older = (read: string, named: boolean): World => {
+    const w = new World();
+    const { states, live } = RECORDS.find((r) => r.read === read && r.named === named)!;
+    for (const [name, state] of Object.entries(states)) w.states.set(name, structuredClone(state) as never);
+    for (const [id, props] of Object.entries(live)) w.live.set(id, structuredClone(props));
+    return w;
   };
 
   it.each(
@@ -227,9 +226,8 @@ describe('a value beside the output a nested stack is passed', () => {
       )
     )
   )('%s, upgraded %s, a resource in the text %s: sent only with a change', async (read, upgraded, named) => {
-    const w = new World();
-    expect(await w.deploy(at(w, read, 'a', '1', named))).toBeUndefined();
-    if (upgraded) older(w);
+    const w = upgraded ? older(read, named) : new World();
+    if (!upgraded) expect(await w.deploy(at(w, read, 'a', '1', named))).toBeUndefined();
     // Told again once its nested stack is deployed.
     const { D } = w.states.get('R')!.resources;
     if (read === 'beside an output that cannot be told') delete D!.wholeReferenceOutputs;
@@ -246,7 +244,81 @@ describe('a value beside the output a nested stack is passed', () => {
     }
     expect(await w.deploy(at(w, read, 'c', '7', named, 'y'))).toBeUndefined();
     expect(sent()).toEqual(READS[read]!.reads ? ['L', 'O'] : ['O']);
+    if (read !== 'beside an output that cannot be told') {
+      expect((await w.diff(at(w, read, 'c', '7', named, 'y'))).changed).toEqual([]);
+    }
   });
+});
+
+it.each(['a://', 'b://'])('a reader two nested stacks deep: a change after %s', async (text) => {
+  const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
+  const holding = (value: unknown): Bag => ({
+    Type: 'AWS::Lambda::Function',
+    Properties: { Environment: { Variables: { A: value } } },
+  });
+  const P = { P: { Type: 'String' } };
+  const at = (w: World, before: string): Bag => {
+    const inner = w.nested({ Parameters: P, Resources: { L: holding({ Ref: 'P' }) } }, { P: { 'Fn::Sub': 'y-${P}' } });
+    return {
+      Resources: {
+        C: w.nested(
+          { Parameters: P, Resources: { G: holding('x') }, Outputs: { Out: { Value: { 'Fn::Sub': `${before}${'${P}'}` } } } },
+          { P: TOKEN }
+        ),
+        N: w.nested({ Parameters: P, Resources: { M: inner } }, { P: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+      },
+    };
+  };
+  const w = new World();
+  expect(await w.deploy(at(w, text))).toBeUndefined();
+  expect(await w.deploy(at(w, `new-${text}`))).toBeUndefined();
+  expect(w.sent.map(({ id }) => id)).toEqual(['L']);
+  expect(JSON.stringify(w.live.get('L'))).toContain(`y-new-${text}`);
+  expect(await w.deploy(at(w, `new-${text}`))).toBeUndefined();
+  expect(w.sent).toEqual([]);
+  expect((await w.diff(at(w, `new-${text}`))).changed).toEqual([]);
+});
+
+it('does not tell in state which branch a hidden condition took', async () => {
+  const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
+  const entries = [];
+  for (const hidden of ['yes', 'no']) {
+    const w = new World();
+    const holding = (value: unknown): Bag => ({
+      Type: 'AWS::Lambda::Function',
+      Properties: { Environment: { Variables: { A: value } } },
+    });
+    const P = { P: { Type: 'String' } };
+    const template = {
+      Parameters: { H: { Type: 'String', NoEcho: true, Default: hidden } },
+      Conditions: { Hidden: { 'Fn::Equals': [{ Ref: 'H' }, 'yes'] } },
+      Resources: {
+        C: w.nested(
+          {
+            Parameters: P,
+            Resources: { G: holding('x') },
+            Outputs: { A: { Value: { 'Fn::Sub': 'a://${P}' } }, B: { Value: { 'Fn::Sub': 'b://${P}' } } },
+          },
+          { P: TOKEN }
+        ),
+        N: w.nested(
+          { Parameters: P, Resources: { L: holding({ Ref: 'P' }) } },
+          {
+            P: {
+              'Fn::If': ['Hidden', { 'Fn::GetAtt': ['C', 'Outputs.A'] }, { 'Fn::GetAtt': ['C', 'Outputs.B'] }],
+            },
+          }
+        ),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    const spelled = [...w.states.values()].flatMap(({ resources }) =>
+      Object.values(resources).map((row) => row.maskedPropertySpelledFingerprints)
+    );
+    expect(JSON.stringify(spelled)).toContain('@');
+    entries.push(spelled);
+  }
+  expect(entries[0]).toEqual(entries[1]);
 });
 
 describe('unchanged', () => {

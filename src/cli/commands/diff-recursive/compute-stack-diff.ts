@@ -546,6 +546,7 @@ async function stackDiffOf(
     liveNamingJudge: () => liveNamingJudge(stateForDiff.resources),
   });
   if (nestedChild) {
+    maskedInputs.nestedSources = inputSources;
     // The untrimmed comparison judges masked inputs as this one does.
     if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>

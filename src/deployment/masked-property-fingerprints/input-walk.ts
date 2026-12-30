@@ -21,7 +21,7 @@ export type ParameterInput =
    * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
    * `outputs`: what the parent passes, with the text of each nested stack's output in it.
    */
-  | { kind: 'secret'; spelled?: unknown; outputs?: PassedOutputText; passed?: true; held?: true }
+  | { kind: 'secret'; spelled?: unknown; outputs?: PassedOutputs; passed?: true; held?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -41,13 +41,14 @@ export interface MaskedInputSources {
   asEarlier?: true;
 }
 
-/** What a parent passes, with the text of each nested stack's output in it. */
-export interface PassedOutputText {
-  /** Absent where it holds no output whose text can be told. */
-  text?: string;
-  changed: boolean;
-  /** The outputs in it whose text cannot be told. */
-  untold: readonly unknown[];
+/**
+ * What a parent's expression for a parameter reads: each nested stack's output in it, and the
+ * expression around them. All of them, so that a record does not tell which branch was taken.
+ */
+export interface PassedOutputs {
+  reads: ReadonlyArray<SpelledInput & { output: true; text: unknown }>;
+  /** With those texts equal, nothing else in the expression can have changed unseen. */
+  concrete: boolean;
 }
 
 /** What a nested stack's row records for an output, its secrets as whole references. */
@@ -122,16 +123,16 @@ export function spellsReference(value: unknown): boolean {
 
 const passedOutputTexts = new WeakMap<
   ReadonlyMap<string, unknown>,
-  ReadonlyMap<string, PassedOutputText>
+  ReadonlyMap<string, PassedOutputs>
 >();
 
 /**
  * The parameters whose value reads a nested stack's output. Kept apart from `texts`, whose digests
  * an earlier cdkd recorded without the text of an output.
  */
-export function recordPassedOutputTexts(
+export function recordPassedOutputs(
   texts: ReadonlyMap<string, unknown>,
-  outputs: ReadonlyMap<string, PassedOutputText>
+  outputs: ReadonlyMap<string, PassedOutputs>
 ): void {
   passedOutputTexts.set(texts, outputs);
 }
@@ -261,10 +262,6 @@ export interface Walk {
   heldConcrete?: true;
   /** Puts the text in the form. Never set for the input fingerprint. */
   spelledInForm?: true;
-  /** With `spelledInForm`: also the text of each nested stack's output. */
-  outputsInForm?: true;
-  /** Collects the outputs whose text cannot be told. */
-  untold?: unknown[];
   sources: MaskedInputSources;
   resources: Record<string, unknown>;
   parameters: Record<string, unknown>;
@@ -544,17 +541,18 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
         input.spelled !== undefined
           ? keptSpelled(node, input.spelled, walk)
           : { form: node, concrete: false };
-      const { text, changed = false, untold = [] } = input.outputs ?? {};
-      if (walk.unused !== true) walk.untold?.push(...untold);
-      if (text !== undefined) {
-        if (walk.outputsInForm === true && walk.unused !== true) part.form = text;
-        // Another set of untold outputs makes another text, which is no change.
-        const key = untold.length > 0 ? { node, untold } : node;
-        walk.spelled?.push({ node: key, output: true, text, changed, used: walk.unused !== true });
-      } else if (input.passed === true && input.spelled === undefined) {
+      const used = walk.unused !== true;
+      for (const read of input.outputs?.reads ?? []) {
+        walk.spelled?.push({ ...read, node: { node, read: read.node }, used: used && read.used });
+      }
+      if (input.passed === true && input.spelled === undefined && input.outputs === undefined) {
         walk.spelled?.push({ node, used: walk.unused !== true });
       }
-      if (input.passed === true) part.concrete = walk.heldConcrete === true && input.held === true;
+      if (input.passed === true) {
+        part.concrete =
+          (walk.heldConcrete === true && input.held === true) ||
+          (walk.spelledConcrete === true && input.outputs?.concrete === true);
+      }
       return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
     }
     if (input.spelled !== undefined) {

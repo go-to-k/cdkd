@@ -130,6 +130,12 @@ export function provesSameReferences(
   return maskedPropertySpelledFingerprintsOf(record).get(key) === entry;
 }
 
+/** The properties recorded with the text of a nested stack's output. */
+export const nestedOutputReadersOf = (record: unknown): string[] =>
+  [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([key, entry]) =>
+    digestsOf(entry).some((digest) => outputKeyOf(digest) !== undefined) ? [key] : []
+  );
+
 /** Reads nothing for a record that this version did not write. */
 export async function readsOtherInputs(
   record: unknown,

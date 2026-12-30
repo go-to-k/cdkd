@@ -588,6 +588,9 @@ describe('a reader in a nested stack beside the one that exports', () => {
     for (const text of texts) {
       expect(await w.deploy(stackOf(w, record, text))).toBeUndefined();
       expect([text, readers()]).toEqual([text, text === 'a' ? [] : ['K', 'L']]);
+      if (text !== 'a') {
+        expect(logged.warn.filter((line) => line.includes('is treated as unchanged'))).toEqual([]);
+      }
       const value = `${text}${record.two ? '-d' : ''}://${record.passed === 'bare' ? '' : 'u:'}${PLAIN}@h`;
       if (text !== 'a') for (const id of ['K', 'L']) expect(sentTo(w, id)['B']).toBe(value);
     }
