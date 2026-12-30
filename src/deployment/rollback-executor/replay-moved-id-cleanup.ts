@@ -165,8 +165,8 @@ export function runStartOf(host: object): number | undefined {
 }
 
 /**
- * One queue per segment: an id a --revert-failed update moved off is deleted only after completed
- * ops revert too.
+ * One queue per segment: an id a --revert-failed update moved off is deleted only once no completed
+ * op still to revert can read it.
  */
 export function segmentCleanupOptions(
   shared: boolean,
@@ -728,30 +728,41 @@ export async function queueMovedIdCleanup(
   });
   scope.ctx.logger.info(
     mask(
-      `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete once the ` +
-        `rollback completes, unless another resource still reads it`
+      `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete by the end of the ` +
+        `rollback, as soon as nothing left to roll back reads it, unless another resource still reads it`
     )
   );
 }
 
+export interface CleanupScope {
+  stateResources: Record<string, ResourceState>;
+  stackName: string;
+  ctx: RollbackExecutorContext;
+  result: RollbackReplayResult;
+  afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
+}
+
 export async function runMovedIdCleanups(
   queue: MovedIdCleanupQueue,
-  scope: {
-    stateResources: Record<string, ResourceState>;
-    stackName: string;
-    ctx: RollbackExecutorContext;
-    result: RollbackReplayResult;
-    afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
+  scope: CleanupScope & {
     interrupted: boolean;
     /** Leave queued an id only copies whose deferred delete is undecided read: decided after. */
     deferWaiting?: boolean;
   }
 ): Promise<void> {
-  const { stateResources, stackName, ctx, result, afterOp } = scope;
-  const { logger } = ctx;
   // Undecided entries stay queued, so every delete's gate sees them.
   const entries = dependentsFirst(queue.pending.splice(0));
   queue.pending.push(...entries);
+  await runCleanupEntries(entries, queue, scope);
+}
+
+export async function runCleanupEntries(
+  entries: readonly MovedIdCleanup[],
+  queue: MovedIdCleanupQueue,
+  scope: CleanupScope & { interrupted: boolean; deferWaiting?: boolean }
+): Promise<void> {
+  const { stateResources, stackName, ctx, result, afterOp } = scope;
+  const { logger } = ctx;
   const deferred: MovedIdCleanup[] = [];
   for (const entry of entries) {
     queue.pending.splice(queue.pending.indexOf(entry), 1);
@@ -913,6 +924,7 @@ export async function runMovedIdCleanups(
         sent
       );
       const outcome = await sendGatedDelete({
+        // ready-moved-id-cleanups.ts `movedOffTarget` must build the same target.
         target: {
           kind: 'moved-off',
           logicalId,

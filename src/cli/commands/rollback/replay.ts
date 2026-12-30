@@ -582,7 +582,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
       }
     };
-
     const saveLanded = async (): Promise<boolean> => {
       await saveState();
       return stateSaved && !displacedUnsaved;
@@ -768,6 +767,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   };
                   const failedOpOptions = {
                     afterOp: saveAfterStep,
+                    stepSaved: () => stateSaved && !displacedUnsaved,
                     isInterrupted: () => interrupted,
                     ...cleanup,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),

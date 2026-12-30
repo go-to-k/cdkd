@@ -800,6 +800,7 @@ async function revertNestedChildScoped(args: {
                   const failed = failedOps.replay.get(segment);
                   const options = {
                     afterOp: saveAfterStep,
+                    stepSaved: () => !displacedUnsaved && saver.persisted(),
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
                     onRolledBackCreate: (create: RolledBackCreate) =>
                       rolledBackCreates.push(create),

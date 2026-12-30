@@ -30,6 +30,19 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
 });
 
+const early = vi.hoisted(() => ({ off: false }));
+vi.mock('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js', async (original) => {
+  const actual =
+    await original<typeof import('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js')>();
+  return {
+    ...actual,
+    readyMovedIdCleanups: (...args: Parameters<typeof actual.readyMovedIdCleanups>) =>
+      early.off
+        ? { beforeStep: () => Promise.resolve(), stepDone: () => undefined }
+        : actual.readyMovedIdCleanups(...args),
+  };
+});
+
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback.js';
 import { rollbackStepSaves } from '../../../src/deployment/deploy-engine/execute/rollback-step-save.js';
@@ -104,6 +117,7 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
   beforeEach(() => {
     calls = [];
     evidence = [];
+    early.off = false;
     printed.warn.length = 0;
     provider = {
       create: vi.fn(),
@@ -120,7 +134,10 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
   });
 
   let evidence: unknown[];
-  function engine(): InstanceType<typeof DeployEngine> {
+  function engine(
+    saveState: (...args: unknown[]) => Promise<string> = async () => 'etag',
+    ownWrite: unknown = { kind: 'foreign' }
+  ): InstanceType<typeof DeployEngine> {
     const registry = {
       getProvider: vi.fn().mockReturnValue(provider),
       getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
@@ -131,8 +148,8 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
     return new DeployEngine(
       {
         getState: vi.fn(),
-        saveState: vi.fn(async () => 'etag'),
-        readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'foreign' }),
+        saveState: vi.fn(saveState),
+        readOwnStateWrite: vi.fn().mockResolvedValue(ownWrite),
         stackRef: (stack: string, region: string) => `${stack} (${region})`,
         addRollbackJournalEvidence: vi.fn(async (_s: string, _r: string, e: unknown) => {
           evidence.push(e);
@@ -262,6 +279,90 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
       leftLiveReads: [{ logicalId: 'Res', physicalId: 'name-2', readers: ['N'] }],
     });
     expect(deleted()).toBe(false);
+  });
+
+  it('#9641: a failure-free automatic rollback makes the saves and calls main makes', async () => {
+    const run = async (off: boolean): Promise<{ order: string[]; saves: number }> => {
+      early.off = off;
+      calls = [];
+      let saves = 0;
+      const state: Record<string, ResourceState> = {
+        Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+        P: ssm('/app/p', 'v2', { dependencies: [] }),
+      };
+      const before = {
+        Res: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }),
+        P: ssm('/app/p', 'v1', { dependencies: [] }),
+      };
+      const pOp = {
+        logicalId: 'P',
+        changeType: 'UPDATE',
+        resourceType: SSM,
+        provisionedBy: 'sdk',
+        physicalId: '/app/p',
+        properties: { Type: 'String', Value: 'v2' },
+        previousState: before.P,
+        previousResourceType: SSM,
+        wasReplaced: false,
+      } as CompletedOperation;
+      const e = engine(async () => {
+        saves++;
+        return 'etag';
+      });
+      const current = previousState(before);
+      const ops = [pOp, movedOp()];
+      const steps = rollbackStepSaves(e as never, 'S', current, state, ops, [], { current: undefined }, 7);
+      await performRollback(e.rollbackDeps(), ops, state, 'S', current, [], [], undefined, true, steps);
+      return { order: [...calls], saves };
+    };
+    const main = await run(true);
+    const now = await run(false);
+    expect(now.saves).toBe(main.saves);
+    expect([...now.order].sort()).toEqual([...main.order].sort());
+    expect(main.order.indexOf('delete Res name-2')).toBeGreaterThan(main.order.indexOf('update P /app/p'));
+    expect(now.order.indexOf('delete Res name-2')).toBeLessThan(now.order.indexOf('update P /app/p'));
+  });
+
+  it('#9641: sends the moved-off id its Delete after the replay while no step save landed', async () => {
+    const state: Record<string, ResourceState> = {
+      Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+      P: ssm('/app/p', 'v2', { dependencies: [] }),
+    };
+    const before = {
+      Res: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }),
+      P: ssm('/app/p', 'v1', { dependencies: [] }),
+    };
+    const pOp: CompletedOperation = {
+      logicalId: 'P',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: '/app/p',
+      properties: { Type: 'String', Value: 'v2' },
+      previousState: before.P,
+      previousResourceType: SSM,
+      wasReplaced: false,
+    } as CompletedOperation;
+    let failing: number | undefined;
+    const e = engine(async (...args: unknown[]) => {
+      const body = args[2] as StackState;
+      // The save after Res's revert fails, its retry too; a later one lands.
+      if (failing === undefined && body.resources?.['Res']?.physicalId === 'name-1') failing = 2;
+      if (failing !== undefined && failing > 0) {
+        failing--;
+        throw new Error('ServiceUnavailable: state bucket');
+      }
+      return 'etag';
+    }, { kind: 'own', etag: 'etag' });
+    const current = previousState(before);
+    const ops = [pOp, movedOp()];
+    const steps = rollbackStepSaves(e as never, 'S', current, state, ops, [], { current: undefined }, 7);
+    await performRollback(e.rollbackDeps(), ops, state, 'S', current, [], [], undefined, true, steps);
+    expect(failing).toBe(0);
+    expect(calls.filter((c) => c.startsWith('update P') || c === 'delete Res name-2')).toEqual([
+      'update P /app/p',
+      'delete Res name-2',
+    ]);
   });
 
   // #9656: B (a bucket whose identity cannot be read, so no entry lists it) replaced with a copy

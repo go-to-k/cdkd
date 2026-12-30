@@ -185,6 +185,7 @@ async function performRollbackBody(
     });
   const step = hooks && {
     afterOp: hooks.afterOp,
+    stepSaved: hooks.saved,
     onRolledBackCreate: (create: RolledBackCreate) => stepCreates.push(create),
     onOrphan: (record: StackOrphanRecord) => stepOrphans.push(record),
   };

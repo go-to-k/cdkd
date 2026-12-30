@@ -96,7 +96,7 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
     lines.push(
       `${FLAG_UMBRELLA} would destroy + recreate ` +
         `${validation.blockedStatefulTargets.length} stateful resource(s). ` +
-        (validation.blockedStatefulTargets.some((t) => t.statefulReason === 'unreviewed')
+        (validation.blockedStatefulTargets.some((t) => t.statefulReason === 'possible')
           ? `Recreate can lose data — no automatic data migration. Re-run with `
           : `Recreate loses ALL data — no automatic data migration. Re-run with `) +
         `--force-stateful-recreation to acknowledge the data-loss footgun.` +

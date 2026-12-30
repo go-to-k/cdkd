@@ -1740,7 +1740,7 @@ describe('cdkd state show', () => {
 
   it('--json escapes planted control and separator characters in the record and round-trips them (go-to-k/cdkd#3163)', async () => {
     mockListStacks.mockResolvedValue(defaultListResponse('EscStack'));
-    const physicalId = 'id\u009b[2J ﻿';
+    const physicalId = 'id\u009b[2J\u2029\ufeff';
     mockGetState.mockResolvedValue(
       makeState({
         stackName: 'EscStack',

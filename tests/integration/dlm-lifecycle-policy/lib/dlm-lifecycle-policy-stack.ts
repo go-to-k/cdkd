@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as dlm from 'aws-cdk-lib/aws-dlm';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -13,6 +14,7 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const isRemoval = process.env.CDKD_TEST_REMOVAL === 'true';
+    const isRollback = process.env.CDKD_TEST_ROLLBACK === 'true';
 
     const role = new iam.Role(this, 'DlmRole', {
       roleName: 'cdkd-integ-dlm-role',
@@ -171,6 +173,45 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
       Destinations: [{ TargetRegion: 'us-west-2' }, { TargetRegion: 'us-east-2' }],
     });
 
+    // DLM chooses the start time of `Picked` again on every update that leaves it out.
+    const pickedPolicy = new dlm.CfnLifecyclePolicy(this, 'PickedPolicy', {
+      description: isUpdate ? 'cdkd integ picked updated' : 'cdkd integ picked baseline',
+      executionRoleArn: role.roleArn,
+      state: 'DISABLED',
+      policyDetails: {
+        policyType: 'EBS_SNAPSHOT_MANAGEMENT',
+        resourceTypes: ['VOLUME'],
+        targetTags: [{ key: 'cdkd-integ-dlm', value: 'picked' }],
+        schedules: [
+          {
+            name: 'Picked',
+            createRule: {
+              interval: 12,
+              intervalUnit: 'HOURS',
+              ...(isRollback && { times: ['03:33'] }),
+            },
+            retainRule: { count: isRemoval ? 2 : 1 },
+          },
+          {
+            name: 'Fixed',
+            createRule: { interval: 24, intervalUnit: 'HOURS', times: ['09:00'] },
+            retainRule: { count: 1 },
+          },
+        ],
+      },
+      tags: [{ key: 'cdkd-integ', value: 'dlm-lifecycle-policy' }],
+    });
+
+    // allow-mode-gated-drop: failure-injection queue that never succeeds at CREATE; every other step correctly omits it.
+    if (isRollback) {
+      const failing = new sqs.CfnQueue(this, 'FailingQueue', {
+        queueName: `${cdk.Stack.of(this).stackName}-failing-queue`,
+        messageRetentionPeriod: 9999999,
+      });
+      failing.addDependency(pickedPolicy);
+    }
+
+    new cdk.CfnOutput(this, 'PickedPolicyId', { value: pickedPolicy.ref });
     new cdk.CfnOutput(this, 'PolicyId', { value: policy.ref });
     new cdk.CfnOutput(this, 'PolicyArn', { value: policy.attrArn });
     new cdk.CfnOutput(this, 'DefaultPolicyId', { value: defaultPolicy.ref });

@@ -35,6 +35,8 @@ const LEAVES: Readonly<Record<string, string>> = {
     'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',
   'src/cli/commands/drift/accept.ts':
     'writes accepted live values into the bag; listAcceptedRemovals adds a key it accepts as removed',
+  'src/cli/commands/drift/revert-deploy-sent.ts':
+    'a copy for the drift comparator, never saved (go-to-k/cdkd#9789)',
   'src/provisioning/providers/elbv2/oidc-secret.ts':
     'removes one member (an older capture of an OIDC client secret) from the same bag; keys unchanged',
   'src/cli/commands/drift/revert.ts': 'writes the reverted values back; keys it adds are compared',

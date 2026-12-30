@@ -225,7 +225,7 @@ describe('a reversal held for a copy that stays (#9393)', () => {
     );
   });
 
-  it('keeps the journal over a copy this replay still deletes, so a re-run reverses it', async () => {
+  it('reverses over a copy this replay deletes once nothing reads it, before the reversal', async () => {
     const run = await runScenario({
       arm: 'inline',
       source: 'loaded',
@@ -236,17 +236,11 @@ describe('a reversal held for a copy that stays (#9393)', () => {
       queuedCleanup: true,
     });
     expect(run.steps).toEqual(['L:all', 'T:all']);
-    expect(run.state['T']?.physicalId).toBe(T_NEW);
-    expect(run.deleted).toContain('l-1');
-    expect(run.result.failures).toBe(1);
-    expect(run.warnings).toContainEqual(
-      expect.stringContaining(
-        'Not reversing the replacement of T: L, whose copy it moved off is deleted at the end of this rollback unless another resource still reads it'
-      )
-    );
-    expect(run.warnings.find((w) => w.includes('Not reversing the replacement of T'))).toContain(
-      'if this rollback deletes that copy at its end, re-running `cdkd rollback'
-    );
+    expect(run.deleted.indexOf('l-1')).toBeGreaterThanOrEqual(0);
+    expect(run.deleted.indexOf('l-1')).toBeLessThan(run.deleted.indexOf(T_NEW));
+    expect(run.state['T']?.physicalId).not.toBe(T_NEW);
+    expect(run.result.failures).toBe(0);
+    expect(run.warnings.some((w) => w.includes('Not reversing the replacement of T'))).toBe(false);
   });
 
   const scopeWith = (readers: NewCopyReaders) =>
@@ -275,6 +269,20 @@ describe('a reversal held for a copy that stays (#9393)', () => {
     );
     expect(codeOf({ ...listed, failedCopies: ['L'] })).toBe('ROLLBACK_NEW_COPY_IN_USE');
     expect(codeOf({ blocking: [], settled: [] })).toBeUndefined();
+  });
+
+  it("names a re-run for a reader whose copy this replay's cleanup still deletes at its end", () => {
+    const readers = { blocking: [], settled: ['L'], settledListed: ['L'], settledListedQueued: ['L'] };
+    let message = '';
+    try {
+      refuseRemovingOrphanReadersCopy(scopeWith(readers), rec('t-new'), true);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain(
+      'Not reversing the replacement of T: L, whose copy it moved off is deleted at the end of this rollback unless another resource still reads it'
+    );
+    expect(message).toContain('if this rollback deletes that copy at its end, re-running `cdkd rollback');
   });
 });
 
