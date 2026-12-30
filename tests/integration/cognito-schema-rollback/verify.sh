@@ -54,6 +54,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1 || true
   fi
   [ -n "${P2_LOG:-}" ] && rm -f "${P2_LOG}"
+  [ -n "${P4_LOG:-}" ] && rm -f "${P4_LOG}"
   set -eu
 }
 
@@ -175,7 +176,46 @@ if [ "${MIN_P3}" != "12" ]; then
   exit 1
 fi
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 4: AWS refuses an update that also adds custom:region"
+P4_LOG="$(mktemp -t cdkd-cognito-schema-rollback-p4.XXXXXX)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_REGION=true CDKD_TEST_REFUSED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback >"${P4_LOG}" 2>&1
+P4_RC=$?
+set -e
+cat "${P4_LOG}"
+if [ "${P4_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 4 deploy succeeded, but Cognito should have refused the SMS configuration" >&2
+  exit 1
+fi
+ATTRS_P4="$(custom_attrs "${PID}")"
+if [ "${ATTRS_P4}" != "custom:level custom:team" ]; then
+  echo "FAIL: Phase 4 premise broken: the refused update should have added nothing, got '${ATTRS_P4}'" >&2
+  exit 1
+fi
+
+echo "==> Phase 5: revert the failed update (state must not claim custom:region)"
+node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+STATE_P5="$(state_pool)"
+echo "    state minimum|custom attributes (Phase 5): ${STATE_P5}"
+if [ "${STATE_P5}" != "12|level team" ]; then
+  echo "FAIL: state records an attribute the pool never got (issue #9797): expected '12|level team', got '${STATE_P5}'" >&2
+  exit 1
+fi
+
+echo "==> Phase 6: deploy the corrected template (must add custom:region)"
+env -u CDKD_TEST_FAIL -u CDKD_TEST_REFUSED CDKD_TEST_UPDATE=true CDKD_TEST_REGION=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+ATTRS_P6="$(custom_attrs "${PID}")"
+echo "    AWS custom attributes (Phase 6): ${ATTRS_P6}"
+if [ "${ATTRS_P6}" != "custom:level custom:region custom:team" ]; then
+  echo "FAIL: the corrected deploy did not add custom:region (issue #9797), got '${ATTRS_P6}'" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
+echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "pool ${PID} still exists after destroy" aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}"
@@ -183,4 +223,4 @@ echo "    pool deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — a rollback over an added custom attribute reverts the rest, keeps the attribute, records what AWS holds, and the next deploy applies the update"
+echo "[verify] PASS — a rollback over an added custom attribute reverts the rest, keeps the attribute, records what AWS holds, the next deploy applies the update, and a reverted refused update records only the attributes the pool has"

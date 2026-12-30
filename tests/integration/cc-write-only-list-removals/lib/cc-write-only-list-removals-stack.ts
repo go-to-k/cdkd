@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as amplify from 'aws-cdk-lib/aws-amplify';
 import * as cloudformation from 'aws-cdk-lib/aws-cloudformation';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -12,6 +13,7 @@ const NAME = 'cdkd-integ-9761';
  * covers: AWS::RAM::ResourceShare
  * covers: AWS::PaymentCryptography::Key
  * covers: AWS::CloudFormation::StackSet
+ * covers: AWS::Amplify::App
  */
 export class CcWriteOnlyListRemovalsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -49,6 +51,17 @@ export class CcWriteOnlyListRemovalsStack extends cdk.Stack {
           KeyModesOfUse: { Generate: true, Verify: true },
         },
         ReplicationRegions: shrunk ? ['us-east-2'] : ['us-east-2', 'us-west-2'],
+      },
+    });
+
+    // A list inside a write-only object: the shorter one replaces what AWS holds, with no step.
+    const variables = ['ONE', 'TWO'].slice(0, shrunk ? 1 : 2);
+    new amplify.CfnApp(this, 'App', {
+      name: `${NAME}-app`,
+      autoBranchCreationConfig: {
+        enableAutoBranchCreation: true,
+        autoBranchCreationPatterns: shrunk ? ['one/*'] : ['one/*', 'two/*'],
+        environmentVariables: variables.map((name) => ({ name, value: 'v' })),
       },
     });
 

@@ -1,6 +1,7 @@
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 export interface MappingReplay {
+  previousIsAttempted?: boolean;
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
   warn: (message: string) => void;
 }

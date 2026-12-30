@@ -508,6 +508,19 @@ describe('LambdaEventSourceMappingProvider DocumentDBEventSourceConfig on update
     });
   });
 
+  it('the revert of a failed update records the names the mapping has, not the attempted ones', async () => {
+    const result = await provider.update(
+      'L',
+      UUID,
+      TYPE,
+      { ...base, DocumentDBEventSourceConfig: BLOCK },
+      { ...base, DocumentDBEventSourceConfig: { ...BLOCK, DatabaseName: 'db2' } },
+      { replayingState: true, previousIsAttempted: true }
+    );
+    expect(result.effectiveProperties).toBeUndefined();
+    expect(docdbWarnings()).toEqual([]);
+  });
+
   it('records no CollectionName the previous block never declared', async () => {
     const block = { DatabaseName: 'db1', FullDocument: 'Default' };
     const props = { ...base, DocumentDBEventSourceConfig: { ...block, CollectionName: 'c2' } };

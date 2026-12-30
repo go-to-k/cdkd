@@ -1,3 +1,4 @@
+import type { CloudControlClient } from '@aws-sdk/client-cloudcontrol';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import {
   removesSystemTableIntegration,
@@ -20,6 +21,7 @@ export async function applyRemovalAfterUpdate(
     context: UpdateContext | undefined;
     result: ResourceUpdateResult;
     region: () => Promise<string | undefined>;
+    cloudControl: Pick<CloudControlClient, 'send'>;
     debug: (message: string) => void;
     warn: (message: string) => void;
   }

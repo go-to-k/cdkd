@@ -11,7 +11,7 @@ import {
   revertGate,
 } from '../../rollback-executor/replay-delete-marks.js';
 import type { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
-import type { LeftLiveRead } from '../../../types/rollback-journal.js';
+import type { LeftLiveRead, LeftLiveReaderCopy } from '../../../types/rollback-journal.js';
 
 /** What the automatic rollback has done so far, read by each step's save. */
 export interface RollbackProgress {
@@ -21,6 +21,8 @@ export interface RollbackProgress {
   readonly revisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** What the copies the rollback left live read (`leftLiveReadsOf`). */
   readonly leftLiveReads?: () => LeftLiveRead[];
+  /** The copies it left live that no record names (`leftLiveCopiesOf`); seeds only `leaving`. */
+  readonly leftLiveCopies?: (leaving?: boolean) => LeftLiveReaderCopy[];
 }
 
 export interface RollbackStepSaves {
@@ -39,6 +41,8 @@ export interface RollbackStepSaves {
   readsUnsaved?(): boolean;
   /** The reads its segment holds: a settle replacing that segment carries them on. */
   savedReads?(): LeftLiveRead[];
+  /** The copies the rollback left that no record names, as its last step leaves them. */
+  leftCopies?(): LeftLiveReaderCopy[];
 }
 
 export interface RollbackStepHooks {

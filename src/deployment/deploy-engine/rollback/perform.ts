@@ -46,6 +46,7 @@ import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
 import {
   leftLiveReadersOf,
   leftLiveReadsOf,
+  leftLiveCopiesOf,
   segmentCleanupOptions,
 } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { journaledCopiesOf } from '../../rollback-executor/attempt-reads.js';
@@ -168,6 +169,19 @@ async function performRollbackBody(
       },
       revisionMoves,
       leftLiveReads: () => leftLiveReadsOf(leftLiveReadersOf(supersededHost), stateResources),
+      // Its seeds are settled only at the pop, as the segment leaves.
+      leftLiveCopies: (leaving = true) =>
+        leftLiveCopiesOf(
+          leftLiveReadersOf(supersededHost),
+          stateResources,
+          [
+            ...(supersededHost.supersededResources ?? []),
+            ...(previousState.orphans ?? []),
+            ...mintedOrphans,
+            ...stepOrphans,
+          ],
+          leaving
+        ),
     });
   const step = hooks && {
     afterOp: hooks.afterOp,

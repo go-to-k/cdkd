@@ -34,6 +34,10 @@ CA_BUCKET="cdkd-integ-lcvgw-ca-${RUN_ID}"
 export CDKD_INTEG_CA_BUCKET="${CA_BUCKET}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+# shellcheck source=../s3-versions.sh
+. ../s3-versions.sh
+# The server certificate's private key stands in the template, so in every version of the state.
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 PROBE_PREFIX="cdkd-integ-lcvgw-${RUN_ID}"
 PROBE_KEY="${PROBE_PREFIX}/${STACK}/${REGION}/state.json"
 WORK_DIR="$(mktemp -d)"
@@ -61,7 +65,8 @@ delete_run_certs() { # usage: delete_run_certs <name prefix> -- every IAM server
     --query "ServerCertificateMetadataList[?starts_with(ServerCertificateName, '${prefix}')].ServerCertificateName" \
     --output text 2>/dev/null | tr '\t' '\n' | awk 'NF' | while read -r name; do
       # A just-deleted listener keeps the certificate "in use" for a little while.
-      for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+      # A Network Load Balancer's takes about 5 minutes.
+      for _ in $(seq 40); do
         aws iam delete-server-certificate --server-certificate-name "${name}" >/dev/null 2>&1 && break
         sleep 10
       done
@@ -81,6 +86,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${PROBE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${PROBE_PREFIX}/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent
+    s3_purge_key_versions "${STATE_BUCKET}" "${PROBE_KEY}" all
   fi
   rm -rf "${WORK_DIR}"
   set -eu
@@ -126,10 +133,14 @@ deploy() { # usage: deploy <phase> <CDKD_TEST_UPDATE value>
     return 1
   }
 }
-upload_cert() { # usage: upload_cert <suffix> -- prints the server certificate ARN
-  local name="${CERT_PREFIX}$1" dom="lcvgw-${RUN_ID}-$1.cdkd-integ.example.com"
+make_cert() { # usage: make_cert <suffix> -- writes <suffix>.pem and <suffix>.key
+  local dom="lcvgw-${RUN_ID}-$1.cdkd-integ.example.com"
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "${WORK_DIR}/$1.key" -out "${WORK_DIR}/$1.pem" -days 2 \
     -subj "/CN=${dom}" -addext "subjectAltName=DNS:${dom}" >/dev/null 2>&1
+}
+upload_cert() { # usage: upload_cert <suffix> -- prints the server certificate ARN
+  local name="${CERT_PREFIX}$1"
+  make_cert "$1"
   aws iam upload-server-certificate --server-certificate-name "${name}" \
     --certificate-body "file://${WORK_DIR}/$1.pem" --private-key "file://${WORK_DIR}/$1.key" \
     --query ServerCertificateMetadata.Arn --output text
@@ -167,6 +178,12 @@ for c in "${CERT_DEFAULT}" "${CERT_A}" "${CERT_B}"; do
   case "${c}" in arn:aws:iam::*:server-certificate/*) ;; *) echo "FAIL: premise: certificate upload returned '${c}'" >&2; exit 1 ;; esac
 done
 export CDKD_INTEG_CERT_DEFAULT="${CERT_DEFAULT}" CDKD_INTEG_CERT_A="${CERT_A}" CDKD_INTEG_CERT_B="${CERT_B}"
+
+make_cert stack
+export CDKD_INTEG_STACK_CERT_NAME="${CERT_PREFIX}stack"
+CDKD_INTEG_STACK_CERT_BODY="$(cat "${WORK_DIR}/stack.pem")"
+CDKD_INTEG_STACK_CERT_KEY="$(cat "${WORK_DIR}/stack.key")"
+export CDKD_INTEG_STACK_CERT_BODY CDKD_INTEG_STACK_CERT_KEY
 
 echo "==> Uploading this run's trust store CA bundle (phase 3)"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "${WORK_DIR}/ca.key" -out "${WORK_DIR}/ca.pem" -days 2 \
@@ -269,14 +286,37 @@ expect "phase 3: the listener's mutual TLS trust store" \
   "verify ${TRUST_STORE}"
 echo "    OK: the extra certificate is gone, the default one stays; only group B propagates; mTLS is on"
 
-echo "==> Phase 4: destroy"
+NLB_TRUST_STORE="$(state_field '.resources.NlbTrustStore.physicalId // ""')"
+NLB_TLS="$(state_field '.resources.NlbTls.physicalId // ""')"
+STACK_CERT="$(state_field '.resources.NlbCertificate.physicalId // ""')"
+expect "phase 3: the network listener's trust store" \
+  "$(aws elbv2 describe-listeners --region "${REGION}" \
+    --listener-arns "$(state_field '.resources.NlbMutualTls.physicalId // ""')" \
+    --query 'Listeners[0].MutualAuthentication.TrustStoreArn' --output text)" "${NLB_TRUST_STORE}"
+expect "phase 3: the network listener's certificate" "$(listener_certs "${NLB_TLS}" true)" \
+  "$(aws iam get-server-certificate --server-certificate-name "${STACK_CERT}" \
+    --query ServerCertificate.ServerCertificateMetadata.Arn --output text)"
+echo "    OK: a network listener holds a trust store, another one a certificate of the stack"
+
+echo "==> Phase 3b: one deploy deletes a network listener and the trust store it held (#9820)"
+START="${SECONDS}"
+deploy "phase 3b" v4
+echo "    the deploy took $((SECONDS - START))s"
+assert_gone "trust store ${NLB_TRUST_STORE} still exists after the deploy that removed it" \
+  aws elbv2 describe-trust-stores --trust-store-arns "${NLB_TRUST_STORE}" --region "${REGION}"
+expect "phase 3b: the trust store's record" "$(state_field '.resources.NlbTrustStore // "<absent>"')" "<absent>"
+echo "    OK: the trust store went in the same deploy"
+
+echo "==> Phase 4: destroy (waits for a network listener to let go of the certificate, #9820)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 |
   tee "${WORK_DIR}/destroy.log" || {
-  echo "FAIL: phase 4: the first destroy failed (issue #7874: the trust store's delete after its listener's)" >&2
+  echo "FAIL: phase 4: the first destroy failed (issues #7874, #9820: a trust store or certificate still counted as in use after its listener's delete)" >&2
   exit 1
 }
 assert_gone "trust store ${TRUST_STORE} still exists after destroy" \
   aws elbv2 describe-trust-stores --trust-store-arns "${TRUST_STORE}" --region "${REGION}"
+assert_gone "server certificate ${STACK_CERT} still exists after destroy" \
+  aws iam get-server-certificate --server-certificate-name "${STACK_CERT}"
 assert_gone "listener ${LISTENER} still exists after destroy" \
   aws elbv2 describe-listeners --listener-arns "${LISTENER}" --region "${REGION}"
 assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"
@@ -291,6 +331,12 @@ for c in default a b; do
   assert_gone "server certificate ${CERT_PREFIX}${c} still exists" \
     aws iam get-server-certificate --server-certificate-name "${CERT_PREFIX}${c}"
 done
+s3_purge_key_versions "${STATE_BUCKET}" "${PROBE_KEY}" all
+s3_assert_key_versions_swept "${STATE_BUCKET}" "${PROBE_KEY}" all "orphan probe teardown"
+trap - EXIT INT TERM
+cleanup
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "stack state teardown"
 echo "    OK: nothing left"
 
 echo ""
