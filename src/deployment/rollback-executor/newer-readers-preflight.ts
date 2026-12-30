@@ -6,6 +6,7 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import type { ResourceState } from '../../types/state.js';
 import type { LeftLiveReaderCopy } from '../../types/rollback-journal.js';
+import { mergedLeftLiveCopies } from '../../types/rollback-journal-left-live-reads.js';
 import { newerLeftLiveCopies } from './left-live-reads.js';
 import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
@@ -216,6 +217,17 @@ export function copiesBeside(
   kept: readonly LeftLiveReaderCopy[] = []
 ): { leftLive: LeftLiveReaderCopy[] } {
   return { leftLive: [...newerLeftLiveCopies(host, journal, segment), ...kept] };
+}
+
+/** As a pop carries them: `segment`'s copies onto the next older of `segments`, for its checks. */
+export function carryCopiesDown(
+  segments: readonly { leftLiveCopies?: LeftLiveReaderCopy[] | undefined }[],
+  segment: { readonly leftLiveCopies?: readonly LeftLiveReaderCopy[] | undefined }
+): void {
+  const older = segments.at(-1);
+  if (older !== undefined && segment.leftLiveCopies !== undefined) {
+    older.leftLiveCopies = mergedLeftLiveCopies(older.leftLiveCopies, segment.leftLiveCopies);
+  }
 }
 
 /** An id no AWS record carries, as no copy's needle can match it, for a copy of unknown id. */

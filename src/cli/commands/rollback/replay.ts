@@ -1,5 +1,4 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
-import { mergedLeftLiveCopies } from '../../../types/rollback-journal-left-live-reads.js';
 import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
@@ -158,6 +157,7 @@ import {
   withoutPendingParentSegments,
 } from './superseded-segments.js';
 import {
+  carryCopiesDown,
   copiesBeside,
   newerReaderHit,
   newerReaderRefusal,
@@ -913,11 +913,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
         await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
-        // As the pop carried them: the older segments' checks read them from here.
-        const older = journal.segments.at(-1);
-        if (older !== undefined && segment.leftLiveCopies !== undefined) {
-          older.leftLiveCopies = mergedLeftLiveCopies(older.leftLiveCopies, segment.leftLiveCopies);
-        }
+        carryCopiesDown(journal.segments, segment);
         newer.popped(segment, newerIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
