@@ -868,7 +868,8 @@ holder, whatever it keeps with `Retain` (issue
 counts as held when another stack declares it as a policy resource or in the
 principal's own `Policies`
 (`src/deployment/inline-policy-claims/other-stacks.ts`), written or being
-written; its document is never rewritten, only warned about. A step of such a delete that changes other
+written (one whose write then fails without a rollback stays attached until the
+next deploy); its document is never rewritten, only warned about. A step of such a delete that changes other
 resources sees only its own stack's records. An SDK type outside
 these is safe only while its create refuses a held name or always makes a new
 object: `surviving-object-delete-9727.test.ts` runs every registered type and

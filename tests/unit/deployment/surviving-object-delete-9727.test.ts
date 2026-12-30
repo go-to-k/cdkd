@@ -748,8 +748,8 @@ describe('an update that takes an inline policy off its principal', () => {
     expect(removed(await sent(drop, PLACES['a child'], false, {}))).toEqual(['DeleteGroupPolicyCommand', 'DeleteUserPolicyCommand']);
   });
 
-  it('an older record that spells the id <policy>:<principal> still declares it', async () => {
-    const kept = { Kept: record('AWS::IAM::Policy', 'p:r', policy('p')) };
+  it.each([['with its lists', policy('p')], ['without its lists', {}]] as const)('an older record with the id <policy>:<principal>, %s, still declares it', async (_name, bag) => {
+    const kept = { Kept: record('AWS::IAM::Policy', 'p:r', bag) };
     expect(await sent(CASES['a role that drops it']!, PLACES['a child'], false, kept)).toEqual([]);
   });
 
@@ -766,12 +766,16 @@ describe('an inline policy that another stack is writing now', () => {
     Policies: names.map((PolicyName) => ({ PolicyName, PolicyDocument: POLICY })),
   });
   /** Whether the claim holds while the child writes `after` over `before`. */
-  const claimedDuring = async (type: string, before: Bag | undefined, after: Bag | undefined): Promise<boolean | undefined> => {
+  const claimedDuring = async (
+    type: string,
+    before: Bag | undefined,
+    after: Bag | undefined,
+    { id = type === 'AWS::IAM::Policy' ? 'p' : 'r', principal = 'r' } = {}
+  ): Promise<{ claimed: boolean | undefined; warned: boolean }> => {
     const nested = { C: record(ROW, 'arn:cdkd:P~C') };
-    const id = type === 'AWS::IAM::Policy' ? 'p' : 'r';
     const child = deployStackRecordsView(
       before ? { Busy: record(type, id, before) } : {},
-      {},
+      before ? { Busy: record(type, id, before) } : {},
       new Set(),
       () => true,
       () => [{ logicalId: 'Busy', resourceType: type, properties: () => after, settled: Promise.resolve(true) }]
@@ -786,7 +790,10 @@ describe('an inline policy that another stack is writing now', () => {
       )
     );
     const removed = { logicalId: 'Old', resourceType: 'AWS::IAM::Policy', properties: POLICY_ROW };
-    return claimedAcrossStacks(records, removed, undefined)?.claimed('role', 'r', 'p');
+    const across = claimedAcrossStacks(records, removed, undefined);
+    const claimed = across?.claimed('role', principal, 'p');
+    across?.warnOfOtherDocuments();
+    return { claimed, warned: vi.mocked(getLogger().warn).mock.calls.length > 0 };
   };
 
   it.each([
@@ -796,7 +803,37 @@ describe('an inline policy that another stack is writing now', () => {
     ['a policy being created', 'AWS::IAM::Policy', undefined, POLICY_ROW, true],
     ['a policy being renamed away', 'AWS::IAM::Policy', POLICY_ROW, { ...POLICY_ROW, PolicyName: 'q' }, false],
   ] as const)('%s', async (_name, type, before, after, claimed) => {
-    expect(await claimedDuring(type, before, after)).toBe(claimed);
+    expect(await claimedDuring(type, before, after)).toEqual({ claimed, warned: false });
+  });
+
+  it.each([
+    ['a prefixed role', { RoleName: 'r' }, { RoleName: 'r' }, { id: 'S-r', principal: 'S-r' }],
+    ['a redacted name with unknown new values', { RoleName: '***' }, undefined, {}],
+  ] as const)('%s is found by its recorded id', async (_name, before, after, ids) => {
+    const { Policies } = inline(['p']);
+    const { claimed } = await claimedDuring('AWS::IAM::Role', { ...before, Policies }, after && { ...after, Policies }, ids);
+    expect(claimed).toBe(true);
+  });
+
+  it.each([
+    ['this deploy wrote it', { Statement: [] }, { Statement: ['new'] }, false],
+    ['nothing changed there', { Statement: [] }, { Statement: [] }, true],
+  ] as const)('warns about another document only when it may not be live: %s', async (_name, before, after, warned) => {
+    const bag = (PolicyDocument: unknown): Bag => ({ ...POLICY_ROW, PolicyDocument });
+    expect(await claimedDuring('AWS::IAM::Policy', bag(before), bag(after))).toEqual({ claimed: true, warned });
+  });
+
+  it.each(['update', 'delete'] as const)('is asked for again right before the removal of an %s', async (operation) => {
+    aws.sent = [];
+    aws.answers = {};
+    let asked = 0;
+    const context = { inlinePolicyClaimed: () => ++asked > 1 } as never;
+    const provider = registry.getProvider('AWS::IAM::Policy');
+    await (operation === 'update'
+      ? provider.update('Old', 'p', 'AWS::IAM::Policy', { ...POLICY_ROW, Roles: ['s'] }, POLICY_ROW, context)
+      : provider.delete('Old', 'p', 'AWS::IAM::Policy', POLICY_ROW, context));
+    expect(asked).toBeGreaterThan(1);
+    expect(aws.sent.map(({ name }) => name)).not.toContain('DeleteRolePolicyCommand');
   });
 });
 

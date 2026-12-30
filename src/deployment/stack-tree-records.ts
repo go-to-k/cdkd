@@ -3,7 +3,7 @@ import { markNotGone } from '../provisioning/not-gone.js';
 import type { ResourceState } from '../types/state.js';
 import { getNestedCleanupQueue, type Records } from './nested-cleanup-scope.js';
 import { TREE_SHARED_TYPES } from './shared-id-types.js';
-import { getStackRecords, type StackRecordsView } from './stack-records-scope.js';
+import { getStackRecords, type StackRecordsView, type StackWrite } from './stack-records-scope.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -89,18 +89,15 @@ async function otherStacksRecords(): Promise<(() => Records) | undefined> {
       });
 }
 
-/** The records another stack is writing now; one with an unknown new bag keeps its recorded one. */
-function writesOf(stack: string, view: StackRecordsView): Array<readonly [string, ResourceState]> {
+function writesOf(stack: string, view: StackRecordsView): Array<readonly [string, StackWrite]> {
   const recorded = new Map(view.recorded?.() ?? []);
-  return [...(view.inFlight?.() ?? [])].map((write) => {
-    const before = recorded.get(write.logicalId);
-    const record = {
-      ...before,
-      physicalId: before?.physicalId ?? '',
-      resourceType: write.resourceType,
-      properties: write.properties() ?? before?.properties ?? {},
-    };
-    return [`${stack}/${write.logicalId}`, record as ResourceState] as const;
+  return [...(view.inFlight?.() ?? [])].map(({ logicalId, resourceType, properties }) => {
+    const before = recorded.get(logicalId);
+    const written = properties();
+    return [
+      `${stack}/${logicalId}`,
+      { resourceType, ...(before && { before }), ...(written && { properties: written }) },
+    ] as const;
   });
 }
 
@@ -129,6 +126,13 @@ export async function treeRecordsFor(
         [...(views ?? [])]
           .filter(([, view]) => view.runKey !== own.runKey)
           .flatMap(([stack, view]) => writesOf(stack, view)),
+      foundBefore: (holder) => {
+        const at = holder.indexOf('/');
+        const found = views?.get(holder.slice(0, at))?.previous?.();
+        if (found === undefined) return undefined;
+        const record = new Map(found).get(holder.slice(at + 1));
+        return record ? { record } : {};
+      },
     }),
     writtenFreshThisRun: (holder) => {
       const at = holder.indexOf('/');

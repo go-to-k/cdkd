@@ -4,7 +4,7 @@ import type { InlinePolicyClaimed, InlinePolicyPrincipalKind } from '../../types
 import type { ResourceState } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
-import type { StackRecordsView } from '../stack-records-scope.js';
+import type { StackRecordsView, StackWrite } from '../stack-records-scope.js';
 import {
   isInlinePolicyPrincipalType,
   isStandaloneInlinePolicyType,
@@ -70,10 +70,23 @@ const NAME_PROPERTY: Record<string, string> = {
   'AWS::IAM::Group': 'GroupName',
 };
 
-/** The record another stack is about to have: its removals already ask, so neither leaves it. */
-function writtenRecord(record: ResourceState): ResourceState {
-  const name = record.properties[NAME_PROPERTY[record.resourceType] ?? ''];
-  return typeof name === 'string' ? { ...record, physicalId: name } : record;
+/**
+ * The record another stack is about to have. With unknown new values its recorded ones count: a
+ * removal there asks once its own are known, so the two never leave the policy to each other.
+ */
+function writtenRecord({ before, resourceType, properties }: StackWrite): ResourceState {
+  if (before !== undefined && properties === undefined) return before;
+  const key = NAME_PROPERTY[resourceType] ?? '';
+  const declared = properties?.[key];
+  const name = typeof declared === 'string' ? declared : undefined;
+  // The recorded id is the real name, which a prefix can set apart from the declared one.
+  const renamed = name !== undefined && name !== before?.properties?.[key];
+  return {
+    ...before,
+    resourceType,
+    physicalId: before === undefined || renamed ? (name ?? '') : before.physicalId,
+    properties: properties ?? {},
+  } as ResourceState;
 }
 
 /**
@@ -98,7 +111,7 @@ export function claimedAcrossStacks(
   ) {
     return undefined;
   }
-  const writing = (): Array<readonly [string, ResourceState]> => [...(records.writing?.() ?? [])];
+  const writing = (): Array<readonly [string, StackWrite]> => [...(records.writing?.() ?? [])];
   const holdersOf = (
     kind: InlinePolicyPrincipalKind,
     principal: string,
@@ -110,15 +123,23 @@ export function claimedAcrossStacks(
     ]);
     return inlinePolicyHolders(others, kind, principal, policyName).holders;
   };
-  const isCurrent = (holders: InlinePolicyHolder[], policyName: string): boolean => {
+  const isCurrent = (
+    kind: InlinePolicyPrincipalKind,
+    principal: string,
+    policyName: string
+  ): boolean => {
     const held = documentOf(resourceType, properties, policyName);
-    const beingWritten = new Set(writing().map(([holder]) => holder));
-    return holders.some(
-      ({ logicalId: holder, document }) =>
-        beingWritten.has(holder) ||
-        records.writtenFreshThisRun?.(holder) === true ||
-        sameDocument(document, held)
-    );
+    return holdersOf(kind, principal, policyName).some(({ logicalId: holder, document }) => {
+      if (sameDocument(document, held) || records.writtenFreshThisRun?.(holder) === true) {
+        return true;
+      }
+      const found = records.foundBefore?.(holder);
+      if (found === undefined) return false;
+      const { record } = found;
+      const before =
+        record && inlinePolicyHolders({ [holder]: record }, kind, principal, policyName);
+      return !sameDocument(before?.holders[0]?.document, document);
+    });
   };
   const left = new Map<string, Parameters<typeof holdersOf>>();
   return {
@@ -126,16 +147,14 @@ export function claimedAcrossStacks(
       if (claimed?.(kind, principal, policyName) === true) return true;
       const holders = holdersOf(kind, principal, policyName);
       if (holders.length === 0) return false;
-      if (!isCurrent(holders, policyName)) {
-        left.set(removalKey(kind, principal, policyName), [kind, principal, policyName]);
-      }
+      left.set(removalKey(kind, principal, policyName), [kind, principal, policyName]);
       return true;
     },
     warnOfOtherDocuments: () => {
       for (const asked of left.values()) {
         // The other stack may have written or dropped it since.
         const holders = holdersOf(...asked);
-        if (holders.length === 0 || isCurrent(holders, asked[2])) continue;
+        if (holders.length === 0 || isCurrent(...asked)) continue;
         const holder = holders[0]!.logicalId;
         getLogger().warn(
           safeMsg`${logicalId}: ${holderShown(holder)} declares the same inline policy, so it was left in place, but it may still hold the document of ${logicalId}. Check that it holds what ${holder} declares.`

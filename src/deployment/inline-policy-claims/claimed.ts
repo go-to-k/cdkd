@@ -1,10 +1,10 @@
 import type { InlinePolicyPrincipalKind } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import {
-  POLICY_LIST_FIELDS,
   PRINCIPAL_KINDS,
   ownPoliciesChange,
   policyNameOfId,
+  policyPrincipalsOf,
   sameIamName,
   standaloneInlinePolicyOf,
 } from './names.js';
@@ -46,8 +46,7 @@ export function isInlinePolicyClaimedByCompletedWriter(
     const props = record.properties ?? {};
     if (record.resourceType === 'AWS::IAM::Policy') {
       if (!sameIamName(policyNameOfId(record.physicalId), policyName)) continue;
-      const listed = props[POLICY_LIST_FIELDS[kind]];
-      if (Array.isArray(listed) && listed.some((p) => sameIamName(p, principal))) return true;
+      if (policyPrincipalsOf(record, kind).some((p) => sameIamName(p, principal))) return true;
       continue;
     }
     if (!Object.hasOwn(PRINCIPAL_KINDS, record.resourceType)) continue;

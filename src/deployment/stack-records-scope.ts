@@ -27,7 +27,9 @@ export interface StackRecordsView {
   readonly survivors: () => Iterable<readonly [string, ResourceState]>;
   readonly inFlight?: () => Iterable<InFlightWrite>;
   /** What the other stacks of the nested tree are writing, as their records will be. */
-  readonly writing?: () => Iterable<readonly [string, ResourceState]>;
+  readonly writing?: () => Iterable<readonly [string, StackWrite]>;
+  /** Another stack's record as this deploy found it; `undefined` when that stack does not run. */
+  readonly foundBefore?: (holder: string) => { readonly record?: ResourceState } | undefined;
   /** Each waiting write and the one it waits for. */
   readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;
@@ -182,6 +184,13 @@ export function verifiedIdentityCache(
     verifiedIdentityCaches.set(key, cache);
   }
   return cache;
+}
+
+export interface StackWrite {
+  readonly before?: ResourceState;
+  readonly resourceType: string;
+  /** `undefined` while the new values are not known. */
+  readonly properties?: Record<string, unknown>;
 }
 
 export interface InFlightWrite {
