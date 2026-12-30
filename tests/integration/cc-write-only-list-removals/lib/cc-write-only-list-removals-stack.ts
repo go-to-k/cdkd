@@ -32,7 +32,7 @@ export class CcWriteOnlyListRemovalsStack extends cdk.Stack {
     new ram.CfnResourceShare(this, 'Share', {
       name: `${NAME}-share`,
       allowExternalPrincipals: false,
-      ...(phase !== 'dropped' && {
+      ...(phase !== 'dropped' && phase !== 'again' && {
         resourceArns: (shrunk ? lists.slice(0, 1) : lists).map((list) => list.attrArn),
       }),
     });

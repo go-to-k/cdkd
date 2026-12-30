@@ -1,13 +1,16 @@
 import type {
   CallAs,
   CloudFormationClient,
+  DeploymentTargets,
   StackInstanceSummary,
   StackSetOperationPreferences,
+  StackSetOperationResultSummary,
 } from '@aws-sdk/client-cloudformation';
 import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import type { DirectDelete } from './write-only-delete-parameters.js';
 import { isNamed } from './write-only-delete-parameters/direct-delete-wait.js';
@@ -16,6 +19,8 @@ export const STACK_SET_TYPE = 'AWS::CloudFormation::StackSet';
 export const STACK_SET_GROUPS = 'StackInstancesGroup';
 
 const POLL_MS = 5_000;
+/** Holds where no resource deadline does, as in the cleanup of a failed create. */
+const MAX_WAIT_MS = 120 * 60_000;
 const ROLE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000, 30_000];
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -26,8 +31,11 @@ interface Group {
   readonly accounts: readonly string[];
   /** Which accounts of the units hold an instance depends on a filter or a file cdkd does not evaluate. */
   readonly partial: boolean;
+  /** A recorded member came from a secret, so the record does not say which target it is. */
+  readonly hidden: boolean;
   readonly regions: readonly string[];
   readonly spelled: string;
+  readonly targets: DeploymentTargets;
 }
 
 const strings = (value: unknown): string[] =>
@@ -39,12 +47,19 @@ function groupsOf(properties: Bag): Group[] {
   return groups.map((group: Bag | null) => {
     const targets = (group?.['DeploymentTargets'] ?? {}) as Bag;
     const filter = targets['AccountFilterType'];
+    const units = strings(targets['OrganizationalUnitIds']);
+    const accounts = strings(targets['Accounts']);
+    const regions = strings(group?.['Regions']);
+    const named = [...units, ...accounts, ...regions, targets['AccountsUrl']];
+    const hidden = named.some(isRedactedRecordedValue);
     return {
-      units: strings(targets['OrganizationalUnitIds']),
-      accounts: strings(targets['Accounts']),
+      units,
+      accounts,
       partial: (typeof filter === 'string' && filter !== 'NONE') || Boolean(targets['AccountsUrl']),
-      regions: strings(group?.['Regions']),
+      hidden,
+      regions,
       spelled: JSON.stringify(targets),
+      targets: targets as DeploymentTargets,
     };
   });
 }
@@ -55,6 +70,7 @@ function coverOf(groups: readonly Group[], instance: Instance): Cover {
   const unit = instance.OrganizationalUnitId;
   const filters: string[] = [];
   for (const group of groups) {
+    if (group.hidden) filters.push(group.spelled);
     if (!group.regions.includes(instance.Region ?? '')) continue;
     const named =
       unit !== undefined && group.units.length > 0
@@ -62,6 +78,8 @@ function coverOf(groups: readonly Group[], instance: Instance): Cover {
         : group.accounts.includes(instance.Account ?? '');
     if (!group.partial) {
       if (named) return 'covered';
+    } else if (group.hidden) {
+      continue;
     } else if (named || group.units.length === 0 || unit === undefined) {
       filters.push(group.spelled);
     }
@@ -85,8 +103,8 @@ export function instancesLeftBehind(
     const was = coverOf(before, instance);
     const is = coverOf(after, instance);
     if (was === 'none' || is === 'covered') continue;
-    // With nothing declared any more, a filtered group's instances all go.
-    if (is === 'none' && (was === 'covered' || after.length === 0)) remove.push(instance);
+    if (is === 'none' && was === 'covered') remove.push(instance);
+    else if (after.length === 0 && !before.some((group) => group.hidden)) continue;
     else if (typeof was === 'string' || typeof is === 'string' || was.filteredBy !== is.filteredBy)
       undecided.push(instance);
   }
@@ -94,8 +112,21 @@ export function instancesLeftBehind(
 }
 
 export interface InstanceDeletion {
-  targets: { Accounts: string[] } | { OrganizationalUnitIds: string[] };
+  targets: DeploymentTargets;
   regions: string[];
+}
+
+/** With nothing declared any more, AWS itself evaluates the filter of a filtered group. */
+export function filteredDeletionsOf(previous: Bag, live: readonly Instance[]): InstanceDeletion[] {
+  return groupsOf(previous)
+    .filter((group) => group.partial && !group.hidden)
+    .map((group) => ({
+      targets: group.targets,
+      regions: group.regions.filter((region) =>
+        live.some((instance) => instance.Region === region && coverOf([group], instance) !== 'none')
+      ),
+    }))
+    .filter(({ regions }) => regions.length > 0);
 }
 
 /** One operation per set of Regions, so that no operation names a pair that is to stay. */
@@ -130,12 +161,19 @@ interface Session {
   stackSet: string;
   callAs: { CallAs?: CallAs };
   preferences: { OperationPreferences?: StackSetOperationPreferences };
+  waitedMs: number;
 }
 
 async function pause(ms: number, session: Session): Promise<void> {
   const what = safeMsg`the wait for the operations of stack set ${session.stackSet}`;
   if (!(await waitUnlessInterrupted(deadlineSleep, ms, what))) throw new InterruptedWaitError(what);
   throwIfDeadlineExpired();
+  session.waitedMs += ms;
+  if (session.waitedMs >= MAX_WAIT_MS) {
+    throw new Error(
+      safeMsg`The operations of stack set ${session.stackSet} did not finish in time. Retry once they have.`
+    );
+  }
 }
 
 async function whileBusy<T>(session: Session, send: () => Promise<T>): Promise<T> {
@@ -184,12 +222,26 @@ async function operationFailure(
       new DescribeStackSetOperationCommand(operation)
     );
     const status = StackSetOperation?.Status;
-    if (status === 'SUCCEEDED') return undefined;
-    if (status === 'FAILED' || status === 'STOPPED') {
-      const { Summaries } = await session.client.send(
-        new ListStackSetOperationResultsCommand(operation)
-      );
-      const reasons = new Set((Summaries ?? []).map((s) => s.StatusReason).filter(Boolean));
+    // A failure tolerance lets an operation succeed with failed instances.
+    const tolerant =
+      session.preferences.OperationPreferences?.FailureToleranceCount !== undefined ||
+      session.preferences.OperationPreferences?.FailureTolerancePercentage !== undefined;
+    if (status === 'SUCCEEDED' && !tolerant) return undefined;
+    if (status === 'SUCCEEDED' || status === 'FAILED' || status === 'STOPPED') {
+      const failed: StackSetOperationResultSummary[] = [];
+      let NextToken: string | undefined;
+      do {
+        const page = await session.client.send(
+          new ListStackSetOperationResultsCommand({
+            ...operation,
+            ...(NextToken !== undefined && { NextToken }),
+          })
+        );
+        failed.push(...(page.Summaries ?? []).filter((s) => s.Status !== 'SUCCEEDED'));
+        NextToken = page.NextToken;
+      } while (NextToken !== undefined);
+      if (status === 'SUCCEEDED' && failed.length === 0) return undefined;
+      const reasons = new Set(failed.map((s) => s.StatusReason).filter(Boolean));
       return [...reasons].slice(0, 3).join('; ') || StackSetOperation?.StatusReason || status;
     }
     await pause(POLL_MS, session);
@@ -246,6 +298,7 @@ async function withSession<T>(
         preferences !== null && typeof preferences === 'object'
           ? { OperationPreferences: preferences as StackSetOperationPreferences }
           : {},
+      waitedMs: 0,
     });
   } finally {
     client.destroy();
@@ -261,12 +314,11 @@ export async function deleteDroppedStackInstances(input: {
   warn: (message: string) => void;
 }): Promise<void> {
   await withSession(input.region, input.physicalId, input.desired, async (session) => {
-    const { remove, undecided } = instancesLeftBehind(
-      input.previous,
-      input.desired,
-      await liveInstances(session)
-    );
-    for (const deletion of deletionsOf(remove)) {
+    const live = await liveInstances(session);
+    const { remove, undecided } = instancesLeftBehind(input.previous, input.desired, live);
+    const filtered =
+      groupsOf(input.desired).length === 0 ? filteredDeletionsOf(input.previous, live) : [];
+    for (const deletion of [...deletionsOf(remove), ...filtered]) {
       throwIfDeadlineExpired();
       await deleteInstances(session, deletion);
     }
@@ -289,8 +341,10 @@ export const stackSetInstancesThenDelete: DirectDelete = {
     const { DeleteStackSetCommand } = await import('@aws-sdk/client-cloudformation');
     await withSession(region, physicalId, properties, async (session) => {
       try {
-        const { remove } = instancesLeftBehind(properties, {}, await liveInstances(session));
-        for (const deletion of deletionsOf(remove)) {
+        const live = await liveInstances(session);
+        const { remove } = instancesLeftBehind(properties, {}, live);
+        const deletions = [...deletionsOf(remove), ...filteredDeletionsOf(properties, live)];
+        for (const deletion of deletions) {
           throwIfDeadlineExpired();
           await deleteInstances(session, deletion);
         }

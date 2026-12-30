@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { ECSProvider } from '../ecs-provider.js';
 import { cdkdRemedy, deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
@@ -228,8 +229,7 @@ async function updateServiceInPlace(
   const codeDeployOwns = (key: string, neverLanded: boolean): boolean =>
     deploymentControllerType === 'CODE_DEPLOY' &&
     !desiredFromAwsReadback &&
-    (neverLanded ||
-      JSON.stringify(previousProperties[key] ?? null) === JSON.stringify(properties[key] ?? null));
+    (neverLanded || isDeepStrictEqual(previousProperties[key] ?? null, properties[key] ?? null));
 
   // UpdateService clears on `[]` and keeps an omitted list; a template removal keeps both
   // attached, as CloudFormation does.

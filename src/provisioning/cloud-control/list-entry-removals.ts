@@ -9,6 +9,7 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { maskCallerIdentity } from './caller-identity.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { UNREVIEWED_LIST_SHRINKS } from './list-shrink-verdicts.js';
@@ -31,6 +32,8 @@ interface RemovalInput {
   previous: Bag;
   desired: Bag;
   dropped: (property: string) => string[];
+  /** Live entries no list names, reported when a recorded entry is redacted: one may be it. */
+  reportUnnamed: (property: string, live: () => Promise<string[]>) => Promise<void>;
   warn: (message: string) => void;
 }
 
@@ -78,7 +81,7 @@ async function disassociateFromShare(input: RemovalInput): Promise<void> {
   try {
     const stillShared = async (
       associationType: 'RESOURCE' | 'PRINCIPAL' | 'SOURCE',
-      entities: readonly string[]
+      entities?: readonly string[]
     ): Promise<{ entity: string; ending: boolean }[]> => {
       const held: { entity: string; ending: boolean }[] = [];
       let nextToken: string | undefined;
@@ -91,7 +94,11 @@ async function disassociateFromShare(input: RemovalInput): Promise<void> {
           })
         );
         for (const { associatedEntity: entity, status } of page.resourceShareAssociations ?? []) {
-          if (entity === undefined || !entities.includes(entity) || NOT_SHARED.has(status))
+          if (
+            entity === undefined ||
+            entities?.includes(entity) === false ||
+            NOT_SHARED.has(status)
+          )
             continue;
           held.push({ entity, ending: status === 'DISASSOCIATING' });
         }
@@ -101,6 +108,9 @@ async function disassociateFromShare(input: RemovalInput): Promise<void> {
     };
     for (const [property, member, type] of SHARE_ASSOCIATIONS) {
       const dropped = input.dropped(property);
+      await input.reportUnnamed(property, async () =>
+        (await stillShared(type)).filter((h) => !h.ending).map((h) => h.entity)
+      );
       if (dropped.length === 0) continue;
       const send = (await stillShared(type, dropped)).filter((h) => !h.ending).map((h) => h.entity);
       if (send.length > 0) {
@@ -129,26 +139,29 @@ async function removeKeyReplicas(input: RemovalInput): Promise<void> {
   const KeyIdentifier = input.physicalId;
   try {
     const dropped = input.dropped('ReplicationRegions');
-    const replicated = async (): Promise<string[]> => {
+    const replicas = async (): Promise<{ region: string; ending: boolean }[]> => {
       const { Key } = await client.send(new GetKeyCommand({ KeyIdentifier }));
-      const live = Key?.ReplicationStatus ?? {};
-      return dropped.filter((region) => Object.hasOwn(live, region));
+      return Object.entries(Key?.ReplicationStatus ?? {}).map(([region, { Status }]) => ({
+        region,
+        ending: Status === 'DELETE_IN_PROGRESS',
+      }));
     };
-    const leaving = async (): Promise<boolean> => {
-      const { Key } = await client.send(new GetKeyCommand({ KeyIdentifier }));
-      return dropped.some(
-        (region) => Key?.ReplicationStatus?.[region]?.Status === 'DELETE_IN_PROGRESS'
-      );
-    };
-    const ReplicationRegions = await replicated();
+    const held = async (): Promise<{ region: string; ending: boolean }[]> =>
+      (await replicas()).filter(({ region }) => dropped.includes(region));
+    await input.reportUnnamed('ReplicationRegions', async () =>
+      (await replicas()).filter((r) => !r.ending).map((r) => r.region)
+    );
+    if (dropped.length === 0) return;
+    const what = 'removing the key replicas';
+    // An earlier attempt may have started removing some of them.
+    await until(what, async () => !(await held()).some((r) => r.ending));
+    const ReplicationRegions = (await held()).map((r) => r.region);
     if (ReplicationRegions.length === 0) return;
-    if (!(await leaving())) {
-      throwIfDeadlineExpired();
-      await client.send(
-        new RemoveKeyReplicationRegionsCommand({ KeyIdentifier, ReplicationRegions })
-      );
-    }
-    await until('removing the key replicas', async () => (await replicated()).length === 0);
+    throwIfDeadlineExpired();
+    await client.send(
+      new RemoveKeyReplicationRegionsCommand({ KeyIdentifier, ReplicationRegions })
+    );
+    await until(what, async () => (await held()).length === 0);
   } finally {
     client.destroy();
   }
@@ -262,6 +275,11 @@ export async function removeDroppedListEntries(
   if (!region) {
     throw failure('cdkd found no region for the call. Set the stack region and retry.');
   }
+  // The update landed, so should the removal fail, the record is behind on every key it changed.
+  for (const property of new Set([...Object.keys(previous), ...Object.keys(desired)])) {
+    if (!isDeepStrictEqual(previous[property], desired[property]))
+      context?.markUnsettled?.(property);
+  }
   for (const property of properties) context?.markUnsettled?.(property);
   try {
     await row.run({
@@ -272,7 +290,26 @@ export async function removeDroppedListEntries(
         ...Object.fromEntries(properties.map((p) => [p, sentEntries(p, previous, context)])),
       },
       desired,
-      dropped: (property) => [...new Set(dropped(property).map(String))],
+      dropped: (property) => [
+        ...new Set(
+          dropped(property)
+            .filter((entry) => !isRedactedRecordedValue(entry))
+            .map(String)
+        ),
+      ],
+      reportUnnamed: async (property, live) => {
+        const known = sentEntries(property, previous, context);
+        if (!dropped(property).some(isRedactedRecordedValue)) return;
+        const named = [...known, ...((desired[property] as unknown[] | undefined) ?? [])].map(
+          String
+        );
+        const unnamed = (await live()).filter((entry) => !named.includes(entry));
+        if (unnamed.length === 0) return;
+        step.warn(
+          safeMsg`${logicalId} (${resourceType}): AWS holds ${unnamed.length} entries of ${property} that the template does not name. ` +
+            'cdkd redacted a recorded entry because it came from a secret, so it cannot tell whether these are the ones you took out. Check them in AWS.'
+        );
+      },
       warn: step.warn,
     });
   } catch (error) {

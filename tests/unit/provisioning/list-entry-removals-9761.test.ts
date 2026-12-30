@@ -166,6 +166,44 @@ describe('removeDroppedListEntries (#9761)', () => {
     ]);
   });
 
+  it('waits for a replica an earlier attempt is removing, then removes the rest', async () => {
+    replicas = { 'us-west-2': { Status: 'DELETE_IN_PROGRESS' }, 'us-east-2': { Status: 'SYNCHRONIZED' } };
+    let reads = 0;
+    const answer = pay.getMockImplementation()!;
+    pay.mockImplementation(async (c: Command) => {
+      if (c.constructor.name === 'GetKeyCommand' && ++reads === 2) delete replicas['us-west-2'];
+      return answer(c);
+    });
+    await run(KEY, { ReplicationRegions: ['us-west-2', 'us-east-2'] }, { ReplicationRegions: ['eu-west-1'] });
+    expect(sent(pay, 'RemoveKeyReplicationRegionsCommand').map((c) => c.input['ReplicationRegions'])).toEqual([
+      ['us-east-2'],
+    ]);
+  });
+
+  it.each([
+    [RAM, 'ResourceArns', ['***', 'a'], ['a'], ram, 'DisassociateResourceShareCommand'],
+    [KEY, 'ReplicationRegions', ['***', 'us-east-2'], ['us-east-2'], pay, 'RemoveKeyReplicationRegionsCommand'],
+  ] as const)('says so when a redacted entry of %s may be the one still held', async (type, key, before, after, mock, call) => {
+    await run(type, { [key]: before }, { [key]: after });
+    expect(sent(mock, call)).toEqual([]);
+    expect(warn.mock.calls[0]![0]).toContain(`1 entries of ${key}`);
+  });
+
+  it('says nothing for a redacted entry the template still names', async () => {
+    await run(RAM, { ResourceArns: ['***', 'a'] }, { ResourceArns: ['a', 'b'] });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('marks every key the update changed, so a failed removal leaves no stale record', async () => {
+    ram.mockRejectedValue(new Error('down'));
+    await run(
+      RAM,
+      { ResourceArns: ['a', 'b'], Principals: ['1'], Name: 'n' },
+      { ResourceArns: ['a'], Principals: ['1', '2'], Name: 'n' }
+    ).catch(() => undefined);
+    expect(new Set(marked.mock.calls.map(([k]) => k))).toEqual(new Set(['ResourceArns', 'Principals']));
+  });
+
   it('warns for a list nobody measured, only when entries left it', async () => {
     const type = 'AWS::Kendra::FeaturedResultsSet';
     await run(type, { FeaturedDocuments: [{ Id: 'x' }] }, { FeaturedDocuments: [{ Id: 'x' }, { Id: 'y' }] });
@@ -252,6 +290,34 @@ describe('stack set instances (#9761, #9762)', () => {
 
   const SPREADING =
     "Account 1 should have 'exec' role with trust relationship to Role 'admin'.";
+
+  it.each([
+    ['an account file', { AccountsUrl: 'https://b.s3.amazonaws.com/a.csv' }],
+    ['an account filter', { OrganizationalUnitIds: ['ou-1'], Accounts: ['1'], AccountFilterType: 'DIFFERENCE' }],
+  ])('lets AWS evaluate %s, in the declared Regions that hold a stack', async (_name, targets) => {
+    await destroy(groups(['us-east-1', 'eu-west-1'], targets));
+    expect(
+      sent(cfn, 'DeleteStackInstancesCommand').map((c) => [c.input['DeploymentTargets'], c.input['Regions']])
+    ).toEqual([[targets, ['us-east-1']]]);
+  });
+
+  it('sends no redacted target', async () => {
+    await destroy(groups(['us-east-1'], { Accounts: ['***'] }));
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
+  });
+
+  it('reports a stack left behind by an operation its failure tolerance let succeed', async () => {
+    const answer = cfn.getMockImplementation()!;
+    cfn.mockImplementation(async (c: Command) =>
+      c.constructor.name === 'ListStackSetOperationResultsCommand'
+        ? { Summaries: [{ Status: 'SUCCEEDED' }, { Status: 'FAILED', StatusReason: 'role is gone' }] }
+        : answer(c)
+    );
+    await expect(
+      destroy({ ...groups(['us-east-1', 'us-west-2']), OperationPreferences: { FailureToleranceCount: 1 } })
+    ).rejects.toThrow('role is gone');
+    expect(sent(cfn, 'DeleteStackSetCommand')).toEqual([]);
+  });
 
   it('waits for roles made in the same deploy', async () => {
     operationFailures = [SPREADING, SPREADING];

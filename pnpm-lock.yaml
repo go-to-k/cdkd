@@ -388,13 +388,13 @@ importers:
         specifier: ^3.1194.0
         version: 3.1194.0
       '@aws-sdk/client-payment-cryptography':
-        specifier: ^3.1194.0
+        specifier: ^3.1198.0
         version: 3.1198.0
       '@aws-sdk/client-pipes':
         specifier: ^3.1194.0
         version: 3.1194.0
       '@aws-sdk/client-ram':
-        specifier: ^3.1194.0
+        specifier: ^3.1198.0
         version: 3.1198.0
       '@aws-sdk/client-rds':
         specifier: ^3.1194.0

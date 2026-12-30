@@ -25,20 +25,20 @@ instances() { # Regions that hold a stack of the set, or "gone"
   elif grep -q "StackSetNotFoundException" <<<"${out}"; then
     echo gone
   else
-    fail "could not read the stack set: ${out}"
+    echo "unreadable: ${out}"
   fi
 }
 shared() { # names of the prefix lists the share holds
   local share arns
   share="$(aws ram get-resource-shares --resource-owner SELF --name "${NAME}-share" --region "${REGION}" \
-    --query "resourceShares[?status=='ACTIVE']|[0].resourceShareArn" --output text)"
-  [ "${share}" != "None" ] || fail "no active share"
+    --query "resourceShares[?status=='ACTIVE']|[0].resourceShareArn" --output text)" || return 1
+  if [ -z "${share}" ] || [ "${share}" = "None" ]; then echo "no active share"; return 0; fi
   arns="$(aws ram get-resource-share-associations --association-type RESOURCE --resource-share-arns "${share}" \
-    --region "${REGION}" --query "resourceShareAssociations[?status!='DISASSOCIATED'].associatedEntity" --output text)"
-  [ -n "${arns}" ] || return 0
+    --region "${REGION}" --query "resourceShareAssociations[?status!='DISASSOCIATED'].associatedEntity" --output text)" || return 1
+  if [ -z "${arns}" ]; then echo none; return 0; fi
   aws ec2 describe-managed-prefix-lists --region "${REGION}" --filters "Name=prefix-list-name,Values=${NAME}-*" \
     --query 'PrefixLists[].[PrefixListArn,PrefixListName]' --output text |
-    while read -r arn name; do grep -q "${arn}" <<<"${arns}" && echo "${name}"; done | sort | xargs
+    while read -r arn name; do if grep -q "${arn}" <<<"${arns}"; then echo "${name}"; fi; done | sort | xargs
 }
 key_of_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.Key.physicalId'
@@ -49,7 +49,7 @@ replicas() {
 }
 expect() { # usage: expect <what> <actual> <expected>
   [ "$2" = "$3" ] || fail "$1: got '$2', expected '$3'"
-  echo "    OK: $1: '${2:-none}'"
+  echo "    OK: $1: '$2'"
 }
 
 cleanup() {
@@ -68,7 +68,6 @@ cleanup() {
     aws cloudformation delete-stack-set --stack-set-name "${SET}" --region "${REGION}"
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   set -eu
 }
@@ -98,6 +97,7 @@ for _ in $(seq 1 40); do
   [ "$(aws cloudformation describe-stack-set-operation --stack-set-name "${SET}" --operation-id "${OP}" --region "${REGION}" --query StackSetOperation.Status --output text)" = "RUNNING" ] || break
   sleep 3
 done
+expect "the description set by hand" "$(aws cloudformation describe-stack-set --stack-set-name "${SET}" --region "${REGION}" --query StackSet.Description --output text)" "by hand"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --revert --yes
 expect "the reverted description" "$(aws cloudformation describe-stack-set --stack-set-name "${SET}" --region "${REGION}" --query StackSet.Description --output text)" "from the template"
 expect "stack set Regions after the revert" "$(instances)" "$(printf '%s\n' "${REGION}" us-west-2 | sort | xargs)"
@@ -110,9 +110,9 @@ expect "key replicas after one left the list" "$(replicas "${KEY}")" "us-east-2"
 
 deploy dropped
 expect "the removed stack set" "$(instances)" "gone"
-expect "shared lists after the whole list left" "$(shared)" ""
+expect "shared lists after the whole list left" "$(shared)" "none"
 
-deploy shrunk
+deploy again # RAM refuses to associate a prefix list with a live share outside an Organization
 expect "stack set Regions after it came back" "$(instances)" "${REGION}"
 
 echo "==> Destroy"
