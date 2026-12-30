@@ -17,6 +17,8 @@ the SDK provider.
   default policy carrying every UpdateLifecyclePolicy shorthand field at a
   non-default value (issue #1160 removal-reset coverage). DISABLED means it
   never snapshots anything.
+- `AWS::DLM::LifecyclePolicy` (`PickedPolicy`) — a DISABLED policy with one
+  schedule that leaves its start time to DLM and one that declares it.
 - `AWS::IAM::Role` — the DLM execution role (`cdkd-integ-dlm-role`,
   deterministic name so cleanup can delete it directly).
 
@@ -36,6 +38,12 @@ the SDK provider.
    `ENABLED -> DISABLED` (UpdateLifecyclePolicy), tag value change AND
    tag removal (TagResource / UntagResource — the #981 regression
    class). Asserts the PolicyId is unchanged (in-place, no replacement).
+2a. **Start time DLM chooses** (issue #9789): DLM chooses the time of a schedule
+   without `Times` again on every update. After the update `cdkd drift` is
+   clean; a time set by hand is reported, `--revert` puts the last chosen one
+   back and `--accept` records it. A failed deploy that declared a time
+   (`CDKD_TEST_ROLLBACK=true`, with an SQS queue AWS refuses) is rolled back
+   without drift or a leftover warning.
 2b. **Removal retained** (`CDKD_TEST_REMOVAL=true`, issues #1160 / #5004): the
    default policy drops CreateInterval / RetainInterval / CopyTags /
    ExtendDeletion / CrossRegionCopyTargets / Exclusions. CloudFormation keeps

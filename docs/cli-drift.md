@@ -208,7 +208,9 @@ drift either, with or without a snapshot:
   S3 replication or S3 Express lifecycle rule, the file system an EFS
   replication creates, the volumes of an EMR instance fleet, the version of a
   document an SSM document requires, and the launch template name or id an Auto
-  Scaling override leaves out. With a snapshot, a later change of it is reported
+  Scaling override leaves out. With a snapshot, a later change of it is reported,
+  except where the change is a deploy's or a rollback's own: DLM picks the start
+  time again on every update that leaves it out
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type

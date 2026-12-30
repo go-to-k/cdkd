@@ -2,10 +2,14 @@
  * AWS may read one value back under two properties: a global table's table-level read limit is also
  * its replica's. The template declares it under the one, so at the other, where AWS holds what the
  * template says, the difference from an earlier baseline is cdkd's own write (go-to-k/cdkd#9060).
+ * So is a member AWS chose again because the write left it out.
  */
 import { MIRRORED_TOP_LEVEL_VALUES } from '../provisioning/mirrored-values.js';
+import { repickedPaths } from '../provisioning/repicked-members.js';
 import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
 import type { MirroredMember } from '../types/resource.js';
+import type { ResourceState } from '../types/state.js';
+import { keyOrderFreeJson } from './deploy-value-equality.js';
 
 type Bag = Record<string, unknown>;
 type Step = MirroredMember['path'][number];
@@ -78,6 +82,24 @@ export function mirroredTopLevelValues(
         },
       }))
   );
+}
+
+/** The members a write from `sentFrom` had AWS choose again: any value there is AWS's own. */
+export function repickedMembers(
+  { resourceType, properties, provisionedBy }: ResourceState,
+  sentFrom: readonly Bag[]
+): MirroredMember[] {
+  const declared = properties ?? {};
+  const differs = (a: unknown, b: unknown): boolean => keyOrderFreeJson(a) !== keyOrderFreeJson(b);
+  return repickedPaths(resourceType, declared)
+    .filter(({ path: [key], sentWithEveryUpdate }) =>
+      sentFrom.some((from) =>
+        sentWithEveryUpdate && provisionedBy !== 'cc-api'
+          ? differs(from, declared)
+          : differs(child(from, key as string), child(declared, key as string))
+      )
+    )
+    .map(({ path }) => ({ path, holdsDeclared: () => true }));
 }
 
 export function withMirroredMembers(

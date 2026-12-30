@@ -205,6 +205,50 @@ if [ -z "${MULTI_AZ_POLICY_ID}" ]; then
 fi
 assert_multi_az_policy "${MULTI_AZ_POLICY_ID}" 6 "phase 1"
 
+PICKED_POLICY_ID="$(policy_id_from_state PickedPolicyId)"
+if [ -z "${PICKED_POLICY_ID}" ]; then
+  echo "FAIL: no PickedPolicyId output in cdkd state after Phase 1 (#9789)" >&2
+  exit 1
+fi
+times_of() { # usage: times_of <schedule name>
+  local out
+  out="$(aws dlm get-lifecycle-policy --policy-id "${PICKED_POLICY_ID}" --region "${REGION}" \
+    --query "Policy.PolicyDetails.Schedules[?Name=='$1'].CreateRule.Times[] | [0]" --output text)" || return 1
+  [[ "${out}" =~ ^[0-9]{2}:[0-9]{2}$ ]] || {
+    echo "FAIL: schedule $1 of ${PICKED_POLICY_ID} reads the start time '${out}' (#9789)" >&2; return 1; }
+  printf '%s' "${out}"
+}
+assert_picked_drift() { # usage: assert_picked_drift <clean|drifted> <phase>
+  local rc=0 report changes err
+  err="$(mktemp)"
+  report="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${err}")" || rc=$?
+  if [ "${rc}" -gt 1 ] || ! changes="$(jq -c '[.[] | (.clean, .drifted)[] | select(.logicalId == "PickedPolicy")] | if length == 1 then [.[0].changes[]?.path] else error("PickedPolicy was not compared once") end' <<<"${report}")"; then
+    echo "FAIL ($2): cdkd drift exited ${rc} without a verdict on PickedPolicy (#9789)" >&2
+    cat "${err}" >&2
+    rm -f "${err}"
+    exit 1
+  fi
+  rm -f "${err}"
+  if [ "$1" = "clean" ] && [ "${changes}" != "[]" ]; then
+    echo "FAIL ($2): cdkd drift reports ${changes} of PickedPolicy, whose start time only DLM changed (#9789)" >&2
+    exit 1
+  fi
+  if [ "$1" = "drifted" ] && [[ "${changes}" != *PolicyDetails* ]]; then
+    echo "FAIL ($2): cdkd drift does not report the start time set by hand, got ${changes} (#9789)" >&2
+    exit 1
+  fi
+  echo "    OK ($2): PickedPolicy is $1 ${changes}"
+}
+set_time_by_hand() { # usage: set_time_by_hand <HH:MM>
+  local details
+  details="$(aws dlm get-lifecycle-policy --policy-id "${PICKED_POLICY_ID}" --region "${REGION}" \
+    --query 'Policy.PolicyDetails' --output json)" || return 1
+  aws dlm update-lifecycle-policy --policy-id "${PICKED_POLICY_ID}" --region "${REGION}" \
+    --policy-details "$(jq -c --arg t "$1" '(.Schedules[] | select(.Name == "Picked")).CreateRule.Times = [$t]' <<<"${details}")" >/dev/null
+  [ "$(times_of Picked)" = "$1" ] || { echo "FAIL: #9789 premise: the start time set by hand did not reach AWS" >&2; exit 1; }
+}
+PICKED_P1="$(times_of Picked)"
+
 echo "==> Phase 1b: assert cdkd drift reports NO drift on the freshly-deployed policy"
 if node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
@@ -341,6 +385,39 @@ if [ "$(policy_id_from_state MultiAzPolicyId)" != "${MULTI_AZ_POLICY_ID}" ]; the
 fi
 assert_multi_az_policy "${MULTI_AZ_POLICY_ID}" 12 "phase 2"
 
+echo "==> Phase 2a: a start time DLM chose again is no drift, one set by hand is (#9789)"
+PICKED_P2="$(times_of Picked)"
+echo "    DLM's start time: ${PICKED_P1} before the update of the description, ${PICKED_P2} after"
+assert_picked_drift clean "phase 2a, after the update"
+HAND="23:58"; [ "${PICKED_P2}" != "${HAND}" ] || HAND="23:57"
+set_time_by_hand "${HAND}"
+assert_picked_drift drifted "phase 2a, set by hand"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+REVERTED="$(times_of Picked)"
+[ "${REVERTED}" = "${PICKED_P2}" ] || { echo "FAIL: drift --revert left the start time at ${REVERTED}, expected ${PICKED_P2} (#9789)" >&2; exit 1; }
+assert_picked_drift clean "phase 2a, after --revert"
+set_time_by_hand "${HAND}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+[ "$(times_of Picked)" = "${HAND}" ] || { echo "FAIL: drift --accept changed the start time (#9789)" >&2; exit 1; }
+assert_picked_drift clean "phase 2a, after --accept"
+
+echo "==> Phase 2a-2: a rollback of a deploy that declared the start time leaves no drift (#9789)"
+P2R_LOG="$(mktemp)"
+rollback_rc=0
+CDKD_TEST_UPDATE=true CDKD_TEST_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P2R_LOG}" 2>&1 || rollback_rc=$?
+P2R_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${P2R_LOG}")"
+rm -f "${P2R_LOG}"
+printf '%s\n' "${P2R_PLAIN}" | sed 's/^/  /'
+[ "${rollback_rc}" -ne 0 ] || { echo "FAIL: the deploy with the refused queue succeeded (#9789)" >&2; exit 1; }
+PICKED_P2R="$(times_of Picked)"
+[ "${PICKED_P2R}" != "03:33" ] || { echo "FAIL: the rollback left the failed deploy's start time (#9789)" >&2; exit 1; }
+if grep -qF "Schedules[Picked].CreateRule.Times" <<<"${P2R_PLAIN}"; then
+  echo "FAIL: the rollback reports the start time DLM chose as left behind (#9789)" >&2
+  exit 1
+fi
+assert_picked_drift clean "phase 2a-2, after the rollback"
+
 echo "==> Phase 2b: re-deploy with CDKD_TEST_REMOVAL=true (all shorthand fields + Description dropped)"
 P2B_LOG="$(mktemp)"
 if ! CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -411,6 +488,14 @@ if [ "${DP_REMOVAL_SUMMARY}" != "${DP_BASE_SUMMARY}" ]; then
 fi
 echo "    removal retained all shorthand fields at their live values (CloudFormation parity, issue #5004)"
 
+PICKED_P2B="$(times_of Picked)"
+assert_picked_drift clean "phase 2b, after a retention change"
+if [ "${PICKED_P1}" = "${PICKED_P2}" ] && [ "${HAND}" = "${PICKED_P2R}" ] && [ "${PICKED_P2R}" = "${PICKED_P2B}" ]; then
+  echo "FAIL: #9789 premise: DLM did not choose the start time again on any update, so nothing above was tested" >&2
+  exit 1
+fi
+[ "$(times_of Fixed)" = "09:00" ] || { echo "FAIL: the declared start time moved (#9789)" >&2; exit 1; }
+
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -423,6 +508,9 @@ echo "    event-based lifecycle policy deleted"
 assert_gone "default lifecycle policy ${DEFAULT_POLICY_ID_P1} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${DEFAULT_POLICY_ID_P1}" --region "${REGION}"
 echo "    default lifecycle policy deleted"
 
+assert_gone "lifecycle policy ${PICKED_POLICY_ID} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${PICKED_POLICY_ID}" --region "${REGION}"
+echo "    lifecycle policy without a start time deleted"
+
 assert_gone "MultiAvailabilityZone lifecycle policy ${MULTI_AZ_POLICY_ID} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${MULTI_AZ_POLICY_ID}" --region "${REGION}"
 echo "    MultiAvailabilityZone lifecycle policy deleted"
 
@@ -432,4 +520,4 @@ echo "    execution role deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — AWS::DLM::LifecyclePolicy SDK provider: deploy + in-place update (incl. tag removal) + shorthand-field removal retained (#5004) + Description removal kept and warned (#5546) + MultiAvailabilityZone policy class and copy setting (#8474) + destroy all passed"
+echo "[verify] PASS — AWS::DLM::LifecyclePolicy SDK provider: deploy + in-place update (incl. tag removal) + shorthand-field removal retained (#5004) + Description removal kept and warned (#5546) + MultiAvailabilityZone policy class and copy setting (#8474) + start time DLM chooses (#9789) + destroy all passed"
