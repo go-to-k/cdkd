@@ -1076,6 +1076,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-write-only-unread-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cdk-cross-account-lookup-role",
       "annotated": false,
       "scenarios": []
@@ -5802,6 +5807,7 @@
     "cc-write-only-list-removals",
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
+    "cc-write-only-unread-removals",
     "cdk-cross-account-lookup-role",
     "cfn-managed-dependency",
     "cloudfront-continuous-deployment",
