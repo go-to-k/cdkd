@@ -61,6 +61,7 @@ export function buildResolverContext(
      */
     redactedAttributeReads?: RedactedAttributeRead[];
     serveUnreadNoEcho?: true;
+    servesHeldOutputs?: true;
   },
   stackName: string
 ): import('../intrinsic-function-resolver.js').ResolverContext {
@@ -149,6 +150,7 @@ export function buildResolverContext(
       printingSecrets: deps.asEarlier.printing(),
     }),
     ...(base.serveUnreadNoEcho && { serveUnreadNoEcho: true as const }),
+    ...(base.servesHeldOutputs && { servesHeldOutputs: true as const }),
     ...(base.redactedAttributeReads && {
       redactedAttributeReads: base.redactedAttributeReads,
     }),

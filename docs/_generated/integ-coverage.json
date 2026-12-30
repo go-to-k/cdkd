@@ -2620,6 +2620,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -2648,6 +2649,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -2814,6 +2816,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -2898,6 +2903,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -3205,6 +3213,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -3231,6 +3240,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -3390,6 +3400,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -3466,6 +3479,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -3846,6 +3862,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -3873,6 +3890,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -4028,6 +4046,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -4110,6 +4131,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -4403,6 +4427,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -4430,6 +4455,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -4593,6 +4619,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -4674,6 +4703,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -4976,6 +5008,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-update-read-back-defaults",
         "codebuild-project",
+        "context-lookups",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -5117,6 +5150,9 @@
         ],
         "codebuild-project": [
           "l1"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -5500,6 +5536,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-update-read-back-defaults",
         "codebuild-project",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -5532,6 +5569,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-hook-role-late-refusal",
@@ -5743,6 +5781,9 @@
         "codebuild-project": [
           "l1"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -5844,6 +5885,9 @@
           "l1"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -6242,6 +6286,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -6268,6 +6313,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -6422,6 +6468,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -6500,6 +6549,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -6815,6 +6867,7 @@
         "cc-update-read-back-defaults",
         "cc-write-only-reapplied-inputs",
         "codebuild-project",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -6859,6 +6912,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-hook-role-late-refusal",
@@ -7093,6 +7147,9 @@
         "codebuild-project": [
           "l1"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -7235,6 +7292,9 @@
           "literal"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -7685,6 +7745,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
@@ -7713,6 +7774,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -7875,6 +7937,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
@@ -7961,6 +8026,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -8369,6 +8437,7 @@
         "drift-sdk-unset-keys",
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
@@ -8425,6 +8494,9 @@
         "ecs-cluster-capacity-settings": [
           "l1",
           "literal"
+        ],
+        "ecs-codedeploy-moved": [
+          "l2"
         ],
         "ecs-fargate": [
           "l2"
@@ -8504,6 +8576,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-service-circuit-breaker-rollback",
@@ -8546,6 +8619,10 @@
         ],
         "ecs-bluegreen": [
           "l2"
+        ],
+        "ecs-codedeploy-moved": [
+          "l2",
+          "literal"
         ],
         "ecs-fargate": [
           "l2"
@@ -8620,6 +8697,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
@@ -8669,6 +8747,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -9089,10 +9170,12 @@
         "apigw-vpclink-integration-target",
         "cc-elbv2-attributes",
         "cc-to-sdk-reroute-common-types-4",
+        "context-lookups",
         "deletion-ordering-complex",
         "drift-no-snapshot-spellings",
         "drift-revert-vpc",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "listener-cert-vgw-propagation",
@@ -9135,6 +9218,9 @@
           "l1",
           "literal"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "deletion-ordering-complex": [
           "l2",
           "literal"
@@ -9146,6 +9232,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "generated-name-lifecycle": [
@@ -10101,6 +10190,7 @@
       "integs": [
         "asg-update-policy",
         "asset-migration",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "codebuild-drift-readback",
         "codebuild-webhook",
@@ -10134,6 +10224,9 @@
         ],
         "asset-migration": [
           "literal"
+        ],
+        "cc-write-only-list-removals": [
+          "l2"
         ],
         "cdk-cross-account-lookup-role": [
           "l1",
@@ -10262,6 +10355,7 @@
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-common-types-6",
         "cc-write-only-create-only",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "ci-cd",
         "cloudtrail-trail",
@@ -10565,6 +10659,9 @@
           "l2"
         ],
         "cc-write-only-create-only": [
+          "l2"
+        ],
+        "cc-write-only-list-removals": [
           "l2"
         ],
         "cdk-cross-account-lookup-role": [
@@ -11397,6 +11494,7 @@
         "cloudtrail-trail",
         "cognito",
         "composite-stack",
+        "context-lookups",
         "cross-backend-same-stack",
         "docdb-neptune",
         "drift-no-snapshot-spellings",
@@ -11459,6 +11557,9 @@
         ],
         "composite-stack": [
           "literal"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "cross-backend-same-stack": [
           "l2",
@@ -13794,6 +13895,7 @@
       "integs": [
         "cc-to-sdk-reroute-hosted-zone",
         "cc-write-only-reapplied-inputs",
+        "context-lookups",
         "drift-no-snapshot-spellings",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
@@ -13815,6 +13917,9 @@
         ],
         "cc-write-only-reapplied-inputs": [
           "l1"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -13865,6 +13970,7 @@
       "resourceType": "AWS::Route53::RecordSet",
       "integs": [
         "cc-write-only-reapplied-inputs",
+        "context-lookups",
         "migrate-from-cfn",
         "nested-stack-move-holder",
         "rollback-observed-baseline-refresh",
@@ -13877,6 +13983,9 @@
         "cc-write-only-reapplied-inputs": [
           "l1",
           "literal"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "migrate-from-cfn": [
           "l1",
@@ -15295,6 +15404,7 @@
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "macro-expansion",
+        "macro-include-asset",
         "microservices",
         "migrate-from-cfn",
         "multi-resource",
@@ -15752,6 +15862,9 @@
         ],
         "macro-expansion": [
           "l2"
+        ],
+        "macro-include-asset": [
+          "l1"
         ],
         "microservices": [
           "l2"
@@ -16212,6 +16325,7 @@
         "cc-getatt-readback",
         "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "cfn-managed-dependency",
         "codecommit",
@@ -16219,6 +16333,7 @@
         "conditions",
         "conditions-and-if",
         "conditions-update-2",
+        "context-lookups",
         "context-test",
         "create-only-resolved-move",
         "created-before-failure-revert",
@@ -16420,6 +16535,9 @@
           "l1",
           "literal"
         ],
+        "cc-write-only-list-removals": [
+          "literal"
+        ],
         "cdk-cross-account-lookup-role": [
           "l1",
           "literal"
@@ -16441,6 +16559,9 @@
         ],
         "conditions-update-2": [
           "l1"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "context-test": [
           "l2"
@@ -17800,6 +17921,8 @@
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",
     "AWS::OpenSearchServerless::SecurityPolicy",
+    "AWS::PaymentCryptography::Key",
+    "AWS::RAM::ResourceShare",
     "AWS::RDS::DBClusterEndpoint",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",

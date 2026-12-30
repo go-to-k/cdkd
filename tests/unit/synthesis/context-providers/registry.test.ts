@@ -56,7 +56,7 @@ describe('ContextProviderRegistry', () => {
   });
 
   it('should resolve missing context using registered providers', async () => {
-    const registry = new ContextProviderRegistry({ region: 'us-east-1' });
+    const registry = new ContextProviderRegistry({ region: 'us-east-1', callerAccount: '123456789012' });
 
     // Register a custom mock provider
     const mockProvider = { resolve: vi.fn().mockResolvedValue(['us-east-1a', 'us-east-1b']) };
@@ -83,7 +83,7 @@ describe('ContextProviderRegistry', () => {
   });
 
   it('should return provider error for unknown provider types', async () => {
-    const registry = new ContextProviderRegistry();
+    const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
 
     const missing: MissingContext[] = [
       {
@@ -102,7 +102,7 @@ describe('ContextProviderRegistry', () => {
   });
 
   it('should mark provider errors as transient ($dontSaveContext)', async () => {
-    const registry = new ContextProviderRegistry();
+    const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
 
     const missing: MissingContext[] = [
       {
@@ -120,7 +120,7 @@ describe('ContextProviderRegistry', () => {
   });
 
   it('should handle provider resolution failures gracefully', async () => {
-    const registry = new ContextProviderRegistry();
+    const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
 
     // Register a provider that throws
     const failingProvider = {
@@ -145,7 +145,7 @@ describe('ContextProviderRegistry', () => {
   });
 
   it('should resolve multiple missing context entries', async () => {
-    const registry = new ContextProviderRegistry();
+    const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
 
     const azProvider = { resolve: vi.fn().mockResolvedValue(['us-east-1a']) };
     const ssmProvider = { resolve: vi.fn().mockResolvedValue('param-value') };
@@ -195,7 +195,7 @@ describe('ContextProviderRegistry', () => {
     }
 
     it('stores a resolved value as an OWN key and leaves the prototype alone', async () => {
-      const registry = new ContextProviderRegistry();
+      const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
       registry.register('availability-zones', {
         resolve: vi.fn().mockResolvedValue(['us-east-1a']),
       });
@@ -212,7 +212,7 @@ describe('ContextProviderRegistry', () => {
     });
 
     it('stores the unknown-provider marker as an OWN key', async () => {
-      const registry = new ContextProviderRegistry();
+      const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
 
       const results = await registry.resolve([missingRow('__proto__', 'no-such-provider')]);
 
@@ -229,7 +229,7 @@ describe('ContextProviderRegistry', () => {
     });
 
     it('stores the provider-failure marker as an OWN key', async () => {
-      const registry = new ContextProviderRegistry();
+      const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
       registry.register('failing-provider', {
         resolve: vi.fn().mockRejectedValue(new Error('AWS API call failed')),
       });
@@ -244,7 +244,7 @@ describe('ContextProviderRegistry', () => {
     });
 
     it('keeps every key that already stored normally, alongside __proto__', async () => {
-      const registry = new ContextProviderRegistry();
+      const registry = new ContextProviderRegistry({ callerAccount: '123456789012' });
       registry.register('availability-zones', {
         resolve: vi.fn().mockResolvedValue(['us-east-1a']),
       });

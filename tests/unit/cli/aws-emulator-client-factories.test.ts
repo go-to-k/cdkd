@@ -73,6 +73,8 @@ const REVIEWED_OVERRIDES: Record<string, string> = {
     "the owner probe's STS call reuses the credentials a state-bucket client resolved, and that client is built with awsClientDefaults",
   'src/utils/ambient-client-defaults.ts#credentials':
     "clientDefaultsFor: the ACTIVE AwsClients' explicit credentials, or a caller's credential config — each resolved through a client built with awsClientDefaults (or an emulator-issued AssumeRole)",
+  'src/synthesis/context-providers/lookup-client.ts#credentials':
+    "a context lookup in another account: credentials from an sts:AssumeRole of the stack's lookup role, sent through a client built with ambientClientDefaults",
   'src/local/ecr-puller.ts#credentials':
     '`cdkd local` --ecr-role-arn: credentials from an sts:AssumeRole sent through a client built with awsClientDefaults, i.e. issued by the emulator',
   'src/provisioning/providers/custom-resource-response-endpoint.ts#endpoint':

@@ -1750,6 +1750,15 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
+**A nested member has its own row, one per member (#9760).** Members of one
+struct differ: CloudFormation keeps a removed ECS `MaximumPercent` and resets
+a removed `Strategy`. `sdk-wire-nested-removals.ts` therefore holds
+`'<Struct>.<Member>'` for each nested member whose removal reaches
+`update()`, except one CloudFormation requires, and a member with no row
+fails the wire suite. Measure that
+member itself, never cite a sibling, and send a reset only where
+CloudFormation resets it, on the update call already sent.
+
 **Cloud Control removals have their own table (#8037).** By default, a
 Cloud Control update sends a `remove` patch for a dropped top-level property.
 The handler can reset the value or keep it. When a removed block contains
@@ -1890,7 +1899,8 @@ Removing `After` from an SES receipt rule moves the rule to the head of its
 rule set, as CloudFormation does: an `update-step-cfn-parity` row is applied by
 a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
 (`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
-fails, the update fails.
+fails, the update fails. The list rows of a RAM share and a payment key are
+applied the same way (`src/provisioning/cloud-control/list-entry-removals.ts`).
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.

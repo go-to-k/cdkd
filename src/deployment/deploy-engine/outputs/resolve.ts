@@ -1,6 +1,12 @@
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  intactStoredOutput,
+  MASK_STAND_IN,
+  maskDerivedLeaves,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { sameAroundPadding } from '../../padded-comparison.js';
 import { isDeepStrictEqual } from 'node:util';
+import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -142,17 +148,23 @@ export async function resolveOutputs(
       const provenanceSink: RecordedSecretValues = new Map();
       run.outputProvenanceSinks.set(outputKey, provenanceSink);
       try {
+        const asResolved = await deps.resolver.resolve(output.Value, {
+          ...context,
+          redactedAttributeReads: ownReads,
+          servesHeldOutputs: true,
+          provenanceSink,
+          outputValue: output.Value,
+        });
+        const readsMask = ownReads.some((read) => read.kind === 'cross-stack');
+        const stored = storedOutputs?.[outputKey];
         const resolved = await holdVersion(
           output.Value,
-          await deps.resolver.resolve(output.Value, {
-            ...context,
-            redactedAttributeReads: ownReads,
-            provenanceSink,
-            outputValue: output.Value,
-          }),
-          storedOutputs?.[outputKey],
+          readsMask
+            ? maskDerivedLeaves(asResolved, await probedWithoutMask(deps, output.Value, context))
+            : asResolved,
+          readsMask ? intactStoredOutput(stored) : stored,
           versionSources,
-          (value) => deps.resolver.resolve(value, context)
+          (value) => deps.resolver.resolve(value, { ...context, servesHeldOutputs: true })
         );
         refuseMaskedOutputReads(outputKey, ownReads);
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
@@ -231,6 +243,7 @@ export async function resolveOutputs(
                 ...context,
                 recordedSecretValues: nameSecrets,
                 redactedAttributeReads: nameReads,
+                servesHeldOutputs: true,
               });
         refuseMaskedOutputReads(outputKey, nameReads);
       } catch (error) {
@@ -388,4 +401,23 @@ async function keptAsBound(
     return stored;
   }
   return resolved;
+}
+
+/** The output as `maskDerivedLeaves` compares it, recording and printing nothing. */
+function probedWithoutMask(
+  deps: OutputsDeps,
+  value: unknown,
+  context: ResolverContext
+): Promise<unknown> {
+  return withLogMuted(() =>
+    deps.resolver.resolve(value, {
+      ...context,
+      recordedSecretValues: new Map(),
+      printingSecrets: new Map(),
+      recordedImports: [],
+      recordedOutputReads: [],
+      servesHeldOutputs: true,
+      onMaskServed: () => MASK_STAND_IN,
+    })
+  ).catch(() => undefined);
 }

@@ -231,6 +231,7 @@ export async function update(
           result,
           region: () => this.cloudControlClient.config.region(),
           debug: (message) => idLog.debug(message),
+          warn: (message) => idLog.warn(message),
         });
       }
     );

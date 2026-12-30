@@ -39,7 +39,8 @@ export async function handMaskedOutputsUp(
     stackName,
     resolved,
     redacted,
-    engine.outputsRun.maskReadOutputs
+    engine.outputsRun.maskReadOutputs,
+    run.changes === undefined
   );
   if (engine.options.parentStackInfo === undefined) return;
   // A reader told of a change it cannot be sent would fail every deploy.

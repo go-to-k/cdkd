@@ -59,9 +59,13 @@ async function outputsMayChange(
     undefined,
     {
       secrets: new Map(),
-      resolveInto: (bag) => (value) =>
+      resolveInto: (bag, onMaskServed) => (value) =>
         engine.resolver
-          .resolve(value, { ...preview, recordedSecretValues: bag })
+          .resolve(value, {
+            ...preview,
+            recordedSecretValues: bag,
+            ...(onMaskServed && { onMaskServed }),
+          })
           .catch(() => undefined),
       noEchoParameterValues: noEchoParameterValueSeed(
         template.Parameters,

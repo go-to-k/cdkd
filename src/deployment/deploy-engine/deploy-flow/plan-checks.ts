@@ -208,10 +208,12 @@ export async function refuseUnsafePlan(
       template: effectiveTemplate,
       conditions,
       recreateTargets,
-      resolve: (node, reads) =>
+      recordedTypeOf: (logicalId) => currentState.resources[logicalId]?.resourceType,
+      resolve: (node, reads, servesHeld) =>
         engine.resolver.resolve(node, {
           ...diffResolverContext,
           redactedAttributeReads: reads,
+          ...(servesHeld === true && { servesHeldOutputs: true as const }),
           recordedSecretValues: new Map(),
         }),
     });
@@ -253,9 +255,26 @@ export async function refuseUnsafePlan(
     );
   }
   crossStackReads ??= await findCrossStackReads();
-  if (crossStackReads.length > 0) {
+  // A dry run resolves no outputs, so it cannot tell whether the deploy produces the value.
+  const undecided =
+    engine.options.dryRun && engine.options.onOutputsPlanned === undefined
+      ? crossStackReads.filter(
+          (read) =>
+            read.identity !== true && read.nestedRow === undefined && read.crossAccount !== true
+        )
+      : [];
+  if (undecided.length > 0) {
+    engine.logger.warn(
+      [
+        'The deploy refuses this unless the same run produces the value again:',
+        renderMaskedCrossStackReads(undecided),
+      ].join('\n')
+    );
+  }
+  const refused = crossStackReads.filter((read) => !undecided.includes(read));
+  if (refused.length > 0) {
     throw markNonRetryable(
-      new CdkdError(renderMaskedCrossStackReads(crossStackReads), 'MASKED_CROSS_STACK_VALUE')
+      new CdkdError(renderMaskedCrossStackReads(refused), 'MASKED_CROSS_STACK_VALUE')
     );
   }
   // Must be here, not a CLI pre-flight: nested child engines never pass through `deploy.ts`.

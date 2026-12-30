@@ -98,6 +98,7 @@ export {
   freshNoEchoLeafPositions,
   recordRecoverableMaskedOutput,
   recoverMaskedOutput,
+  heldMaskedOutput,
   clearRecoverableMaskedOutputs,
 } from './secret-redaction/fresh-noecho.js';
 export {

@@ -1061,6 +1061,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-write-only-list-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-reapplied-inputs",
       "annotated": false,
       "scenarios": []
@@ -1225,6 +1230,11 @@
     },
     {
       "name": "connect-instance",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "context-lookups",
       "annotated": false,
       "scenarios": []
     },
@@ -1952,6 +1962,11 @@
     },
     {
       "name": "ecs-cluster-capacity-settings",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "ecs-codedeploy-moved",
       "annotated": false,
       "scenarios": []
     },
@@ -3262,6 +3277,11 @@
       "scenarios": [
         "cfn-macro-expansion"
       ]
+    },
+    {
+      "name": "macro-include-asset",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "microservices",
@@ -5759,6 +5779,7 @@
     "cc-update-read-back-defaults",
     "cc-write-only-create-only",
     "cc-write-only-kept-beside",
+    "cc-write-only-list-removals",
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
@@ -5780,6 +5801,7 @@
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",
+    "context-lookups",
     "create-only-resolved-move",
     "create-only-tags",
     "created-before-failure-revert",
@@ -5877,6 +5899,7 @@
     "ecr-replication-destroy",
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
+    "ecs-codedeploy-moved",
     "ecs-gateway-role-propagation",
     "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",
@@ -6016,6 +6039,7 @@
     "logs-loggroup-fix-forward-orphan",
     "logs-resource-policy-drift-order",
     "lost-child-after-failed-deploy",
+    "macro-include-asset",
     "neptune-cluster-port",
     "neptune-fix-forward-orphan",
     "neptune-restore",

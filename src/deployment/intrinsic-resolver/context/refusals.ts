@@ -86,5 +86,7 @@ export interface RedactedAttributeRead {
   readonly logicalId?: string;
   readonly key?: string;
   readonly declaredNoEcho?: true;
+  /** A `cross-stack` read through a role: no run can serve it. */
+  readonly crossAccount?: true;
   readonly display: string;
 }

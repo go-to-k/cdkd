@@ -16,6 +16,9 @@ export class StepFunctionsS3Stack extends cdk.Stack {
     const definitionAsset = new s3assets.Asset(this, 'DefinitionAsset', {
       path: path.join(__dirname, '../definition.asl.json'),
     });
+    const yamlDefinitionAsset = new s3assets.Asset(this, 'YamlDefinitionAsset', {
+      path: path.join(__dirname, '../definition.asl.yaml'),
+    });
 
     const role = new iam.Role(this, 'SfnRole', {
       assumedBy: new iam.ServicePrincipal('states.amazonaws.com'),
@@ -33,6 +36,25 @@ export class StepFunctionsS3Stack extends cdk.Stack {
       definitionSubstitutions: {
         Greeting: 'hello-from-cdkd',
       },
+    });
+
+    new stepfunctions.CfnStateMachine(this, 'YamlMachine', {
+      roleArn: role.roleArn,
+      stateMachineType: 'STANDARD',
+      definitionS3Location: {
+        bucket: yamlDefinitionAsset.s3BucketName,
+        key: yamlDefinitionAsset.s3ObjectKey,
+      },
+      definitionSubstitutions: { Greeting: 'yaml-hello', Count: '1' },
+    });
+
+    // Phase 2 moves this one from the JSON file to the YAML one, in place.
+    const movedAsset = phase === '1' ? definitionAsset : yamlDefinitionAsset;
+    new stepfunctions.CfnStateMachine(this, 'MovedMachine', {
+      roleArn: role.roleArn,
+      stateMachineType: 'STANDARD',
+      definitionS3Location: { bucket: movedAsset.s3BucketName, key: movedAsset.s3ObjectKey },
+      definitionSubstitutions: { Greeting: 'moved-hello', Count: '2' },
     });
 
     const chainMachine = new stepfunctions.CfnStateMachine(this, 'ChainMachine', {

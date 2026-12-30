@@ -95,7 +95,6 @@ AWS::CloudFormation::ModuleDefaultVersion
 AWS::CloudFormation::PublicTypeVersion
 AWS::CloudFormation::Publisher
 AWS::CloudFormation::ResourceDefaultVersion
-AWS::CloudFormation::StackSet
 AWS::CloudFront::ConnectionGroup
 AWS::CloudFront::DistributionTenant
 AWS::CloudHSM::Cluster

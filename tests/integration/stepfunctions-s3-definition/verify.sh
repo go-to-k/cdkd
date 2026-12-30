@@ -148,6 +148,33 @@ assert_inline_result() {
   echo "    OK: ${state_name} Result is '${expected}' (inline \${${token}} substituted)"
 }
 
+assert_yaml_result() { # usage: assert_yaml_result <arn> <greeting> <count>
+  local arn="$1" def got want
+  if ! def=$(aws stepfunctions describe-state-machine --state-machine-arn "${arn}" \
+    --region "${REGION}" --query 'definition' --output text); then
+    echo "FAIL: #9782 describe-state-machine failed for ${arn}" >&2
+    return 1
+  fi
+  got=$(echo "${def}" | jq -cS '.States.Greet.Result')
+  want=$(jq -cnS --arg g "$2" --argjson c "$3" \
+    '{text: $g, count: $c, enabled: true, ratio: 1.0, day: "2024-01-01", quoted: "007"}')
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: #9782 the YAML definition reached AWS as '${got}', expected '${want}'" >&2
+    exit 1
+  fi
+  # jq may print 1.0 as 1, so this reads the raw text.
+  if ! grep -qE '"ratio": ?1\.0[,}]' <<<"${def}"; then
+    echo "FAIL: #9782 a whole-number float lost its fraction: ${def}" >&2
+    exit 1
+  fi
+  echo "    OK: YAML definition sent as JSON (${got})"
+}
+
+YAML_ARN=$(resolve_sm_arn "YamlMachine" "${STATE}")
+MOVED_ARN=$(resolve_sm_arn "MovedMachine" "${STATE}")
+assert_yaml_result "${YAML_ARN}" "yaml-hello" 1
+assert_inline_result "${MOVED_ARN}" "Greet" "Greeting" "moved-hello"
+
 CHAIN_ARN=$(resolve_sm_arn "ChainMachine" "${STATE}")
 OBJECT_ARN=$(resolve_sm_arn "ObjectMachine" "${STATE}")
 echo "    resolved ChainMachine ARN: ${CHAIN_ARN}"
@@ -174,6 +201,13 @@ fi
 echo "    OK: both inline machines updated in place (ARNs unchanged)"
 assert_inline_result "${CHAIN_ARN}" "InlineGreet" "InlineGreeting" "inline-hello-v2"
 assert_inline_result "${OBJECT_ARN}" "ObjectGreet" "ObjectGreeting" "object-hello-v2"
+
+MOVED_ARN2=$(resolve_sm_arn "MovedMachine" "${STATE2}")
+if [ "${MOVED_ARN2}" != "${MOVED_ARN}" ]; then
+  echo "FAIL: #9782 moving a definition from JSON to YAML replaced the state machine: ${MOVED_ARN} -> ${MOVED_ARN2}" >&2
+  exit 1
+fi
+assert_yaml_result "${MOVED_ARN}" "moved-hello" 2
 
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -207,6 +241,8 @@ assert_sm_deleted() { # usage: assert_sm_deleted <arn>
 assert_sm_deleted "${SM_ARN}"
 assert_sm_deleted "${CHAIN_ARN}"
 assert_sm_deleted "${OBJECT_ARN}"
+assert_sm_deleted "${YAML_ARN}"
+assert_sm_deleted "${MOVED_ARN}"
 
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"

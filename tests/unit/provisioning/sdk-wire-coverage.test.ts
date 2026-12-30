@@ -76,10 +76,8 @@ import {
 import { READBACK_ARMS } from './sdk-wire-revert-readback-arms.js';
 import { MAX_UNMEASURED, REMOVAL_RESETS, UNMEASURED } from './sdk-wire-removal-resets.js';
 import {
-  MAX_NESTED_REQUIRED_ONLY,
   MAX_NESTED_UNMEASURED,
   NESTED_REMOVALS,
-  REQUIRED_MEMBERS_ONLY,
   UNMEASURED_NESTED,
 } from './sdk-wire-nested-removals.js';
 import { REFUSE_CREATE_EXEMPT, REFUSE_CREATE_UNWIRED } from './sdk-wire-refuse-create-exempt.js';
@@ -1180,13 +1178,13 @@ describe('the removal-reset ledger (#7506)', () => {
       expect(Object.keys(rows).length, type).toBeGreaterThan(0);
       for (const [key, evidence] of Object.entries(rows)) {
         expect(evidence, `${type}.${key}`).toMatch(
-          new RegExp(`^(#[1-9]\\d*|${UNMEASURED_NESTED}|${REQUIRED_MEMBERS_ONLY})$`)
+          new RegExp(`^(#[1-9]\\d*|${UNMEASURED_NESTED})$`)
         );
       }
     }
   });
 
-  it('holds exactly MAX_NESTED_UNMEASURED legacy nested rows: a new one cites its measurement', () => {
+  it('holds exactly MAX_NESTED_UNMEASURED unmeasured nested members: a new one cites its measurement', () => {
     const unmeasured = Object.values(NESTED_REMOVALS)
       .flatMap((rows) => Object.values(rows))
       .filter((evidence) => evidence === UNMEASURED_NESTED).length;
@@ -1194,20 +1192,8 @@ describe('the removal-reset ledger (#7506)', () => {
       unmeasured,
       `${unmeasured} rows of sdk-wire-nested-removals.ts are unmeasured where MAX_NESTED_UNMEASURED is ` +
         `${MAX_NESTED_UNMEASURED}. A new row cites the issue carrying its CloudFormation A/B, never the ` +
-        'marker; after measuring a legacy row, lower MAX_NESTED_UNMEASURED to match.'
+        'marker; after measuring a member, lower MAX_NESTED_UNMEASURED to match.'
     ).toBe(MAX_NESTED_UNMEASURED);
-  });
-
-  it('holds exactly MAX_NESTED_REQUIRED_ONLY rows whose struct has only required members', () => {
-    const requiredOnly = Object.values(NESTED_REMOVALS)
-      .flatMap((rows) => Object.values(rows))
-      .filter((evidence) => evidence === REQUIRED_MEMBERS_ONLY).length;
-    expect(
-      requiredOnly,
-      `${requiredOnly} rows of sdk-wire-nested-removals.ts are ${REQUIRED_MEMBERS_ONLY} where ` +
-        `MAX_NESTED_REQUIRED_ONLY is ${MAX_NESTED_REQUIRED_ONLY}. Set it to the actual count after moving a ` +
-        'row on or off the marker (sdk-wire-nested-removals-required-only.test.ts decides which rows take it).'
-    ).toBe(MAX_NESTED_REQUIRED_ONLY);
   });
 });
 

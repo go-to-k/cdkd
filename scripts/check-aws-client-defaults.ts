@@ -25,6 +25,7 @@ export const DEFAULTS_HELPERS: ReadonlySet<string> = new Set([
   DEFAULTS_HELPER,
   'ambientClientDefaults',
   'clientDefaultsFor',
+  'lookupClientConfig',
 ]);
 
 /**

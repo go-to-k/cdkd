@@ -37,7 +37,10 @@ export async function update(
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
-    const definitionString = await this.buildDefinitionString(properties);
+    const definitionString = await this.buildDefinitionString(
+      properties,
+      maskerOrIdentity(context?.maskSecrets)
+    );
 
     const replay =
       context?.replayingState === true

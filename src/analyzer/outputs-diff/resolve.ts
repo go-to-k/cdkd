@@ -1,6 +1,12 @@
+import { withLogMuted } from '../../utils/log-mute.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
-import { mentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  intactStoredOutput,
+  MASK_STAND_IN,
+  maskDerivedLeaves,
+  mentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { IntrinsicResolveFn } from '../diff-calculator.js';
 import {
   collectPublishedOutputNames,
@@ -38,7 +44,10 @@ export async function resolveTemplateOutputs(
   storedOutputs?: Record<string, unknown>,
   skippedOutputKeys?: ReadonlySet<string>,
   outputsPass?: {
-    resolveInto: (bag: RecordedSecretValues) => IntrinsicResolveFn;
+    resolveInto: (
+      bag: RecordedSecretValues,
+      onMaskServed?: () => string | undefined
+    ) => IntrinsicResolveFn;
     secrets: RecordedSecretValues;
     noEchoParameterValues?: RecordedSecretValues;
     noEchoNameSources?: NoEchoPositionSources;
@@ -48,7 +57,12 @@ export async function resolveTemplateOutputs(
   versionSources?: HeldVersionSources,
   waitsForDeploy?: (value: unknown) => boolean
 ): Promise<ResolvedTemplateOutputs> {
-  const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
+  let maskServed = false;
+  const resolveValue =
+    outputsPass?.resolveInto(outputsPass.secrets, () => {
+      maskServed = true;
+      return undefined;
+    }) ?? resolveFn;
   const exporting: Array<{
     outputKey: string;
     output: TemplateOutput & { Export: { Name: unknown } };
@@ -245,13 +259,22 @@ export async function resolveTemplateOutputs(
     const sourceUsedSub = templateUsesSub(output.Value);
 
     let value: unknown;
+    maskServed = false;
     try {
       // Resolve a clone: the template is shared, and no resolved value (maybe a secret) may stay
       // reachable from it.
+      value = await resolveValue(structuredClone(output.Value));
+      if (maskServed && outputsPass !== undefined) {
+        const probe = outputsPass.resolveInto(new Map(), () => MASK_STAND_IN);
+        const probed = await withLogMuted(() => probe(structuredClone(output.Value))).catch(
+          () => undefined
+        );
+        value = maskDerivedLeaves(value, probed);
+      }
       value = await holdVersion(
         output.Value,
-        await resolveValue(structuredClone(output.Value)),
-        storedOutputs?.[outputKey],
+        value,
+        maskServed ? intactStoredOutput(storedOutputs?.[outputKey]) : storedOutputs?.[outputKey],
         versionSources,
         resolveValue
       );

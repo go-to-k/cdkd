@@ -1,0 +1,14 @@
+# The YAML twin of definition.asl.json, with values YAML and JSON read differently.
+StartAt: Greet
+States:
+  Greet:
+    Type: Pass
+    ResultPath: $.greeting
+    End: true
+    Result:
+      text: ${Greeting}
+      count: ${Count}
+      enabled: yes
+      ratio: 1.0
+      day: 2024-01-01
+      quoted: "007"
