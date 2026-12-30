@@ -376,6 +376,26 @@ const SHAPES: Array<[string, string]> = [
     "D4 nested: the same stale refusal in a child whose newest segment is its own failed deploy's",
     '{"stack":{"nSeg":2,"held":false,"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":2,"a":{"seg":1},"r":{"target":"A","custom":true,"place":"failed","seg":1,"moves":"fresh"},"ru":{"seg":0},"held":false,"own":true,"rows":[null,null]}},"revertFailed":true}',
   ],
+  [
+    "a failed create's copy the failed-op pass leaves live holds a created resource's delete, so the older segment's check refuses",
+    '{"stack":{"nSeg":3,"x":{"seg":0,"mode":"create-first","recreateOld":false},"b":{"seg":1,"dep":"X"},"held":false,"f":{"seg":1},"rows":[null,null,null]},"revertFailed":true}',
+  ],
+  [
+    "a newer segment's failed update AWS may hold, never reverted, holds an older created resource's delete",
+    '{"stack":{"nSeg":3,"x":{"seg":2,"mode":"own-update","recreateOld":false},"a":{"seg":0},"r":{"target":"A","custom":false,"place":"created-same","seg":1,"moves":"fresh"},"held":false,"rows":[null,null,null]},"revertFailed":false}',
+  ],
+  [
+    "a child segment its parent never replays still binds once the run pops the planned one below it",
+    '{"stack":{"nSeg":3,"a":{"seg":1},"b":{"seg":1,"dep":"A"},"r":{"target":"G","custom":true,"place":"created-other","seg":2,"moves":"none"},"ru":{"seg":1},"o":{"target":"G"},"held":true,"f":{"seg":2},"prevDeps":{"seg":0,"reader":"R","to":"remove"},"rows":[{"mode":"skip","reads":"G"},{"mode":"revert","reads":"G"},{"mode":"skip","reads":"X"}],"child":{"nSeg":3,"g":{"seg":0,"already":false},"held":false,"own":false,"rows":[null,{"mode":"skip","reads":"G"},{"mode":"skip","reads":"G"}],"child":{"nSeg":2,"held":false,"own":false,"rows":[null,null]}}},"revertFailed":false}',
+  ],
+  [
+    'a newer failed update the run reverts and strips before the pop leaves its resource newer for the older segment',
+    '{"stack":{"nSeg":3,"a":{"seg":0},"r":{"target":"A","custom":false,"place":"failed","seg":1,"moves":"fresh"},"ru":{"seg":2},"held":false,"rows":[null,null,null]},"revertFailed":true}',
+  ],
+  [
+    "a failed update AWS accepted, never reverted, holds the delete of an older segment's created reader of its target",
+    '{"stack":{"nSeg":3,"a":{"seg":0},"b":{"seg":0,"dep":"A"},"r":{"target":"A","custom":false,"place":"failed","seg":2,"moves":"fresh","accepted":true},"held":false,"rows":[null,null,null]},"revertFailed":false}',
+  ],
 ];
 
 describe('the shapes the oracle found (#9562)', () => {

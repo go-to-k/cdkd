@@ -22,6 +22,13 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+// A record naming a dynamic reference is never proven restored, so main's check stays sure of it.
+const unprovable = (record: ResourceState): ResourceState => ({
+  ...record,
+  properties: { ...record.properties, Secret: '{{resolve:secretsmanager:s}}' },
+});
 
 describe('the plan leaves the run as main does (#9562)', () => {
   it('asks nothing of AWS for a segment main stops at, which only a move lets it reach', async () => {
@@ -35,7 +42,7 @@ describe('the plan leaves the run as main does (#9562)', () => {
       properties: { Tag: 'new' },
       previousState: a('old'),
     } as unknown as CompletedOperation;
-    const t = { ...reader('t-1', 'x-old-1'), dependencies: ['X', 'A'] };
+    const t = unprovable({ ...reader('t-1', 'x-old-1'), dependencies: ['X', 'A'] });
     const failedF = {
       logicalId: 'F',
       changeType: 'CREATE',
@@ -126,7 +133,7 @@ describe('the plan leaves the run as main does (#9562)', () => {
       properties: { Tag: 'new' },
       previousState: a('old'),
     } as unknown as CompletedOperation;
-    const t = { ...reader('t-1', 'x-old-1'), dependencies: ['X', 'G', 'A'] };
+    const t = unprovable({ ...reader('t-1', 'x-old-1'), dependencies: ['X', 'G', 'A'] });
     const journal: Journal = {
       segments: [
         { ops: [inPlaceA], failed: [failed('F')] },
@@ -146,6 +153,41 @@ describe('the plan leaves the run as main does (#9562)', () => {
     const shown = await planText(journal);
     expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
     // Main asks for the middle segment and stops at the oldest: so does the plan.
+    expect(recheck.calls).toBe(1);
+  });
+
+  it('asks AWS as main does where a move puts a newer proof in doubt, which main walks past', async () => {
+    const a = (tag: string) => ({ ...upstream('a-1', tag), dependencies: [] });
+    const inPlaceA = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      properties: { Tag: 'new' },
+      previousState: a('old'),
+    } as unknown as CompletedOperation;
+    const t = { ...reader('t-1', 'x-old-1'), dependencies: ['X', 'A'] };
+    const failedF = {
+      logicalId: 'F',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'f-1',
+      attemptedProperties: { Tag: 'new' },
+    } as unknown as FailedOperation;
+    const journal: Journal = {
+      segments: [
+        { ops: [inPlaceA], failed: [failedF] },
+        { ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('T', t)] },
+      ],
+      state: { X: upstream('x-new-2', 'new'), A: a('new'), T: t, F: upstream('f-other', 'new') },
+      revertFailed: true,
+    };
+    recheck.calls = 0;
+    const shown = await planText(journal);
+    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).not.toMatch(/^ *REFUSED:/m);
     expect(recheck.calls).toBe(1);
   });
 });

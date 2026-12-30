@@ -13,6 +13,7 @@ import {
   type PlannedRepoints,
 } from './preview-holds.js';
 import { safe } from './render.js';
+import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 
 /**
  * An op after a row the run decides at run time: what it meets depends on that row, so the plan
@@ -113,4 +114,41 @@ export function keptOps(
 /** A hold that leaves the record on the deploy's copy. */
 export function keeps(hold: PlannedHold | undefined): boolean {
   return hold === 'held' || hold === 'in-use';
+}
+
+export function heldLabel(item: RollbackPlanItem, hold: 'held' | 'in-use'): string {
+  const head = `${safe(item.op.logicalId)} (${safe(item.op.resourceType)})`;
+  return hold === 'held'
+    ? `  - keep     ${head} — a resource the rollback keeps still uses it, so it is left as ` +
+        `the deploy made it`
+    : `  - (REFUSED) ${head} — a resource the rollback keeps still uses its new copy: the ` +
+        `rollback stops here and keeps the journal`;
+}
+
+/** The run's own verdict on a row's readers, written into its plan line. */
+export function holdLabel(label: string, hold: PlannedHold | undefined): string {
+  if (hold === 'kept-listed') {
+    return label.replace(/delete new/, 'keep new listed for the next deploy, which still reads it');
+  }
+  if (hold === 'runtime') {
+    return label.replace(/^ {2}- /, '  - (decided at run time; if not kept) ');
+  }
+  return label;
+}
+
+/**
+ * The ids a child's newer segments wrote that its planned proofs may not cover at run time: the run
+ * pops a planned segment before an older one, so a newer one it never replays still names them, and
+ * it strips a failed op whose revert lands before the pop.
+ */
+export function childDoubts(
+  all: readonly RollbackJournalSegment[],
+  segment: RollbackJournalSegment,
+  planned: ReadonlyMap<number, unknown>
+): string[] {
+  const newer = all.slice(all.indexOf(segment) + 1);
+  return newer.flatMap((n) => [
+    ...(planned.has(n.timestamp) ? [] : n.operations.map((op) => op.logicalId)),
+    ...(n.failedOperations ?? []).map((op) => op.logicalId),
+  ]);
 }

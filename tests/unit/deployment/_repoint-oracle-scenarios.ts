@@ -32,6 +32,8 @@ export interface StackSpec {
     seg: number;
     /** What a custom reader's update answers: a fresh id, the id its CREATE recorded, or its own. */
     moves: 'fresh' | 'created' | 'none';
+    /** `failed`: AWS accepted the attempt's write, so what it sent may hold what it reads (#9667). */
+    accepted?: boolean;
   };
   /**
    * Another segment's completed in-place UPDATE of R, on the id R's record holds: a newer
@@ -87,6 +89,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         ),
         seg: seg(nSeg),
         moves: fc.constantFrom<'fresh' | 'created' | 'none'>('fresh', 'fresh', 'created', 'created', 'none'),
+        accepted: fc.boolean(),
       })
     ),
     ru: opt(fc.record({ seg: seg(nSeg) })),
@@ -366,6 +369,7 @@ function buildStack(
           physicalId: r.physicalId,
           previousState: structuredClone(r),
           attemptedProperties: { ...r.properties, Extra: 'x' },
+          ...(spec.r.accepted === true && { acceptedWrite: true }),
         } as never);
       }
     }

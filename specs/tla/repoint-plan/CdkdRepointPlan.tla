@@ -16,6 +16,8 @@
      src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
      src/deployment/rollback-executor/plan/reader-repoints.ts
      src/cli/commands/rollback/preview.ts
+     src/cli/commands/rollback/preview-left-live.ts
+     src/cli/commands/rollback/preview-repoints.ts
 
    Readers (all custom resources that depend on X and name o):
      J  journaled, unchanged by the failed deploy, in X's segment, its op
@@ -60,6 +62,16 @@
    check does not stop (`mainStops` false), the plan asks AWS as main does: an
    unproven answer is what the run reuses (PlanAsksAsMain).
 
+   Refusals no move decides (`origin = "none"`: no step may move a value).
+   The run's delete registry (delete-gate.ts) keeps Z while a copy its
+   failed-op pass leaves live, or a failed update AWS may hold and the run
+   never reverts, may read it (`gate`), so the older segment's check refuses:
+   the plan shows those deletes as decided at run time and the refusal as
+   possible (PlanRegistryHolds, preview-left-live.ts).  A nested child's
+   newer segment its parent never replays still binds once the run pops the
+   planned segment below it, whose proofs the plan folds in (`unplanned`):
+   the plan holds what that segment wrote in doubt (PlanUnplannedBinds).
+
    Witnesses (each flag off fails PlanShowsEveryDelete, PlanShowsEveryRefusal
    or RunUnchanged): PlanSweep
    (`R-sweep-prefix`), PlanPending (`R-pending-prefix`), PlanCarries
@@ -67,29 +79,32 @@
    (`R-revision-prefix`), PlanAdditive (`R-additive-prefix`), PlanReached
    (`R-reached-prefix`), PlanFailedReaders (`R-failedreader-prefix`),
    PlanHeldMoves (`R-held-prefix`), PlanRefusalWorstCase (`R-refusal-prefix`),
-   PlanIsolated (`R-isolated-prefix`), PlanAsksAsMain (`R-asks-prefix`); every re-point
+   PlanIsolated (`R-isolated-prefix`), PlanAsksAsMain (`R-asks-prefix`),
+   PlanRegistryHolds (`R-registry-prefix`), PlanUnplannedBinds
+   (`R-unplanned-prefix`); every re-point
    flag off is main before #9562 (`R-prefix`). *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS PlanSweep, PlanPending, PlanCarries, PlanFailedUpstream, PlanRevision, PlanAdditive,
   PlanReached, PlanFailedReaders, PlanHeldMoves, PlanRefusalWorstCase, PlanIsolated,
-  PlanAsksAsMain
+  PlanAsksAsMain, PlanRegistryHolds, PlanUnplannedBinds
 
 
 Readers == {"J", "U"}
 MovedId(r) == IF r = "J" THEN "moved-J" ELSE "moved-U"
-Origins == {"completed", "failed", "revision"}
+Origins == {"completed", "failed", "revision", "none"}
 \* The readers a move reaches: the sweep runs only after a reversal or a re-create.
-Reached(o) == IF o = "revision" THEN {"J"} ELSE Readers
+Reached(o) == CASE o = "revision" -> {"J"} [] o = "none" -> {} [] OTHER -> Readers
 
 VARIABLES origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
-  repointed, moved, deleted, planShown, olderRefused
+  repointed, moved, deleted, planShown, olderRefused, gate, unplanned
 
 vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
-  repointed, moved, deleted, planShown, olderRefused>>
+  repointed, moved, deleted, planShown, olderRefused, gate, unplanned>>
 
-\* The run's own refusal of the older segment, as main decides it: only a moved reader trips it.
-MainRefuses == refusalReal /\ newId = "fresh" /\ "J" \in repointed
+\* The run's own refusal of the older segment, as main's run decides it: a moved reader, Z kept by
+\* the delete registry, or a newer child segment the parent never replays.
+MainRefuses == (refusalReal /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned
 \* A plan that is not isolated may act on its guess: mark an op the run reads, or refuse.
 PlanActsOnGuess(g) == ~PlanIsolated /\ g
 \* Where main's plan walks the segment, it asks AWS; a plan that does not leaves the run to ask.
@@ -106,11 +121,13 @@ Named(o, w, h) ==
          \/ rr = "J" /\ w = "pending" /\ PlanPending
          \/ rr = "J" /\ w = "older" /\ PlanPending /\ PlanCarries
          \/ rr = "J" /\ w = "failed" /\ PlanSweep /\ PlanFailedReaders }
-PlanShows(o, w, k, c, h, g) ==
+PlanShows(o, w, k, c, h, g, gt, u) ==
   {"n"} \cup (IF PlanAdditive THEN {"z"} ELSE {}) \cup
   \* The older segment's delete d, and its refusal when the plan shows the worst case.
   (IF PlanActsOnGuess(g) THEN {} ELSE {"d"}) \cup
-  (IF PlanRefusalWorstCase THEN {"refused"} ELSE {}) \cup
+  (IF (PlanRefusalWorstCase /\ o # "none") \/ (PlanRegistryHolds /\ gt) \/
+      (PlanUnplannedBinds /\ u)
+     THEN {"refused"} ELSE {}) \cup
   { MovedId(r) : r \in Named(o, w, h) } \cup
   (IF "J" \in Named(o, w, h) /\ PlanReached
      THEN (IF k = "replacement" THEN {"n-J"} ELSE {}) \cup (IF c THEN {"moved-K"} ELSE {})
@@ -122,23 +139,28 @@ Init ==
   /\ jKind \in {"custom", "replacement"}
   /\ chain \in BOOLEAN
   /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ mainStops \in BOOLEAN
+  /\ gate \in BOOLEAN /\ unplanned \in BOOLEAN
   /\ olderRefused = FALSE
   /\ newId = "unset"
   /\ phase = "reversal"
   /\ repointed = {} /\ moved = {}
   /\ deleted = {}
-  /\ planShown = PlanShows(origin, where, jKind, chain, held, guess)
+  /\ planShown = PlanShows(origin, where, jKind, chain, held, guess, gate, unplanned)
 
 \* X's step: the re-create (or revision) answers o again or a fresh id; the new copy goes, and
 \* so does Z, a resource the run deletes whatever X answers.
 Reverse ==
   /\ phase = "reversal"
   \* A held delete-first reversal moves its readers onto the live copy it keeps.
-  /\ IF held /\ origin = "completed" THEN newId' = "fresh" ELSE newId' \in {"o", "fresh"}
-  /\ deleted' = deleted \cup (IF held /\ origin = "completed" THEN {"z"} ELSE {"n", "z"})
+  /\ CASE origin = "none" -> newId' = "o"
+       [] held /\ origin = "completed" -> newId' = "fresh"
+       [] OTHER -> newId' \in {"o", "fresh"}
+  \* The registry keeps Z while a copy it holds may read it.
+  /\ deleted' = deleted \cup (IF gate THEN {} ELSE {"z"}) \cup
+                (IF (held /\ origin = "completed") \/ origin = "none" THEN {} ELSE {"n"})
   /\ phase' = "readers"
   /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, repointed, moved,
-                 planShown, olderRefused>>
+                 planShown, olderRefused, gate, unplanned>>
 
 \* The sweep and the pending op both send the moved value; on o again, nothing moves.  A
 \* replacement J's moved replay reverses it, deleting its new copy; an in-place J may mint a
@@ -155,7 +177,7 @@ Repoint(r) ==
                \/ moved' = moved
             /\ UNCHANGED deleted
   /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase, planShown,
-                 olderRefused>>
+                 olderRefused, gate, unplanned>>
 
 RepointK ==
   /\ phase = "readers"
@@ -164,7 +186,7 @@ RepointK ==
   /\ \/ moved' = moved \cup {"K"}
      \/ moved' = moved
   /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase, deleted,
-                 planShown, olderRefused>>
+                 planShown, olderRefused, gate, unplanned>>
 
 \* After the segment (and the older one): the moved-id cleanup deletes each id moved off.
 Cleanup ==
@@ -181,7 +203,7 @@ Cleanup ==
                       (IF refused THEN {} ELSE {"d"})
   /\ phase' = "done"
   /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, repointed, moved,
-                 planShown>>
+                 planShown, gate, unplanned>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -194,7 +216,7 @@ TypeOK ==
   /\ where \in {"pending", "before", "older", "failed"}
   /\ jKind \in {"custom", "replacement"} /\ chain \in BOOLEAN
   /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ olderRefused \in BOOLEAN
-  /\ mainStops \in BOOLEAN
+  /\ mainStops \in BOOLEAN /\ gate \in BOOLEAN /\ unplanned \in BOOLEAN
   /\ newId \in {"unset", "o", "fresh"}
   /\ phase \in {"reversal", "readers", "done"}
   /\ repointed \subseteq Readers \cup {"K"} /\ moved \subseteq repointed
