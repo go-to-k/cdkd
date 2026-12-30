@@ -97,8 +97,8 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
   const inBaseline = definedPolicyNames([earlier]);
   const inAws = definedPolicyNames([read]);
   const inTemplate = definedPolicyNames([declared]);
-  // A masked name can be any of them.
-  const isRead = Array.isArray(read['Policies']) && ![...inBaseline].some(mentionsMask);
+  // Beside a secret, `--accept` saves an app cookie policy's name at its listener only.
+  const isRead = Array.isArray(read['Policies']) && ![declared, earlier].some(isSecretText);
   const defaults = new Set(
     arrayOf(read['Policies'])
       .filter(isElbDefault)
@@ -227,6 +227,8 @@ function settledPolicies({ declared, sentFrom, earlier, read }: MirrorSides): un
   const list = before.flatMap((entry) => {
     if (!isOfTemplate(entry)) return [entry];
     if (COOKIE_TYPES.has(String((entry as Bag)['PolicyType']))) return [];
+    // A predefined policy is compared by its reference alone, and AWS shows the hidden value.
+    if (isSecretText(entry)) return [entry];
     const now = live.get(policyName(entry));
     return [isObject(now) && spellingOf(now) === spellingOf(entry as Bag) ? now : entry];
   });
@@ -343,16 +345,15 @@ export function withHiddenSettings(
 }
 
 /** `Policies` of the template beside accepted `Listeners` would attach its policies again. */
-export function withPoliciesAsRead(
+export function policiesAsRead(
   record: { resourceType: string; properties?: Bag },
   baseline: Bag,
   read: Bag
 ): Bag {
-  if (record.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return baseline;
-  if (!arrayOf(baseline['Policies']).some(isOfTemplate)) return baseline;
-  const sides = { declared: record.properties ?? {}, sentFrom: [], earlier: baseline, read };
-  const settled = withClassicElbMirrors(record.resourceType, sides);
-  return withDeclaredSecrets(record, { ...settled, Listeners: baseline['Listeners'] });
+  if (record.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
+  if (!arrayOf(baseline['Policies']).some(isOfTemplate)) return {};
+  const declared = record.properties ?? {};
+  return { Policies: settledPolicies({ declared, sentFrom: [], earlier: baseline, read }) };
 }
 
 /** A name in `Listeners` whose policy `baseline` lists nowhere reads as stale, so it is added. */

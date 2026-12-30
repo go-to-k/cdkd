@@ -263,6 +263,75 @@ describe('drift --accept of a Classic ELB policy changed by hand', () => {
     expect(JSON.stringify(saved())).not.toContain('mycookie');
   });
 
+  const policy = (name: string, type: string, ports: string[], ...attributes: [string, string][]) => ({
+    PolicyName: name, PolicyType: type, LoadBalancerPorts: ports, Attributes: attributes.map(([Name, Value]) => ({ Name, Value })),
+  });
+  const withoutBaseline = (properties: Record<string, unknown>) => {
+    const seeded = state();
+    const { observedProperties: _none, ...rest } = seeded.state.resources['M']!;
+    seeded.state.resources['M'] = { ...rest, resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer', properties };
+    return seeded;
+  };
+  const acceptRead = async (seeded: ReturnType<typeof state>, aws: Record<string, unknown>) => {
+    mockGetState.mockResolvedValue(seeded);
+    provider.readCurrentState.mockResolvedValue(aws);
+    await runDrift(['--accept', '--yes']);
+    mockGetState.mockResolvedValue({ ...seeded, state: { ...seeded.state, resources: { M: saved() } } });
+    expect(await runDrift([])).not.toContain('drift detected on');
+    expect(warn.mock.calls.join()).not.toContain('will keep reporting it');
+  };
+  const at = (port: string, names?: string[]) => ({ ...listener(names), LoadBalancerPort: port });
+
+  it('a cookie policy deleted outside cdkd stays accepted', async () => {
+    const own = [{ PolicyName: 'ck', CookieExpirationPeriod: '9' }];
+    const seeded = withoutBaseline({
+      Listeners: [at('80', ['ck']), at('81')],
+      LBCookieStickinessPolicy: own,
+      Policies: [policy('st', 'LBCookieStickinessPolicyType', ['81'], ['CookieExpirationPeriod', '60']), policy('a', 'AppCookieStickinessPolicyType', [], ['CookieName', '***'])],
+    });
+    await acceptRead(seeded, {
+      Listeners: [at('80', ['ck']), at('81', [])], Policies: [], LBCookieStickinessPolicy: own, AppCookieStickinessPolicy: cookies('a'),
+    });
+    expect(saved().observedProperties!['LBCookieStickinessPolicy']).toEqual(own);
+  });
+
+  it('an accepted detach is not said to be reported again', async () => {
+    const tls = (names?: string[]) => ({ ...at('443', names), Protocol: 'HTTPS' });
+    const ssl = policy('ssl', 'SSLNegotiationPolicyType', ['443'], ['Protocol-TLSv1.2', 'true']);
+    const seeded = withoutBaseline({
+      Listeners: [at('8081'), tls()],
+      Policies: [
+        policy('st2', 'LBCookieStickinessPolicyType', ['8081'], ['CookieExpirationPeriod', '60']),
+        policy('a2', 'AppCookieStickinessPolicyType', ['8081', '443'], ['CookieName', '***']),
+        ssl,
+      ],
+    });
+    await acceptRead(seeded, {
+      Listeners: [at('8081', ['st2']), tls(['a2', 'ssl'])],
+      Policies: [{ ...ssl, LoadBalancerPorts: [], InstancePorts: [] }],
+      LBCookieStickinessPolicy: [{ PolicyName: 'st2', CookieExpirationPeriod: '60' }],
+      AppCookieStickinessPolicy: cookies('a2'),
+    });
+  });
+
+  it.each([hidden, '***'])('saves no secret of a policy with a predefined reference (%s)', async (value) => {
+    const seeded = withoutBaseline({
+      Listeners: [at('80')],
+      Policies: [
+        policy('a', 'AppCookieStickinessPolicyType', ['80'], ['CookieName', value]),
+        policy('m', 'SSLNegotiationPolicyType', [], ['Reference-Security-Policy', 'ELBSecurityPolicy-2016-08'], ['Hidden', value]),
+      ],
+    });
+    mockGetState.mockResolvedValue(seeded);
+    provider.readCurrentState.mockResolvedValue({
+      Listeners: [at('80', [])], LBCookieStickinessPolicy: [], AppCookieStickinessPolicy: cookies('a'),
+      Policies: [{ ...policy('m', 'SSLNegotiationPolicyType', [], ['Reference-Security-Policy', 'ELBSecurityPolicy-2016-08'], ['Hidden', 'mycookie']), InstancePorts: [] }],
+    });
+    await runDrift(['--accept', '--yes']);
+    expect(saved().observedProperties!['Listeners']).toEqual([at('80', [])]);
+    expect(JSON.stringify(saved())).not.toContain('mycookie');
+  });
+
   it('records that no policy is attached any more', async () => {
     await accept(seed('mycookie'), [], ['a']);
     expect(saved().observedProperties!['Listeners']).toEqual([listener([])]);

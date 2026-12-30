@@ -482,9 +482,9 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   {
     file: 'src/cli/commands/drift/accept.ts',
     fn: 'runAccept',
-    count: 1,
+    count: 2,
     kind: 'adopts-aws',
-    reason: 'cdkd drift --accept records AWS\'s value as the baseline',
+    reason: 'cdkd drift --accept records AWS\'s value as the baseline; and beside an accepted `Listeners`, the policies of a Classic ELB as AWS lists them, redacted at the site (#9867)',
     docs: 'docs/cli-drift.md#resolving-drift-accept-and-revert',
   },
   {

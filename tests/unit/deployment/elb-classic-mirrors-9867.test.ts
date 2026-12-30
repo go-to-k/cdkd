@@ -301,15 +301,15 @@ describe('a change made outside cdkd stays reported', () => {
     expect(await driftOf(record(own, { ...baselineOf(state), Listeners: [http()] }), read(live))).toEqual([]);
   });
 
-  it('an accepted policy the baseline does not list is reported when it goes', async () => {
-    const { live } = start(secretApp('a', 'c'));
+  it.each([SECRET, '***'])('an accepted policy the baseline does not list is reported when it goes (%s)', async (hidden) => {
+    const own = { ...secretApp('a'), Listeners: [http('80'), http('81')] };
+    const { live } = start({ ...secretApp('a', 'c'), Listeners: own.Listeners });
     live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'cx' });
-    attach(live, '80', 'x');
+    attach(live, '81', 'x');
     // Beside a secret, `--accept` saves its name at the listener only.
-    const state = record(secretApp('a'), { ...read(live), AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: SECRET }] });
-    expect(await driftOf(state, read(live))).toEqual(['AppCookieStickinessPolicy']);
+    const state = record(own, { ...read(live), AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: hidden }] });
     live.policies.delete('x');
-    detach(live, '80', 'x');
+    detach(live, '81', 'x');
     expect(await driftOf(state, read(live))).toEqual(['Listeners']);
   });
 
@@ -326,7 +326,8 @@ describe('a change made outside cdkd stays reported', () => {
   it('takes the policies of the template, not of a read baseline or an earlier template', async () => {
     const now = read(apply(undefined, {}, secretApp('a', 'mycookie')));
     const stale = { ...now, Listeners: [http('80', ['gone'])] };
-    expect(await driftOf(record(secretApp('a'), stale), now)).toEqual([]);
+    // It reads like a policy accepted beside the secret and deleted since.
+    expect(await driftOf(record(secretApp('a'), stale), now)).toEqual(['Listeners']);
     const sides = { declared: secretApp('a2'), sentFrom: [secretApp('a')], earlier: secretApp('a', 'mycookie'), read: read(apply(undefined, {}, secretApp('a2', 'mycookie'))) };
     expect((withClassicElbMirrors(ELB, sides)['Listeners'] as Bag[])[0]!['PolicyNames']).toEqual(['a2']);
   });

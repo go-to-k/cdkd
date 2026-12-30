@@ -54,7 +54,7 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
-import { withPoliciesAsRead } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
+import { policiesAsRead } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
@@ -407,7 +407,9 @@ export async function runAccept(
             provisionedBy: existing.provisionedBy,
           }).provider,
           outcome.resourceType,
-          newBaseline,
+          accepted.some((change) => change.path === 'Listeners')
+            ? { ...newBaseline, ...policiesAsRead(existing, newBaseline, outcome.awsProperties) }
+            : newBaseline,
           outcome.awsProperties,
           existing.properties ?? {},
           accepted.map((change) => change.path),
@@ -495,10 +497,13 @@ export async function runAccept(
         const isSaved = (change: PropertyDrift): boolean =>
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
         if (recordedChanges.some((change) => change.path === 'Listeners' && isSaved(change))) {
-          acceptedRecord.observedProperties = withPoliciesAsRead(
-            existing,
-            acceptedRecord.observedProperties ?? {},
-            outcome.awsProperties
+          const bag = acceptedRecord.observedProperties ?? {};
+          Object.assign(
+            bag,
+            redactForState(policiesAsRead(existing, bag, outcome.awsProperties), {
+              provenance: 'value-scan',
+              secrets: outcome.secrets,
+            })
           );
         }
         if (recordedChanges.some(isSaved)) acceptedResourceCount++;
