@@ -270,6 +270,73 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     });
   });
 
+  describe('past an acting dependency, through what nothing here changes', () => {
+    // Sub reads Topic (acting, as this segment left it), which reads Fn (no op here), which reads
+    // Param (acting): main refuses at Topic, so the walk follows Fn on to Param.
+    const PARAM = 'AWS::SSM::Parameter';
+    const FN = 'AWS::Lambda::Function';
+    const topicOp: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { dependencies: ['Fn'], deletionPolicy: 'Retain' }),
+    };
+    const paramOp: CompletedOperation = {
+      logicalId: 'Param',
+      changeType: 'UPDATE',
+      resourceType: PARAM,
+      physicalId: 'p-1',
+      properties: { Name: 'p-1' },
+      previousState: rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1' }, deletionPolicy: 'Retain' }),
+    };
+    const world = (param: Partial<ResourceState>) => ({
+      Sub: subRec('s-1', 't-1'),
+      Topic: rec('t-1', { dependencies: ['Fn'] }),
+      Fn: rec('f-1', { resourceType: FN, properties: { FunctionName: 'f-1' }, dependencies: ['Param'] }),
+      Param: rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1' }, ...param }),
+    });
+    const run = (param: Partial<ResourceState>, newerIds = ['Sub', 'Topic', 'Param']) =>
+      hit(world(param), [], [topicOp, paramOp, ops[1]!], { newerIds });
+
+    it('is a newer reader where Param carries a newer deploy\'s value', () => {
+      expect(run({ properties: { Name: 'p-1', Value: 'r1' } })).toEqual({ reader: 'Sub', target: 'Param' });
+    });
+
+    it('is a newer reader where a value of Param is not settled', () => {
+      expect(run({ unsettledProperties: ['Name'] }, ['Sub', 'Topic'])).toEqual({ reader: 'Sub', target: 'Param' });
+    });
+
+    it('is no newer reader where Param is as this segment left it', () => {
+      expect(run({})).toBeUndefined();
+    });
+  });
+
+  it('ends on records as this segment left them that read each other', () => {
+    const a: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { dependencies: ['Other'], deletionPolicy: 'Retain' }),
+    };
+    const b: CompletedOperation = {
+      ...a,
+      logicalId: 'Other',
+      physicalId: 'o-1',
+      properties: { TopicName: 'o-1' },
+      previousState: rec('o-1', { dependencies: ['Topic'], deletionPolicy: 'Retain' }),
+    };
+    const state = {
+      Sub: subRec('s-1', 't-1'),
+      Topic: rec('t-1', { dependencies: ['Other'] }),
+      Other: rec('o-1', { dependencies: ['Topic'] }),
+    };
+    expect(hit(state, [], [a, b, ops[1]!])).toBeUndefined();
+  });
+
   it('walks no further than the walk does from what it reads that this segment leaves', () => {
     // Topic is as this segment left it and nothing here changes it; what Topic reads is the older
     // deploy's ordering to serve, as for any record.

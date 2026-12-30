@@ -274,8 +274,19 @@ export function newerReaderHit(args: {
   // A record a newer deploy left otherwise, or a value not settled, is a hit as from any reader.
   const relaxed = new Set(walked.filter(forwardResult));
   const unowned = new Set(walked.filter((id) => !relaxed.has(id)));
+  // Past an acting dependency, where main's walk stopped refused, every read is followed.
+  const deep = new Set<string>();
   const reachedFrom = new Map<string, string>();
   const queue: string[] = [];
+  const enter = (dep: string, reader: string, isDeep: boolean): void => {
+    if (reachedFrom.has(dep)) return;
+    reachedFrom.set(dep, reader);
+    if (isDeep) {
+      relaxed.add(dep);
+      deep.add(dep);
+    }
+    queue.push(dep);
+  };
   for (const id of walked.sort()) {
     reachedFrom.set(id, id);
     queue.push(id);
@@ -284,20 +295,13 @@ export function newerReaderHit(args: {
     const id = queue.shift()!;
     const reader = reachedFrom.get(id)!;
     for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
-      if (dep !== reader && relaxed.has(id) && proven(dep)) {
-        // Only where the walk would hit: what else it reads, this segment's ordering serves (a newer
-        // record the walk passes is walked from itself).
-        if (acting.has(dep) && !reachedFrom.has(dep)) {
-          reachedFrom.set(dep, reader);
-          relaxed.add(dep);
-          queue.push(dep);
-        }
-        continue;
+      if (dep === reader) continue;
+      if (acting.has(dep)) {
+        if (!relaxed.has(id) || !proven(dep)) return { reader, target: dep };
+        enter(dep, reader, true);
+      } else if (deep.has(id) || unowned.has(dep)) {
+        enter(dep, reader, deep.has(id));
       }
-      if (dep !== reader && acting.has(dep)) return { reader, target: dep };
-      if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
-      reachedFrom.set(dep, reader);
-      queue.push(dep);
     }
   }
   return undefined;
