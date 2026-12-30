@@ -1,10 +1,11 @@
 /**
- * A removal must not send `''` as a placeholder (AWS may refuse it); list one only if its struct's
- * nested-removal row is measured.
+ * A removal must not send `''` as a placeholder (AWS may refuse it); list one only if that member's
+ * nested-removal row is measured, or CloudFormation requires the member.
  */
-import { REQUIRED_MEMBERS_ONLY } from './sdk-wire-nested-removals.js';
+/** CloudFormation refuses the template without the member (`isCfnRequiredMember`). */
+export const CFN_REQUIRED = 'cfn-required';
 
-type Evidence = `#${number}` | typeof REQUIRED_MEMBERS_ONLY;
+type Evidence = `#${number}` | typeof CFN_REQUIRED;
 
 export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string, Evidence>>>> = {
   'AWS::CloudFront::Distribution': {
@@ -16,8 +17,8 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
     'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#7683',
   },
   'AWS::DynamoDB::Table': {
-    'StreamSpecification.Tags.0.Value TagResourceCommand Tags.*.Value': REQUIRED_MEMBERS_ONLY,
-    'StreamSpecification.Tags.1.Value TagResourceCommand Tags.*.Value': REQUIRED_MEMBERS_ONLY,
+    'StreamSpecification.Tags.0.Value TagResourceCommand Tags.*.Value': CFN_REQUIRED,
+    'StreamSpecification.Tags.1.Value TagResourceCommand Tags.*.Value': CFN_REQUIRED,
   },
   'AWS::ElasticLoadBalancingV2::Listener': {
     'ListenerAttributes.0.Value ModifyListenerAttributesCommand Attributes.*.Value': '#7683',
@@ -37,9 +38,9 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
   },
   'AWS::Lambda::EventInvokeConfig': {
     'DestinationConfig.OnFailure.Destination UpdateFunctionEventInvokeConfigCommand DestinationConfig.OnFailure.Destination':
-      REQUIRED_MEMBERS_ONLY,
+      CFN_REQUIRED,
     'DestinationConfig.OnSuccess.Destination UpdateFunctionEventInvokeConfigCommand DestinationConfig.OnSuccess.Destination':
-      REQUIRED_MEMBERS_ONLY,
+      CFN_REQUIRED,
   },
   'AWS::Lambda::EventSourceMapping': {
     'DestinationConfig.OnFailure.Destination UpdateEventSourceMappingCommand DestinationConfig.OnFailure.Destination':

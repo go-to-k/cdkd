@@ -1750,6 +1750,14 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
+**A nested member has its own row, one per member (#9760).** Members of one
+struct differ: CloudFormation keeps a removed ECS `MaximumPercent` and resets
+a removed `Strategy`. `sdk-wire-nested-removals.ts` therefore holds
+`'<Struct>.<Member>'` for each nested member whose removal reaches
+`update()`, and a member with no row fails the wire suite. Measure that
+member itself, never cite a sibling, and send a reset only where
+CloudFormation resets it, on the update call already sent.
+
 **Cloud Control removals have their own table (#8037).** By default, a
 Cloud Control update sends a `remove` patch for a dropped top-level property.
 The handler can reset the value or keep it. When a removed block contains
