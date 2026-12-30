@@ -386,11 +386,11 @@ function retentionOf(lock: unknown): string {
 
 const NO_RETENTION = retentionOf(undefined);
 
-const NOTIFICATION_TARGETS = {
-  TopicConfigurations: 'Topic',
-  QueueConfigurations: 'Queue',
-  LambdaConfigurations: 'Function',
-} as const;
+const NOTIFICATION_TARGETS = [
+  ['TopicConfigurations', 'Topic'],
+  ['QueueConfigurations', 'Queue'],
+  ['LambdaConfigurations', 'Function'],
+] as const;
 
 /** The live entries `declared` does not name. An `Id` is no part of it: S3 makes one up. */
 function notificationsNotIn(
@@ -401,7 +401,7 @@ function notificationsNotIn(
   const config: Record<string, unknown> = {};
   let kept = 0;
   let dropped = 0;
-  for (const [family, target] of Object.entries(NOTIFICATION_TARGETS)) {
+  for (const [family, target] of NOTIFICATION_TARGETS) {
     const itemsOf = (bag: Record<string, unknown>): Record<string, unknown>[] => {
       const items = bag[family];
       return Array.isArray(items) ? items.filter(isPlainObject) : [];
