@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-29",
+  "generatedAt": "2026-12-30",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -433,6 +433,7 @@
     "AWS::Connect::AnalyticsWidget": ["WidgetArn"],
     "AWS::Connect::ApprovedOrigin": ["InstanceId","Origin"],
     "AWS::Connect::ContactFlow": ["ContactFlowArn"],
+    "AWS::Connect::ContactFlowAlias": ["ContactFlowAliasArn"],
     "AWS::Connect::ContactFlowModule": ["ContactFlowModuleArn"],
     "AWS::Connect::ContactFlowModuleAlias": ["ContactFlowModuleAliasARN"],
     "AWS::Connect::ContactFlowModuleVersion": ["ContactFlowModuleVersionARN"],

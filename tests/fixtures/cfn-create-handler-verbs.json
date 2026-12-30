@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-29",
+  "generatedAt": "2026-12-30",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -431,6 +431,7 @@
     "AWS::Connect::AnalyticsWidget": ["connect:Create"],
     "AWS::Connect::ApprovedOrigin": ["connect:Associate"],
     "AWS::Connect::ContactFlow": ["connect:Create"],
+    "AWS::Connect::ContactFlowAlias": ["connect:Create"],
     "AWS::Connect::ContactFlowModule": ["connect:Create"],
     "AWS::Connect::ContactFlowModuleAlias": ["connect:Create"],
     "AWS::Connect::ContactFlowModuleVersion": ["connect:Create"],
