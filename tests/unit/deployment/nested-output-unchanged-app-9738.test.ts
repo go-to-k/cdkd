@@ -235,16 +235,28 @@ describe('beside an edit or a hidden condition', () => {
     expect(w.sent.map(({ id }) => id)).toEqual(['X']);
   });
 
-  it('a reader that takes a later part of the output is deployed again', async () => {
+  const part = { 'Fn::Select': [1, { 'Fn::Split': ['-', OUT] }] };
+  const count = { 'Fn::GetAtt': ['N', 'Outputs.Out'] };
+  const range = { 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', count, 8] }] };
+  const elsewhere = { Description: { Ref: 'T' } };
+  it.each<[string, Bag, Bag, string]>([
+    ['a later part', { A: { Ref: 'T' }, B: part }, {}, 'literal'],
+    ['a later part, its own secret elsewhere,', { B: part }, elsewhere, 'literal'],
+    ['a range, its own secret elsewhere,', { B: range }, elsewhere, '10.0.0.0/24'],
+  ])('a reader that takes %s of the output is deployed again', async (_what, own, more, value) => {
     const w = new World();
-    const part = { 'Fn::Select': [1, { 'Fn::Split': ['-', OUT] }] };
+    const counting = {
+      Parameters: { P: NO_ECHO },
+      Resources: { G: lambda({ A: 'x' }) },
+      Outputs: { Out: { Value: { Ref: 'P' } } },
+    };
     const template = {
       Parameters: { T: NO_ECHO },
-      Resources: { C: stack(w, 'db'), K: lambda({ A: { Ref: 'T' }, B: part }) },
+      Resources: { C: stack(w, 'db'), N: w.nested(counting, { P: '16' }), K: lambda(own, more) },
     };
     for (let i = 0; i < 3; i++) {
       expect(await w.deploy(template, { parameters: { T: 'secret-one' } })).toBeUndefined();
-      expect(variables(w, 'K')['B']).toBe('literal');
+      expect(variables(w, 'K')['B']).toBe(value);
     }
   });
 });

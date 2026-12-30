@@ -112,8 +112,7 @@ async function mayBeSent(
   {
     sentAnyway,
     settled,
-    conditions,
-  }: Pick<Parameters<typeof runStacksForMaskedReads>[2], 'sentAnyway' | 'settled' | 'conditions'>
+  }: Pick<Parameters<typeof runStacksForMaskedReads>[2], 'sentAnyway' | 'settled'>
 ): Promise<{ moves: ReadonlySet<string>; spread: (id: string) => string[] }> {
   const parser = new TemplateParser();
   const readsOf = (id: string): Set<string> => {
@@ -123,24 +122,12 @@ async function mayBeSent(
   const moved = siblingMovedValueReader(changes, template, { resources } as StackState);
   const planned = [...changes.values()].filter(({ changeType }) => changeType !== 'NO_CHANGE');
   const updated = new Set(planned.map(({ logicalId }) => logicalId));
-  // Over the mask, it can fail where it would not over the value.
-  const selectsFromMask = (node: unknown): boolean =>
-    node !== null &&
-    typeof node === 'object' &&
-    Object.entries(node).some(
-      ([key, value]) =>
-        (key === 'Fn::Select' &&
-          !(Array.isArray(value) && String(value[0]) === '0') &&
-          maskedReads(value, resources, conditions).length > 0) ||
-        selectsFromMask(value)
-    );
   const comesFromReads = async (id: string, row: PropertyChange): Promise<boolean> => {
     const value = template.Resources?.[id]?.Properties?.[row.path];
     if (row.readProvenancePromoted === true || readsAcrossStacks(value) || moved(value)) {
       return false;
     }
     if (row.noEchoPromoted !== true && row.inPlacePropagated !== true) return false;
-    if (selectsFromMask(value)) return false;
     const compared = await settled?.(id, row);
     if (compared === false || (compared === true && row.noEchoPromoted === true)) {
       return compared;
