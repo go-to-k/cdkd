@@ -104,6 +104,16 @@ export function runLinksRecord(moves: Moves, keep: (logicalId: string) => boolea
   return out;
 }
 
+/** Whether a link this run made cannot be saved (an unsafe id): a re-run would not know it. */
+export function hasUnsavableRunLink(moves: Moves): boolean {
+  for (const [logicalId, list] of LINKS.get(moves) ?? []) {
+    const own = list.filter((link) => link.inRun);
+    if (own.length > 0 && (!safeMoveKey(logicalId) || own.some((link) => !savable(link))))
+      return true;
+  }
+  return false;
+}
+
 /** The parser refuses an unsafe id. A self-link with no identity still tells a re-run to skip. */
 function savable(link: RecreatedLink): boolean {
   return link.from !== '' && link.to !== '' && safeMoveKey(link.from) && safeMoveKey(link.to);

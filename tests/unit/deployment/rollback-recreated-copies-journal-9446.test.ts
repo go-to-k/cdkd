@@ -753,9 +753,17 @@ describe("the plan's delete-first read leaves the run's marks alone (#9446)", ()
 
 describe('saveRecreatedCopies (#9446)', () => {
   it('saves only real, parseable links, once per change, and retries after a failure', async () => {
+    // An id the journal cannot hold is never dropped silently: the save reports it unsaved (#9741).
+    const unsafe: RevisionMoves = new Map();
+    replayMovesOf(unsafe).noteOwned!('R', '__proto__', '__proto__');
+    const refused = vi.fn();
+    const unsafeSave = vi.fn(async () => undefined);
+    expect(await saveRecreatedCopies(unsafe, unsafeSave, refused)).toBe(false);
+    expect(unsafeSave).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledTimes(1);
+
     const moves: RevisionMoves = new Map();
     const view = replayMovesOf(moves);
-    view.noteOwned!('R', '__proto__', '__proto__');
     view.noteOwned!('R', 'same', 'same');
     const save = vi.fn(
       async (_evidence: { recreatedCopies: Record<string, Record<string, string>> }) => undefined

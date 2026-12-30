@@ -620,7 +620,11 @@ async function revertNestedChildScoped(args: {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
       readsUnsaved = false;
-      await evidence.save();
+      // Unsaved re-create links: no state save, so a re-run never finds the record without them.
+      if (!(await evidence.save())) {
+        linksUnsaved = displacedUnsaved = true;
+        return;
+      }
       // The state save may drop the record that is the only other note of what was left live.
       if ((displacedUnsaved = readsUnsaved)) return;
       await saver.save();
@@ -878,7 +882,7 @@ async function revertNestedChildScoped(args: {
       restoredNow.set(segment, restoredByReplay(segment, stateResources));
       if (!(await keepRetained(segment))) failures++;
       // The drop carries only saved re-create links: without this run's, keep the segment.
-      else if (!displacedUnsaved && !(await evidence.save())) {
+      else if (linksUnsaved || (!displacedUnsaved && !(await evidence.save()))) {
         failures++;
         linksUnsaved = true;
       } else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;

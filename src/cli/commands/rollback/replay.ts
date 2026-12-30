@@ -627,7 +627,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
-      if (!declinedRewrite) await evidence.save();
+      // A state save that records a re-created copy waits until its link is durable: else a
+      // re-run finds the record back on that id with nothing saying this run re-created it.
+      if (!declinedRewrite && !(await evidence.save())) return;
       await saveState();
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;

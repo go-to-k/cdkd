@@ -192,6 +192,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
   const identityReads: string[] = [];
   const updates: Array<{ physicalId: string; desired: Record<string, unknown> }> = [];
   const deletes: string[] = [];
+  let evidenceFails = opts.failEvidence === true;
   const guardRefusals: string[] = [];
   const atDelete = new Map<string, StackState>();
   let dead = false;
@@ -326,7 +327,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
         },
         addRollbackJournalEvidence: async (stack, region, evidence, at) => {
           const e = evidence as Record<string, unknown>;
-          if (opts.failEvidence === true && e['recreatedCopies'] !== undefined) {
+          if (evidenceFails && e['recreatedCopies'] !== undefined) {
             throw new Error('test: evidence write failed');
           }
           const out = await addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);
@@ -397,6 +398,10 @@ export function harness(mocks: Mocks, opts: Options = {}) {
     guardRefusals,
     saved: () => saved,
     statePuts: () => statePuts,
+    /** The journal accepts evidence again, as after a transient refusal. */
+    healEvidence: () => {
+      evidenceFails = false;
+    },
     /** Anyone frees `id` and creates a new copy under it: AWS gives it a new identity. */
     reuse: (id: string, props: Record<string, unknown>) => {
       live.set(id, props);

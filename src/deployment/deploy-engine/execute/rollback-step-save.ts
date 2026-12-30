@@ -124,7 +124,12 @@ export function rollbackStepSaves(
       saveRecreatedCopies: async (progress) => {
         if (declined) return;
         evidence.saver.replaying(progress.revisionMoves, evidence.at);
-        await evidence.saver.save();
+        // Unsaved re-create links: no later state save, and the journal is kept for a re-run.
+        if (!(await evidence.saver.save())) {
+          declined = true;
+          readsUnsaved = true;
+          return;
+        }
         // Unsaved, no later step save may drop the record that is the only other note of it.
         if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? []))) {
           declined = true;

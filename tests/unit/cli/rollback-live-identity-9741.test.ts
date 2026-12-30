@@ -296,9 +296,12 @@ describe('interrupts around the evidence write (#9741)', () => {
       const h = harness({ world: olderWorld(kind), failEvidence: true, killAfterPop: 1 });
       const first = await h.run();
       expect(first.warnings.some((l) => l.includes('Could not save to the rollback journal'))).toBe(true);
-      const rerun = await h.run();
+      // The state save waits for the links: the record still names the copy the run replaced.
+      expect(first.failed).toBe(true);
+      expect(h.saved().resources['T']?.physicalId).not.toBe(D);
+      await h.run();
       expect(h.deletes).toEqual([]);
-      expect(rerun.warnings.some((l) => l.includes('Skipping T'))).toBe(true);
+      expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
 
     it(`the evidence write fails for a copy under the op's own id: no pop, and the reused name is never touched (${kind})`, async () => {

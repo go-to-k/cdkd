@@ -33,6 +33,7 @@ import {
   runLinksRecord,
   vouches,
   carriedCopyAt,
+  hasUnsavableRunLink,
 } from './recreated-copy-vouch.js';
 
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
@@ -645,6 +646,10 @@ export function saveRecreatedCopies(
   const next = (FLUSHING.get(moves) ?? Promise.resolve(true)).then(async () => {
     const owned = savableMoves(movesRecord(ownedMovesOf(moves)));
     const links = runLinksRecord(moves, safeMoveKey);
+    if (hasUnsavableRunLink(moves)) {
+      onError(new Error('a re-created copy has an id the rollback journal cannot hold'));
+      return false;
+    }
     if (Object.keys(owned).length === 0 && Object.keys(links).length === 0) return true;
     const text = JSON.stringify([owned, links]);
     if (FLUSHED.get(moves) === text) return true;
