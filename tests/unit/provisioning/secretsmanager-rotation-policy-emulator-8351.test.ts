@@ -279,6 +279,15 @@ describe('AWS Emulator RotationSchedule (#8351)', () => {
     }
   });
 
+  it('forgets the written version before rotating: a rotation that throws may have started (#9805)', async () => {
+    noteWrittenSecretVersion([ARN], 'v-written');
+    responses['RotateSecretCommand'] = awsError('InternalServiceError', 'mid-rotation');
+    await rotationProvider()
+      .create('Rotation', ROTATION_TYPE, { ...bag, SecretId: ARN })
+      .catch(() => {});
+    expect(writtenSecretVersion(ARN)).toBeUndefined();
+  });
+
   it('honours RotateImmediatelyOnUpdate: false on create and update', async () => {
     const p = { ...bag, RotateImmediatelyOnUpdate: 'false' };
     await rotationProvider().create('Rotation', ROTATION_TYPE, p);

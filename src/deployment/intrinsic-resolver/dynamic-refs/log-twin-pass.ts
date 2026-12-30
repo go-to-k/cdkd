@@ -265,7 +265,7 @@ export async function resolveDynamicReferencesWithLogTwin(
           resolver.dynamicReferenceCache.cachedDynamicReferences.get(dynamicReferenceCacheKey);
       }
       if (cached && pin === undefined && service === 'secretsmanager') {
-        const written = writtenVersionReadBy(inner);
+        const written = writtenVersionReadBy(inner, true);
         // Cached before this process wrote the secret again.
         if (written !== undefined && cached.version !== written) cached = undefined;
       }

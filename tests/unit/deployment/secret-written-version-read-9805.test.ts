@@ -293,6 +293,40 @@ describe('a forward deploy reader resolved right after its secret changed (#9805
     expect(secret.lookups).toEqual([`${ARN}@${RB}`]);
   });
 
+  it('fails with its own error when the written version never becomes readable', async () => {
+    noteWrittenSecretVersion([ARN], RB);
+    secret.history[RB] = pw('rollback-pw');
+    secret.hiddenFor[RB] = 1000;
+    const read = resolveDynamicReferences(new IntrinsicFunctionResolver('us-east-1'), REF, {
+      template: { Resources: {} },
+      resources: {},
+      recordedSecretValues: new Map(),
+    });
+    await expect(read).rejects.toThrow(/that cdkd just wrote is still not readable/);
+    await expect(read).rejects.not.toThrow(/rollback-pw|forward-pw/);
+  });
+
+  it('a value cached before a write is not served once the window is over', async () => {
+    const now = vi.spyOn(Date, 'now');
+    try {
+      const resolver = new IntrinsicFunctionResolver('us-east-1');
+      const context = () => ({
+        template: { Resources: {} },
+        resources: {},
+        recordedSecretValues: new Map<string, string>(),
+      });
+      now.mockReturnValue(1_000_000);
+      expect(await resolveDynamicReferences(resolver, REF, context())).toBe('forward-pw-24ch');
+      secret.history[RB] = pw('rollback-pw');
+      noteWrittenSecretVersion([ARN], RB);
+      secret.current = RB;
+      now.mockReturnValue(1_000_000 + 61_000);
+      expect(await resolveDynamicReferences(resolver, REF, context())).toBe('rollback-pw');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   // The property twin of specs/tla/regenerated-secret `NoOldPassword` under `ById` (RS-lag-prefix).
   it('every read after a write returns the written value, however AWSCURRENT lags', async () => {
     const steps = fc.array(fc.constantFrom('write', 'read', 'settle'), { maxLength: 12 });

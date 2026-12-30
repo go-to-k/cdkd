@@ -324,7 +324,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     onUnparsable?: () => void
   ): Promise<string> {
     const sm = this.getClients().sm;
-    const current = await this.readCurrentValue(secretId);
+    const current = await this.readCurrentValue(secretId, false);
     mark.read = true;
     const arn = current.ARN ?? secretId;
     const parsed = onUnparsable ? readSecretObject(current.SecretString) : undefined;
@@ -344,7 +344,11 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return arn;
   }
 
-  private async readCurrentValue(secretId: string): Promise<GetSecretValueCommandOutput> {
+  /** `orCurrent`: a written version still unreadable falls back to the secret's current one. */
+  private async readCurrentValue(
+    secretId: string,
+    orCurrent = true
+  ): Promise<GetSecretValueCommandOutput> {
     const sm = this.getClients().sm;
     const version = writtenSecretVersion(secretId);
     const current = () => sm.send(new GetSecretValueCommand({ SecretId: secretId }));
@@ -356,7 +360,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       );
     } catch (error) {
       // An unreadable version is not a deleted secret: ask the secret itself.
-      if (errorNamed(error, 'ResourceNotFoundException')) return current();
+      // A merge into it would write an older value back as current.
+      if (orCurrent && errorNamed(error, 'ResourceNotFoundException')) return current();
       throw error;
     }
   }

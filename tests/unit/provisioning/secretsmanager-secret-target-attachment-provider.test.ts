@@ -225,6 +225,34 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     }
   });
 
+  it('merges into no other version than the one written, and forgets it before its own write (#9805)', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    writtenVersionReadDelays.sleep = async () => {};
+    try {
+      noteWrittenSecretVersion([ARN], 'v-new');
+      responses['GetSecretValueCommand'] = () => {
+        const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+        if (get.at(-1)![0].input.VersionId !== undefined) throw awsError('ResourceNotFoundException', 'no version');
+        return { ARN, SecretString: JSON.stringify({ password: 'stale' }) };
+      };
+      await expect(
+        provider().create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
+      ).rejects.toThrow();
+      expect(commands()).not.toContain('PutSecretValueCommand');
+
+      noteWrittenSecretVersion([ARN], 'v-new');
+      responses['GetSecretValueCommand'] = { ARN, SecretString: JSON.stringify({ password: 'regenerated' }) };
+      responses['PutSecretValueCommand'] = awsError('InternalServiceError', 'may have landed');
+      await provider()
+        .create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
+        .catch(() => {});
+      expect(writtenSecretVersion(ARN)).toBeUndefined();
+    } finally {
+      forgetAllWrittenSecretVersions();
+      delete writtenVersionReadDelays.sleep;
+    }
+  });
+
   it('writes no new version when the secret already holds the same information', async () => {
     responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
     secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds });

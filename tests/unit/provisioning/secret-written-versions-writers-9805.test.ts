@@ -146,17 +146,33 @@ describe('writers that cannot learn the version forget it', () => {
     const cr = new CustomResourceProvider({ responseBucket: 'b' });
     const run =
       op === 'create'
-        ? cr.create('C', 'Custom::Thing', { ServiceToken: 'arn:aws:lambda:us-east-1:0:function:f' })
+        ? cr.create('C', 'Custom::Thing', { ServiceToken: 'arn:aws:lambda:us-east-1:0:function:f', S: ARN })
         : op === 'update'
-          ? cr.update('C', 'c', 'Custom::Thing', {}, {})
-          : cr.delete('C', 'c', 'Custom::Thing', {});
+          ? cr.update('C', 'c', 'Custom::Thing', {}, { S: ARN })
+          : cr.delete('C', 'c', 'Custom::Thing', { S: ARN });
     await Promise.resolve(run).catch(() => {});
     expect(writtenSecretVersion(ARN)).toBeUndefined();
   });
 });
 
-it('no written version is read while a custom resource runs, nor kept after it', async () => {
-  const end = beginUnknownSecretWriter();
+it('a custom resource given other secrets leaves this one pinned; given none readable, it holds every one', () => {
+  noteWrittenSecretVersion([ARN], NEW);
+  const other = beginUnknownSecretWriter({ SecretId: 'arn:aws:secretsmanager:us-east-1:0:secret:other-QwErTy' });
+  expect(writtenSecretVersion(ARN)).toBe(NEW);
+  other();
+  expect(writtenSecretVersion(ARN)).toBe(NEW);
+  const byName = beginUnknownSecretWriter({ Parameters: JSON.stringify({ SecretId: 'my-secret' }) });
+  expect(writtenSecretVersion(ARN)).toBeUndefined();
+  byName();
+  noteWrittenSecretVersion([ARN], NEW);
+  const unknown = beginUnknownSecretWriter(undefined);
+  expect(writtenSecretVersion(ARN)).toBeUndefined();
+  unknown();
+  expect(writtenSecretVersion(ARN)).toBeUndefined();
+});
+
+it('no written version is read while a custom resource given the secret runs, nor kept after it', async () => {
+  const end = beginUnknownSecretWriter({ SecretArn: ARN });
   noteWrittenSecretVersion([ARN], NEW);
   expect(writtenSecretVersion(ARN)).toBeUndefined();
   end();
