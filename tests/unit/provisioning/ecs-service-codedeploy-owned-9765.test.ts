@@ -90,6 +90,10 @@ describe('UpdateService of a service CodeDeploy deploys (go-to-k/cdkd#9765)', ()
   });
 
   it('a rollback sends them where another controller applied the update', async () => {
+    mockSend.mockResolvedValue({
+      service: { serviceArn: ARN, serviceName: 's' },
+      services: [{ deploymentController: { type: 'ECS' } }],
+    });
     const { owned } = await sent(
       service('CODE_DEPLOY'),
       service('ECS', { TaskDefinition: 'web:2' }),
@@ -107,6 +111,22 @@ describe('UpdateService of a service CodeDeploy deploys (go-to-k/cdkd#9765)', ()
       service('CODE_DEPLOY'),
       service('ECS', { TaskDefinition: 'web:2' }),
       { replayingState: true, previousIsAttempted: true }
+    );
+    expect(owned).not.toContain('taskDefinition');
+  });
+
+  it('a rollback reads the controller again after a throttled read', async () => {
+    mockSend.mockResolvedValue({
+      service: { serviceArn: ARN, serviceName: 's' },
+      services: [{ deploymentController: { type: 'CODE_DEPLOY' } }],
+    });
+    mockSend.mockRejectedValueOnce(
+      Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+    );
+    const { owned } = await sent(
+      service('CODE_DEPLOY'),
+      service('ECS', { TaskDefinition: 'web:2' }),
+      { replayingState: true }
     );
     expect(owned).not.toContain('taskDefinition');
   });

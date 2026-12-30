@@ -403,11 +403,11 @@ describe('stack set instances (#9761, #9762)', () => {
     expect(error.message).not.toContain('123456789012');
   });
 
-  it('leaves a throttled operation to the retry', async () => {
-    operationFailures = ['Rate exceeded'];
-    const error = await destroy(groups(['us-east-1', 'us-west-2'])).catch((e) => e);
-    expect(error.message).toContain('Rate exceeded');
-    expect(isMarkedNonRetryable(error)).toBe(false);
+  it.each(['Rate exceeded', 'Too Many Requests'])('sends an operation again that failed with %s', async (reason) => {
+    operationFailures = [reason];
+    await destroy(groups(['us-east-1', 'us-west-2']));
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(2);
+    expect(sent(cfn, 'DeleteStackSetCommand')).toHaveLength(1);
   });
 
   it('deletes no instances for a delegated administrator that declared no groups', async () => {

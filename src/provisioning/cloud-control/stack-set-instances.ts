@@ -27,7 +27,7 @@ export const STACK_SET_GROUPS = 'StackInstancesGroup';
 const POLL_MS = 5_000;
 /** Holds only where no resource deadline does, as in the cleanup of a failed create. */
 const MAX_WAIT_MS = 120 * 60_000;
-const ROLE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000, 30_000];
+const RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000, 30_000];
 
 type Bag = Readonly<Record<string, unknown>>;
 type Instance = Pick<StackInstanceSummary, 'Account' | 'Region' | 'OrganizationalUnitId'>;
@@ -289,13 +289,17 @@ async function deleteInstances(session: Session, deletion: InstanceDeletion): Pr
         ? 'AWS returned no operation id'
         : await operationFailure(session, OperationId);
     if (failure === undefined) return;
-    const delay = ROLE_RETRY_DELAYS_MS[attempt];
-    if (delay === undefined || !isRoleNotSpreadYet(failure)) {
-      const error = new Error(
-        safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure)}`
+    const delay = RETRY_DELAYS_MS[attempt];
+    if (
+      delay === undefined ||
+      !(isRoleNotSpreadYet(failure) || isThrottleRefusal(new Error(failure)))
+    ) {
+      // What is worth another try was tried here; the reason may still read as retryable.
+      throw markNonRetryable(
+        new Error(
+          safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure)}`
+        )
       );
-      // Other reasons may read as a permission still spreading, which has its own wait above.
-      throw isThrottleRefusal(error) ? error : markNonRetryable(error);
     }
     await pause(delay, session);
   }

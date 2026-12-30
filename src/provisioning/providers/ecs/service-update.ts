@@ -27,6 +27,7 @@ import {
   warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { markKeptRemovalRead } from './service-readback.js';
 import { readConfigString } from '../../config-shape.js';
@@ -678,8 +679,9 @@ async function liveControllerIsCodeDeploy(
   service: string
 ): Promise<boolean> {
   try {
-    const response = await client.send(
-      new DescribeServicesCommand({ cluster, services: [service] })
+    const response = await withGuardReadRetry(
+      () => client.send(new DescribeServicesCommand({ cluster, services: [service] })),
+      service
     );
     return response.services?.[0]?.deploymentController?.type === 'CODE_DEPLOY';
   } catch {
