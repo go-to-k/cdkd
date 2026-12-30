@@ -7,6 +7,7 @@ import {
   holdsMaskLeaf,
   mayOpenPublicReference,
   mentionsMask,
+  readsMaskInBase64,
   opensDynamicReferenceTo,
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
@@ -133,6 +134,7 @@ export async function maskUnmovedRedactionMasks(
     if (
       unprovable &&
       !mentionsMask(desired[key]) &&
+      !readsMaskInBase64(current[key], desired[key], rawDesired[key]) &&
       (dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 ||
         holdsNoEchoLeafAt(record, key))
     ) {
