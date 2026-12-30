@@ -373,7 +373,7 @@ getatt-rds-docdb-attributes	2026-12-15T06:00:52Z	PASS	1227	verify.sh	915a62e9a a
 getatt-vpc-managed-policy	2026-11-29T15:53:17Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep
 getstackoutput-crossregion	2026-12-24T18:24:38Z	PASS	502	verify.sh	PR 9192 at a0da593a62: rc ok, orph clean
 global-cluster-and-force-options	2026-12-22T14:05:10Z	PASS	1307	verify.sh	sha 0606e1969; rc ok, orph clean; needs WorkspacesInstances SLR (created for run, deleted after; first try rc=1 without it)
-globalaccelerator-list-order	2026-12-30T19:35:51Z	PASS	461	verify.sh	rc ok, orph clean, us-east-1
+globalaccelerator-list-order	2026-12-30T21:37:34Z	PASS	442	verify.sh	rc ok, orph clean, us-east-1
 globaltable-absent-billing-mode	2026-12-22T21:12:54Z	PASS	3241	verify.sh	PR 8933 at b05ca18c4; rc ok, orph clean; us-east-1 + us-west-2; phases 7f-7i first pass
 globaltable-delete-protection-preflight	2026-12-23T05:55:04Z	PASS	501	verify.sh	PR 8979 at c74010bd; rc ok, orph clean; own bucket
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep

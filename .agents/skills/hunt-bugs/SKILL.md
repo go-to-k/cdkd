@@ -159,8 +159,9 @@ with a CloudFormation A/B stack.
 ### 5. Destroy + verify zero orphans — non-negotiable
 
 Destroy **every** stack, consumers before producers,
-(`node dist/cli.js destroy <Stack> --state-bucket <bucket> --force`), verify
-nothing leaked, then clear the sentinel:
+(`node dist/cli.js destroy <Stack> -a <cdk.out that defines it> --state-bucket
+<bucket> --force`: a stack the app does not define is skipped with exit 0),
+verify nothing leaked, then clear the sentinel:
 ```bash
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
