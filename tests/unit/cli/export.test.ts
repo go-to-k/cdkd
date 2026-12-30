@@ -849,23 +849,23 @@ describe('splitCompositePhysicalId', () => {
     // comes from state.properties. Overlay excludes IntegrationId (not a
     // Property of the type — AWS-generated).
     expect(
-      splitCompositePhysicalId('AWS::ApiGatewayV2::Integration', 'integ-abc123', {
-        ApiId: 'api-xyz',
+      splitCompositePhysicalId('AWS::ApiGatewayV2::Integration', 'integabc123', {
+        ApiId: 'apixyz',
       })
     ).toEqual({
-      resourceIdentifier: { ApiId: 'api-xyz', IntegrationId: 'integ-abc123' },
-      propertiesOverlay: { ApiId: 'api-xyz' },
+      resourceIdentifier: { ApiId: 'apixyz', IntegrationId: 'integabc123' },
+      propertiesOverlay: { ApiId: 'apixyz' },
     });
   });
 
   it('parses AWS::ApiGatewayV2::Route with ApiId from properties (narrow overlay)', () => {
     expect(
-      splitCompositePhysicalId('AWS::ApiGatewayV2::Route', 'route-def456', {
-        ApiId: 'api-xyz',
+      splitCompositePhysicalId('AWS::ApiGatewayV2::Route', 'routedef456', {
+        ApiId: 'apixyz',
       })
     ).toEqual({
-      resourceIdentifier: { ApiId: 'api-xyz', RouteId: 'route-def456' },
-      propertiesOverlay: { ApiId: 'api-xyz' },
+      resourceIdentifier: { ApiId: 'apixyz', RouteId: 'routedef456' },
+      propertiesOverlay: { ApiId: 'apixyz' },
     });
   });
 

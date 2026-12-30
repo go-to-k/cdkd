@@ -518,6 +518,7 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
       expect(previous).toEqual([]);
       expect(saved).toBeUndefined();
       expect(logLines.join('\n')).toContain('no journal access');
+      expect(logLines.join('\n')).toContain('nothing was sent: the rollback journal could not be read');
     });
   });
 
@@ -714,5 +715,130 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
       ['--revert', '--yes']
     );
     expect(saved?.resources['Drifted']).not.toHaveProperty('unsettledItems');
+  });
+
+  it('--revert still removes a member someone added by hand, and settles over a kept one (go-to-k/cdkd#9794)', async () => {
+    const bag = (Mode: string, more: Record<string, unknown> = {}, item: Record<string, unknown> = {}) => ({
+      Config: { Mode, List: [{ Id: '1', ...item }], ...more },
+    });
+    let live = bag('b', { ByHand: 'x' }, { Kept: 'k' });
+    const previous: unknown[] = [];
+    const { saved } = await runDrift(
+      stateWith({
+        drifted: {
+          properties: bag('a'),
+          observedProperties: bag('a'),
+          unsettledProperties: ['Config'],
+        },
+      }),
+      ['--revert', '--yes'],
+      undefined,
+      undefined,
+      true,
+      {
+        readUnsettled: undefined,
+        readCurrentState: async (id: string) =>
+          id === 'drifted' ? structuredClone(live) : { DeliveryStreamName: id, DeliveryStreamType: 'DirectPut' },
+        update: async (...sent: unknown[]) => {
+          previous.push(sent[4]);
+          live = bag('a', {}, { Kept: 'k' });
+          return {
+            physicalId: 'drifted',
+            wasReplaced: false,
+            keptMembers: [{ path: ['Config', 'List', 0, 'Kept'], value: 'k' }],
+          };
+        },
+      }
+    );
+    expect(previous).toHaveLength(1);
+    expect(previous[0]).toMatchObject({ Config: { ByHand: 'x' } });
+    expect(saved?.resources['Drifted']).toBeDefined();
+    expect(saved?.resources['Drifted']?.unsettledProperties).toBeUndefined();
+  });
+
+  it.each([
+    ['a failed update set', true, ['Auth']],
+    ['no failed update set', false, undefined],
+  ])('--revert over a kept value %s (go-to-k/cdkd#9794)', async (_name, isFailed, left) => {
+    const type = 'AWS::RDS::DBProxy';
+    const auth = (IAMAuth: string, more: Record<string, unknown> = {}) => ({
+      Auth: [{ SecretArn: 's', IAMAuth, ...more }],
+    });
+    const properties = auth('DISABLED');
+    let live = auth('REQUIRED', { Description: 'd' });
+    mockLoadJournal.mockResolvedValue({
+      segments: [
+        {
+          operations: [],
+          failedOperations: [
+            {
+              logicalId: 'Drifted',
+              changeType: 'UPDATE',
+              resourceType: type,
+              physicalId: 'drifted',
+              previousState: { physicalId: 'drifted', resourceType: type, properties },
+              ownUpdateMarked: true,
+              attemptedProperties: isFailed ? live : auth('REQUIRED'),
+            },
+          ],
+        },
+      ],
+    });
+    const drifted = { resourceType: type, properties, observedProperties: properties, unsettledProperties: ['Auth'] };
+    const { saved } = await runDrift(stateWith({ drifted }), ['--revert', '--yes'], undefined, undefined, true, {
+      readUnsettled: undefined,
+      readCurrentState: async (id: string) =>
+        id === 'drifted' ? structuredClone(live) : { DeliveryStreamName: id, DeliveryStreamType: 'DirectPut' },
+      update: async () => {
+        live = auth('DISABLED', { Description: 'd' });
+        return { physicalId: 'drifted', wasReplaced: false, keptMembers: [{ path: ['Auth', 0, 'Description'] }] };
+      },
+    });
+    mockLoadJournal.mockResolvedValue(null);
+    // A revert that settles nothing saves nothing: the mark and the journal stay.
+    expect(saved === undefined).toBe(isFailed);
+    expect((saved ?? stateWith({ drifted })).resources['Drifted']?.unsettledProperties).toEqual(left);
+  });
+
+  it('--revert of a kept position reads no journal on the Cloud Control route (go-to-k/cdkd#9794)', async () => {
+    mockLoadJournal.mockClear();
+    const type = 'AWS::RDS::DBProxy';
+    const properties = { Auth: [{ SecretArn: 's', IAMAuth: 'DISABLED' }] };
+    const drifted = {
+      resourceType: type,
+      provisionedBy: 'cc-api' as const,
+      properties,
+      observedProperties: properties,
+      unsettledProperties: ['Auth'],
+    };
+    const { updates } = await runDrift(stateWith({ drifted }), ['--revert', '--yes'], undefined, undefined, true, {
+      readUnsettled: undefined,
+      readCurrentState: async (id: string) =>
+        id === 'drifted'
+          ? { Auth: [{ SecretArn: 's', IAMAuth: 'REQUIRED' }] }
+          : { DeliveryStreamName: id, DeliveryStreamType: 'DirectPut' },
+    });
+    expect(updates).toBe(1);
+    expect(mockLoadJournal).not.toHaveBeenCalled();
+  });
+
+  it('--revert of a kept position sends nothing when the journal cannot be read (go-to-k/cdkd#9794)', async () => {
+    mockLoadJournal.mockRejectedValueOnce(new Error('no journal access'));
+    const properties = { Auth: [{ SecretArn: 's', IAMAuth: 'DISABLED' }] };
+    const drifted = {
+      resourceType: 'AWS::RDS::DBProxy',
+      properties,
+      observedProperties: properties,
+      unsettledProperties: ['Auth'],
+    };
+    const { updates, saved } = await runDrift(stateWith({ drifted }), ['--revert', '--yes'], undefined, undefined, true, {
+      readUnsettled: undefined,
+      readCurrentState: async (id: string) =>
+        id === 'drifted'
+          ? { Auth: [{ SecretArn: 's', IAMAuth: 'REQUIRED' }] }
+          : { DeliveryStreamName: id, DeliveryStreamType: 'DirectPut' },
+    });
+    expect(updates).toBe(0);
+    expect(saved).toBeUndefined();
   });
 });

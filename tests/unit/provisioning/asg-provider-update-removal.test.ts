@@ -678,3 +678,29 @@ describe('ASGProvider update — zone members from a readback or state record (i
     expect(input['AvailabilityZoneIds']).toEqual(['use1-az1', 'use1-az2']);
   });
 });
+
+it('reports the lifecycle hook settings it leaves alone (#9794)', async () => {
+  const hook = {
+    LifecycleHookName: 'h',
+    LifecycleTransition: 'autoscaling:EC2_INSTANCE_LAUNCHING',
+    DefaultResult: 'CONTINUE',
+    NotificationTargetARN: 'arn:aws:sns:us-east-1:123456789012:t',
+    RoleARN: 'arn:aws:iam::123456789012:role/r',
+  };
+  const bag = (entry: Record<string, unknown>) => ({
+    MinSize: '0',
+    MaxSize: '0',
+    LifecycleHookSpecificationList: [entry],
+  });
+  const result = await new ASGProvider().update(
+    'Asg',
+    ASG_NAME,
+    RESOURCE_TYPE,
+    bag(hook),
+    bag({ ...hook, HeartbeatTimeout: 60, NotificationMetadata: 'm' })
+  );
+  expect(result.keptMembers).toEqual([
+    { path: ['LifecycleHookSpecificationList', 0, 'HeartbeatTimeout'] },
+    { path: ['LifecycleHookSpecificationList', 0, 'NotificationMetadata'] },
+  ]);
+});

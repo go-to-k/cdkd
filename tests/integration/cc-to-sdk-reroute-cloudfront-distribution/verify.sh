@@ -325,9 +325,86 @@ assert_layer "phase 7 (rollback replay)" sdk
 [ "$(record '.physicalId')" = "${P2}" ] || { echo "FAIL: phase 7: the rollback changed ${ID_SUBJECT}'s id" >&2; exit 1; }
 printf '%s' "${STATE_JSON}" | jq -e '.resources | has("FailQueue") | not' >/dev/null ||
   { echo "FAIL: phase 7: state records the queue CreateQueue refused" >&2; exit 1; }
+[ "$(record '.unsettledProperties // [] | length')" = "0" ] || {
+  echo "FAIL: phase 7: the rollback left ${ID_SUBJECT} unsettled: $(record '.unsettledProperties | tojson')" >&2
+  exit 1
+}
 echo "    OK: the rollback restored ${ID_SUBJECT}'s origin TLS set ${PRE_TLS}"
 
-echo "==> Phase 8: Destroy on the flipped record + gone-probe"
+echo "==> Phase 8: OriginSSLProtocols dropped from the template stays, settles, and is not sent again"
+live_config() { # usage: live_config <distributionId>  -> {etag, http, ipv6, tls}
+  aws cloudfront get-distribution-config --id "$1" --output json | jq -c '{etag: .ETag,
+    http: .DistributionConfig.HttpVersion, ipv6: .DistributionConfig.IsIPV6Enabled,
+    tls: .DistributionConfig.Origins.Items[0].CustomOriginConfig.OriginSslProtocols.Items}'
+}
+deploy_settled() { # usage: deploy_settled <phase> <label>  -> output in DEPLOY_PLAIN
+  local out
+  out=$(env CDKD_TEST_PHASE="$1" \
+    node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee /dev/stderr)
+  DEPLOY_PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' <<<"${out}")
+  load_state
+  [ "$(record '.unsettledProperties // [] | length')" = "0" ] || {
+    echo "FAIL: $2: ${ID_SUBJECT} is left unsettled: $(record '.unsettledProperties | tojson')" >&2
+    exit 1
+  }
+}
+deploy_settled tls "phase 8 (declared)"
+TLS_BEFORE=$(live_config "${P2}") || { echo "FAIL: phase 8: cannot read ${ID_SUBJECT}'s configuration" >&2; exit 1; }
+[ "$(jq -c '.tls' <<<"${TLS_BEFORE}")" = '["TLSv1.2"]' ] || {
+  echo "FAIL: phase 8 precondition: the declared OriginSSLProtocols are not live: ${TLS_BEFORE}" >&2
+  exit 1
+}
+deploy_settled untls "phase 8 (removed)"
+grep -qF "keeping the live value" <<<"${DEPLOY_PLAIN}" || {
+  echo "FAIL: phase 8: the deploy did not say that it keeps the removed OriginSSLProtocols" >&2
+  exit 1
+}
+# Let the read catch up, so that the next comparison sees no late change. The kept configuration may
+# also leave the ETag as it was.
+for _ in 1 2 3 4 5; do
+  [ "$(live_config "${P2}" | jq -r '.etag')" = "$(jq -r '.etag' <<<"${TLS_BEFORE}")" ] || break
+  sleep 3
+done
+TLS_KEPT=$(live_config "${P2}") || { echo "FAIL: phase 8: cannot read ${ID_SUBJECT}'s configuration after the removal" >&2; exit 1; }
+[ "$(jq -c 'del(.etag)' <<<"${TLS_KEPT}")" = "$(jq -c 'del(.etag)' <<<"${TLS_BEFORE}")" ] || {
+  echo "FAIL: phase 8: the removal changed ${TLS_BEFORE} to ${TLS_KEPT}" >&2
+  exit 1
+}
+run_drift
+[ "$(drift_bucket)" = "clean" ] && [ "${DRIFT_RC}" -eq 0 ] ||
+  drift_fail "phase 8: cdkd drift is not clean after the removal (rc=${DRIFT_RC})"
+deploy_settled untls "phase 8 (same template)"
+TLS_AGAIN=$(live_config "${P2}") || { echo "FAIL: phase 8: cannot read ${ID_SUBJECT}'s configuration after the third deploy" >&2; exit 1; }
+[ "${TLS_AGAIN}" = "${TLS_KEPT}" ] || {
+  echo "FAIL: phase 8: a deploy of an unchanged template updated ${ID_SUBJECT}: ${TLS_KEPT} -> ${TLS_AGAIN}" >&2
+  exit 1
+}
+echo "    OK: ${ID_SUBJECT} kept ${TLS_KEPT}, settled, and an unchanged deploy sent nothing"
+
+SEEDED=$(jq --arg id "${ID_SUBJECT}" '.resources[$id].unsettledProperties = ["DistributionConfig"]' <<<"${STATE_JSON}")
+aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --content-type application/json <<<"${SEEDED}" >/dev/null
+load_state
+[ "$(record '.unsettledProperties | tojson')" = '["DistributionConfig"]' ] || {
+  echo "FAIL: phase 8: the seeded record does not name DistributionConfig unsettled" >&2
+  exit 1
+}
+deploy_settled untls "phase 8 (re-send)"
+grep -qE "${ID_SUBJECT}.*updated" <<<"${DEPLOY_PLAIN}" || {
+  echo "FAIL: phase 8 precondition: the deploy did not send the unsettled ${ID_SUBJECT} again" >&2
+  exit 1
+}
+if grep -qE "IPV6Enabled|HttpVersion|Staging" <<<"${DEPLOY_PLAIN}"; then
+  echo "FAIL: phase 8: the re-send treats a setting only CloudFront filled in as removed" >&2
+  exit 1
+fi
+TLS_RESENT=$(live_config "${P2}") || { echo "FAIL: phase 8: cannot read ${ID_SUBJECT}'s configuration after the re-send" >&2; exit 1; }
+[ "$(jq -c 'del(.etag)' <<<"${TLS_RESENT}")" = "$(jq -c 'del(.etag)' <<<"${TLS_BEFORE}")" ] || {
+  echo "FAIL: phase 8: the re-send changed ${TLS_BEFORE} to ${TLS_RESENT}" >&2
+  exit 1
+}
+echo "    OK: a re-send of an unsettled ${ID_SUBJECT} reset nothing CloudFront filled in"
+
+echo "==> Phase 9: Destroy on the flipped record + gone-probe"
 DESTROY_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee /dev/stderr)
 DESTROY_PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' <<<"${DESTROY_OUT}")
 grep -qF "${ID_SUBJECT} (${TYPE})" <<<"${DESTROY_PLAIN}" || {
