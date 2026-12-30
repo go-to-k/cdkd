@@ -42,7 +42,7 @@ paths:
 
 - **types/rollback-journal.ts** — journal types, `parseRollbackJournal`,
   `UnknownRollbackJournalVersionError`
-  (#1183); `leftLiveReads` lives in `types/rollback-journal-left-live-reads.ts`, a union-only merge. The journal is a
+  (#1183); `leftLiveReads` and a segment's `leftLiveCopies` (#9767) live in `types/rollback-journal-left-live-reads.ts`, union-only merges. The journal is a
   SIBLING of `state.json` at `{prefix}/{stack}/{region}/rollback-journal.json`,
   NOT part of the state schema (its own `journalVersion`). It goes through `S3StateBackend.*RollbackJournal`,
   and `deleteState` deletes it before the record, fail-closed. `create-tokens.json` is the second
