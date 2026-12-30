@@ -89,6 +89,7 @@ import {
   withoutUnchangedClusterKeys,
 } from './cluster-managed-member-keys.js';
 import { deferReadiness } from '../../deferred-readiness.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateDBInstance(
   this: RDSProvider,
@@ -432,7 +433,10 @@ export async function updateDBInstance(
           return undefined;
         }
       );
-      zoneKept = liveZone === desiredZone;
+      // A failed update cannot have moved the instance, so its revert keeps the zone on no answer.
+      zoneKept =
+        liveZone === desiredZone ||
+        (liveZoneRead === 'unreadable' && context?.previousIsAttempted !== undefined);
     }
     if (!zoneKept && context?.replayingState !== true) {
       throw new ResourceUpdateNotSupportedError(
@@ -771,6 +775,7 @@ export async function updateDBInstance(
     return {
       physicalId,
       wasReplaced: false,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
       attributes: withoutUnappliedMovedAttributes(
         dbInstanceAttributes(described, { settled: !noWait }),
         unapplied

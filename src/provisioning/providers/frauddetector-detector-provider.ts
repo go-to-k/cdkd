@@ -90,6 +90,7 @@ import type {
   UpdateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { keptFields } from '../kept-list-members.js';
 
 const TAKEN =
   'another caller created a detector with this DetectorId during the create; it was left in place';
@@ -520,6 +521,7 @@ export class FraudDetectorDetectorProvider implements ResourceProvider {
         attributes,
         // The record holds them now.
         leftUnsettledItems: { [CREATED_PATH]: [] },
+        ...keptFields(resourceType, properties),
       };
     } catch (error) {
       let left = [...attempts.keys()];

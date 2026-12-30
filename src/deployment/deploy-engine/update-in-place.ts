@@ -312,6 +312,7 @@ export async function updateInPlace(
     ccBaseline: ccBaselineOf(currentResource),
   };
   const sentByFailedUpdates = engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [];
+  let shownBefore: Record<string, unknown> | undefined;
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
     names: unsettled,
@@ -319,6 +320,8 @@ export async function updateInPlace(
     previous: previousForUpdate,
     desired: updateProps,
     attemptedItems: unsettledItems,
+    observed: currentResource.observedProperties,
+    onShown: (shown) => (shownBefore = shown),
     warn: (message) => engine.logger.warn(message),
   });
   if (unsettled.has('Tags')) {
@@ -638,15 +641,21 @@ export async function updateInPlace(
     }
   }
 
-  const { kept: stillUnsettled, heldItems } = result.wasReplaced
+  const {
+    kept: stillUnsettled,
+    heldItems,
+    ...reported
+  } = result.wasReplaced
     ? { kept: [], heldItems: new Map<string, ReadonlySet<string>>() }
     : await unsettledAfterUpdateWithItems({
         ...unsettledIdentity,
         names: namesToConfirm(unsettled, result),
         desired: updateProps,
         attemptedItems: unsettledItems,
-        baseline: deployedBaseline(currentResource, updateProps, previousSettled),
+        baseline: deployedBaseline(currentResource, updateProps, shownBefore ?? previousSettled),
         heldNames: result.heldNames,
+        keptMembers: result.keptMembers,
+        sent: sentByFailedUpdates,
       });
   if (stillUnsettled.length > 0) {
     engine.logger.warn(
@@ -866,7 +875,7 @@ export async function updateInPlace(
       },
       updateSecrets,
       undefined,
-      ownWriteSentOf(result, currentResource, tagSends)
+      ownWriteSentOf({ ...result, ...reported }, currentResource, tagSends)
     );
   }
 

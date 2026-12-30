@@ -22,6 +22,7 @@ import {
   removalWarnings,
 } from './shared.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateCacheCluster(
   this: ElastiCacheProvider,
@@ -135,6 +136,7 @@ export async function updateCacheCluster(
       physicalId,
       wasReplaced: false,
       attributes,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
     };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;

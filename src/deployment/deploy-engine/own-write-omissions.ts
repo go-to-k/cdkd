@@ -4,6 +4,7 @@
  */
 import type { ResourceState } from '../../types/state.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
+import type { FailedPosition, KeptMember } from '../kept-members.js';
 
 export interface OwnWriteSent {
   readonly sent: readonly string[];
@@ -11,6 +12,8 @@ export interface OwnWriteSent {
   readonly inPlace?: true;
   readonly tagSends?: readonly TagSend[] | undefined;
   readonly leftOut?: readonly string[] | undefined;
+  readonly keptMembers?: readonly KeptMember[] | undefined;
+  readonly failed?: readonly FailedPosition[] | undefined;
 }
 
 export function readModelOmittedKeys(
@@ -28,6 +31,8 @@ export function ownWriteSentOf(
   result: {
     readonly sentTopLevelKeys?: readonly string[];
     readonly leftOutProperties?: readonly string[];
+    readonly keptMembers?: readonly KeptMember[] | undefined;
+    readonly failed?: readonly FailedPosition[] | undefined;
     readonly wasReplaced?: boolean;
   },
   record?: Pick<ResourceState, 'ccReadModelOmittedKeys'>,
@@ -43,5 +48,7 @@ export function ownWriteSentOf(
     inPlace: true,
     ...(tagSends !== undefined && { tagSends }),
     leftOut: result.leftOutProperties,
+    ...(result.keptMembers !== undefined && { keptMembers: result.keptMembers }),
+    failed: result.failed,
   };
 }

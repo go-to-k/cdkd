@@ -146,6 +146,7 @@ export async function update(
       context?.replayingState === true
         ? {
             restoredObservedProperties: context.restoredObservedProperties,
+            previousIsAttempted: context.previousIsAttempted !== undefined,
             warn: (message: string): void => log.warn(message),
           }
         : undefined
@@ -309,7 +310,8 @@ export async function applyUpdate(
     ] as import('@aws-sdk/client-lambda').ScalingConfig;
   const documentDb = documentDbConfigForUpdate(
     properties['DocumentDBEventSourceConfig'],
-    previousProperties['DocumentDBEventSourceConfig']
+    previousProperties['DocumentDBEventSourceConfig'],
+    replay?.previousIsAttempted === true
   );
   if (documentDb.send !== undefined)
     updateParams.DocumentDBEventSourceConfig =

@@ -27,6 +27,7 @@ import {
   RETAIN_REMOVED_ATTRIBUTE,
   LOG_DELIVERY_ATTRIBUTE,
 } from './shared.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateLoadBalancer(
   this: ELBv2Provider,
@@ -282,5 +283,5 @@ export async function updateLoadBalancer(
     maskSecrets
   );
 
-  return { physicalId, wasReplaced: false };
+  return { physicalId, wasReplaced: false, ...keptFields(resourceType, properties, fromReadback) };
 }

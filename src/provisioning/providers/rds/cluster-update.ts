@@ -32,6 +32,7 @@ import {
   serverlessV2ScalingToSend,
   clusterModifyBackfillMembers,
   clusterModifyMultiAzMembers,
+  withHeldStorage,
   multiAzAppliedProbe,
   clusterSizeValue,
   usableClusterSize,
@@ -93,6 +94,7 @@ import {
   refuseUnrestorableRevert,
 } from './cluster-revert-refusals.js';
 import { refuseManagedPasswordOffRevert } from './instance-revert-refusals.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateDBCluster(
   this: RDSProvider,
@@ -128,6 +130,7 @@ export async function updateDBCluster(
       safeMsg`DBCluster ${logicalId}: drift --revert does not turn the Data API (EnableHttpEndpoint) back on, because the template does not declare EnableHttpEndpoint: true; declare it and deploy, or turn the Data API on with aws rds enable-http-endpoint`
     );
   }
+  let heldProperties = previousProperties;
   const skippedKeys: Array<readonly [string, (value: unknown) => boolean]> =
     httpEndpointAction === 'skip' || httpEndpointAction === 'withheld'
       ? [['EnableHttpEndpoint', usableHttpEndpoint]]
@@ -400,9 +403,18 @@ export async function updateDBCluster(
       previousProperties,
       context
     );
+    heldProperties = await withHeldStorage(properties, previousProperties, context, async () => {
+      const cluster = await this.describeDBCluster(physicalId);
+      return (
+        Math.max(
+          cluster?.AllocatedStorage ?? 0,
+          cluster?.PendingModifiedValues?.AllocatedStorage ?? 0
+        ) || undefined
+      );
+    });
     const multiAzMembers = clusterModifyMultiAzMembers(
       properties,
-      previousProperties,
+      heldProperties,
       context,
       (desired, previous) => {
         this.logger.warn(
@@ -695,6 +707,7 @@ export async function updateDBCluster(
     return {
       physicalId,
       wasReplaced: false,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
       attributes: dbClusterAttributes(described, {
         // Under --no-wait the describe can still read the old port, so record the sent one.
         port: noWait && portChanged ? portToSend : undefined,
@@ -702,7 +715,7 @@ export async function updateDBCluster(
         expressWriterId: recordedExpressWriterId(context?.recordedAttributes),
       }),
       ...(skippedKeys.length > 0 && {
-        effectiveProperties: withPreviousValues(properties, previousProperties, skippedKeys),
+        effectiveProperties: withPreviousValues(properties, heldProperties, skippedKeys),
       }),
     };
   } catch (error) {

@@ -326,6 +326,7 @@ const REVIEWED_READS = new Set<string>([
   'unchangedBehindSecretReference',
   'view.update',
   'liveControllerIsCodeDeploy',
+  'planSchemaAgainstPool.call',
 ]);
 
 const UNSENT: Array<[string, Case]> = [

@@ -76,13 +76,14 @@ describe('ECS Cluster update: a declared empty ClusterSettings is kept as CloudF
   });
 
   it('sends no UpdateCluster when the template declares ClusterSettings: []', async () => {
-    await provider.update(
+    const result = await provider.update(
       'C',
       NAME,
       TYPE,
       { ClusterName: NAME, ClusterSettings: [] },
       { ClusterName: NAME, ClusterSettings: INSIGHTS }
     );
+    expect(result.keptMembers).toEqual([{ path: ['ClusterSettings'] }]);
     expect(updateCalls()).toEqual([]);
   });
 
@@ -130,7 +131,7 @@ describe('ECS Cluster update: a declared empty ClusterSettings is kept as CloudF
   });
 
   it('restores the snapshot on a rollback revert whose record declares []', async () => {
-    await provider.update(
+    const result = await provider.update(
       'C',
       NAME,
       TYPE,
@@ -141,6 +142,8 @@ describe('ECS Cluster update: a declared empty ClusterSettings is kept as CloudF
         restoredObservedProperties: { ClusterName: NAME, ClusterSettings: INSIGHTS },
       }
     );
+    // The restored settings have to show, so nothing is reported as kept (#9794).
+    expect(result.keptMembers).toBeUndefined();
     const calls = updateCalls();
     expect(calls).toHaveLength(1);
     expect(calls[0]!.input).toEqual({
@@ -167,7 +170,7 @@ describe('ECS Cluster update: a declared empty ClusterSettings is kept as CloudF
   });
 
   it('still resets on a drift revert, where [] is what AWS read', async () => {
-    await provider.update(
+    const result = await provider.update(
       'C',
       NAME,
       TYPE,
@@ -175,6 +178,7 @@ describe('ECS Cluster update: a declared empty ClusterSettings is kept as CloudF
       { ClusterName: NAME, ClusterSettings: INSIGHTS },
       { desiredFromAwsReadback: true }
     );
+    expect(result.keptMembers).toBeUndefined();
     const calls = updateCalls();
     expect(calls).toHaveLength(1);
     expect(calls[0]!.input).toEqual({ cluster: NAME, settings: [] });

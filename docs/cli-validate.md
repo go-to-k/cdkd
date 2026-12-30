@@ -9,7 +9,9 @@ description: "Report the problems that would stop a cdkd deploy in one run: CDK 
 all its stacks, in one run. It is cdkd's counterpart of `cdk validate`.
 
 > [!IMPORTANT]
-> **Experimental.** From v1.0.0, an experimental feature is outside the
+> **Experimental.** `cdkd validate` follows `cdk validate`, and the AWS CDK CLI
+> still marks that command unstable, so cdkd changes with it. From v1.0.0, an
+> experimental feature is outside the
 > [Compatibility Promise](public-contract.md#experimental-features): a minor
 > release can change or remove it, and the release notes call that out.
 

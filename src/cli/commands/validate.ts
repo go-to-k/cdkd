@@ -483,8 +483,8 @@ function report(
 export function createValidateCommand(): Command {
   const cmd = new Command('validate')
     .description(
-      'Report the problems that would stop a deploy of the app: validation plugins, construct ' +
-        "annotations and cdkd's own checks. Changes nothing in AWS (experimental)"
+      'Experimental. Report the problems that would stop a deploy of the app: validation plugins, ' +
+        "construct annotations and cdkd's own checks. Changes nothing in AWS"
     )
     .argument(
       '[stacks...]',

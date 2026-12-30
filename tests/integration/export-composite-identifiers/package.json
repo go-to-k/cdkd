@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-export-composite-identifiers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS integ test for `cdkd export` over resources CloudFormation identifies by several fields: an ECS service, a web ACL, a metric filter, Cognito federation and others",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1135.1",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
