@@ -3264,6 +3264,11 @@
       ]
     },
     {
+      "name": "macro-include-asset",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "microservices",
       "annotated": true,
       "scenarios": [
@@ -6016,6 +6021,7 @@
     "logs-loggroup-fix-forward-orphan",
     "logs-resource-policy-drift-order",
     "lost-child-after-failed-deploy",
+    "macro-include-asset",
     "neptune-cluster-port",
     "neptune-fix-forward-orphan",
     "neptune-restore",
