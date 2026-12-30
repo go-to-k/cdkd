@@ -35,6 +35,7 @@ import type { DiffCalculator } from '../analyzer/diff-calculator.js';
 import { ProviderRegistry } from '../provisioning/provider-registry.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
 import { withRetry, type RetryLogger } from './retry.js';
+import { endingReleaseWaits } from './dependent-release-wait.js';
 import { replaysAmbiguousCreate, replaysCreatedResource } from './idempotent-create.js';
 import { maskingRetryLogger } from './masking-retry-logger.js';
 import {
@@ -577,7 +578,9 @@ export class DeployEngine {
     if (provider?.disableOuterRetry) {
       return operation();
     }
-    return withRetry(operation, logicalId, {
+    const isInterrupted = (): boolean =>
+      interruptOnlyByUser === true ? this.userInterrupted : this.interrupted;
+    return withRetry(() => endingReleaseWaits(isInterrupted, operation), logicalId, {
       stopAtResourceDeadline: true,
       ...(maxRetries !== undefined && { maxRetries }),
       freshPrincipalAtMs: (options) =>
@@ -595,7 +598,7 @@ export class DeployEngine {
         replayCreatedResource: true,
       }),
       logger: this.maskingRetryLogger(logicalId),
-      isInterrupted: () => (interruptOnlyByUser === true ? this.userInterrupted : this.interrupted),
+      isInterrupted,
       onInterrupted: () =>
         new InterruptedError(
           interruptOnlyByUser === true ? 'user' : (this.interruptCause ?? 'user')

@@ -477,7 +477,7 @@ legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; 
 legacy-synthesizer-assets	2026-12-24T02:04:00Z	PASS	85	verify.sh	#9072 us-east-1; rc 0, orph clean
 lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 list-parameters	2026-12-26T18:27:06Z	PASS	130	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
-listener-cert-vgw-propagation	2026-12-29T20:35:38Z	PASS	481	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
+listener-cert-vgw-propagation	2026-12-30T13:33:56Z	PASS	826	verify.sh	PR 9831 at 9431f5cb2b (#9820): rc ok, orph clean
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump

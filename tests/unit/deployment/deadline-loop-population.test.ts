@@ -232,6 +232,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the resend of the route settings a drift revert just deleted',
   },
+  'src/deployment/dependent-release-wait.ts': {
+    count: 1,
+    reason: 'the resend after deadlineRetrySleep, which ends the loop at the deadline',
+  },
   'src/deployment/deploy-engine/create-over-leftover.ts': {
     count: 1,
     reason: 'the resend after sleepWithinDeadline, which ends the loop at the deadline',
