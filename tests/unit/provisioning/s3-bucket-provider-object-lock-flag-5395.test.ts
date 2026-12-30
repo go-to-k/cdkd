@@ -483,6 +483,12 @@ describe('the revert of a failed update that adds Object Lock or notifications (
         (cmd as { input: { NotificationConfiguration: unknown } }).input.NotificationConfiguration
     );
     expect(configs).toEqual(puts === LEFT ? [] : [puts]);
+    // A hand-made target may be gone, and S3 checks every one in the put.
+    const kept = puts !== LEFT && Object.keys(puts as object).length > 0;
+    const skips = sent('PutBucketNotificationConfigurationCommand').map(
+      (cmd) => (cmd as { input: Record<string, unknown> }).input['SkipDestinationValidation']
+    );
+    if (kept) expect(skips).toEqual([true]);
     expect(warnings().includes('is left as it is')).toBe(puts === LEFT);
   });
 

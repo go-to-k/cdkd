@@ -62,6 +62,10 @@ import {
   isPlainObject,
 } from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import {
+  parseNotificationConfiguration,
+  sendNotificationConfiguration,
+} from './apply-notification-analytics.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   effectiveAnalyticsItem,
@@ -339,9 +343,14 @@ async function withHeldSubConfigs(
       if (others.kept > 0) {
         delete held['NotificationConfiguration'];
         // The put replaces the whole configuration, so send back what the update did not declare.
-        if (others.dropped > 0)
-          await this.applyNotificationConfiguration(bucketName, others.config);
-        else {
+        if (others.dropped > 0) {
+          const config = parseNotificationConfiguration(others.config);
+          // S3 checks every target in a put, and one made by hand may be gone since.
+          await sendNotificationConfiguration.call(this, bucketName, {
+            ...config!,
+            SkipDestinationValidation: true,
+          });
+        } else {
           leftAsItIs('notification configuration', 'has no entry the failed update declared');
         }
       }
