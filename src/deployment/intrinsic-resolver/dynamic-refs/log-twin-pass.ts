@@ -38,7 +38,11 @@ import { classifyReplaySecretRegion } from '../../secret-region-classification.j
 import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
 
 import { applyReferenceTrim } from '../../trimmed-references.js';
-import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
+import {
+  resolveSSMReference,
+  resolveSecretsManagerReference,
+  writtenVersionReadBy,
+} from '../dynamic-ref-lookups.js';
 import { pinSecretVerdict } from '../cross-stack.js';
 import {
   abandonedUnit,
@@ -259,6 +263,11 @@ export async function resolveDynamicReferencesWithLogTwin(
         dynamicReferenceCacheKey = injectiveKey(credentialKey, fullMatch, pin);
         cached =
           resolver.dynamicReferenceCache.cachedDynamicReferences.get(dynamicReferenceCacheKey);
+      }
+      if (cached && pin === undefined && service === 'secretsmanager') {
+        const written = writtenVersionReadBy(inner);
+        // Cached before this process wrote the secret again.
+        if (written !== undefined && cached.version !== written) cached = undefined;
       }
       if (cached) {
         // Trust only `cached.secret`, not the global verdict store: another region's verdict would

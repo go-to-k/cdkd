@@ -11,6 +11,7 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import { clearTagWrites, recordTagWrite } from '../../tags-own-write-baseline.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { noteWrittenSecretVersion } from '../../secret-written-versions.js';
 
 export async function update(
   this: SecretsManagerSecretProvider,
@@ -87,7 +88,10 @@ export async function update(
     // A removed Type is not reset: CloudFormation keeps the live Type.
     if (properties['Type']) updateParams.Type = properties['Type'] as string;
 
-    await this.smClient.send(new UpdateSecretCommand(updateParams));
+    const sent = await this.smClient.send(new UpdateSecretCommand(updateParams));
+    if (secretString !== undefined) {
+      noteWrittenSecretVersion([physicalId, sent?.ARN], sent?.VersionId);
+    }
 
     const tagPlan = planTagDiff(previousProperties['Tags'], properties['Tags']);
     const tagWarning = tagPlanWarning(tagPlan, resourceType, logicalId);

@@ -15,23 +15,24 @@ import { isThrottlingError, markNonRetryable } from '../retryable-errors.js';
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { namedRequestMasks } from './stack-output.js';
+import {
+  readWrittenVersion,
+  writtenSecretVersion,
+} from '../../provisioning/secret-written-versions.js';
 
 /**
  * Secret ids may be ARNs containing `:`, so split on `:SecretString:`; match the whole-secret form
  * end-anchored, as names may contain it.
  */
-export async function resolveSecretsManagerReference(
-  resolver: IntrinsicFunctionResolver,
-  inner: string,
-  context: ResolverContext | undefined,
-  nameLogText: (name: string) => string,
-  versionOut?: { version?: string },
-  // Send only `VersionId`: a version that lost the token's stage refuses a request naming both.
-  pinVersion?: string
-): Promise<string> {
+function secretsManagerReferenceParts(inner: string): {
+  secretId: string;
+  jsonKey: string;
+  versionStage: string;
+  versionId: string;
+} {
   const afterService = inner.substring('secretsmanager:'.length);
 
-  let secretId: string;
+  let secretId = '';
   let jsonKey = '';
   let versionStage = '';
   let versionId = '';
@@ -71,10 +72,35 @@ export async function resolveSecretsManagerReference(
   } else {
     secretId = afterService;
   }
+  return { secretId, jsonKey, versionStage, versionId };
+}
 
-  if (pinVersion !== undefined) {
+/** The version this process wrote, for a reference that reads the current one. */
+export function writtenVersionReadBy(inner: string): string | undefined {
+  const { secretId, versionStage, versionId } = secretsManagerReferenceParts(inner);
+  if (secretId === '' || versionId !== '') return undefined;
+  if (versionStage !== '' && versionStage !== 'AWSCURRENT') return undefined;
+  return writtenSecretVersion(secretId);
+}
+
+export async function resolveSecretsManagerReference(
+  resolver: IntrinsicFunctionResolver,
+  inner: string,
+  context: ResolverContext | undefined,
+  nameLogText: (name: string) => string,
+  versionOut?: { version?: string },
+  // Send only `VersionId`: a version that lost the token's stage refuses a request naming both.
+  pinVersion?: string
+): Promise<string> {
+  const parts = secretsManagerReferenceParts(inner);
+  const { secretId, jsonKey } = parts;
+  let { versionStage, versionId } = parts;
+  const written = pinVersion === undefined ? writtenVersionReadBy(inner) : undefined;
+  const pinned = pinVersion ?? written;
+
+  if (pinned !== undefined) {
     versionStage = '';
-    versionId = pinVersion;
+    versionId = pinned;
   } else if (!versionStage) {
     versionStage = 'AWSCURRENT';
   }
@@ -104,7 +130,11 @@ export async function resolveSecretsManagerReference(
 
   const response = await sendWithThrottleRetry(
     resolver,
-    () => client.send(command),
+    () =>
+      readWrittenVersion(
+        () => client.send(command),
+        pinned !== undefined && pinned === writtenSecretVersion(secretId)
+      ),
     `secretsmanager:${loggedSecretId}`,
     namedRequestMasks(
       resolver,

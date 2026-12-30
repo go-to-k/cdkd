@@ -24,6 +24,11 @@ import {
   attachmentKeys,
   rotationEngine,
 } from '../../../src/provisioning/providers/secretsmanager-secret-target-attachment-provider.js';
+import {
+  forgetAllWrittenSecretVersions,
+  noteWrittenSecretVersion,
+  writtenSecretVersion,
+} from '../../../src/provisioning/secret-written-versions.js';
 
 /** Every call as [command, the client package that sent it]. */
 const send = vi.fn();
@@ -198,6 +203,25 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     secret = JSON.stringify({ password: PASSWORD, host: 'old.local', port: 1, engine: 'mysql' });
     await provider().create('Attachment', TYPE, props(CLUSTER.targetType));
     expect(written()).toEqual({ password: PASSWORD, ...CLUSTER.adds });
+  });
+
+  it('reads the version this process just wrote, and records the one it writes (#9805)', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    noteWrittenSecretVersion([ARN], 'v-new');
+    responses['GetSecretValueCommand'] = () => {
+      const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+      return get.at(-1)![0].input.VersionId === 'v-new'
+        ? { ARN, SecretString: JSON.stringify({ password: 'regenerated' }) }
+        : { ARN, SecretString: JSON.stringify({ password: 'stale' }) };
+    };
+    responses['PutSecretValueCommand'] = { ARN, VersionId: 'v-merged' };
+    try {
+      await provider().create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN });
+      expect(written()).toEqual({ password: 'regenerated', ...CLUSTER.adds });
+      expect(writtenSecretVersion(ARN)).toBe('v-merged');
+    } finally {
+      forgetAllWrittenSecretVersions();
+    }
   });
 
   it('writes no new version when the secret already holds the same information', async () => {

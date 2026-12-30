@@ -17,6 +17,7 @@ import {
 import {
   DescribeSecretCommand,
   GetSecretValueCommand,
+  type GetSecretValueCommandOutput,
   PutSecretValueCommand,
   type SecretsManagerClient,
 } from '@aws-sdk/client-secrets-manager';
@@ -54,6 +55,11 @@ import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
+import {
+  noteWrittenSecretVersion,
+  readWrittenVersion,
+  writtenSecretVersion,
+} from '../secret-written-versions.js';
 
 const TYPE = 'AWS::SecretsManager::SecretTargetAttachment';
 type Bag = Record<string, unknown>;
@@ -317,7 +323,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     onUnparsable?: () => void
   ): Promise<string> {
     const sm = this.getClients().sm;
-    const current = await sm.send(new GetSecretValueCommand({ SecretId: secretId }));
+    const current = await this.readCurrentValue(secretId);
     mark.read = true;
     const arn = current.ARN ?? secretId;
     const parsed = onUnparsable ? readSecretObject(current.SecretString) : undefined;
@@ -328,11 +334,26 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     const before = parsed ?? parseSecretObject(current.SecretString, logicalId);
     const after = change({ ...before });
     if (JSON.stringify(after) !== JSON.stringify(before)) {
-      await sm.send(
+      const put = await sm.send(
         new PutSecretValueCommand({ SecretId: arn, SecretString: JSON.stringify(after) })
       );
+      noteWrittenSecretVersion([arn], put?.VersionId);
     }
     return arn;
+  }
+
+  private readCurrentValue(secretId: string): Promise<GetSecretValueCommandOutput> {
+    const version = writtenSecretVersion(secretId);
+    return readWrittenVersion(
+      () =>
+        this.getClients().sm.send(
+          new GetSecretValueCommand({
+            SecretId: secretId,
+            ...(version !== undefined && { VersionId: version }),
+          })
+        ),
+      version !== undefined
+    );
   }
 
   async create(
@@ -520,9 +541,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     if (!idKey) return undefined;
     let value: Bag;
     try {
-      const current = await this.getClients().sm.send(
-        new GetSecretValueCommand({ SecretId: physicalId })
-      );
+      const current = await this.readCurrentValue(physicalId);
       value = parseSecretObject(current.SecretString, logicalId);
     } catch (error) {
       if (errorNamed(error, 'ResourceNotFoundException')) return RESOURCE_NOT_FOUND;

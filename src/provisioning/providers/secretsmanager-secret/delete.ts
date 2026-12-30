@@ -10,6 +10,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNotGone } from '../../not-gone.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { forgetWrittenSecretVersion } from '../../secret-written-versions.js';
 
 /** DeleteSecret refuses a primary with replicas; CloudFormation removes the replica regions first. */
 export async function replicaRegionsBlockingDelete(
@@ -45,6 +46,7 @@ export async function deleteImpl(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting secret ${logicalId}: ${physicalId}`);
+  forgetWrittenSecretVersion([physicalId]);
 
   const deleteSecret = (): Promise<unknown> =>
     this.smClient.send(

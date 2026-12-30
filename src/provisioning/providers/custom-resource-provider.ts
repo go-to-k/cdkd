@@ -68,6 +68,7 @@ import {
   publishToSns,
   invokeLambda,
 } from './custom-resource/dispatch.js';
+import { forgetAllWrittenSecretVersions } from '../secret-written-versions.js';
 import {
   getCustomResourceResponse,
   prepareInvocation,
@@ -218,6 +219,7 @@ export class CustomResourceProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
+    forgetAllWrittenSecretVersions();
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
@@ -238,6 +240,7 @@ export class CustomResourceProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
+    forgetAllWrittenSecretVersions();
     return update.call(
       this,
       logicalId,
@@ -256,6 +259,7 @@ export class CustomResourceProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
+    forgetAllWrittenSecretVersions();
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 

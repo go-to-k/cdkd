@@ -51,6 +51,7 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 import { createTokenFor, noteCreateAnswered } from '../../deployment/create-token-scope.js';
 import { injectiveKey } from '../../state/record-keys.js';
+import { forgetSecretsWrittenThrough } from '../secret-written-versions.js';
 
 /**
  * The identifier may be secret-derived: add it to idLog as soon as an event or error carries it,
@@ -70,6 +71,7 @@ export async function create(
     'before'
   );
   await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
+  forgetSecretsWrittenThrough(resourceType, [properties['SecretId']]);
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
   const send = (): Promise<ResourceCreateResult> =>

@@ -150,7 +150,7 @@ BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
 
 # regenerated-secret/CdkdRegeneratedSecret.tla.
 CI_CONFIGS="$CI_CONFIGS regenerated-secret/RS"
-BUG_CONFIGS="$BUG_CONFIGS regenerated-secret/RS-prefix:NoOldPassword regenerated-secret/RS-nocarry:NoOldPassword regenerated-secret/RS-nested:NoOldPassword"
+BUG_CONFIGS="$BUG_CONFIGS regenerated-secret/RS-prefix:NoOldPassword regenerated-secret/RS-nocarry:NoOldPassword regenerated-secret/RS-nested:NoOldPassword regenerated-secret/RS-lag-prefix:NoOldPassword"
 CI_CONFIGS="$CI_CONFIGS band-recreate/B"
 BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
 # gc-scan/CdkdGcScan.tla (#8864, #8870).
