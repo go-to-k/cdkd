@@ -65,24 +65,24 @@ done                                                               # RIGHT
 
 - A fix round owes the same sweep, over the CODE not the diff's files:
   `grep -rn "<field / helper / message changed>" src/ tests/integration/` —
-  `verify.sh` greps pin wording the unit suite cannot see (#3706). A change
-  REFUSING what it accepted greps the property through
-  `tests/integration/*/{lib,verify.sh}` too: fixtures deploy malformed values
-  ON PURPOSE (#3780).
+  `verify.sh` greps pin wording no unit test sees. A change
+  REFUSING what it accepted greps `tests/integration/*/{lib,verify.sh}` for the
+  property: fixtures deploy malformed values ON PURPOSE.
 - **Count the population BEFORE the fix, assert it afterwards** — a checker's
   UNGATED class (`unresolved`) included, asserted by the END STATE, not its
-  verdict (#6928). A fix REMOVING
+  verdict. A fix REMOVING
   a behaviour also counts the assertions that it happens (§8-d). A gate on a
   PLANNED change (plan-time refusal, ceiling) settles every `PropertyChange`
-  flag as sent / maybe / not-sent before the first review (#8781).
+  flag as sent / maybe / not-sent before review 1.
   A fix to a state field with several writers (a drift baseline, its markers)
   tables, before the first review, writer × value shape (absent, partial,
   masked, unread, reset to `''` / `0` / `false` / `{}`) × reader with the
-  expected result, driven by one table or generated test. A row a review adds
-  means redoing the table (#9184).
+  expected result, in one table or generated test. A masked or referenced value
+  is not comparable: its row expects main's result (#9871). A row a review
+  adds redoes the table.
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
-  lane prompt NAMES each one (#5248).
+  lane prompt NAMES each one.
 - **A recurrence or sibling found in a fix or review proves a class.**
   `gh issue list --state all --search '<cause>'`: check closing code and
   tests against all input sources and consumers. Lists based on names or
