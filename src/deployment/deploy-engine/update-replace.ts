@@ -96,24 +96,28 @@ export async function updateByReplacement(
   }
 ): Promise<ResourceOutcomeSignal | void> {
   engine.replacementRun.noteReplacementAttempt(logicalId);
-  const noEchoDeleteValues = await noEchoDeleteValuesFromResolved({
-    record: currentResource,
-    templateResource: template?.Resources?.[logicalId],
-    resolvedProperties: resolvedProps,
-    noEchoParameters:
-      noEchoPositionSources(engine.noEchoRun, stateResources, template)?.parameters ?? new Set(),
-    conditions: engine.noEchoRun.noEchoConditions,
-    secrets: updateSecrets,
-    inputSources:
-      template &&
-      maskedInputSources(
-        engine.resolverContextDeps(),
-        template,
-        stateResources,
-        engine.noEchoRun.noEchoConditions,
-        stackName
-      ),
-  });
+  const noEchoValuesOf = (
+    record: ResourceState
+  ): ReturnType<typeof noEchoDeleteValuesFromResolved> =>
+    noEchoDeleteValuesFromResolved({
+      record,
+      templateResource: template?.Resources?.[logicalId],
+      resolvedProperties: resolvedProps,
+      noEchoParameters:
+        noEchoPositionSources(engine.noEchoRun, stateResources, template)?.parameters ?? new Set(),
+      conditions: engine.noEchoRun.noEchoConditions,
+      secrets: updateSecrets,
+      inputSources:
+        template &&
+        maskedInputSources(
+          engine.resolverContextDeps(),
+          template,
+          stateResources,
+          engine.noEchoRun.noEchoConditions,
+          stackName
+        ),
+    });
+  const noEchoDeleteValues = await noEchoValuesOf(currentResource);
   refuseUnsafeReplacement(engine, {
     change,
     currentProps,
@@ -185,6 +189,12 @@ export async function updateByReplacement(
     stateResources
   );
   const customResourceStackId = await customResourceStackIdFor(engine, resourceType, stackName);
+  engine.replacementRun.noteCustomRequest(
+    logicalId,
+    { typedPayloadLeaves, customResourceStackId },
+    resolvedProps['ServiceToken'],
+    noEchoValuesOf
+  );
 
   // Old resource's type and layer both come from state: a Type change must not dispatch its delete
   // to the new type's provider.

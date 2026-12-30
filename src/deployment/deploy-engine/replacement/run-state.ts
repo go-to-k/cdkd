@@ -11,7 +11,13 @@ import type { UnaskedReplacements } from '../../deployment-approval.js';
 import type { UnjudgedGrant } from '../../../analyzer/moved-grants.js';
 import type { LateExportWatch } from '../../export-change-guard.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
-import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
+import type { NoEchoDeleteValues } from '../../noecho-delete-reresolution.js';
+import type {
+  ResourceChange,
+  ResourceState,
+  StackState,
+  SupersededResourceRecord,
+} from '../../../types/state.js';
 import type {
   OldDeleteEvent,
   ResourceDeleteResult,
@@ -21,6 +27,13 @@ import { deleteHandedOver, deleteSkipReason } from '../../delete-outcome.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 import { ReplacementDeleteMarking } from './delete-marker.js';
 import { NO_NUMBER_SPELLINGS, type NumberSpellings } from '../../number-spelling-refusal.js';
+
+type FindNoEchoValues = (attempted: ResourceState) => Promise<NoEchoDeleteValues | undefined>;
+
+export type SentCustomRequest = Pick<
+  FailedOperation,
+  'typedPayloadLeaves' | 'customResourceStackId'
+>;
 
 /**
  * deploy() replaces this object rather than clearing it, so a reused engine never sees old
@@ -75,7 +88,29 @@ export class ReplacementRunState {
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;
 
+  /** What the Create of a custom resource carried besides its properties: its Delete repeats it. */
+  readonly sentCustomRequests = new Map<string, SentCustomRequest>();
+  /** Finds again the NoEcho values an earlier failed Create of the same logical id sent. */
+  readonly customNoEchoValues = new Map<string, FindNoEchoValues>();
+
   restoredLostChildren = new Set<string>();
+
+  noteCustomRequest(
+    logicalId: string,
+    sent: SentCustomRequest,
+    serviceToken: unknown,
+    noEchoValues: FindNoEchoValues
+  ): void {
+    if (sent.customResourceStackId === undefined) return;
+    // No fingerprint covers a NoEcho value: another handler could be sent one it was never given.
+    this.customNoEchoValues.set(logicalId, async (attempted) =>
+      attempted.properties['ServiceToken'] === serviceToken ? noEchoValues(attempted) : undefined
+    );
+    this.sentCustomRequests.set(logicalId, {
+      customResourceStackId: sent.customResourceStackId,
+      ...(sent.typedPayloadLeaves !== undefined && { typedPayloadLeaves: sent.typedPayloadLeaves }),
+    });
+  }
 
   updatesThatSentNothing = new Set<string>();
 

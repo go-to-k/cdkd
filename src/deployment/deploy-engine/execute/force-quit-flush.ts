@@ -70,6 +70,8 @@ export function inFlightOperationsAsFailed(
         ...(previousState && { previousState, physicalId: previousState.physicalId }),
         ...(change.changeType !== 'DELETE' && journaledReads(run.template, logicalId)),
         ...(attemptedProperties !== undefined && { attemptedProperties }),
+        ...(change.changeType === 'CREATE' &&
+          run.engine.replacementRun.sentCustomRequests.get(logicalId)),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,
