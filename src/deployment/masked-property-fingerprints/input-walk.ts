@@ -15,12 +15,12 @@ import {
 
 export type ParameterInput =
   /** `spelled`: the text of the public reference whose value a parent passes. */
-  | { kind: 'value'; value: unknown; spelled?: unknown }
+  | { kind: 'value'; value: unknown; spelled?: unknown; changed?: boolean }
   /**
    * `spelled`: the text of a public parameter that holds a reference; absent for any secret value.
    * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
    */
-  | { kind: 'secret'; spelled?: unknown; passed?: true; held?: true }
+  | { kind: 'secret'; spelled?: unknown; changed?: boolean; passed?: true; held?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -110,6 +110,19 @@ export function spellsReference(value: unknown): boolean {
   return !holdsMaskLeaf(value) && mentionsDynamicReference(canonicalJson(value));
 }
 
+const changedByParent = new WeakMap<ReadonlyMap<string, unknown>, ReadonlySet<string>>();
+
+/** Which of the texts a parent passes hold one that this run changed. */
+export function recordTextsChangedByParent(
+  texts: ReadonlyMap<string, unknown>,
+  names: ReadonlySet<string>
+): void {
+  changedByParent.set(texts, names);
+}
+
+const textChangedByParent = (texts: ReadonlyMap<string, unknown>, name: string): boolean =>
+  changedByParent.get(texts)?.has(name) === true;
+
 /**
  * Only the parent's class vouches for a passed value, even one equal to `Default`: comparing
  * values would let the hash confirm a secret.
@@ -156,6 +169,7 @@ export function parameterInputsFor(args: {
         inputs.set(name, {
           kind: 'secret',
           spelled: args.passedTexts.get(name),
+          changed: textChangedByParent(args.passedTexts, name),
           passed: true,
           ...(args.passedClasses?.get(name) === 'held' && { held: true as const }),
         });
@@ -171,7 +185,11 @@ export function parameterInputsFor(args: {
       inputs.set(name, {
         kind: 'value',
         value,
-        ...(fromParent && args.passedTexts?.has(name) && { spelled: args.passedTexts.get(name) }),
+        ...(fromParent &&
+          args.passedTexts?.has(name) && {
+            spelled: args.passedTexts.get(name),
+            changed: textChangedByParent(args.passedTexts, name),
+          }),
       });
       bound[name] = value;
     }
@@ -210,8 +228,10 @@ export type Taint = 'clean' | 'tainted' | 'unknown';
 /** `used` never reaches a record: it can follow the verdict of a condition over a secret. */
 export interface SpelledInput {
   node: unknown;
-  /** Of a nested stack's output. Records of an earlier cdkd have no digest for one. */
-  output?: OutputText;
+  /** A nested stack's output. Records of an earlier cdkd have no digest for one. */
+  output?: true;
+  /** This run gave it another text. */
+  changed?: boolean;
   /** Absent where a parent passes a secret whose reference it cannot name. */
   text?: unknown;
   used: boolean;
@@ -456,8 +476,8 @@ export function mapReadClass(
   return carriesSecretValue(map, []) ? 'secret' : 'clean';
 }
 
-function keptSpelled(node: unknown, text: unknown, walk: Walk): InputForm {
-  walk.spelled?.push({ node, text, used: walk.unused !== true });
+function keptSpelled(node: unknown, text: unknown, walk: Walk, changed = false): InputForm {
+  walk.spelled?.push({ node, text, changed, used: walk.unused !== true });
   return {
     form: walk.spelledInForm === true ? text : node,
     concrete: walk.spelledConcrete === true || walk.heldConcrete === true,
@@ -507,7 +527,7 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
     if (input.kind === 'secret') {
       const part =
         input.spelled !== undefined
-          ? keptSpelled(node, input.spelled, walk)
+          ? keptSpelled(node, input.spelled, walk, input.changed)
           : { form: node, concrete: false };
       if (input.passed === true && input.spelled === undefined) {
         walk.spelled?.push({ node, used: walk.unused !== true });
@@ -516,7 +536,7 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
       return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
     }
     if (input.spelled !== undefined) {
-      const kept = keptSpelled(node, input.spelled, walk);
+      const kept = keptSpelled(node, input.spelled, walk, input.changed);
       if (walk.spelledInForm === true) return kept;
     }
     return walk.sources.asEarlier === true && walk.sources.passedPublic?.has(name) === true

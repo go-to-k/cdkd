@@ -466,15 +466,6 @@ export async function calculateDiff(
       if (rebaselined.length > 0) {
         maskedInputs!.rebaselined!.set(logicalId, Object.fromEntries(rebaselined));
       }
-      await reportUnverifiedPassedSecrets({
-        logicalId,
-        record: currentResource,
-        unverified,
-        fingerprinter: maskedFingerprinter,
-        backfills: maskedInputs?.passedSecretBackfills,
-        rebaselined: new Map(rebaselined),
-        warn: (message) => this.logger.warn(message),
-      });
       const unrecorded: string[] = [];
       const passed = new Set<string>();
       if (maskedInputs !== undefined) {
@@ -510,6 +501,16 @@ export async function calculateDiff(
           }
         }
       }
+      await reportUnverifiedPassedSecrets({
+        logicalId,
+        record: currentResource,
+        // One the texts show moved is sent.
+        unverified: unverified.filter(([key]) => !moved.includes(key)),
+        fingerprinter: maskedFingerprinter,
+        backfills: maskedInputs?.passedSecretBackfills,
+        rebaselined: new Map(rebaselined),
+        warn: (message) => this.logger.warn(message),
+      });
       if (unrecorded.length > 0 && maskedFingerprinter) {
         unrecordedSpelled.push({
           logicalId,

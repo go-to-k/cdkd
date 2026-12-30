@@ -273,6 +273,19 @@ function readsNoSecret(node: unknown, scope: Scope, depth = 0): boolean {
   });
 }
 
+/** What each nested stack's row holds. Can hold a secret an older cdkd recorded: compare only. */
+export function nestedOutputsOf(
+  resources: Readonly<Record<string, ResourceState>>
+): Map<string, Readonly<Record<string, unknown>>> {
+  return new Map(
+    Object.entries(resources).flatMap(([id, { resourceType, attributes }]) =>
+      resourceType === NESTED_STACK_RESOURCE_TYPE && attributes !== undefined
+        ? [[id, { ...attributes }] as const]
+        : []
+    )
+  );
+}
+
 /**
  * Whether an output's text changed. False where it gained a reference: an older cdkd recorded some
  * secrets beside a reference as their values.

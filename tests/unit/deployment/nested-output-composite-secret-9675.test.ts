@@ -3,7 +3,7 @@
  * text with the secret's reference, so another stack can read it. Rows an older cdkd wrote stay as they were:
  * no update on the first deploy, no plaintext kept (#9675).
  */
-import { carriesWholeSecrets } from '../../../src/deployment/nested-output-spelling.js';
+import { carriesWholeSecrets, outputTextChanged } from '../../../src/deployment/nested-output-spelling.js';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -27,7 +27,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-import { aws, logged, resetDoubles } from './_held-reference-doubles.js';
+import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { REGION, World } from './_held-reference-world.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
@@ -307,6 +307,22 @@ describe('an output of the parent', () => {
   });
 });
 
+describe('a text recorded before the deploy', () => {
+  const OTHER = '{{resolve:secretsmanager:app:SecretString:short::}}';
+  it.each<[string, unknown, string, boolean]>([
+    ['other text', `db://${TOKEN}@h`, `new://${TOKEN}@h`, true],
+    ['another reference', `db://${TOKEN}`, `db://${OTHER}`, true],
+    ['the same', `db://${TOKEN}@h`, `db://${TOKEN}@h`, false],
+    ['other whitespace beside the reference', `u: ${TOKEN}`, `u:${TOKEN}`, false],
+    ['a value an older cdkd kept', `plain|${TOKEN}`, `${OTHER}|${TOKEN}`, false],
+    ['the mask', '***', `db://${TOKEN}`, false],
+    ['no reference', 'db://plain', `db://${TOKEN}`, false],
+    ['nothing', undefined, `db://${TOKEN}`, false],
+  ])('%s: changed', (_label, before, now, expected) => {
+    expect(outputTextChanged(before, now)).toBe(expected);
+  });
+});
+
 describe('a value picked from a mapping', () => {
   it.each([
     ['plain', true],
@@ -358,7 +374,9 @@ describe('what a reader was sent', () => {
       Resources: {
         C: w.nested(child, { P: TOKEN }),
         K: holding({ B: beside, Own: own }),
-        S: holding({ B: { 'Fn::Select': [0, [{ 'Fn::FindInMap': ['M', 'a', 'b'] }, OUT]] } }),
+        S: holding({
+          B: { 'Fn::Select': [0, [{ 'Fn::Join': ['', ['x-', { 'Fn::FindInMap': ['M', 'a', 'b'] }]] }, OUT]] },
+        }),
         ...(late && { N: holding({ B: OUT }) }),
       },
     };
@@ -394,6 +412,26 @@ describe('what a reader was sent', () => {
     asWrittenBefore(w);
     expect(await w.deploy(stackOf(w, { mapped: OTHER }))).toBeUndefined();
     expect(sentTo(w, 'K')['B']).toBe(`db://${PLAIN}@h|${aws.secret.short}`);
+  });
+
+  it('warns where only the update can tell that the record does not name the output', async () => {
+    const w = new World();
+    const at = (inner: string, description: string): Bag => {
+      const child = {
+        Parameters: P,
+        Resources: { F: holding({ A: inner }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': 'db://${P}@${F}' } } },
+      };
+      const reader = holding({ B: OUT });
+      Object.assign(reader['Properties'] as Bag, { Description: description });
+      return { Resources: { C: w.nested(child, { P: TOKEN }), K: reader } };
+    };
+    expect(await w.deploy(at('one', 'one'))).toBeUndefined();
+    const { resources } = w.states.get('R')!;
+    delete resources['C']!.wholeReferenceOutputs;
+    delete resources['K']!.maskedPropertySpelledFingerprints;
+    expect(await w.deploy(at('two', 'two'))).toBeUndefined();
+    expect(logged.warn.filter((line) => line.startsWith('K: '))).toHaveLength(1);
   });
 
   it('leaves alone a property that selects another element', async () => {
@@ -504,6 +542,57 @@ describe('readers of a nested output, deploy after deploy', () => {
     expect(sentK(w)).toEqual([]);
     expect(await w.deploy(stackOf(w, { queue: 'q-two' }))).toBeUndefined();
     expect(sentTo(w, 'K')['B']).toBe(`x-db://u:${PLAIN}@q-two`);
+  });
+});
+
+describe('a reader in a nested stack beside the one that exports', () => {
+  interface Recorded { two: boolean; passed: 'bare' | 'mixed'; states: Bag; live: Record<string, Bag> }
+  /** What cdkd wrote before it compared the text of a nested stack's output. */
+  const recorded = readFileSync(new URL('./_nested-output-sibling-records.jsonl', import.meta.url), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as Recorded);
+  const stackOf = (w: World, { two, passed }: Recorded, text: string): Bag => {
+    const out = (value: string): Bag => ({ Out: { Value: { 'Fn::Sub': value } } });
+    const leaf = {
+      Parameters: P,
+      Resources: { F: holding({ A: 'p' }) },
+      Outputs: out(`${two ? 'd' : text}://${'${P}'}@h`),
+    };
+    const middle = {
+      Parameters: P,
+      Resources: { G: w.nested(leaf, { P: { Ref: 'P' } }) },
+      Outputs: out(`${text}-${'${G.Outputs.Out}'}`),
+    };
+    const reader = { Parameters: P, Resources: { L: holding({ B: { Ref: 'P' } }) } };
+    return {
+      Resources: {
+        C: w.nested(two ? middle : leaf, { P: passed === 'bare' ? TOKEN : `u:${TOKEN}` }),
+        K: holding({ B: OUT }),
+        N: w.nested(reader, { P: OUT }),
+      },
+    };
+  };
+  const cases = recorded.flatMap((record) =>
+    [true, false].flatMap((usable) =>
+      [['b', 'c'], ['a', 'b', 'c']].map((texts) => [record.passed, record.two, texts, usable, record] as const)
+    )
+  );
+
+  it.each(cases)('is sent each change after an upgrade: %s, two stacks %s, %j, key %s', async (_p, _t, texts, usable, record) => {
+    kms.usable = usable;
+    const w = new World();
+    for (const [name, state] of Object.entries(record.states)) w.states.set(name, structuredClone(state) as never);
+    for (const [id, props] of Object.entries(record.live)) w.live.set(id, structuredClone(props));
+    const readers = (): string[] => w.sent.map(({ id }) => id).filter((id) => id === 'K' || id === 'L').sort();
+    for (const text of texts) {
+      expect(await w.deploy(stackOf(w, record, text))).toBeUndefined();
+      expect([text, readers()]).toEqual([text, text === 'a' ? [] : ['K', 'L']]);
+      const value = `${text}${record.two ? '-d' : ''}://${record.passed === 'bare' ? '' : 'u:'}${PLAIN}@h`;
+      if (text !== 'a') for (const id of ['K', 'L']) expect(sentTo(w, id)['B']).toBe(value);
+    }
+    expect(await w.deploy(stackOf(w, record, 'c'))).toBeUndefined();
+    expect(readers()).toEqual([]);
   });
 });
 

@@ -26,6 +26,7 @@ import {
   NESTED_STACK_TYPE,
   newShared,
   newWalk,
+  recordTextsChangedByParent,
   resolvedInput,
   subPlaceholders,
   taintOf,
@@ -388,9 +389,13 @@ export async function nestedOutputInput(
         : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
     // A text that cannot be told is left out: recorded as unknown, it would hide a later change.
     if (output !== undefined) {
-      walk.spelled?.push({ node, output, text: output.text, used: walk.unused !== true });
+      const { text, changed } = output;
+      walk.spelled?.push({ node, output: true, text, changed, used: walk.unused !== true });
     }
-    return { form: node, concrete: output !== undefined && walk.spelledConcrete === true };
+    return {
+      form: output !== undefined && walk.spelledInForm === true ? output.text : node,
+      concrete: output !== undefined && walk.spelledConcrete === true,
+    };
   }
   return resolvedInput(node, walk);
 }
@@ -402,7 +407,7 @@ export interface SpelledTexts {
    * The digests of the inputs the property takes, each also as it is recorded where its reference
    * could not be named. Compare only; never record.
    */
-  used: ReadonlyArray<{ digest: string; unnamed: string; output?: string; changed?: boolean }>;
+  used: ReadonlyArray<{ digest: string; unnamed: string; output?: string; changed: boolean }>;
 }
 
 const UNNAMED_DIGEST = '?';
@@ -444,7 +449,8 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
       .map((input) => ({
         digest: named(input),
         unnamed: unnamed(input),
-        ...(input.output && { output: outputKey(input), changed: input.output.changed }),
+        changed: input.changed === true,
+        ...(input.output && { output: outputKey(input) }),
       })),
   };
 }
@@ -594,9 +600,17 @@ export async function passedParameterTextsFor(
   const texts = new Map<string, unknown>();
   const parameters = nestedRowParametersByName(rowParameters);
   if (parameters === undefined) return texts;
+  const changedNames = new Set<string>();
+  recordTextsChangedByParent(texts, changedNames);
   for (const [name, expression] of Object.entries(parameters)) {
     try {
-      const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });
+      const spelled: SpelledInput[] = [];
+      const { form } = await inputForm(expression, {
+        ...newWalk(sources),
+        spelledInForm: true,
+        spelled,
+      });
+      if (spelled.some(({ changed, used }) => changed === true && used)) changedNames.add(name);
       if (spellsReference(form)) texts.set(name, form);
       else {
         let told = true;

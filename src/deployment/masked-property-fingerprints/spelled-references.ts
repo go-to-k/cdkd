@@ -74,14 +74,15 @@ export async function spelledReferencesVerdict(
     return now.used.some(({ changed }) => changed) ? 'moved' : 'unrecorded';
   }
   const sent = digestsOf(recorded);
-  const others = now.used.filter(
-    (input) => !sent.includes(input.digest) && !sent.includes(input.unnamed)
-  );
-  if (others.length === 0) return 'same';
-  const recordedOther = ({ output }: (typeof others)[number]): boolean =>
-    output === undefined || sent.some((digest) => digest.startsWith(output));
-  return others.some((input) => input.changed === true || recordedOther(input))
-    ? 'moved'
+  const moved = now.used.some(({ digest, unnamed, output, changed }) => {
+    if (sent.includes(digest)) return false;
+    const told =
+      !sent.includes(unnamed) && (output === undefined || sent.some((d) => d.startsWith(output)));
+    return told || changed;
+  });
+  if (moved) return 'moved';
+  return now.used.every(({ digest, unnamed }) => sent.includes(digest) || sent.includes(unnamed))
+    ? 'same'
     : 'unrecorded';
 }
 

@@ -76,6 +76,82 @@ describe.each(['y', 'yval', 'twin'] as const)('edit %s', (move) => {
 
 it('met edits that are not sent', () => expect(stale).toBeGreaterThan(100));
 
+describe('edit the text around the secret', () => {
+  const SECRET = (field: string): string => `{{resolve:secretsmanager:app:SecretString:${field}::}}`;
+  const PASSED: Record<string, string> = {
+    'the reference': SECRET('long'),
+    'text around it': `u:${SECRET('long')}`,
+    'two references': `${SECRET('long')}/${SECRET('short')}`,
+  };
+  const OUT = { 'Fn::GetAtt': ['C', 'Outputs.Out'] };
+  const READS: Record<string, unknown> = {
+    'Fn::GetAtt': OUT,
+    'Fn::Sub': { 'Fn::Sub': 'x-${C.Outputs.Out}' },
+    'Fn::Join': { 'Fn::Join': ['|', ['x', OUT]] },
+    'Fn::Base64': { 'Fn::Base64': OUT },
+    'Fn::Select': { 'Fn::Select': [1, ['x', OUT]] },
+    'Fn::Split': { 'Fn::Select': [0, { 'Fn::Split': ['@', OUT] }] },
+    'Fn::If': { 'Fn::If': ['Yes', OUT, 'none'] },
+  };
+  const P = { P: { Type: 'String' } };
+  const holding = (value: unknown, more: Bag = {}): Bag => ({
+    Type: 'AWS::Lambda::Function',
+    Properties: { Environment: { Variables: { A: value } } },
+    ...more,
+  });
+  const stackOf = (w: World, depth: number, passed: string, read: unknown, text: string, failing = false): Bag => {
+    const stack = (level: number): Bag => ({
+      Parameters: P,
+      Resources: level === 1 ? { G: holding('x') } : { G: w.nested(stack(level - 1), { P: { Ref: 'P' } }) },
+      Outputs: {
+        Out: { Value: { 'Fn::Sub': level === 1 ? `${text}://${'${P}'}@h` : `${text}-${'${G.Outputs.Out}'}` } },
+      },
+    });
+    const after = failing ? { DependsOn: ['Broken'] } : {};
+    return {
+      Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+      Resources: {
+        C: w.nested(stack(depth), { P: passed }),
+        ...(failing && { Broken: holding({ 'Fn::GetAtt': ['Gone', 'Arn'] }, { DependsOn: ['C'] }) }),
+        F: holding(read, after),
+        // Reads it as a parameter of its own.
+        N: { ...w.nested({ Parameters: P, Resources: { L: holding({ Ref: 'P' }) } }, { P: read }), ...after },
+      },
+    };
+  };
+  const cases = [1, 2].flatMap((depth) =>
+    Object.keys(PASSED).flatMap((passed) =>
+      Object.keys(READS).flatMap((read) =>
+        [false, true].map((failsFirst) => [read, passed, depth, failsFirst] as const)
+      )
+    )
+  );
+
+  it.each(cases)('%s over %s, %i nested, a failed deploy before %s', async (read, passed, depth, failsFirst) => {
+    const at = (w: World, text: string, failing = false): Bag =>
+      stackOf(w, depth, PASSED[passed]!, READS[read], text, failing);
+    const right = new World();
+    expect(await right.deploy(at(right, 'new'))).toBeUndefined();
+    const w = new World();
+    for (const pass of ['first', 'unchanged']) {
+      expect([pass, await w.deploy(at(w, 'db'))]).toEqual([pass, undefined]);
+    }
+    expect(w.sent).toEqual([]);
+    expect((await w.diff(at(w, 'db'))).changed.filter((id) => id === 'R/F')).toEqual([]);
+    if (failsFirst) {
+      expect(await w.deploy(at(w, 'new', true), { noRollback: true })).toBeInstanceOf(Error);
+      expect(w.live.get('F')).not.toEqual(right.live.get('F'));
+    }
+    expect(await w.deploy(at(w, 'new'))).toBeUndefined();
+    for (const id of ['F', 'L']) {
+      expect(right.live.get(id)).toBeDefined();
+      expect([id, w.live.get(id)]).toEqual([id, right.live.get(id)]);
+    }
+    expect(await w.deploy(at(w, 'new'))).toBeUndefined();
+    expect(w.sent).toEqual([]);
+  });
+});
+
 describe('unchanged', () => {
   it.each(rows.map((row) => [nameOf(row), row] as const))('%s', async (_name, row) => {
     kms.usable = row.usable;
