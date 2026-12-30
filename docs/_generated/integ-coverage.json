@@ -1567,9 +1567,13 @@
     {
       "resourceType": "AWS::CloudFormation::WaitConditionHandle",
       "integs": [
+        "cc-write-only-unread-removals",
         "wait-condition-handle"
       ],
       "signals": {
+        "cc-write-only-unread-removals": [
+          "literal"
+        ],
         "wait-condition-handle": [
           "literal"
         ]
@@ -1860,6 +1864,7 @@
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-create-only",
+        "cc-write-only-unread-removals",
         "cognito",
         "cognito-client-replace",
         "cognito-custom-attribute-add",
@@ -1913,6 +1918,9 @@
         ],
         "cc-write-only-create-only": [
           "l2"
+        ],
+        "cc-write-only-unread-removals": [
+          "l1"
         ],
         "cognito": [
           "l1",
@@ -9520,6 +9528,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
+        "cc-write-only-unread-removals",
         "declared-default-in-place",
         "drift-verbatim-readback",
         "eventbridge",
@@ -9558,6 +9567,9 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1"
+        ],
+        "cc-write-only-unread-removals": [
           "l1"
         ],
         "declared-default-in-place": [
@@ -10448,6 +10460,7 @@
         "cc-to-sdk-reroute-common-types-6",
         "cc-write-only-create-only",
         "cc-write-only-list-removals",
+        "cc-write-only-unread-removals",
         "cdk-cross-account-lookup-role",
         "ci-cd",
         "cloudtrail-trail",
@@ -10759,6 +10772,9 @@
           "l2"
         ],
         "cc-write-only-list-removals": [
+          "l2"
+        ],
+        "cc-write-only-unread-removals": [
           "l2"
         ],
         "cdk-cross-account-lookup-role": [
@@ -11909,6 +11925,7 @@
       "resourceType": "AWS::KinesisFirehose::DeliveryStream",
       "integs": [
         "cc-read-back-resends",
+        "cc-write-only-unread-removals",
         "cloudwatch-metric-stream-default-name",
         "create-only-resolved-move",
         "drift-nested-unset-members",
@@ -11921,6 +11938,10 @@
       ],
       "signals": {
         "cc-read-back-resends": [
+          "literal"
+        ],
+        "cc-write-only-unread-removals": [
+          "l1",
           "literal"
         ],
         "cloudwatch-metric-stream-default-name": [
@@ -14179,6 +14200,7 @@
         "cc-removal-lifted-refusals",
         "cc-tag-entry-removals",
         "cc-to-sdk-reroute-common-types-4",
+        "cc-write-only-unread-removals",
         "ci-cd",
         "cloudtrail-trail",
         "cloudwatch-metric-stream-default-name",
@@ -14319,6 +14341,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-4": [
+          "l1"
+        ],
+        "cc-write-only-unread-removals": [
           "l1"
         ],
         "ci-cd": [
@@ -15457,6 +15482,7 @@
         "cc-to-sdk-reroute-common-types-11",
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
+        "cc-write-only-unread-removals",
         "cfn-managed-dependency",
         "cloudfront-continuous-deployment",
         "cloudwatch-anomaly-detector",
@@ -15713,6 +15739,9 @@
         ],
         "cc-write-only-secret-version": [
           "l1"
+        ],
+        "cc-write-only-unread-removals": [
+          "literal"
         ],
         "cfn-managed-dependency": [
           "l2"
@@ -17707,6 +17736,7 @@
       "resourceType": "AWS::StepFunctions::StateMachine",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "cc-write-only-unread-removals",
         "iam-propagation-stress",
         "import-attribute-readback-final",
         "rendered-definition-secrets",
@@ -17724,6 +17754,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "cc-write-only-unread-removals": [
+          "l1"
         ],
         "iam-propagation-stress": [
           "l2"
@@ -17828,6 +17861,7 @@
     "AWS::AccessAnalyzer::Analyzer",
     "AWS::AccessAnalyzer::ArchiveRule",
     "AWS::Amplify::App",
+    "AWS::Amplify::Branch",
     "AWS::ApiGateway::BasePathMapping",
     "AWS::ApiGateway::ClientCertificate",
     "AWS::ApiGateway::GatewayResponse",

@@ -243,8 +243,33 @@ CodeDeploy can report a deployment group name before creating the group.
 If CodeDeploy says that exact group is missing, cdkd can retry a transient
 failure while the execution role propagates.
 
-For a failed multi-location Synthetics canary, the reported name can
-already belong to another canary. cdkd leaves it in place. A later
+For a failed multi-location Synthetics canary (one with `Replicas`), the
+reported name can already belong to another canary. cdkd reads the canary
+and compares its state reason with the failure this create got. Both hold
+the id of the AWS request that failed, so equal texts on a canary made
+after this create started prove that this create made it. cdkd then reads
+the name in every replica Region. There are three outcomes:
+
+- **Removed.** The canary is proven, and no other canary has the name in a
+  replica Region. cdkd deletes it, waits until the name is free in every
+  Region, and creates the canary again if the failure is one it retries,
+  such as an execution role Lambda cannot use yet.
+- **Not confirmed.** cdkd sent the delete, but did not see the name become
+  free. It does not retry. The error names the canary's ID and, for a failure
+  in a replica Region, the Lambda function and layer that may be left. When AWS accepted the delete and
+  cdkd stopped waiting, the output has the command to look it up.
+- **Kept.** No delete was accepted, and cdkd does not retry. Either nothing proves
+  the canary is from this create, or it is proven but another canary has
+  the name in a replica Region, a Region did not answer, or AWS denied the
+  delete.
+
+These steps run only after a failed create. They need
+`synthetics:GetCanary` in every Region, `synthetics:DeleteCanary`,
+`synthetics:UpdateCanary`, `synthetics:ReplicateCanary`,
+`lambda:DeleteFunction`, `lambda:ListLayerVersions` and
+`lambda:DeleteLayerVersion`.
+
+When cdkd keeps a canary it could not prove, a later
 `cdkd destroy` cannot clean it up from the name alone. Compare the canary
 ID and execution role with the `CreateCanary` event in CloudTrail, check
 the replica regions and remove only resources you can attribute to that
