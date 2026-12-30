@@ -233,7 +233,8 @@ Each is the shape a fixture must take; the named test blocks a wrong change.
   both sides, keeping the null-list coalesce:
   ``--query "join(' ', sort(Path.To.List || \`[]\`))"``. A genuinely
   order-significant list (`getDriftUnorderedPaths`) stays unsorted, since sorting
-  HIDES a regression — which is why this is a judgment, not a lint.
+  HIDES a regression. A premise ABOUT the order reads it through the API cdkd
+  reads: Cloud Control and the service's own API can order one list differently.
 - **A destructive prefix sweep must refuse a widened scope.** A teardown that
   LISTS under a variable prefix and DELETES what it gets back widens to the whole
   ACCOUNT when that variable is empty, and `cleanup` runs under `set +eu`. The
