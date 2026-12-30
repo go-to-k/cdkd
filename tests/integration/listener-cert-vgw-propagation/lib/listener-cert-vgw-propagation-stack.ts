@@ -115,6 +115,7 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
     listener('NlbTls', 444, certificate.attrArn);
     if (mutualTls) {
       const store = new elbv2.CfnTrustStore(this, 'NlbTrustStore', {
+        name: 'cdkd-integ-lcvgw-nlb',
         caCertificatesBundleS3Bucket: caBucket,
         caCertificatesBundleS3Key: 'ca.pem',
       });
