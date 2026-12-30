@@ -598,10 +598,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       // No state lands before this run's re-create links do (#9741).
       if (!declinedRewrite && !(await evidence.save())) {
         stateOwed = true;
+        stateSaved = false;
         return false;
       }
-      stateOwed = false;
       await saveState();
+      stateOwed = !stateSaved;
       return stateSaved && !displacedUnsaved;
     };
     ctx.deleteMarks = replayDeleteMarks(
@@ -640,10 +641,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       // re-run finds the record back on that id with nothing saying this run re-created it.
       if (!declinedRewrite && !(await evidence.save())) {
         stateOwed = true;
+        stateSaved = false;
         return;
       }
-      stateOwed = false;
       await saveState();
+      stateOwed = !stateSaved;
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
