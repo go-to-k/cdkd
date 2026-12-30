@@ -135,6 +135,7 @@ const DIFF_RECURSIVE_ORDER = [
   'ssm-readers.ts',
   'binding-refusals.ts',
   'orphan-splice.ts',
+  'masked-read-runs.ts',
   'moved-outputs.ts',
   'moved-permissions.ts',
   'outputs-failure.ts',

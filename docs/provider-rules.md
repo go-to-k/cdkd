@@ -352,7 +352,10 @@ implementation. Three details are worth copying:
     - **Stop automatic retries after unconfirmed cleanup.** Cloud Control
       keeps the handler failure and request lookup together. A reusable
       multi-location canary name alone cannot authorize a delete, including
-      a delete of its Lambda resources.
+      a delete of its Lambda resources. The id of the failed AWS request,
+      shown by a live canary made after the create started and by the
+      create's failure, can, once no other canary has the name in a replica
+      Region.
     - **Do not record the remnant in state as an alternative.** It looks like
       the tidier answer and it is a trap: the recorded properties ARE the
       template's, so the next deploy diffs the resource as `NO_CHANGE` and
@@ -1979,9 +1982,10 @@ Control can retain the previous JWT settings.
 Cloud Control can keep an HTTP API's quick-create route, target or integration
 role, or an AppSync channel namespace's handler code. AppSync functions and
 resolvers need both halves of a mapping pair. Supply the new inline template
-when switching from S3. To switch an EventBridge grant from individual fields
-to `Statement`, use a new `StatementId` for the replacement. Do not combine
-`Action` or `Principal` with `Statement`. Removing `AccessControl` from an S3
+when switching from S3. An EventBridge grant switches from individual fields to
+`Statement` in place, under the same `StatementId`. Remove `Action`, `Principal`
+and `Condition` in the same deploy, as EventBridge refuses them beside
+`Statement`. Removing `AccessControl` from an S3
 bucket resets its ACL to `Private`, as CloudFormation does.
 
 On a CodeStar Notifications rule, cdkd allows removal of the singular
@@ -2008,7 +2012,9 @@ cdkd allows a SUPERSEDED removal (#8196) when the documented alternative
 `src/provisioning/cc-write-only-alternatives.ts`) is sent by the same update with
 a new value, every other member of the group being write-only (or a
 read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
-sibling carries the whole definition to the handler; a bare removal, one
+sibling carries the whole definition to the handler. The read-back spelling of a
+`cc-read-back-exclusive-keys.ts` pair supersedes each write-only one the same way,
+with no group needed, once no write-only spelling of the pair stays declared (#9856). A bare removal, one
 beside an unchanged sibling, or one whose sibling is an `Fn::If` /
 `Fn::FindInMap` that may resolve to `AWS::NoValue`, still needs its own removal
 verdict. The rollback keep judges a revert the same way, so it never sends both definitions.

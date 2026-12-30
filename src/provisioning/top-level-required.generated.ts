@@ -3287,6 +3287,7 @@ export const CFN_REFUSED_TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string
   ['AWS::Connect::AgentStatus', ['InstanceArn', 'Name', 'State']],
   ['AWS::Connect::ApprovedOrigin', ['InstanceId', 'Origin']],
   ['AWS::Connect::ContactFlow', ['Content', 'InstanceArn', 'Name', 'Type']],
+  ['AWS::Connect::ContactFlowAlias', ['ContactFlowId', 'ContactFlowVersion', 'Name']],
   ['AWS::Connect::ContactFlowModule', ['Content', 'InstanceArn', 'Name']],
   [
     'AWS::Connect::ContactFlowModuleAlias',
@@ -24884,6 +24885,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'SecurityGroupIds',
       'Tags',
       'TargetNameServerMetricsEnabled',
+      'UpdateIpAddresses',
     ],
   ],
   [
@@ -29245,6 +29247,7 @@ export const CFN_REFUSED_UNDECLARED_TYPES: ReadonlySet<string> = new Set<string>
   'AWS::Connect::AgentStatus',
   'AWS::Connect::ApprovedOrigin',
   'AWS::Connect::ContactFlow',
+  'AWS::Connect::ContactFlowAlias',
   'AWS::Connect::ContactFlowModule',
   'AWS::Connect::ContactFlowModuleAlias',
   'AWS::Connect::ContactFlowModuleVersion',

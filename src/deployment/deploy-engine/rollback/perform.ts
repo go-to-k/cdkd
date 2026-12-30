@@ -197,6 +197,14 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
+    sentReferences: (logicalId: string) => {
+      const sent = deps.secretsRun().perResourceSpelledFingerprints.get(logicalId);
+      return sent && new Map(Object.entries(sent));
+    },
+    sentInputs: (logicalId: string) => {
+      const sent = deps.secretsRun().perResourceInputFingerprints.get(logicalId);
+      return sent && new Map(Object.entries(sent));
+    },
     restoredByOlderSegment: (copy: ResourceState) =>
       olderSegmentRestores(
         (deps.ccCreateSegments?.() ?? []).filter((s) => !isSegmentSupersededBySuccess(stamp, s)),

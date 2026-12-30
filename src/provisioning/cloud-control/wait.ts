@@ -30,6 +30,7 @@ import {
   CloudControlWaitAbandonedError,
   type AbandonedRequestOutcome,
   failedOutcome,
+  rememberHandlerText,
 } from './shared.js';
 import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
 import { maskCallerIdentity, handlerAuthFailureHint } from './caller-identity.js';
@@ -85,7 +86,7 @@ export async function waitForOperation(
    * re-send the create.
    */
   abandonBeforeDeadline = false,
-  /** Set only where a journal already holds the token, so ending the poll loses nothing. */
+  /** Set only where a journal or the caller keeps the token, so ending the poll loses nothing. */
   watch?: InterruptWatch
 ): Promise<ProgressEvent> {
   const startTime = Date.now();
@@ -230,13 +231,16 @@ export async function waitForOperation(
               displaySafe(rawFailureMessage)
           );
         }
-        throw new CloudControlOperationFailedError(
-          `${operation} failed for ${logicalId}: ${failureMessage}${handlerAuthFailureHint(failureMessage)}`,
-          progressEvent.TypeName || 'Unknown',
-          logicalId,
-          progressEvent.Identifier,
-          progressEvent.ErrorCode,
-          operation
+        throw rememberHandlerText(
+          new CloudControlOperationFailedError(
+            `${operation} failed for ${logicalId}: ${failureMessage}${handlerAuthFailureHint(failureMessage)}`,
+            progressEvent.TypeName || 'Unknown',
+            logicalId,
+            progressEvent.Identifier,
+            progressEvent.ErrorCode,
+            operation
+          ),
+          rawFailureMessage
         );
       }
 

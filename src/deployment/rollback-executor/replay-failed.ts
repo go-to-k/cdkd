@@ -1,6 +1,7 @@
 import { keptForRevert } from '../kept-members.js';
 import { failedCreateNoEchoValues } from './failed-create-noecho.js';
 import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
+import { markRevertedOutputs } from './reverted-outputs.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
@@ -470,8 +471,7 @@ export async function replayFailedOperationsUnbound(
             resourceType: op.resourceType,
             provisionedBy: deleteProvisionedBy,
           });
-          // Delete reads template guard opt-ins (auto-delete tags, EmptyOnDelete) from these
-          // properties; not re-resolved, as no secret is needed.
+          // Delete reads opt-ins (auto-delete tags, EmptyOnDelete) here; no secret, so not re-resolved.
           const failedCreateClaimed = inlinePolicyWriters.claimedFor(
             op.resourceType,
             op.logicalId,
@@ -817,7 +817,7 @@ export async function replayFailedOperationsUnbound(
                 await withRefreshedObservedBaseline(
                   withRegeneratedVersions(
                     recordAfterRollbackUpdate(
-                      restoredOnUpdatedId(prev, current),
+                      markRevertedOutputs(ctx, op.logicalId, restoredOnUpdatedId(prev, current)),
                       revertFailedResult,
                       warnIdentity,
                       { held: op.previousState!, sent: desiredProps }

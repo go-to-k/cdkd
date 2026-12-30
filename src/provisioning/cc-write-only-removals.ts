@@ -17,6 +17,7 @@ import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { coerceCfnBoolean } from './config-shape.js';
 import { isIntrinsicShaped } from './create-only-properties.js';
 import { BATCH_2, RDS_INSTANCE_OMISSIONS } from './cc-write-only-removals-batch-2.js';
+import { CC_READ_BACK_EXCLUSIVE_KEYS } from './cc-read-back-exclusive-keys.js';
 import { supersedingAlternative } from './cc-write-only-alternatives.js';
 import {
   ccReadbackOmittedRemovalText,
@@ -34,6 +35,8 @@ export type CcWriteOnlyRemovalMeasurement =
        * update removes every one of these recorded siblings.
        */
       readonly orWhileRemovedWith?: readonly string[];
+      /** AWS keeps a live setting, not an option of the call: a revert removing it warns. */
+      readonly keepsSetting?: true;
       readonly onlyWhileUndeclared?: readonly string[];
     }
   | {
@@ -92,6 +95,23 @@ const MEASURED_IN_9373 = {
   evidence: '#9373',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
+const MEASURED_IN_9830 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-30',
+  evidence: '#9830',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+const MEASURED_IN_9856 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-31',
+  evidence: '#9856',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+const KEPT_IN_9856 = {
+  ...MEASURED_IN_9856,
+  keepsSetting: true,
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
 const MEASURED_IN_8310 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-15',
@@ -135,7 +155,7 @@ const MAPPING_TEMPLATES = {
   ),
 } as const;
 
-/** cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047, #8310 and #9373) */
+/** cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047, #8310, #9373 and #9856) */
 export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
@@ -356,6 +376,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   ],
   ['AWS::EC2::LaunchTemplate', { VersionDescription: MEASURED_IN_8040 }],
   ['AWS::Route53Resolver::FirewallDomainList', { Domains: MEASURED_IN_9373 }],
+  ['AWS::Route53Resolver::ResolverEndpoint', { UpdateIpAddresses: MEASURED_IN_9830 }],
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
@@ -456,6 +477,12 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     },
   ],
   ['AWS::ServiceCatalog::Portfolio', { AcceptLanguage: MEASURED }],
+  ['AWS::ServiceCatalog::ServiceAction', { AcceptLanguage: MEASURED_IN_9856 }],
+  ['AWS::Amplify::App', { AutoBranchCreationConfig: KEPT_IN_9856, BasicAuthConfig: KEPT_IN_9856 }],
+  ['AWS::Amplify::Branch', { BasicAuthConfig: KEPT_IN_9856 }],
+  ['AWS::CloudFormation::StackSet', { OperationPreferences: MEASURED_IN_9856 }],
+  ['AWS::Cognito::ManagedLoginBranding', { ReturnMergedResources: MEASURED_IN_9856 }],
+  ['AWS::Location::APIKey', { ForceUpdate: MEASURED_IN_9856, NoExpiry: KEPT_IN_9856 }],
   ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
   ['AWS::Lex::Bot', { TestBotAliasTags: { ...LIST_ENTRY_STEP, evidence: '#9774' } }],
   ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
@@ -695,6 +722,11 @@ export function decideCcWriteOnlyRemoval(
   return { refused: true };
 }
 
+export function removalKeepsSetting(resourceType: string, property: string): boolean {
+  const row = CC_WRITE_ONLY_REMOVALS.get(resourceType)?.[property];
+  return row?.verdict === 'no-op-cfn-parity' && row.keepsSetting === true;
+}
+
 export function findCcWriteOnlyRemovalRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
@@ -796,6 +828,9 @@ export function ccWriteOnlyRemovalText(
   const row = CC_WRITE_ONLY_REMOVALS.get(resourceType)?.[property];
   const measured = row?.verdict === 'refuse' ? row : undefined;
   const name = displayIdent(property);
+  const respelled = Object.hasOwn(CC_READ_BACK_EXCLUSIVE_KEYS, resourceType)
+    ? CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!.find((pair) => pair.writtenAs.includes(property))
+    : undefined;
   return {
     cause:
       measured?.cause ??
@@ -810,7 +845,9 @@ export function ccWriteOnlyRemovalText(
       `keep ${name} declared with the value AWS should hold` +
         (row?.verdict === 'no-op-cfn-parity' && row.onlyWhileDeclared !== undefined
           ? `, declare ${row.onlyWhileDeclared.map((key) => displayIdent(key) + (MANAGED_PASSWORD_FLAGS.has(key) ? ': true' : '')).join(' or ')} in its place`
-          : '') +
+          : respelled !== undefined
+            ? `, declare ${displayIdent(respelled.readBack)} in its place`
+            : '') +
         `, or replace the resource ` +
         `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +
         `where cdkd refuses that as stateful) to create it without ${name}`,

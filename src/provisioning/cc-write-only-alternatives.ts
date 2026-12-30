@@ -32,6 +32,10 @@ export const CC_WRITE_ONLY_ALTERNATIVES: ReadonlyMap<
     [['TemplateBody', 'TemplateS3Uri', 'TemplateSSMDocumentDetails']],
   ],
   ['AWS::Config::OrganizationConformancePack', [['TemplateBody', 'TemplateS3Uri']]],
+  [
+    'AWS::KinesisFirehose::DeliveryStream',
+    [['ExtendedS3DestinationConfiguration', 'S3DestinationConfiguration']],
+  ],
   ['AWS::Route53GlobalResolver::FirewallDomainList', [['DomainFileUrl', 'Domains']]],
   ['AWS::Route53Resolver::FirewallDomainList', [['DomainFileUrl', 'Domains']]],
   ['AWS::SecretsManager::Secret', [['GenerateSecretString', 'SecretString']]],
@@ -41,7 +45,11 @@ export const CC_WRITE_ONLY_ALTERNATIVES: ReadonlyMap<
   ],
 ]);
 
-/** A sibling supersedes only if no other group member can reach the handler from the read model. */
+/**
+ * A group sibling supersedes only if no other group member can reach the handler from the read
+ * model. The read-back spelling of an exclusive pair supersedes its write-only ones once none of
+ * them stays declared: AWS refuses the two together.
+ */
 export function supersedingAlternative(
   resourceType: string,
   property: string,
@@ -51,13 +59,20 @@ export function supersedingAlternative(
   const group = CC_WRITE_ONLY_ALTERNATIVES.get(resourceType)?.find((members) =>
     members.includes(property)
   );
-  if (group === undefined) return undefined;
   const writeOnly = new Set(
     (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).map((path) => path[0]!)
   );
   const exclusive = Object.hasOwn(CC_READ_BACK_EXCLUSIVE_KEYS, resourceType)
     ? CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!
     : [];
+  const respelled = exclusive.find(
+    (pair) =>
+      pair.writtenAs.includes(property) &&
+      sent(pair.readBack) &&
+      !pair.writtenAs.some((key) => key !== property && declared(key))
+  );
+  if (respelled !== undefined && writeOnly.has(property)) return respelled.readBack;
+  if (group === undefined) return undefined;
   const absentBeside = (other: string, sibling: string): boolean =>
     writeOnly.has(other) ||
     (!declared(other) &&

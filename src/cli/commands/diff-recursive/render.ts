@@ -253,6 +253,10 @@ export function renderChangeLines(
           logFn(
             '      - [nested stack deployed again: a value it reads from outside the stack may have changed]'
           );
+        } else if (change.nestedChildMaskedRead === true) {
+          logFn(
+            '      - [nested stack deployed again: a resource reads an output that cdkd stores masked]'
+          );
         } else if (change.nestedChildHeal === true) {
           logFn(
             '      - [nested stack deployed to correct a resource below it; see the note above]'

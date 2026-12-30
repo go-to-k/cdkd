@@ -225,6 +225,10 @@ export interface RollbackExecutorContext {
    * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.
    */
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
+  /** What this run's own update of a resource was sent; its record does not hold that yet. */
+  sentReferences?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
+  /** The same for its input fingerprints. */
+  sentInputs?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
   noteSending?: ((logicalId: string) => void) | undefined;

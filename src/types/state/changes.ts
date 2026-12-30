@@ -27,6 +27,14 @@ export interface ResourceChange {
   /** Set with `nestedChildHeal` when the row runs only for a moved value a template below it reads. */
   nestedChildOutsideRead?: true;
 
+  /** Set with `nestedChildHeal` when the row runs only to give again an output state masks. */
+  nestedChildMaskedRead?: true;
+  /** With `nestedChildMaskedRead`: the masked outputs that a run does not give again. */
+  nestedOutputsLacking?: ReadonlySet<string>;
+
+  /** Planned only because of what it reads: nothing to send where none of that was sent. */
+  onlyIfReadMoves?: true;
+
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedStackTagsChanged?: true;
 

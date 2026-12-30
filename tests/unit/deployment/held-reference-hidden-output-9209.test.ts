@@ -1,7 +1,7 @@
 /**
  * A property that reads the output of a nested stack, where state holds the output only as `***`:
- * an edit of what it stands for cannot be told, so a deploy that leaves AWS with the value of the
- * one before says so, and one that has nothing to send says nothing.
+ * an edit of what it stands for is sent; a deploy that leaves AWS with the value of the one before
+ * says so, and one that has nothing to send says nothing.
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -75,7 +75,7 @@ describe.each(['y', 'yval', 'twin'] as const)('edit %s', (move) => {
   });
 });
 
-it('met edits that are not sent', () => expect(stale).toBeGreaterThan(100));
+it('met edits that are not sent', () => expect(stale).toBeGreaterThan(10));
 
 describe('edit the text around the secret', () => {
   const SECRET = (field: string): string => `{{resolve:secretsmanager:app:SecretString:${field}::}}`;
@@ -411,7 +411,7 @@ describe('the stack whose output is read takes', () => {
 
   it.each(
     Object.keys(CASES).flatMap((name) => [true, false].map((usable) => [name, usable] as const))
-  )('%s, key %s: a note for an edit only', async (name, usable) => {
+  )('%s, key %s: an edit is sent, or named where the records do not tell it', async (name, usable) => {
     kms.usable = usable;
     const w = new World();
     const template = (field: string): Bag => ({
@@ -428,7 +428,25 @@ describe('the stack whose output is read takes', () => {
       expect(await w.deploy(template('long'))).toBeUndefined();
       expect(notes()).toEqual([]);
     }
-    expect(await w.deploy(template('short'))).toBeUndefined();
+    const told = structuredClone(w.states);
+    const sent = (await w.deploy(template('short'))) as Error;
+    expect(String(sent.cause ?? sent)).toMatch(/F .*requires replacement/);
+    expect(notes()).toEqual([]);
+    // As an earlier cdkd left the records.
+    for (const [name, state] of told) {
+      for (const record of Object.values(state.resources)) {
+        delete record.nestedOutputDigests;
+        delete record.maskedPropertySpelledFingerprints;
+      }
+      w.states.set(name, state);
+    }
+    const older = (await w.deploy(template('short'))) as Error | undefined;
+    if (name === 'a hidden output itself') {
+      // The stack in between runs, and AWS shows that it gives another value.
+      expect(String(older?.cause)).toMatch(/F .*requires replacement/);
+      return;
+    }
+    expect(older).toBeUndefined();
     expect(notes()).toHaveLength(1);
     for (let i = 0; i < 2; i++) {
       expect(await w.deploy(template('short'))).toBeUndefined();

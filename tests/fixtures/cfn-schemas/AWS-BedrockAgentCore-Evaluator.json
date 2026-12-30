@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::BedrockAgentCore::Evaluator",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-30",
   "properties": [
     "CreatedAt",
     "Description",
@@ -63,10 +63,12 @@
       "LlmAsAJudge",
       "MaxOutputTokens",
       "MaxTokens",
+      "Mode",
       "ModelConfig",
       "ModelId",
       "MultiDimensional",
       "Numerical",
+      "PromptCachingConfig",
       "RatingScale",
       "Reasoning",
       "ResponsesEvaluatorModelConfig",
@@ -97,9 +99,13 @@
       "Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.Temperature",
       "Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.TopP",
       "Derived.ModelConfig.BedrockEvaluatorModelConfig.ModelId",
+      "Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig",
+      "Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode",
       "Derived.ModelConfig.ResponsesEvaluatorModelConfig",
       "Derived.ModelConfig.ResponsesEvaluatorModelConfig.MaxOutputTokens",
       "Derived.ModelConfig.ResponsesEvaluatorModelConfig.ModelId",
+      "Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig",
+      "Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode",
       "Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning",
       "Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning.Effort",
       "Derived.ModelConfig.ResponsesEvaluatorModelConfig.Temperature",
@@ -115,9 +121,13 @@
       "LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.Temperature",
       "LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.TopP",
       "LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.ModelId",
+      "LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig",
+      "LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode",
       "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig",
       "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.MaxOutputTokens",
       "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.ModelId",
+      "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig",
+      "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode",
       "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning",
       "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning.Effort",
       "LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Temperature",
@@ -216,15 +226,20 @@
       "MaxOutputTokens": "scalar",
       "Temperature": "scalar",
       "TopP": "scalar",
-      "Reasoning": "object"
+      "Reasoning": "object",
+      "PromptCachingConfig": "object"
     },
     "ReasoningConfiguration": {
       "Effort": "scalar"
     },
+    "PromptCachingConfiguration": {
+      "Mode": "scalar"
+    },
     "BedrockEvaluatorModelConfig": {
       "ModelId": "scalar",
       "InferenceConfig": "object",
-      "AdditionalModelRequestFields": "object"
+      "AdditionalModelRequestFields": "object",
+      "PromptCachingConfig": "object"
     },
     "InferenceConfiguration": {
       "MaxTokens": "scalar",
@@ -275,6 +290,9 @@
     "OpenResponsesEvaluatorModelConfig": [
       "ModelId"
     ],
+    "PromptCachingConfiguration": [
+      "Mode"
+    ],
     "BedrockEvaluatorModelConfig": [
       "ModelId"
     ],
@@ -297,8 +315,14 @@
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig": [
       "ModelId"
     ],
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
+    ],
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig": [
       "ModelId"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
     ],
     "EvaluatorConfig.LlmAsAJudge": [
       "Instructions",
@@ -308,8 +332,14 @@
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig": [
       "ModelId"
     ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
+    ],
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig": [
       "ModelId"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
     ],
     "EvaluatorConfig.LlmAsAJudge.RatingScale.Categorical": [
       "Definition",
@@ -412,7 +442,9 @@
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.AdditionalModelRequestFields": "object",
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig": "object",
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.StopSequences": "array",
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": "object",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig": "object",
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": "object",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": "object",
     "EvaluatorConfig.LlmAsAJudge": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig": "object",
@@ -420,7 +452,9 @@
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.AdditionalModelRequestFields": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.StopSequences": "array",
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig": "object",
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": "object",
     "EvaluatorConfig.LlmAsAJudge.RatingScale": "object",
     "EvaluatorConfig.LlmAsAJudge.RatingScale.Categorical": "array",
@@ -458,9 +492,13 @@
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.Temperature": "number",
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.TopP": "number",
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.ModelId": "string",
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": "object",
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode": "string",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig": "object",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.MaxOutputTokens": "integer",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.ModelId": "string",
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": "object",
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode": "string",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": "object",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning.Effort": "string",
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.Temperature": "number",
@@ -477,9 +515,13 @@
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.Temperature": "number",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.TopP": "number",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.ModelId": "string",
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": "object",
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode": "string",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.MaxOutputTokens": "integer",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.ModelId": "string",
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": "object",
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode": "string",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": "object",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning.Effort": "string",
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Temperature": "number",
@@ -522,6 +564,26 @@
     "UpdatedAt": "string"
   },
   "propertyEnums": {
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode": [
+      "DISABLED",
+      "MODEL_DEFAULT",
+      "SERVICE_MANAGED"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode": [
+      "DISABLED",
+      "MODEL_DEFAULT",
+      "SERVICE_MANAGED"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode": [
+      "DISABLED",
+      "MODEL_DEFAULT",
+      "SERVICE_MANAGED"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode": [
+      "DISABLED",
+      "MODEL_DEFAULT",
+      "SERVICE_MANAGED"
+    ],
     "EvaluatorType": [
       "Builtin",
       "Custom",
@@ -573,7 +635,8 @@
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig": [
       "AdditionalModelRequestFields",
       "InferenceConfig",
-      "ModelId"
+      "ModelId",
+      "PromptCachingConfig"
     ],
     "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig": [
       "MaxTokens",
@@ -581,12 +644,19 @@
       "Temperature",
       "TopP"
     ],
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
+    ],
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig": [
       "MaxOutputTokens",
       "ModelId",
+      "PromptCachingConfig",
       "Reasoning",
       "Temperature",
       "TopP"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
     ],
     "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": [
       "Effort"
@@ -603,7 +673,8 @@
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig": [
       "AdditionalModelRequestFields",
       "InferenceConfig",
-      "ModelId"
+      "ModelId",
+      "PromptCachingConfig"
     ],
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig": [
       "MaxTokens",
@@ -611,12 +682,19 @@
       "Temperature",
       "TopP"
     ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
+    ],
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig": [
       "MaxOutputTokens",
       "ModelId",
+      "PromptCachingConfig",
       "Reasoning",
       "Temperature",
       "TopP"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig": [
+      "Mode"
     ],
     "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": [
       "Effort"

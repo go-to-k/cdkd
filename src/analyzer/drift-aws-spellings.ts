@@ -262,8 +262,8 @@ interface FilledOnRead {
 }
 
 /**
- * List-element members AWS fills in whose loss is a change, so a baseline that holds one keeps it
- * compared. Add a row only from a measurement.
+ * Members AWS fills in whose loss is a change, so a baseline that holds one keeps it compared. Add
+ * a row only from a measurement.
  */
 export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> = {
   // AWS answers with the launch template's id and its name, whichever one was sent.
@@ -286,6 +286,10 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
       members: { SourceSecurityGroupOwnerId: ANY_VALUE },
       unordered: true,
     },
+  ],
+  // Filled in by the first update; the read after a create leaves it out.
+  'AWS::ECS::CapacityProvider': [
+    { path: ['ManagedInstancesProvider'], members: { PropagateTags: 'NONE' } },
   ],
   'AWS::EFS::FileSystem': [
     {
@@ -509,8 +513,9 @@ function withQualifierApart(
 }
 
 /**
- * Drops a filled-in member only from an element that is otherwise the baseline's own: beside a real
- * change it stays, so `--accept` records it. Run it after both sides lost their other defaults.
+ * Drops a filled-in member. A list element loses it only when it is otherwise the baseline's own:
+ * beside a real change it stays, so `--accept` records it. Run it after both sides lost their other
+ * defaults.
  */
 export function withoutFilledOnRead(
   resourceType: string,
@@ -734,11 +739,11 @@ function withoutFilled(
   row: FilledOnRead
 ): unknown {
   const [segment, ...rest] = path;
-  if (segment === undefined) return withoutFilledMembers(baseline, aws, row.members);
+  if (segment === undefined) return withoutFilledMembers(baseline, aws, row);
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
     const pairs = row.unordered
-      ? pairsByContent(baseline, aws, row.members)
+      ? pairsByContent(baseline, aws, row)
       : aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
     return ownElementsOr(
       aws,
@@ -755,7 +760,7 @@ function withoutFilled(
 function withoutFilledMembers(
   baseline: unknown,
   aws: unknown,
-  members: Readonly<Record<string, unknown>>
+  { path, members }: FilledOnRead
 ): unknown {
   if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
   const own = Object.fromEntries(
@@ -766,7 +771,7 @@ function withoutFilledMembers(
         !(members[key] === ANY_VALUE || sameFilledValue(value, members[key]))
     )
   );
-  return sameContent(baseline, own) ? own : aws;
+  return !path.includes('*') || sameContent(baseline, own) ? own : aws;
 }
 
 /** Like `withoutFilled`, only when the elements left are the baseline's own. */
@@ -887,11 +892,11 @@ function ownElementsOr(
 function pairsByContent(
   baseline: readonly unknown[],
   aws: readonly unknown[],
-  members: Readonly<Record<string, unknown>>
+  row: FilledOnRead
 ): readonly unknown[] {
   const left = [...baseline];
   return aws.map((item) => {
-    const at = left.findIndex((own) => sameContent(own, withoutFilledMembers(own, item, members)));
+    const at = left.findIndex((own) => sameContent(own, withoutFilledMembers(own, item, row)));
     return at < 0 ? undefined : left.splice(at, 1)[0];
   });
 }

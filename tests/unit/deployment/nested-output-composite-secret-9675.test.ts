@@ -163,8 +163,7 @@ describe.each(Object.keys(SHAPES))('a nested output holding %s', (shape) => {
   it.skipIf(SHAPES[shape]!.passed === TOKEN)('keeps no plaintext an older cdkd recorded in the row', async () => {
     const w = older(shape);
     w.states.get('R')!.resources['C']!.attributes = { 'Outputs.Out': text };
-    const refused = (await w.deploy(templateOf(w, shape))) as Error;
-    expect((refused.cause as Error).message).toContain('holds only the redaction mask');
+    expect(await w.deploy(templateOf(w, shape))).toBeUndefined();
     expect(w.sent).toEqual([]);
     expect(JSON.stringify(w.states.get('R'))).not.toContain(PLAIN);
   });
