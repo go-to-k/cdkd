@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1265;
+export const MAX_NESTED_UNMEASURED = 1264;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -2285,7 +2285,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Hooks.MicrovmHooks.SuspendTimeoutInSeconds': UNMEASURED_NESTED,
     'Hooks.MicrovmHooks.Terminate': '#9760',
     'Hooks.MicrovmHooks.TerminateTimeoutInSeconds': UNMEASURED_NESTED,
-    'Hooks.MicrovmImageHooks': UNMEASURED_NESTED,
+    'Hooks.MicrovmImageHooks': '#9760',
     'Hooks.MicrovmImageHooks.Ready': '#9760',
     'Hooks.MicrovmImageHooks.ReadyTimeoutInSeconds': UNMEASURED_NESTED,
     'Hooks.MicrovmImageHooks.Validate': '#9760',
