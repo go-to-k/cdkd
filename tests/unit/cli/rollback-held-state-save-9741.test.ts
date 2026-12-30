@@ -40,14 +40,14 @@ describe('a state save held for the re-create links (#9741)', () => {
   });
 
   it('writes as before once the rewrite was declined', async () => {
-    const c = chain([false], []);
+    const calls: string[] = [];
     const held = heldStateSave({
       declined: () => true,
-      linksSaved: async () => false,
-      write: async () => true,
-      markUnsaved: () => undefined,
+      linksSaved: async () => (calls.push('links'), false),
+      write: async () => (calls.push('write'), true),
+      markUnsaved: () => calls.push('unsaved'),
     });
     expect(await held.save()).toBe(true);
-    expect(c.log).toEqual([]);
+    expect(calls).toEqual(['write']);
   });
 });
