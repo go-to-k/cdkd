@@ -283,9 +283,9 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-kill-prefix:ReadoptCopiesTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-listed-prefix:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-early-prefix:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-destroy-prefix:DestroyLeavesNothing"
-# create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
+# create-over-leftover/CdkdCreateOverLeftover.tla (#8968, #9792).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
-BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
+BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete create-over-leftover/C-custom-prefix:NoLeftoverAfterSuccess create-over-leftover/C-custom-settle:MadeSurvives"
 # shared-create/CdkdSharedCreate.tla (#9709, #9720, #9727).
 CI_CONFIGS="$CI_CONFIGS shared-create/N"
 BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive shared-create/N-types-prefix:RecordedIsLive"

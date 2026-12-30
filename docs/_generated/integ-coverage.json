@@ -11974,6 +11974,7 @@
         "cross-stack-early-delete-consumer",
         "cross-stack-export-in-use",
         "cross-stack-replace-consumer-rollback",
+        "custom-resource-failed-create",
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-masked-service-token",
@@ -12236,6 +12237,9 @@
         "cross-stack-replace-consumer-rollback": [
           "l2",
           "literal"
+        ],
+        "custom-resource-failed-create": [
+          "l2"
         ],
         "custom-resource-getatt-data": [
           "l2"
@@ -16357,6 +16361,7 @@
         "cross-stack-export-in-use",
         "cross-stack-references",
         "cross-stack-secret-import",
+        "custom-resource-failed-create",
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
@@ -16611,6 +16616,9 @@
         ],
         "cross-stack-secret-import": [
           "l1",
+          "l2"
+        ],
+        "custom-resource-failed-create": [
           "l2"
         ],
         "custom-resource-getatt-data": [

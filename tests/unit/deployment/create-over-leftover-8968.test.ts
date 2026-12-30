@@ -10,7 +10,7 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
 });
 
-import { createOverOwnLeftover, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
+import { createOverOwnLeftover, deleteDroppedCustomLeftovers, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
 import { guardedReplacementCreate } from '../../../src/deployment/deploy-engine/create.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import { ResourceDeadlineStoppedError, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
@@ -46,7 +46,7 @@ const failedCreate = (extra: Record<string, unknown> = {}) => ({
 });
 
 const calls: string[] = [];
-const del = vi.fn(async (_l: string, id: string) => {
+const del = vi.fn(async (_l: string, id: string, ..._rest: unknown[]) => {
   calls.push(`delete ${id}`);
 });
 
@@ -279,6 +279,180 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     const { engine } = engineWith();
     await expect(createOverOwnLeftover(engine, input, refusedOnce(error))).rejects.toBe(error);
     expect(calls).toEqual(['create']);
+  });
+
+  describe('of a custom resource, whose handler refuses nothing', () => {
+    const custom = { ...input, resourceType: 'Custom::Thing' };
+    const failedCustom = (extra: Record<string, unknown> = {}) =>
+      failedCreate({ resourceType: 'Custom::Thing', physicalId: 'made-1', ...extra });
+    const customEngine = (opts: Parameters<typeof engineWith>[0], atStart = opts?.failed) => {
+      const made = engineWith(opts);
+      Object.assign(made.engine, {
+        replacementRun: {
+          customNoEchoValues: new Map(),
+          ccCreateSegments:
+            atStart === undefined ? undefined : [{ operations: [], failedOperations: atStart }],
+        },
+      });
+      return made.engine;
+    };
+    const create = vi.fn();
+    beforeEach(() => {
+      create.mockImplementation(async () => {
+        calls.push('create');
+        return 'made';
+      });
+    });
+
+    it('sends the Delete before the Create', async () => {
+      const engine = customEngine({ failed: [failedCustom()] });
+      await expect(createOverOwnLeftover(engine, custom, create)).resolves.toBe('made');
+      expect(calls).toEqual(['delete made-1', 'create']);
+      expect(engine.leftoverRun.cleared).toHaveLength(1);
+    });
+
+    it.each<[string, unknown[] | undefined]>([
+      ['no journal', undefined],
+      ['no failed create', []],
+      ['another logical id’s failed create', [failedCustom({ logicalId: 'Twin' })]],
+      ['a failed create of another type', [failedCreate()]],
+    ])('reads nothing with %s', async (_why, failed) => {
+      const engine = customEngine({ failed: failed ?? [] }, failed);
+      await createOverOwnLeftover(engine, custom, create);
+      expect(calls).toEqual(['create']);
+    });
+
+    const record = { resourceType: 'Custom::Thing', physicalId: 'made-1', properties: {} };
+    it.each<[string, Parameters<typeof engineWith>[0]]>([
+      ['its own record holds the id', { own: { Vpce: record } }],
+      ['the policy keeps it', { failed: [failedCustom({ deletionPolicy: 'Retain' })] }],
+      ['the id is not proven', { failed: [failedCustom({ physicalIdRecoveredFromError: false })] }],
+    ])('sends no Delete when %s, and still creates', async (_why, opts) => {
+      const engine = customEngine({ failed: [failedCustom()], ...opts });
+      await expect(createOverOwnLeftover(engine, custom, create)).resolves.toBe('made');
+      expect(del).not.toHaveBeenCalled();
+      expect(engine.leftoverRun.cleared).toEqual([]);
+    });
+
+    it.each<[string, Parameters<typeof engineWith>[0]]>([
+      ['another resource of this stack', { own: { Other: record } }],
+      ['another stack', { other: { Theirs: record } }],
+      ['nobody can tell', { unreadable: true }],
+    ])('sends the Delete although the id is also %s’s: only its own handler gets it', async (_who, opts) => {
+      const engine = customEngine({ failed: [failedCustom()], ...opts });
+      await createOverOwnLeftover(engine, custom, create);
+      expect(calls).toEqual(['delete made-1', 'create']);
+    });
+
+    it('repeats what the Create carried, its NoEcho value included', async () => {
+      const sent = { typedPayloadLeaves: [['On']], customResourceStackId: 'arn:stack' };
+      const attemptedProperties = { ServiceToken: 'arn:fn', Token: '***' };
+      const fingerprints = { maskedPropertyFingerprints: { Token: 'v1:x' } };
+      const op = failedCustom({ ...sent, ...fingerprints, attemptedProperties });
+      const engine = customEngine({ failed: [op] });
+      const values = { leaves: [], maskSecrets: (text: string) => text };
+      const find = vi.fn(async () => values);
+      engine.replacementRun.customNoEchoValues.set('Vpce', find);
+      await createOverOwnLeftover(engine, custom, create);
+      expect(find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ...fingerprints,
+          properties: attemptedProperties,
+          noEchoLeaves: [['Token']],
+        })
+      );
+      expect(del.mock.calls[0]?.at(4)).toMatchObject({
+        recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
+        recordedCustomResourceStackId: sent.customResourceStackId,
+        recordedNoEchoLeaves: [['Token']],
+        noEchoDeleteValues: values,
+      });
+    });
+
+    it('sends the Delete of one the template dropped, and only that', async () => {
+      const kept = failedCustom({ logicalId: 'Kept', physicalId: 'made-2' });
+      const engine = customEngine({ failed: [failedCustom(), kept, failedCreate({ logicalId: 'Gone' })] });
+      await deleteDroppedCustomLeftovers(engine, 'App', { Kept: { Type: 'Custom::Thing' } });
+      expect(calls).toEqual(['delete made-1']);
+    });
+
+    it('takes a logical id that is no custom resource any more as dropped', async () => {
+      const engine = customEngine({ failed: [failedCustom()] });
+      Object.assign(engine, {
+        deployStateResources: {
+          Vpce: { resourceType: 'AWS::SNS::Topic', physicalId: 'arn:topic', properties: {} },
+        },
+      });
+      await deleteDroppedCustomLeftovers(engine, 'App', { Vpce: { Type: 'AWS::SNS::Topic' } });
+      expect(calls).toEqual(['delete made-1']);
+    });
+
+    it('sends the Delete before the Create of another custom type under the logical id', async () => {
+      const engine = customEngine({ failed: [failedCustom()] });
+      await createOverOwnLeftover(engine, { ...custom, resourceType: 'Custom::Other' }, create);
+      expect(calls).toEqual(['delete made-1', 'create']);
+    });
+
+    it('asks for no NoEcho value the journal cannot prove unchanged', async () => {
+      const attemptedProperties = { ServiceToken: 'arn:fn', Token: '***' };
+      const engine = customEngine({ failed: [failedCustom({ attemptedProperties })] });
+      const find = vi.fn();
+      engine.replacementRun.customNoEchoValues.set('Vpce', find);
+      await createOverOwnLeftover(engine, custom, create);
+      expect(find).not.toHaveBeenCalled();
+      expect(del.mock.calls[0]?.at(4)).not.toHaveProperty('noEchoDeleteValues');
+    });
+
+    it('sends the Delete although a later deploy created another of the type', async () => {
+      const engine = customEngine({ failed: [failedCustom()] });
+      const twin = failedCustom({ logicalId: 'Twin', physicalId: 'made-2' });
+      const segments = engine.replacementRun.ccCreateSegments as unknown[];
+      segments.push({ operations: [twin], failedOperations: [] });
+      await createOverOwnLeftover(engine, custom, create);
+      expect(calls).toEqual(['delete made-1', 'create']);
+    });
+
+    it('reads the journal again, once, when the read at the start failed', async () => {
+      const engine = customEngine({ failed: [failedCustom()] });
+      engine.replacementRun.ccCreateSegments = null;
+      await createOverOwnLeftover(engine, custom, create);
+      expect(calls).toEqual(['journal', 'delete made-1', 'create']);
+    });
+
+    it('creates when the journal cannot be read: a damaged one must not block every deploy', async () => {
+      const { engine, loadRollbackJournal } = engineWith();
+      Object.assign(engine, { replacementRun: { ccCreateSegments: null } });
+      loadRollbackJournal.mockRejectedValue(new Error('SlowDown'));
+      await expect(createOverOwnLeftover(engine, custom, create)).resolves.toBe('made');
+      await deleteDroppedCustomLeftovers(engine, 'App', {});
+      expect(loadRollbackJournal).toHaveBeenCalledOnce();
+      expect(del).not.toHaveBeenCalled();
+    });
+
+    it('creates when the Delete fails, and leaves the entry to the settle', async () => {
+      del.mockRejectedValue(new Error('handler threw'));
+      const engine = customEngine({ failed: [failedCustom()] });
+      await expect(createOverOwnLeftover(engine, custom, create)).resolves.toBe('made');
+      expect(del).toHaveBeenCalled();
+      expect(engine.leftoverRun.cleared).toEqual([]);
+    });
+
+    it('does not create after a Ctrl-C during the Delete', async () => {
+      const engine = customEngine({ failed: [failedCustom()] });
+      del.mockImplementation(async () => {
+        Object.assign(engine, { userInterrupted: true });
+      });
+      await expect(createOverOwnLeftover(engine, custom, create)).rejects.toThrow(InterruptedError);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('sends a refused create once', async () => {
+      const engine = customEngine({ failed: [] });
+      const error = refusal();
+      create.mockRejectedValue(error);
+      await expect(createOverOwnLeftover(engine, custom, create)).rejects.toBe(error);
+      expect(create).toHaveBeenCalledOnce();
+    });
   });
 
   describe('while AWS still holds the deleted leftover’s DNS name', () => {

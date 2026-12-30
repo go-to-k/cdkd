@@ -26,6 +26,7 @@ import {
   localCustomResourceRuntimeActive,
   noteSentToEmulatorRuntime,
 } from '../../../local/custom-resource-runtime-gate.js';
+import { refusedDelivery, reportUnansweredCreate } from './failed-create-id.js';
 import { ResponseUrlRenewal } from './response-url-renewal.js';
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
 import { noteAcceptedCall } from '../../../utils/accepted-writes.js';
@@ -50,9 +51,22 @@ export async function sendRequest(
   mask: MaskerFn | undefined,
   urlExpiresAt?: number
 ): Promise<{ response: CfnCustomResourceResponse; logResult?: string }> {
+  const deliver = async <T>(send: () => Promise<T>): Promise<T> => {
+    const undo =
+      operation === 'Create' && typeof request['ResourceType'] === 'string'
+        ? reportUnansweredCreate(logicalId, request['ResourceType'])
+        : undefined;
+    try {
+      return await send();
+    } catch (error) {
+      if (refusedDelivery(error)) undo?.();
+      throw error;
+    }
+  };
+
   if (this.isSnsServiceToken(serviceToken)) {
     this.logger.debug(`ServiceToken is SNS topic, publishing to: ${serviceToken}`);
-    await this.publishToSns(serviceToken, request);
+    await deliver(() => this.publishToSns(serviceToken, request));
     onDelivered();
     return {
       response: await this.pollS3Response(
@@ -79,7 +93,7 @@ export async function sendRequest(
           responseKey,
           expiresAt: urlExpiresAt,
         });
-  const invokeResponse = await this.invokeLambda(serviceToken, request);
+  const invokeResponse = await deliver(() => this.invokeLambda(serviceToken, request));
   onDelivered();
   return {
     response: await this.getCustomResourceResponse(

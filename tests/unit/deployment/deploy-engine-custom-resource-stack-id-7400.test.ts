@@ -16,6 +16,8 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { stackIdTailFromInstanceId } from '../../../src/state/stack-id-tail.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { replayingStateCreateContext } from '../../../src/deployment/rollback-executor/messages.js';
 
 const stsSend = vi.fn();
@@ -106,7 +108,8 @@ describe('DeployEngine - custom resource request StackId (#7400)', () => {
     resources: Record<string, ResourceState>,
     change: ResourceChange,
     deployed: CloudFormationTemplate = template,
-    stackFields: Partial<StackState> = {}
+    stackFields: Partial<StackState> = {},
+    options: { noRollback?: boolean } = {}
   ): Promise<StackState> => {
     stateBackend.getState!.mockResolvedValue({
       state: {
@@ -140,7 +143,7 @@ describe('DeployEngine - custom resource request StackId (#7400)', () => {
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
       } as never,
-      { dryRun: false },
+      { dryRun: false, ...options },
       'us-east-1'
     );
     await engine.deploy(stackName, deployed);
@@ -175,6 +178,37 @@ describe('DeployEngine - custom resource request StackId (#7400)', () => {
     });
     expect(savedA.resources['Ext']?.customResourceStackId).toBe(arnOf('StackA'));
     expect(savedB.resources['Ext']?.customResourceStackId).toBe(arnOf('StackB'));
+  });
+
+  it.each([
+    ['CREATE', {}, crChange('CREATE')],
+    ['replacement', { Ext: record({ customResourceStackId: RECORDED }) }, crChange('UPDATE', true)],
+  ])('a failed %s journals the StackId its Delete must repeat', async (_what, resources, change) => {
+    const append = vi.fn().mockResolvedValue(undefined);
+    Object.assign(stateBackend, {
+      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      appendRollbackJournalSegment: append,
+    });
+    provider.create!.mockImplementation(() => {
+      const failure = new ProvisioningError('refused', change.resourceType, 'Ext');
+      return Promise.reject(
+        markCreatedBeforeFailure(failure, 'Ext', change.resourceType, 'cr-phys-new')
+      );
+    });
+    await expect(
+      deploy('StackA', resources, change, template, {}, { noRollback: true })
+    ).rejects.toThrow();
+    const written = append.mock.calls.flatMap((call) =>
+      call.flatMap((a: { failedOperations?: unknown[] }) => a?.failedOperations ?? [])
+    );
+    expect(written).toContainEqual(
+      expect.objectContaining({
+        changeType: 'CREATE',
+        physicalId: 'cr-phys-new',
+        physicalIdRecoveredFromError: true,
+        customResourceStackId: arnOf('StackA'),
+      })
+    );
   });
 
   it('a non-custom resource is handed and records nothing', async () => {

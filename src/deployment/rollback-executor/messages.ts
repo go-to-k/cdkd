@@ -1,3 +1,4 @@
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { isNestedRecordName } from '../../state/nested-stack-name.js';
 import {
@@ -239,7 +240,7 @@ export async function keptForAnotherHolder(
   physicalId: string
 ): Promise<boolean> {
   const ask = scope.ctx.createdResourceHolder;
-  if (ask === undefined) return false;
+  if (ask === undefined || isCustomResourceType(op.resourceType)) return false;
   let holding: ForeignHolding;
   try {
     holding = await ask(op.resourceType, physicalId);

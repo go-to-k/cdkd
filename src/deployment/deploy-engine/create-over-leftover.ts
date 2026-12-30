@@ -9,13 +9,17 @@ import {
   recordHidesItsId,
   recordHoldsId,
 } from '../rollback-executor/orphan-identity.js';
+import { injectiveKey } from '../../state/record-keys.js';
 import type { FailedOperation } from '../rollback-executor.js';
+import type { S3StateBackend } from '../../state/s3-state-backend.js';
+import type { RollbackJournal, RollbackJournalSegment } from '../../types/rollback-journal.js';
 import { isAmbiguousOutcomeError } from '../retryable-errors/transient.js';
 import { isAccessDeniedError } from '../../provisioning/name-lookup.js';
 import { neverReachedAws } from '../../provisioning/never-reached-aws.js';
 import { isMarkedNonRetryable, isThrottlingError } from '../retryable-errors/marks.js';
 import { hasReplayMayCollide } from '../retryable-errors/name-collision.js';
 import { createdBeforeFailure, isAuxiliaryFailure } from '../../provisioning/auxiliary-failure.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { reportedCreatedResource } from '../../provisioning/created-resource-sink.js';
 import { logicalIdShown, resourceTypeShown } from '../../provisioning/composite-id.js';
 import {
@@ -35,6 +39,8 @@ export type HandledOrphans = Awaited<ReturnType<typeof deleteJournaledOrphans>>[
 export class LeftoverRun {
   readonly cleared: HandledOrphans = [];
   readonly stateAtStart: StackState | undefined;
+  /** The journal, where the read at the start failed. */
+  journal: Promise<readonly RollbackJournalSegment[]> | undefined;
   constructor(stateAtStart?: StackState) {
     this.stateAtStart = stateAtStart;
   }
@@ -48,13 +54,20 @@ export interface LeftoverCreate {
 
 /**
  * AWS can refuse a create over what this logical id's own interrupted create left (a VPC endpoint's
- * private DNS name). An accepted create must read nothing here.
+ * private DNS name). An accepted create must read nothing here, except a custom resource's: its
+ * handler refuses nothing, and a Delete sent after the Create can remove what the Create made.
  */
 export async function createOverOwnLeftover<T>(
   engine: DeployEngine,
   input: LeftoverCreate,
   create: () => Promise<T>
 ): Promise<T> {
+  if (isCustomResourceType(input.resourceType)) {
+    const { logicalId, stackName } = input;
+    const left = await customLeftovers(engine, stackName, (id) => id === logicalId);
+    for (const leftover of left) await deleteCustomLeftover(engine, leftover, false);
+    return create();
+  }
   try {
     return await create();
   } catch (error) {
@@ -73,6 +86,66 @@ export async function createOverOwnLeftover<T>(
     if (!cleared || engine.interrupted) throw error;
     return createOnceReleased(engine, input, create);
   }
+}
+
+async function segmentsAtStart(
+  engine: DeployEngine,
+  stackName: string
+): Promise<readonly RollbackJournalSegment[]> {
+  const read = engine.replacementRun.ccCreateSegments;
+  if (read !== null) return read ?? [];
+  engine.leftoverRun.journal ??= readJournalAgain(engine, stackName);
+  return engine.leftoverRun.journal;
+}
+
+async function readJournalAgain(
+  engine: DeployEngine,
+  stackName: string
+): Promise<readonly RollbackJournalSegment[]> {
+  try {
+    const deps = engine.rollbackDeps();
+    const journal = await deps.stateBackend.loadRollbackJournal(stackName, deps.stackRegion);
+    return journal?.segments ?? [];
+  } catch (error) {
+    // Refusing here would block every deploy of a stack whose journal is damaged.
+    engine.logger.debug(
+      safeMsg`Could not read the rollback journal again: ${describeAwsFailure(error).summary}`
+    );
+    return [];
+  }
+}
+
+/** By logical id: the template may name another custom type for it than the failed Create had. */
+async function customLeftovers(
+  engine: DeployEngine,
+  stackName: string,
+  wanted: (logicalId: string) => boolean
+): Promise<LeftoverCreate[]> {
+  const found = new Map<string, LeftoverCreate>();
+  for (const segment of await segmentsAtStart(engine, stackName)) {
+    for (const { logicalId, resourceType } of segment.failedOperations ?? []) {
+      if (!isCustomResourceType(resourceType) || !wanted(logicalId)) continue;
+      found.set(injectiveKey(logicalId, resourceType), { logicalId, resourceType, stackName });
+    }
+  }
+  return [...found.values()];
+}
+
+/** A Delete that fails does not stop the deploy: the success settle reports what is left. */
+async function deleteCustomLeftover(
+  engine: DeployEngine,
+  input: LeftoverCreate,
+  ownDeadline: boolean
+): Promise<void> {
+  try {
+    await deleteOwnLeftover(engine, input, ownDeadline);
+  } catch (error) {
+    engine.logger.debug(
+      safeMsg`Could not look for a leftover of ${logicalIdShown(input.logicalId)}: ${describeAwsFailure(error).summary}`
+    );
+  }
+  if (engine.userInterrupted) throw new InterruptedError('user');
+  throwIfDeadlineExpired();
 }
 
 /** AWS can go on refusing for minutes after it reports the deleted resource gone. */
@@ -137,20 +210,56 @@ function refusedWithNothingMade(error: unknown, input: LeftoverCreate): boolean 
   return false;
 }
 
-async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): Promise<boolean> {
+async function journalReadAtStart(
+  engine: DeployEngine,
+  stackName: string
+): Promise<Pick<S3StateBackend, 'loadRollbackJournal'>> {
+  // Loading demotes entries in place.
+  const segments = structuredClone([...(await segmentsAtStart(engine, stackName))]);
+  return { loadRollbackJournal: () => Promise.resolve({ segments } as RollbackJournal) };
+}
+
+/**
+ * The failed Creates of custom resources the template dropped or gave another kind of type: their
+ * Deletes must go before this deploy deletes the handler.
+ */
+export async function deleteDroppedCustomLeftovers(
+  engine: DeployEngine,
+  stackName: string,
+  declared: Readonly<Record<string, { Type: string }>>
+): Promise<void> {
+  const dropped = await customLeftovers(
+    engine,
+    stackName,
+    (id) => !Object.hasOwn(declared, id) || !isCustomResourceType(declared[id]!.Type)
+  );
+  for (const input of dropped) await deleteCustomLeftover(engine, input, true);
+}
+
+async function deleteOwnLeftover(
+  engine: DeployEngine,
+  input: LeftoverCreate,
+  ownDeadline = false
+): Promise<boolean> {
   const { logicalId, resourceType, stackName } = input;
   const stateResources: Record<string, ResourceState> = engine.deployStateResources ?? {};
   const previousState: StackState | undefined = engine.leftoverRun.stateAtStart;
   if (previousState === undefined) return false;
   const deps = engine.rollbackDeps();
+  const custom = isCustomResourceType(resourceType);
   const all = await loadJournaledOrphans(
-    deps.stateBackend,
+    // A second read could fail where the first did not, and the Create would go first.
+    custom ? await journalReadAtStart(engine, stackName) : deps.stateBackend,
     stackName,
     deps.stackRegion,
     previousState.orphans,
     { warn: (message: string) => engine.logger.debug(message) }
   );
-  const recorded = [...Object.values(previousState.resources), ...Object.values(stateResources)];
+  const recorded = [previousState.resources, stateResources].flatMap((records) =>
+    Object.entries(records)
+      .filter(([id]) => !custom || id === logicalId)
+      .map(([, record]) => record)
+  );
   const mine = (op: FailedOperation): boolean =>
     op.logicalId === logicalId &&
     op.resourceType === resourceType &&
@@ -160,7 +269,7 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
     (op.deletionPolicy === undefined ||
       op.deletionPolicy === 'Delete' ||
       op.deletionPolicy === 'RetainExceptOnCreate') &&
-    createdIdIsProof(op) &&
+    (custom || createdIdIsProof(op)) &&
     !recorded.some(
       (r) => recordHoldsId(r, resourceType, op.physicalId!) || recordHidesItsId(r, resourceType)
     );
@@ -170,21 +279,31 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
   const count = segments.reduce((n, { ops }) => n + ops.length, 0);
   if (count === 0) return false;
   engine.logger.info(
-    safeMsg`AWS refused to create ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}), and an ` +
-      'interrupted or failed deploy of this stack left one behind; deleting that one and creating again:'
+    custom
+      ? safeMsg`An earlier create of ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}) failed; ` +
+          'sending its handler a Delete for that one:'
+      : safeMsg`AWS refused to create ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}), and an ` +
+          'interrupted or failed deploy of this stack left one behind; deleting that one and creating again:'
   );
   const outcome = await deleteJournaledOrphans(
     { segments, count },
-    { ...stateResources },
+    // A native resource that took over the logical id says nothing about the custom one's Create.
+    Object.fromEntries(
+      Object.entries(stateResources).filter(
+        ([id, record]) => !custom || id !== logicalId || isCustomResourceType(record.resourceType)
+      )
+    ),
     stackName,
     stackInstanceIdOf(previousState, displayStackName(stackName)),
     {
       ...rollbackExecutorContext(deps, previousState, stackName),
       foreignHolder: foreignHolderResolver(deps)({ stackName, region: deps.stackRegion }),
+      noEchoDeleteValuesFor: async (id, attempted) =>
+        engine.replacementRun.customNoEchoValues.get(id)?.(attempted),
     },
     {
       pointAtDrop: false,
-      ownDeadline: false,
+      ownDeadline,
       isInterrupted: () => deps.interrupted() || enclosingDeadlineExpired(),
       retiredNameGenerations: previousState.retiredNameGenerations,
     }
