@@ -600,9 +600,11 @@ describe('the plan predicts a reversal a listed copy holds, as the run does (#94
     provider.delete.mockClear();
     await replayRollback([op('R', 'CREATE', 'r')], { R: record('r') }, 'S', ctx, { revisionMoves: new Map() });
     expect(provider.delete).not.toHaveBeenCalled();
-    // With no listed reader both ops of the newer segment are undone, so nothing holds the older.
+    // With no listed reader both ops of the newer segment are undone, so nothing holds the older;
+    // R's re-create may re-point D off its proof, so the check is the run's (#9562).
     const undone = await preview([]);
-    expect(undone).not.toContain('REFUSED');
+    expect(undone).not.toMatch(/^ {4}REFUSED:/m);
+    expect(undone).toMatch(/^ {4}May be REFUSED at run time/m);
     expect(undone).toMatch(/- delete +D\b/);
   });
 });

@@ -253,7 +253,7 @@ the model changed so that an invariant that held on main no longer does.
 | `retained-copies/R-9594` | every flag `TRUE`: a later destroy or legacy re-adoption acts on its own copy's entry only (main) | RetainedNamed, NoNeedlessEntry, Finishes | holds (CI) — #9594 fixed |
 | `retained-copies/R-9594-prefix` | as R-9594 with `PerCopy = FALSE` (main before #9594: both act on every entry of the logical id) | RetainedNamed | **violated: #9594**, pre-fix witness |
 | `repoint-plan/R` | every flag `TRUE` (main) | PlanShowsEveryDelete, PlanShowsEveryRefusal, RunUnchanged, Finishes | holds (CI) — #9562 fixed |
-| `repoint-plan/R-prefix` | every flag `FALSE` (main before #9562: the plan models no re-point) | PlanShowsEveryDelete | **violated: #9562**, pre-fix witness |
+| `repoint-plan/R-prefix` | every flag `FALSE` but `PlanAdditive` and `PlanAsksAsMain` (main before #9562: the plan models no re-point) | PlanShowsEveryDelete | **violated: #9562**, pre-fix witness |
 | `repoint-plan/R-sweep-prefix` | `PlanSweep = FALSE` (a reader outside the journal, or one whose op already ran, is not listed) | PlanShowsEveryDelete | **violated**, design witness |
 | `repoint-plan/R-pending-prefix` | `PlanPending = FALSE` (a pending journaled reader stays `skip — already reverted`) | PlanShowsEveryDelete | **violated**, design witness |
 | `repoint-plan/R-carry-prefix` | `PlanCarries = FALSE` (an older segment's reader is classified without the moves) | PlanShowsEveryDelete | **violated**, design witness |

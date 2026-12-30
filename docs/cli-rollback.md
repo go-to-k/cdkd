@@ -166,7 +166,11 @@ In order, the command does the following:
    every older segment and in the nested stacks they revert, shows the most it
    may do beside what the plan knows of it. Where a newer step may move a value,
    or a nested stack's revert puts back recorded dependencies, an older
-   segment's newer-resource check shows `May be REFUSED at run time`.
+   segment's newer-resource check shows `May be REFUSED at run time`. So does
+   one a newer failed op the rollback reverts may decide, or a nested stack's
+   newer segment that its parent does not replay. A delete the rollback may
+   hold, because a copy it leaves live or a failed update it does not revert
+   may still read the resource, shows as `decided at run time`.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment
