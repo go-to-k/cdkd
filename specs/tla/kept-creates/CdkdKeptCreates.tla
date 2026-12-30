@@ -48,9 +48,10 @@
    walk only where S1's own op on T undoes it (tOwn = "act"; a reversal,
    revert or delete, never a skip) and no copy of T is on S1 (Forward, OwnActs,
    #9767; newer-readers-preflight.ts `forwardResult`).  The walk still goes on
-   from such a T: A is passed only while its record is S1's own result,
-   settled (aOwn); one carrying a newer deploy's value or one not settled is a
-   hit, as a held T reads it as it is (DepWalked, #9767;
+   from such a T: A, which stands for every record S1 changes that T reads,
+   directly or through records it passes, is passed only while its record is
+   S1's own result, settled (aOwn); one carrying a newer deploy's value or one
+   not settled is a hit, as a held T reads it as it is (DepWalked, #9767;
    newer-readers-preflight.ts `proven`).
 
    History (Init): S1 (older) holds A's op, whose verdict is a delete-first
