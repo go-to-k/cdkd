@@ -61,8 +61,8 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-22T11:03:00Z	PASS	596	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, step G ok
 cc-aoss-index-refresh-interval	2026-12-23T05:08:24Z	PASS	315	verify.sh	PR 8978 at 7e151573; rc ok, orph clean; own bucket
-cc-api-fallback	2026-12-30T06:05:05Z	PASS	315	verify.sh	PR 9771 at 33bc066c24: rc ok, orph clean
-cc-api-fallback-transitions	2026-12-30T06:07:14Z	PASS	145	verify.sh	PR 9771 at 33bc066c24: rc ok, orph clean
+cc-api-fallback	2026-12-30T16:57:46Z	PASS	300	verify.sh	us-east-1, PR 9830 at b7420722cc: rc ok, orph clean
+cc-api-fallback-transitions	2026-12-30T16:54:46Z	PASS	120	verify.sh	us-east-1, PR 9830 at b7420722cc: rc ok, orph clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
@@ -128,7 +128,7 @@ cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph c
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-update-read-back-defaults	2026-12-20T06:46:17Z	PASS	1888	verify.sh	rc ok, orph clean; #8696 ASG singular NotificationConfiguration arms
 cc-write-only-create-only	2026-12-15T13:42:43Z	PASS	175	verify.sh	862a2ecf9 rc ok, orph clean
-cc-write-only-kept-beside	2026-12-26T05:47:04Z	PASS	471	verify.sh	us-east-1, PR #9376; rc ok, orph clean
+cc-write-only-kept-beside	2026-12-30T16:59:22Z	PASS	395	verify.sh	us-east-1, PR 9830 at b7420722cc: rc ok, orph clean
 cc-write-only-list-removals	2026-12-30T06:54:37Z	PASS	294	verify.sh	PR 9771 at 10050695d0: rc ok, orph clean
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
 cc-write-only-secret-version	2026-12-28T13:29:12Z	PASS	4691	verify.sh	PR #9597: rc ok, orph clean
@@ -618,7 +618,7 @@ recreate-renamed-logs-delivery	2026-12-29T19:34:12Z	PASS	155	verify.sh	PR 9718: 
 recreate-sdk-generated-name-readers	2026-12-24T12:09:00Z	PASS	150	verify.sh	rc ok, orph clean
 recreate-sns-topic-subscriptions	2026-12-30T10:34:39Z	PASS	216	verify.sh	rc ok, orph clean (#9802)
 recreate-target-readers	2026-12-28T18:46:18Z	PASS	100	verify.sh	#9643: rc ok, orph clean
-recreate-via-cc-api	2026-12-30T06:10:26Z	PASS	276	verify.sh	PR 9771 at 33bc066c24: rc ok, orph clean
+recreate-via-cc-api	2026-12-30T16:55:51Z	PASS	185	verify.sh	us-east-1, PR 9830 at b7420722cc: rc ok, orph clean
 recreate-via-sdk-provider	2026-12-28T18:46:18Z	PASS	130	verify.sh	#9643: rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-12-23T16:51:30Z	PASS	863	verify.sh	PR 9012
