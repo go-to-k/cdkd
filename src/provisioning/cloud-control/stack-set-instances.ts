@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import type {
   CallAs,
   CloudFormationClient,
@@ -131,16 +130,21 @@ export interface InstanceDeletion {
 
 /** With nothing declared any more, AWS itself evaluates the filter of a filtered group. */
 export function filteredDeletionsOf(previous: Bag, live: readonly Instance[]): InstanceDeletion[] {
-  const declared = groupsOf(previous).filter((group) => group.partial && !group.hidden);
-  return declared
-    .filter((group, i) => declared.findIndex((g) => isDeepStrictEqual(g, group)) === i)
-    .map((group) => ({
+  const byTargets = new Map<string, InstanceDeletion>();
+  for (const group of groupsOf(previous)) {
+    if (!group.partial || group.hidden) continue;
+    const held = group.regions.filter((region) =>
+      live.some((instance) => instance.Region === region && coverOf([group], instance) !== 'none')
+    );
+    if (held.length === 0) continue;
+    // Each failed update adds the group it sent, so the same targets can come more than once.
+    const regions = byTargets.get(group.spelled)?.regions ?? [];
+    byTargets.set(group.spelled, {
       targets: group.targets,
-      regions: group.regions.filter((region) =>
-        live.some((instance) => instance.Region === region && coverOf([group], instance) !== 'none')
-      ),
-    }))
-    .filter(({ regions }) => regions.length > 0);
+      regions: [...new Set([...regions, ...held])],
+    });
+  }
+  return [...byTargets.values()];
 }
 
 /** One operation per set of Regions, so that no operation names a pair that is to stay. */

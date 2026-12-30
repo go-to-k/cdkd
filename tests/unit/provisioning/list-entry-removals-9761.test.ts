@@ -404,11 +404,16 @@ describe('stack set instances (#9761, #9762)', () => {
   });
 
   it('deletes a filtered group once, however many failed updates sent it', async () => {
-    const [group] = groups(['us-east-1'], { AccountsUrl: 'https://b.s3.amazonaws.com/a.csv' })[
-      'StackInstancesGroup'
-    ] as Bag[];
-    await destroy({ StackInstancesGroup: [group, { ...group }] });
-    expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(1);
+    const DeploymentTargets = { AccountsUrl: 'https://b.s3.amazonaws.com/a.csv' };
+    await destroy({
+      StackInstancesGroup: [
+        { DeploymentTargets, Regions: ['us-east-1', 'us-west-2'] },
+        { DeploymentTargets, Regions: ['us-east-1'] },
+      ],
+    });
+    expect(sent(cfn, 'DeleteStackInstancesCommand').map((c) => c.input['Regions'])).toEqual([
+      ['us-east-1', 'us-west-2'],
+    ]);
   });
 
   it('reports a stopped operation', async () => {
