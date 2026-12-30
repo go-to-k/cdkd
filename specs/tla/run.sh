@@ -55,9 +55,9 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-r
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
-# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673).
+# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673, #9789).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
-BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported capture-baseline/B-9606-prefix:NoOwnMoveReported capture-baseline/B-9673-prefix:NoOwnMoveReported"
+BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported capture-baseline/B-9606-prefix:NoOwnMoveReported capture-baseline/B-9673-prefix:NoOwnMoveReported capture-baseline/B-9789-prefix:NoOwnMoveReported"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
@@ -213,6 +213,9 @@ BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # inline-parent/CdkdInlineParent.tla (#8920).
 CI_CONFIGS="$CI_CONFIGS inline-parent/I"
 BUG_CONFIGS="$BUG_CONFIGS inline-parent/I-prefix:DeclaredIsThere inline-parent/I-parent-prefix:DeclaredIsThere inline-parent/I-any-prefix:NothingUndeclared inline-parent/I-recreate-prefix:RollbackEnds inline-parent/I-order-prefix:DeclaredIsThere"
+# chosen-revert/CdkdChosenRevert.tla (#9789).
+CI_CONFIGS="$CI_CONFIGS chosen-revert/C"
+BUG_CONFIGS="$BUG_CONFIGS chosen-revert/C-prefix:HandRestorable chosen-revert/C-unnoted-prefix:RevertKeepsDeploy"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
@@ -433,6 +436,7 @@ module_for() {
     sg-default-egress) echo CdkdSgDefaultEgress.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     inline-parent) echo CdkdInlineParent.tla ;;
+    chosen-revert) echo CdkdChosenRevert.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;
     orphan-reader) echo CdkdOrphanReader.tla ;;
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
