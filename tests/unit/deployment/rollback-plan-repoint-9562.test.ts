@@ -1624,8 +1624,8 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         };
       };
       const backend = () => ({
-        getState: vi.fn(async () => null),
-        loadRollbackJournal: vi.fn(async () => null),
+        getState: vi.fn(async (_name: string) => null),
+        loadRollbackJournal: vi.fn(async (_name: string) => null),
       });
       const reads = (b: ReturnType<typeof backend>): string[] =>
         [...b.getState.mock.calls, ...b.loadRollbackJournal.mock.calls].map((c) => String(c[0])).sort();
@@ -1695,7 +1695,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
                       ],
                     }
                   : null
-              ),
+              ) as never,
             }),
           } as never,
           'P~C',
@@ -1750,7 +1750,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
                       ],
                     }
                   : null
-              ),
+              ) as never,
             }),
           } as never,
           'P~C',
@@ -1795,7 +1795,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
                     ],
                   }
                 : null
-            ),
+            ) as never,
           }),
         } as never;
         const childViews = new Map();
@@ -1851,7 +1851,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
                       ],
                     }
                   : null
-              ),
+              ) as never,
             }),
           } as never,
           'P~C',
@@ -1914,7 +1914,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
                       ],
                     }
                   : null
-              ),
+              ) as never,
             }),
           } as never;
         // Only this plan walks on: main's stops at the older segment's refusal.
