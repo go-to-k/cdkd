@@ -2,7 +2,7 @@ import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.j
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
-import { getStackRecords } from '../stack-records-scope.js';
+import { getStackRecords, withReadoptedRecord } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { markRethrownDeleteFailure } from '../../provisioning/protection-refusal.js';
@@ -348,39 +348,41 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     let removed = false;
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
-      const readoptDelete = await sendGatedDelete({
-        target: {
-          kind: 'readopt',
-          logicalId: op.logicalId,
-          physicalId: current.physicalId,
-          resourceType: current.resourceType,
-          properties: current.properties,
-          provisionedBy: current.provisionedBy,
-        },
-        registry: s.movedIdCleanups,
-        provider: newDeleteProvider,
-        resourceType: op.resourceType,
-        properties: readoptDeleteProps,
-        context: {
-          expectedRegion: ctx.region,
-          maskStackSecretNames: replayStackMask(s),
-          stackHoldersStillAttached: true,
-          ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
-          ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-          deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-          recordedAttributes: current.attributes,
-          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-          recordedNoEchoLeaves: current.noEchoLeaves,
-          recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-          recordedCustomResourceStackId: current.customResourceStackId,
-          ...owedDeleteContext(current),
-          maskSecrets: mask,
-        },
-        printing: s,
-        retry: s,
-        marks: { marks: repoint?.saved === true ? undefined : ctx.deleteMarks },
-        beforeSend: () => ctx.noteSending?.(op.logicalId),
-      }).catch((error: unknown) => {
+      const readoptDelete = await withReadoptedRecord(op.logicalId, prev, () =>
+        sendGatedDelete({
+          target: {
+            kind: 'readopt',
+            logicalId: op.logicalId,
+            physicalId: current.physicalId,
+            resourceType: current.resourceType,
+            properties: current.properties,
+            provisionedBy: current.provisionedBy,
+          },
+          registry: s.movedIdCleanups,
+          provider: newDeleteProvider,
+          resourceType: op.resourceType,
+          properties: readoptDeleteProps,
+          context: {
+            expectedRegion: ctx.region,
+            maskStackSecretNames: replayStackMask(s),
+            stackHoldersStillAttached: true,
+            ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
+            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+            recordedAttributes: current.attributes,
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            recordedNoEchoLeaves: current.noEchoLeaves,
+            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
+            maskSecrets: mask,
+          },
+          printing: s,
+          retry: s,
+          marks: { marks: repoint?.saved === true ? undefined : ctx.deleteMarks },
+          beforeSend: () => ctx.noteSending?.(op.logicalId),
+        })
+      ).catch((error: unknown) => {
         throw markRethrownDeleteFailure(error, current.physicalId);
       });
       // Must precede the final state re-point, or a skipped delete leaves both resources alive with

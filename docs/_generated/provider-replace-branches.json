@@ -2,11 +2,11 @@
   "summary": {
     "sites": 19,
     "types": 10,
-    "triggers": 93,
+    "triggers": 104,
     "replacement": 70,
     "conditional": 4,
     "providerMarked": 7,
-    "exempt": 12,
+    "exempt": 23,
     "gap": 0,
     "underived": 0,
     "disposed": 5
@@ -553,6 +553,42 @@
       "signal": "was-replaced",
       "triggers": [
         {
+          "property": "AZAffinity",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
+          "property": "AliasTarget",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
+          "property": "CidrRoutingConfig",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
+          "property": "Failover",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
+          "property": "GeoLocation",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
+          "property": "HealthCheckId",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
           "property": "HostedZoneId",
           "verdict": "conditional"
         },
@@ -561,8 +597,26 @@
           "verdict": "conditional"
         },
         {
+          "property": "MultiValueAnswer",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
           "property": "Name",
           "verdict": "provider-marked"
+        },
+        {
+          "property": "Region",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
+          "property": "ResourceRecords",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         },
         {
           "property": "SetIdentifier",
@@ -571,10 +625,22 @@
           "rationale": "CloudFormation shows an update; the record is swapped in one atomic change batch, so the name never stops resolving"
         },
         {
+          "property": "TTL",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
+        },
+        {
           "property": "Type",
           "verdict": "exempt",
           "exemption": "cfn-update",
           "rationale": "CloudFormation shows an update; the record is swapped in one atomic change batch, so the name never stops resolving"
+        },
+        {
+          "property": "Weight",
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "a value change updates the record in place; the value is read only to compare it with the live record (this resource's own unfinished rename) or with a record a rollback keeps"
         }
       ],
       "status": "ok"

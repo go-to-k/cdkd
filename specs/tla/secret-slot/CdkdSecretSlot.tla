@@ -9,10 +9,16 @@
    clears the slot (`DeleteResourcePolicy`, `CancelRotateSecret`) clears what
    the surviving record wrote too.
 
+   A Route 53 record set is the same kind of slot (go-to-k/cdkd#9723): a
+   renamed construct with `deleteExisting` deletes the live record and
+   creates its own, so both records name one zone, name and type.  There an
+   unusable survivor warns and writes nothing instead of failing.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/secretsmanager-resource-policy-provider.ts
      src/provisioning/providers/secretsmanager-rotation-schedule-provider.ts
      src/provisioning/providers/secretsmanager-secret-slot.ts
+     src/provisioning/providers/route53/record-holder.ts
 
    Code map:
      Create  create(): the slot now holds the record's value

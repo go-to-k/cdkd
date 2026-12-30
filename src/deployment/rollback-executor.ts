@@ -124,7 +124,12 @@ export async function replayFailedOperations(
       () =>
         withReplayedBaselines(args[0], args[1], args[3].ccCreateHistory, () =>
           withStackRecords(
-            replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
+            replayStackRecordsView(
+              args[1],
+              args[4]?.orphanLogicalIds,
+              args[0],
+              args[3].ccCreateHistory
+            ),
             async () => {
               const [ops, stateResources, stackName, ctx, options = {}] = args;
               const settleSchemas = async (

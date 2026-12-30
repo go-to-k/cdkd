@@ -5995,6 +5995,7 @@
       ],
       "files": [
         "src/provisioning/providers/acm-certificate/wait.ts",
+        "src/provisioning/providers/route53/record-holder.ts",
         "src/provisioning/providers/route53/record-set-group.ts",
         "src/provisioning/providers/route53/record-set.ts"
       ],

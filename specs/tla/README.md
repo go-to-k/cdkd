@@ -468,7 +468,7 @@ the model changed so that an invariant that held on main no longer does.
 | `local-creds-guard/G` | `Guard`, `Signals` TRUE, `FinallyDisposes` FALSE (main; start-api's case) | TypeOK, NoStrandedFile | holds (CI) |
 | `local-creds-guard/G-prefix` | `Guard` FALSE, `FinallyDisposes` TRUE (invoke before the fix) | NoStrandedFile | **violated**, pre-fix witness — a signal before the handler exits with the file on disk |
 | `local-creds-guard/G-start-prefix` | `Guard`, `FinallyDisposes`, `Signals` FALSE (start-api before the fix, no signal) | NoStrandedFile | **violated**, pre-fix witness — a startup error alone exits with the file on disk |
-| `secret-slot/S` | `Fix = TRUE` (main: the delete writes the surviving record's value, and fails writing nothing when that record is unusable) | SlotMatchesSurvivor, FailedWritesNothing | holds (CI) — #8351 |
+| `secret-slot/S` | `Fix = TRUE` (main: the delete writes the surviving record's value, and fails writing nothing when that record is unusable) | SlotMatchesSurvivor, FailedWritesNothing | holds (CI) — #8351, #9723 |
 | `secret-slot/S-prefix` | `Fix = FALSE` (the delete clears the slot) | SlotMatchesSurvivor | **violated**, design witness — the survivor's policy or rotation is cleared |
 | `inline-parent/I` | `FixChild = TRUE`, `ParentCheck = "same"`, `AdoptOld = TRUE`, `ChildFirst = TRUE` (main) | NothingUndeclared, DeclaredIsThere, RollbackEnds | holds (CI) — #8920 |
 | `inline-parent/I-prefix` | `FixChild = FALSE` (the child's delete empties the slot) | DeclaredIsThere | **violated: #8920**, pre-fix witness — a move into the parent loses the object |

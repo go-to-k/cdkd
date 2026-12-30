@@ -3302,7 +3302,7 @@
       "member": "ChangeBatch",
       "cfnProperty": null,
       "classification": "derived",
-      "evidence": "Action: 'CREATE'",
+      "evidence": "Action: takenOver ? 'UPSERT' : 'CREATE'",
       "note": "built from the CFn-required Name and Type"
     },
     {
@@ -3324,7 +3324,7 @@
       "member": "ChangeBatch",
       "cfnProperty": null,
       "classification": "derived",
-      "evidence": "Action: 'CREATE'",
+      "evidence": "Action: takenOver ? 'UPSERT' : 'CREATE'",
       "note": "built from each RecordSets entry"
     },
     {

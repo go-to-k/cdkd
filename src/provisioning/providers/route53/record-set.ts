@@ -18,6 +18,7 @@ import type {
 } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
+  isRedactedRecordedValue,
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
 } from '../../redacted-delete-address.js';
@@ -37,7 +38,16 @@ import {
   withTemplateAliasConflicts,
   revertedRecordMode,
 } from './shared.js';
-import { isRecordValuesMismatchRefusal } from './record-set-group-shape.js';
+import {
+  isRecordValuesMismatchRefusal,
+  provesNothingApplied,
+  recordSetKey,
+  updateBatchClient,
+} from './record-set-group-shape.js';
+import {
+  getPriorAttempts,
+  markRefusedBeforeApplying,
+} from '../../../deployment/prior-attempt-scope.js';
 import {
   isResourceDeadlineStop,
   throwIfDeadlineExpired,
@@ -46,6 +56,13 @@ import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { recordSetCreatePreflight } from './create-preflight.js';
+import {
+  heldRecordSet,
+  leftToKeptHolder,
+  newNameAction,
+  settleHeldRecordSet,
+  takesBackRecordSet,
+} from './record-holder.js';
 
 export async function createRecordSet(
   this: Route53Provider,
@@ -81,6 +98,9 @@ export async function createRecordSet(
       : withTemplateAliasConflicts(this.buildResourceRecordSet(properties), properties);
 
     const comment = properties['Comment'] as string | undefined;
+    const takenOver =
+      replayingState &&
+      (await takesBackRecordSet(this, logicalId, resourceType, hostedZoneId, properties));
 
     const created = await this.getClient().send(
       new ChangeResourceRecordSetsCommand({
@@ -89,7 +109,7 @@ export async function createRecordSet(
           ...(comment ? { Comment: comment } : {}),
           Changes: [
             {
-              Action: 'CREATE',
+              Action: takenOver ? 'UPSERT' : 'CREATE',
               ResourceRecordSet: resourceRecordSet,
             },
           ],
@@ -136,6 +156,13 @@ export async function createRecordSet(
   };
 }
 
+/** Marks a failure that came before anything was sent, unless an earlier attempt may have landed. */
+function beforeAnyWrite(logicalId: string, error: unknown): unknown {
+  return error instanceof Error && getPriorAttempts(logicalId)?.possiblyLanded() !== true
+    ? markRefusedBeforeApplying(error)
+    : error;
+}
+
 export async function updateRecordSet(
   this: Route53Provider,
   logicalId: string,
@@ -159,42 +186,47 @@ export async function updateRecordSet(
   );
   // A state-borne update writes to the id's zone: re-resolving a name could only refuse or guess.
   const recordedComposite = parseRecordSetCompositeId(physicalId);
-  const hostedZoneId =
-    stateBorne &&
-    recordedComposite &&
-    !zoneReferenceChanged(previousProperties, properties) &&
-    this.compositeAgreesWithTemplate(recordedComposite, previousProperties)
-      ? recordedComposite.hostedZoneId
-      : await this.resolveHostedZoneId(properties, logicalId, resourceType, physicalId, {
-          requireUnambiguousZoneName: true,
-        });
+  let hostedZoneId: string;
+  try {
+    hostedZoneId =
+      stateBorne &&
+      recordedComposite &&
+      !zoneReferenceChanged(previousProperties, properties) &&
+      this.compositeAgreesWithTemplate(recordedComposite, previousProperties)
+        ? recordedComposite.hostedZoneId
+        : await this.resolveHostedZoneId(properties, logicalId, resourceType, physicalId, {
+            requireUnambiguousZoneName: true,
+          });
 
-  // Switching HostedZoneName/HostedZoneId is not a replacement; another zone here would leave the
-  // old record live and untracked.
-  if (zoneReferenceChanged(previousProperties, properties)) {
-    const parsed = parseRecordSetCompositeId(physicalId);
-    const recordedZone =
-      parsed && this.compositeAgreesWithTemplate(parsed, previousProperties)
-        ? parsed.hostedZoneId
-        : await recordedZoneForSwitch(
-            this,
-            previousProperties,
-            logicalId,
-            resourceType,
-            physicalId,
-            'Record set'
-          );
-    if (bareHostedZoneId(recordedZone) !== bareHostedZoneId(hostedZoneId)) {
-      throw new ProvisioningError(
-        `Record set ${logicalId}: the template's hosted zone (${hostedZoneId}) is not the one ` +
-          `the record is in (${recordedZone}). Moving a record to another zone replaces it: ` +
-          `name the new zone with the key the record already uses (HostedZoneId or ` +
-          `HostedZoneName) so cdkd plans the replacement.`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
+    // Switching HostedZoneName/HostedZoneId is not a replacement; another zone here would leave the
+    // old record live and untracked.
+    if (zoneReferenceChanged(previousProperties, properties)) {
+      const parsed = parseRecordSetCompositeId(physicalId);
+      const recordedZone =
+        parsed && this.compositeAgreesWithTemplate(parsed, previousProperties)
+          ? parsed.hostedZoneId
+          : await recordedZoneForSwitch(
+              this,
+              previousProperties,
+              logicalId,
+              resourceType,
+              physicalId,
+              'Record set'
+            );
+      if (bareHostedZoneId(recordedZone) !== bareHostedZoneId(hostedZoneId)) {
+        throw new ProvisioningError(
+          `Record set ${logicalId}: the template's hosted zone (${hostedZoneId}) is not the one ` +
+            `the record is in (${recordedZone}). Moving a record to another zone replaces it: ` +
+            `name the new zone with the key the record already uses (HostedZoneId or ` +
+            `HostedZoneName) so cdkd plans the replacement.`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
     }
+  } catch (error) {
+    throw beforeAnyWrite(logicalId, error);
   }
 
   const recordName = properties['Name'] as string;
@@ -214,9 +246,14 @@ export async function updateRecordSet(
   // CloudFormation replaces a renamed record and, under Retain, keeps the old one; the two names
   // never collide.
   const keepOld = renamed && context?.retainOldOnReplace === true;
-  if (renamed && !keepOld) await context?.beforeReplace?.('delete-first');
-  else if (keepOld) await context?.beforeReplace?.('create-first');
+  try {
+    if (renamed && !keepOld) await context?.beforeReplace?.('delete-first');
+    else if (keepOld) await context?.beforeReplace?.('create-first');
+  } catch (error) {
+    throw beforeAnyWrite(logicalId, error);
+  }
 
+  const rename = { sent: false, applied: false };
   try {
     const resourceRecordSet = stateBorne
       ? this.buildResourceRecordSet(
@@ -230,10 +267,14 @@ export async function updateRecordSet(
 
     // DELETE must carry the live record verbatim. With no live old record, the UPSERT alone is
     // idempotent.
-    const liveOldRecord = identityChanged
-      ? await this.findLiveRecordSet(hostedZoneId, previousProperties)
+    const heldOld = identityChanged
+      ? await heldRecordSet(this, logicalId, resourceType, hostedZoneId, previousProperties)
       : undefined;
-    if (identityChanged && !liveOldRecord) {
+    const liveOldRecord =
+      identityChanged && !heldOld
+        ? await this.findLiveRecordSet(hostedZoneId, previousProperties)
+        : undefined;
+    if (identityChanged && !heldOld && !liveOldRecord) {
       this.logger.debug(
         safeMsg`Record set ${logicalId}: the previous record is not live in ${hostedZoneId}; writing the renamed record only`
       );
@@ -256,18 +297,41 @@ export async function updateRecordSet(
       );
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
     }
+    if (
+      context?.replayingState === true &&
+      !identityChanged &&
+      (await leftToKeptHolder(
+        resourceRecordSet,
+        this,
+        logicalId,
+        resourceType,
+        hostedZoneId,
+        properties
+      ))
+    ) {
+      return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
+    }
     // Under Retain a CREATE, never an UPSERT: the new name may be a record Retain kept earlier.
-    const changes: Change[] =
-      liveOldRecord || keepOld
-        ? [
-            ...(keepOld || !liveOldRecord
-              ? []
-              : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
-            { Action: 'CREATE', ResourceRecordSet: resourceRecordSet },
-          ]
-        : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
+    const action = identityChanged
+      ? await newNameAction(this, properties, resourceRecordSet, {
+          logicalId,
+          resourceType,
+          hostedZoneId,
+          replaying: context?.replayingState === true,
+          oldName: heldOld ? 'held' : liveOldRecord || keepOld ? 'live' : 'gone',
+        })
+      : 'UPSERT';
+    const changes: Change[] = [
+      ...(keepOld || !liveOldRecord
+        ? []
+        : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
+      ...(keepOld || !heldOld?.putBack ? [] : [heldOld.putBack]),
+      { Action: action, ResourceRecordSet: resourceRecordSet },
+    ];
 
-    const updated = await this.getClient().send(
+    rename.sent = true;
+    const client = identityChanged ? updateBatchClient(this) : this.getClient();
+    const updated = await client.send(
       new ChangeResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,
         ChangeBatch: {
@@ -276,6 +340,7 @@ export async function updateRecordSet(
         },
       })
     );
+    rename.applied = true;
 
     try {
       await waitForRoute53ChangeInsync(
@@ -302,18 +367,22 @@ export async function updateRecordSet(
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
-    throw this.wrapCaughtError(
-      context?.maskSecrets,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to update record set ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          physicalId,
-          cause
-        )
-    );
+    // A journaled failed bag is evidence this resource may have written the new name, so a rename
+    // that applied nothing must not become it.
+    const attempts = getPriorAttempts(logicalId);
+    const mayHaveLanded = rename.applied || (rename.sent && !provesNothingApplied(error));
+    if (mayHaveLanded) attempts?.notePossiblyLanded();
+    const nothingApplied = identityChanged && !mayHaveLanded && attempts?.possiblyLanded() !== true;
+    throw this.wrapCaughtError(context?.maskSecrets, error, (text) => {
+      const failure = new ProvisioningError(
+        `Failed to update record set ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        physicalId,
+        cause
+      );
+      return nothingApplied ? markRefusedBeforeApplying(failure) : failure;
+    });
   }
 }
 
@@ -364,31 +433,6 @@ export async function deleteRecordSet(
     );
   }
 
-  const redactedSkip = redactedDeleteAddressSkip(
-    this.logger,
-    logicalId,
-    'Route 53 record set',
-    redactedDeleteAddressFields({
-      Name: properties['Name'],
-      Type: properties['Type'],
-      TTL: properties['TTL'],
-      ResourceRecords: properties['ResourceRecords'],
-      AliasTarget: properties['AliasTarget'],
-      SetIdentifier: properties['SetIdentifier'],
-      Weight: properties['Weight'],
-      Region: properties['Region'],
-      Failover: properties['Failover'],
-      MultiValueAnswer: properties['MultiValueAnswer'],
-      HealthCheckId: properties['HealthCheckId'],
-      GeoLocation: properties['GeoLocation'],
-      GeoProximityLocation: properties['GeoProximityLocation'],
-      CidrRoutingConfig: properties['CidrRoutingConfig'],
-      AZAffinity: properties['AZAffinity'],
-    }),
-    context
-  );
-  if (redactedSkip) return redactedSkip;
-
   // A non-composite id is CloudFormation's record name, which can contain `|`; an unchecked parse
   // hits a bogus zone and reports the delete done.
   const parsedComposite = parseRecordSetCompositeId(physicalId);
@@ -396,6 +440,42 @@ export async function deleteRecordSet(
     parsedComposite && this.compositeAgreesWithTemplate(parsedComposite, properties)
       ? parsedComposite
       : undefined;
+  const redactedSkip = () =>
+    redactedDeleteAddressSkip(
+      this.logger,
+      logicalId,
+      'Route 53 record set',
+      redactedDeleteAddressFields({
+        Name: properties['Name'],
+        Type: properties['Type'],
+        TTL: properties['TTL'],
+        ResourceRecords: properties['ResourceRecords'],
+        AliasTarget: properties['AliasTarget'],
+        SetIdentifier: properties['SetIdentifier'],
+        Weight: properties['Weight'],
+        Region: properties['Region'],
+        Failover: properties['Failover'],
+        MultiValueAnswer: properties['MultiValueAnswer'],
+        HealthCheckId: properties['HealthCheckId'],
+        GeoLocation: properties['GeoLocation'],
+        GeoProximityLocation: properties['GeoProximityLocation'],
+        CidrRoutingConfig: properties['CidrRoutingConfig'],
+        AZAffinity: properties['AZAffinity'],
+      }),
+      context
+    );
+  // A masked value does not hide who else names the record, so that is asked first.
+  const declaredZone = properties['HostedZoneId'];
+  const zoneKnown =
+    composite !== undefined ||
+    (typeof declaredZone === 'string' &&
+      declaredZone !== '' &&
+      !isRedactedRecordedValue(declaredZone));
+  const addressable = zoneKnown && recordSetKey(properties) !== undefined;
+  if (!addressable) {
+    const skipped = redactedSkip();
+    if (skipped) return skipped;
+  }
   let hostedZoneId: string;
   if (composite) {
     hostedZoneId = composite.hostedZoneId;
@@ -444,6 +524,20 @@ export async function deleteRecordSet(
 
   let changeId: string | undefined;
   try {
+    if (
+      await settleHeldRecordSet(this, {
+        logicalId,
+        physicalId,
+        resourceType,
+        hostedZoneId,
+        record: properties,
+        context,
+      })
+    ) {
+      return;
+    }
+    const skipped = redactedSkip();
+    if (skipped) return skipped;
     const resourceRecordSet = this.buildResourceRecordSet(properties);
 
     const sendDelete = (recordSet: ResourceRecordSet) =>
