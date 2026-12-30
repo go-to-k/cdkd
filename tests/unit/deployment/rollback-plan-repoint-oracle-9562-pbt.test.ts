@@ -155,7 +155,7 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
         hooks.planCalls = mocks.flatMap(([name, f], i) =>
           f.mock.calls
             .slice(before[i])
-            .map((c) => `${name}(${c.slice(0, 2).map((a) => (typeof a === 'object' ? '' : String(a))).join(',')})`)
+            .map((c) => `${name}(${c.slice(0, 2).map((a) => (typeof a === 'object' ? String((a as { physicalId?: unknown } | null)?.physicalId ?? '') : String(a))).join(',')})`)
         );
       }
     },
@@ -243,7 +243,12 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   return { deleted, refused, calls, plan: [...hooks.plan], errors, planCalls: [...hooks.planCalls] };
 }
 
-/** The plan with every prediction and the gate switched off: main's plan, and the reads it makes. */
+/**
+ * The plan with every prediction and the gate switched off, and the calls it makes: a stand-in for
+ * main's plan that reads no more than main's. It keeps this plan's cut at a row decided at run time
+ * and the doubts that turn a refusal main's plan makes into a possible one, past which every row is
+ * decided, so where it differs from main's walk it reads less.
+ */
 async function mainPlanCalls(s: Scenario): Promise<string[]> {
   const spies = [
     vi.spyOn(PlannedRepoints.prototype, 'note').mockReturnValue(new Map()),
@@ -276,7 +281,7 @@ function extraCalls(plan: readonly string[], main: readonly string[]): string[] 
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
@@ -284,6 +289,7 @@ async function findings(s: Scenario): Promise<string[]> {
   const bare = await runCommand(s, false);
   const mainCalls = await mainPlanCalls(s);
   if (mainCalls.some((k) => k.startsWith('S3.getState(S~'))) stats.childReads++;
+  if (mainCalls.some((k) => k.startsWith('AWS.isSameResource('))) stats.awsAsks++;
   stats.runs++;
   if (printed.deleted.length > 0) stats.deleting++;
   if (printed.refused.length > 0) stats.refusing++;
@@ -401,7 +407,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -411,7 +417,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         { seed: SEED, numRuns: RUNS }
       );
       // Not vacuous: about half the rates seed 9562 shows (0.66 deleting, 0.21 refusing, 0.34 nested
-      // deletes, 0.52 kept a created resource, 0.06 a sure delete row, 0.40 main's plan read a child).
+      // deletes, 0.52 kept a created resource, 0.06 a sure delete row, 0.40 main's plan read a child, 0.31 it
+      // asked AWS).
       expect(stats.runs).toBe(RUNS);
       expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.32));
       expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.1));
@@ -421,6 +428,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.precise).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.025));
       // Runs where main's plan reads a nested child's state: the call-subset property has reads to see.
       expect(stats.childReads).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.2));
+      // Runs where main's plan asks AWS about a failed create whose id came from its error.
+      expect(stats.awsAsks).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.15));
     },
     600_000
   );

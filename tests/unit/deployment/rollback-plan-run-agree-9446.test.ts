@@ -646,7 +646,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
 
   it.each([
     ['a held row shows no child reverts', false],
-    ['past a row decided at run time, a held row names its child as the run's', true],
+    ["past a row decided at run time, a held row names its child as the run's", true],
   ])('in a nested child, %s', async (_what, withRuntime) => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
     // A listed copy reads H: its delete-first reversal is held, and G, whose old record reads H, with it.

@@ -654,6 +654,10 @@ export async function previewNestedChildRevert(
           lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;
         }
+        // Past a refusal the run may make, the child's view is a guess for every later parent segment.
+        if (sureHit !== undefined && !mayYetSettle(view, sureHit.reader, revertedNow)) {
+          CHILD_UNDECIDED.add(revisionMoves);
+        }
         lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       } else if (moveDecides) lines.push(MOVED_REFUSAL);
       else if (undecided && newerIds.size > 0) lines.push(UNDECIDED_REFUSAL);

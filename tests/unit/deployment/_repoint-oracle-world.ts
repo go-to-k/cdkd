@@ -167,6 +167,8 @@ export function makeProvider(
       log.push(`DELETE ${logicalId}:${physicalId}`);
     }),
     getAttribute: vi.fn(),
+    // The plan's re-check of a failed create whose id came from its error (recheckFailedPlan).
+    isSameResource: vi.fn(async () => false),
   };
 }
 

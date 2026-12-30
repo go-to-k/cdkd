@@ -47,7 +47,8 @@ export interface StackSpec {
    * failed ops replay with the parent's revert of that run.
    */
   own?: boolean;
-  f?: { seg: number };
+  /** `recovered`: its id came from the create's error, so the plan asks AWS whether it is the recorded one. */
+  f?: { seg: number; recovered?: boolean };
   /** A segment's `leftLiveReads`: a stopped pass saved a copy it left live that reads B. */
   saved?: { seg: number };
   prevDeps?: { seg: number; reader: 'B' | 'R'; to: 'restore' | 'remove' };
@@ -98,7 +99,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
     o: opt(fc.record({ target: fc.constantFrom<Target>('X', 'G', 'A') })),
     held: fc.boolean(),
     own: depth > 0 ? fc.boolean() : fc.constant(undefined),
-    f: opt(fc.record({ seg: seg(nSeg) })),
+    f: opt(fc.record({ seg: seg(nSeg), recovered: fc.boolean() })),
     // Rare, as a stopped pass is: present one time in eight.
     saved: fc.oneof(
       { arbitrary: fc.constant(undefined), weight: 7 },
@@ -416,6 +417,7 @@ function buildStack(
       provisionedBy: 'sdk',
       physicalId: `${lower('F')}-1`,
       attemptedProperties: { Tag: 'new' },
+      ...(spec.f.recovered === true && { physicalIdRecoveredFromError: true }),
     } as never);
   }
   const childRuns: string[] = [];
