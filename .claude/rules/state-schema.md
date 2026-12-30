@@ -76,6 +76,7 @@ interface ResourceState {
   referenceProvenance?: Record<string, ReferenceProvenance>; // v12+: token -> { region?, versions?, readVersions?, throughParameter?, trimmedAt? }
   noEchoExactEchoLeaves?: string[][]; // no bump: `noEchoLeaves` echoed exactly (#4656)
   secretNamedAttributes?: string[]; // no bump: nested-stack row's `Outputs.<Key>` holding a child's secret-derived name (#3869)
+  wholeReferenceOutputs?: string[]; // no bump: nested-stack row's `Outputs.<Key>` checked to hold each secret as its whole reference (#9675)
   acceptedCreateOnlyDrops?: string[]; // no bump: create-only keys in `properties` the SDK route was told to drop (#2790)
   constructPath?: string; // no bump: display only; `redactStateForPersist` stamps it (#4607)
   maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***`, sha256 of template text (#4451)
@@ -94,7 +95,7 @@ interface ResourceState {
 
 Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent: the pre-#4451 comparison.
 
-`secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per write; absent = unknown.
+`secretNamedAttributes` (#3869): attribute KEYS, read by `secretNameNeedlesOf` and to keep an output out of `wholeReferenceOutputs`; rewritten per write; absent = unknown.
 
 ## `exportNames` (v9+)
 
