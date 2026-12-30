@@ -10,7 +10,7 @@ access-key-foreign-user	2026-12-24T03:00:59Z	PASS	90	verify.sh	PR 9073 at f2cd63
 acm-certificate	2026-12-30T10:43:37Z	PASS	221	verify.sh	rc ok, orph clean (#9802)
 agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025; rc 0, orph clean
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
-alb	2026-12-25T21:18:58Z	PASS	757	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
+alb	2026-12-30T15:34:27Z	PASS	726	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
 alb-listener-rule-update	2026-12-30T13:45:40Z	PASS	1093	verify.sh	PR 9840 at 61515fea49 (us-west-2): rc ok, orph clean
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
@@ -36,7 +36,7 @@ aps-workspace-late-default	2026-12-25T04:30:04Z	PASS	296	verify.sh	rc ok, orph c
 asg-destroy-running-instances	2026-12-24T12:43:55Z	PASS	365	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 asg-ecs-capacity-removal	2026-12-24T12:56:49Z	PASS	1414	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
-asg-singular-notification	2026-12-29T04:50:29Z	PASS	1066	verify.sh	PR #9659 sha 20a3c0213 (#9658 tag edits); rc=0, orph clean
+asg-singular-notification	2026-12-30T15:52:38Z	PASS	1077	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 asg-update-policy	2026-12-22T09:26:18Z	PASS	926	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 asset-auto-create	2026-12-25T07:28:32Z	PASS	160	verify.sh	rc ok, orph clean
 asset-bootstrap	2026-12-26T01:13:46Z	PASS	177	verify.sh	PR 9338 at 221d8274: eu-west-2; rc ok, orph clean
@@ -110,7 +110,7 @@ cc-service-tags	2026-12-24T10:23:29Z	PASS	755	verify.sh	#9081: rc ok, orph clean
 cc-slow-create-default-timeout	2026-12-22T12:14:44Z	PASS	2418	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, polled 1819s; run1 FAIL was a host network outage
 cc-tag-entry-removals	2026-12-30T14:45:15Z	PASS	340	verify.sh	PR 9819: rc ok, orph clean
 cc-to-sdk-reroute	2026-12-15T16:52:45Z	PASS	171	verify.sh	rc ok, AWS pending confirmation metadata awaiting automatic expiry, us-west-2
-cc-to-sdk-reroute-cloudfront-distribution	2026-12-25T04:34:59Z	PASS	551	verify.sh	#9260; rc ok, orph clean
+cc-to-sdk-reroute-cloudfront-distribution	2026-12-30T15:08:38Z	PASS	521	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
@@ -123,7 +123,7 @@ cc-to-sdk-reroute-common-types-6	2026-11-29T10:41:35Z	PASS	570	verify.sh	rc ok, 
 cc-to-sdk-reroute-common-types-7	2026-11-29T14:49:12Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-8	2026-11-29T11:41:31Z	PASS	143	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-ecs-service	2026-12-15T16:43:58Z	PASS	255	verify.sh	rc ok, orph clean, us-east-1
-cc-to-sdk-reroute-hosted-zone	2026-12-15T16:08:40Z	PASS	165	verify.sh	rc ok, orph clean, us-east-1
+cc-to-sdk-reroute-hosted-zone	2026-12-30T15:11:42Z	PASS	170	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 cc-to-sdk-reroute-mount-target	2026-11-29T10:58:36Z	PASS	303	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -227,7 +227,7 @@ diff-superseded-old-copy	2026-12-29T16:33:24Z	PASS	286	verify.sh	PR #9680 at 959
 dlm-lifecycle-policy	2026-12-30T11:17:14Z	PASS	265	verify.sh	PR 9799 at 0d3b5ce7ad (us-east-1): rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-22T20:35:41Z	PASS	290	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
-docdb-neptune	2026-12-28T19:02:07Z	PASS	4623	verify.sh	PR 9642: rc ok, orph clean
+docdb-neptune	2026-12-30T16:16:42Z	PASS	4606	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-12-25T03:12:30Z	PASS	110	verify.sh	#9248 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
@@ -300,7 +300,7 @@ ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#
 ecr-replication-destroy	2026-12-17T17:32:44Z	PASS	60	verify.sh	rc ok, orph clean, e95918b49
 ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-30T05:38:06Z	PASS	623	verify.sh	PR #9769 sha 76aac79820 (#9756, #9764 arms 1d/1e); rc=0, orph clean
-ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
+ecs-cluster-capacity-settings	2026-12-30T15:22:00Z	PASS	260	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 ecs-codedeploy-moved	2026-12-30T06:50:30Z	PASS	577	verify.sh	PR 9771 at 76c85efc6d: rc ok, orph clean
 ecs-fargate	2026-12-30T06:31:31Z	PASS	610	verify.sh	PR 9771 at 197faf6541: rc ok, orph clean
 ecs-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	100	verify.sh	#9025; rc 0, orph clean
@@ -318,7 +318,7 @@ efs-standalone	2026-12-28T12:41:06Z	PASS	953	verify.sh	PR #9597: rc ok, orph cle
 eks-service-omissions	2026-12-28T13:46:45Z	PASS	1649	verify.sh	PR #9597: rc ok, orph clean
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
 elasticache-replicationgroup-getatt	2026-12-28T18:19:55Z	PASS	2050	verify.sh	PR #9619 sha 20e344192 (#9606 step 2a5); rc=0, orph clean
-elasticache-snapshot-arns	2026-12-23T03:22:39Z	PASS	1518	verify.sh	rc ok, orph clean; Lambda VPC ENI release 19 min; main at cb443022c; own bucket
+elasticache-snapshot-arns	2026-12-30T16:31:36Z	PASS	613	verify.sh	PR 9801 at 60f36acf0d (remote VM; a login older than a day is refused the S3 seed): rc ok, orph clean
 elasticsearch-domain-removal-replace	2026-12-23T02:32:13Z	PASS	3367	verify.sh	PR #8965 at f7e469483, us-east-1; steps 1a-1d and replacement; 0 leftovers
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-23T05:36:51Z	PASS	962	verify.sh	rc ok, orph clean; #8970 Phase 8e out-of-band SSL+cookie policies kept on converge
@@ -338,6 +338,7 @@ eventbus-policy	2026-12-24T06:44:16Z	PASS	331	verify.sh	PR for #9082 on the 77b8
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-30T06:44:45Z	PASS	942	verify.sh	PR 9771 at 76c85efc6d: rc ok, orph clean
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
+export-composite-identifiers	2026-12-30T16:17:19Z	PASS	327	verify.sh	rc ok, orph clean; incl. a path-less base path mapping and a Cloud Control HTTP API route
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
 export-nested-stack	2026-12-28T07:24:03Z	PASS	315	verify.sh	PR 9546: rc ok, orph clean
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
@@ -350,7 +351,7 @@ firehose-kinesis-source-replace	2026-12-20T14:45:39Z	PASS	256	verify.sh	PR #8744
 firehose-msk-source	2026-11-28T22:30:29Z	PASS	511	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 force-delete-options	2026-12-19T18:34:26Z	PASS	295	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 foreign-holder-creates	2026-12-13T14:49:59Z	PASS	315	verify.sh	us-west-2; #8236 PR #8239
-frauddetector-detector	2026-12-23T20:20:26Z	PASS	343	verify.sh	PR 9030 at 12da8f401: rc ok, orph clean
+frauddetector-detector	2026-12-30T15:17:26Z	PASS	331	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 fsx-lustre	2026-12-25T22:55:59Z	PASS	2728	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
 fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 fsx-openzfs	2026-12-17T08:29:00Z	PASS	1763	verify.sh	rc ok, orph clean, final backup removed
@@ -592,12 +593,12 @@ pipes-input-template-removal	2026-12-19T16:02:23Z	PASS	235	verify.sh	rc ok, orph
 profile-region-default	2026-12-24T20:35:02Z	PASS	230	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-27T02:49:40Z	PASS	110	verify.sh	PR 9454 at 4e02ad4c8: rc ok, orph clean
-rds-aurora	2026-12-29T03:28:16Z	PASS	4455	verify.sh	main 6ea9a3214a (#9655): rc ok, orph clean
+rds-aurora	2026-12-30T16:14:11Z	PASS	4454	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
 rds-cluster-endpoint-member-removal	2026-12-30T12:00:22Z	PASS	1958	verify.sh	rc ok, orph clean (#9802)
 rds-dbcluster-pitr-restore	2026-12-23T00:46:29Z	PASS	426	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-dbinstance-backfill	2026-12-24T09:05:51Z	PASS	5111	verify.sh	PR 9100: rc ok, orph clean
+rds-dbinstance-backfill	2026-12-30T17:37:43Z	PASS	4995	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 rds-dbinstance-backup-replication	2026-12-17T16:31:13Z	PASS	1829	verify.sh	rc ok, orph clean, phase 3c backup named
 rds-dbinstance-charset-timezone	2026-11-29T09:28:17Z	PASS	1064	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, orph clean; #7208 full sweep

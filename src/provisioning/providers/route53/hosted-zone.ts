@@ -39,6 +39,7 @@ import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function createHostedZone(
   this: Route53Provider,
@@ -415,6 +416,7 @@ export async function updateHostedZone(
     return {
       physicalId,
       wasReplaced: false,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
       attributes: {
         Id: physicalId,
         NameServers: nameServers,

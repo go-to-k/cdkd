@@ -1131,7 +1131,7 @@ describe('a kept removal records the items it still reads back with (go-to-k/cdk
     expect(run.thrown).toBeUndefined();
     const record = run.saved?.resources['S'];
     expect(record?.unsettledProperties).toEqual(['Items']);
-    expect(record?.unsettledItems).toEqual({ Items: ['m'] });
+    expect(record?.unsettledItems).toEqual({ Items: ['m'], 'Items.dropped': ['/'] });
     expect(record?.properties).toEqual({ DeliveryStreamName: 'stream' });
   });
 });
