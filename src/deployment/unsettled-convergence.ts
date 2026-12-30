@@ -670,7 +670,7 @@ export async function unsettledAfterUpdateWithItems(
     ...(args.keptMembers ?? []),
   ];
   // Cloud Control sends a removal, and confirms the lists it settles.
-  const isCloudControl = args.provider instanceof CloudControlProvider;
+  const isCloudControl = positions.length > 0 && args.provider instanceof CloudControlProvider;
   const failed = failedPositions(isCloudControl ? [] : positions, {
     desired: args.desired,
     baseline: args.baseline?.observed ?? args.restoredObserved,
