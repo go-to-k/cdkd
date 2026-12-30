@@ -139,7 +139,7 @@ ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
 cloudfront-continuous-deployment	2026-12-25T04:34:59Z	PASS	1083	verify.sh	#9260/#9262; rc ok, orph clean
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudtrail-trail	2026-12-29T04:50:29Z	PASS	677	verify.sh	PR #9659 sha 20a3c0213 (#9658 phase 2f); rc=0, orph clean
-cloudwatch	2026-12-03T15:38:23Z	PASS	446	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+cloudwatch	2026-12-30T20:02:14Z	PASS	206	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 cloudwatch-anomaly-detector	2026-12-18T23:06:34Z	PASS	380	verify.sh	rc ok, orph clean; #8604 Ref/GetAtt = AWS id
 cloudwatch-metric-stream-default-name	2026-12-24T17:11:27Z	PASS	454	verify.sh	us-east-1, PR #9154, Phase 3b2; rc ok, orph clean
 codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph clean
@@ -224,7 +224,7 @@ diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph 
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-12-29T16:33:24Z	PASS	286	verify.sh	PR #9680 at 9598d6e4da; rc ok, orph clean
-dlm-lifecycle-policy	2026-12-30T11:17:14Z	PASS	265	verify.sh	PR 9799 at 0d3b5ce7ad (us-east-1): rc ok, orph clean
+dlm-lifecycle-policy	2026-12-30T19:51:15Z	PASS	261	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-22T20:35:41Z	PASS	290	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
 docdb-neptune	2026-12-30T16:16:42Z	PASS	4606	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
@@ -309,7 +309,7 @@ ecs-service-circuit-breaker-rollback	2026-12-30T04:54:58Z	PASS	445	verify.sh	PR 
 ecs-service-crash-loop	2026-12-25T15:10:47Z	PASS	1005	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
 ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
 ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, orph clean; rerun after refusal-message change
-ecs-service-update-props	2026-12-30T06:35:14Z	PASS	1353	verify.sh	PR 9771 at 197faf6541: rc ok, orph clean
+ecs-service-update-props	2026-12-30T20:12:32Z	PASS	1538	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-24T16:27:38Z	PASS	95	verify.sh	PR #9168; rc ok, orph clean
 efs-lambda	2026-12-24T19:58:27Z	PASS	563	verify.sh	rc ok, orph clean; #9193 pre-delete VPC detach accepted
@@ -323,7 +323,7 @@ elasticsearch-domain-removal-replace	2026-12-23T02:32:13Z	PASS	3367	verify.sh	PR
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-23T05:36:51Z	PASS	962	verify.sh	rc ok, orph clean; #8970 Phase 8e out-of-band SSL+cookie policies kept on converge
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
-emr-cluster	2026-12-30T12:49:22Z	PASS	2259	verify.sh	PR 9827 at 8d11d95f16 (us-west-2): rc ok, orph clean
+emr-cluster	2026-12-30T20:24:24Z	PASS	2250	verify.sh	PR 9854 at 2e88d1c802 (us-west-2): rc ok, orph clean
 emr-instance-configs	2026-12-24T11:57:01Z	PASS	1985	verify.sh	PR #9136; rc ok, orph clean
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-23T16:08:26Z	PASS	125	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -461,7 +461,7 @@ lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok,
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-12-25T02:19:35Z	PASS	396	verify.sh	#9231 at cf3679a1db; rc ok, orph clean
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-lambda-microvm-image	2026-12-23T01:10:12Z	PASS	1723	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
+lambda-microvm-image	2026-12-30T20:16:23Z	PASS	1769	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-reserved-concurrency	2026-11-29T12:58:08Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-runtime-config	2026-12-03T19:15:51Z	PASS	146	verify.sh	#7538 batch 11: 2b RuntimeConfig kept under custom; RED probe at 2b; destroy 0 errors, 0 orphans
@@ -561,7 +561,7 @@ nested-stack-transform	2026-12-30T06:54:17Z	PASS	200	verify.sh	#9770: rc ok, orp
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 networkmanager-nat-gateway-removal	2026-12-23T21:04:35Z	PASS	1970	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
 nlb-eip-destroy	2026-12-26T04:27:14Z	PASS	426	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
-nlb-private-link-enforcement-drift	2026-12-24T19:41:29Z	PASS	235	verify.sh	#9195: rc ok, orph clean
+nlb-private-link-enforcement-drift	2026-12-30T19:55:30Z	PASS	241	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-12-25T09:46:08Z	PASS	405	verify.sh	us-east-1, PR #9306 at 72166375f4; rc ok, orph clean
 no-wait-agentcore-runtime-endpoint	2026-11-29T10:21:30Z	PASS	546	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -814,7 +814,7 @@ vpclattice-default-name	2026-12-24T09:13:17Z	PASS	335	verify.sh	rc ok, orph clea
 vpclattice-rule-update	2026-12-24T08:24:32Z	PASS	152	verify.sh	rc ok, orph clean
 vpclattice-vpc-association-sg	2026-12-24T17:53:59Z	PASS	1121	verify.sh	us-east-1, PR #9157; rc ok, orph clean
 wafv2	2026-12-26T04:25:38Z	PASS	330	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
-wafv2-sets-update	2026-12-23T18:54:35Z	PASS	191	verify.sh	PR #9053; rc ok, orph clean
+wafv2-sets-update	2026-12-30T19:58:35Z	PASS	170	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
 wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider
