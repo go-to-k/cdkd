@@ -19,6 +19,7 @@ export type UnreplayedRecord = {
   readonly current?: boolean;
 };
 
+// Must match the target the send in replay-moved-id-cleanup.ts passes, or this check reads another.
 function movedOffTarget(
   entry: MovedIdCleanup,
   stateResources: Record<string, ResourceState>

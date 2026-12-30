@@ -911,6 +911,7 @@ export async function runCleanupEntries(
         sent
       );
       const outcome = await sendGatedDelete({
+        // ready-moved-id-cleanups.ts `movedOffTarget` must build the same target.
         target: {
           kind: 'moved-off',
           logicalId,

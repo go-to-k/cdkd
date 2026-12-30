@@ -347,11 +347,10 @@ describe('leave-live routes write the run registry (#9651)', () => {
     const state: Record<string, ResourceState> = { F: structuredClone(old) };
     const host: Pick<StackState, 'supersededResources'> = {};
     // Newest first: F's revert queues f-1, which depends on R, before R's failed create is deleted.
-    await replayFailedOperations([r, f], state, 'S', ctx, segmentCleanupOptions(true, host)).catch(
-      () => undefined
-    );
+    const result = await replayFailedOperations([r, f], state, 'S', ctx, segmentCleanupOptions(true, host));
     expect(calls).toContain('update F f-1');
     expect(calls).not.toContain('delete R n-new');
+    expect(result.remainingFailedOps.map((op) => op.logicalId)).toContain('R');
   });
 
   it("a failed re-create's leftover a copy left live names is kept, not deleted, by the gate", async () => {
