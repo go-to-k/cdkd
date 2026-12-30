@@ -82,6 +82,7 @@ const isSecretText = (value: unknown): boolean =>
 /** Cloud Control reads both port lists of a policy as `[]`, and no cookie policy here. */
 const isOfTemplate = (entry: unknown): boolean =>
   isObject(entry) &&
+  entry['PolicyType'] !== undefined &&
   (COOKIE_TYPES.has(String(entry['PolicyType'])) ||
     ['InstancePorts', 'LoadBalancerPorts'].some(
       (key) => !Array.isArray(entry[key]) || (entry[key] as unknown[]).length > 0
@@ -109,9 +110,10 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
     const live = port === undefined ? undefined : listenerAt(read, port);
     if (!isObject(entry) || port === undefined || live === undefined) return entry;
     const wanted = wantedBy.get(port) ?? new Set<string>();
-    // Settled, an entry shows AWS's names, one of which may then be the secret.
-    if ([...wanted].some(isSecretText)) return entry;
     const held = namesOf(live['PolicyNames']);
+    // Settled, an entry shows AWS's names, one of which may then be the secret.
+    const isUnresolved = [...wanted].some(isSecretText) && !held.some(isSecretText);
+    if (isUnresolved && entry['PolicyNames'] !== undefined) return entry;
     const fromTemplate = isTemplate || entry['PolicyNames'] === undefined;
     const was = namesOf(entry['PolicyNames']);
     if (was.some(mentionsMask)) return entry;
@@ -189,16 +191,8 @@ function settledCookies(
   const own = new Set(arrayOf(declared[key]).map(policyName));
   const wanted = cookiePolicies(declared, key);
   const isTemplate = arrayOf(earlier['Policies']).some(isOfTemplate);
-  if (isTemplate) {
-    // The record keeps a reference where a baseline made from the template has its value.
-    const resolved = cookiePolicies(earlier, key);
-    for (const [name, entry] of wanted) {
-      if (!isSecretText(entry)) continue;
-      const known = resolved.get(name);
-      if (known === undefined || isSecretText(known)) wanted.delete(name);
-      else wanted.set(name, known);
-    }
-  }
+  // Listed here, a policy with a hidden setting would show AWS's value of it.
+  if (!hasOwnKey(earlier, key) && [...wanted.values()].some(isSecretText)) return [];
   const before = sentFrom.map((bag) => cookiePolicies(bag, key));
   const isSame = (a: unknown, b: unknown): boolean =>
     isObject(a) && isObject(b) && String(a[attribute]) === String(b[attribute]);
@@ -215,9 +209,8 @@ function settledCookies(
   });
   for (const [name, entry] of wanted) {
     const live = liveOf(name);
+    const isHeld = isSame(live, entry);
     const isSent = before.some((policies) => !isSame(policies.get(name), entry));
-    // The text of a reference is no value to compare: the read stands for it, redacted when saved.
-    const isHeld = isSame(live, entry) || (isSent && isSecretText(entry) && live !== undefined);
     if (!isHeld && !isSent && !isTemplate) continue;
     const at = out.findIndex((one) => policyName(one) === name);
     if (at >= 0 && isSame(out[at], entry)) continue;
@@ -263,10 +256,59 @@ function settledPolicies({ declared, sentFrom, earlier, read }: MirrorSides): un
   return [...list, ...added.map(([, entry]) => entry)];
 }
 
+/** Whether `value` is `declared` with values for its references. */
+function isResolvedFrom(declared: unknown, value: unknown): boolean {
+  if (typeof declared === 'string' && isSecretText(declared)) return typeof value === 'string';
+  if (Array.isArray(declared)) {
+    return (
+      Array.isArray(value) &&
+      value.length === declared.length &&
+      declared.every((one, i) => isResolvedFrom(one, value[i]))
+    );
+  }
+  if (isObject(declared)) {
+    const keys = Object.keys(declared);
+    return (
+      isObject(value) &&
+      Object.keys(value).length === keys.length &&
+      keys.every((key) => hasOwnKey(value, key) && isResolvedFrom(declared[key], value[key]))
+    );
+  }
+  return declared === value;
+}
+
+/** The record keeps a reference where a baseline made from its template has the value. */
+function withResolved(declared: Bag, earlier: Bag): Bag {
+  const keys = CLASSIC_ELB_MIRROR_KEYS.filter(
+    (key) => isSecretText(declared[key]) && isResolvedFrom(declared[key], earlier[key])
+  );
+  return keys.length === 0
+    ? declared
+    : { ...declared, ...Object.fromEntries(keys.map((key) => [key, earlier[key]])) };
+}
+
+/** `recordAttachedPolicies` keeps some policies by name alone: only that they exist is compared. */
+function withNamedOnlyLive(earlier: Bag, read: Bag): Bag {
+  let out = earlier;
+  for (const key of CLASSIC_ELB_MIRROR_KEYS.filter((one) => one !== 'Listeners')) {
+    const list = arrayOf(earlier[key]);
+    const isNameOnly = (entry: unknown): boolean =>
+      policyName(entry) !== undefined && Object.keys(entry as Bag).length === 1;
+    if (!list.some(isNameOnly)) continue;
+    const liveOf = (entry: unknown): unknown =>
+      arrayOf(read[key]).find((one) => policyName(one) === policyName(entry)) ?? entry;
+    out = { ...out, [key]: list.map((entry) => (isNameOnly(entry) ? liveOf(entry) : entry)) };
+  }
+  return out;
+}
+
 /** A policy attached or detached outside cdkd stays a difference. By identity if nothing moves. */
-export function withClassicElbMirrors(resourceType: string, sides: MirrorSides): Bag {
-  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return sides.earlier;
-  const { earlier } = sides;
+export function withClassicElbMirrors(resourceType: string, given: MirrorSides): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return given.earlier;
+  const { sentFrom, read } = given;
+  // Only for a comparison: a baseline to save must not take a setting that may be a secret.
+  const earlier = sentFrom.length === 0 ? withNamedOnlyLive(given.earlier, read) : given.earlier;
+  const sides = { ...given, earlier, declared: withResolved(given.declared, earlier) };
   let out = earlier;
   const put = (key: string, next: unknown[]): void => {
     const was = arrayOf(earlier[key]);
@@ -282,6 +324,56 @@ export function withClassicElbMirrors(resourceType: string, sides: MirrorSides):
     else put(key, settledCookies(key, sides));
   }
   return out;
+}
+
+/** AWS shows the value of a hidden cookie setting, and a run that wrote nothing cannot redact it. */
+export function withDeclaredSecrets(
+  record: { resourceType: string; properties?: Bag },
+  baseline: Bag
+): Bag {
+  if (record.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return baseline;
+  let out = baseline;
+  for (const key of Object.keys(STICKINESS_ATTRIBUTE)) {
+    const hidden = cookiePolicies(record.properties ?? {}, key);
+    for (const [name, entry] of hidden) if (!isSecretText(entry)) hidden.delete(name);
+    const list = arrayOf(baseline[key]);
+    if (!list.some((entry) => hidden.has(policyName(entry) ?? ''))) continue;
+    out = { ...out, [key]: list.map((entry) => hidden.get(policyName(entry) ?? '') ?? entry) };
+  }
+  return out;
+}
+
+/** Shows a live policy name the baseline does not know as the baseline's masked or unresolved one. */
+export function withHiddenPolicyNames(
+  resourceType: string,
+  baseline: Bag,
+  aws: Bag
+): { baseline: Bag; aws: Bag } {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return { baseline, aws };
+  const shownAt = new Map<string, string[]>();
+  const settled = arrayOf(baseline['Listeners']).map((entry) => {
+    const port = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
+    const live = port === undefined ? undefined : listenerAt(aws, port);
+    if (!isObject(entry) || port === undefined || live === undefined) return entry;
+    const known = namesOf(entry['PolicyNames']);
+    const held = namesOf(live['PolicyNames']);
+    const hidden = known.filter((name) => isSecretText(name) && !held.includes(name));
+    if (hidden.length === 0) return entry;
+    let next = 0;
+    const shown = held.map((name) =>
+      known.includes(name) ? name : hidden[Math.min(next++, hidden.length - 1)]!
+    );
+    shownAt.set(port, shown);
+    const isSame = JSON.stringify([...shown].sort()) === JSON.stringify([...known].sort());
+    return isSame ? { ...entry, PolicyNames: shown } : entry;
+  });
+  if (shownAt.size === 0) return { baseline, aws };
+  const listeners = arrayOf(aws['Listeners']).map((entry) => {
+    const port = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
+    const shown = port === undefined ? undefined : shownAt.get(port);
+    return shown === undefined ? entry : { ...(entry as Bag), PolicyNames: shown };
+  });
+  return { baseline: { ...baseline, Listeners: settled }, aws: { ...aws, Listeners: listeners } };
 }
 
 /** A name in `Listeners` whose policy `baseline` lists nowhere reads as stale, so it is added. */

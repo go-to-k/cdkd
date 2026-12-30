@@ -163,3 +163,24 @@ it.each([
   expect(provider.update).toHaveBeenCalledTimes(1);
   expect(provider.update.mock.calls[0]![3]).toEqual(read('declared'));
 });
+
+it('drift --accept records a policy attached by hand by its name alone beside a secret', async () => {
+  const listener = (names: string[]) => [{ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', PolicyNames: names }];
+  const seeded = state();
+  const read = { Listeners: listener([]), Policies: [], LBCookieStickinessPolicy: [] };
+  Object.assign(seeded.state.resources['M']!, {
+    resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
+    properties: {
+      Listeners: [{ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' }],
+      Policies: [{ PolicyName: 'pp', PolicyType: '***', Attributes: [], InstancePorts: [], LoadBalancerPorts: [] }],
+    },
+    observedProperties: read,
+  });
+  mockGetState.mockResolvedValue(seeded);
+  provider.readCurrentState.mockResolvedValue({
+    ...read, Listeners: listener(['x']), AppCookieStickinessPolicy: [{ PolicyName: 'x', CookieName: 'mycookie' }],
+  });
+  await runDrift(['--accept', '--yes']);
+  expect(saved().observedProperties!['Listeners']).toEqual(listener(['x']));
+  expect(saved().observedProperties!['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x' }]);
+});

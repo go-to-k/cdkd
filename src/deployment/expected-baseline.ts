@@ -1,7 +1,5 @@
-/**
- * A baseline taken from a fresh read must keep every difference drift would report, else drift
- * compares AWS with itself.
- */
+/** A baseline from a fresh read keeps what drift would report, else AWS is compared with itself. */
+import { withDeclaredSecrets } from '../provisioning/cloud-control/elb-classic-mirrors.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
@@ -95,6 +93,7 @@ export async function baselineHoldingExpected(
   } else {
     expected.baseline = withoutSiblingBusStatements(record, expected.baseline, readContext);
   }
+  expected.baseline = withDeclaredSecrets(record, expected.baseline);
   if (args.settle === undefined) return expected;
   return { ...expected, baseline: await args.settle(expected.baseline) };
 }
