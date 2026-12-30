@@ -8,10 +8,14 @@ import {
 } from './rollback-executor/replay-moved-id-readopt.js';
 import type { RestoredRecords } from '../types/rollback-journal.js';
 import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
-import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
+import { journalKept, withLeftLiveReads } from './rollback-executor/left-live-reads.js';
 import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER, stillRestored } from '../state/newer-ids.js';
 import { restoredByReplay } from './rollback-executor/restored-records.js';
-import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
+import {
+  copiesBeside,
+  newerReaderHit,
+  newerReaderRefusal,
+} from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -609,7 +613,14 @@ async function revertNestedChildScoped(args: {
     const evidence = withLeftLiveReads(
       recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver),
       ctx.stateBackend,
-      { stackName: childStackName, region, logger, host: supersededHost, stateResources },
+      {
+        stackName: childStackName,
+        region,
+        logger,
+        host: supersededHost,
+        stateResources,
+        kept: journalKept(base, mintedOrphans, () => journal),
+      },
       () => saver.declined(),
       () => (readsUnsaved = true)
     );
@@ -772,6 +783,7 @@ async function revertNestedChildScoped(args: {
         newerIds,
         orphanLogicalIds: new Set(),
         moves: revisionMoves,
+        ...copiesBeside(supersededHost, journal ?? undefined, segment),
       });
       if (newerHit !== undefined) {
         logger.error(newerReaderRefusal(newerHit, childStackName, true).message);
@@ -799,7 +811,10 @@ async function revertNestedChildScoped(args: {
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,
                       base,
-                      { ...segment, journaled: journaledCopiesOf(journal?.segments ?? []) }
+                      {
+                        ...segment,
+                        journaled: journaledCopiesOf(journal?.segments ?? []),
+                      }
                     ),
                   };
                   const below =
