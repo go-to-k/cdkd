@@ -157,6 +157,7 @@ cleanup() {
   [ -n "${FF_LOG:-}" ] && rm -f "${FF_LOG}"
   [ -n "${P3C_LOG:-}" ] && rm -f "${P3C_LOG}"
   [ -n "${P3D_LOG:-}" ] && rm -f "${P3D_LOG}"
+  [ -n "${P3H_LOG:-}" ] && rm -f "${P3H_LOG}"
   delete_deny_role "${DENY_ROLE}"
   # Sweep clusters before `state destroy`: Phase 3 can leave one live but untracked, whose ENIs
   # would block the VPC delete.
@@ -923,7 +924,7 @@ FF_LOG="$(mktemp)"
 echo "==> Phase 3b: a role that may not call SetTerminationProtection / TerminateJobFlows"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 CALLER_USERID="$(aws sts get-caller-identity --query UserId --output text)"
-PASS_ROLE_NAMES="$(state_query 'Object.values(st.resources).filter((r) => r.resourceType === "AWS::IAM::Role").map((r) => r.physicalId).join(" ")')"
+PASS_ROLE_NAMES="$(state_query 'Object.entries(st.resources).filter(([id, r]) => r.resourceType === "AWS::IAM::Role" && !id.startsWith("EmrAutoScalingRole")).map(([, r]) => r.physicalId).join(" ")')"
 if [ -z "${ACCOUNT_ID}" ] || [ -z "${CALLER_USERID}" ] || [ "$(printf '%s\n' ${PASS_ROLE_NAMES} | grep -c .)" != "2" ]; then
   echo "FAIL: precondition — account '${ACCOUNT_ID}', caller '${CALLER_USERID}' or the two fixture roles '${PASS_ROLE_NAMES}' are missing" >&2
   exit 1
@@ -1271,7 +1272,7 @@ msp_drift_paths() {
     return 1
   fi
   rm -f "${err}"
-  printf '%s' "${out}" | jq -c '[.[].drifted[] | select(.logicalId == "Cluster") | .changes[].path | select(test("^ManagedScalingPolicy"))]'
+  printf '%s' "${out}" | jq -ce '[.[].drifted[] | select(.logicalId == "Cluster") | .changes[].path | select(test("^ManagedScalingPolicy"))]'
 }
 live_msp() {
   aws emr get-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
@@ -1367,6 +1368,63 @@ if [ "${MSP_LIVE_P3G}" != "3" ]; then
 fi
 echo "    OK: accepted policy kept through the in-place deploy; drift clean; policy still live"
 
+echo "==> Phase 3h: a cluster with an automatic scaling policy has no managed policy, and drift reads it so (#9821)"
+aws emr remove-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
+  || { echo "FAIL [9821]: remove-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
+MSP_REMOVED="$(msp_drift_paths)" || exit 1
+if [ "${MSP_REMOVED}" = "[]" ]; then
+  echo "FAIL [9821]: the accepted ManagedScalingPolicy, removed out of band, was not reported" >&2
+  exit 1
+fi
+P3H_LOG="$(mktemp)"
+P3H_RC=0
+env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true CDKD_TEST_INSTANCES_REPLACE=true \
+  CDKD_TEST_INSTANCES_IN_PLACE=true CDKD_TEST_INSTANCES_REMOVAL=true CDKD_TEST_AUTO_SCALING=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P3H_LOG}" 2>&1 || P3H_RC=$?
+if [ "${P3H_RC}" -ne 0 ]; then
+  sed 's/^/  /' "${P3H_LOG}"
+  echo "FAIL [9821]: the deploy adding AutoScalingPolicy to the core group exited ${P3H_RC}" >&2
+  rm -f "${P3H_LOG}"
+  exit 1
+fi
+CID_P3H="$(state_query 'st.resources["Cluster"]?.physicalId')"
+if [ "${CID_P3H}" != "${CID_P3E}" ]; then
+  echo "FAIL [9821]: the cluster was REPLACED (${CID_P3E} -> ${CID_P3H}); the deploy is in place" >&2
+  exit 1
+fi
+MSP_REFUSAL=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  MSP_REFUSAL="$(live_msp 2>&1)" || true
+  grep -qF "Managed scaling not available for clusters with existing auto scaling policies" <<<"${MSP_REFUSAL}" && break
+  sleep 10
+done
+if ! grep -qF "Managed scaling not available for clusters with existing auto scaling policies" <<<"${MSP_REFUSAL}"; then
+  echo "FAIL [9821]: precondition: EMR answers get-managed-scaling-policy with '${MSP_REFUSAL}', not the refusal under test" >&2
+  exit 1
+fi
+MSP_REFUSED="$(msp_drift_paths)" || exit 1
+if [ "${MSP_REFUSED}" != "${MSP_REMOVED}" ]; then
+  echo "FAIL [9821]: beside an automatic policy the removed ManagedScalingPolicy reads '${MSP_REFUSED}', expected '${MSP_REMOVED}'" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --accept --yes >"${P3H_LOG}" 2>&1 || {
+  sed 's/^/  /' "${P3H_LOG}"
+  echo "FAIL [9821]: drift --accept exited non-zero" >&2
+  exit 1
+}
+P3H_RC=0
+P3H_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${P3H_LOG}")" || P3H_RC=$?
+if ! jq -e 'length > 0 and all(.[]; any(.clean[]; .logicalId == "Cluster"))' <<<"${P3H_REPORT}" >/dev/null \
+  || grep -q "ManagedScalingPolicy" "${P3H_LOG}"; then
+  sed 's/^/  /' "${P3H_LOG}"
+  echo "FAIL [9821]: cdkd drift (exit ${P3H_RC}) did not compare the cluster in full and clean beside an automatic scaling policy: ${P3H_REPORT}" >&2
+  exit 1
+fi
+rm -f "${P3H_LOG}"
+echo "    OK: EMR refuses the read, and drift compares the cluster in full"
+
 echo "==> Phase 4: destroy (EMR termination takes a few minutes)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -1438,4 +1496,4 @@ if ! grep -qiE '404|Not Found' <<<"${HEAD_ERR}"; then
 fi
 echo "    cdkd state removed (confirmed via a 404, not an ambiguous error)"
 
-echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + an undeclared KeepJobFlowAliveWhenNoSteps keeps the cluster (#9002) + destroy (TERMINATED) all passed"
+echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + an undeclared KeepJobFlowAliveWhenNoSteps keeps the cluster (#9002) + drift beside an automatic scaling policy (#9821) + destroy (TERMINATED) all passed"
