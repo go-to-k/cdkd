@@ -1,6 +1,7 @@
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import type { DeployEngine } from '../deploy-engine.js';
+import { templateCarriesNeedle } from '../masked-property-fingerprints/core.js';
 import { nestedChildStackName } from '../nested-child-journal.js';
 import {
   needsDigest,
@@ -65,6 +66,10 @@ export async function handMaskedOutputsUp(
         passedSecret: engine.noEchoRun.passedSecretParameters,
         texts: engine.options.passedParameterTexts,
       }),
+      carriesSecret: (form) =>
+        [engine.secretsRun.fingerprintNoEchoValues, engine.options.inheritedSecrets].some(
+          (corpus) => corpus !== undefined && templateCarriesNeedle(form, corpus)
+        ),
       // An output alone is no reason to create a key.
       macs: async (parameters) =>
         noEchoValueMacsFor(

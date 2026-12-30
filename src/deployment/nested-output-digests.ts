@@ -65,6 +65,8 @@ export interface OutputDigestSources {
   readonly textOf: (parameter: string) => unknown;
   /** The parameters `value` reads that hold a secret no reference names. */
   readonly hiddenParameters: (value: unknown) => readonly string[];
+  /** Whether the template spells a secret's value, which a hash without the key would tell. */
+  readonly carriesSecret?: (form: unknown) => boolean;
   readonly macs: (parameters: readonly string[]) => Promise<Record<string, string> | undefined>;
 }
 
@@ -86,7 +88,9 @@ export async function outputDigestsFor(
     }
     const walked = await maskedInputWalk(value, sources.inputs);
     if (walked === undefined) continue;
-    const parameters = sources.hiddenParameters(value);
+    const form = foldedForm(walked.form);
+    if (sources.carriesSecret?.(form) === true) continue;
+    const parameters = sources.hiddenParameters(form);
     const texts = parameters.map((p) => sources.textOf(p));
     const unnamed = parameters.filter((_, i) => texts[i] === undefined);
     const macs = unnamed.length === 0 ? {} : await sources.macs(unnamed);
@@ -95,7 +99,7 @@ export async function outputDigestsFor(
       macs === undefined || keptAttribute(walked.form, sources.inputs)
         ? OPAQUE
         : sha256([...new Set(keys)].sort());
-    const written = sha256([foldedForm(walked.form), walked.spelled?.entry, texts]);
+    const written = sha256([form, walked.spelled?.entry, texts]);
     digests.push([name, [kind, written, sha256(macs ?? null)].join(':')]);
   }
   return Object.fromEntries(digests) as Record<string, string>;
@@ -161,6 +165,10 @@ export function recordedDigestsOf(
     )
   );
 }
+
+/** Whether an equal digest proves nothing: the deploy sends the value again. */
+export const provesNothing = (digest: string | undefined): boolean =>
+  digest === undefined || kindOf(digest) === OPAQUE;
 
 /** What tells the output's readers of a change, given its digest now and before. */
 export function digestAsText(

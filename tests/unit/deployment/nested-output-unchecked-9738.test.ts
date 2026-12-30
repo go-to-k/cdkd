@@ -93,6 +93,8 @@ interface Edit {
   own?: string;
   /** Another resource of the child. */
   inside?: string;
+  /** Another output of the child. */
+  other?: string;
   added?: boolean;
   /** A resource that fails before the readers. */
   broken?: boolean;
@@ -147,6 +149,91 @@ describe.each([1, 2])('an edit of another output, %i nested', (levels) => {
   });
 });
 
+describe.each([true, false])('KMS usable: %s', (usable) => {
+  const reader = (type: string, name: string): Bag => ({
+    Type: type,
+    Properties: { [name]: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } },
+  });
+  const secret = (value: string): Bag => ({ Type: 'String', NoEcho: true, Default: value });
+
+  beforeEach(() => {
+    kms.usable = usable;
+  });
+
+  it.runIf(usable)('a secret in an item the output does not select moves no reader', async () => {
+    const w = new World();
+    const templateOf = (other: string): Bag => {
+      const child = {
+        Parameters: { I: { Type: 'Number', Default: 0 }, P: secret('own-secret'), X: secret(other) },
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Select': [{ Ref: 'I' }, [{ Ref: 'P' }, { Ref: 'X' }]] } } },
+      };
+      return { Resources: { C: w.nested(child, {}), D: reader('AWS::RDS::DBInstance', 'MasterUsername') } };
+    };
+    expect(await w.deploy(templateOf('one-secret'))).toBeUndefined();
+    expect(await w.deploy(templateOf('two-secret'))).toBeUndefined();
+  });
+
+  it('a masked attribute in a branch the output does not take stops no reader', async () => {
+    const w = new World();
+    const templateOf = (own: string): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },
+        Resources: { F: holding({ A: 'x' }), Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:t' } } },
+        Outputs: {
+          Out: { Value: { 'Fn::If': ['Never', { 'Fn::GetAtt': ['Source', 'Secret'] }, { 'Fn::Sub': 'hey-${P}' }] } },
+        },
+      };
+      const K = holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, OWN: own });
+      return { Resources: { C: w.nested(child, { P: 'literal-secret' }), K } };
+    };
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    const child = w.states.get('R~C') as unknown as { resources: Record<string, { attributes?: Bag }> };
+    child.resources['Source']!.attributes = { Secret: '***' };
+    expect(await w.deploy(templateOf('two'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'hey-literal-secret', OWN: 'two' } } });
+  });
+
+  it('a template that spells the secret has no hash without a key of it', async () => {
+    const digestOf = async (spelled: string): Promise<unknown> => {
+      const w = new World();
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': `${spelled}-${'${P}'}` } } },
+      };
+      const K = holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } });
+      expect(await w.deploy({ Resources: { C: w.nested(child, { P: 'demo-secret' }), K } })).toBeUndefined();
+      const row = (w.states.get('R') as unknown as { resources: Record<string, Bag> }).resources['C']!;
+      return row['nestedOutputDigests'];
+    };
+    expect(await digestOf('public')).toBeDefined();
+    expect(await digestOf('demo-secret')).toBeUndefined();
+  });
+
+  it('the diff lists a sibling reader of a secret whose default changed', async () => {
+    const w = new World();
+    const templateOf = (value: string): Bag => {
+      const child = {
+        Parameters: { P: secret(value) },
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': 'prefix-${P}' } } },
+      };
+      const sibling = { Parameters: { Q: { Type: 'String' } }, Resources: { L: holding({ B: { Ref: 'Q' } }) } };
+      return {
+        Resources: { C: w.nested(child, {}), N: w.nested(sibling, { Q: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) },
+      };
+    };
+    expect(await w.deploy(templateOf('one-secret'))).toBeUndefined();
+    expect((await w.diff(templateOf('two-secret'))).changed).toContain('R~N/L');
+    expect(await w.deploy(templateOf('two-secret'))).toBeUndefined();
+    expect(w.live.get('L')).toEqual({ Environment: { Variables: { B: 'prefix-two-secret' } } });
+  });
+});
+
+const SECRET_P = { P: { Type: 'String', NoEcho: true } };
+
 it.each([true, false])('no hash without a key tells the verdict of a hidden condition, KMS usable: %s', async (usable) => {
   const written = async (hidden: string): Promise<unknown> => {
     resetDoubles();
@@ -176,7 +263,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
 
   const templateOf = (
     w: World,
-    { scheme = 'db', own = 'k', inside = 'x', added = false, broken = false }: Edit = {}
+    { scheme = 'db', own = 'k', inside = 'x', other, added = false, broken = false }: Edit = {}
   ): Bag => {
     const P = { P: { Type: 'String', ...(noEcho && { NoEcho: true }) } };
     const leaf = {
@@ -186,7 +273,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
         F: holding({ A: inside }),
         Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: scheme } },
       },
-      Outputs: { Out: { Value: out(scheme) } },
+      Outputs: { Out: { Value: out(scheme) }, ...(other !== undefined && { Other: { Value: other } }) },
     };
     const middle = {
       Parameters: P,
@@ -286,11 +373,11 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
     };
     const starts = [deployed, ...(reader === 'the output' ? [async () => upgraded()] : [])];
     for (const start of starts) {
-      for (const edit of [{ inside: 'y' }, { scheme: 'pg' }, { own: 'other' }]) {
+      for (const edit of [{ inside: 'y' }, { scheme: 'pg' }, { own: 'other' }, { other: 'o2' }]) {
         const w = await start();
         const listed = (await w.diff(templateOf(w, edit))).changed.map((id) => id.split('/')[1]);
         expect(await w.deploy(templateOf(w, edit))).toBeUndefined();
-        expect(ids(w)).not.toEqual([]);
+        if (!('other' in edit)) expect(ids(w)).not.toEqual([]);
         expect([edit, ids(w).filter((id) => !listed.includes(id))]).toEqual([edit, []]);
       }
     }

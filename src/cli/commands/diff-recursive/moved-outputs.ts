@@ -16,12 +16,14 @@ import {
   attributeReads,
   needsDigest,
   outputDigestsFor,
+  provesNothing,
   recordedDigest,
   secretParameterReads,
   writtenInputsOf,
 } from '../../../deployment/nested-output-digests.js';
 import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
 import { passedSecretParametersOf } from '../../../deployment/noecho-value-macs.js';
+import { noEchoParametersReadBy } from '../../../deployment/secret-redaction/noecho-leaves.js';
 import type { MaskedInputSources } from '../../../deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
@@ -153,6 +155,14 @@ export async function movedOutputsReader(
         );
       });
     const runsForItself = options.ssmNameHeal === 'apply' && parentRow.runsForRead !== true;
+    // Where the parent passes no value, the template's own default can have changed.
+    const ownSecrets = new Set(
+      [...noEchoParameterNamesOf(planned.template)].filter(
+        (name) => options.inheritedInputs?.classes?.has(name) !== true
+      )
+    );
+    const readsOwnSecret = (value: unknown): boolean =>
+      noEchoParametersReadBy(value, { parameters: ownSecrets }).length > 0;
     const changesInside = [...planned.changes.values()].some((c) => c.changeType !== 'NO_CHANGE');
     const readsPlannedMove = movedValueReader({ ...planned, nestedOutputs });
     for (const [name, value] of Object.entries(outputTemplateValues)) {
@@ -167,7 +177,9 @@ export async function movedOutputsReader(
       const sentAgain =
         runsForItself &&
         masked &&
-        (changesInside || before === undefined) &&
+        (changesInside ||
+          provesNothing(recordedDigest(parentRow.record, attribute)) ||
+          readsOwnSecret(value)) &&
         suppliedByDeploy(value);
       if (sentAgain) moved.add(name);
       const now = inputsNow.get(name);

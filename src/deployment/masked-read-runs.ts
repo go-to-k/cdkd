@@ -5,6 +5,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { nestedChildStackName } from './nested-child-journal.js';
 import { attributeReads } from './nested-output-digests.js';
+import { takenBranch } from './nested-output-form.js';
 import { mayForceNestedRow } from './nested-ssm-name-check.js';
 import { NESTED_STACK_RESOURCE_TYPE } from './rollback-executor/types.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
@@ -30,7 +31,7 @@ export interface MaskedReadScope {
  */
 export async function runStacksForMaskedReads(
   changes: ReadonlyMap<string, ResourceChange>,
-  scope: MaskedReadScope,
+  stack: MaskedReadScope,
   given: {
     conditions: Conditions;
     nestedChild: boolean;
@@ -38,6 +39,15 @@ export async function runStacksForMaskedReads(
     marksPlanned?: true;
   }
 ): Promise<string[]> {
+  const states = new Map<string, ReturnType<MaskedReadScope['stateOf']>>();
+  const scope: MaskedReadScope = {
+    ...stack,
+    stateOf: (name) => {
+      const state = states.get(name) ?? stack.stateOf(name);
+      states.set(name, state);
+      return state;
+    },
+  };
   const { template, resources } = scope;
   const { conditions, nestedChild, marksPlanned } = given;
   const declared = template.Resources ?? {};
@@ -84,6 +94,11 @@ async function runGives(
     return false;
   }
   const given = async (node: unknown, at: MaskedReadScope, known: Conditions): Promise<boolean> => {
+    const branches = unknownBranches(node, known);
+    // The branch the output takes is not known here, and a run without its value sends nothing.
+    if (branches !== undefined) {
+      return (await given(branches[0], at, known)) || (await given(branches[1], at, known));
+    }
     for (const [id, read] of maskedReads(node, at.resources, known)) {
       if (!(await runGives(id, read, at, known, depth + 1))) return false;
     }
@@ -111,6 +126,26 @@ async function runGives(
     },
     undefined
   );
+}
+
+/** `node` with each branch of its first `Fn::If` over a condition that is not known. */
+function unknownBranches(node: unknown, known: Conditions): [unknown, unknown] | undefined {
+  if (node === null || typeof node !== 'object') return undefined;
+  const operand = (node as Record<string, unknown>)['Fn::If'];
+  if (Array.isArray(operand) && operand.length === 3) {
+    const taken = takenBranch(operand, known);
+    return taken === undefined ? [operand[1], operand[2]] : unknownBranches(taken[0], known);
+  }
+  for (const [key, child] of Object.entries(node)) {
+    const inner = unknownBranches(child, known);
+    if (inner === undefined) continue;
+    const having = (part: unknown): unknown =>
+      Array.isArray(node)
+        ? node.map((item: unknown, at) => (String(at) === key ? part : item))
+        : { ...node, [key]: part };
+    return [having(inner[0]), having(inner[1])];
+  }
+  return undefined;
 }
 
 /** Each resource and attribute that `node` reads and state holds as `***`. */

@@ -159,6 +159,18 @@ export const SITES: Site[] = [
   },
   {
     role: 'consumer',
+    files: ['src/deployment/deploy-engine/output-digests.ts'],
+    anchor: 'const sentNothing =',
+    why: 'asks whether the run changed a resource of its own, below nested rows too',
+  },
+  {
+    role: 'consumer',
+    files: ['src/deployment/deploy-engine/update/unmoved-outputs.ts'],
+    anchor: 'export function readsOnlyUnmovedOutputs(',
+    why: 'a reader of a child whose run changed no resource is not sent the same value again',
+  },
+  {
+    role: 'consumer',
     files: ['src/cli/commands/diff-recursive/moved-outputs.ts'],
     anchor: 'const suppliedByDeploy =',
     why: 'asks whether the deploy gives the value an output of the child is made of',
