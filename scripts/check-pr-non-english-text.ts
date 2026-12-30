@@ -23,8 +23,8 @@ export const NON_ENGLISH_RE =
 
 /** Characters that render as nothing, as blank space, or (private use) only with a special font. */
 const INVISIBLE =
-  '\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Co}\\x80-\\x9F\\xA0\\u1680\\u2000-\\u200A' +
-  '\\u2028\\u2029\\u202F\\u205F\\u2800\\u3000';
+  '\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Co}\\x01-\\x08\\v\\f\\x0E-\\x1F\\x7F-\\x9F\\xA0\\u1680\\u2000-\\u200A' +
+  '\\u2028\\u2029\\u202F\\u205F\\u2800\\u3000\\u{16FE4}\\u{1D159}';
 const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, 'gu');
 
 /**
@@ -33,8 +33,8 @@ const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, 'gu');
  */
 const HIDDEN_RE = new RegExp(
   '[\\u115F\\u1160\\u3164\\uFFA0\\uFE00-\\uFE0D\\u{E0000}-\\u{E0FFF}]' +
-    `|[${INVISIBLE}]{2,}` +
-    '|(?<=[\\p{ID_Continue}$])[\\u034F\\u17B4\\u17B5\\u180B-\\u180D\\u180F\\u200C\\u200D\\uFE0E\\uFE0F]',
+    `|[${INVISIBLE}]{2}` +
+    '|(?<=[\\p{ID_Continue}$}])[\\u034F\\u17B4\\u17B5\\u180B-\\u180D\\u180F\\u200C\\u200D\\uFE0E\\uFE0F]',
   'u',
 );
 
@@ -150,7 +150,8 @@ function describeHidden(hit: string): string {
 }
 
 export function findHiddenLines(content: string): Offender[] {
-  if (!/[^\x00-\x7F]/.test(content)) return [];
+  // ASCII text holds nothing to find, and most files are ASCII.
+  if (!/[^\t\n\r\x20-\x7E]/.test(content)) return [];
   const out: Offender[] = [];
   const lines = content.split('\n');
   let seen = 0;

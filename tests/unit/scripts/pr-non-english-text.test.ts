@@ -113,6 +113,9 @@ describe('findHiddenLines', () => {
     ['a shorthand format-control run', cp(0x1bca0, 0x1bca1)],
     ['a run of special spaces', cp(0xa0, 0x2003)],
     ['a braille-blank run', cp(0x2800, 0xa0)],
+    ['a C0 control run in ASCII text', cp(0x01, 0x02)],
+    ['a blank-notehead run', cp(0x1d159, 0x1d159)],
+    ['a joiner after an escaped identifier', `\\u{61}${cp(0x200d)}`],
     ['a C1 control run', cp(0x80, 0x81)],
     ['a line-separator run', cp(0x2028, 0x2029)],
     ['a private-use run', cp(0xe000, 0xe001)],
@@ -148,6 +151,10 @@ describe('findHiddenLines', () => {
     const bits = [...'eval(1)'].map((c) => c.charCodeAt(0).toString(2).padStart(8, '0')).join('');
     const payload = [...bits].map((b) => wrap(b === '1' ? one : zero)).join('');
     expect(findHiddenLines(payload)).toHaveLength(1);
+  });
+
+  it('survives a run too long for a greedy match', () => {
+    expect(findHiddenLines(cp(0x200b).repeat(40_000_000))).toHaveLength(1);
   });
 
   it('allows scattered characters up to the cap and no further', () => {
