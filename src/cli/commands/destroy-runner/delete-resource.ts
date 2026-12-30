@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../../../deployment/same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
@@ -46,12 +47,17 @@ import {
   formatWarnElapsed,
   sleepUntil,
 } from '../../../deployment/resource-deadline.js';
-import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
+import {
+  recordedProvenanceOf,
+  recordedReferenceRegions,
+} from '../../../deployment/reference-provenance-record.js';
+import { trimsOfValue } from '../../../deployment/trimmed-references.js';
 import {
   isCcHandlerThrottlingError,
   isRetryableDeleteFailure,
   retryClassificationText,
 } from '../../../deployment/retryable-errors.js';
+import { recordedPrincipalLists } from '../../../provisioning/iam-policy-targets.js';
 import { runDeleteAttempt } from '../../../provisioning/providers/deletion-protection-compensation.js';
 import {
   DEFAULT_RESOURCE_WARN_AFTER_MS,
@@ -355,6 +361,12 @@ export async function deleteStackResource(
     let childLeftInAws = 0;
     const recordedRegions =
       secretPrincipalRegions !== undefined ? recordedReferenceRegions(resource) : undefined;
+    const recordedTrims =
+      secretPrincipalRegions !== undefined
+        ? trimsOfValue(recordedPrincipalLists(resource), '/properties', (token) =>
+            recordedProvenanceOf(resource, token)
+          )
+        : undefined;
     const secretPrincipalOptIn =
       secretPrincipalRegions !== undefined
         ? {
@@ -362,6 +374,7 @@ export async function deleteStackResource(
             ...(secretPrincipalRegionsIncomplete && { producerRegionsIncomplete: true }),
             retryMemo: { detached: new Set<string>() },
             ...(recordedRegions !== undefined && { recordedRegions }),
+            ...(recordedTrims !== undefined && { recordedTrims }),
           }
         : undefined;
 
@@ -391,7 +404,7 @@ export async function deleteStackResource(
               collectNestedChildUnaddressed(
                 () =>
                   withStackRecords(destroyStackRecordsView(state.resources), () =>
-                    provider.delete(
+                    leavingSharedIds(provider, resource).delete(
                       logicalId,
                       resource.physicalId,
                       resource.resourceType,

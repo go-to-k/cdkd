@@ -10,6 +10,7 @@ import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-base
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
 import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
+import { changedMemberKeys, withUnsentMembers } from '../unsent-members.js';
 import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -91,11 +92,12 @@ export async function baselineAfterRevert(args: {
     );
   }
   if (!expected.compared) warnUncompared(args.logger, logicalId, record.resourceType);
+  const untouched = untouchedKeys(args, expected.baseline);
   const kept = await baselineHoldingExpected({
     ...common,
     record,
     read: expected.baseline,
-    keys: untouchedKeys(args, expected.baseline),
+    keys: untouched,
     // With nothing reverted in place, the resource is a new one.
     unsent: args.reverted.length > 0 ? earlier : undefined,
     sentFrom: args.reverted.filter((bag) => bag !== undefined),
@@ -103,14 +105,15 @@ export async function baselineAfterRevert(args: {
     settle: args.settle,
   });
   const tagged = withUnsentTagsKept(kept.baseline, args);
-  const names = [...new Set([...kept.seeded, ...tagged.kept])].sort();
+  const members = await withUnsentMembersKept(tagged.baseline, args, untouched);
+  const names = [...new Set([...kept.seeded, ...tagged.kept, ...members.kept])].sort();
   if (names.length > 0) {
     args.logger.debug(
       safeMsg`Rollback: ${displaySafe(logicalId)}: the drift baseline keeps its earlier value at ${displaySafe(names.join(', '))}, which the revert did not send.`
     );
   }
   // Tags the revert sent can hold a secret, so such a property is redacted like the read.
-  return { baseline: tagged.baseline, kept: kept.seeded };
+  return { baseline: members.baseline, kept: kept.seeded };
 }
 
 /** The same, for each tag the revert did not send of a property it changed. */
@@ -141,6 +144,34 @@ function withUnsentTagsKept(
     out = next;
   }
   return { baseline: out, kept };
+}
+
+/** The same, for each other member. */
+async function withUnsentMembersKept(
+  baseline: Record<string, unknown>,
+  args: Parameters<typeof baselineAfterRevert>[0],
+  untouched: ReadonlySet<string>
+): Promise<{ baseline: Record<string, unknown>; kept: string[] }> {
+  const { record, read, logicalId, provider, readContext } = args;
+  const before = args.reverted.filter((bag) => bag !== undefined);
+  if (before.length === 0 || before.length < args.reverted.length) return { baseline, kept: [] };
+  const skipped = keysNeverSeeded(record, read);
+  const keys = changedMemberKeys(before, record.properties).filter(
+    (key) => !skipped.has(key) && !untouched.has(key) && args.sent?.has(key) !== true
+  );
+  return withUnsentMembers(baseline, {
+    logicalId,
+    record,
+    provider,
+    ...(readContext && { readContext }),
+    read,
+    keys,
+    before,
+    earlierOf: (key) =>
+      args.otherRoute !== true && !args.converged.has(key)
+        ? withoutUnreadAt(args.earlier, record, key, read, args.reverted)
+        : undefined,
+  });
 }
 
 const holdsBlock = (value: unknown): boolean =>

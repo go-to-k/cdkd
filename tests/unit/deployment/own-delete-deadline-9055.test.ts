@@ -598,7 +598,7 @@ describe('a delete outside any resource row has its own --resource-timeout (#905
  * row's deadline; `rollback` keeps its own retries by design (#8836). A new
  * call site fails until classified here.
  */
-const DELETE_SITES: Record<string, 'own' | 'row' | 'rollback'> = {
+const DELETE_SITES: Record<string, 'own' | 'row' | 'rollback' | 'forwards'> = {
   'src/cli/commands/destroy-runner/delete-resource.ts': 'row',
   'src/cli/commands/destroy-runner/ledger-only-creates.ts': 'own',
   'src/deployment/deploy-engine/delete.ts': 'row',
@@ -611,6 +611,8 @@ const DELETE_SITES: Record<string, 'own' | 'row' | 'rollback'> = {
   'src/deployment/rollback-executor/delete-gate.ts': 'rollback',
   // Its callers supply the deadline: `withDeadline` is a required input.
   'src/deployment/superseded-resources.ts': 'own',
+  // Sends for the sites above, inside their deadline.
+  'src/deployment/same-id-holder.ts': 'forwards',
 };
 
 describe('every provider delete call site has a deadline decision (#9055)', () => {

@@ -349,11 +349,14 @@ reference. A stack adopted with `cdkd import` can show this on its first
 
 It comes from how cdkd records the snapshot of a resource. AWS returns the
 decrypted secret, and cdkd replaces it with the reference from the template,
-matching the two by position. When cdkd cannot line the AWS response up with
+matching the two by position, and the items of a list without a name by what they
+declare. When cdkd cannot line the AWS response up with
 the reference, it writes `***` so that no secret can end up in state. That
 happens in these situations:
 
-- AWS restructures or reorders the property.
+- AWS restructures the property.
+- AWS reorders a list, and nothing beside the secrets tells its items apart, or
+  another value in it differs from the template.
 - AWS changes the case of a name, such as `db` returned as `DB`.
 - A `cdkd import` recorded a raw `Fn::Join` object.
 - A deploy left the property as AWS holds it, as when it changes only a tag, and
@@ -389,13 +392,26 @@ cdkd deploy MyStack
 
 At the start of every deploy, cdkd reads each such resource again. Where the
 value AWS holds is exactly what the reference resolves to, cdkd replaces the
-mask with the reference.
+mask with the reference. It also puts back other text that was masked beside the
+secret:
+
+- Text the template declares, where AWS still returns it.
+- An empty value, `true` or `false` that only AWS added, and the names of members
+  only AWS added, when AWS holds the current value of every secret of the
+  resource and state knows of no other secret in that property. An earlier change
+  there could not be seen, so the deploy prints a warning that names the property.
+
+Any other text or number that only AWS added stays masked: it can be a secret
+from before a rotation, which cdkd no longer knows.
+
+A deploy that records a missing snapshot without reading the secrets can leave
+such a mask itself. The next `cdkd deploy` clears it.
 
 Three limits apply:
 
 - A secret that was rotated since the resource was last deployed keeps its
   mask. It clears on a deploy that creates or updates that resource.
-- `cdkd state refresh-observed` does not clear a mask.
+- `cdkd state refresh-observed` clears a mask only where it can match the list.
 - A resource whose only snapshot is a raw `Fn::Join` or `Fn::Sub` object is
   refused by `--revert`, which exits `2`. The same `cdkd deploy` fixes it.
 

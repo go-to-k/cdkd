@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/provisioning/surviving-holders.ts#slotAmong#holdsMaskLeaf(record.properties)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9723: asks whether the values can be compared, and two masks cannot; a hit only turns "equal" into a warning that leaves the resource, and it prints no value',
+  },
   "src/deployment/secret-redaction/redact-state/unheld-secrets.ts#replaceUnheldBaselineSecrets#mentionsMask(valueAtCoordinate(observed, path))": {
     count: 1,
     why: "go-to-k/cdkd#9626: keeps a place in the list of masked ones only while it still holds a mask; it never unmasks or prints a value",
@@ -1045,6 +1049,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/cli/commands/import/stack-state.ts#reimportedAttributes#holdsMaskLeaf(attributes[key])': { count: 1, why: BOTH },
   'src/cli/commands/import/stack-state.ts#withDeclaredNoEchoMasked#holdsMaskLeaf(attributes[name])': { count: 1, why: INVERSE },
   'src/cli/commands/import/stack-state.ts#noEchoAttributeNamesCarried#holdsMaskLeaf(attributes[name])': { count: 1, why: BOTH },
+  'src/deployment/rollback-executor/forward-removals.ts#withForwardRemovals#valueMentionsDynamicReference(declared[name])': {
+    count: 1,
+    why: 'the restored template value: a hit only WITHHOLDS the read-back comparison, never a redaction decision (go-to-k/cdkd#9672)',
+  },
   'src/deployment/cc-pending-requests.ts#holdsSecretReference#holdsMaskLeaf(properties)': {
     count: 1,
     why: 'a journaled request bag, not a record: no provenance field is in hand',
@@ -1060,8 +1068,8 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   },
   'src/deployment/legacy-row-output-mask.ts#maskLegacyTaintedRowOutputs#holdsMaskLeaf(attributes[key])': { count: 1, why: INVERSE },
   'src/deployment/legacy-row-output-mask.ts#maskLegacyTaintedRowOutputs#mentionsDynamicReference(attributes[key] as string)': {
-    count: 1,
-    why: 'a recorded output keeps its text only if it is a reference that the parent handed to that nested stack; a secret in plain text beside a reference is still masked',
+    count: 2,
+    why: 'a recorded output keeps its text only if it is a reference that the parent handed to that nested stack, or the child template over the recorded parameters renders it with each secret as its whole reference; a secret in plain text beside a reference is still masked',
   },
   'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(properties)': {
     count: 1,
@@ -1104,9 +1112,17 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "a live read's attributes (the heal's outcome), not a record: no provenance field is in hand",
   },
-  'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(withoutObservedMaskedLeaves(observed, record))': {
+  'src/deployment/masked-baseline-heal.ts#walk#mentionsDynamicReference(declared)': {
     count: 1,
-    why: 'the observed baseline holding a mask the record does not name in `observedMaskedLeaves` (go-to-k/cdkd#7158) is what makes a recapture candidate',
+    why: 'the declared side: a hit sends the live value to the proof that it is what the reference resolves to, and a value that fails it is masked',
+  },
+  'src/deployment/masked-baseline-recapture.ts#dropHealedLeaves#mentionsMask(now)': {
+    count: 1,
+    why: 'keeps a place in the list of masked ones only while it still holds a mask, after the baseline that filled it was checked; it never unmasks or prints a value',
+  },
+  'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(withoutObservedMaskedLeaves(observed, { observedMaskedLeaves: elsewhere }))': {
+    count: 1,
+    why: 'the observed baseline holding a mask, other than one named in `observedMaskedLeaves` where no reference can stand (go-to-k/cdkd#7158), is what makes a recapture candidate',
   },
   'src/deployment/secret-redaction/rendered-definition.ts#markedDefinitionOf#isMaskLeaf(declared)': {
     count: 1,

@@ -1902,15 +1902,55 @@ if ! aws ecr describe-repositories --region "${REGION}" --repository-names "${RE
   echo "FAIL: orphan repository ${REPO_NAME} is gone after the rollback that warned it was kept" >&2
   exit 1
 fi
-for key in "${ORPHAN_STATE_KEY}" "${ORPHAN_JOURNAL_KEY}"; do
-  assert_gone "${key} still exists after the orphan stack's initial-deploy rollback" \
-    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
-done
-assert_rollback_queue_deleted rollback
+# The failed repository read the queue, and an identity that differs does not prove its copy gone
+# for every type, so the rollback keeps the queue in state for the destroy.
+if grep -qF -- "Deleting SQS queue SecretRollbackQueue: " "${ORPHAN_LOG}"; then
+  echo "FAIL: the rollback deleted SecretRollbackQueue, which the failed repository's copy may still use" >&2
+  exit 1
+fi
+if grep -qF -- "${RB_QUEUE_NAME}" "${ORPHAN_LOG}"; then
+  HIT_LINES="$(grep -nF -- "${RB_QUEUE_NAME}" "${ORPHAN_LOG}" | cut -d: -f1 | paste -sd ' ' -)"
+  echo "FAIL: the rollback log names the kept queue's secret-derived name in plaintext on log line(s) ${HIT_LINES} (go-to-k/cdkd#3869)" >&2
+  exit 1
+fi
+assert_gone "${ORPHAN_JOURNAL_KEY} still exists after the orphan stack's rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${ORPHAN_JOURNAL_KEY}"
+KEPT_IDS="$(aws s3 cp "s3://${STATE_BUCKET}/${ORPHAN_STATE_KEY}" - | jq -r '.resources | keys | join(" ")' 2>&1 \
+  || echo "unreadable state")"
+if [ "${KEPT_IDS}" != "SecretRollbackQueue" ]; then
+  echo "FAIL: the state after the rollback records '${KEPT_IDS}', expected only SecretRollbackQueue" >&2
+  exit 1
+fi
+if ! aws sqs get-queue-url --region "${REGION}" --queue-name "${RB_QUEUE_NAME}" >/dev/null; then
+  echo "FAIL: queue ${RB_QUEUE_NAME} is gone after the rollback that kept it in state" >&2
+  exit 1
+fi
+set +e
+node "${LOCAL_DIST}" destroy "${ORPHAN_STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force --verbose > "${ORPHAN_LOG}" 2>&1
+ORPHAN_DESTROY_RC=$?
+set -e
+if [ "${ORPHAN_DESTROY_RC}" -ne 0 ]; then
+  echo "FAIL: the destroy after the rollback exited ${ORPHAN_DESTROY_RC}" >&2
+  tail -60 "${ORPHAN_LOG}" >&2
+  exit 1
+fi
+assert_rollback_queue_deleted "destroy after the rollback"
+if grep -qF -- "${REPO_NAME}" "${ORPHAN_LOG}"; then
+  HIT_LINES="$(grep -nF -- "${REPO_NAME}" "${ORPHAN_LOG}" | cut -d: -f1 | paste -sd ' ' -)"
+  echo "FAIL: the destroy log names the secret-derived repository name in plaintext on log line(s) ${HIT_LINES} (go-to-k/cdkd#3869)" >&2
+  exit 1
+fi
+assert_gone "${ORPHAN_STATE_KEY} still exists after the destroy that follows the rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${ORPHAN_STATE_KEY}"
+if ! aws ecr describe-repositories --region "${REGION}" --repository-names "${REPO_NAME}" >/dev/null; then
+  echo "FAIL: the destroy after the rollback deleted repository ${REPO_NAME}, which cdkd did not create" >&2
+  exit 1
+fi
 aws ecr delete-repository --region "${REGION}" --repository-name "${REPO_NAME}" --force >/dev/null
 assert_gone "orphan repository ${REPO_NAME} still exists after the fixture deleted it" \
   aws ecr describe-repositories --region "${REGION}" --repository-names "${REPO_NAME}"
-echo "    OK: the rollback kept the re-created repository, deleted the completed CREATE, and its log withholds both names"
+echo "    OK: the rollback kept the re-created repository and the queue, the destroy deleted the queue, and the logs withhold both names"
 
 echo "==> Step 6d: the same failed deploy WITHOUT --no-rollback: the automatic rollback deletes the orphan"
 # State and journal are not asserted gone: the automatic rollback never deletes state.json.

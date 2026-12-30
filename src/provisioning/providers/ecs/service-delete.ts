@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { scalarText } from '../../comparable-scalars.js';
 import type { ECSProvider } from '../ecs-provider.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
+import { holderShown, survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import {
   UpdateServiceCommand,
   DeleteServiceCommand,
@@ -55,7 +55,7 @@ export async function deleteService(
       );
   if (holder !== undefined) {
     this.logger.info(
-      safeMsg`ECS service ${logicalId}: ${holder[0]} of this stack names the same service, so it was left in place`
+      safeMsg`ECS service ${logicalId}: ${holderShown(holder[0])} names the same service, so it was left in place`
     );
     return;
   }

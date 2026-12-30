@@ -10,6 +10,7 @@ import {
 } from './rules.js';
 import { type RecordedSecretValues } from './pairs.js';
 import { redactSecretsForState } from './redact-state.js';
+import { withMirrorsRedacted } from '../../provisioning/mirrored-values.js';
 import { listKeysOf } from './identity-keys.js';
 import { isRecordingScope } from './recording.js';
 import { keepRecordedLiteralLeaves } from './recorded-literals.js';
@@ -103,13 +104,14 @@ export function redactAtProvenance<T>(
   refuseScopeAsPass(secrets);
   const listKeys = listKeysOf(resourceType);
   const rules = RULES_BY_PROVENANCE[provenance];
-  const redacted = redactSecretsForState(
+  const scanned = redactSecretsForState(
     bag,
     secrets,
     source,
     listKeys.length > 0 ? { ...rules, listKeys } : rules,
     sameGeneration
   );
+  const redacted = withMirrorsRedacted(resourceType, bag, scanned, source);
   return recordedProperties === undefined
     ? redacted
     : keepRecordedLiteralLeaves(bag, redacted, recordedProperties);

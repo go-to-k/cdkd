@@ -14,6 +14,7 @@
      src/state/earlier-state-versions.ts
      src/deployment/observed-capture-missed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
+     src/deployment/rollback-executor/prior-baseline.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/expected-baseline.ts
      src/deployment/unsent-baseline.ts
@@ -75,7 +76,7 @@
      Moved     mirrored-members.ts#withMirroredMembers, inside Kept: AWS may read one
                value back under a second property, so the write that moved it moves
                the read at a key it did not send too (`mirrored`).  At the members
-               the provider names, the baseline takes AWS's value where that is
+               the provider or the table of values read twice names, the baseline takes AWS's value where that is
                what the template makes it (MovesFollowed), else drift reports
                cdkd's own write.  An outside change to another value stays `oob`;
                one to the template's own value is accepted, as at any declared key.
@@ -93,6 +94,11 @@
                the revert of an older segment after it (RevertOther).  A setting drift does not
                compare is warned about instead, and a later deploy takes AWS's value there as at
                any undeclared key: both are outside the model
+
+     Dropped   prior-baseline.ts#priorBaselineOf: after FailedUpdate the record has no
+               baseline, so the revert of a later failed deploy compares with the journaled
+               one.  A setting the unfinished deploy dropped is in that one and not in AWS;
+               the revert drops it again and must not expect it (DroppedSettled)
 
      Reset     the baseline holds a value set outside cdkd (`state refresh-observed`), and the
                revert of another key puts AWS back at the template's (RevertResets).  A
@@ -161,9 +167,11 @@ EXTENDS Naturals
 \* a record with a NoEcho value too (#9184; FALSE is main before it).
 \* PartialRefused: a read that holds the identifier alone is refused, not compared or
 \* recorded (#9606; FALSE is main before it).
+\* DroppedSettled: a revert does not expect a setting that a deploy after the journaled
+\* baseline dropped (#9673; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
   RevertKeepsUntouched, UndeclaredKept, JournaledKept, VersionsKept, MovesFollowed,
-  LeftoversKept, InFlightSeeded, MaskedSettled, PartialRefused
+  LeftoversKept, InFlightSeeded, MaskedSettled, PartialRefused, DroppedSettled
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
   declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld,
@@ -327,6 +335,17 @@ RevertResets ==
                  baseClaim, absorbed, journaled, versioned, leftover>>
   /\ LateSame
 
+\* An unfinished deploy dropped a setting; a later one adds it back, fails, and its revert
+\* drops it again, as AWS shows.
+RevertDropped ==
+  /\ Rewriters /\ phase = "saved" /\ leftover = "none" /\ journaled /\ ~baseline /\ ~rewritten
+  /\ IF DroppedSettled THEN UNCHANGED <<baseline, marker, mirrored>>
+     ELSE baseline' = TRUE /\ marker' = FALSE /\ mirrored' = TRUE
+  /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, oob, report, failed, declOob,
+                 baseClaim, absorbed, journaled, versioned, leftover>>
+  /\ LateSame
+
 \* A later deploy, or the revert of a failed one, sends the declared key; AWS
 \* accepts it and still shows the value it replaces to the read.
 UpdateLate ==
@@ -371,7 +390,7 @@ Drift ==
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
   \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
   \/ RevertOther \/ RevertLeaves \/ FailedUpdate \/ KilledUpdate \/ UpdateLate \/ Land
-  \/ RevertResets
+  \/ RevertResets \/ RevertDropped
 
 Spec == Init /\ [][Next]_vars
 
@@ -390,6 +409,6 @@ StaleHeadBaselined == (phase = "done" /\ ~readFails /\ modifying # "capture" /\ 
 \* record claims (#8654, #8661).
 NoLaunderedDeclared == report = "clean" => ~declOob
 \* Drift never reports what cdkd's own write moved, which --revert would undo
-\* (#9060, #9094, #9184), nor what a read left out (#9606), beyond a value AWS has yet to apply.
+\* (#9060, #9094, #9184, #9673), nor what a read left out (#9606), beyond a value AWS has yet to apply.
 NoOwnMoveReported == report = "drifted" => (oob \/ declOob \/ leftover = "kept" \/ late = "pending")
 =============================================================================

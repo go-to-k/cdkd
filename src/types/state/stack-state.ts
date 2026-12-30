@@ -166,7 +166,14 @@ export interface ReferenceProvenance {
    * that way: the record is from a cdkd that sent the reference text itself.
    */
   throughParameter?: true;
+  /**
+   * Where a parameter's binding cut the secret's own edge whitespace: JSON pointer from the record
+   * (from the output's value for an output) to the side cut. Absent = resolved as the secret holds it.
+   */
+  trimmedAt?: Record<string, TrimmedEdge>;
 }
+
+export type TrimmedEdge = 'lead' | 'trail' | 'both';
 
 export interface PendingMoveOut {
   from: string;

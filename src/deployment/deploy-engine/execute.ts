@@ -1,3 +1,5 @@
+import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
+import { stampsJournalBeforeCleanup } from './stamp-before-cleanup.js';
 import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { LeftoverRun } from './create-over-leftover.js';
@@ -269,8 +271,10 @@ async function executeDeploymentBody(
       resumes: engine.resumedCreates,
     },
     (logicalId, key, detached) =>
-      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
+      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached),
+    stackName
   );
+  getNestedCleanupQueue()?.tree.views.set(stackName, engine.stackRecordsView);
   engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
@@ -654,9 +658,18 @@ async function executeDeploymentBody(
         below,
         previous: currentState.resources,
       });
+    const stampBefore = currentState.supersededJournalSegments;
     const runOwn = async (below?: CleanupsBelow): Promise<void> => {
       try {
         try {
+          if (stampsJournalBeforeCleanup(engine, currentState)) {
+            stampSupersededJournalSegments(currentState, engine.journalSegmentsAtStart);
+            const stamp = saveChain.then(() =>
+              savePartialState('the superseded journal', { ownWriteRetry: true })
+            );
+            saveChain = stamp.catch(() => undefined);
+            await stamp;
+          }
           if (marking !== undefined) {
             actualCounts.deleteSkipped += await marking.start(
               currentState,
@@ -676,6 +689,9 @@ async function executeDeploymentBody(
         // No automatic rollback: every change landed, and CloudFormation never rolls back a
         // cleanup.
         warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'failed');
+        // This deploy did not succeed after all: `cdkd rollback` still replays the older segments.
+        if (stampBefore === undefined) delete currentState.supersededJournalSegments;
+        else currentState.supersededJournalSegments = stampBefore;
         await persistStateAfterOutputFailure(
           engine,
           stackName,
@@ -690,7 +706,11 @@ async function executeDeploymentBody(
         await writeRollbackJournalSegment(
           engine.rollbackDeps(),
           stackName,
-          completedOperations,
+          completedOperations.map((op) =>
+            engine.replacementRun.oldIdDeleteSent.has(op.logicalId)
+              ? { ...op, oldPhysicalIdDeleteSent: true as const }
+              : op
+          ),
           failedOperations,
           'no-rollback-failure',
           initialDeploy

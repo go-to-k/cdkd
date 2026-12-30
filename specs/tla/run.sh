@@ -48,16 +48,16 @@ BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
 # #9641: a custom resource whose revert moves its id; its moved-off copy goes before the deletes of what it reads.
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9641"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9641-prefix:CopyRefusalJustified rollback-order/O3-9641-order-prefix:CopyRefusalJustified"
-# cognito-removals/CdkdCognitoRemovals.tla (#8325 and #8326).
+# cognito-removals/CdkdCognitoRemovals.tla (#8325, #8326 and #9692).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"
-BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
+BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-removals/D-prefix:NoSiblingLoss"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
-# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606).
+# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
-BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported capture-baseline/B-9606-prefix:NoOwnMoveReported"
+BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported capture-baseline/B-9606-prefix:NoOwnMoveReported capture-baseline/B-9673-prefix:NoOwnMoveReported"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
@@ -251,6 +251,9 @@ BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-i
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
+# moved-id-revert/CdkdMovedIdRevert.tla (#9713).
+CI_CONFIGS="$CI_CONFIGS moved-id-revert/V"
+BUG_CONFIGS="$BUG_CONFIGS moved-id-revert/V-prefix:CommittedStays moved-id-revert/V-hold-prefix:RecordLive moved-id-revert/V-stamp-prefix:RecordLive"
 # ecs-protection/CdkdEcsProtection.tla (#9123).
 CI_CONFIGS="$CI_CONFIGS ecs-protection/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-owner:NoStrippedProtection ecs-protection/E-task:NoKilledTask"
@@ -270,11 +273,11 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-own-scope-prefix:NoCopySendPastLimit"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-throttle-prefix:NoCopyLeftOverThrottle"
 # #9247: an awaited wait holds the process.
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unref-prefix:NoRunCutOff"
-# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977, #9244, #9331, #9390, #9393).
+# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977, #9244, #9331, #9390, #9393, #9676).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-kill superseded-entries/E-listed"
-CI_CONFIGS="$CI_CONFIGS superseded-entries/E-early"
+CI_CONFIGS="$CI_CONFIGS superseded-entries/E-early superseded-entries/E-destroy"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-prefix:NoForeignDelete superseded-entries/E-unrecorded:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-taken-prefix:NoEntryStuck"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped"
@@ -282,15 +285,19 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-held-prefix:ForwardCopiesTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-kill-prefix:ReadoptCopiesTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-listed-prefix:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-early-prefix:EveryCopyTracked"
+BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-destroy-prefix:DestroyLeavesNothing"
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
+# shared-create/CdkdSharedCreate.tla (#9709, #9720).
+CI_CONFIGS="$CI_CONFIGS shared-create/N"
+BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive"
 # created-replay/CdkdCreatedReplay.tla (#9344).
 CI_CONFIGS="$CI_CONFIGS created-replay/R"
 BUG_CONFIGS="$BUG_CONFIGS created-replay/R-prefix:NoResendOverOwn"
-# generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133).
+# generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133, #9704).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
-BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
+BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-strategy-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-moved-prefix:RefusedCreateKeepsOld generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
@@ -427,6 +434,7 @@ module_for() {
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     destroy-interrupt) echo CdkdDestroyInterrupt.tla ;;
     nested-detach) echo CdkdNestedDetach.tla ;;
+    moved-id-revert) echo CdkdMovedIdRevert.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
@@ -438,6 +446,7 @@ module_for() {
     queued-reader-hold) echo CdkdQueuedReaderHold.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
+    shared-create) echo CdkdSharedCreate.tla ;;
     created-replay) echo CdkdCreatedReplay.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;

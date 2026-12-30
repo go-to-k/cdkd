@@ -136,6 +136,8 @@ export interface ResolverContext {
   provenanceSink?: RecordedSecretValues;
   provenanceCapture?: true;
   referencePins?: ReadonlyMap<string, string>;
+  /** Recorded references a parameter bound trimmed, and the side it cut. */
+  referenceTrims?: import('../trimmed-references.js').ReferenceTrims;
   /**
    * A `read` resolution records these, not the lookup's version, which differs when the pin could
    * not be read.
@@ -178,6 +180,8 @@ export interface ResolverContext {
    */
   producerCredentialSink?: RecordedSecretValues;
   producerSecrets?: (logicalId: string) => RecordedSecretValues | undefined;
+  /** Set only while an output of a stack that is not nested is resolved: the template's `Value` of it. */
+  outputValue?: unknown;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }

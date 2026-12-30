@@ -1,5 +1,5 @@
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
-import { namesSameResource, supersededHolderOf } from '../superseded-resources.js';
+import { namesSameResource, supersededStaysListed } from '../superseded-resources.js';
 import type { ReplayStep } from './plan/replay-order.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
@@ -87,7 +87,7 @@ export function listedReadersOfDeletedCopies(
   const out = new Map<string, [string, string]>();
   for (const row of listed) {
     if (row.heldForCredentialReaders !== undefined) continue;
-    if (supersededHolderOf(row, stateResources) !== undefined) continue;
+    if (!supersededStaysListed(row, stateResources)) continue;
     const at = position(row.logicalId, row.state.physicalId);
     if (at < 0 || !Array.isArray(row.state.dependencies)) continue;
     for (const dep of row.state.dependencies) {
@@ -137,7 +137,7 @@ export function copyDeletingSteps(
 /**
  * The logical ids whose copy listed in `supersededResources` records a dependency on `targetId`
  * and stays listed for the next deploy to delete, which may need the target. Skipped: a copy a
- * record holds, an old copy this replay takes back (`restored`), and a kept credential row, which
+ * record of its type holds, an old copy this replay takes back (`restored`), and a kept credential row, which
  * no deploy deletes and `heldKeysOf` covers.
  */
 export function listedCopyReaders(
@@ -153,7 +153,7 @@ export function listedCopyReaders(
     }
     const old = restored.get(row.logicalId);
     if (old !== undefined && namesSameResource(old, row.state)) return false;
-    return supersededHolderOf(row, stateResources) === undefined;
+    return supersededStaysListed(row, stateResources);
   });
   return [...new Set(readers.map((row) => row.logicalId))].sort();
 }

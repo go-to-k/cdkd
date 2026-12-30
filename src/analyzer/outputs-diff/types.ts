@@ -7,9 +7,16 @@ export interface OutputChange {
   changeType: OutputChangeType;
   oldValue?: unknown;
   newValue?: unknown;
+  /**
+   * The deploy moves what the output reads. `newValue` is then the value current state gives, if
+   * it gives one: it decides what to mask, and is never printed.
+   */
+  newValueKnownAfterDeploy?: true;
   isExport: boolean;
   /** Never emit `oldValue` (renderers or `--json`) when set: it may be legacy secret plaintext. */
   oldValueRedacted?: boolean;
+  /** Withheld because no desired value says whether it holds a secret; `cdkd scrub` is no remedy. */
+  oldValueUnproven?: true;
   /**
    * Set only when not `safe`. Renderers print this verdict's text, never a separately sanitised
    * copy of the key.
@@ -36,6 +43,14 @@ export interface ResolvedTemplateOutputs {
    * them as undefined).
    */
   failedKeys: Set<string>;
+  /** The failed outputs whose value only the deploy can give, as far as the caller knows. */
+  pendingOutputs: Set<string>;
+  /** The export names pending outputs publish. */
+  pendingExportNames: Set<string>;
+  /** Something failed that waiting for the deploy does not explain. */
+  failedOtherwise: boolean;
+  /** Each key the deploy writes, a pending one too, and the output whose value it carries. */
+  owners: Map<string, string>;
   /** Includes condition-skipped outputs: their stored values would otherwise print as REMOVE rows. */
   secretSourceKeys: Set<string>;
   declaredKeys: Set<string>;

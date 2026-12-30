@@ -50,6 +50,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
+  getCurrentNestedStackContext: () => undefined,
 }));
 vi.mock('../../../src/provisioning/resource-name.js', () => ({
   fallbackNamePathFor: () => undefined,

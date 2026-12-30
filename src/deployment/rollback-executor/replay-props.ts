@@ -1,6 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
+import {
+  engineReplacesOnAnyChange,
+  resolvesTo,
+} from '../../provisioning/secret-reference-immutable.js';
 import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
 import type { ResourceState } from '../../types/state.js';
-import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReference,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -28,12 +37,13 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
+import { pointerTo, trimsOfLeaf } from '../trimmed-references.js';
 import {
   ReplayResolvers,
   refuseUnprovenReplaySecret,
   resolveLeafByRegion,
 } from './replay-secrets.js';
-import { type RollbackExecutorContext } from './types.js';
+import { type FailedOperation, type RollbackExecutorContext } from './types.js';
 import { shownLogicalId } from './messages.js';
 import { masksOnlyAt } from './replay-noecho.js';
 import { leafReadsSecret, namesSecretOf } from './regenerated-secrets.js';
@@ -58,11 +68,13 @@ export async function resolveReplayProps(
     recordedSecretValues: secrets,
   };
   const pins = new ReplayPins(record, resolvers, execCtx, logicalId);
-  const walk = async (v: unknown, path: string): Promise<unknown> => {
+  const provenance = referenceProvenanceOf(record);
+  const walk = async (v: unknown, path: string, pointer: string): Promise<unknown> => {
     if (typeof v === 'string') {
       if (!mentionsDynamicReference(v)) return v;
       // Decide the region of every reference in this leaf before fetching any of them.
       refuseUnprovenReplaySecret(v, path, logicalId, execCtx, recordedRegions);
+      const trims = trimsOfLeaf(provenance, v, pointer);
       const leafPins = await pins.forLeaf(v, recordedRegions);
       return await resolveLeafByRegion(
         v,
@@ -70,13 +82,19 @@ export async function resolveReplayProps(
         logicalId,
         execCtx,
         resolvers,
-        leafPins === undefined ? resolverContext : { ...resolverContext, referencePins: leafPins },
+        {
+          ...resolverContext,
+          ...(leafPins !== undefined && { referencePins: leafPins }),
+          ...(trims !== undefined && { referenceTrims: trims }),
+        },
         recordedRegions
       );
     }
     if (Array.isArray(v)) {
       const out: unknown[] = new Array(v.length) as unknown[];
-      for (let i = 0; i < v.length; i++) out[i] = await walk(v[i], `${path}[${i}]`);
+      for (let i = 0; i < v.length; i++) {
+        out[i] = await walk(v[i], `${path}[${i}]`, pointerTo(pointer, i));
+      }
       return out;
     }
     if (v !== null && typeof v === 'object') {
@@ -84,12 +102,21 @@ export async function resolveReplayProps(
       // prototype, since providers receive this object.
       const out: Record<string, unknown> = {};
       for (const [k, val] of Object.entries(v))
-        defineOwnKey(out, k, await walk(val, path === '' ? k : `${path}.${k}`));
+        defineOwnKey(
+          out,
+          k,
+          await walk(val, path === '' ? k : `${path}.${k}`, pointerTo(pointer, k))
+        );
       return out;
     }
     return v;
   };
-  return (await walk(props, '')) as Record<string, unknown>;
+  return (await walk(props, '', '/properties')) as Record<string, unknown>;
+}
+
+/** The marks of a failed operation's attempted bag, in the shape a record carries them. */
+export function attemptedRecordOf(op: FailedOperation): unknown {
+  return { referenceProvenance: op.attemptedReferenceProvenance };
 }
 
 function readsRegenerated(
@@ -121,13 +148,14 @@ export function withRegeneratedVersions(
   if (stale.length === 0) return record;
   const out = { ...field };
   for (const token of stale) {
-    const { region: recordedRegion, readVersions } = field[token]!;
+    const { region: recordedRegion, readVersions, trimmedAt } = field[token]!;
     const versions = passProvenanceFor(secrets, token)?.versions;
     out[token] =
       validateReferenceProvenance(token, {
         ...(recordedRegion !== undefined && { region: recordedRegion }),
         ...(versions !== undefined && { versions }),
         ...(versions !== undefined && readVersions !== undefined && { readVersions: versions }),
+        ...(trimmedAt !== undefined && { trimmedAt }),
       }) ?? {};
   }
   return withReferenceProvenance(record, out);
@@ -278,4 +306,31 @@ export function refuseMaskedReplayBaseline(
       `secrets) so that they no longer overlap. See https://github.com/go-to-k/cdkd/issues/2449.`,
     'ROLLBACK_REDACTED_BASELINE'
   );
+}
+
+/**
+ * `previous` with each replacement-only property at the restored value where both records spell the
+ * same references (the record of an automatic rollback holds them resolved). An in-place update
+ * never sent it, so AWS holds the restored version of the secret, not the later record's.
+ */
+export async function withUnsentReferences(
+  resourceType: string,
+  previous: Record<string, unknown> | undefined,
+  desired: Readonly<Record<string, unknown>> | undefined,
+  recorded: {
+    readonly previous: Readonly<Record<string, unknown>> | undefined;
+    readonly restored: Readonly<Record<string, unknown>> | undefined;
+  }
+): Promise<Record<string, unknown> | undefined> {
+  if (previous === undefined || desired === undefined) return previous;
+  let out = previous;
+  for (const [key, value] of Object.entries(recorded.restored ?? {})) {
+    if (!Object.hasOwn(desired, key) || isDeepStrictEqual(previous[key], desired[key])) continue;
+    if (!valueMentionsDynamicReference(value)) continue;
+    if (!resolvesTo(value, recorded.previous?.[key])) continue;
+    if (!(await engineReplacesOnAnyChange(resourceType, key))) continue;
+    if (out === previous) out = { ...previous };
+    defineOwnKey(out, key, desired[key]);
+  }
+  return out;
 }

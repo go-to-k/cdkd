@@ -377,6 +377,7 @@ describe('LogsDeliveryProvider', () => {
   it('creates the delivery with every member and records the delivery id', async () => {
     respond(
       new Map<unknown, (i: Record<string, unknown>) => unknown>([
+        [DescribeDeliveriesCommand, () => ({ deliveries: [] })],
         [CreateDeliveryCommand, () => ({ delivery: liveDelivery })],
       ])
     );
@@ -731,7 +732,7 @@ describe('the delivery providers: guards and edge paths', () => {
   });
 
   it('a CreateDelivery answer without an id fails the create', async () => {
-    respond(new Map<unknown, (i: Record<string, unknown>) => unknown>([[CreateDeliveryCommand, () => ({ delivery: {} })]]));
+    respond(new Map<unknown, (i: Record<string, unknown>) => unknown>([[DescribeDeliveriesCommand, () => ({ deliveries: [] })], [CreateDeliveryCommand, () => ({ delivery: {} })]]));
     await expect(delivery.create('Del', 'AWS::Logs::Delivery', delProps)).rejects.toThrow(
       /returned no delivery id/
     );

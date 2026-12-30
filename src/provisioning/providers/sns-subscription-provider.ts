@@ -21,7 +21,7 @@ import {
 import { stringifyValue } from '../../utils/stringify.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { definedAttributes } from '../attribute-map.js';
-import { otherSurvivingRecordsOfType } from '../surviving-holders.js';
+import { holderShown, otherSurvivingRecordsOfType } from '../surviving-holders.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   planSubscriptionAttributes,
@@ -528,7 +528,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     if (holder !== undefined) {
       this.logger.info(
         mask(
-          safeMsg`SNS subscription ${logicalId}: ${mask(physicalId)} is also held by ${holder[0]} of this stack, so it was left in place`
+          safeMsg`SNS subscription ${logicalId}: ${mask(physicalId)} is also held by ${holderShown(holder[0])}, so it was left in place`
         )
       );
       context?.onNothingRemoved?.();

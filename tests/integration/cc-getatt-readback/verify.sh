@@ -31,6 +31,8 @@ AP_NAME="cdkd-ccgar-ap"
 AP_NAME_RENAMED="cdkd-ccgar-ap2"
 PIPE_NAME="cdkd-ccgar-pipe"
 RG_NAME="cdkd-ccgar-rg"
+INPUT_NAME="cdkd-ccgar-input"
+BUS_NAME="cdkd-ccgar-bus"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 UNREAD_STACK="CdkdCcGetattUnreadExample"
@@ -38,6 +40,16 @@ UNREAD_STATE_KEY="cdkd/${UNREAD_STACK}/${REGION}/state.json"
 REG_NAME="cdkd-ccgar-reg"
 READER_PARAM="/cdkd-ccgar/registry-name"
 NOREAD_ROLE="cdkd-ccgar-no-read"
+
+# A deleted input or group stays listed as DELETED for a while.
+input_ids() {
+  aws medialive list-inputs --region "${REGION}" --output json |
+    jq -r --arg n "${INPUT_NAME}" '.Inputs[] | select(.Name == $n and .State != "DELETED" and .State != "DELETING") | .Id'
+}
+input_group_ids() {
+  aws medialive list-input-security-groups --region "${REGION}" --output json |
+    jq -r '.InputSecurityGroups[] | select(.Tags["cdkd-integ"] == "cc-getatt-readback" and .State != "DELETED") | .Id'
+}
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -55,6 +67,15 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${UNREAD_STACK}/${REGION}/" --recursive >/dev/null 2>&1 || true
   fi
+  aws events remove-permission --event-bus-name "${BUS_NAME}" --remove-all-permissions --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-event-bus --name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  local id
+  for id in $(input_ids); do
+    aws medialive delete-input --input-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  for id in $(input_group_ids); do
+    aws medialive delete-input-security-group --input-security-group-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
   aws pipes delete-pipe --name "${PIPE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3control delete-access-point --account-id "${ACCOUNT_ID}" \
     --name "${AP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -157,6 +178,22 @@ RG_ARN_REAL=$(aws resource-groups get-group --group-name "${RG_NAME}" \
 echo "    RgArn output: ${RG_ARN_OUT} (real: ${RG_ARN_REAL})"
 if [ "${RG_ARN_OUT}" != "${RG_ARN_REAL}" ]; then
   echo "FAIL: Fn::GetAtt(Rg, 'Arn') resolved to '${RG_ARN_OUT}', expected '${RG_ARN_REAL}' (issue #1103 physicalId fallback)" >&2
+  exit 1
+fi
+
+INPUT_ID="$(input_ids)"
+INPUT_URLS="$(aws medialive describe-input --input-id "${INPUT_ID}" --region "${REGION}" --output json |
+  jq -er '[.Destinations[].Url] | if length > 0 then join("|") else error("no destination") end')"
+echo "    InputUrls output: $(output_value InputUrls) (real: ${INPUT_URLS})"
+if [ "$(output_value InputUrls)" != "${INPUT_URLS}" ]; then
+  echo "FAIL: Fn::GetAtt(Input, 'Destinations') joined to '$(output_value InputUrls)', expected '${INPUT_URLS}'" >&2
+  exit 1
+fi
+BUS_POLICY="$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" --output json | jq -ceS '.Policy | fromjson')"
+BUS_POLICY_OUT="$(output_value BusPolicy)"
+if [ "${BUS_POLICY_OUT#p=}" = "${BUS_POLICY_OUT}" ] ||
+  [ "$(jq -cS . <<<"${BUS_POLICY_OUT#p=}" 2>/dev/null)" != "${BUS_POLICY}" ]; then
+  echo "FAIL: Fn::GetAtt(Bus, 'Policy') resolved to '${BUS_POLICY_OUT}', expected 'p=' and ${BUS_POLICY}" >&2
   exit 1
 fi
 echo "    All GetAtt outputs equal the real service-API values (read-back enrichment works)"
@@ -275,7 +312,14 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 assert_gone "pipe ${PIPE_NAME} still exists after destroy" aws pipes describe-pipe --name "${PIPE_NAME}" --region "${REGION}"
 assert_gone "access point ${AP_NAME_RENAMED} still exists after destroy" aws s3control get-access-point --account-id "${ACCOUNT_ID}" --name "${AP_NAME_RENAMED}" --region "${REGION}"
 assert_gone "resource group ${RG_NAME} still exists after destroy" aws resource-groups get-group --group-name "${RG_NAME}" --region "${REGION}"
-echo "    Pipe / AccessPoint / ResourceGroup deleted"
+assert_gone "event bus ${BUS_NAME} still exists after destroy" aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"
+INPUTS_LEFT="$(input_ids)"
+GROUPS_LEFT="$(input_group_ids)"
+if [ -n "${INPUTS_LEFT}${GROUPS_LEFT}" ]; then
+  echo "FAIL: MediaLive input or security group still exists after destroy: ${INPUTS_LEFT} ${GROUPS_LEFT}" >&2
+  exit 1
+fi
+echo "    Pipe / AccessPoint / ResourceGroup / MediaLive input / event bus deleted"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 

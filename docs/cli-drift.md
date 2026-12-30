@@ -102,7 +102,12 @@ a failed or interrupted one left a resource without a snapshot, `cdkd import`,
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
 `--revert` restores it. That includes a member only AWS holds in a map or a list
-you declare, such as a Lambda environment variable. A value the same deploy or
+you declare, such as a Lambda environment variable. The same holds inside a
+property the deploy or rollback changed, for the members it left alone: after a
+deploy that changes one stage variable, another one changed out of band is still
+reported. Two kinds of member are not: one AWS may add by itself, such as a load
+balancer attribute, and a setting the template leaves out of a block the deploy
+or rollback changed. A value the same deploy or
 rollback moved is not kept that way where AWS shows it under a second property,
 as it shows a global table's table-level read limit under `Replicas`. A deploy or
 a rollback also keeps what the snapshot had at an undeclared property that decides who has
@@ -311,6 +316,11 @@ one side and the same document as an object on the other (an ECS lifecycle
 hook's `HookDetails` written as a string reads back as an object). A YAML text
 is compared by its content only with an object, as for `Content` of
 `AWS::SSM::Document`. A changed value or a changed list order is reported.
+
+S3 metrics, analytics, Intelligent-Tiering and inventory configurations are
+compared by ID regardless of their order. Strings in these settings are
+literal. For example, the prefixes `[2024]` and `[ 2024 ]` select different
+object keys.
 
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.

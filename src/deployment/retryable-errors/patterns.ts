@@ -98,6 +98,7 @@ const OTHER_TRANSIENT_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   'Rate exceeded',
 
   'is marked disabled for mutation',
+  'A conflicting operation is currently in progress against this resource',
 
   'There is an operation running on the Cluster',
   'Unable to complete operation due to concurrent modification',

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # go-to-k/cdkd#9536: AWS keys an identity pool's role mappings by the provider, not by the
 # template's key. go-to-k/cdkd#9537: replacing a type that holds no data needs no flag.
+# go-to-k/cdkd#9715: a changed token validity travels with its declared unit.
 
 set -euo pipefail
 
@@ -89,10 +90,22 @@ drift 0 "1 reverted" --revert --yes
 [ "$(mappings | jq -c '[to_entries[] | [.key, .value.AmbiguousRoleResolution]]')" = "[[\"${PROVIDER}\",\"AuthenticatedRole\"]]" ] || fail "the revert left $(mappings)"
 drift 0 ""
 
+# The call resets what it does not name, so it repeats the OAuth settings.
+echo "==> Phase 3b: by hand, the token client counts its access token in hours (#9715)"
+TOKENS="$(state | jq -er '.resources | to_entries[] | select(.key | startswith("UsersTokens")) | .value.physicalId')"
+token_lifetime() { aws cognito-idp describe-user-pool-client --region "${REGION}" --user-pool-id "${TOKENS%|*}" --client-id "${TOKENS##*|}" --output json | jq -c '.UserPoolClient | [.AccessTokenValidity, .TokenValidityUnits.AccessToken]'; }
+[ "$(token_lifetime)" = '[30,"minutes"]' ] || fail "premise: the token client holds $(token_lifetime)"
+aws cognito-idp update-user-pool-client --region "${REGION}" --user-pool-id "${TOKENS%|*}" --client-id "${TOKENS##*|}" \
+  --access-token-validity 2 --token-validity-units AccessToken=hours --allowed-o-auth-flows-user-pool-client \
+  --allowed-o-auth-flows implicit code --callback-urls https://example.com --supported-identity-providers COGNITO \
+  --allowed-o-auth-scopes profile phone email openid aws.cognito.signin.user.admin >/dev/null
+[ "$(token_lifetime)" = '[2,"hours"]' ] || fail "premise: the hand change left $(token_lifetime)"
+
 echo "==> Phase 4: three replacements that lose nothing need no flag (#9537)"
 CLIENT="$(physical UsersWebA39D1A70)"
 OLD_GROUP="$(physical CacheParameters)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" "${ARGS[@]}" --yes
+[ "$(token_lifetime)" = '[45,"minutes"]' ] || fail "#9715: the deploy left the token client at $(token_lifetime)"
 NEW_CLIENT="$(physical UsersWebA39D1A70)"
 [ "${NEW_CLIENT}" != "${CLIENT}" ] || fail "the client was not replaced"
 [ "$(mappings | jq -r 'keys | join(",")')" = "${PROVIDER%:*}:${NEW_CLIENT##*|}" ] || fail "the mapping does not follow the new client: $(mappings)"

@@ -113,6 +113,12 @@ export interface UpdateContext extends SecretMaskingContext {
 
   restoredReadModelKeys?: ReadonlySet<string> | undefined;
 
+  /**
+   * Unsettled names whose `restoredObservedProperties` value AWS showed for the restored value, so
+   * a read that equals it shows that value, however AWS spells it.
+   */
+  restoredShownNames?: ReadonlySet<string> | undefined;
+
   updatePolicy?: Readonly<Record<string, unknown>> | undefined;
 
   rollingSignals?: RollingSignalWatch | undefined;

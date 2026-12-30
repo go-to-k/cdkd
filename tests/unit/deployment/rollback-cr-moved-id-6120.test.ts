@@ -2,11 +2,11 @@
  * go-to-k/cdkd#6120: the rollback of a custom resource whose `Update` handler
  * answered a new `PhysicalResourceId`. The forward deploy left the old id live
  * (its Delete waits for the cleanup phase a failed deploy never reaches,
- * #6117), so CloudFormation reverts it with an `Update` to the NEW id carrying
- * the old properties, never a `Create` of the old id, and deletes whichever id
- * the stack no longer records once the rollback completes. A rollback
- * `Update` that moves any resource's id off the one it was sent to leaves that
- * id with the handler too, so it gets the same Delete.
+ * #6117), so CloudFormation takes the old id back without calling the handler
+ * (go-to-k/cdkd#9713) and deletes the new id once the rollback completes. Only
+ * when state shows the old id was deleted since is the new id sent an `Update`.
+ * A rollback `Update` that moves any resource's id off the one it was sent to
+ * leaves that id with the handler too, so it gets the same Delete.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
@@ -169,8 +169,11 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       interruptAfterRes?: boolean;
       /** The save after the Delete settles the entry throws. */
       settleSaveFails?: boolean;
+      /** A later `cdkd rollback` whose state no longer lists name-1: its Delete was sent since. */
+      oldIdDeleted?: boolean;
     } = {}
   ) {
+    if (opts.oldIdDeleted) ctx.supersededResources = [];
     const state: Record<string, ResourceState> = {
       Res: opts.live ?? record('name-2', NEW_PROPS),
       Topic: record('topic', { DisplayName: 'v2' }, { resourceType: TOPIC }),
@@ -194,19 +197,13 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
     return { outcome, state, superseded, events };
   }
 
-  it('sends the NEW id an Update with the old properties, never a Create, then deletes it', async () => {
+  it('takes the old id back without calling the handler, then deletes the new one (#9713)', async () => {
+    // A handler that makes a new object on every Update would answer yet another id.
+    answer = 'name-3';
     const { outcome, state, superseded, events } = await replay();
     expect(provider.create).not.toHaveBeenCalled();
-    expect(provider.update).toHaveBeenCalledWith(
-      'Res',
-      'name-2',
-      CR,
-      OLD_PROPS,
-      NEW_PROPS,
-      expect.objectContaining({ replayingState: true })
-    );
     // Nothing left to revert reads the id: its Delete goes before Topic's revert.
-    expect(calls).toEqual(['update Res name-2', 'delete Res name-2', 'update Topic topic']);
+    expect(calls).toEqual(['delete Res name-2', 'update Topic topic']);
     expect(provider.delete).toHaveBeenCalledWith(
       'Res',
       'name-2',
@@ -224,7 +221,8 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
 
   it('records the new id and deletes nothing when the handler keeps it', async () => {
     answer = 'name-2';
-    const { state, superseded } = await replay();
+    const { state, superseded } = await replay({ oldIdDeleted: true });
+    expect(calls[0]).toBe('update Res name-2');
     expect(state['Res']).toMatchObject({ physicalId: 'name-2', properties: OLD_PROPS });
     expect(provider.delete).not.toHaveBeenCalled();
     expect(superseded).toEqual([]);
@@ -233,7 +231,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
   it('never deletes the id the record holds, whatever the answer says', async () => {
     answer = 'name-2';
     flagSameId = true;
-    const { state, outcome } = await replay();
+    const { state, outcome } = await replay({ oldIdDeleted: true });
     expect(state['Res']?.physicalId).toBe('name-2');
     expect(provider.delete).not.toHaveBeenCalled();
     // Nothing is queued at all, so no holder warning either.
@@ -243,7 +241,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
 
   it('records a third id the handler answers and deletes the id it moved off', async () => {
     answer = 'name-3';
-    const { state } = await replay();
+    const { state } = await replay({ oldIdDeleted: true });
     expect(state['Res']?.physicalId).toBe('name-3');
     expect(calls.slice(0, 2)).toEqual(['update Res name-2', 'delete Res name-2']);
     expect(provider.create).not.toHaveBeenCalled();
@@ -266,7 +264,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
 
   it('deletes nothing for a provider that retires the id it moved off itself', async () => {
     leavesOld = false;
-    const { state, superseded } = await replay();
+    const { state, superseded } = await replay({ oldIdDeleted: true });
     expect(state['Res']?.physicalId).toBe('name-1');
     expect(provider.delete).not.toHaveBeenCalled();
     expect(superseded).toEqual([]);
@@ -318,6 +316,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
 
   it("go-to-k/cdkd#6309: the revert Update types each side by the record that wrote it", async () => {
     await replay({
+      oldIdDeleted: true,
       op: movedOp({ previousState: record('name-1', OLD_PROPS, { typedPayloadLeaves: [['Old']] }) }),
       live: record('name-2', NEW_PROPS, { typedPayloadLeaves: [['New']] }),
     });
@@ -425,7 +424,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
 
   it('a failed save after the Delete settles warns and does not throw', async () => {
     const { outcome } = await replay({ settleSaveFails: true });
-    expect(calls.slice(0, 2)).toEqual(['update Res name-2', 'delete Res name-2']);
+    expect(calls[0]).toBe('delete Res name-2');
     expect(printed.warn.some((l) => l.includes('saving state after settling'))).toBe(true);
     expect(outcome.warnings).toBe(1);
   });
@@ -441,7 +440,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       op: movedOp({ physicalId: `name-${SECRET}` }),
       live: record(`name-${SECRET}`, NEW_PROPS),
     });
-    expect(calls[1]).toBe(`delete Res name-${SECRET}`);
+    expect(calls[0]).toBe(`delete Res name-${SECRET}`);
     const lines = [...printed.info, ...printed.warn];
     expect(lines.some((l) => l.includes('moved off'))).toBe(true);
     expect(lines.filter((l) => l.includes(SECRET))).toEqual([]);

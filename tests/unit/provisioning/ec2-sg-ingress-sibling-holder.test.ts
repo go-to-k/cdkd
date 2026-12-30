@@ -280,6 +280,217 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
     });
   });
 
+  // go-to-k/cdkd#9712: re-indexing a list moves each rule to another logical id in one deploy.
+  describe('create: the rule belongs to a record this deploy moves to another rule', () => {
+    const MOVED = { ...EXPLICIT_RULE, FromPort: 3307, ToPort: 3307 };
+    const moving = (opts: { waiting?: Map<string, string>; previous?: Record<string, unknown> } = {}) => {
+      let settle!: (ok: boolean) => void;
+      const live: Record<string, ResourceState> = {};
+      let open = true;
+      const settled = new Promise<boolean>((resolve) => {
+        settle = (ok) => {
+          open = false;
+          resolve(ok);
+        };
+      });
+      const records: StackRecordsView = {
+        live: () => Object.entries(live),
+        survivors: () => Object.entries(live),
+        previous: () => Object.entries({ ExplicitRule: ingressRecord(opts.previous ?? EXPLICIT_RULE) }),
+        inFlight: () =>
+          open ? [{ logicalId: 'ExplicitRule', resourceType: TYPE, properties: () => ({ ...MOVED }), settled }] : [],
+        waiting: opts.waiting ?? new Map<string, string>(),
+      };
+      return { records, settle, live };
+    };
+    const authorizes = (): number =>
+      mockSend.mock.calls.filter((c) => c[0] instanceof AuthorizeSecurityGroupIngressCommand).length;
+
+    it('waits for that record to move, then sends the create again', async () => {
+      const { records, settle } = moving();
+      const creating = withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      for (let i = 0; i < 100 && !records.waiting!.has('ProxyRule'); i++) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      expect(records.waiting!.get('ProxyRule')).toBe('ExplicitRule');
+      expect(authorizes()).toBe(1);
+      settle(true);
+      // The rule is still there: the record that moved off it left it to this one.
+      await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(2);
+    });
+
+    it('takes the rule over when that record waits for this one, and sets its description', async () => {
+      const { records } = moving({ waiting: new Map([['ExplicitRule', 'ProxyRule']]) });
+      await expect(
+        withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).resolves.toEqual({ physicalId: PHYSICAL_ID, attributes: { Id: RULE_ID } });
+      const described = mockSend.mock.calls
+        .map((c) => c[0] as { constructor: { name: string }; input: { IpPermissions?: unknown } })
+        .filter((c) => c.constructor.name === 'UpdateSecurityGroupRuleDescriptionsIngressCommand');
+      expect(described).toHaveLength(1);
+      expect(JSON.stringify(described[0]!.input)).toContain('from proxy:{IndirectPort}');
+    });
+
+    it('sends the create once more for each of two records that settle one after the other', async () => {
+      const first = moving();
+      const second = moving();
+      const both = {
+        ...first.records,
+        previous: () => Object.entries({ ExplicitRule: ingressRecord(EXPLICIT_RULE), Late: ingressRecord(EXPLICIT_RULE) }),
+        inFlight: () => [
+          ...first.records.inFlight!(),
+          ...(authorizes() < 2 ? [] : [...second.records.inFlight!()].map((write) => ({ ...write, logicalId: 'Late' }))),
+        ],
+      };
+      const creating = withStackRecords(both, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      const waitsFor = async (lid: string): Promise<void> => {
+        for (let i = 0; i < 100 && both.waiting!.get('ProxyRule') !== lid; i++) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        expect(both.waiting!.get('ProxyRule')).toBe(lid);
+      };
+      await waitsFor('ExplicitRule');
+      first.settle(true);
+      await waitsFor('Late');
+      second.settle(true);
+      await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(3);
+    });
+
+    it('refuses to take it over from a waiting record that recorded no rule id', async () => {
+      const { records } = moving({ waiting: new Map([['ExplicitRule', 'ProxyRule']]) });
+      const unknown = { ...records, previous: () => Object.entries({ ExplicitRule: ingressRecord(EXPLICIT_RULE, {}) }) };
+      await expect(
+        withStackRecords(unknown, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).rejects.toThrow(/already exists/);
+    });
+
+    it('sends the create again when that record revoked the rule before the lookup', async () => {
+      for (const inFlight of [true, false]) {
+        mockSend.mockClear();
+        const { records, settle } = moving();
+        let sends = 0;
+        mockSend.mockImplementation((command: unknown) => {
+          if (command instanceof AuthorizeSecurityGroupIngressCommand) {
+            return ++sends === 1
+              ? duplicate()
+              : Promise.resolve({ SecurityGroupRules: [{ SecurityGroupRuleId: 'sgr-0new0000000000000' }] });
+          }
+          return Promise.resolve({ SecurityGroupRules: [] });
+        });
+        settle(true);
+        await expect(
+          withStackRecords(inFlight ? records : { ...records, inFlight: () => [] }, () =>
+            provider.create('ProxyRule', TYPE, PROXY_RULE)
+          )
+        ).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+        expect(sends).toBe(2);
+      }
+    });
+
+    it('sends the create again, once, when that record has moved though AWS still showed the rule', async () => {
+      const { records } = moving();
+      await expect(
+        withStackRecords({ ...records, inFlight: () => [] }, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(2);
+    });
+
+    it('refuses when the second create is a duplicate of a rule nothing can look up', async () => {
+      const { records, settle } = moving();
+      mockSend.mockImplementation((command: unknown) =>
+        command instanceof AuthorizeSecurityGroupIngressCommand
+          ? duplicate()
+          : Promise.resolve({ SecurityGroupRules: [] })
+      );
+      settle(true);
+      await expect(
+        withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).rejects.toThrow(/already exists on security group/);
+      expect(authorizes()).toBe(2);
+    });
+
+    it('waits for the one still moving when two records held the rule', async () => {
+      const { records, settle } = moving();
+      const both = {
+        ...records,
+        previous: () => Object.entries({ Moved: ingressRecord(EXPLICIT_RULE), ExplicitRule: ingressRecord(EXPLICIT_RULE) }),
+      };
+      const creating = withStackRecords(both, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      for (let i = 0; i < 100 && !both.waiting!.has('ProxyRule'); i++) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      expect(both.waiting!.get('ProxyRule')).toBe('ExplicitRule');
+      settle(true);
+      await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(2);
+    });
+
+    it.each([false, true])('waits for a group whose inline list still held the rule (still there: %s)', async (stillThere) => {
+      const { records, settle } = moving();
+      const group = {
+        ...ingressRecord({ SecurityGroupIngress: [EXPLICIT_RULE] }, { GroupId: EXPLICIT_RULE.GroupId }),
+        resourceType: 'AWS::EC2::SecurityGroup',
+        physicalId: EXPLICIT_RULE.GroupId,
+      } as unknown as ResourceState;
+      const both = {
+        ...records,
+        previous: () => Object.entries({ Group: group }),
+        inFlight: () =>
+          [...records.inFlight!()].map((write) => ({ ...write, logicalId: 'Group', resourceType: group.resourceType })),
+      };
+      const creating = withStackRecords(both, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      for (let i = 0; i < 100 && !both.waiting!.has('ProxyRule'); i++) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      expect(both.waiting!.get('ProxyRule')).toBe('Group');
+      let revoked = false;
+      const answer = mockSend.getMockImplementation()!;
+      mockSend.mockImplementation((command: unknown) =>
+        revoked && command instanceof AuthorizeSecurityGroupIngressCommand
+          ? Promise.resolve({ SecurityGroupRules: [{ SecurityGroupRuleId: 'sgr-0new0000000000000' }] })
+          : answer(command)
+      );
+      revoked = !stillThere;
+      settle(true);
+      // One still there after the group settled may be another owner's.
+      if (stillThere) await expect(creating).rejects.toThrow(/already exists/);
+      else await expect(creating).resolves.toMatchObject({ physicalId: PHYSICAL_ID });
+      expect(authorizes()).toBe(2);
+    });
+
+    it.each([[{}], [{ Id: 'sgr-0other00000000000' }]])('refuses a rule still there after a record with %j moved off it', async (attributes) => {
+      const { records } = moving();
+      const moved = {
+        ...records,
+        previous: () => Object.entries({ ExplicitRule: ingressRecord(EXPLICIT_RULE, attributes) }),
+        inFlight: () => [],
+      };
+      await expect(
+        withStackRecords(moved, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).rejects.toThrow(/already exists/);
+    });
+
+    it('refuses when that record failed to move', async () => {
+      const { records, settle } = moving();
+      const creating = withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE));
+      for (let i = 0; i < 100 && !records.waiting!.has('ProxyRule'); i++) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      expect(records.waiting!.get('ProxyRule')).toBe('ExplicitRule');
+      settle(false);
+      await expect(creating).rejects.toThrow(/already exists on security group/);
+    });
+
+    it('refuses a rule the previous record did not hold', async () => {
+      const { records } = moving({ previous: MOVED });
+      await expect(
+        withStackRecords(records, () => provider.create('ProxyRule', TYPE, PROXY_RULE))
+      ).rejects.toThrow(/already exists on security group/);
+    });
+  });
+
   describe('create: a twin dispatched beside this one, still in flight, is waited for', () => {
     /** A view whose `live` bag the test fills when the in-flight twin settles. */
     const racing = (twinProps: Record<string, unknown> | undefined) => {
@@ -294,7 +505,7 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
         inFlight: () => [
           { logicalId: 'ExplicitRule', resourceType: TYPE, properties: () => twinProps, settled },
         ],
-        waiting: new Set<string>(),
+        waiting: new Map<string, string>(),
       };
       return { live, settle, records };
     };
@@ -366,7 +577,7 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
             settled: new Promise<boolean>(() => undefined),
           },
         ],
-        waiting: new Set<string>(),
+        waiting: new Map<string, string>(),
       };
 
       await expect(
@@ -388,7 +599,7 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
     it('two writes that both met a rule neither made do not wait on each other', async () => {
       // Each is the other's in-flight twin; the first to look waits, the
       // second sees it waiting and refuses, which settles the first.
-      const waiting = new Set<string>();
+      const waiting = new Map<string, string>();
       const live: Record<string, ResourceState> = {};
       const settles: Record<string, (ok: boolean) => void> = {};
       const entry = (logicalId: string, props: Record<string, unknown>) => ({
@@ -431,6 +642,32 @@ describe('EC2Provider SecurityGroupIngress rule shared by two records of one sta
       expect(result).toBeUndefined();
       expect(revokes()).toHaveLength(0);
       expect(infoLines().some((l) => l.includes('also held by ExplicitRule of this stack'))).toBe(true);
+    });
+
+    it('gives the rule the description the record that keeps it declares', async () => {
+      const kept = { ...EXPLICIT_RULE, Description: 'kept' };
+      const described = () =>
+        mockSend.mock.calls.filter(
+          (c) => (c[0] as object).constructor.name === 'UpdateSecurityGroupRuleDescriptionsIngressCommand'
+        );
+      const leave = (properties: Record<string, unknown>) =>
+        withStackRecords(view({ ExplicitRule: ingressRecord(kept) }), () =>
+          provider.delete('ProxyRule', PHYSICAL_ID, TYPE, properties, { recordedAttributes: { Id: RULE_ID } })
+        );
+      await leave(PROXY_RULE);
+      expect(described()).toHaveLength(1);
+      expect(JSON.stringify((described()[0]![0] as { input: unknown }).input)).toContain('"Description":"kept"');
+      // An update of a shared rule sends no description, so equal records say nothing about AWS.
+      await leave(kept);
+      expect(described()).toHaveLength(2);
+      expect(revokes()).toHaveLength(0);
+    });
+
+    it('sends no description the record holds only masked', async () => {
+      await withStackRecords(view({ ExplicitRule: ingressRecord({ ...EXPLICIT_RULE, Description: '***' }) }), () =>
+        provider.delete('ProxyRule', PHYSICAL_ID, TYPE, PROXY_RULE, { recordedAttributes: { Id: RULE_ID } })
+      );
+      expect(mockSend.mock.calls).toHaveLength(0);
     });
 
     it("revokes nothing while the group's own record declares the rule inline", async () => {

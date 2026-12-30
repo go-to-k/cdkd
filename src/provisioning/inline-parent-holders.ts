@@ -3,7 +3,7 @@ import { canonicalizeIpv6Cidr } from '../utils/ipv6-cidr.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { scalarText } from './comparable-scalars.js';
 import { isRedactedRecordedValue } from './redacted-delete-address.js';
-import { otherSurvivingRecordsOfType } from './surviving-holders.js';
+import { holderShown, otherSurvivingRecordsOfType } from './surviving-holders.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 type Match = 'same' | 'other' | 'unreadable';
@@ -225,7 +225,7 @@ export function leftToInlineParent(
   const { parent, key } = INLINE_PARENT_RULES[childType]!;
   if (hold.kind === 'held') {
     logger.info(
-      safeMsg`  ${logicalId}: ${hold.holder} of this stack holds the same object in its ${key}, so it was left in place`
+      safeMsg`  ${logicalId}: ${holderShown(hold.holder)} holds the same object in its ${key}, so it was left in place`
     );
     return true;
   }

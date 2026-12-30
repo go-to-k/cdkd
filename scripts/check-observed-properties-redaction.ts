@@ -128,10 +128,15 @@ export type RootKind =
   | 'expected-seeded';
 export const EXPECTED_SEEDERS: ReadonlySet<string> = new Set(['baselineHoldingExpected']);
 /**
- * These return their first argument with some tags moved to the template's or an earlier stored
- * value (`src/deployment/unsent-tags.ts`), so what they return is as good a baseline as that argument.
+ * These return their first argument with some members moved to the template's or an earlier stored
+ * value (`src/deployment/unsent-{tags,members}.ts`), so what they return is as good a baseline as that argument.
  */
-export const BASELINE_OVERLAYS: ReadonlySet<string> = new Set(['withUnsentTags', 'withNewerUnsentTags']);
+export const BASELINE_OVERLAYS: ReadonlySet<string> = new Set([
+  'withUnsentTags',
+  'withNewerUnsentTags',
+  'withUnsentMembers',
+  'withNewerUnsentMembers',
+]);
 
 export type SiteKind = 'property' | 'shorthand' | 'assignment' | 'interior' | 'computed-key';
 
@@ -248,6 +253,13 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'the drained readback with the sent value at keys AWS has yet to apply (go-to-k/cdkd#9094), seeded by ' +
       '`baselineHoldingExpected`, which leaves out a secret-bearing key, through the same persist choke point as ' +
       '`drainObservedCaptures` (bound (5))',
+  },
+  {
+    file: 'src/deployment/unsent-members.ts',
+    fn: 'reportedAgainst',
+    count: 1,
+    reason:
+      "the comparator's in-memory copy of a record with the baseline to store, which is redacted when it is saved (#9714)",
   },
   {
     file: 'src/deployment/unsent-baseline.ts',
@@ -422,6 +434,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'the earlier baseline with a mask at some tags, on an in-memory copy to compare with, never saved (#9634)',
+  },
+  {
+    file: 'src/deployment/unsent-members.ts',
+    fn: 'reportedAgainst',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the baseline to store on an in-memory copy for the comparator, never saved (#9714)',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',

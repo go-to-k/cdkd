@@ -553,13 +553,13 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
       R2: { ...r2.current },
     };
     // Another logical id's record of the same type comes to name x-new while X waits.
-    const realUpdate = (ctx.providerRegistry.getProviderFor({ resourceType: CR }) as { provider: { update: (...a: unknown[]) => unknown } }).provider;
-    const update = realUpdate.update;
-    realUpdate.update = vi.fn(async (...args: unknown[]) => {
-      if (args[0] === 'R2') state['P'] = record('x-new', { ServiceToken: TOKEN, V: 'other' }, noEcho);
-      return update(...args);
+    await replayRollback([y.op, x, r2.op], state, 'S', ctx, {
+      ...segmentCleanupOptions(true, host()),
+      afterOp: (id) => {
+        if (id === 'R2') state['P'] = record('x-new', { ServiceToken: TOKEN, V: 'other' }, noEcho);
+      },
     });
-    await replayRollback([y.op, x, r2.op], state, 'S', ctx, segmentCleanupOptions(true, host()));
+    expect(state['P']).toBeDefined();
     expect(calls).not.toContain('delete Y y-2');
   });
 
@@ -583,9 +583,9 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     // Interrupted once R2's revert queued r2-2, before X's split delete step.
     await replayRollback([x, r2.op], state, 'S', ctx, {
       ...segmentCleanupOptions(true, host()),
-      isInterrupted: () => calls.includes('update R2 r2-2'),
+      isInterrupted: () => state.R2!.physicalId === 'r2-1',
     });
-    expect(calls).toContain('update R2 r2-2');
+    expect(state.R2!.physicalId).toBe('r2-1');
     expect(calls).not.toContain('delete R2 r2-2');
     expect(calls).not.toContain('delete X x-new');
     expect(printed.warn.some((l) => l.includes('R2, left in AWS by this rollback without a record'))).toBe(true);

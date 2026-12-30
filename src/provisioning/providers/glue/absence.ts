@@ -10,6 +10,8 @@ import {
   GetWorkflowCommand,
   type GlueClient,
 } from '@aws-sdk/client-glue';
+import { refuseExistingOutsideStack } from '../../foreign-create-holder.js';
+import type { MaskerFn } from '../../masked-retry-logger.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 
 type NameRead = (client: GlueClient, name: string) => Promise<string | undefined>;
@@ -43,17 +45,48 @@ export const crawlerReadResourceAbsence = nameKeyedAbsence(
   'AWS::Glue::Crawler',
   async (client, name) => (await client.send(new GetCrawlerCommand({ Name: name }))).Crawler?.Name
 );
-export const jobReadResourceAbsence = nameKeyedAbsence(
-  'AWS::Glue::Job',
-  async (client, name) => (await client.send(new GetJobCommand({ JobName: name }))).Job?.Name
-);
+const readJobName: NameRead = async (client, name) =>
+  (await client.send(new GetJobCommand({ JobName: name }))).Job?.Name;
+export const jobReadResourceAbsence = nameKeyedAbsence('AWS::Glue::Job', readJobName);
 export const securityConfigurationReadResourceAbsence = nameKeyedAbsence(
   'AWS::Glue::SecurityConfiguration',
   async (client, name) =>
     (await client.send(new GetSecurityConfigurationCommand({ Name: name }))).SecurityConfiguration
       ?.Name
 );
-export const triggerReadResourceAbsence = nameKeyedAbsence(
-  'AWS::Glue::Trigger',
-  async (client, name) => (await client.send(new GetTriggerCommand({ Name: name }))).Trigger?.Name
-);
+const readTriggerName: NameRead = async (client, name) =>
+  (await client.send(new GetTriggerCommand({ Name: name }))).Trigger?.Name;
+export const triggerReadResourceAbsence = nameKeyedAbsence('AWS::Glue::Trigger', readTriggerName);
+
+/** Glue answers an identical create of a job or trigger that exists with success. */
+export async function refuseGlueNameOutsideStack(
+  provider: { getClient(): GlueClient; logger: { warn(message: string): void } },
+  input: {
+    logicalId: string;
+    resourceType: 'AWS::Glue::Job' | 'AWS::Glue::Trigger';
+    name: string;
+    replayingState: boolean;
+    maskSecrets: MaskerFn;
+  }
+): Promise<void> {
+  const { name, resourceType } = input;
+  const [read, noun, readAction]: [NameRead, string, string] =
+    resourceType === 'AWS::Glue::Job'
+      ? [readJobName, 'job', 'glue:GetJob']
+      : [readTriggerName, 'trigger', 'glue:GetTrigger'];
+  await refuseExistingOutsideStack({
+    ...input,
+    logger: provider.logger,
+    physicalId: name,
+    what: `the Glue ${noun} ${name}`,
+    readAction,
+    find: async () => {
+      try {
+        return await read(provider.getClient(), name);
+      } catch (error) {
+        if (errorNamed(error, 'EntityNotFoundException')) return undefined;
+        throw error;
+      }
+    },
+  });
+}

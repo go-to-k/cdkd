@@ -79,9 +79,11 @@ import {
   keptForAnotherHolder,
 } from './messages.js';
 import {
+  attemptedRecordOf,
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
+  withUnsentReferences,
 } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import {
@@ -182,10 +184,8 @@ export async function replayFailedOperationsUnbound(
       for (let j = i; j >= 0; j--) pending.add(failedOps[j]!);
       break;
     }
-    /**
-     * Per iteration and outside the try: the shared catch masks with it, and one op's secrets must
-     * not mask another's.
-     */
+    // Per iteration and outside the try: the shared catch masks with it, and one op's secrets must
+    // not mask another's.
     const secrets: RecordedSecretValues = new Map();
     const opMasker = createOpMasker(logger, secrets, ctx.logOnlyNeedlesFor?.(op.logicalId));
     const mask = opMasker.mask;
@@ -378,8 +378,7 @@ export async function replayFailedOperationsUnbound(
             pending.add(op);
             break;
           }
-          // Must precede the final snapshot and `deleting` line: a kept resource is neither
-          // snapshotted nor announced.
+          // Must precede the final snapshot and `deleting` line: a kept resource gets neither.
           const orphanDeleteChecked =
             op.physicalIdRecoveredFromError === true &&
             ctx.foreignHolder !== undefined &&
@@ -530,7 +529,7 @@ export async function replayFailedOperationsUnbound(
                     failedCreateTableId: op.createdResourceIdentity,
                   }),
                 resolveAttemptedProperties: () =>
-                  resolveReplayProps(op.attemptedProperties, resolver, secrets, ctx, op.logicalId),
+                  resolveReplayProps(op.attemptedProperties, resolver, secrets, ctx, op.logicalId, attemptedRecordOf(op)), // prettier-ignore
                 ...(ctx.writtenThisRun !== undefined && { writtenThisRun: ctx.writtenThisRun }),
               }),
               maskSecrets: mask,
@@ -666,14 +665,7 @@ export async function replayFailedOperationsUnbound(
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
           const noEcho = await substituteMarkedNoEchoLeaves({
-            desired: await resolveReplayProps(
-              sending.properties,
-              resolver,
-              secrets,
-              ctx,
-              op.logicalId,
-              sending
-            ),
+            desired: await resolveReplayProps(sending.properties, resolver, secrets, ctx, op.logicalId, sending), // prettier-ignore
             baseline: sending,
             live: current,
             logicalId: op.logicalId,
@@ -684,15 +676,15 @@ export async function replayFailedOperationsUnbound(
           });
           const resolvedProps = noEcho.desired;
           refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
-          const resolvedPrevious = noEcho.onPreviousSide(
-            await resolveReplayProps(
-              attemptedBag ?? current.properties,
-              resolver,
-              secrets,
-              ctx,
-              op.logicalId,
-              attemptedBag === undefined ? current : undefined
-            )
+          const undone = attemptedBag ?? current.properties;
+          const undoneRecord = attemptedBag === undefined ? current : attemptedRecordOf(op);
+          const resolvedPrevious = await withUnsentReferences(
+            op.resourceType,
+            noEcho.onPreviousSide(
+              await resolveReplayProps(undone, resolver, secrets, ctx, op.logicalId, undoneRecord)
+            ),
+            resolvedProps,
+            { previous: undone, restored: sending.properties }
           );
           // Keys an earlier failed deploy left unsettled are excluded on both sides, so this
           // revert undoes nothing of that deploy's.

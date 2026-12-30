@@ -79,6 +79,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { getStackRecords } from '../../../src/deployment/stack-records-scope.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -204,6 +205,21 @@ describe('cdkd rollback re-adopts a deferred old resource and drops its supersed
     const last = saves.at(-1)!;
     expect(last.resources['Topic']!.physicalId).toBe('topic-old');
     expect(last.supersededResources).toBeUndefined();
+  });
+
+  // A resource that changed type can name one AWS object under both types (go-to-k/cdkd#9723).
+  it('shows the delete of the new copy the old record it is about to re-adopt', async () => {
+    install();
+    let seen: unknown;
+    provider.delete.mockImplementation(async () => {
+      seen = getStackRecords()?.replacing?.map((v) => (typeof v === 'string' ? v : v.physicalId));
+    });
+    await rollbackCommand(STACK, {
+      yes: true,
+      stateBucket: 'b',
+      region: REGION,
+    } as unknown as Parameters<typeof rollbackCommand>[1]);
+    expect(seen).toEqual(['Topic', 'topic-old']);
   });
 
   // go-to-k/cdkd#6399: a later deploy's cleanup deleted the old topic and

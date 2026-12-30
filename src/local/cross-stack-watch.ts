@@ -1,4 +1,5 @@
-import { SECRET_MASK } from '../deployment/secret-redaction.js';
+import { dynamicReferenceTokens, SECRET_MASK } from '../deployment/secret-redaction.js';
+import { applyReferenceTrim, type ReferenceTrims } from '../deployment/trimmed-references.js';
 import { defineOwnKey } from '../utils/own-keys.js';
 import {
   producerSecretCheckOf,
@@ -19,6 +20,23 @@ export interface ResolvedSeen {
   producerSecret: Judgement | undefined;
 }
 
+async function resolveTrimmed(
+  value: string,
+  trims: ReferenceTrims | undefined,
+  resolve: (text: string) => Promise<string>
+): Promise<string> {
+  if (trims === undefined) return resolve(value);
+  let out = '';
+  let cursor = 0;
+  for (const token of dynamicReferenceTokens(value)) {
+    const at = value.indexOf(token, cursor);
+    out += value.slice(cursor, at);
+    out += applyReferenceTrim(trims, token, await resolve(token), undefined);
+    cursor = at + token.length;
+  }
+  return out + value.slice(cursor);
+}
+
 export function watchResolved(
   context: SubstitutionContext,
   producerSecrets: ProducerSecretCheck | undefined
@@ -26,8 +44,10 @@ export function watchResolved(
   const seen: ResolvedSeen = { masked: false, producerSecret: undefined };
   const inner = context.crossStackResolver;
   if (!inner) return { context, seen };
-  const watch = ({ value, verdict, source, detail }: JudgedValue): string | undefined => {
+  const trimsByValue = new Map<string, ReferenceTrims | undefined>();
+  const watch = ({ value, verdict, source, detail, trims }: JudgedValue): string | undefined => {
     if (value === undefined) return value;
+    trimsByValue.set(value, trims);
     if (value === SECRET_MASK) seen.masked = true;
     seen.producerSecret = strongerJudgement(
       seen.producerSecret,
@@ -48,7 +68,18 @@ export function watchResolved(
         resolveGetStackOutput: async (stack, region, output) =>
           watch({ value: await inner.resolveGetStackOutput(stack, region, output) }),
       };
-  return { context: { ...context, crossStackResolver: resolver }, seen };
+  const hook = context.resolveDynamicReferences;
+  return {
+    context: {
+      ...context,
+      crossStackResolver: resolver,
+      ...(hook !== undefined && {
+        resolveDynamicReferences: (value, ...rest) =>
+          resolveTrimmed(value, trimsByValue.get(value), (text) => hook(text, ...rest)),
+      }),
+    },
+    seen,
+  };
 }
 
 /**

@@ -94,8 +94,10 @@ export function removalCleanup(run: DeployRun): RemovalCleanup | undefined {
     pass: (queued) => {
       const counts = queued?.counts ?? run.actualCounts;
       const held = new Map<string, string>();
-      if (withheld) return { held, order: new Map(), unsent: () => undefined, removals: [] };
       const kept = new RemovalDeletesKept(held);
+      if (withheld) {
+        return { held, order: new Map(), unsent: () => undefined, removals: [] };
+      }
       const order = buildDeletionDependencies(deleteChanges, currentState, engine.logger);
       return {
         held,

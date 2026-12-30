@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ResourceState } from '../types/state.js';
+import type { StackRecordsView } from './stack-records-scope.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { asIsMessage, displayStackName, safeMsg } from '../utils/display-safe.js';
 
@@ -65,7 +67,16 @@ interface CleanupLogger {
   warn(message: string): void;
 }
 
+export type Records = ReadonlyArray<readonly [string, ResourceState]>;
+
+/** The records of the stacks one deploy runs, and the saved ones of those it left alone. */
+export interface StackTreeRecords {
+  readonly views: Map<string, StackRecordsView>;
+  readonly saved: Map<string, Promise<Records>>;
+}
+
 export class NestedCleanupQueue {
+  readonly tree: StackTreeRecords = { views: new Map(), saved: new Map() };
   private readonly entries: QueuedNestedCleanup[] = [];
   private open = true;
   private abandonCause: CleanupAbandonCause | undefined;

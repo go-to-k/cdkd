@@ -147,7 +147,7 @@ function offTemplateEchoes(
  * `coordinate` holds READBACK indices: enter template lists through listPairing, never by bare
  * index.
  */
-function isOffTemplate(
+export function isOffTemplate(
   observed: unknown,
   properties: unknown,
   coordinate: NoEchoCoordinate,

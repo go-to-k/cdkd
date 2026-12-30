@@ -1618,6 +1618,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-mirrored-values",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-nested-unset-members",
       "annotated": false,
       "scenarios": []
@@ -2470,6 +2475,11 @@
     },
     {
       "name": "iam-user-group-fix-forward-orphan",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "identical-create-rename",
       "annotated": false,
       "scenarios": []
     },
@@ -3337,6 +3347,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-padded-secret",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-required-preflight",
       "annotated": false,
       "scenarios": []
@@ -3360,6 +3375,11 @@
     },
     {
       "name": "nested-stack-deep",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "nested-stack-move-holder",
       "annotated": false,
       "scenarios": []
     },
@@ -4043,6 +4063,11 @@
       ]
     },
     {
+      "name": "rollback-respelled-values",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-same-id-recreate",
       "annotated": true,
       "scenarios": [
@@ -4098,6 +4123,11 @@
       "scenarios": []
     },
     {
+      "name": "route53-record-takeover",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "route53resolver-rule",
       "annotated": false,
       "scenarios": []
@@ -4134,6 +4164,13 @@
       "annotated": true,
       "scenarios": [
         "cloudfront-oai-attribute-enrichment"
+      ]
+    },
+    {
+      "name": "s3-configuration-order",
+      "annotated": true,
+      "scenarios": [
+        "drift-revert-roundtrip"
       ]
     },
     {
@@ -5028,6 +5065,7 @@
         "drift-revert-arrays",
         "drift-revert-vpc",
         "import-migrate-cfn-drift",
+        "s3-configuration-order",
         "secrets-array-nested"
       ]
     },
@@ -5785,6 +5823,7 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
     "drift-revert-autoscaling",
@@ -5908,6 +5947,7 @@
     "iam-secret-derived-principals",
     "iam-sibling-managed-policy-drift",
     "iam-user-group-fix-forward-orphan",
+    "identical-create-rename",
     "imagebuilder-infra-update",
     "immutable-type-planned-replacement",
     "import-noecho-parameter",
@@ -5983,10 +6023,12 @@
     "nested-child-first-deploy-failure",
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
+    "nested-padded-secret",
     "nested-required-preflight",
     "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
+    "nested-stack-move-holder",
     "nested-stack-replace-guard",
     "nested-stack-rollback",
     "nested-stack-transform",
@@ -6090,12 +6132,14 @@
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
+    "rollback-respelled-values",
     "rollback-skip-delete-first",
     "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",
     "rollback-stacked-updates",
     "rollback-type-change-listed-reader",
     "rollback-type-change-same-id",
+    "route53-record-takeover",
     "route53resolver-rule",
     "s3-acl-cc-move-diff",
     "s3-analytics-inventory",

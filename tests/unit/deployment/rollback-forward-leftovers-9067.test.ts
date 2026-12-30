@@ -25,6 +25,7 @@ import {
   replayRollback,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { settledWithDropped } from '../../../src/deployment/rollback-executor/dropped-before.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -1253,6 +1254,116 @@ describe('unfinished deploys rolled back one after the other', () => {
       segments: [{ timestamp: 1, runId: 'r', operations: [op] }],
     } as never);
     expect(prior?.snapshot).toEqual({ Days: 30 });
+  });
+
+  describe('a setting an earlier failed deploy dropped (#9673)', () => {
+    const target = (Id: string, Input = Id): Bag => ({ Id, Input });
+    /** What the first deploy declares and the second drops, the rest of the template, and another value. */
+    const DROPPED: Record<string, [Bag, Bag, Bag]> = {
+      'a list entry': [{ L: [target('a'), target('b')] }, { L: [target('a')] }, { L: [target('a'), target('b', 'z')] }],
+      'a map member': [{ M: { A: '1', B: '2' } }, { M: { A: '1' } }, { M: { A: '1', B: '9' } }],
+      'a nested member': [{ M: { In: { A: '1', B: '2' } } }, { M: { In: { A: '1' } } }, { M: { In: { A: '1', B: '9' } } }],
+      'a whole property': [{ P: { X: '1' } }, {}, { P: { X: '9' } }],
+      'a scalar': [{ N: 5 }, {}, { N: 9 }],
+    };
+    const record0 = base;
+    const undoTwice = async (o: { own: Bag; kept: Bag; failed: Bag; live: Bag; beside?: Bag; type?: string; route?: 'sdk' | 'cc-api' }) => {
+      const type = o.type ?? TYPE;
+      const route = o.route === undefined ? {} : { provisionedBy: o.route };
+      const base = { ...record0, resourceType: type, ...route };
+      const state = { [ID]: { ...base, properties: o.failed } } as Record<string, ResourceState>;
+      const snapshot = { ...o.own, ...o.beside };
+      const op = { logicalId: ID, changeType: 'UPDATE' as const, resourceType: type, physicalId: 'r-1', ...route };
+      const older = {
+        timestamp: 1,
+        runId: 'r0',
+        operations: [{ ...op, properties: o.kept, previousState: { ...base, properties: o.own, observedProperties: snapshot } }],
+      };
+      const provider = {
+        update: vi.fn(async () => ({ physicalId: 'r-1', wasReplaced: false })),
+        readCurrentState: vi.fn(async () => structuredClone(o.live)),
+      };
+      const ctx = {
+        region: 'us-east-1',
+        logger,
+        providerRegistry: { getProviderFor: () => ({ provider, ...route }) },
+        recordEvent: () => {},
+        ccCreateHistory: { state: { resources: state }, segments: [older] },
+      } as unknown as RollbackExecutorContext;
+      const undone = { ...op, properties: o.failed, oldResourceRetained: false, previousState: { ...base, properties: o.kept } };
+      expect((await replayRollback([undone], state, 'S', ctx, {})).failures).toBe(0);
+      return state[ID]!;
+    };
+    const cases = Object.entries(DROPPED).flatMap(([shape, [own, kept, other]]) =>
+      [
+        ['the same value again', own],
+        ['another value', other],
+      ].map(([what, failed]) => ({ name: `${shape}, ${what as string}`, own, kept, failed: failed as Bag }))
+    );
+
+    it.each(cases)('is not expected back: $name', async ({ own, kept, failed }) => {
+      const record = await undoTwice({ own, kept, failed, live: kept });
+      expect(record.observedProperties).toBeUndefined();
+      expect(warnings()).not.toMatch(/left AWS at another value/);
+    });
+
+    it.each(cases)('stays in sight where AWS still holds what the failed deploy set: $name', async ({ own, kept, failed }) => {
+      await undoTwice({ own, kept, failed, live: failed });
+      expect(warnings()).toMatch(/AWS still holds what the failed deploy left/);
+    });
+
+    it.each(['9', '1'])('still names a member the failed deploy lost where AWS keeps the dropped property, the other at %s', async (A) => {
+      const own = { M: { A: '1', B: '2' } };
+      const failed = { M: { A } };
+      const record = await undoTwice({ own, kept: {}, failed, live: failed });
+      expect(warnings()).toMatch(/M\.B/);
+      expect(record.observedProperties).toEqual(own);
+    });
+
+    it.each([
+      ['a property AWS keeps by measurement', 'AWS::Glue::Crawler', true, 0, []],
+      ['a kept property a deploy in between moved', 'AWS::Glue::Crawler', true, 1, [{ Description: 'q' }]],
+      ['the same property on the SDK route', 'AWS::Glue::Crawler', false, 1, []],
+      ['a property AWS resets by measurement', 'AWS::Glue::Job', true, 1, []],
+    ])('names a value set again only where the drop would have removed it: %s', (_what, resourceType, onCloudControl, told, moved) => {
+      const own = { Description: 'p' };
+      const bags = { resourceType, desired: {}, forward: [own], forwardRead: undefined, earlier: own, live: own };
+      expect(settledWithDropped([], bags, { before: own, later: [own, {}, ...moved], after: {}, onCloudControl })).toHaveLength(told);
+    });
+
+    it.each([
+      ['cc-api', false],
+      ['sdk', true],
+    ] as const)('takes the measurement on the route of the revert: %s', async (route, told) => {
+      const own = { Description: 'p' };
+      await undoTwice({ own, kept: {}, failed: own, live: own, type: 'AWS::Glue::Crawler', route });
+      expect(/AWS still holds/.test(warnings())).toBe(told);
+    });
+
+    it('says nothing of a setting no template dropped, which AWS held before too', async () => {
+      const own = { M: { A: '1' } };
+      const failed = { M: { A: '1', D: '5' } };
+      await undoTwice({ own, kept: own, failed, live: failed, beside: failed });
+      expect(warnings()).not.toMatch(/AWS still holds/);
+    });
+
+    it('takes another member left in a block the template keeps for no proof', async () => {
+      await undoTwice({
+        own: { M: { A: '1', B: '2' } },
+        kept: { M: { A: '1' } },
+        failed: { M: { A: '1', B: '9', C: '3' } },
+        live: { M: { A: '1', C: '3' } },
+      });
+      expect(warnings()).toMatch(/M\.C/);
+      expect(warnings()).not.toMatch(/M\.B/);
+    });
+
+    it('still names a setting no template declared, which the rollback reset', async () => {
+      const own = { M: { A: '1' } };
+      const record = await undoTwice({ own, kept: own, failed: { M: { A: '1', D: '7' } }, live: own, beside: { M: { A: '1', D: '5' } } });
+      expect(warnings()).toMatch(/left AWS at another value than before the failed deploy at M\.D/);
+      expect(record.observedProperties).toEqual({ M: { A: '1', D: '5' } });
+    });
   });
 
   it('says nothing of a failed read when nothing could be left', async () => {

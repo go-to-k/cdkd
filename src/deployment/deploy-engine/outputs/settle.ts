@@ -62,6 +62,7 @@ export function settleOutputsMerge(
   }
   if (merge?.kind === 'kept') run.outputsSourceUsable = false;
   if (merge?.kind === 'merged') {
+    run.carriedOutputKeys.set(merge.outputs, merge.carriedKeys);
     for (const { reason } of merge.refusedAliases) logger.warn(reason);
   }
   return {

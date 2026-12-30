@@ -24,6 +24,7 @@ import {
 } from './redact-path.js';
 import { wholeStringLeavesOf } from './mask-only.js';
 import { identityKeyFor } from './identity-keys.js';
+import { pairListByContent } from './list-content-pairing.js';
 
 function renderedDefinitionLiterals(source: Record<string, unknown>): {
   strings: Set<string>;
@@ -317,19 +318,23 @@ export function refuseUncertifiedReadbackPositions(
   if (Array.isArray(bag) && Array.isArray(source)) {
     const key = identityKeyFor(bag, source, listKeys);
     if (key === undefined) {
-      if (!unkeyedArrayPairsByAnchors(bag, source))
-        return refuseAgainstSource(bag, source, failClosed, mark);
-      return bag.map((item, i) =>
-        refuseUncertifiedReadbackPositions(
+      const isAnchored = unkeyedArrayPairsByAnchors(bag, source);
+      const order = isAnchored ? source.map((_, i) => i) : pairListByContent(bag, source);
+      if (order === undefined) return refuseAgainstSource(bag, source, failClosed, mark);
+      return bag.map((item, i) => {
+        const partner = source[order.indexOf(i)];
+        const walked = refuseUncertifiedReadbackPositions(
           item,
-          source[i],
+          partner,
           secrets,
           failClosed,
           learn,
           mark,
           listKeys
-        )
-      );
+        );
+        // A text the item does not declare can be a secret from before a rotation.
+        return isAnchored ? walked : refuseAgainstSource(walked, partner, failClosed, mark);
+      });
     }
     const sourceByIdentity = new Map<string, unknown>();
     for (const item of source) {

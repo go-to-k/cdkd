@@ -119,6 +119,8 @@ export type ResourceDeleteResult =
       readonly leftInPlace?: string;
       /** Nothing was sent: another record declares the same object, so it still exists. */
       readonly handedOver?: true;
+      /** With `handedOver`: that record names this very object, not a parent holding it. */
+      readonly stillRecorded?: true;
       readonly indeterminateGuards?: readonly IndeterminateGuard[];
     }
   | {

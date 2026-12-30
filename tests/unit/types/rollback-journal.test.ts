@@ -433,6 +433,15 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     expect(messageOf(journalWith([op], [{ ...op, attemptedProperties: null }]))).toContain(
       'segments[0].failedOperations[0].attemptedProperties must be an object when present (got null).'
     );
+    for (const [bad, k] of [
+      ['abc', 'string'],
+      [[], 'array'],
+      [null, 'null'],
+    ] as const) {
+      expect(messageOf(journalWith([op], [{ ...op, attemptedReferenceProvenance: bad }]))).toContain(
+        `segments[0].failedOperations[0].attemptedReferenceProvenance must be an object when present (got ${k}).`
+      );
+    }
     // `properties` is the completed-op twin, same provider argument position.
     for (const [bad, k] of [
       ['abc', 'string'],
@@ -810,6 +819,18 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
         'S'
       ).segments[0]!.operations[0]
     ).toMatchObject({ oldPhysicalIdLeftForCleanup: true });
+  });
+
+  it('refuses an oldPhysicalIdDeleteSent other than true', () => {
+    expect(
+      messageOf(journalWith([{ ...op, changeType: 'UPDATE', oldPhysicalIdDeleteSent: false }]))
+    ).toContain('oldPhysicalIdDeleteSent must be true when present (got boolean).');
+    expect(
+      parseRollbackJournal(
+        journalWith([{ ...op, changeType: 'UPDATE', oldPhysicalIdDeleteSent: true }]),
+        'S'
+      ).segments[0]!.operations[0]
+    ).toMatchObject({ oldPhysicalIdDeleteSent: true });
   });
 
   // go-to-k/cdkd#4690: a truthy non-boolean would delete the live new resource

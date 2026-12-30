@@ -175,6 +175,71 @@ describe('a successful deploy names the journal segments it superseded (go-to-k/
     ]);
   });
 
+  describe('an id a segment goes back to by its record alone (#9713)', () => {
+    const type = 'Custom::Tenant';
+    const copy = (physicalId: string) => ({ physicalId, resourceType: type, properties: { Of: physicalId } });
+    const owing = () =>
+      ({
+        ...record('v1'),
+        supersededResources: [{ logicalId: 'T', supersededAt: 1, state: copy('t-1') }],
+      }) as StackState;
+    const moved = journalOf({
+      ...SEGMENT,
+      operations: [
+        {
+          logicalId: 'T',
+          changeType: 'UPDATE',
+          resourceType: type,
+          physicalId: 't-2',
+          properties: { Of: 't-2' },
+          previousState: copy('t-1'),
+          wasReplaced: true,
+          oldPhysicalIdLeftForCleanup: true,
+        },
+      ],
+    });
+    const etagsSent = () =>
+      backend['saveState']!.mock.calls.map((c) => (c[3] as { expectedEtag?: string }).expectedEtag);
+
+    it('the no-change path names the segment before it deletes the id, and saves on from there', async () => {
+      let stampedAtDelete: unknown;
+      provider['delete']!.mockImplementation(async () => {
+        stampedAtDelete = savedRecords().at(-1)?.supersededJournalSegments;
+        return undefined;
+      });
+      backend['saveState']!.mockResolvedValueOnce('etag-stamp');
+      await deploy(owing(), template('v1'), moved);
+      expect(provider['delete']).toHaveBeenCalledTimes(1);
+      expect(stampedAtDelete).toEqual([{ timestamp: 1000, runId: 'run-failed' }]);
+      expect(savedRecords().at(-1)!.supersededResources ?? []).toEqual([]);
+      expect(etagsSent()).toEqual(['etag-old', 'etag-stamp']);
+    });
+
+    it('a save that landed but lost its answer is saved over, and the id is deleted', async () => {
+      backend['readOwnStateWrite'] = vi.fn(async () => ({ kind: 'own', etag: 'etag-own' }));
+      backend['saveState']!.mockRejectedValueOnce(new Error('PreconditionFailed'));
+      await deploy(owing(), template('v1'), moved);
+      expect(etagsSent().slice(0, 2)).toEqual(['etag-old', 'etag-own']);
+      expect(provider['delete']).toHaveBeenCalledTimes(1);
+    });
+
+    it('a save that fails deletes nothing, and the deploy goes on', async () => {
+      backend['readOwnStateWrite'] = vi.fn(async () => ({ kind: 'foreign' }));
+      backend['stackRef'] = vi.fn(() => STACK);
+      backend['saveState']!.mockRejectedValue(new Error('AccessDenied'));
+      await deploy(owing(), template('v1'), moved);
+      expect(provider['delete']).not.toHaveBeenCalled();
+    });
+
+    it.each(['v1', 'v2'])('a nested child never does (template value %s)', async (value) => {
+      await deploy(owing(), template(value), moved, {
+        parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Child', parentRegion: REGION },
+      }).catch(() => undefined);
+      expect(savedRecords().length).toBeGreaterThan(0);
+      expect(savedRecords().filter((r) => r.supersededJournalSegments !== undefined)).toEqual([]);
+    });
+  });
+
   it('the no-change path writes nothing for an already named segment or no journal', async () => {
     await deploy(record('v1', [{ timestamp: 1000, runId: 'run-failed' }]), template('v1'), journalOf(SEGMENT));
     expect(backend['saveState']).not.toHaveBeenCalled();

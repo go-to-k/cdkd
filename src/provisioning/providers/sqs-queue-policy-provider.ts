@@ -40,7 +40,13 @@ import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
-import { settleSharedPolicyTarget, type SharedPolicySettlement } from '../surviving-holders.js';
+import {
+  memberWriterInFlight,
+  inRemovalTurn,
+  settleSharedPolicyTarget,
+  type SharedPolicySettlement,
+} from '../surviving-holders.js';
+import { inMemberTurn } from '../member-turn.js';
 import {
   isSqsQueueUrl,
   recordedQueues,
@@ -143,14 +149,20 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       for (const queueUrl of queues) {
         this.logger.debug(`Setting policy for queue: ${queueUrl}`);
         throwIfDeadlineExpired();
-        await this.sqsClient.send(
-          new SetQueueAttributesCommand({
-            QueueUrl: queueUrl,
-            Attributes: {
-              // '' clears the policy (--aws-emulator sends none).
-              Policy: policyDoc ?? '',
-            },
-          })
+        await inMemberTurn(
+          resourceType,
+          queueUrl,
+          () =>
+            this.sqsClient.send(
+              new SetQueueAttributesCommand({
+                QueueUrl: queueUrl,
+                Attributes: {
+                  // '' clears the policy (--aws-emulator sends none).
+                  Policy: policyDoc ?? '',
+                },
+              })
+            ),
+          logicalId
         );
         applied.push(queueUrl);
       }
@@ -214,26 +226,51 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       for (const queueUrl of queues) {
         this.logger.debug(`Updating policy for queue: ${queueUrl}`);
         throwIfDeadlineExpired();
-        await this.sqsClient.send(
-          new SetQueueAttributesCommand({
-            QueueUrl: queueUrl,
-            Attributes: {
-              Policy: policyDoc ?? '',
-            },
-          })
+        await inMemberTurn(
+          resourceType,
+          queueUrl,
+          () =>
+            this.sqsClient.send(
+              new SetQueueAttributesCommand({
+                QueueUrl: queueUrl,
+                Attributes: {
+                  Policy: policyDoc ?? '',
+                },
+              })
+            ),
+          logicalId
         );
       }
 
       // Clear dropped queues only after the new set holds the policy.
       for (const queueUrl of removed) {
         throwIfDeadlineExpired();
-        await this.clearQueuePolicy(
-          queueUrl,
-          resourceType,
-          logicalId,
-          context?.expectedRegion,
-          'pre-update'
-        );
+        await inRemovalTurn(resourceType, logicalId, queueUrl, listedQueues, async () => {
+          const writer = memberWriterInFlight(resourceType, logicalId, queueUrl);
+          if (writer !== undefined) {
+            this.logger.info(
+              safeMsg`SQS queue policy ${logicalId}: ${writer} of this stack is writing the policy of ${queueUrl}, so it was left in place`
+            );
+            return;
+          }
+          const shared = await this.settleSharedQueue(
+            queueUrl,
+            logicalId,
+            resourceType,
+            previousProperties['PolicyDocument'],
+            { ...(context?.expectedRegion && { expectedRegion: context.expectedRegion }) },
+            false
+          );
+          if (shared !== 'clear') return;
+          throwIfDeadlineExpired();
+          await this.clearQueuePolicy(
+            queueUrl,
+            resourceType,
+            logicalId,
+            context?.expectedRegion,
+            'pre-update'
+          );
+        });
       }
 
       this.logger.debug(`Successfully updated SQS queue policy ${logicalId}`);

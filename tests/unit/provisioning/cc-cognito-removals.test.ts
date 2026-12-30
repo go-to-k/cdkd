@@ -101,6 +101,57 @@ async function update(previous: Bag, desired: Bag, live: Bag) {
   return patchSent();
 }
 
+describe('a changed top-level text beside the copy AWS prefers (#9692)', () => {
+  const pool = (subject: string, tags: Bag = {}): Bag => ({
+    EmailVerificationSubject: subject,
+    [template]: { ...defaults },
+    UserPoolTags: tags,
+  });
+  const readBack = (subject: string): Bag => ({
+    ...pool(subject),
+    [template]: { ...defaults, EmailSubject: subject },
+  });
+  const denyReads = () => {
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetResourceCommand'
+        ? Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }))
+        : answer(cmd)
+    );
+  };
+  it('removes the old copy in the same patch', async () => {
+    const patch = await update(pool('one'), pool('two'), readBack('one'));
+    expect(patch).toContainEqual({ op: 'remove', path: `/${template}/EmailSubject` });
+    expect(patch.some((op) => op.path === '/EmailVerificationSubject')).toBe(true);
+  });
+  it('sends nothing when the model cannot be read', async () => {
+    wireCloudControl('p', readBack('one'));
+    denyReads();
+    await expect(provider.update('Pool', 'p', type, pool('two'), pool('one'))).rejects.toThrow(
+      'remove the other spelling AWS reads back'
+    );
+    expect(sent('UpdateResourceCommand')).toHaveLength(0);
+  });
+});
+
+describe('an unchanged value beside another change of its block (#9692)', () => {
+  it('goes out when the model cannot be read', async () => {
+    const endpoint = (size: number): Bag => ({
+      EngineName: 'sqlserver',
+      MicrosoftSqlServerSettings: { ServerName: 'a.example.com', BcpPacketSize: size },
+    });
+    wireCloudControl('arn', {});
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetResourceCommand'
+        ? Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }))
+        : answer(cmd)
+    );
+    await provider.update('E', 'arn', 'AWS::DMS::Endpoint', endpoint(2), endpoint(1));
+    expect(patchSent().map((op) => op.path)).toEqual(['/MicrosoftSqlServerSettings']);
+  });
+});
+
 describe('NoStaleText: both spellings of the same Cognito message (#8325)', () => {
   it('refuses a partial removal when the model is unavailable', async () => {
     const previous = { EmailVerificationSubject: 'obsolete' };
@@ -413,4 +464,26 @@ describe('UserPool read failures and repeated changes', () => {
       );
     }
   );
+});
+
+describe('a user pool client sends its token lifetimes together', () => {
+  it('sends the declared unit with a changed validity', async () => {
+    const previous = {
+      UserPoolId: 'p',
+      AccessTokenValidity: 30,
+      TokenValidityUnits: { AccessToken: 'minutes' },
+    };
+    wireCloudControl('p|c', { ...previous, ClientId: 'c' });
+    await provider.update(
+      'Client',
+      'p|c',
+      'AWS::Cognito::UserPoolClient',
+      { ...previous, AccessTokenValidity: 45 },
+      previous
+    );
+    expect(patchSent()).toEqual([
+      { op: 'add', path: '/AccessTokenValidity', value: 45 },
+      { op: 'add', path: '/TokenValidityUnits', value: { AccessToken: 'minutes' } },
+    ]);
+  });
 });

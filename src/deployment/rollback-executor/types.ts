@@ -5,6 +5,7 @@ import type { RolledBackCreate } from '../../state/name-generation.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { DeploymentEvent } from '../../types/deployment-events.js';
 import type {
+  ReferenceProvenance,
   ResourceState,
   StackOrphanRecord,
   SupersededResourceRecord,
@@ -56,6 +57,8 @@ export interface CompletedOperation {
   wasReplaced?: boolean | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
+  /** The deploy sent the id this update moved off its `Delete` before it failed. */
+  oldPhysicalIdDeleteSent?: true | undefined;
   /**
    * A rollback's delete of the copy this op made (`physicalId`) removed it or found it gone, so a
    * re-run seeds no copy left live for it. ADDITIVE, no `journalVersion` bump: absent says nothing.
@@ -185,6 +188,8 @@ export interface FailedOperation {
    * is empty.
    */
   attemptedProperties?: Record<string, unknown> | undefined;
+  /** Where attemptedProperties sent a reference's value trimmed. Absent: nowhere, or unknown. */
+  attemptedReferenceProvenance?: Record<string, ReferenceProvenance> | undefined;
   /**
    * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
    * so a revert must not read them as what AWS holds.
@@ -202,6 +207,8 @@ export interface RollbackExecutorContext {
   logger: Logger;
   recordEvent?: (event: Omit<DeploymentEvent, 'timestamp'>) => void;
   finalSnapshotClients?: PreDeleteSnapshotClients | undefined;
+  /** Whether an older journal segment, not replayed yet, goes back to this copy. */
+  restoredByOlderSegment?: ((copy: ResourceState) => boolean) | undefined;
   skipFinalSnapshot?: boolean | undefined;
   captureObservedState?: boolean | undefined;
   otherStacks?: OtherStackMembers | undefined;

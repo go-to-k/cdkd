@@ -8,7 +8,7 @@ paths:
 
 # State Schema
 
-The S3 state record is the user contract: **migration must be transparent** — readers tolerate every older shape.
+**Migration is transparent**: readers tolerate every older shape.
 
 ```typescript
 interface StackState {
@@ -73,9 +73,10 @@ interface ResourceState {
   observedBaselineRefusalReason?: 'unverifiable-parameter' | 'incomplete-resolution'; // no bump: only the first survives an in-place UPDATE
   noEchoLeaves?: (string | number)[][]; // v11+: coordinates in `properties` stored `***` for a NoEcho parameter / declared-NoEcho GetAtt
   noEchoAttributeNames?: string[]; // v11+: own `attributes` declared NoEcho, each stored `***`
-  referenceProvenance?: Record<string, ReferenceProvenance>; // v12+: token -> { region?, versions?, readVersions?, throughParameter? }
+  referenceProvenance?: Record<string, ReferenceProvenance>; // v12+: token -> { region?, versions?, readVersions?, throughParameter?, trimmedAt? }
   noEchoExactEchoLeaves?: string[][]; // no bump: `noEchoLeaves` echoed exactly (#4656)
   secretNamedAttributes?: string[]; // no bump: nested-stack row's `Outputs.<Key>` holding a child's secret-derived name (#3869)
+  wholeReferenceOutputs?: string[]; // no bump: nested-stack row's `Outputs.<Key>` checked to hold each secret as its whole reference (#9675)
   acceptedCreateOnlyDrops?: string[]; // no bump: create-only keys in `properties` the SDK route was told to drop (#2790)
   constructPath?: string; // no bump: display only; `redactStateForPersist` stamps it (#4607)
   maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***`, sha256 of template text (#4451)
@@ -94,7 +95,7 @@ interface ResourceState {
 
 Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent: the pre-#4451 comparison.
 
-`secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per write; absent = unknown.
+`secretNamedAttributes` (#3869): attribute KEYS, read by `secretNameNeedlesOf` and to keep an output out of `wholeReferenceOutputs`; rewritten per write; absent = unknown.
 
 ## `exportNames` (v9+)
 
@@ -126,8 +127,6 @@ Via `shouldRetainResource`, `destroy` / `state destroy` read the RECORD (CFn: de
 
 ## `provisionedBy` (v7+)
 
-Absent re-enters the matrix: rule 2 needs a RECORDED `'cc-api'`.
-
 Routing matrix (`ProviderRegistry.getProviderFor`):
 
 1. `Custom::*`, `AWS::CloudFormation::CustomResource` -> Custom Resource provider, `'sdk'`.
@@ -139,7 +138,7 @@ Routing matrix (`ProviderRegistry.getProviderFor`):
 
 ## `outputReads` (v8+)
 
-The `imports` sibling for `Fn::GetStackOutput`: one entry per **same-account** resolution (cross-region yes, `RoleArn` never), omitted when empty; informational.
+`imports` for `Fn::GetStackOutput`: per same-account resolution (`RoleArn` never), omitted if empty; informational.
 
 ## `observedBaselineRefused` (v10+)
 
@@ -153,7 +152,7 @@ Written each deploy save by `applyNoEchoPersist` (`src/deployment/deploy-engine/
 
 ## `referenceProvenance` / `outputReferenceProvenance` (v12+)
 
-Per `{{resolve:` token: region, version ids (never a value), READ-route `readVersions` (the upstream record's `versions`). Absent = unknown (v11), `{}` = known; read via `reference-provenance-record.ts` only (malformed = absent) by `recorded-reference-routes.ts` (#4847; a pinned plaintext is never `recordResolvedPair`ed) and #4852's `read-provenance-promotion.ts` / `read-provenance-moved.ts` (`readVersions` ⊄ upstream `versions`; none = no verdict). A WRITTEN record takes this pass's entries (in place, a create-only token unions previous `versions`, cap 8); an unwritten one keeps it (`perResourceSecrets` outlives skips). v11 records gain it once (`provenance-capture.ts`), whose `versions` arm needs the physical-id proof. Token-free: O(1), `token-free-state.ts`. `versionsSent` (v18, conditional like 17, #6824: an older binary's kill/failure save keeps a stale one) alone lets an update leave a measured write-only key's unchanged reference unsent (`write-only-secret-skip.ts`): stamped only for a Cloud Control create/update's own single version, never by the union rule, a resumed create, the capture or an SDK write; each sender of another version persists the entry sans version arm FIRST (the update arm's write-ahead, `drift --revert`), and a journaled `previousState` or a rollback restore never carries it.
+Per `{{resolve:` token: region, version ids (never a value), READ-route `readVersions` (the upstream record's `versions`). Absent = unknown (v11), `{}` = known; read via `reference-provenance-record.ts` only (malformed = absent) by `recorded-reference-routes.ts` (#4847; a pinned plaintext is never `recordResolvedPair`ed) and #4852's `read-provenance-promotion.ts` / `read-provenance-moved.ts` (`readVersions` ⊄ upstream `versions`; none = no verdict). A WRITTEN record takes this pass's entries (in place, a create-only token unions previous `versions`, cap 8); an unwritten one keeps it (`perResourceSecrets` outlives skips). v11 records gain it once (`provenance-capture.ts`; `versions` needs the physical-id proof). Token-free: O(1), `token-free-state.ts`. `versionsSent` (v18, conditional like 17, #6824) alone lets an update leave a measured write-only key's unchanged reference unsent (`write-only-secret-skip.ts`): stamped only for a Cloud Control create/update's own single version, never by the union rule, a resumed create, the capture or an SDK write; each sender of another version persists the entry sans version arm FIRST (the update arm's write-ahead, `drift --revert`), and a journaled `previousState` or a rollback restore never carries it. `trimmedAt` (no bump, #9413): JSON pointer -> side, where a parameter's binding cut the secret's edge whitespace (`trimmed-references.ts`); a route re-resolving a recorded reference passes it as `ResolverContext.referenceTrims`.
 
 ## `unsettledProperties` (v14+, #5380)
 
@@ -165,7 +164,7 @@ Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredSh
 
 ## `observedProperties` (v3+)
 
-Fire-and-forget `readCurrentState` per create/update/import, drained at the final save; drift reads it, else `properties`.
+`readCurrentState` per create/update/import, drained at the final save; drift reads it, else `properties`.
 
 ## Rollback journal (NOT part of the state schema)
 

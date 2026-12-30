@@ -112,6 +112,14 @@ describe('the default Cloud Control budget over every registry type (#8869)', ()
           JSON.parse(
             readFileSync(join(ROOT, 'tests/fixtures/cfn-registry-handlers.json'), 'utf8')
           ) as { types: Record<string, string[]> }
+        ).types,
+        (
+          JSON.parse(
+            readFileSync(
+              join(ROOT, 'tests/fixtures/cfn-registry-replacement-strategies.json'),
+              'utf8'
+            )
+          ) as { types: Record<string, string | null> }
         ).types
       )
     );

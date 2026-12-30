@@ -416,6 +416,7 @@ gates:
       - "src/deployment/rollback-executor/replay-props.ts"
       - "src/deployment/rollback-executor/replay-secrets.ts"
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"
+      - "src/deployment/rollback-executor/prior-baseline.ts"
       - "src/deployment/rollback-executor/replay-orphan-delete.ts"
       - "src/deployment/rollback-executor/replay-retry.ts"
       - "src/deployment/retry.ts"
@@ -456,8 +457,11 @@ gates:
       - "src/deployment/deploy-engine/rollback/perform.ts"
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"
       - "src/deployment/rollback-executor/listed-copy-readers.ts"
+      - "src/deployment/rollback-executor/replay-moved-id-readopt.ts"
+      - "src/deployment/deploy-engine/stamp-before-cleanup.ts"
       - "src/deployment/rollback-executor/left-live-reads.ts"
       - "src/provisioning/cc-cognito-removals.ts"
+      - "src/provisioning/cc-mirrored-values.ts"
       - "src/provisioning/cc-top-level-removals.ts"
       - "src/provisioning/cc-top-level-removals-batch-8.ts"
       - "src/provisioning/cloud-control/update.ts"
@@ -556,7 +560,8 @@ gates:
       # ecs-protection/CdkdEcsProtection.tla (#9123).
       - "src/provisioning/providers/asg/delete.ts"
       - "src/provisioning/providers/asg/ecs-managed-protection.ts"
-      # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
+      # generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9704).
+      - "src/deployment/delete-first-replacement-types.ts"
       - "src/deployment/replacement-name-holder/rewritten.ts"
       - "src/deployment/replacement-name-holder/holder-probe.ts"
       - "src/deployment/replacement-name-holder/holder.ts"
@@ -581,6 +586,9 @@ gates:
       - "src/deployment/deploy-engine/replacement/run-state.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # shared-create/CdkdSharedCreate.tla (#9709).
+      - "src/deployment/same-id-holder.ts"
+      - "src/deployment/stack-tree-records.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
       - "src/deployment/same-content-versions.ts"
       # ledger-entry/CdkdLedgerEntry.tla (#9145).
@@ -655,6 +663,7 @@ gates:
       - "src/provisioning/providers/secretsmanager-resource-policy-provider.ts"
       - "src/provisioning/providers/secretsmanager-rotation-schedule-provider.ts"
       - "src/provisioning/providers/secretsmanager-secret-slot.ts"
+      - "src/provisioning/providers/route53/record-holder.ts"
       - "src/provisioning/inline-parent-holders.ts"
       - "src/provisioning/cloud-control/inline-parent-hold.ts"
       - "src/provisioning/inline-parent-child-delete.ts"

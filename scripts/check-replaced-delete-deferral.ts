@@ -78,6 +78,14 @@ export const EXCEPTIONS: readonly Exception[] = [
   },
   {
     shape: 'provider-delete-call',
+    key: 'src/deployment/same-id-holder.ts:leavingSharedIds',
+    count: 1,
+    kind: 'caller-decided',
+    reason:
+      'sends the delete its caller asked for unless another record names the resource; every caller spells `leavingSharedIds(...).delete(...)`, a provider delete site of its own here',
+  },
+  {
+    shape: 'provider-delete-call',
     key: 'src/deployment/deploy-engine/delete.ts:provisionDelete',
     count: 1,
     kind: 'not-a-replacement',
@@ -89,7 +97,7 @@ export const EXCEPTIONS: readonly Exception[] = [
     count: 1,
     kind: 'early-delete',
     cannotDefer:
-      "opt-in `--replace`: a custom-named resource whose create-first collided on its name, or whose name-idempotent create handed back the old copy; only the old copy can release the name, and the user asked for delete-first. Also every replacement of a `replacesDeleteFirst` type (a gateway attachment, a subnet route table association, #6958): AWS refuses the new link while the old one holds it, and CloudFormation deletes it first too",
+      "opt-in `--replace`: a custom-named resource whose create-first collided on its name, or whose name-idempotent create handed back the old copy; only the old copy can release the name, and the user asked for delete-first. Also every replacement of a `replacesDeleteFirst` type (a gateway attachment, a subnet route table association, #6958): AWS refuses the new link while the old one holds it, and CloudFormation deletes it first too; and a create-first that collided on a type whose registry schema states `delete_then_create` (#9704), CloudFormation's order",
     rollbackReports: ROLLBACK_LOSS_BEFORE_CREATE,
   },
   {

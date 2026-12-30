@@ -23,6 +23,7 @@ import { removedSsmReason, type SsmWriteLookup } from './intrinsic-resolver/prev
 import { canonicalizeRegion, sameRegion } from '../utils/aws-partition.js';
 import { withSharedDrainBudget } from './drain-budget.js';
 import { SECRET_MASK, crossStackSourceKey } from './secret-redaction.js';
+import { nestedOutputReadOf } from './intrinsic-resolver/cross-stack/attribute-read.js';
 import { crossStackReadResolutionOf } from './intrinsic-resolver/cross-stack/read-resolutions.js';
 import { markNonRetryable } from './retryable-errors.js';
 import {
@@ -278,16 +279,18 @@ export class IntrinsicFunctionResolver {
     context: ResolverContext,
     source: Record<string, unknown>,
     value: unknown,
-    reresolved = false
+    crossStack = false
   ): unknown {
-    if (reresolved && innermostCrossStackReadTainted()) {
+    if (crossStack && innermostCrossStackReadTainted()) {
       recordTaintedCrossStackValue(context, value);
     }
     if (typeof value === 'string') {
-      const key = reresolved ? crossStackSourceKey(source) : undefined;
-      const read =
-        key !== undefined && context.recordedSecretValues !== undefined
-          ? crossStackReadResolutionOf(context.recordedSecretValues, key, value)
+      const secrets = context.recordedSecretValues;
+      const key = crossStack ? crossStackSourceKey(source) : undefined;
+      const read = !crossStack
+        ? nestedOutputReadOf(context, source, value)
+        : key !== undefined && secrets !== undefined
+          ? crossStackReadResolutionOf(secrets, key, value)
           : undefined;
       recordLeafResolution(this, context, source, {
         input: read?.input ?? value,

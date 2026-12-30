@@ -320,6 +320,7 @@ const REVIEWED_READS = new Set<string>([
   'this.liveKeyMatches',
   'this.prepareSubnetProperties',
   'this.readLiveAllowedFirstAuthFactors',
+  'this.refuseForeignRoute',
   'this.securityGroupsToSend',
   'unchanged',
   'unchangedBehindSecretReference',

@@ -110,6 +110,7 @@ import { resendWhileSecretNameHeld, withDataSyncSecretMove } from './datasync-se
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
+import { withDeclaredTokenLifetimes } from '../cc-cognito-token-units.js';
 import { withNatGatewayRulesRemoved } from '../cc-switch-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
@@ -117,6 +118,7 @@ import { withReadOnlyElementPaths } from './declared-read-only.js';
 import {
   carryPurpose,
   requireFeatureKeysModel,
+  exclusiveKeysModel,
   requireModelBeforeSend,
   updateLiveModelOf,
   writeOnlyPropertiesOrRefuse,
@@ -509,18 +511,10 @@ export async function applyUpdateInIdLogScope(
         }
       );
     }
-
-    const why = 'remove the read-back spelling Cloud Control refuses beside the written one';
-    patch = await withCcReadBackExclusiveKeyRemovals(
-      resourceType,
-      patch,
-      cleanProperties,
-      () => live.readRequired(why),
-      context
-    );
+    patch = await withCcReadBackExclusiveKeyRemovals(resourceType, patch, cleanProperties, exclusiveKeysModel(live, idLog), context, cleanPreviousProperties); // prettier-ignore
     patch = await shapeKeyRemovals(resourceType, patch, cleanProperties, readLiveModel, context);
     patch = withNatGatewayRulesRemoved(resourceType, physicalId, patch, cleanPreviousProperties, cleanProperties, context); // prettier-ignore
-
+    patch = withDeclaredTokenLifetimes(resourceType, patch, cleanProperties);
     if (resourceType === 'AWS::Cognito::UserPool') {
       patch = await withCognitoRemovals(
         patch,

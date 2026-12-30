@@ -46,12 +46,16 @@ export interface CarriedOldCopy extends CleanupTarget {
   properties: Record<string, unknown>;
   retainedRefs?: ReadonlySet<string>;
   remove: () => Promise<void>;
+  /** Removals of the records this copy waits for. */
+  readonly follows?: readonly string[];
 }
 
 export interface CleanupRemovals {
   readonly removals: readonly CleanupRemoval[];
   readonly order: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unsent: (logicalIds: readonly string[]) => void;
+  /** Called once the delete of an old copy this deploy replaced was tried. */
+  readonly oldCopyTried?: (logicalId: string) => void;
 }
 
 export interface NestedCleanups extends NestedCleanupRows {
@@ -177,6 +181,7 @@ async function runCleanupDag(
       properties: copy.properties,
       ...projectCleanupTarget(copy),
       ...(copy.retainedRefs !== undefined && { retainedRefs: copy.retainedRefs }),
+      ...(copy.follows !== undefined && { follows: copy.follows }),
     });
   });
   for (const removal of removals?.removals ?? []) {
@@ -209,7 +214,8 @@ async function runCleanupDag(
       return job.removal.remove(job.waitedFor);
     }
     pending.delete(job.logicalId);
-    return retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    await retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    removals?.oldCopyTried?.(job.logicalId);
   };
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),
@@ -345,7 +351,7 @@ export function warnUnretriedReplacedDeletes(
                 )
             : deps.logger.warn(
                 entry.failureMessage === undefined
-                  ? safeMsg`  ⚠ The old physical id of ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not sent its Delete: ${cause}. A rollback sends the new id an Update with the old properties, and this id is tracked again if the handler answers it; otherwise ${run.supersededEntries.has(logicalId) ? 'cdkd keeps it in state, and the next deploy sends the Delete' : 'it is no longer tracked in state, so delete it manually'}`
+                  ? safeMsg`  ⚠ The old physical id of ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not sent its Delete: ${cause}. A rollback of the deploy goes back to it; otherwise ${run.supersededEntries.has(logicalId) ? 'cdkd keeps it in state, and the next deploy sends the Delete' : 'it is no longer tracked in state, so delete it manually'}`
                   : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}): ${entry.failureMessage} (${noteFor(logicalId, entry)})`
               )
     );

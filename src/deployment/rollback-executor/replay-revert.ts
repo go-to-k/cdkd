@@ -2,7 +2,7 @@ import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.j
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
-import { getStackRecords } from '../stack-records-scope.js';
+import { getStackRecords, withReadoptedRecord } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { markRethrownDeleteFailure } from '../../provisioning/protection-refusal.js';
@@ -28,7 +28,13 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { redactRollbackRecord } from './replay-secrets.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
+import { nothingToRevert, templatePoliciesDiffer, withPreviousPolicies } from './plan/classify.js';
 import { noteLeftLiveCopy, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import {
+  movedOffIdAlreadyDeleted,
+  movedOffIdWasReused,
+  replayMovedIdReadopt,
+} from './replay-moved-id-readopt.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   requireRestorableBaseline,
@@ -60,6 +66,7 @@ import {
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
+  withUnsentReferences,
 } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
@@ -341,39 +348,41 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     let removed = false;
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
-      const readoptDelete = await sendGatedDelete({
-        target: {
-          kind: 'readopt',
-          logicalId: op.logicalId,
-          physicalId: current.physicalId,
-          resourceType: current.resourceType,
-          properties: current.properties,
-          provisionedBy: current.provisionedBy,
-        },
-        registry: s.movedIdCleanups,
-        provider: newDeleteProvider,
-        resourceType: op.resourceType,
-        properties: readoptDeleteProps,
-        context: {
-          expectedRegion: ctx.region,
-          maskStackSecretNames: replayStackMask(s),
-          stackHoldersStillAttached: true,
-          ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
-          ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-          deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-          recordedAttributes: current.attributes,
-          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-          recordedNoEchoLeaves: current.noEchoLeaves,
-          recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-          recordedCustomResourceStackId: current.customResourceStackId,
-          ...owedDeleteContext(current),
-          maskSecrets: mask,
-        },
-        printing: s,
-        retry: s,
-        marks: { marks: repoint?.saved === true ? undefined : ctx.deleteMarks },
-        beforeSend: () => ctx.noteSending?.(op.logicalId),
-      }).catch((error: unknown) => {
+      const readoptDelete = await withReadoptedRecord(op.logicalId, prev, () =>
+        sendGatedDelete({
+          target: {
+            kind: 'readopt',
+            logicalId: op.logicalId,
+            physicalId: current.physicalId,
+            resourceType: current.resourceType,
+            properties: current.properties,
+            provisionedBy: current.provisionedBy,
+          },
+          registry: s.movedIdCleanups,
+          provider: newDeleteProvider,
+          resourceType: op.resourceType,
+          properties: readoptDeleteProps,
+          context: {
+            expectedRegion: ctx.region,
+            maskStackSecretNames: replayStackMask(s),
+            stackHoldersStillAttached: true,
+            ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
+            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+            recordedAttributes: current.attributes,
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            recordedNoEchoLeaves: current.noEchoLeaves,
+            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
+            maskSecrets: mask,
+          },
+          printing: s,
+          retry: s,
+          marks: { marks: repoint?.saved === true ? undefined : ctx.deleteMarks },
+          beforeSend: () => ctx.noteSending?.(op.logicalId),
+        })
+      ).catch((error: unknown) => {
         throw markRethrownDeleteFailure(error, current.physicalId);
       });
       // Must precede the final state re-point, or a skipped delete leaves both resources alive with
@@ -478,6 +487,20 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     skipUnaddressableReplay(s, logger, op, 'restore');
     return;
   }
+  if (movedIdLeftForCleanup(op)) {
+    if (!movedOffIdAlreadyDeleted(s, previousState) && !movedOffIdWasReused(s, previousState)) {
+      await replayMovedIdReadopt(s, current);
+      return;
+    }
+    if (nothingToRevert(op, current)) {
+      if (templatePoliciesDiffer(current, previousState)) {
+        stateResources[op.logicalId] = withPreviousPolicies(current, previousState);
+        await afterOp?.(op.logicalId);
+      }
+      logger.debug(safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} already reverted, skipping`);
+      return;
+    }
+  }
   const { provider, provisionedBy: revertVia } = ctx.providerRegistry.getProviderFor({
     resourceType: op.resourceType,
     provisionedBy: op.provisionedBy,
@@ -552,8 +575,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   });
   const resolvedProps = noEcho.desired;
   refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
-  const currentProps = noEcho.onPreviousSide(
-    await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
+  const currentProps = await withUnsentReferences(
+    op.resourceType,
+    noEcho.onPreviousSide(
+      await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
+    ),
+    resolvedProps,
+    { previous: current.properties, restored: sending.properties }
   );
   // Desired side only (the other is a different generation), from the journaled record; never gate
   // on `isKnownSecretExpression`.

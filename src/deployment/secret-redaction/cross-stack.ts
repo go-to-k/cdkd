@@ -164,6 +164,30 @@ export function storeAssociation(
   }
 }
 
+export function shareCrossStackAssociations(
+  scope: RecordedSecretValues,
+  pass: RecordedSecretValues
+): void {
+  let table = crossStackAssociations.get(pass);
+  if (table === undefined) crossStackAssociations.set(pass, (table = new Map()));
+  crossStackAssociations.set(scope, table);
+}
+
+/** A key read as two values stays refused in `to`. */
+export function carryCrossStackAssociations(
+  from: RecordedSecretValues,
+  to: RecordedSecretValues
+): void {
+  const source = crossStackAssociations.get(from);
+  if (source === undefined || from === to) return;
+  let target = crossStackAssociations.get(to);
+  if (target === undefined) crossStackAssociations.set(to, (target = new Map()));
+  for (const [key, association] of source) {
+    if (typeof association === 'symbol') target.set(key, association);
+    else storeAssociation(target, key, association.expression, association.plaintext);
+  }
+}
+
 /**
  * Reads whose NoEcho value the value scan may miss (go-to-k/cdkd#9447), keyed by
  * `crossStackSourceKey`: every leaf embedding one is positioned, whatever its length.

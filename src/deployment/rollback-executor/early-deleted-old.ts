@@ -25,6 +25,7 @@ export type PlannedEarlyDelete =
   | 'before-create'
   | 'during-deploy'
   | 'recreate'
+  | 'on-collision'
   | 'may-before-create'
   | 'may-during-deploy';
 
@@ -32,6 +33,12 @@ export const PLANNED_EARLY_DELETE_CONSEQUENCE =
   "a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties";
 
 export function plannedEarlyDeleteNote(kind: PlannedEarlyDelete): string {
+  if (kind === 'on-collision') {
+    return (
+      `if AWS refuses a second copy beside the old resource, the deploy deletes the old resource ` +
+      `before creating its replacement, and then ${PLANNED_EARLY_DELETE_CONSEQUENCE}`
+    );
+  }
   if (kind === 'may-before-create' || kind === 'may-during-deploy') {
     const when =
       kind === 'may-during-deploy'
