@@ -49,7 +49,7 @@
    revert or delete, never a skip) and no copy of T is on S1 (Forward, OwnActs,
    #9767; newer-readers-preflight.ts `forwardResult`).  The walk still goes on
    from such a T: A, which stands for every record S1 changes that T reads,
-   directly or through records it passes, is passed only while its record is
+   directly or through any records, changed here or not, is passed only while its record is
    S1's own result, settled (aOwn); one carrying a newer deploy's value or one
    not settled is a hit, as a held T reads it as it is (DepWalked, #9767;
    newer-readers-preflight.ts `proven`).
@@ -99,7 +99,8 @@
    S1 skips, exempted, is left reading the A S1 changes; DepWalked = FALSE
    (`K-forward-dep-prefix`), found in review of #9767: a T S1 undoes, exempted
    while A carries a newer deploy's value, is held at run time and left
-   reading the A S1 changes. *)
+   reading the A S1 changes (A beyond another record, newer or with no op
+   here, or beside an A S1 changes and has proven, is the same trace). *)
 EXTENDS Naturals
 
 CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, Recorded, Contained, AtStep,

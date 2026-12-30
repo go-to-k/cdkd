@@ -161,8 +161,9 @@ In order, the command does the following:
 > op in that segment is a reversal, revert or delete, even where the rollback
 > then holds that op back, while state and the
 > journal name no other copy of it but the old copy its reversal takes back;
-> what such a record reads is still checked, past any resource exactly as the
-> older segment's deploy left it). If one of them depends, directly or through other such resources, on a
+> everything such a record reads, directly or through other resources, is still
+> checked, and only a resource exactly as the older segment's deploy left it
+> may be changed under it). If one of them depends, directly or through other such resources, on a
 > resource the older segment would change (revert, delete or replace), or a copy
 > a newer segment's rollback kept in AWS by policy (see
 > [DeletionPolicy on a rolled-back CREATE](#deletionpolicy-on-a-rolled-back-create))

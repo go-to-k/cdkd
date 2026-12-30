@@ -313,6 +313,78 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     });
   });
 
+  describe('closed over everything a forward record reads', () => {
+    const PARAM = 'AWS::SSM::Parameter';
+    const FN = 'AWS::Lambda::Function';
+    const topicOp = (deps: string[]): CompletedOperation => ({
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1' },
+      previousState: rec('t-1', { dependencies: deps, deletionPolicy: 'Retain' }),
+    });
+    const paramOp: CompletedOperation = {
+      logicalId: 'Param',
+      changeType: 'UPDATE',
+      resourceType: PARAM,
+      physicalId: 'p-1',
+      properties: { Name: 'p-1' },
+      previousState: rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1' }, deletionPolicy: 'Retain' }),
+    };
+    const fn = (id: string, deps: string[], extra: Partial<ResourceState> = {}) =>
+      rec(id, { resourceType: FN, properties: { FunctionName: id }, dependencies: deps, ...extra });
+    const param = (extra: Partial<ResourceState> = {}) =>
+      rec('p-1', { resourceType: PARAM, properties: { Name: 'p-1' }, ...extra });
+    const sub = (deps: string[]) => subRec('s-1', 't-1', { dependencies: deps });
+
+    it('is a newer reader where the chain passes another newer record', () => {
+      // Sub -> Topic -> C -> B (a newer record, walked from itself) -> D -> Param (not settled).
+      const state = {
+        Sub: sub(['Topic']),
+        Topic: rec('t-1', { dependencies: ['C'] }),
+        C: fn('c-1', ['B']),
+        B: fn('b-1', ['D']),
+        D: fn('d-1', ['Param']),
+        Param: param({ unsettledProperties: ['Name'] }),
+      };
+      expect(hit(state, [], [topicOp(['C']), paramOp, ops[1]!], { newerIds: ['Sub', 'Topic', 'B'] })).toEqual({
+        reader: 'Sub',
+        target: 'Param',
+      });
+    });
+
+    it('is a newer reader where it reads through a record nothing here changes, beside one it does', () => {
+      // Sub -> Topic (acted on, as this segment left it), and Sub -> Fn (no op) -> Param (not settled).
+      const state = {
+        Sub: sub(['Topic', 'Fn']),
+        Topic: rec('t-1'),
+        Fn: fn('f-1', ['Param']),
+        Param: param({ unsettledProperties: ['Name'] }),
+      };
+      expect(hit(state, [], [topicOp([]), paramOp, ops[1]!], { newerIds: ['Sub', 'Topic'] })).toEqual({
+        reader: 'Sub',
+        target: 'Param',
+      });
+    });
+
+    it('refuses for a newer record it reads that nothing here changes, by that record\'s own check', () => {
+      // Sub -> Fn: a newer deploy's value, no op here, and Fn reads Param, which this segment changes.
+      // Sub's own walk passes Param (as this segment left it); Fn, walked from itself as on main, is
+      // no forward record, so its direct read of Param refuses.
+      const state = {
+        Sub: sub(['Topic', 'Fn']),
+        Topic: rec('t-1'),
+        Fn: fn('f-1', ['Param'], { properties: { FunctionName: 'f-1', Timeout: 15 } }),
+        Param: param(),
+      };
+      const operations = [topicOp([]), paramOp, ops[1]!];
+      expect(hit(state, [], operations, { newerIds: ['Sub', 'Topic', 'Fn'] })).toEqual({ reader: 'Fn', target: 'Param' });
+      // Not a reader of what nothing here changes, as on main.
+      expect(hit(state, [], [topicOp([]), ops[1]!], { newerIds: ['Sub', 'Topic', 'Fn'] })).toBeUndefined();
+    });
+  });
+
   it('ends on records as this segment left them that read each other', () => {
     const a: CompletedOperation = {
       logicalId: 'Topic',

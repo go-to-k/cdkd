@@ -269,38 +269,23 @@ export function newerReaderHit(args: {
   const walked = [...args.newerIds].filter(
     (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
   );
-  // A forward record, held, reads its dependencies as they are: one this segment's deploy wrote is
-  // read as a rollback of that deploy alone reads it, so it is walked through, never a hit (#9767).
-  // A record a newer deploy left otherwise, or a value not settled, is a hit as from any reader.
-  const relaxed = new Set(walked.filter(forwardResult));
-  const unowned = new Set(walked.filter((id) => !relaxed.has(id)));
-  // Past an acting dependency, where main's walk stopped refused, every read is followed.
-  const deep = new Set<string>();
-  const reachedFrom = new Map<string, string>();
-  const queue: string[] = [];
-  const enter = (dep: string, reader: string, isDeep: boolean): void => {
-    if (reachedFrom.has(dep)) return;
-    reachedFrom.set(dep, reader);
-    if (isDeep) {
-      relaxed.add(dep);
-      deep.add(dep);
-    }
-    queue.push(dep);
-  };
+  // As on main, a record refuses where it depends on an id this segment acts on. A forward record,
+  // held, reads what it depends on as it is (#9767): it refuses only where something it reads,
+  // directly or through what that reads, is acted on here and not proven as this segment's deploy
+  // left it. So it never refuses where main does not.
+  const depsOf = (id: string): string[] => stringDependencies(stateResources[id]?.dependencies);
   for (const id of walked.sort()) {
-    reachedFrom.set(id, id);
-    queue.push(id);
-  }
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    const reader = reachedFrom.get(id)!;
-    for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
-      if (dep === reader) continue;
-      if (acting.has(dep)) {
-        if (!relaxed.has(id) || !proven(dep)) return { reader, target: dep };
-        enter(dep, reader, true);
-      } else if (deep.has(id) || unowned.has(dep)) {
-        enter(dep, reader, deep.has(id));
+    const direct = depsOf(id).find((dep) => dep !== id && acting.has(dep));
+    if (direct === undefined) continue;
+    if (!forwardResult(id)) return { reader: id, target: direct };
+    const seen = new Set([id]);
+    const stack = [id];
+    while (stack.length > 0) {
+      for (const dep of depsOf(stack.pop()!)) {
+        if (seen.has(dep)) continue;
+        seen.add(dep);
+        if (acting.has(dep) && !proven(dep)) return { reader: id, target: dep };
+        stack.push(dep);
       }
     }
   }
