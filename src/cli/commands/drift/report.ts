@@ -138,6 +138,10 @@ export function reportPlanChangeLine(path: string, from: unknown, to: unknown): 
   return safeMsg`    ${reportIdent(path, IDENT_MAX_CODE_POINTS)}: ${reportPlanValue(from)} ${PLAN_ARROW} ${reportPlanValue(to)}\n`;
 }
 
+export function reportPlanRemovalLine(path: string, from: unknown): string {
+  return safeMsg`    ${reportIdent(path, IDENT_MAX_CODE_POINTS)}: ${reportPlanValue(from)} ${PLAN_ARROW} (property removed)\n`;
+}
+
 /** Covers look-alike arrows too, so no unquoted value can read as the separator. */
 const PLAN_ARROW_LIKE =
   /->|[\u2190-\u21FF\u2794-\u27BF\u27F0-\u27FF\u2900-\u297F\u2B00-\u2BFF\u{1F800}-\u{1F8FF}\uFFE9-\uFFEC]/u;

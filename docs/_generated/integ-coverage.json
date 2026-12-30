@@ -2238,6 +2238,7 @@
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-revert-readback-placeholders",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
@@ -2313,6 +2314,9 @@
           "literal"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-unapplied-update": [
           "l2"
         ],
         "drift-unread-properties": [
@@ -13153,6 +13157,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc",
@@ -13292,6 +13297,9 @@
         "drift-sibling-query-logging-archive-rule": [
           "l1",
           "literal"
+        ],
+        "drift-unapplied-update": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
