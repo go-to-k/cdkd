@@ -165,6 +165,8 @@ export class EmrClusterStack extends cdk.Stack {
             name: 'Core',
             ...(isAutoScaling && { autoScalingPolicy: NEVER_SCALES }),
           },
+          // Market is left out on purpose: EMR fills it in inside the list entry (#9815).
+          taskInstanceGroups: [{ instanceCount: 1, instanceType: 'm5.xlarge', name: 'Task' }],
         }),
         masterInstanceGroup: {
           instanceCount: 1,

@@ -11,7 +11,7 @@ import {
   withUnsettledItems,
   withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
-import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
+import { sentUnshownKeysOf, setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ownAliasItems } from '../../provisioning/cc-read-model-aliases.js';
@@ -38,7 +38,8 @@ import {
   sentValueUnheld,
 } from '../unsettled-convergence.js';
 import { holdsOther, type KeptMember, withKeptMembers } from '../kept-members.js';
-import { droppedMembersPath } from '../aws-filled-members.js';
+import { droppedMembersPath, type EarlierSides } from '../aws-filled-members.js';
+import { unreadKeyOf } from '../../provisioning/unread-keys.js';
 import type { OwnWriteSent } from './own-write-omissions.js';
 import { keptPositions } from '../../provisioning/kept-list-members.js';
 import {
@@ -46,6 +47,8 @@ import {
   sentTagsOnly,
   withoutUntouchedListEntries,
 } from './untouched-list-entries.js';
+
+type Bag = Record<string, unknown>;
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -115,6 +118,35 @@ export function changedComparableKeys(
     .sort();
 }
 
+/**
+ * Keys an earlier write left unshown and this one did not send, where the baseline is still the read
+ * taken after that write and AWS (`readback`, or nothing where it was not read) has moved on.
+ */
+function stillUnshownKeys(
+  prior: ResourceState | undefined,
+  record: ResourceState,
+  readback: Record<string, unknown> | undefined
+): string[] {
+  const same = (a: unknown, b: unknown): boolean => keyOrderFreeJson(a) === keyOrderFreeJson(b);
+  return [...sentUnshownKeysOf(prior)].filter((key) => {
+    const taken = prior?.observedProperties?.[key];
+    return (
+      record.properties?.[key] !== undefined &&
+      same(prior?.properties?.[key], record.properties[key]) &&
+      same(taken, record.observedProperties?.[key]) &&
+      (readback === undefined || !same(taken, readback[key]))
+    );
+  });
+}
+
+/** What to name where no read could be compared with what was sent. */
+export function unshownWithoutRead(
+  prior: ResourceState | undefined,
+  record: ResourceState
+): string[] {
+  return [...changedComparableKeys(prior, record), ...stillUnshownKeys(prior, record, undefined)];
+}
+
 interface StillShownKeys {
   /** AWS still shows the replaced value. */
   readonly proven: string[];
@@ -152,6 +184,14 @@ function notSentOf(
   );
 }
 
+/** For the read a settled record was deployed with: only AWS can have added a member there. */
+const NOTHING_EARLIER: EarlierSides = {
+  named: [],
+  before: undefined,
+  beforeRead: true,
+  unsettled: false,
+};
+
 interface SentReadback {
   provider: ResourceProvider;
   prior: ResourceState | undefined;
@@ -183,8 +223,30 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     // An unsettled key's update starts from the live read, so it may remove entries neither
     // template names.
     const liveStart = unsettledPropertiesOf(prior!);
+    const unread = new Set((prior!.unreadKeysAtCapture ?? []).map(unreadKeyOf));
+    const items = unsettledItemsOf(prior!);
+    const earlierOf = (key: string, only = (bag: Bag): Bag => bag): EarlierSides => ({
+      named: [only(previous)[key]],
+      before: prior!.observedProperties && only(prior!.observedProperties)[key],
+      beforeRead:
+        prior!.observedProperties !== undefined &&
+        prior!.observedCaptureMissed !== true &&
+        !unread.has(key),
+      unsettled: liveStart.has(key),
+      dropped: items.get(droppedMembersPath(key)),
+    });
     const shows = async (key: string): Promise<boolean> => {
-      if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
+      if (liveStart.has(key)) {
+        return !sentValueUnheld(
+          cmp,
+          key,
+          current,
+          sentCurrent,
+          readback,
+          undefined,
+          earlierOf(key)
+        );
+      }
       const only = isTagListKey(key)
         ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, OWN_TAGS, current[key]))
         : sentNestedTagsOnly(record.resourceType, key, previous, current, (holder, tags) =>
@@ -202,7 +264,9 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
         key,
         only(current),
         only(sentCurrent),
-        only(withoutUntouchedListEntries(record.resourceType, key, sentRead, previous, current))
+        only(withoutUntouchedListEntries(record.resourceType, key, sentRead, previous, current)),
+        undefined,
+        earlierOf(key, only)
       );
     };
     if (candidates.length > 0) {
@@ -216,7 +280,7 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       for (const key of candidates) {
         const proven = isAdded(previous, key)
           ? unrespellable(current[key], cmp.sentScalarTypes?.[key])
-          : !sentValueUnheld(cmp, key, held, sentHeld, before);
+          : !sentValueUnheld(cmp, key, held, sentHeld, before, undefined, NOTHING_EARLIER);
         const moved = calculateResourceDrift(
           cmp.canonical({ [key]: was![key] }),
           cmp.canonical({ [key]: now![key] }),
@@ -353,7 +417,7 @@ export async function markUnappliedSentKeys(
     return;
   }
   if (provider === undefined) {
-    setSentUnshownKeys(record, changedComparableKeys(prior, record));
+    setSentUnshownKeys(record, unshownWithoutRead(prior, record));
     return;
   }
   // The recorded mask positions are the read's.
@@ -369,7 +433,7 @@ export async function markUnappliedSentKeys(
     readback,
     tagsNotSent,
   });
-  setSentUnshownKeys(record, unshown);
+  setSentUnshownKeys(record, [...unshown, ...stillUnshownKeys(prior, record, readback)]);
   const waits = process.env['CDKD_NO_WAIT'] !== 'true';
   const asked = waits ? [...proven, ...possible] : possible;
   const moving =

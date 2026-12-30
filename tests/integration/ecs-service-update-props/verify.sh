@@ -948,6 +948,51 @@ if [ "${GOT}" != '[["FARGATE",6,0],["FARGATE_SPOT",0,0]]' ]; then
 fi
 echo "    OK: the re-declared strategy applied (${GOT})"
 
+echo "==> Phase 2m: move a Service Connect port, change it out of band, then cdkd drift --revert (#9815)"
+CONNECT_MODE="${DROP_MODE},cps-readd,connect"
+strategy_deploy "phase 2m (Service Connect on port 8080)" "${CONNECT_MODE}"
+strategy_deploy "phase 2m (port 8080 -> 8081)" "${CONNECT_MODE},connect-moved"
+CONNECT_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+CONNECT_SERVICE_NAME=$(jq -r '.outputs.ConnectServiceName // empty' <<<"${CONNECT_STATE}")
+CONNECT_RECORD=$(jq -c '[.resources | to_entries[] | select(.value.resourceType == "AWS::ECS::Service" and (.key | startswith("ConnectSvc"))) | .value] | if length == 1 then .[0] else {} end' <<<"${CONNECT_STATE}")
+CONNECT_FILLED=$(jq -c '[.properties, .observedProperties] | map(.ServiceConnectConfiguration.Services[0] | has("DiscoveryName"))' <<<"${CONNECT_RECORD}" 2>/dev/null || echo MISSING)
+if [ -z "${CONNECT_SERVICE_NAME}" ] || [ "${CONNECT_FILLED}" != "[false,true]" ]; then
+  echo "FAIL: #9815 premise: DiscoveryName in ConnectSvc's template and in ECS's read is ${CONNECT_FILLED}, expected [false,true] (service '${CONNECT_SERVICE_NAME}')" >&2
+  exit 1
+fi
+CONNECT_MARKS=$(jq -c '[.sentUnshownKeys // [], .unsettledProperties // []]' <<<"${CONNECT_RECORD}")
+if [ "${CONNECT_MARKS}" != "[[],[]]" ]; then
+  echo "FAIL: the port change ECS applied is recorded as not shown: ${CONNECT_MARKS} (#9815)" >&2
+  exit 1
+fi
+connect_live() {
+  aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${CONNECT_SERVICE_NAME}" --region "${REGION}" \
+    --query 'services[0].deployments[0].serviceConnectConfiguration' --output json
+}
+connect_port() {
+  connect_live | jq -r '.services[0].clientAliases[0].port'
+}
+CONNECT_OOB=$(connect_live | jq -c '.services[0].clientAliases[0].port = 8082')
+aws ecs update-service --cluster "${CLUSTER_NAME}" --service "${CONNECT_SERVICE_NAME}" --region "${REGION}" \
+  --service-connect-configuration "${CONNECT_OOB}" >/dev/null
+GOT=$(connect_port)
+if [ "${GOT}" != "8082" ]; then
+  echo "FAIL: the out-of-band port change did not land (${GOT}); the revert below would be vacuous" >&2
+  exit 1
+fi
+CONNECT_OUT_FILE=$(mktemp)
+CDKD_TEST_UPDATE="${CONNECT_MODE},connect-moved" node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CONNECT_OUT_FILE}" 2>&1 && CONNECT_RC=0 || CONNECT_RC=$?
+CONNECT_OUT=$(cat "${CONNECT_OUT_FILE}")
+rm -f "${CONNECT_OUT_FILE}"
+GOT=$(connect_port)
+if [ "${CONNECT_RC}" != "0" ] || [ "${GOT}" != "8081" ]; then
+  echo "FAIL: drift --revert exited ${CONNECT_RC} and the Service Connect port is ${GOT}, expected 0 and 8081 (#9815)" >&2
+  printf '%s\n' "${CONNECT_OUT}" | tail -40 >&2
+  exit 1
+fi
+echo "    OK: no mark after the port change, and drift --revert put the port back (${GOT})"
+
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -958,4 +1003,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); capacity provider strategy switch / change / drift revert / rollback / re-declare on a record without one force a new deployment (#7711); clean destroy)"
+echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); capacity provider strategy switch / change / drift revert / rollback / re-declare on a record without one force a new deployment (#7711); a Service Connect port is reverted over list entries ECS filled in (#9815); clean destroy)"

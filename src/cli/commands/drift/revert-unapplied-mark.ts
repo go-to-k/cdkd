@@ -14,6 +14,7 @@ import {
 } from '../../../state/unsettled-properties.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { deploySentKeys, sentUnshownDriftKeys } from './revert-deploy-sent.js';
+import { savedKeyIsSentAlias } from './saved-alias-write.js';
 import { noteResentRemovals } from './revert-resend-removal.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -174,10 +175,12 @@ export async function refuseUnappliedMarkChanges(
           ? []
           : stripUnappliedMarkChanges(o, await unappliedMarkKeys(record, provider));
       const resent = await noteResentRemovals(record, o, route);
-      const unshown = stripUnappliedMarkChanges(
-        o,
-        sentUnshownDriftKeys(record, o, provider).filter((key) => !resent.includes(key))
-      );
+      const noted: string[] = [];
+      for (const key of sentUnshownDriftKeys(record, o, provider)) {
+        if (resent.includes(key) || (await savedKeyIsSentAlias(record, key, provider))) continue;
+        noted.push(key);
+      }
+      const unshown = stripUnappliedMarkChanges(o, noted);
       // A pair canonicalizer may log; mask with the outcome's printing bag as detection does.
       const sent = stripUnappliedMarkChanges(
         o,

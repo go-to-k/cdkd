@@ -160,6 +160,11 @@ EMR clusters).
    1 -> 2 and adds `UnhealthyNodeReplacement: false`, both of which
    CloudFormation applies in place: the ClusterId must not change, the core
    group must read 2/2 `RUNNING` and the flag `False`.
+3d2. **Out-of-band `Instances` change after 3d** (issue #9815) — the template's
+   task group leaves out `Market`, which EMR fills in inside the list entry.
+   Assert the resize left no mark on the record, then switch
+   `UnhealthyNodeReplacement` out of band: `cdkd drift --revert` must put it
+   back instead of refusing.
 3e. **`UnhealthyNodeReplacement` removed** (issue #8006) —
    `CDKD_TEST_INSTANCES_REMOVAL=true` drops it while the core group stays at
    2. CloudFormation fails this removal; cdkd sends EMR's default: the

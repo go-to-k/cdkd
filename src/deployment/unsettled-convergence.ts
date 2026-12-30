@@ -39,8 +39,11 @@ import { withDeclaredShells, withoutForeignMembers, withSentMembers } from './se
 import {
   droppedMembers,
   droppedMembersPath,
+  type EarlierSides,
   withoutAwsFilledMembers,
+  withoutFilledInEntries,
 } from './aws-filled-members.js';
+import { foldedAsDrift } from './shown-spelling.js';
 import {
   type FailedPosition,
   failedPositions,
@@ -525,7 +528,9 @@ export function sentValueUnheld(
   desired: Record<string, unknown>,
   sentDesired: Record<string, unknown>,
   shown: Record<string, unknown>,
-  physicalId?: string
+  physicalId?: string,
+  /** Without it, a member only AWS shows inside a list entry counts as not sent. */
+  earlier?: EarlierSides
 ): boolean {
   let live = withoutServiceAddedEntries(cmp.resourceType, shown, desired);
   if (cmp.provider instanceof CloudControlProvider) {
@@ -549,16 +554,12 @@ export function sentValueUnheld(
   );
   if (verdict !== undefined) return !verdict;
   const sent = sentAsRead(cmp.resourceType, cmp.physicalId, sentDesired, live);
-  return (
+  const differs = (value: unknown, read: unknown): boolean =>
     calculateResourceDrift(
       cmp.canonical(
-        withoutUnreadWriteOnlyLeaves(
-          { [name]: sent[name] },
-          { [name]: live[name] },
-          cmp.writeOnlyPaths
-        )
+        withoutUnreadWriteOnlyLeaves({ [name]: value }, { [name]: read }, cmp.writeOnlyPaths)
       ),
-      cmp.canonical({ [name]: live[name] }),
+      cmp.canonical({ [name]: read }),
       {
         ignorePaths: cmp.ignorePaths,
         unorderedPaths: cmp.unorderedPaths,
@@ -569,8 +570,18 @@ export function sentValueUnheld(
         ...(cmp.physicalId !== undefined &&
           name !== 'TaskDefinition' && { ownArns: [cmp.physicalId] }),
       }
-    ).length > 0
-  );
+    ).length > 0;
+  if (!differs(sent[name], live[name])) return false;
+  if (earlier === undefined) return true;
+  const own = withoutFilledInEntries(live[name], sent[name], {
+    ...earlier,
+    declared: desired[name],
+  });
+  if (!differs(sent[name], own)) return false;
+  // What the fold for sending leaves out was still declared.
+  if (!isDeepStrictEqual(desired[name], sentDesired[name])) return true;
+  const folded = foldedAsDrift(cmp.provider, cmp.resourceType, name, sent[name], own, earlier);
+  return folded === undefined || differs(folded.sent[name], folded.shown[name]);
 }
 
 type SameValue = (a: unknown, b: unknown) => boolean;
@@ -746,6 +757,15 @@ async function keptAfterUpdate(
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const kept: string[] = [];
+    const earlierOf = (name: string): EarlierSides => ({
+      named: [args.recordedProperties, args.forwardProperties, ...(args.sent ?? [])].map(
+        (bag) => bag?.[name]
+      ),
+      before: (args.baseline?.observed ?? args.restoredObserved)?.[name],
+      beforeRead: true,
+      unsettled: true,
+      dropped: args.attemptedItems?.get(droppedMembersPath(name)),
+    });
     // AWS spells some values its own way for good (a policy principal), so also take what it
     // showed while the same value was deployed as proof.
     const shownAsBefore = (name: string): boolean => {
@@ -826,7 +846,7 @@ async function keptAfterUpdate(
         continue;
       }
       if (
-        sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId) &&
+        sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId, earlierOf(name)) &&
         !shownAsBefore(name)
       )
         kept.push(name);

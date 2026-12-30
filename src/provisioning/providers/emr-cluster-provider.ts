@@ -476,6 +476,13 @@ export class EMRClusterProvider implements ResourceProvider, DriftOnlyReadKeysSo
     return readUnsettled.call(this, physicalId, logicalId, resourceType, names, recordedProperties);
   }
 
+  canonicalizeUnsettledProperties(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withEbsFolded(withScalingPoliciesAsSent(properties));
+  }
+
   canonicalizeDriftPair(
     _resourceType: string,
     baseline: Record<string, unknown>,

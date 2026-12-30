@@ -36,6 +36,7 @@ const ENTRY_IDENTITIES = [
   'LifecycleHookName',
   'VolumeName',
   'SecretArn',
+  'PortName',
   'Name',
   'Key',
 ] as const;
@@ -168,4 +169,114 @@ export function withoutAwsFilledMembers(args: AwsFilledArgs): unknown {
     return out;
   };
   return walk(args.live, args.desired, args.previous, args.known, args.observed, '');
+}
+
+/** What says whether a member only AWS shows can be left over from before a write. */
+export interface EarlierSides {
+  /** Every earlier value cdkd recorded or sent for the property, `undefined` for none. */
+  readonly named: readonly unknown[];
+  /** What AWS showed before the write. */
+  readonly before: unknown;
+  /** Whether `before` was read: AWS may hold a value of a property no read showed. */
+  readonly beforeRead: boolean;
+  /**
+   * An earlier update of the property failed or was not seen applied, so `named` may lack one: only
+   * a member AWS already showed is its own then.
+   */
+  readonly unsettled: boolean;
+  /** The members of {@link droppedMembers}. */
+  readonly dropped?: ReadonlySet<string> | undefined;
+  /** The template's value, where the provider sends less of it. */
+  readonly declared?: unknown;
+}
+
+/**
+ * `shown` without the members of list entries that only AWS filled in, for comparing with `sent`. A
+ * list is compared whole, where a block is compared by the members `sent` names. A member an
+ * earlier value named, or one that may be, stays: AWS showing it says the write is not applied.
+ */
+export function withoutFilledInEntries(
+  shown: unknown,
+  sent: unknown,
+  sides: EarlierSides
+): unknown {
+  const dropped = [...(sides.dropped ?? [])];
+  if (dropped.some((path) => path === DROPPED_WHOLE || !isUsableAttemptedName(path))) return shown;
+  const isDropped = (path: string): boolean =>
+    dropped.some((at) => path === at || path.startsWith(`${at}/`) || at.startsWith(`${path}/`));
+  // Every value a side may hold for the entry: without a pair, any entry of its list can be it.
+  const entriesOf = (entry: unknown, siblings: readonly unknown[], lists: readonly unknown[]) =>
+    lists.flatMap((list) => {
+      if (!Array.isArray(list)) return [list];
+      const same = sameEntryOf(entry, siblings, list);
+      return same === undefined ? (list as unknown[]) : [same];
+    });
+  const membersOf = (bags: readonly unknown[], key: string): unknown[] =>
+    defined(bags.map((bag) => (isBag(bag) ? memberOf(bag, key) : bag)));
+  const isFilled = (
+    value: unknown,
+    key: string,
+    named: readonly unknown[],
+    before: readonly unknown[],
+    declared: readonly unknown[],
+    path: string
+  ): boolean => {
+    if (membersOf(declared, key).length > 0) return false;
+    // A side kept as a mask or a reference does not say which members it named.
+    if (isDropped(path) || membersOf(named, key).length > 0) return false;
+    const wasShown = membersOf(before, key).some(
+      (was) => policyContentKey(was) === policyContentKey(value)
+    );
+    if (sides.unsettled) return named.length > 0 && wasShown;
+    return named.length > 0 || (sides.beforeRead && !wasShown);
+  };
+  const walk = (
+    held: unknown,
+    want: unknown,
+    named: readonly unknown[],
+    before: readonly unknown[],
+    declared: readonly unknown[],
+    at: string,
+    inEntry: boolean
+  ): unknown => {
+    if (Array.isArray(held)) {
+      if (!Array.isArray(want)) return held;
+      return (held as unknown[]).map((entry, i) => {
+        const own = sameEntryOf(entry, held, want) ?? (want.length === held.length && want[i]);
+        if (typeof entry !== 'object' || typeof own !== 'object') return entry;
+        const of = (lists: readonly unknown[]): unknown[] => entriesOf(entry, held, lists);
+        return walk(entry, own, of(named), of(before), of(declared), `${at}/-`, true);
+      });
+    }
+    if (!isBag(held) || !isBag(want)) return held;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(held)) {
+      const path = memberPath(at, key);
+      const wanted = memberOf(want, key);
+      if (wanted !== undefined) {
+        const next = walk(
+          value,
+          wanted,
+          membersOf(named, key),
+          membersOf(before, key),
+          membersOf(declared, key),
+          path,
+          inEntry
+        );
+        defineOwnKey(out, key, next);
+      } else if (!inEntry || !isFilled(value, key, named, before, declared, path)) {
+        defineOwnKey(out, key, value);
+      }
+    }
+    return out;
+  };
+  return walk(
+    shown,
+    sent,
+    defined(sides.named),
+    defined([sides.before]),
+    defined([sides.declared]),
+    '',
+    false
+  );
 }
