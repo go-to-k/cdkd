@@ -31,11 +31,27 @@ export type RestoredMoves = Record<string, Record<string, string>>;
 
 export type HeldCopies = Record<string, string[]>;
 
+/**
+ * One reversal's re-create: the id it re-created from, the id it made, the identity the
+ * create returned and the identity of the copy it re-created. A hint: an older op acts on it only
+ * when a live read of `to` answers `identity`.
+ */
+export interface RecreatedLink {
+  from: string;
+  to: string;
+  identity?: string;
+  replacedIdentity?: string;
+}
+
+/** By logical id. Unioned, never overwritten: two links from one id are two hops. */
+export type RecreatedLinks = Record<string, RecreatedLink[]>;
+
 /** By logical id, the digest of the record a rollback put back (`restoredFingerprint`). */
 export type RestoredRecords = Record<string, string>;
 
 export interface JournalEvidence {
   recreatedCopies?: RestoredMoves;
+  recreatedLinks?: RecreatedLinks;
   heldCopies?: HeldCopies;
   /** Replaces the segment's own, `{}` included. */
   leftCopies?: HeldCopies;
@@ -79,6 +95,8 @@ export interface RollbackJournalSegment {
    * records the copy, and carried onto the older segment by the pop like `restoredMoves`.
    */
   recreatedCopies?: RestoredMoves;
+  /** `recreatedCopies` with identities, self-links included; an older cdkd ignores it. */
+  recreatedLinks?: RecreatedLinks;
   /**
    * By logical id, copies a newer segment's op left in the record on its new copy (its reversal
    * held, kept or left behind): no op of this segment or an older one takes one for its own, as ids
@@ -745,6 +763,13 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         );
       }
     }
+    const links = seg['recreatedLinks'];
+    if (links !== undefined && !isRecreatedLinks(links)) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].recreatedLinks must map logical ids to arrays of {from, to, identity?, replacedIdentity?} strings when present.`
+      );
+    }
     for (const field of ['heldCopies', 'leftCopies'] as const) {
       const heldCopies = seg[field];
       if (
@@ -934,4 +959,28 @@ export function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
     Object.entries(h).flatMap(([id, c]) => c.map((x) => JSON.stringify([id, x])));
   const [x, y] = [new Set(ids(a)), new Set(ids(b))];
   return x.size === y.size && [...x].every((k) => y.has(k));
+}
+
+function isRecreatedLinks(value: unknown): value is RecreatedLinks {
+  const text = (v: unknown): boolean => typeof v === 'string' && v !== '';
+  const optional = (v: unknown): boolean => v === undefined || text(v);
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([logicalId, list]: [string, unknown]) =>
+        safeMoveKey(logicalId) &&
+        Array.isArray(list) &&
+        list.every(
+          (link: unknown) =>
+            link !== null &&
+            typeof link === 'object' &&
+            text((link as RecreatedLink).from) &&
+            text((link as RecreatedLink).to) &&
+            optional((link as RecreatedLink).identity) &&
+            optional((link as RecreatedLink).replacedIdentity)
+        )
+    )
+  );
 }

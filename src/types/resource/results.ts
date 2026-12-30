@@ -22,6 +22,8 @@ export interface ResourceCreateResult
   extends EffectivePropertiesResult, NoEchoAttributesResult, SentTopLevelKeysResult {
   physicalId: string;
   attributes?: Record<string, unknown>;
+  /** What AWS assigned this incarnation: new on every re-create of the name, kept by updates. */
+  copyIdentity?: string | undefined;
 }
 
 /**

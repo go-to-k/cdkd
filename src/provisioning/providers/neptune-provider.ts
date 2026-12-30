@@ -35,6 +35,7 @@ import {
   isNotFoundError,
   isSameResource,
   resourceIdentity,
+  recreatedCopyIdentity,
   readDbResourceIdIfExists,
 } from './neptune/core.js';
 import {
@@ -537,6 +538,14 @@ export class NeptuneProvider implements ResourceProvider {
     context: { expectedRegion: string }
   ): Promise<string | ResourceNotFound | undefined> {
     return resourceIdentity.call(this, physicalId, resourceType, context);
+  }
+
+  recreatedCopyIdentity(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<string | ResourceNotFound | undefined> {
+    return recreatedCopyIdentity.call(this, physicalId, resourceType, context);
   }
 
   readDbResourceIdIfExists(

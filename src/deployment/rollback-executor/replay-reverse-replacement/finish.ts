@@ -50,6 +50,7 @@ import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { noteRecreatedRecord } from '../replay-delete-marks.js';
+import { recreatedLinkIdentities } from '../recreated-copy-vouch.js';
 import { noteNewCopyKept, noteOldCopyRecreated } from '../reversal-stamp.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
@@ -220,6 +221,7 @@ export async function finishReverseReplacement(
     fromId: prev.physicalId,
     createdId: createResult.physicalId,
     replacedId: current.physicalId,
+    ...recreatedLinkIdentities(oldType, createResult, prev),
   });
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(stateResources[op.logicalId]!),

@@ -300,6 +300,8 @@ export interface RollbackPlanItem extends PlannedRoute {
   keptNewKeyCommand?: string;
   /** Readers whose revert is refused for the new key's secret: the new key stays the record. */
   keyStaysForReaders?: string[];
+  /** Only a live identity read when the run reaches it decides this op. */
+  checkedAtRunTime?: true;
 }
 
 /**

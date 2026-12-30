@@ -3,6 +3,7 @@
  * through other newer records, which of this segment's ops own them, and which delete a copy.
  */
 import { restoredFingerprint } from '../../../src/state/newer-ids.js';
+import { verifyCarriedCopies } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   previewNestedChildRevert,
@@ -22,6 +23,16 @@ import {
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
+
+// Topics stand in for a type with an identity a re-run reads (#9741).
+vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/recorded-identity-attributes.js')>();
+  return {
+    ...actual,
+    RECREATED_COPY_IDENTITY_TYPES: { ...actual.RECREATED_COPY_IDENTITY_TYPES, 'AWS::SNS::Topic': 'test' },
+  };
+});
 
 const TYPE = 'AWS::SNS::Topic';
 const CR = 'Custom::Thing';
@@ -115,6 +126,11 @@ describe('newerReaderHit: the walk (#9400)', () => {
 
 /** A newer replay's re-create of T's old copy, saved in the journal (#9446). */
 const RECREATED_T = { T: { 't-0': 't-new' } };
+/** The same re-create with the identity its create returned, which the run reads again (#9741). */
+const LINKED_T = {
+  recreatedCopies: RECREATED_T,
+  recreatedLinks: { T: [{ from: 't-0', to: 't-new', identity: 'incarnation-t' }] },
+};
 /** The newer segment's own copy of T, since replaced: the record's t-new is no copy of its (#9446). */
 const T_R0 = 't-r0';
 
@@ -131,7 +147,7 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
     expect(hit([readopt], { A: rec('a-new'), ...t }, ['T'])).toEqual({ reader: 'T', target: 'A' });
   });
 
-  it("classifies as the run does: a CREATE the newest replay re-created under a moved id", () => {
+  it("classifies as the run does: a CREATE the newest replay re-created under a moved id", async () => {
     // S1 created A as a-1; S3's replay re-created it as a-3 and noted the move.
     const createA = op('A', {
       changeType: 'CREATE',
@@ -139,7 +155,12 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
       properties: { DisplayName: 'a-3' },
     });
     const moves: RevisionMoves = new Map([['A', new Map([['a-1', 'a-3']])]]);
-    addRecreatedCopies(moves, { A: { 'a-1': 'a-3' } });
+    addRecreatedCopies(
+      moves,
+      { A: { 'a-1': 'a-3' } },
+      { A: [{ from: 'a-1', to: 'a-3', identity: 'incarnation-a' }] }
+    );
+    await verifyCarriedCopies(moves, [createA], { A: rec('a-3') }, async () => 'incarnation-a');
     expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
       reader: 'T',
       target: 'A',
@@ -480,7 +501,9 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
     const plan = async (carried: Record<string, unknown>) =>
       (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
     const restoredMoves = { X: { 'x-old': 'x-moved' } };
-    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).not.toContain('REFUSED');
+    expect(await plan({ restoredMoves, ...LINKED_T })).not.toContain('REFUSED');
+    // An older cdkd's link has no identity: the run skips it, and so does the plan (#9741).
+    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).toContain('REFUSED');
     // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
     expect(await plan({ restoredMoves })).toContain('REFUSED');
     expect(await plan({})).toContain('REFUSED');
@@ -665,7 +688,7 @@ describe("a nested child's plan shares its moves across parent segments, as its 
         segments: [
           seg('r1', [reverseA, sameModuloMove]),
           seg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
-          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, recreatedCopies: RECREATED_T }),
+          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, ...LINKED_T }),
         ],
       }),
     };
@@ -761,7 +784,7 @@ describe("the parent's plan hands each child's moves from one parent segment to 
               childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
               childSeg('r2', [], {
                 restoredMoves: { X: { 'x-old': 'x-moved' } },
-                recreatedCopies: RECREATED_T,
+                ...LINKED_T,
               }),
             ],
           }),

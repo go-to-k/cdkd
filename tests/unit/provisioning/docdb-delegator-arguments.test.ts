@@ -101,6 +101,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['describeDBInstance', 'wait', 'describeDBInstance', 1],
   ['isSameResource', 'core', 'isSameResource', 4],
   ['resourceIdentity', 'core', 'resourceIdentity', 3],
+  ['recreatedCopyIdentity', 'core', 'recreatedCopyIdentity', 3],
   ['readDbResourceIdIfExists', 'core', 'readDbResourceIdIfExists', 2],
   ['waitForMemberAfterClusterChange', 'wait', 'waitForMemberAfterClusterChange', 5],
   ['requireClusterWhileWaiting', 'wait', 'requireClusterWhileWaiting', 3],

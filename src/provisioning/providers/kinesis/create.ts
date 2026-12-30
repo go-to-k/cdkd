@@ -32,6 +32,7 @@ import {
   type ShardLevelMetricsRead,
 } from './shared.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 
 export interface KinesisCreatePreflight {
   mask: MaskerFn;
@@ -304,6 +305,7 @@ export async function create(
       attributes: {
         ...streamAttributes(settled.summary),
       },
+      copyIdentity: identityTimestamp(settled.summary?.StreamCreationTimestamp),
       ...this.effectiveMetricsProperties(properties, desiredMetrics),
     };
   } catch (error) {

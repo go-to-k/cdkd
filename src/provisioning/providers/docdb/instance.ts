@@ -119,6 +119,7 @@ export async function createDBInstance(
     return {
       physicalId: dbInstanceIdentifier,
       attributes: instanceAttributes(described),
+      copyIdentity: createdResourceId || undefined,
     };
   } catch (error) {
     const thrown =

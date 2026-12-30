@@ -72,6 +72,9 @@ BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-updat
 # held-copies/CdkdHeldCopies.tla (#9446): recurring ids and held copies.
 CI_CONFIGS="$CI_CONFIGS held-copies/H-9446-reuse held-copies/H-9446-reuseheld held-copies/H-9446-sameid held-copies/H-9446-sameidrev held-copies/H-9446-named held-copies/H-9446-unique held-copies/H-9446-preview held-copies/H-9446-stale held-copies/H-9446-orphan held-copies/H-9446-planheld held-copies/H-9446-runtime held-copies/H-9446-target"
 BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/S-9446-sameid-prefix:HeldStays held-copies/S-9446-memory-prefix:HeldStays held-copies/S-9446-preview-prefix:PreviewAgrees held-copies/S-9446-stale-prefix:PreviewAgrees held-copies/S-9446-orphan-prefix:HeldStays held-copies/S-9446-planheld-prefix:PreviewAgrees held-copies/S-9446-runtime-prefix:PreviewCovers held-copies/S-9446-target-prefix:SavedOnOwn held-copies/S-9446-overmark-prefix:Reverted held-copies/S-9446-forwardonly-prefix:HeldStays"
+# live-identity/CdkdLiveIdentity.tla (#9741, #9445): a carried re-create link acts only on a live identity match.
+CI_CONFIGS="$CI_CONFIGS live-identity/LI-9741"
+BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
@@ -406,6 +409,7 @@ module_for() {
     segments) echo CdkdSegments.tla ;;
     stale-update) echo CdkdStaleUpdate.tla ;;
     held-copies) echo CdkdHeldCopies.tla ;;
+    live-identity) echo CdkdLiveIdentity.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;

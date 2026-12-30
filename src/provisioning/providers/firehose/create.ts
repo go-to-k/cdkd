@@ -20,6 +20,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import { isReadableTagList } from './shared.js';
 import { mapMskSourceConfiguration } from './describe-to-cfn.js';
 
@@ -375,7 +376,7 @@ export async function create(
     this.logger.debug(`Successfully created Firehose delivery stream ${logicalId}: ${physicalId}`);
 
     // SubscriptionFilter and other dependents fail while the stream is still CREATING.
-    await this.waitForActive(
+    const active = await this.waitForActive(
       physicalId,
       logicalId,
       resourceType,
@@ -387,6 +388,7 @@ export async function create(
       attributes: {
         Arn: arn,
       },
+      copyIdentity: identityTimestamp(active?.CreateTimestamp),
     };
   } catch (error) {
     const thrown =

@@ -10,6 +10,9 @@ import {
   GetWorkflowCommand,
   type GlueClient,
 } from '@aws-sdk/client-glue';
+import type { ResourceNotFound } from '../../../types/resource.js';
+import { readCopyIdentityInRegion } from '../../recreated-copy-identity.js';
+import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import { refuseExistingOutsideStack } from '../../foreign-create-holder.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
@@ -54,6 +57,32 @@ export const securityConfigurationReadResourceAbsence = nameKeyedAbsence(
     (await client.send(new GetSecurityConfigurationCommand({ Name: name }))).SecurityConfiguration
       ?.Name
 );
+export function securityConfigurationCopyIdentity(
+  this: { getClient(): GlueClient },
+  physicalId: string,
+  resourceType: string,
+  context: { expectedRegion: string; signal?: AbortSignal }
+): Promise<string | ResourceNotFound | undefined> {
+  if (
+    resourceType !== 'AWS::Glue::SecurityConfiguration' ||
+    !physicalId ||
+    physicalId.startsWith('arn:')
+  ) {
+    return Promise.resolve(undefined);
+  }
+  const client = this.getClient();
+  return readCopyIdentityInRegion(
+    client,
+    context,
+    async (options) => {
+      const found = (
+        await client.send(new GetSecurityConfigurationCommand({ Name: physicalId }), options)
+      ).SecurityConfiguration;
+      return found?.Name === physicalId ? identityTimestamp(found.CreatedTimeStamp) : undefined;
+    },
+    (error) => errorNamed(error, 'EntityNotFoundException')
+  );
+}
 const readTriggerName: NameRead = async (client, name) =>
   (await client.send(new GetTriggerCommand({ Name: name }))).Trigger?.Name;
 export const triggerReadResourceAbsence = nameKeyedAbsence('AWS::Glue::Trigger', readTriggerName);

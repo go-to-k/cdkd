@@ -8,6 +8,8 @@ import {
   type FunctionUrlAuthType,
   type InvokeMode,
 } from '@aws-sdk/client-lambda';
+import { readCopyIdentityInRegion } from '../recreated-copy-identity.js';
+import { identityTimestamp } from '../../deployment/recorded-identity-attributes.js';
 import { readAbsenceInRegion } from '../resource-absence.js';
 import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
@@ -193,6 +195,7 @@ export class LambdaUrlProvider implements ResourceProvider {
           FunctionUrl: functionUrl,
           FunctionArn: functionArn,
         },
+        copyIdentity: urlCreationIdentity(response.CreationTime),
       };
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;
@@ -547,4 +550,33 @@ export class LambdaUrlProvider implements ResourceProvider {
       isResourceNotFound
     );
   }
+
+  recreatedCopyIdentity(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string; signal?: AbortSignal }
+  ): Promise<string | ResourceNotFound | undefined> {
+    if (resourceType !== 'AWS::Lambda::Url') return Promise.resolve(undefined);
+    const fnArn = /^function:[A-Za-z0-9_-]+(?::[A-Za-z0-9$_-]+)?$/;
+    if (!arnInRegion(physicalId, 'lambda', context.expectedRegion, fnArn)) {
+      return Promise.resolve(undefined);
+    }
+    const client = this.lambdaClient;
+    return readCopyIdentityInRegion(
+      client,
+      context,
+      async (options) => {
+        const resp = await client.send(
+          new GetFunctionUrlConfigCommand({ FunctionName: physicalId }),
+          options
+        );
+        return urlCreationIdentity(resp.CreationTime);
+      },
+      isResourceNotFound
+    );
+  }
+}
+
+function urlCreationIdentity(creationTime: string | undefined): string | undefined {
+  return creationTime === undefined ? undefined : identityTimestamp(new Date(creationTime));
 }

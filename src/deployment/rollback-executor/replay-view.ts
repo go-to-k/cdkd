@@ -9,12 +9,16 @@ import type { CompletedOperation } from './types.js';
  */
 export function replayRunView(
   revisionMoves: RevisionMoves,
-  listedCopies: () => readonly SupersededResourceRecord[]
+  listedCopies: () => readonly SupersededResourceRecord[],
+  preview = false
 ): ReplayMoves {
-  return replayMovesOf(revisionMoves, () =>
-    listedCopies()
-      .map((entry) => entry?.state?.physicalId)
-      .filter((id): id is string => typeof id === 'string')
+  return replayMovesOf(
+    revisionMoves,
+    () =>
+      listedCopies()
+        .map((entry) => entry?.state?.physicalId)
+        .filter((id): id is string => typeof id === 'string'),
+    preview
   );
 }
 

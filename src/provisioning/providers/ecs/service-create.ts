@@ -1,4 +1,5 @@
 import type { ECSProvider } from '../ecs-provider.js';
+import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import {
   ECSClient,
   CreateServiceCommand,
@@ -305,6 +306,7 @@ export async function createService(
             ServiceArn: service.serviceArn,
             Name: service.serviceName,
           },
+          copyIdentity: identityTimestamp(service.createdAt),
         };
       }
       const unassumed = await unassumedRolesOf.call(
@@ -378,6 +380,7 @@ export async function createService(
         ServiceArn: service.serviceArn,
         Name: service.serviceName,
       },
+      copyIdentity: identityTimestamp(service.createdAt),
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

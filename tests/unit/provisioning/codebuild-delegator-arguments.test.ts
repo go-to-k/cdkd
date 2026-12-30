@@ -50,6 +50,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['delete', del, 'deleteImpl', 5],
   ['readCurrentState', readState, 'readCurrentState', 5],
   ['readResourceAbsence', readState, 'readResourceAbsence', 3],
+  ['recreatedCopyIdentity', readState, 'recreatedCopyIdentity', 3],
   ['import', readState, 'importImpl', 1],
 ];
 

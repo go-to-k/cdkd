@@ -1,0 +1,212 @@
+------------------------- MODULE CdkdLiveIdentity -------------------------
+(* #9741, #9445: a rollback re-run acting on a re-create link.  One logical
+   id L; its oldest journal segment's op (a CREATE, a replacement or an
+   in-place update) has its own copy, incarnation 1 at id P0.  Newer
+   segments' reversals re-create copies of what the record held, and each
+   writes a link {from, to, ident, repl}: the id it re-created from, the id
+   it made, the identity the create returned (`ident`) and the identity of
+   the copy it re-created (`repl`, from the op's previousState).  The
+   journal keeps one link per `from` (`recreatedCopies[L][from]`), so a
+   later link overwrites an earlier one.
+
+   Ids recur: anyone may delete a copy and create a new incarnation under a
+   freed id, between runs (`liveInc`: the incarnation AWS holds at an id,
+   new on every create).  The older op acts on the copy its record names
+   only when a path of links leads from its own id to it, and the path
+   vouches (`vouches` in recreated-copy-vouch.ts):
+     - a link this run wrote is trusted (the copy is the run's own create);
+     - a carried link's last hop is checked by one live read: the identity
+       AWS answers for the record's id equals the link's `ident`
+       (`LiveCheck`; `CompareRecord` compares the record's saved identity
+       instead);
+     - each hop's `repl` equals the previous hop's `ident` (`ChainCheck`).
+   A path that does not vouch skips with a warning: nothing acts.
+
+   Assumed (the code paths these stand for are outside the link arm):
+     - nothing reuses an id within one run (a reuse inside the seconds
+       between the read and the act is the residual risk the bounded read
+       accepts);
+     - the record never returns to P0 under another incarnation: a record
+       on the op's own id is the same-id arm, which acts by id as on main;
+     - an AWS-minted id is never reused, so a link to one acts with no
+       read: not modelled.
+
+   Ghost: `par[n]` is the incarnation a rollback re-create n stands in for.
+   NoStaleAct: whatever the op acts on descends through `par` from its own
+   copy, incarnation 1.  NeverActs and NeverActsCarried (witnesses) say
+   no act, and no act on a carried link, happens. *)
+EXTENDS Naturals, FiniteSets, Sequences
+
+CONSTANTS LiveCheck, CompareRecord, ChainCheck,
+          MaxInc, MaxRev, MaxEnv, MaxDeploys, MaxRuns
+
+Ids == 1..3
+P0 == 1
+None == 0
+Incs == 1..MaxInc
+
+VARIABLES liveInc, nextInc, par, rec, hist, journal, own, running,
+          runs, revs, envs, deploys, acted, carried, done
+
+vars == <<liveInc, nextInc, par, rec, hist, journal, own, running,
+          runs, revs, envs, deploys, acted, carried, done>>
+
+Link == [from : Ids, to : Ids, ident : Incs, repl : Incs]
+
+TypeOK ==
+  /\ liveInc \in [Ids -> 0..MaxInc]
+  /\ nextInc \in 1..(MaxInc + 1)
+  /\ par \in [Incs -> 0..MaxInc]
+  /\ rec \in (Ids \X Incs) \cup {<<None, None>>}
+  /\ hist \subseteq Ids \X Incs
+  /\ journal \subseteq Link
+  /\ own \subseteq Link
+  /\ running \in BOOLEAN
+  /\ acted \subseteq Incs
+  /\ done \in BOOLEAN
+
+Init ==
+  /\ liveInc = [p \in Ids |-> IF p = P0 THEN 1 ELSE None]
+  /\ nextInc = 2
+  /\ par = [n \in Incs |-> None]
+  /\ rec = <<P0, 1>>
+  /\ hist = {<<P0, 1>>}
+  /\ journal = {}
+  /\ own = {}
+  /\ running = FALSE
+  /\ runs = 0 /\ revs = 0 /\ envs = 0 /\ deploys = 0
+  /\ acted = {}
+  /\ carried = FALSE
+  /\ done = FALSE
+
+Fresh == nextInc <= MaxInc
+
+\* The journal keeps one link per `from`.
+Put(j, l) == {k \in j : k.from # l.from} \cup {l}
+
+(* A newer deploy (journaled before the rollback): the record moves to a
+   copy it creates under a free id other than P0. *)
+Deploy ==
+  /\ ~running /\ runs = 0 /\ deploys < MaxDeploys /\ Fresh
+  /\ \E q \in Ids \ {P0} :
+       /\ liveInc[q] = None
+       /\ liveInc' = [liveInc EXCEPT ![q] = nextInc]
+       /\ rec' = <<q, nextInc>>
+       /\ hist' = hist \cup {<<q, nextInc>>}
+  /\ nextInc' = nextInc + 1
+  /\ deploys' = deploys + 1
+  /\ UNCHANGED <<par, journal, own, running, runs, revs, envs, acted, carried, done>>
+
+(* Anyone, between runs: delete what an id holds, or create a new
+   incarnation under a free id. *)
+EnvDelete ==
+  /\ ~running /\ envs < MaxEnv
+  /\ \E p \in Ids : liveInc[p] # None /\ liveInc' = [liveInc EXCEPT ![p] = None]
+  /\ envs' = envs + 1
+  /\ UNCHANGED <<nextInc, par, rec, hist, journal, own, running, runs, revs,
+                 deploys, acted, carried, done>>
+
+EnvCreate ==
+  /\ ~running /\ envs < MaxEnv /\ Fresh
+  /\ \E p \in Ids : liveInc[p] = None /\ liveInc' = [liveInc EXCEPT ![p] = nextInc]
+  /\ nextInc' = nextInc + 1
+  /\ envs' = envs + 1
+  /\ UNCHANGED <<par, rec, hist, journal, own, running, runs, revs, deploys,
+                 acted, carried, done>>
+
+StartRun ==
+  /\ ~running /\ ~done /\ runs < MaxRuns
+  /\ running' = TRUE /\ runs' = runs + 1 /\ own' = {}
+  /\ UNCHANGED <<liveInc, nextInc, par, rec, hist, journal, revs, envs,
+                 deploys, acted, carried, done>>
+
+(* A kill, or the run's end: in-run evidence is memory only. *)
+Stop ==
+  /\ running
+  /\ running' = FALSE /\ own' = {}
+  /\ UNCHANGED <<liveInc, nextInc, par, rec, hist, journal, runs, revs, envs,
+                 deploys, acted, carried, done>>
+
+(* A newer segment's reversal re-creates a copy the record held, F, as a new
+   incarnation under a free id.  Its link PUT may be lost, and its state
+   save may be lost (a kill follows). *)
+Reverse ==
+  /\ running /\ revs < MaxRev /\ Fresh
+  /\ \E f \in hist, t \in Ids, linkLands \in BOOLEAN, saveLands \in BOOLEAN :
+       /\ f # rec
+       /\ liveInc[t] = None
+       /\ t # f[1] /\ t # P0
+       /\ LET l == [from |-> f[1], to |-> t, ident |-> nextInc, repl |-> f[2]]
+          IN /\ liveInc' = [liveInc EXCEPT ![t] = nextInc]
+             /\ par' = [par EXCEPT ![nextInc] = f[2]]
+             /\ journal' = IF linkLands THEN Put(journal, l) ELSE journal
+             /\ IF saveLands
+                  THEN /\ rec' = <<t, nextInc>>
+                       /\ hist' = hist \cup {<<t, nextInc>>}
+                       /\ own' = own \cup {l}
+                       /\ running' = TRUE
+                  ELSE /\ UNCHANGED <<rec, hist>>
+                       /\ own' = {}
+                       /\ running' = FALSE
+  /\ nextInc' = nextInc + 1
+  /\ revs' = revs + 1
+  /\ UNCHANGED <<runs, envs, deploys, acted, carried, done>>
+
+Links == own \cup journal
+
+\* A path of links from P0 to the record's id, as a sequence (no id twice).
+Paths ==
+  { s \in UNION { [1..n -> Links] : n \in 1..3 } :
+      /\ s[1].from = P0
+      /\ s[Len(s)].to = rec[1]
+      /\ \A i \in 1..(Len(s) - 1) : s[i + 1].from = s[i].to
+      /\ \A i, j \in 1..Len(s) : i # j => s[i].to # s[j].to }
+
+LastVouches(s) ==
+  LET l == s[Len(s)] IN
+    \/ l \in own
+    \/ ~LiveCheck
+    \/ (CompareRecord /\ l.ident = rec[2])
+    \/ (~CompareRecord /\ l.ident = liveInc[rec[1]])
+
+ChainVouches(s) ==
+  ~ChainCheck \/ \A i \in 1..(Len(s) - 1) : s[i + 1].repl = s[i].ident
+
+Vouches(s) == LastVouches(s) /\ ChainVouches(s)
+
+(* The older op acts on the copy the record names (deletes it, reverses the
+   replacement or reverts it in place).  Its state save may be lost: the
+   record still names the id, and a re-run may act again. *)
+Act ==
+  /\ running /\ rec[1] # None /\ rec[1] # P0
+  /\ \E s \in Paths :
+       /\ Vouches(s)
+       /\ liveInc[rec[1]] # None
+       /\ acted' = acted \cup {liveInc[rec[1]]}
+       /\ carried' = (carried \/ s[Len(s)] \notin own)
+       /\ liveInc' = [liveInc EXCEPT ![rec[1]] = None]
+       /\ \E saveLands \in BOOLEAN :
+            IF saveLands
+              THEN /\ rec' = <<None, None>> /\ done' = TRUE /\ running' = FALSE
+                   /\ own' = {}
+              ELSE /\ UNCHANGED <<rec, done>> /\ running' = FALSE /\ own' = {}
+  /\ UNCHANGED <<nextInc, par, hist, journal, runs, revs, envs, deploys>>
+
+Next == Deploy \/ EnvDelete \/ EnvCreate \/ StartRun \/ Stop \/ Reverse \/ Act
+
+Spec == Init /\ [][Next]_vars
+
+RECURSIVE DescendsFrom1(_, _)
+DescendsFrom1(n, k) ==
+  IF n = 1 THEN TRUE
+  ELSE IF k = 0 \/ n = None THEN FALSE
+  ELSE IF par[n] = None THEN FALSE
+  ELSE DescendsFrom1(par[n], k - 1)
+
+NoStaleAct == \A n \in acted : DescendsFrom1(n, MaxInc)
+
+NeverActs == acted = {}
+
+\* A witness: an act on a link an earlier run wrote is reachable.
+NeverActsCarried == ~carried
+=============================================================================

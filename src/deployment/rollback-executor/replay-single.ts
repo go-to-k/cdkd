@@ -1,5 +1,8 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import type { ReplayMoves } from './plan/classify.js';
+import { heldByAnother, type ReplayMoves } from './plan/classify.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { linkFroms } from './recreated-copy-vouch.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -169,6 +172,22 @@ export async function replaySingle(
           );
           return;
         }
+        const why =
+          current === undefined
+            ? undefined
+            : recreatedSkipCause(movedView, op, current, stateResources);
+        if (current !== undefined && why !== undefined) {
+          const next = safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is that copy, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`;
+          logger.warn(
+            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, which an earlier run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
+          );
+          recordRollbackSkip(
+            scope,
+            op,
+            safeMsg`Its record holds a copy an earlier run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
+          );
+          return;
+        }
         logger.warn(
           `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
             `(replaced by a later attempt); manual attention may be required`
@@ -288,4 +307,23 @@ export async function replaySingle(
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
   }
+}
+
+/** Why a skip leaves a copy a re-create link names; undefined: the generic line. */
+function recreatedSkipCause(
+  moves: ReplayMoves | undefined,
+  op: CompletedOperation,
+  current: ResourceState,
+  stateResources: Record<string, ResourceState>
+): string | undefined {
+  const froms = linkFroms(op).filter((from) => from !== current.physicalId);
+  if (!froms.some((from) => moves?.linkNames?.(op.logicalId, from, current.physicalId) === true)) {
+    return undefined;
+  }
+  if (froms.some((from) => moves?.recreatedFrom?.(op.logicalId, from, current) === true)) {
+    return heldByAnother(stateResources, op.logicalId, current)
+      ? 'another resource of the stack records the same id'
+      : undefined;
+  }
+  return 'AWS did not confirm the id still names that copy (ids are reused)';
 }

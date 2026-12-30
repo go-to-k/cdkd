@@ -141,6 +141,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     );
     const hitBy = (ids: ReadonlySet<string>) =>
       newerReaderHit({
+        preview: true,
         operations: completedOps.replay,
         failedOperations: failedToReplay,
         stateResources: planStateView,
@@ -229,7 +230,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
       planStateView,
       orphanLogicalIds,
-      replayMovesOf(moves)
+      replayMovesOf(moves, undefined, true)
     );
     const held = predictHolds({
       plan,
@@ -546,6 +547,7 @@ export async function previewNestedChildRevert(
       );
       const hitBy = (ids: ReadonlySet<string>) =>
         newerReaderHit({
+          preview: true,
           operations: childOps.replay,
           failedOperations: failed.replay.get(segments[s]!) ?? [],
           stateResources: view,
@@ -609,7 +611,7 @@ export async function previewNestedChildRevert(
         childOps.replay.map((op) => withRevisionReaderProperties(op, revisionMoves)),
         view,
         new Set<string>(),
-        replayMovesOf(revisionMoves),
+        replayMovesOf(revisionMoves, undefined, true),
         { outputsPublished: true }
       );
       const held = predictHolds({

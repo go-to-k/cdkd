@@ -141,6 +141,39 @@ async function readLiveIdentity(
     : answer;
 }
 
+/**
+ * The identity AWS answers now for the copy `record` names, by the type's SDK provider;
+ * undefined when it is gone, the type has no reader, or no answer came in time.
+ */
+export async function readCopyIdentity(
+  ctx: RecreatedCopyScope['ctx'],
+  record: Pick<ResourceState, 'resourceType' | 'physicalId'>,
+  logicalId: string,
+  timeoutMs: number = RECREATED_COPY_READ_TIMEOUT_MS
+): Promise<string | undefined> {
+  const { resourceType, physicalId } = record;
+  const s = {
+    op: { logicalId } as FailedOperation,
+    ctx,
+    secrets: new Map() as RecordedSecretValues,
+  };
+  const answer = await boundedRead(s, resourceType, timeoutMs, async (provider, signal) => {
+    // A survivor type's identity is its recorded attribute, which `resourceIdentity` answers.
+    const read = Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, resourceType)
+      ? provider.resourceIdentity?.bind(provider)
+      : provider.recreatedCopyIdentity?.bind(provider);
+    if (read === undefined) return undefined;
+    return await withGuardReadRetry(
+      () => read(physicalId, resourceType, { expectedRegion: ctx.region }),
+      resourceType,
+      { signal, silent: true }
+    );
+  });
+  return answer === RESOURCE_NOT_FOUND || typeof answer !== 'string' || answer === ''
+    ? undefined
+    : answer;
+}
+
 /** `undefined` for a read that failed or did not answer in time. */
 async function boundedRead(
   s: Omit<RecreatedCopyScope, 'record'>,

@@ -42,7 +42,12 @@ import {
 } from './codebuild/create.js';
 import { reconcileWebhook, applyVisibility, update } from './codebuild/update.js';
 import { deleteImpl } from './codebuild/delete.js';
-import { readCurrentState, importImpl, readResourceAbsence } from './codebuild/read-state.js';
+import {
+  readCurrentState,
+  importImpl,
+  readResourceAbsence,
+  recreatedCopyIdentity,
+} from './codebuild/read-state.js';
 import { canonicalizeDriftPair, canonicalizeDriftProperties } from './codebuild/drift.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
@@ -283,6 +288,14 @@ export class CodeBuildProvider implements ResourceProvider {
     context: { expectedRegion: string }
   ): Promise<boolean | undefined> {
     return readResourceAbsence.call(this, physicalId, resourceType, context);
+  }
+
+  recreatedCopyIdentity(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string; signal?: AbortSignal }
+  ): Promise<string | ResourceNotFound | undefined> {
+    return recreatedCopyIdentity.call(this, physicalId, resourceType, context);
   }
 
   canonicalizeDriftPair(

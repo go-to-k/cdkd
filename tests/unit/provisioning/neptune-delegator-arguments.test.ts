@@ -139,6 +139,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['isNotFoundError', 'core', 'isNotFoundError', 2],
   ['isSameResource', 'core', 'isSameResource', 4],
   ['resourceIdentity', 'core', 'resourceIdentity', 3],
+  ['recreatedCopyIdentity', 'core', 'recreatedCopyIdentity', 3],
   ['readDbResourceIdIfExists', 'core', 'readDbResourceIdIfExists', 2],
   ['readClusterBlocks', 'cluster-update', 'readClusterBlocks', 4],
   ['applyClusterRoles', 'cluster-update', 'applyClusterRoles', 6],

@@ -284,6 +284,16 @@ export async function isSameResource(
   return journaledResourceId === recordResourceId ? 'same' : 'different';
 }
 
+export function recreatedCopyIdentity(
+  this: NeptuneProvider,
+  physicalId: string,
+  resourceType: string,
+  context: { expectedRegion: string }
+): Promise<string | ResourceNotFound | undefined> {
+  if (resourceType !== 'AWS::Neptune::DBInstance') return Promise.resolve(undefined);
+  return resourceIdentity.call(this, physicalId, resourceType, context);
+}
+
 export async function resourceIdentity(
   this: NeptuneProvider,
   physicalId: string,

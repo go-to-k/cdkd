@@ -54,6 +54,8 @@ STALE_A=""
 STALE_B=""
 HELD_TABLE="${STACK}-held"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+# Every LiveRole copy the #9741 arms saw, for the cleanup.
+LIVE_ROLES=""
 
 delete_bucket_whole() {
   local bucket="$1"
@@ -106,6 +108,10 @@ cleanup() {
   delete_bucket_whole "${STALE_A}"
   delete_bucket_whole "${STALE_B}"
   aws dynamodb delete-table --table-name "${HELD_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${STACK}-live-anchor" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${STACK}-live-breaker" --region "${REGION}" >/dev/null 2>&1 || true
+  local r
+  for r in ${LIVE_ROLES}; do delete_role_whole "${r}"; done
   # Deleting the topic deletes its subscriptions.
   [ -n "${ACCOUNT_ID:-}" ] && aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}" >/dev/null 2>&1
   local q
@@ -796,4 +802,104 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
-echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update on a held newer copy is refused and its journal kept; an older segment keeps what a record a newer one left reads)"
+live_role() { state_json | jq -r '.resources.LiveRole.physicalId // ""'; }
+live_role_id() { aws iam get-role --role-name "$1" --query Role.RoleId --output text; }
+live_assume_doc='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+
+# #9741: LiveRole created as D in one failed deploy, replaced create-first by E in a second; D is
+# deleted out of band; the rollback's reversal re-creates D's copy as R and is killed right after
+# its pop lands, so the older segment's CREATE is left to a re-run with only the journaled link.
+live_setup() { # <label>; sets LIVE_D, LIVE_R, LIVE_R_ID
+  local out rc
+  env LIVE_PHASE=none node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  for phase in create replace; do
+    set +e
+    out=$(env LIVE_PHASE="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+    rc=$?
+    set -e
+    printf '%s\n' "${out}"
+    [ "${rc}" -ne 0 ] && grep -q 'LiveBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter LiveBreaker' <<<"${out}" ||
+      { echo "FAIL: $1: premise: the ${phase} deploy did not fail on LiveBreaker (rc=${rc})" >&2; exit 1; }
+    [ "${phase}" = create ] && LIVE_D=$(live_role)
+    LIVE_ROLES="${LIVE_ROLES} $(live_role)"
+  done
+  [ -n "${LIVE_D}" ] && [ "$(live_role)" != "${LIVE_D}" ] ||
+    { echo "FAIL: $1: premise: LiveRole was not replaced under a new name (${LIVE_D} -> $(live_role))" >&2; exit 1; }
+  delete_role_whole "${LIVE_D}"
+  assert_gone "$1: premise: ${LIVE_D} is still there" aws iam get-role --role-name "${LIVE_D}"
+  set +e
+  out=$(CDKD_INTEG_KILL_SEGMENTS_BELOW=2 NODE_OPTIONS="--import ${PWD}/kill-after-pop.mjs" \
+    node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null 2>&1)
+  rc=$?
+  set -e
+  printf '%s\n' "${out}"
+  [ "${rc}" -eq 137 ] && grep -qF '[kill-after-pop] rollback-journal.json PUT with 1 segment(s) landed' <<<"${out}" ||
+    { echo "FAIL: $1: premise: the rollback was not killed after its pop (rc=${rc})" >&2; exit 1; }
+  node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes </dev/null
+  LIVE_R=$(live_role)
+  LIVE_ROLES="${LIVE_ROLES} ${LIVE_R}"
+  LIVE_R_ID=$(live_role_id "${LIVE_R}")
+  [ "$(journal_json | jq '.segments | length')" = "1" ] && [ "$(journal_json | jq '.journalVersion')" = "1" ] ||
+    { echo "FAIL: $1: the journal is not the popped one at version 1" >&2; exit 1; }
+  # The identity the re-create's create returned is the one a live read of the copy answers.
+  [ "$(journal_json | jq -r --arg r "${LIVE_R}" '[.segments[].recreatedLinks.LiveRole[]? | select(.to == $r) | .identity] | join(",")')" = "${LIVE_R_ID}" ] ||
+    { echo "FAIL: $1: the journal does not link LiveRole to ${LIVE_R} with its live RoleId ${LIVE_R_ID}: $(journal_json | jq -c '.segments[].recreatedLinks')" >&2; exit 1; }
+  if [ "${LIVE_R}" = "${LIVE_D}" ]; then
+    echo "    NOTE: $1: the reversal re-created ${LIVE_D} under its own name; the re-run's CREATE names it directly"
+  else
+    echo "    OK: $1: ${LIVE_D} re-created as ${LIVE_R} (RoleId ${LIVE_R_ID}), linked with that identity"
+  fi
+}
+
+live_converge_and_destroy() { # <label>
+  env LIVE_PHASE=none node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  assert_gone "$1: the journal survived the converging deploy" \
+    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+  node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  local r
+  for r in ${LIVE_ROLES}; do
+    assert_gone "$1: role ${r} survived destroy" aws iam get-role --role-name "${r}"
+  done
+  assert_gone "$1: SSM parameter ${STACK}-live-breaker exists" aws ssm get-parameter --name "${STACK}-live-breaker" --region "${REGION}"
+  assert_gone "$1: state file ${STATE_KEY} still exists after destroy" \
+    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+  echo "    OK: $1: destroyed clean"
+  LIVE_ROLES=""
+}
+
+echo "==> Phase 32: #9741 -- the re-run's CREATE deletes the copy the killed run re-created: AWS still answers its RoleId"
+live_setup "phase 32"
+set +e
+LV_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null 2>&1)
+LV_RC=$?
+set -e
+printf '%s\n' "${LV_OUT}"
+[ "${LV_RC}" -eq 0 ] || { echo "FAIL: phase 32: the re-run exited ${LV_RC} over its own re-created copy (issue #9741)" >&2; exit 1; }
+assert_gone "phase 32: the re-created copy ${LIVE_R} survived the re-run (issue #9741)" aws iam get-role --role-name "${LIVE_R}"
+assert_gone "phase 32: the journal survived the re-run" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+echo "    OK: the re-run deleted ${LIVE_R} and cleared the journal"
+live_converge_and_destroy "phase 32"
+
+echo "==> Phase 33: #9741 -- the name is freed and taken by another role between runs: the re-run leaves it"
+live_setup "phase 33"
+delete_role_whole "${LIVE_R}"
+aws iam create-role --role-name "${LIVE_R}" --path / --assume-role-policy-document "${live_assume_doc}" >/dev/null
+aws iam wait role-exists --role-name "${LIVE_R}"
+OTHER_ID=$(live_role_id "${LIVE_R}")
+[ "${OTHER_ID}" != "${LIVE_R_ID}" ] || { echo "FAIL: phase 33: premise: the other role got the same RoleId" >&2; exit 1; }
+set +e
+LV_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null 2>&1)
+LV_RC=$?
+set -e
+printf '%s\n' "${LV_OUT}"
+[ "$(live_role_id "${LIVE_R}" 2>/dev/null)" = "${OTHER_ID}" ] ||
+  { echo "FAIL: phase 33: the rollback deleted another owner's role ${LIVE_R} (issue #9741)" >&2; exit 1; }
+[ "${LV_RC}" -ne 0 ] || { echo "FAIL: phase 33: the rollback exited 0 though it left LiveRole" >&2; exit 1; }
+grep -q "Skipping LiveRole\|LiveRole.*\(another resource\|identity\|RoleId\)" <<<"$(sed 's/\x1b\[[0-9;]*m//g' <<<"${LV_OUT}")" ||
+  { echo "FAIL: phase 33: the rollback did not warn that it left LiveRole" >&2; exit 1; }
+echo "    OK: the other owner's ${LIVE_R} (RoleId ${OTHER_ID}) is untouched, with a warning"
+delete_role_whole "${LIVE_R}"
+assert_gone "phase 33: the other owner's ${LIVE_R} is still there" aws iam get-role --role-name "${LIVE_R}"
+live_converge_and_destroy "phase 33"
+
+echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update on a held newer copy is refused and its journal kept; an older segment keeps what a record a newer one left reads; a re-run acts on an earlier run's re-created copy only while AWS answers its identity)"

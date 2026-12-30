@@ -125,6 +125,7 @@ export async function create(
     return {
       physicalId: createdName,
       attributes: this.toAttributes(metadata),
+      copyIdentity: metadata.repositoryId || undefined,
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
