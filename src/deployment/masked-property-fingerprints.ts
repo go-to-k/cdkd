@@ -10,6 +10,7 @@ export { parameterInputsFor } from './masked-property-fingerprints/input-walk.js
 export type {
   ParameterInput,
   MaskedInputSources,
+  OutputText,
   NestedTemplate,
   ChildTemplateLoader,
 } from './masked-property-fingerprints/input-walk.js';

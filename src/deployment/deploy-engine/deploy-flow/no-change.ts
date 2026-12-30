@@ -48,6 +48,7 @@ import {
   readRecordedConditionVerdicts,
 } from '../../condition-verdicts.js';
 import { buildDisplayOutputs, resolveOutputs } from '../outputs.js';
+import { handMaskedOutputsUp } from '../output-digests.js';
 import { withTemplateDependencies } from '../record-shape.js';
 import { type LoadedRecordSnapshot, recordRewrittenSinceLoad } from './record-rewrites.js';
 import type { DeployEngine } from '../../deploy-engine.js';
@@ -104,22 +105,28 @@ export async function deployWithoutChanges(
   let currentEtag = loadedEtag;
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
   if (!engine.options.dryRun) {
-    const resolvedOutputs = redactOutputs(
-      engine.maskingDeps(),
-      await withSharedDrainBudget(() =>
-        resolveOutputs(
-          engine.outputsRun,
-          engine.outputsDeps(),
-          effectiveTemplate,
-          currentState.resources,
-          stackName,
-          outputsDigestSource,
-          parameterValues,
-          conditions,
-          currentState.outputs
-        )
+    const resolved = await withSharedDrainBudget(() =>
+      resolveOutputs(
+        engine.outputsRun,
+        engine.outputsDeps(),
+        effectiveTemplate,
+        currentState.resources,
+        stackName,
+        outputsDigestSource,
+        parameterValues,
+        conditions,
+        currentState.outputs
       )
     );
+    const resolvedOutputs = redactOutputs(engine.maskingDeps(), resolved);
+    await handMaskedOutputsUp(engine, {
+      stackName,
+      template: effectiveTemplate,
+      resources: currentState.resources,
+      conditions,
+      resolved,
+      redacted: resolvedOutputs,
+    });
     // Drain BEFORE deciding the outputs bag: a secret recorded during this await must be seen by
     // the save-time check.
     const observedRefresh =

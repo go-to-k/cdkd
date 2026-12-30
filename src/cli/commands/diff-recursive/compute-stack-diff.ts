@@ -873,8 +873,10 @@ async function stackDiffOf(
     noEchoOutputs: new Set(compareNoEchoOutputs(currentState.outputs, resolved.outputs).masked),
     readsUnknownPreview: readsUnknownRunValue,
   };
-  const movedOutputs = movedOutputsReader({
+  const movedOutputs = await movedOutputsReader({
     ...ownOutputs,
+    inputSources,
+    options,
     declaredTemplate: template,
     outputTemplateValues,
   });

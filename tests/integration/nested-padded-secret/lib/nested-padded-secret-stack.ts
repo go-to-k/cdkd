@@ -30,6 +30,7 @@ interface ChildProps extends cdk.NestedStackProps {
 class ChildStack extends cdk.NestedStack {
   readonly bound: string;
   readonly login: string;
+  readonly hidden: string;
 
   constructor(scope: Construct, id: string, props: ChildProps) {
     super(scope, id, props);
@@ -43,6 +44,7 @@ class ChildStack extends cdk.NestedStack {
     });
     this.bound = passed.valueAsString;
     this.login = new cdk.CfnParameter(this, 'Login', { type: 'String' }).valueAsString;
+    this.hidden = new cdk.CfnParameter(this, 'Hidden', { type: 'String', noEcho: true }).valueAsString;
     // The provider refuses an update whose two sides name the document differently.
     const documentName = new cdk.CfnParameter(this, 'DocumentName', { type: 'String' });
     // The `step` tag is removed first, then SSM refuses the other tag's value.
@@ -94,11 +96,17 @@ export class PaddedSecretStack extends cdk.Stack {
     });
     const child = new ChildStack(this, 'Nested', {
       token,
-      parameters: { Passed: token, Login: `u:${token}`, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
+      parameters: { Passed: token, Login: `u:${token}`, Hidden: `u:${token}`, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
     });
     const bound = new cdk.CfnOutput(child, 'Bound', { value: child.bound });
     const url = new cdk.CfnOutput(child, 'Url', {
       value: `${process.env.PADDED_SCHEME ?? 'db'}://${child.login}@h`,
+    });
+    // State holds these two only as `***`.
+    const scheme = process.env.PADDED_HIDDEN ?? 'one';
+    const hidden = new cdk.CfnOutput(child, 'HiddenUrl', { value: `${scheme}://${child.hidden}@h` });
+    const encoded = new cdk.CfnOutput(child, 'Encoded', {
+      value: cdk.Fn.base64(`${scheme}://${child.login}@h`),
     });
     const readOf = (output: cdk.CfnOutput): string =>
       cdk.Fn.getAtt(
@@ -111,6 +119,11 @@ export class PaddedSecretStack extends cdk.Stack {
       URL: cdk.Fn.sub(
         `url=\${${this.getLogicalId(child.nestedStackResource as cdk.CfnResource)}.Outputs.${child.getLogicalId(url)}}`
       ),
+    });
+    row(this, 'Masked', role.roleArn, {
+      URL: readOf(hidden),
+      ENCODED: readOf(encoded),
+      EDIT: process.env.PADDED_EDIT ?? 'first',
     });
     new cdk.CfnOutput(this, 'ParentBound', { value: read, exportName: EXPORT_NAME });
     new cdk.CfnOutput(this, 'ParentUrl', { value: readOf(url), exportName: `${EXPORT_NAME}-url` });

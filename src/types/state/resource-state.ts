@@ -182,6 +182,12 @@ export interface ResourceState {
   wholeReferenceOutputs?: string[];
 
   /**
+   * On a nested-stack row: per `Outputs.<Key>` whose recorded text does not tell its readers of a
+   * change, a digest of what the output is built from. No secret's value is hashed; absent = unknown.
+   */
+  nestedOutputDigests?: Record<string, string>;
+
+  /**
    * Attributes the provider declared NoEcho; source from the declaration, not from which hold
    * `***` (short and Number values evade that).
    */

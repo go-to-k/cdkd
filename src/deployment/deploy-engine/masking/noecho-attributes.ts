@@ -177,8 +177,8 @@ export function refuseRedactedAttributeReads(
   if (reads.every(isNestedOutputRead)) {
     throw new ProvisioningError(
       safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
-        `the nested stack's row holds only the redaction mask for this output, and this deploy ` +
-        `does not run the nested stack again, so nothing supplies the value. If it is a ` +
+        `the nested stack's row holds only the redaction mask for this output, and nothing ` +
+        `this deploy runs in the nested stack supplies the value. If it is a ` +
         `credential AWS returns only when it is created (an AWS::IAM::AccessKey's ` +
         `SecretAccessKey): change the key's Serial property inside the nested stack, so this ` +
         `deploy creates a new key and passes it on; the old key is then deleted, so everything ` +

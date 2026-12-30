@@ -16,6 +16,8 @@ import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
 import { refuseUnaddressableUpdate } from './unaddressable-refusal.js';
 import { takeCurrentVersions } from '../../same-content-versions.js';
+import { nestedChildStackName } from '../../nested-child-journal.js';
+import { comparesOutput, outputDigestOf } from '../../nested-output-digests.js';
 import {
   findActionableSdkUnwired,
   findHandledUnwrittenCreateOnly,
@@ -225,7 +227,17 @@ export async function provisionUpdate(
     recordSpelledReferences();
     await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
     const rows = (change.propertyChanges ?? []).filter(({ path }) => !warned(path));
-    warnOfHiddenOutputs(engine, logicalId, rows, currentResource, desiredProps, template);
+    const told = (id: string, attribute: string): boolean =>
+      comparesOutput(
+        engine.secretsRun.outputDigestsBefore.get(id)?.[attribute],
+        outputDigestOf(
+          stateResources[id],
+          nestedChildStackName(stackName, id),
+          engine.stackRegion,
+          attribute
+        )
+      );
+    warnOfHiddenOutputs(engine, logicalId, rows, currentResource, desiredProps, template, told);
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     engine.noEchoRun.updatesNotSent.add(logicalId);

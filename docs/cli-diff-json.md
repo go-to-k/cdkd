@@ -87,7 +87,7 @@ below appear only when they apply:
 | --- | --- |
 | `propertyChanges` | At least one property changes. |
 | `attributeChanges` | At least one attribute changes. |
-| `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes a record below it: an SSM parameter name an older cdkd recorded with a leading `/`, or the text of a `{{resolve:...}}` reference an earlier cdkd sent instead of its value. |
+| `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes a record below it: an SSM parameter name an older cdkd recorded with a leading `/`, or the text of a `{{resolve:...}}` reference an earlier cdkd sent instead of its value. Also on one that runs because a planned resource reads an output that state holds only as `***`. |
 | `nestedChildUnfinished` | `true` on a nested stack the deploy updates again because an earlier deploy failed or stopped partway through its update, or because its own record changed since (`cdkd state orphan --resource`, `cdkd drift --revert`, or a value AWS did not take). |
 | `nestedChildSsmKey` | `true` on a nested stack the deploy updates only because its `Parameters` pass a key to an `AWS::SSM::Parameter::Value<...>` parameter of a nested stack, which the deploy reads from Parameter Store again, as CloudFormation does on every stack update. |
 | `nestedChildOutsideRead` | `true` on a nested stack the deploy updates only because a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output) changed, or can no longer be read. |

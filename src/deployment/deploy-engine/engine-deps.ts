@@ -293,6 +293,7 @@ export function resolverContextDeps(this: DeployEngine): ResolverContextDeps {
     options: this.options,
     stateBackend: this.stateBackend,
     exportIndexStore: this.exportIndexStore,
+    stackRegion: this.stackRegion,
     resolver: this.resolver,
     secretsRun: () => this.secretsRun,
     noEchoRun: () => this.noEchoRun,

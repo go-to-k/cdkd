@@ -40,6 +40,8 @@ import {
   stackInstanceIdCarriedFrom,
 } from '../../types/state.js';
 import { ownStackOf } from '../nested-output-templates.js';
+import { nestedChildStackName } from '../nested-child-journal.js';
+import { nestedOutputDigestsField } from '../nested-output-digests.js';
 import { wholeReferenceOutputsOf, writtenThisRun } from '../nested-output-spelling.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../rollback-executor/types.js';
 import { constructPathOf, withConstructPath } from '../../analyzer/destructive-changes.js';
@@ -252,6 +254,15 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       );
       if (whole.length > 0) noEchoScrubbed.wholeReferenceOutputs = whole;
       else delete noEchoScrubbed.wholeReferenceOutputs;
+      if (writtenThisRun(record)) {
+        const digests = nestedOutputDigestsField(
+          { ...noEchoScrubbed, properties: record.properties },
+          nestedChildStackName(state.stackName, logicalId),
+          this.stackRegion
+        );
+        if (digests !== undefined) noEchoScrubbed.nestedOutputDigests = digests;
+        else delete noEchoScrubbed.nestedOutputDigests;
+      }
     }
     resources[logicalId] = withReferenceProvenance(
       withConstructPath(

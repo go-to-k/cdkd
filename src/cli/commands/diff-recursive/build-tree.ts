@@ -128,7 +128,7 @@ import {
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
-import { outputRowsAfterWalk } from './moved-outputs.js';
+import { outputRowsAfterWalk, planMaskedReadRuns } from './moved-outputs.js';
 import {
   cutParametersFedBy,
   inOuterCutScope,
@@ -473,6 +473,7 @@ export async function buildDiffTree(args: {
     Object.keys(adoptedRecords).length > 0
       ? { ...state, resources: { ...state.resources, ...adoptedRecords } }
       : state;
+  if (nodeRuns) planMaskedReadRuns(stackDiff, stateAfterAdoption, isNestedChild, logger);
   const ccApiRoutes = collectCcApiRoutes(
     effectiveTemplate,
     stateAfterAdoption,
@@ -795,9 +796,7 @@ export async function buildDiffTree(args: {
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {
           changedParameters: changedChildParameters(changes.get(logicalId)),
-          recordedAttributes: Object.hasOwn(stateAfterAdoption.resources, logicalId)
-            ? stateAfterAdoption.resources[logicalId]?.attributes
-            : undefined,
+          record: stateAfterAdoption.resources[logicalId],
         },
         mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
         ...(canonicalizeProperties && { canonicalizeProperties }),

@@ -3,6 +3,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DeployEngine } from '../../deploy-engine.js';
+import { attributeReads } from '../../nested-output-digests.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 
 const isBag = (value: unknown): value is Record<string, unknown> =>
@@ -35,7 +36,9 @@ export function warnOfHiddenOutputs(
   rows: readonly PropertyChange[],
   record: ResourceState,
   desired: Readonly<Record<string, unknown>>,
-  template: CloudFormationTemplate | undefined
+  template: CloudFormationTemplate | undefined,
+  /** Whether the record of the reader already tells that output from another. */
+  told: (id: string, attribute: string) => boolean
 ): void {
   const parser = new TemplateParser();
   // An output stands for something else only where this deploy gave its stack other inputs.
@@ -51,7 +54,10 @@ export function warnOfHiddenOutputs(
   };
   const readsNested = (node: unknown): boolean =>
     [...parser.extractReferences(node)].some(
-      (id) => template?.Resources?.[id]?.Type === 'AWS::CloudFormation::Stack' && givenOthers(id)
+      (id) =>
+        template?.Resources?.[id]?.Type === 'AWS::CloudFormation::Stack' &&
+        givenOthers(id) &&
+        !attributeReads(node).every(([read, attribute]) => read !== id || told(id, attribute))
     );
   for (const { path, noEchoPromoted } of rows) {
     if (noEchoPromoted === true || !hidesA(readsNested, desired[path], record.properties[path])) {

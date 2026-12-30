@@ -390,8 +390,7 @@ export async function nestedOutputInput(
         : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
     // A text that cannot be told is left out: recorded as unknown, it would hide a later change.
     if (output !== undefined) {
-      const { text, changed } = output;
-      walk.spelled?.push({ node, output: true, text, changed, used: walk.unused !== true });
+      walk.spelled?.push({ node, output: true, ...output, used: walk.unused !== true });
     }
     return {
       form: node,
@@ -435,7 +434,8 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
       .digest('hex');
   const unnamed = ({ node }: SpelledInput): string => `${UNNAMED_DIGEST}${hash({ node })}`;
   // Keyed by its node: only a digest of the same output tells whether its text moved.
-  const outputKey = ({ node }: SpelledInput): string => `${OUTPUT_DIGEST}${hash({ node })}:`;
+  const outputKey = ({ node, kind }: SpelledInput): string =>
+    `${OUTPUT_DIGEST}${hash({ node, ...(kind !== undefined && { kind }) })}:`;
   const named = (input: SpelledInput): string => {
     const digest = hash({ node: input.node, text: input.text });
     return input.output ? `${outputKey(input)}${digest}` : digest;

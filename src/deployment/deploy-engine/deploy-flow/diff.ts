@@ -1,4 +1,5 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
+import { maskedReadRunNote, runStacksForMaskedReads } from '../../nested-output-digests.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
@@ -416,6 +417,16 @@ export async function calculateDeployDiff(
     resolve: diffResolveFn,
     secrets: diffResolverContext.recordedSecretValues,
   });
+  if (!engine.asEarlier && !engine.comparesOnly) {
+    for (const row of runStacksForMaskedReads(
+      changes,
+      effectiveTemplate,
+      currentState.resources,
+      engine.options.parentStackInfo !== undefined
+    )) {
+      engine.logger.info(maskedReadRunNote(row));
+    }
+  }
   return {
     diffResolverContext,
     maskedInputs,

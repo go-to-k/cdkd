@@ -75,6 +75,7 @@ import { parametersForConditions, resolveDeployParameters } from './deploy-flow/
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
+import { recordedDigestsOf } from '../nested-output-digests.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
@@ -220,6 +221,7 @@ export async function doDeployWithPrefetch(
     healSsmNames();
     // Before the mask: an older record's text still tells whether this run changes it.
     engine.secretsRun.outputsBefore = nestedOutputsOf(currentState.resources ?? {});
+    engine.secretsRun.outputDigestsBefore = recordedDigestsOf(currentState.resources ?? {});
     const legacyMaskedReads = maskLegacyTaintedRowOutputs(
       currentState,
       template,
