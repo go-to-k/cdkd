@@ -416,7 +416,7 @@ export async function updateInPlace(
           warn: (message: string) => engine.logger.warn(message),
         };
         const send = (previousSide: Record<string, unknown>) =>
-          updateLeavingSharedIds(updateProvider)(
+          updateLeavingSharedIds(updateProvider).update(
             logicalId,
             currentResource.physicalId,
             resourceType,

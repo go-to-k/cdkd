@@ -257,6 +257,16 @@ echo "    subscription into the nested stack while the parent's own takes anothe
 CDKD_TEST_INLINE=child deploy One
 assert_inline "phase 8, before the move"
 assert_subscribers "phase 8, before the move" "${STACK}-queue"
+rc=0
+out="$(CDKD_TEST_INLINE=role CDKD_TEST_UPDATE=fail deploy One 2>&1)" || rc=$?
+echo "${out}"
+if [ "${rc}" -eq 0 ] || ! grep -q "Rollback completed" <<<"$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"${out}")"; then
+  echo "FAIL: phase 8: the deploy with the refused queue did not fail and roll back" >&2
+  exit 1
+fi
+assert_inline "phase 8, after the rollback"
+assert_subscribers "phase 8, after the rollback" "${STACK}-queue"
+assert_live "phase 8, after the rollback" "~One"
 CDKD_TEST_INLINE=role deploy One
 assert_inline "phase 8"
 assert_subscribers "phase 8" "${STACK}-other ${STACK}-queue"

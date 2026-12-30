@@ -3,6 +3,8 @@ import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 export interface StackRecordsView {
+  /** Set on a view that also counts other stacks: this stack's records alone. */
+  readonly own?: StackRecordsView;
   readonly stackName?: string;
   /** A rollback: the stacks end with the records they started from. */
   readonly replaying?: true;
@@ -218,6 +220,12 @@ export function withStackRecords<T>(view: StackRecordsView | undefined, fn: () =
 
 export function getStackRecords(): StackRecordsView | undefined {
   return stackRecordsStore.getStore();
+}
+
+/** For a step that changes other resources: only this stack's are its own to change. */
+export function withOwnStackRecords<T>(fn: () => T): T {
+  const view = getStackRecords();
+  return view?.own === undefined ? fn() : withStackRecords(view.own, fn);
 }
 
 /** Leave live() and survivors() alone: the in-flight record must not count as a settled sibling. */

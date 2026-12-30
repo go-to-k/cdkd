@@ -53,6 +53,12 @@ vi.mock('@aws-sdk/client-cloudformation', async () => ({
     return client;
   }),
 }));
+vi.mock('@aws-sdk/client-pipes', async () => ({
+  ...(await vi.importActual<object>('@aws-sdk/client-pipes')),
+  PipesClient: vi.fn(function () {
+    return client;
+  }),
+}));
 vi.mock('@aws-sdk/client-lakeformation', async () => ({
   ...(await vi.importActual<object>('@aws-sdk/client-lakeformation')),
   LakeFormationClient: vi.fn(function () {
@@ -86,6 +92,7 @@ import {
 import {
   deployStackRecordsView,
   destroyStackRecordsView,
+  getStackRecords,
   replayStackRecordsView,
   withStackRecords,
   type StackRecordsView,
@@ -280,7 +287,7 @@ async function silent(
   for (const route of Object.keys(ROUTES)) {
     for (const from of ['P', 'P~C']) {
       const writes = await writesOf(provider, old, ROUTES[route]!(old, other ? { Other: other } : {}, from, 'P~D'), from);
-      if (writes.length === 0 || writes[0]!.startsWith('failed')) {
+      if (writes.length === 0 || writes.some((write) => write.startsWith('failed'))) {
         out.push([`${route} in ${from}`, ...writes].join(': '));
       }
     }
@@ -646,6 +653,136 @@ describe('an inline IAM policy', () => {
   );
 });
 
+describe('an update that takes an inline policy off its principal', () => {
+  const role = (policies: unknown[]): Bag => ({ RoleName: 'r', AssumeRolePolicyDocument: POLICY, Policies: policies });
+  const policy = (name: string, document: unknown = POLICY): Bag => ({ PolicyName: name, Roles: ['r'], PolicyDocument: document });
+  const OTHER = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 'sqs:*', Resource: '*' }] };
+  const CASES: Record<string, { type: string; id: string; previous: (document: unknown) => Bag; desired: Bag }> = {
+    'a role that drops it': {
+      type: 'AWS::IAM::Role',
+      id: 'r',
+      previous: (document) => role([{ PolicyName: 'p', PolicyDocument: document }]),
+      desired: role([]),
+    },
+    'a policy resource that is renamed': {
+      type: 'AWS::IAM::Policy',
+      id: 'p',
+      previous: (document) => policy('p', document),
+      desired: policy('q'),
+    },
+  };
+  const sent = async (
+    { type, id, previous, desired }: (typeof CASES)[string],
+    [from, to]: readonly [string, string],
+    replaying: boolean,
+    kept: Records,
+    document: unknown = POLICY
+  ): Promise<string[]> => {
+    aws.sent = [];
+    aws.answers = { GetRolePolicyCommand: () => ({ PolicyDocument: encodeURIComponent(JSON.stringify(document)) }) };
+    const now = (s: string): Records => ({ ...ROWS[s], ...(s === from && { Old: record(type, id, previous(document)) }) });
+    // On a rollback the other stack has already moved on, and goes back to `kept`.
+    const views = Object.fromEntries(
+      STACKS.map((s) => [
+        s,
+        replaying
+          ? deploying(now(s), { ...now(s), ...(s === to && kept) })
+          : deploying({ ...now(s), ...(s === to && kept) }, now(s)),
+      ])
+    );
+    const queue = new NestedCleanupQueue();
+    for (const [name, view] of Object.entries(views)) queue.tree.views.set(name, view);
+    const nested = { parentStackName: from, parentRegion: 'us-east-1' } as never;
+    await withNestedCleanupQueue(queue, () =>
+      withNestedStackContext(nested, () =>
+        withStackRecords(replaying ? replayStackRecordsView(now(from)) : views[from], () =>
+          updateLeavingSharedIds(registry.getProvider(type)).update('Old', id, type, desired, previous(document), {} as never)
+        )
+      )
+    );
+    return aws.sent
+      .filter(({ input }) => input['PolicyName'] === 'p')
+      .filter(({ name }) => !READ.test(name))
+      .map(({ name, input }) => `${name} ${String(input['PolicyDocument'] ?? '')}`.trim());
+  };
+  const KEPT: Record<string, Records> = {
+    'AWS::IAM::Policy': { Kept: record('AWS::IAM::Policy', 'p', policy('p')) },
+    'AWS::IAM::Role': { Kept: record('AWS::IAM::Role', 'r', role([{ PolicyName: 'p', PolicyDocument: POLICY }])) },
+  };
+  const rows = Object.keys(CASES).flatMap((name) =>
+    (['the parent', 'a child', 'a sibling'] as const).flatMap((place) =>
+      Object.keys(KEPT).flatMap((holder) =>
+        [false, true].map((replaying) => ({ name, place, holder, replaying }))
+      )
+    )
+  );
+
+  it.each(rows)('$name, declared by $holder in $place (rollback: $replaying)', async ({ name, place, holder, replaying }) => {
+    const update = CASES[name]!;
+    expect(await sent(update, PLACES[place], replaying, KEPT[holder]!)).toEqual([]);
+    expect(await sent(update, PLACES[place], replaying, {})).toEqual(['DeleteRolePolicyCommand']);
+  });
+
+  it.each(Object.keys(CASES))('%s: a kept policy gets the document its holder records', async (name) => {
+    const writes = await sent(CASES[name]!, PLACES['a child'], true, KEPT['AWS::IAM::Policy']!, OTHER);
+    expect(writes).toEqual([`PutRolePolicyCommand ${JSON.stringify(POLICY)}`]);
+  });
+
+  it('a redacted document is not written back', async () => {
+    const kept = { Kept: record('AWS::IAM::Policy', 'p', policy('p', { Statement: '***' })) };
+    expect(await sent(CASES['a role that drops it']!, PLACES['a child'], true, kept)).toEqual([]);
+  });
+});
+
+describe('a step of a Cloud Control delete that changes other resources', () => {
+  const KEY = 'arn:aws:kms:us-east-1:123456789012:key/k-1';
+  it.each(['the same stack', 'a child'] as const)('looks only at its own stack: a pipe in %s', async (place) => {
+    const [from, to] = PLACES[place];
+    aws.answers = {
+      ...CC_ANSWERS,
+      DescribePipeCommand: () => ({
+        Name: 'pipe',
+        CurrentState: 'RUNNING',
+        KmsKeyIdentifier: KEY,
+      }),
+    };
+    const key = record('AWS::KMS::Key', 'k-1', {}, 'cc-api');
+    const pipe = { Pipe: record('AWS::Pipes::Pipe', 'pipe', { KmsKeyIdentifier: KEY }) };
+    const scene = ROUTES['a deploy that removes it']!(key, pipe, from, to);
+    await writesOf(new CloudControlProvider(), key, scene, from);
+    const read = aws.sent.some(({ name }) => name === 'DescribePipeCommand');
+    expect(read).toBe(place === 'the same stack');
+    expect(aws.sent.map(({ name }) => name)).toContain('DeleteResourceCommand');
+  });
+});
+
+describe('a stack that runs beside the one that deletes', () => {
+  it('counts what it records after the question was first asked', async () => {
+    const row = Object.values(DELETE_FIRST_ROWS).flat().find(({ name }) => name === 'a moved destination')!;
+    const nestedRow = record(ROW, 'arn:cdkd:P~C');
+    const child: Records = {};
+    const queue = new NestedCleanupQueue();
+    const own = deploying({ C: nestedRow, Old: record(row.type, row.physicalId, row.desired) }, { C: nestedRow, Old: record(row.type, row.physicalId, row.previous) });
+    queue.tree.views.set('P', own);
+    let survivors: string[] = [];
+    const provider = {
+      update: async () => {
+        child['Taken'] = record(row.type, row.physicalId, row.previous);
+        queue.tree.views.set('P~C', deploying(child, {}));
+        survivors = [...getStackRecords()!.survivors()].map(([id]) => id);
+      },
+    } as unknown as ResourceProvider;
+    await withNestedCleanupQueue(queue, () =>
+      withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1', stateBackend: { getState: async () => null } } as never, () =>
+        withStackRecords({ ...own, stackName: 'P' }, () =>
+          updateLeavingSharedIds(provider).update('Old', row.physicalId, row.type, row.desired, row.previous)
+        )
+      )
+    );
+    expect(survivors).toContain('P~C/Taken');
+  });
+});
+
 describe('a replacement inside update()', () => {
   /** EC2 sees the same rule before and after, so there is no old object. */
   const SAME_OBJECT = /^(a protocol respelled|the same rule with a redacted description)/;
@@ -679,7 +816,7 @@ describe('a replacement inside update()', () => {
     const failure = await withNestedCleanupQueue(queue, () =>
       withNestedStackContext(nested, () =>
         withStackRecords(views[from], () =>
-          updateLeavingSharedIds(registry.getProvider(type))('Old', physicalId, type, desired, previous, {} as never)
+          updateLeavingSharedIds(registry.getProvider(type)).update('Old', physicalId, type, desired, previous, {} as never)
         )
       )
     ).then(() => '', String);

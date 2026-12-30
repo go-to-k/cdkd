@@ -121,7 +121,7 @@ export async function updateWithRollbackRetry(
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
     warn: (message) => logger.warn(mask(message)),
   });
-  const update = updateLeavingSharedIds(provider);
+  const keeping = updateLeavingSharedIds(provider);
   const removal = prepareRemovalForUpdate(provider, resourceType, desired, previous);
   refuseConvergedReadOnlyRemovals(provider, args[0], resourceType, previous, removal.properties, context?.unsettledProperties); // prettier-ignore
   const revertArgs: Parameters<ResourceProvider['update']> = [
@@ -156,7 +156,7 @@ export async function updateWithRollbackRetry(
     return result === undefined ? undefined : withoutInjectedRemovals(result, removal.injected);
   };
   if (provider.disableOuterRetry) {
-    return recorded(await withCurrentResourceSecrets(secrets, () => update(...revertArgs)));
+    return recorded(await withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs)));
   }
   const maskedLogger = createMaskedRetryLogger(logger, mask);
   const shownId = safe(logicalId);
@@ -170,7 +170,7 @@ export async function updateWithRollbackRetry(
     () =>
       withRetry(
         // Bind secrets inside the retry arrow, once per attempt.
-        () => withCurrentResourceSecrets(secrets, () => update(...revertArgs)),
+        () => withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs)),
         shownId,
         {
           logger: maskedLogger,

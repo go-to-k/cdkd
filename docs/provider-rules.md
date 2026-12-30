@@ -867,7 +867,9 @@ holder, whatever it keeps with `Retain` (issue
 [#9720](https://github.com/go-to-k/cdkd/issues/9720)). An inline IAM policy
 counts as held when another stack declares it as a policy resource or in the
 principal's own `Policies`
-(`src/deployment/inline-policy-claims/other-stacks.ts`). An SDK type outside
+(`src/deployment/inline-policy-claims/other-stacks.ts`), and gets that stack's
+document when it holds another. A step of such a delete that changes other
+resources sees only its own stack's records. An SDK type outside
 these is safe only while its create refuses a held name or always makes a new
 object: `surviving-object-delete-9727.test.ts` runs every registered type and
 every classified Cloud Control type through each delete route, with the second

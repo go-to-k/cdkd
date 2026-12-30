@@ -29,24 +29,24 @@ function nestedStacksOf(stack: string, records: Records, view?: StackRecordsView
  * may have answered a create in one stack with the object another made. A stack that did not run
  * now may still hold one from an interrupted deploy, so its saved state is read.
  */
-async function otherStacksRecords(): Promise<Records> {
+async function otherStacksRecords(): Promise<(() => Records) | undefined> {
   const context = getCurrentNestedStackContext();
   const own = getStackRecords();
-  if (context === undefined || own === undefined) return [];
+  if (context === undefined || own === undefined) return undefined;
   const tree = getNestedCleanupQueue()?.tree;
-  if (tree === undefined && own.destroying === true && own.replaying !== true) return [];
+  if (tree === undefined && own.destroying === true && own.replaying !== true) return undefined;
   const self = own.stackName ?? context.parentStackName;
   const views = tree?.views ?? new Map<string, StackRecordsView>();
   // Without a deploy around it, a replay changes the saved states as it goes: read them each time.
   const saved = tree?.saved ?? (own.replaying === true ? new Map() : savedStatesOf(own));
 
+  // A failed deploy ends with the records it started from.
+  const keptBy = (view: StackRecordsView): Records => [
+    ...(own.replaying === true ? (view.previous ?? view.survivors) : view.survivors)(),
+  ];
   const recordsOf = (stack: string): Promise<Records> => {
     const view = stack === self ? own : views.get(stack);
-    // A failed deploy ends with the records it started from.
-    if (view !== undefined) {
-      const kept = own.replaying === true ? (view.previous ?? view.survivors) : view.survivors;
-      return Promise.resolve([...kept()]);
-    }
+    if (view !== undefined) return Promise.resolve(keptBy(view));
     let read = saved.get(stack);
     if (read === undefined) {
       read = context.stateBackend
@@ -62,21 +62,31 @@ async function otherStacksRecords(): Promise<Records> {
     return read;
   };
 
-  const out: Array<readonly [string, ResourceState]> = [];
+  const found = new Map<string, Records>();
   const seen = new Set<string>();
   const walk = async (stack: string): Promise<void> => {
     if (seen.has(stack)) return;
     seen.add(stack);
     const records = await recordsOf(stack);
-    if (stack !== self) {
-      // A moved construct can keep its logical id.
-      for (const [logicalId, record] of records) out.push([`${stack}/${logicalId}`, record]);
-    }
+    if (stack !== self) found.set(stack, records);
     const view = stack === self ? own : views.get(stack);
     await Promise.all(nestedStacksOf(stack, records, view).map(walk));
   };
   await Promise.all([self.split('~')[0]!, self, ...views.keys()].map(walk));
-  return out;
+  if (found.size === 0 && [...views.keys()].every((stack) => stack === self)) return undefined;
+  // Read again at each question: a stack that runs beside this one records as it goes.
+  return () =>
+    [...new Set([...found.keys(), ...views.keys()])]
+      .filter((stack) => stack !== self)
+      .flatMap((stack) => {
+        const view = views.get(stack);
+        const records = view === undefined ? found.get(stack)! : keptBy(view);
+        // A moved construct can keep its logical id.
+        return [...records].map(([logicalId, record]): readonly [string, ResourceState] => [
+          `${stack}/${logicalId}`,
+          record,
+        ]);
+      });
 }
 
 /**
@@ -92,11 +102,12 @@ export async function treeRecordsFor(
     return own;
   }
   const others = await otherStacksRecords();
-  if (others.length === 0) return own;
+  if (others === undefined) return own;
   const views = getNestedCleanupQueue()?.tree.views;
   return {
     ...own,
-    survivors: () => [...own.survivors(), ...others],
+    own,
+    survivors: () => [...own.survivors(), ...others()],
     writtenFreshThisRun: (holder) => {
       const at = holder.indexOf('/');
       if (at < 0) return own.writtenFreshThisRun?.(holder) === true;

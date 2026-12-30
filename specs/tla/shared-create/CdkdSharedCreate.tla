@@ -61,7 +61,7 @@ Record(n) == /\ phase[n] = "landed" /\ phase' = [phase EXCEPT ![n] = "recorded"]
              /\ UNCHANGED <<want, old, at, gone, live>>
 
 InFlight(o) == \E n \in News : at[n] = at[o] /\ want[n] = old[o] /\ phase[n] \in {"sent", "landed"}
-Held(o) == \E n \in News : want[n] = old[o] /\ phase[n] = "recorded" 
+Held(o) == \E n \in News : want[n] = old[o] /\ phase[n] = "recorded"
              /\ ((Tree /\ old[o] \in Asked) \/ at[n] = at[o])
 OthersDone(o) == \A n \in News : at[n] # at[o] => phase[n] = "recorded"
 

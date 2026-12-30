@@ -71,6 +71,7 @@ vi.mock('../../../../src/provisioning/providers/rds/read-replica.js', async (imp
 
 const nestedCtx = vi.hoisted(() => ({ last: undefined as Record<string, unknown> | undefined }));
 vi.mock('../../../../src/provisioning/nested-stack-context.js', () => ({
+  getCurrentNestedStackContext: () => undefined,
   withNestedStackContext: (ctx: Record<string, unknown>, fn: () => unknown) => {
     nestedCtx.last = ctx;
     return fn();

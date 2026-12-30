@@ -4,12 +4,12 @@ import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling
 import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
 import { comparableId, holderShown } from '../provisioning/surviving-holders.js';
-import type { ResourceProvider } from '../types/resource.js';
+import type { ResourceProvider, ResourceUpdateResult } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { canonicalJson } from './masked-property-fingerprints/core.js';
-import { claimedAcrossStacks } from './inline-policy-claims.js';
+import { claimedAcrossStacks, updateDropsInlinePolicy } from './inline-policy-claims.js';
 import {
   ID_NOT_WHOLE_TYPES,
   PROVIDER_SETTLED_SHARED_TYPES,
@@ -151,18 +151,17 @@ export function leavingSharedIds(
         survivorNamingSameResource(logicalId, deleted)
       );
       if (holder === undefined) {
-        const inlinePolicyClaimed = claimedAcrossStacks(
+        const across = claimedAcrossStacks(
           records,
           { logicalId, resourceType, properties: deleted.properties },
           context?.inlinePolicyClaimed
         );
-        const asking =
-          inlinePolicyClaimed === context?.inlinePolicyClaimed
-            ? context
-            : { ...context, inlinePolicyClaimed };
-        return withStackRecords(records, () =>
+        const asking = across ? { ...context, inlinePolicyClaimed: across.claimed } : context;
+        const result = await withStackRecords(records, () =>
           provider.delete(logicalId, physicalId, resourceType, properties, asking)
         );
+        await across?.settle();
+        return result;
       }
       getLogger().info(
         safeMsg`${logicalId} (${resourceType}): ${holderShown(holder)} names the same resource, so it was left in place`
@@ -173,13 +172,41 @@ export function leavingSharedIds(
   };
 }
 
+async function updateLeavingInlinePolicies(
+  send: ResourceProvider['update'],
+  args: Parameters<ResourceProvider['update']>
+): Promise<ResourceUpdateResult> {
+  const [logicalId, physicalId, resourceType, desired, previous, context] = args;
+  const records = await treeRecordsFor('AWS::IAM::Policy', 'sdk');
+  throwIfDeadlineExpired();
+  const across = claimedAcrossStacks(
+    records,
+    { logicalId, resourceType, properties: previous },
+    context?.inlinePolicyClaimed
+  );
+  if (across === undefined) return send(...args);
+  const result = await send(logicalId, physicalId, resourceType, desired, previous, {
+    ...context,
+    inlinePolicyClaimed: across.claimed,
+  });
+  await across.settle();
+  return result;
+}
+
 /** An `update()` that removes the old object leaves it to a record of another stack of the tree. */
-export function updateLeavingSharedIds(provider: ResourceProvider): ResourceProvider['update'] {
-  return async (...args) => {
+export function updateLeavingSharedIds(
+  provider: ResourceProvider
+): Pick<ResourceProvider, 'update'> {
+  const send: ResourceProvider['update'] = provider.update.bind(provider);
+  const update: ResourceProvider['update'] = async (...args) => {
     const resourceType = args[2];
-    if (!REPLACED_IN_UPDATE_TYPES.has(resourceType)) return provider.update(...args);
+    if (updateDropsInlinePolicy(resourceType, args[3], args[4])) {
+      return updateLeavingInlinePolicies(send, args);
+    }
+    if (!REPLACED_IN_UPDATE_TYPES.has(resourceType)) return send(...args);
     const records = await treeRecordsFor(resourceType, 'sdk');
     throwIfDeadlineExpired();
-    return withStackRecords(records, () => provider.update(...args));
+    return withStackRecords(records, () => send(...args));
   };
+  return { update };
 }

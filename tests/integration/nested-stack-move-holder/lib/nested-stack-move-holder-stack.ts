@@ -174,6 +174,8 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
         queueName: `${id}-failing`,
         messageRetentionPeriod: 1,
       });
+      failing.addDependency(role);
+      failing.addDependency(subscription);
       if (home === this) moved.forEach((resource) => failing.addDependency(resource));
       for (const [name, stack] of Object.entries(stacks)) {
         if (name !== 'parent') failing.node.addDependency(stack);
