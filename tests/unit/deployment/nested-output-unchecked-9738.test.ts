@@ -563,6 +563,26 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(sent).toEqual([1, 0, 0]);
   });
 
+  it('its own secret beside an attribute that only a handler gives needs no nested stack to be left as it is', async () => {
+    const w = new World();
+    answering(w, 'answer-one');
+    const template: Bag = {
+      Parameters: { T: { Type: 'String', NoEcho: true } },
+      Resources: {
+        Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: 'a' } },
+        K: holding({ A: { Ref: 'T' }, B: { 'Fn::GetAtt': ['Source', 'Secret'] } }),
+      },
+    };
+    const options = { parameters: { T: 'own-secret-value' } };
+    expect(await w.deploy(template, options)).toBeUndefined();
+    for (const _ of [1, 2]) {
+      const outcome = await w.deploy(template, options);
+      // Without the key nothing proves the parameter unchanged.
+      if (usable) expect(outcome).toBeUndefined();
+      expect(w.sent).toEqual([]);
+    }
+  });
+
   it('text around an output that only a handler gives, given to a nested stack, stops no later deploy', async () => {
     const w = new World();
     const templateOf = (lead: string, broken = false): Bag => {

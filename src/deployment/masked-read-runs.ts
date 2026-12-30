@@ -48,7 +48,7 @@ export async function runStacksForMaskedReads(
     /** Whether the `NoEcho` parameters a property reads are as last sent; undefined: it reads none. */
     settled?: (logicalId: string, row: PropertyChange) => Promise<boolean | undefined>;
     /** A property that a rollback marked and no run of this deploy gives the value of. */
-    onUnsendable?: (logicalId: string, path: string) => void;
+    onUnsendable?: (logicalId: string, path: string, note: string) => void;
   }
 ): Promise<string[]> {
   const states = new Map<string, ReturnType<MaskedReadScope['stateOf']>>();
@@ -66,11 +66,7 @@ export async function runStacksForMaskedReads(
   const pending: unknown[] = [];
   const added = new Set<string>();
   for (const change of changes.values()) await sendReverted(change, changes, scope, given);
-  const masked = Object.values(resources).some(
-    ({ resourceType, attributes }) =>
-      resourceType === NESTED_STACK_RESOURCE_TYPE && holdsMaskLeaf(attributes)
-  );
-  if (!masked) return [];
+  if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) return [];
   const { moves, spread } = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
@@ -189,13 +185,21 @@ async function sendReverted(
   {
     conditions,
     onUnsendable,
-  }: { conditions: Conditions; onUnsendable?: (logicalId: string, path: string) => void }
+  }: {
+    conditions: Conditions;
+    onUnsendable?: (logicalId: string, path: string, note: string) => void;
+  }
 ): Promise<void> {
   const { logicalId, changeType } = change;
   const record = scope.resources[logicalId];
   const declared = scope.template.Resources?.[logicalId]?.Properties;
   if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return;
   for (const path of revertedPropertiesOf(record)) {
+    // Whether the run holds another stack's value is not known here; without it the send fails.
+    if (readsAcrossStacks(declared[path])) {
+      onUnsendable?.(logicalId, path, unsendableAcrossStacksNote(logicalId, path));
+      continue;
+    }
     const reads = maskedReads(declared[path], scope.resources, conditions);
     let given = true;
     for (const [row, attribute] of reads) {
@@ -204,7 +208,7 @@ async function sendReverted(
     if (!given) {
       // A producer that this deploy changes can still give it.
       const settled = reads.every(([row]) => changes.get(row)?.changeType === 'NO_CHANGE');
-      if (settled) onUnsendable?.(logicalId, path);
+      if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path));
       continue;
     }
     const value = record?.properties[path];
@@ -312,6 +316,10 @@ function maskedReads(
 
 export function unsendableNote(logicalId: string, path: string): string {
   return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. cdkd stores that value masked and nothing this deploy runs gives it again, so it is not sent. To send it, change the resource that the value comes from.`;
+}
+
+function unsendableAcrossStacksNote(logicalId: string, path: string): string {
+  return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. It reads a value of another stack, so it is not sent again by itself. To send it, change the property and deploy both stacks together.`;
 }
 
 export function maskedReadRunNote(logicalId: string): string {

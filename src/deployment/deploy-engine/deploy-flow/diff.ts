@@ -1,11 +1,7 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { isMarkedChildRow } from '../../../state/nested-child-record.js';
 import { withoutRevertedMark } from '../../masked-property-fingerprints/spelled-references.js';
-import {
-  maskedReadRunNote,
-  runStacksForMaskedReads,
-  unsendableNote,
-} from '../../masked-read-runs.js';
+import { maskedReadRunNote, runStacksForMaskedReads } from '../../masked-read-runs.js';
 import { noEchoParametersSettled } from '../update/noecho-macs.js';
 import { unknownConditionNames } from '../../unknown-conditions.js';
 import { planResentUpdates } from '../../resent-updates.js';
@@ -462,10 +458,10 @@ export async function calculateDeployDiff(
             hidden,
             async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
           ),
-        onUnsendable: (logicalId, path) => {
+        onUnsendable: (logicalId, path, note) => {
           const record = currentState.resources[logicalId]!;
           // The row of a nested stack that holds such a property has its own warning.
-          if (!isMarkedChildRow(record)) engine.logger.warn(unsendableNote(logicalId, path));
+          if (!isMarkedChildRow(record)) engine.logger.warn(note);
           if (engine.options.dryRun === true) return;
           currentState.resources[logicalId] = withoutRevertedMark(record, path);
         },

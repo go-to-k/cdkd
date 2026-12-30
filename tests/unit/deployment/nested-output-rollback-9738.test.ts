@@ -1,0 +1,111 @@
+/** Text around a masked value inside a nested stack, after a rollback that could not put it back. */
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
+
+const SECRET = 'QZXWfirst9738';
+const service = (name: string, text: unknown, more: Json = {}): Json => ({
+  Type: SERVICE,
+  Properties: {
+    ServiceName: name,
+    Password: text,
+    SourceConfiguration: { Variables: [{ Name: 'a', Value: 'b' }] },
+  },
+  ...more,
+});
+const producer: Json = {
+  Parameters: { Secret: { Type: 'String', NoEcho: true, Default: SECRET } },
+  Resources: { Beside: service('beside', 'public') },
+  Outputs: { Key: { Value: { Ref: 'Secret' }, Export: { Name: 'mask-key' } } },
+};
+const { Export: _export, ...key } = (producer['Outputs'] as Record<string, Json>)['Key']!;
+const nestedProducer: Json = { ...producer, Outputs: { Key: key } };
+
+interface Case {
+  read: unknown;
+  /** The stacks and the parameters of the nested stack that reads the value. */
+  given?: Json;
+  putBack: boolean;
+}
+const CASES: Record<string, Case> = {
+  'Fn::ImportValue': { read: { 'Fn::ImportValue': 'mask-key' }, putBack: false },
+  'Fn::GetStackOutput': {
+    read: { 'Fn::GetStackOutput': { StackName: 'P', OutputName: 'Key' } },
+    putBack: false,
+  },
+  'a parameter given a nested output': {
+    read: { Ref: 'Given' },
+    given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
+    putBack: true,
+  },
+};
+
+let world: TwinWorld;
+afterEach(() => world.dispose());
+
+function publish({ read, given }: Case, text: unknown, attempt: number): void {
+  const files: Record<string, Json> = {};
+  const nested = (template: Json, Parameters: Json = {}): Json => {
+    const file = `${createHash('sha256').update(JSON.stringify(template)).digest('hex')}.json`;
+    files[file] = template;
+    return {
+      Type: 'AWS::CloudFormation::Stack',
+      Properties: { TemplateURL: `https://s3.amazonaws.com/assets/${file}`, Parameters },
+      Metadata: { 'aws:asset:path': file },
+    };
+  };
+  const value = text === 'public' ? text : { 'Fn::Join': ['', [text, read]] };
+  const reader = {
+    ...(given && { Parameters: { Given: { Type: 'String', NoEcho: true } } }),
+    Resources: { L: service('inner', value) },
+  };
+  const R = {
+    Resources: {
+      ...(given && { C: nested(nestedProducer) }),
+      N: nested(reader, given),
+      Last: service('last', `a${attempt}`, { DependsOn: ['N'] }),
+    },
+  };
+  world.writeApp({ P: producer, R } as never, files as never, ['P', 'R'] as never);
+}
+
+const inner = (): unknown =>
+  [...world.live.values()].find((model) => (model as Json)['ServiceName'] === 'inner')?.['Password'];
+
+describe.each(Object.entries(CASES))('%s', (_name, given) => {
+  it.each([
+    ['the deploy itself', 'two-'],
+    ['cdkd rollback', 'two-'],
+    ['the deploy itself', 'public'],
+    ['cdkd rollback', 'public'],
+  ])('rolled back by %s from %s', { timeout: 60_000 }, async (by, text) => {
+    world = new TwinWorld();
+    const deploy = (...args: string[]) => world.run('deploy', [...args, '--yes']);
+    publish(given, 'one-', 0);
+    expect((await deploy('--all')).exitCode).toBe(0);
+    expect(inner()).toBe(`one-${SECRET}`);
+    publish(given, text, 1);
+    world.refused.add('last');
+    const keep = by === 'cdkd rollback' ? ['--no-rollback'] : [];
+    expect((await deploy('--all', ...keep)).exitCode).toBe(1);
+    world.refused.clear();
+    if (by === 'cdkd rollback') expect((await world.run('rollback', ['R', '--yes'])).exitCode).toBe(0);
+    const left = text === 'public' ? text : `${text}${SECRET}`;
+    expect(inner()).toBe(left);
+
+    publish(given, 'one-', 0);
+    const warned: number[] = [];
+    const sent: number[] = [];
+    for (const _ of [1, 2, 3]) {
+      world.sent.splice(0);
+      const { exitCode, lines } = await deploy('R', '--exclusively');
+      expect(exitCode).toBe(0);
+      expect(inner()).toBe(given.putBack ? `one-${SECRET}` : left);
+      expect(JSON.stringify(world.sent)).not.toContain('***');
+      sent.push(world.sent.filter((model) => (model as Json)['ServiceName'] === 'inner').length);
+      warned.push(lines.filter((line) => line.includes('L: Password may still hold')).length);
+    }
+    expect(sent).toEqual([given.putBack ? 1 : 0, 0, 0]);
+    expect(warned).toEqual([given.putBack ? 0 : 1, 0, 0]);
+  });
+});

@@ -144,7 +144,8 @@ export function withRevertedOutputs(
   const entries = Object.entries(restored.properties ?? {}).flatMap(([key, value]) => {
     const input = inputs.get(key);
     if (!mentionsMask(value) || input === undefined) return [];
-    const inputMoved = !before.has(key) && (sentInputs?.get(key) ?? input) !== input;
+    const inputMoved =
+      !before.has(key) && sentInputs !== undefined && sentInputs.get(key) !== input;
     if (sent !== undefined && sent.get(key) === before.get(key) && !inputMoved) return [];
     const digests = [...new Set([...digestsOf(before.get(key)), REVERTED])].join(',');
     return [
