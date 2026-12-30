@@ -73,6 +73,7 @@ import {
   KEPT_ON_REMOVAL,
   REPLACE_ONLY_KEYS,
   keptRemovedNames,
+  withScheduleDefaults,
 } from './dlm-lifecycle-policy/policy-fields.js';
 
 const createLifecyclePolicyLatch = new AmbiguousCreateLatch('dlm:CreateLifecyclePolicy');
@@ -653,6 +654,16 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
 
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
     return undeclaredDriftKeys(DLM_CONFIGURATION_KEYS, properties);
+  }
+
+  canonicalizeUnsettledProperties(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    const { PolicyDetails, ...others } = properties;
+    return PolicyDetails === undefined
+      ? properties
+      : { ...others, PolicyDetails: withScheduleDefaults(PolicyDetails) };
   }
 
   canonicalizeDriftPair(

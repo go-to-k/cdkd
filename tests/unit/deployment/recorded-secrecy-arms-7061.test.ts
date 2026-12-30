@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { maskUnmovedRedactionMasks } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
+import { readsMaskInBase64 } from '../../../src/deployment/secret-redaction/recorded-secrecy.js';
 import {
   recordHoldsEmbeddedReference,
   recordPreviousNoEchoLeaves,
@@ -77,5 +78,39 @@ describe('recordHoldsEmbeddedReference', () => {
   ])('%s', (_what, properties, expected) => {
     expect(recordHoldsEmbeddedReference({ properties })).toBe(expected);
     expect(recordHoldsEmbeddedReference({ properties: {}, attributes: properties })).toBe(expected);
+  });
+});
+
+describe('readsMaskInBase64', () => {
+  const encoded = (text: string): string => Buffer.from(text).toString('base64');
+  const template = { 'Fn::Base64': { 'Fn::ImportValue': 'key' } };
+  it.each<[string, unknown, unknown, unknown?]>([
+    ...['', 'a', 'ab'].map((before): [string, unknown, unknown] => [
+      `the mask after ${before.length} bytes`,
+      '***',
+      encoded(`${before}***@host`),
+    ]),
+    ...['', 'a', 'ab', 'abc'].map((before): [string, unknown, unknown] => [
+      `${before.length} base64 characters before it`,
+      '***',
+      `${before}${encoded('db://***@host')}`,
+    ]),
+    ['base64 in a text', '***', `echo ${encoded('user:***')} | base64 -d`],
+    ['a member of a list', [{ N: 'a', V: '***' }], [{ N: 'b', V: encoded('u:***') }], [template]],
+    ['the mask as it is beside it', ['***', '***'], [encoded('u:***'), 'u:***'], [template]],
+  ])('reads it: %s', (_name, recorded, desired, raw = template) => {
+    expect(readsMaskInBase64(recorded, desired, raw)).toBe(true);
+  });
+  it.each<[string, unknown, unknown, unknown?]>([
+    ['base64 of another text', '***', encoded('#!/bin/sh\necho hello')],
+    ['two asterisks', '***', encoded('a**b')],
+    ['a masked member that is public now', ['***', '***'], ['public', encoded('u:***')]],
+    ['a masked member that is gone', { A: '***' }, {}],
+    ['a masked list that is a text now', ['***'], encoded('u:***')],
+    // `Kioq` is the base64 of the mask.
+    ['a text the author wrote', '***', 'Kioq', { 'Fn::If': ['Use', template, 'Kioq'] }],
+    ['a template without Fn::Base64', '***', encoded('u:***'), { Ref: 'Text' }],
+  ])('does not read it: %s', (_name, recorded, desired, raw = template) => {
+    expect(readsMaskInBase64(recorded, desired, raw)).toBe(false);
   });
 });

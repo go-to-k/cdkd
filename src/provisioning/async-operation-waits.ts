@@ -684,6 +684,9 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
   'route-53:UpdateHostedZoneComment': byDesign(
     'the call changes only the comment; the flagged feature statuses belong to UpdateHostedZoneFeatures'
   ),
+  'sfn:StartExecution': byDesign(
+    "a custom resource provider's waiter: pollS3Response waits for the answer it uploads, not for the execution (#9785)"
+  ),
   'ssm:CreateAssociation': byDesign(
     'CloudFormation does not wait for the first execution either: the association read Pending right after UPDATE_COMPLETE and Success 67-81 s later (3 of 3) (#7132)'
   ),

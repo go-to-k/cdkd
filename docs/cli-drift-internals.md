@@ -274,7 +274,9 @@ re-read that cannot compare the resource (not compared, no reader, deleted,
 or a thrown stack read) is a `not verified` warning, not a failure, unless the
 revert withheld a member of it: that counts as `withheld by cdkd`. A key the
 provider reported narrowing (#1644) is not verified, since its answer is the
-value AWS applied. The re-read writes nothing.
+value AWS applied. A property the revert removed again instead of sending its
+recorded value (`revert-resend-removal.ts`) that still differs has its own
+message and count, and also exits `2`. The re-read writes nothing.
 
 The same re-read also compares the paths the revert did NOT target
 (go-to-k/cdkd#8616). A revert re-sends the provider's whole read-back, so a

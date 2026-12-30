@@ -14,6 +14,7 @@ import {
   elbv2AttributeKeys,
   elbv2AttributeValues,
 } from '../../../provisioning/elbv2-attributes-patch.js';
+import { repickedPaths, withoutRepicked } from '../../../provisioning/repicked-members.js';
 import { sentUnshownKeysOf } from '../../../state/sent-unshown-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { collectDynamicReferencePaths, collectSecretMaskPaths } from './secret-resolution.js';
@@ -92,6 +93,30 @@ function sentAttributeHeld(record: ResourceState, key: string, aws: unknown): bo
   );
 }
 
+/**
+ * Whether a change is only in what AWS chose for a member the template omits. The comparison with
+ * the template passes any value there, so AWS agreeing with it says nothing about what was sent.
+ */
+async function onlyInChosenMembers(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  provider: ResourceProvider
+): Promise<(change: PropertyDrift) => boolean> {
+  const { resourceType, observedProperties } = record;
+  const declared = record.properties ?? {};
+  if (repickedPaths(resourceType, declared).length === 0) return () => false;
+  const comparisonBaseline = withoutRepicked(resourceType, observedProperties ?? {}, declared);
+  const others = await computeDriftChanges({
+    resource: { ...record, observedProperties: comparisonBaseline },
+    logicalId: outcome.logicalId,
+    provider,
+    comparisonBaseline,
+    aws: withoutRepicked(resourceType, outcome.awsProperties, declared),
+    resolvePrincipalUniqueId: async () => undefined,
+  });
+  return (change) => !others.some((other) => overlaps(other.path, change.path));
+}
+
 async function compareAgainstTemplate(
   record: ResourceState,
   outcome: DriftedOutcome,
@@ -108,12 +133,28 @@ async function compareAgainstTemplate(
   });
 }
 
+export function holdsMaskedPath(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  key: string
+): boolean {
+  return maskedPathsOf(record, outcome).some((leaf) => overlaps(leaf, key));
+}
+
+/** The drifted keys whose removal the read right after still showed, and where AWS holds a value. */
+export function removalShownDriftKeys(record: ResourceState, outcome: DriftedOutcome): string[] {
+  return [...new Set(outcome.changes.map(topLevelKey))]
+    .filter((key) => removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
+    .sort();
+}
+
 export function sentUnshownDriftKeys(
   record: ResourceState,
   outcome: DriftedOutcome,
   provider?: ResourceProvider
 ): string[] {
   const unshown = sentUnshownKeysOf(record);
+  const removals = new Set(removalShownDriftKeys(record, outcome));
   return [...new Set(outcome.changes.map(topLevelKey))]
     .filter(
       (key) =>
@@ -125,7 +166,7 @@ export function sentUnshownDriftKeys(
             record.observedProperties,
             record.properties
           )) ||
-        (removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
+        removals.has(key)
     )
     .sort();
 }
@@ -193,8 +234,9 @@ export async function deploySentKeys(
       return [...new Set(removed)];
     }
   }
+  const isChosen = await onlyInChosenMembers(record, outcome, provider).catch(() => () => false);
   const held = candidates
-    .filter((change) => !differing.some((d) => overlaps(d.path, change.path)))
+    .filter((change) => !differing.some((d) => overlaps(d.path, change.path)) && !isChosen(change))
     .map(topLevelKey);
   return [...new Set([...removed, ...held])];
 }

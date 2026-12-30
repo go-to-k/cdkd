@@ -150,6 +150,10 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       "A `:`-form WRITE — `--accept`'s new baseline (redacted into " +
       '`redactedBaseline` one statement earlier).',
   },
+  'src/cli/commands/drift/revert-deploy-sent.ts': {
+    sites: 1,
+    why: 'A `:`-form COPY of the baseline without the members AWS chooses, only compared: never saved.',
+  },
   'src/cli/commands/drift/revert.ts': {
     sites: 2,
     why:
@@ -370,8 +374,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(62);
-    expect(Object.keys(EXPECTED)).toHaveLength(37);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(63);
+    expect(Object.keys(EXPECTED)).toHaveLength(38);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

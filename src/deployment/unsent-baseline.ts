@@ -16,7 +16,11 @@ import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
-import { mirroredTopLevelValues, withMirroredMembers } from './mirrored-members.js';
+import {
+  mirroredTopLevelValues,
+  repickedMembers,
+  withMirroredMembers,
+} from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
 import { subtreeHasDynamicReference } from './secret-redaction/redact-path.js';
 import {
@@ -253,6 +257,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
   const mirrored = [
     ...((await args.provider.getMirroredMembers?.(resourceType, declared, sentFrom, read)) ?? []),
     ...mirroredTopLevelValues(resourceType, declared, sentFrom),
+    ...repickedMembers(given.record, [...sentFrom, ...(args.sentSince ?? [])]),
   ];
   const unsent = withMirroredMembers(
     earlier,

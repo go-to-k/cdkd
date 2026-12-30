@@ -935,9 +935,7 @@ export async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>
       .filter((l) => before.get(l.logicalId) === l.physicalId)
       .map((l) => l.logicalId)
   );
-  // A connection counts as stateful: replacing it needs a flag this harness does not pass.
-  const replaced = (i: number): boolean =>
-    cmd.replace[i]! && before.has(lid(i)) && world.sc.kinds[i] !== 'connection';
+  const replaced = (i: number): boolean => cmd.replace[i]! && before.has(lid(i));
   for (let i = 0; i < world.sc.n; i++) if (replaced(i)) world.keys[i] += cmd.back === true ? -1 : 1;
   const template = world.template(cmd);
   const replacedNow = new Set(

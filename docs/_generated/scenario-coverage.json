@@ -1384,6 +1384,11 @@
       "scenarios": []
     },
     {
+      "name": "custom-resource-url-expiry",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "customer-profiles-intent-definition",
       "annotated": false,
       "scenarios": []
@@ -4645,6 +4650,11 @@
       "scenarios": []
     },
     {
+      "name": "stateless-replacements",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "stepfunctions",
       "annotated": true,
       "scenarios": []
@@ -5817,6 +5827,7 @@
     "custom-resource-payload-types",
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
+    "custom-resource-url-expiry",
     "customer-profiles-intent-definition",
     "datasync-location-role",
     "db-cluster-major-upgrade",
@@ -6217,6 +6228,7 @@
     "stage-assets",
     "state-bucket-kms",
     "state-destroy-consumer-order",
+    "stateless-replacements",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",

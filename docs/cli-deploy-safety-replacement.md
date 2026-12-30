@@ -82,9 +82,9 @@ instead.
   `--force-stateful-recreation`, and that flag covers every replacement in the
   run. See
   [An update the route cannot apply in place](cli-deploy-safety.md#an-update-the-route-cannot-apply-in-place).
-  A reviewed type that holds no data, such as a Glue security configuration,
-  is replaced with `--replace` alone. An unreviewed type needs the data-loss
-  flag too.
+  A type that holds no data, such as a Glue security configuration,
+  is replaced with `--replace` alone. A type that can hold something the
+  template does not needs the data-loss flag too.
 - **A short outage when the name is kept.** See
   [Same-name replacement](#same-name-replacement-delete-first-ordering).
 
@@ -148,8 +148,8 @@ refused because the name is taken, as CloudFormation refuses it. Split
 it into two deploys: rename one resource away, then give its old name to the
 other.
 
-A reviewed type that holds no data is replaced with no further flag. For a
-stateful or unreviewed type, cdkd refuses with `STATEFUL_REPLACE_BLOCKED`. See
+A type that holds no data is replaced with no further flag. For a stateful
+type, or one that can hold something the template does not, cdkd refuses with `STATEFUL_REPLACE_BLOCKED`. See
 [Property-driven replacement and `STATEFUL_REPLACE_BLOCKED`](cli-deploy-safety.md#property-driven-replacement-and-stateful-replace-blocked).
 
 ## Same-name replacement: delete-first ordering

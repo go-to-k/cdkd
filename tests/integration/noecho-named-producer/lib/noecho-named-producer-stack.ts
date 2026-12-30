@@ -114,6 +114,13 @@ export class NoEchoNamedConsumerStack extends cdk.Stack {
         type: 'String',
         value: stackOutput(props.middleName, 'UrlOut'),
       });
+      new ssm.CfnParameter(this, 'EncodedReader', {
+        name: `${prefix}/encoded`,
+        type: 'String',
+        value: cdk.Fn.base64(
+          cdk.Fn.join('', ['name=', stackOutput(props.producerName, 'NameOut')])
+        ),
+      });
       new ssm.CfnParameter(this, 'BothReader', {
         name: `${prefix}/both`,
         type: 'String',

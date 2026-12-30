@@ -1,7 +1,7 @@
 /**
  * A state save that records a re-created copy waits until this run's re-create links are durable
  * (#9741): else a re-run finds the record back on that id with nothing saying this run re-created
- * it. A held save is owed, and the state counts as unsaved, until a state write lands.
+ * it. A held save is owed, and the state counts as unsaved, until a later state write lands.
  */
 export interface HeldStateSave {
   /** True when the state write landed; false when it was held or failed. */
@@ -25,7 +25,8 @@ export function heldStateSave(deps: {
         return false;
       }
       const landed = await deps.write();
-      owed = !landed;
+      // Only a held save's debt carries: a plain failed write is the caller's, as before.
+      owed = owed && !landed;
       return landed;
     },
     owed: () => owed,

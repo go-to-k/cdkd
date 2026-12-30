@@ -1,5 +1,6 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
 import { heldStateSave } from './held-state-save.js';
+import { loadReplayJournal } from './replay-journal-load.js';
 import {
   clearCrossRunVouches,
   takeLinkSkips,
@@ -19,8 +20,6 @@ import {
 import { noteSegmentCarry } from '../../../deployment/rollback-executor/segment-carry.js';
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from '../../../deployment/pending-key-holds.js';
-import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
-import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
   recordsToReplay,
   supersededAfterRollback,
@@ -37,15 +36,8 @@ import {
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import { retainedCopiesKeeper } from '../../../deployment/rollback-executor/retained-copies.js';
-import {
-  cdkdRemedy,
-  plainOrDescribed,
-  quotedOrDescribed,
-  proseQuoted,
-} from '../../../utils/pasteable-command.js';
-import { resolvePendingCloudControlRequests } from '../../../deployment/cc-pending-requests.js';
+import { plainOrDescribed, quotedOrDescribed } from '../../../utils/pasteable-command.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
-import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { forwardSigtermToSigint } from '../../../utils/interrupt-signals.js';
 import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
@@ -149,17 +141,9 @@ import {
   failedRollbackTail,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
-import {
-  refuseDivergentRecordRegionForRollback,
-  declineRefusedRewrite,
-  judgeNestedPendingRecords,
-} from './guards.js';
+import { refuseDivergentRecordRegionForRollback, declineRefusedRewrite } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
-import {
-  discardOrphanedPending,
-  setAsideSuperseded,
-  withoutPendingParentSegments,
-} from './superseded-segments.js';
+import { discardOrphanedPending, setAsideSuperseded } from './superseded-segments.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -254,51 +238,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const stateData = await setup.stateBackend.getState(stackName, region);
     recordStackAccessKeys(stateData?.state);
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
-    const loadJournal = () =>
-      setup.stateBackend.loadRollbackJournal(stackName, region).catch((error: unknown) => {
-        refuseKeyJournalParseFailure(stackName, error, stateData?.state, 'cdkd rollback');
-        throw error;
-      });
-    let journal = await loadJournal();
-    if (interrupted) throw interruptedError();
-    // Before the first write: resolving pending Cloud Control requests rewrites the journal.
-    if (journal) refuseOrphanedHeldRotations(journal.segments, new Set(options.orphan ?? []));
-    if (
-      await resolvePendingCloudControlRequests({
-        journal: setup.stateBackend,
-        loaded: journal,
-        reader: () => providerRegistry.getCloudControlProvider(),
-        stackName,
-        region,
-        command: 'rollback',
-        logger,
-        stateResources: stateData?.state.resources,
-        otherCopies: stateData?.state,
-        // Read the id without minting: a name the abandoned create generated still reads as a name.
-        stackInstanceId:
-          stateData === null
-            ? () => setup.stateBackend.readStackInstanceSibling(stackName, region)
-            : stackInstanceId,
-      }).catch((error: unknown) => {
-        throw isInterruptedWaitError(error) ? interruptedError() : error;
-      })
-    ) {
-      journal = await loadJournal();
-    }
-    const orphanedPending = journal
-      ? await judgeNestedPendingRecords(setup, stackName, region, journal.segments)
-      : 0;
-    const loaded = journal?.segments ?? [];
-    if (journal && orphanedPending > 0) {
-      journal = { ...journal, segments: withoutPendingParentSegments(journal.segments) };
-    }
-    if (!journal || (journal.segments.length === 0 && orphanedPending === 0)) {
-      throw new Error(
-        `Nothing to roll back for ${plainOrDescribed(stackName, 'stack name')} ` +
-          `(${plainOrDescribed(region, 'region')}). ` +
-          `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to (re)deploy, or ${proseQuoted(cdkdRemedy('cdkd destroy'))} to clean up.`
-      );
-    }
+    const loadedJournal = await loadReplayJournal({
+      ...{ setup, stackName, region, orphan: options.orphan, stateData, stackInstanceId, logger },
+      reader: () => providerRegistry.getCloudControlProvider(),
+      interrupted: () => interrupted,
+      interruptedError,
+    });
+    let journal = loadedJournal.journal;
+    const { orphanedPending, loaded } = loadedJournal;
     applyCrossPrefixScan(
       await crossPrefixScan,
       {
@@ -783,6 +730,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   };
                   const failedOpOptions = {
                     afterOp: saveAfterStep,
+                    stepSaved: () => stateSaved && !displacedUnsaved,
                     isInterrupted: () => interrupted,
                     ...cleanup,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),

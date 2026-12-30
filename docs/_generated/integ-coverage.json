@@ -2238,6 +2238,7 @@
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-revert-readback-placeholders",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
@@ -2313,6 +2314,9 @@
           "literal"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-unapplied-update": [
           "l2"
         ],
         "drift-unread-properties": [
@@ -10436,6 +10440,7 @@
         "iam-sibling-managed-policy-drift",
         "identical-create-rename",
         "imagebuilder-infra-update",
+        "immutable-type-planned-replacement",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -10536,6 +10541,7 @@
         "sgw-file-share-encryption-removal",
         "sns-sqs-event",
         "ssm-generated-name-grant",
+        "stateless-replacements",
         "stepfunctions-logging",
         "stepfunctions-s3-definition",
         "stream-delete-redeploy",
@@ -10923,6 +10929,9 @@
         "imagebuilder-infra-update": [
           "l2"
         ],
+        "immutable-type-planned-replacement": [
+          "l2"
+        ],
         "import-attribute-readback": [
           "l2"
         ],
@@ -11247,6 +11256,9 @@
         ],
         "ssm-generated-name-grant": [
           "literal"
+        ],
+        "stateless-replacements": [
+          "l2"
         ],
         "stepfunctions-logging": [
           "l2"
@@ -11980,6 +11992,7 @@
         "custom-resource-provider",
         "custom-resource-resolved-secret",
         "custom-resource-service-token-change",
+        "custom-resource-url-expiry",
         "data-pipeline",
         "deep-getatt-chains",
         "deploy-first-force-quit",
@@ -12111,6 +12124,7 @@
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-observed-baseline-refresh",
+        "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
@@ -12267,6 +12281,9 @@
         "custom-resource-service-token-change": [
           "l2",
           "literal"
+        ],
+        "custom-resource-url-expiry": [
+          "l2"
         ],
         "data-pipeline": [
           "l2"
@@ -12697,6 +12714,9 @@
         ],
         "rollback-observed-baseline-refresh": [
           "l1"
+        ],
+        "rollback-recreated-connection-readers": [
+          "l2"
         ],
         "rollback-regenerated-secret": [
           "l2"
@@ -13149,6 +13169,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc",
@@ -13288,6 +13309,9 @@
         "drift-sibling-query-logging-archive-rule": [
           "l1",
           "literal"
+        ],
+        "drift-unapplied-update": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -14877,6 +14901,7 @@
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "state-destroy-consumer-order",
+        "stateless-replacements",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -15203,6 +15228,9 @@
         "state-destroy-consumer-order": [
           "l2"
         ],
+        "stateless-replacements": [
+          "l1"
+        ],
         "superseded-sg-destroy-order": [
           "l2",
           "literal"
@@ -15346,6 +15374,7 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
@@ -15668,6 +15697,9 @@
           "literal"
         ],
         "diff-superseded-old-copy": [
+          "l1"
+        ],
+        "dlm-lifecycle-policy": [
           "l1"
         ],
         "drift-cross-stack-writers": [
@@ -17613,7 +17645,8 @@
           "literal"
         ],
         "stepfunctions-s3-definition": [
-          "l1"
+          "l1",
+          "l2"
         ],
         "stepfunctions-sync-managed-rule": [
           "l2"
@@ -17878,6 +17911,8 @@
     "AWS::Lambda::CodeSigningConfig",
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
+    "AWS::Lex::Bot",
+    "AWS::Lex::BotVersion",
     "AWS::Lightsail::Disk",
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",

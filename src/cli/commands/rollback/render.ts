@@ -352,7 +352,7 @@ export function actionLabel(
       if (movedIdLeftForCleanup(op)) {
         return (
           `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
-          `[back to its old physical id, by an Update only if it was already sent its Delete or a later deploy changed it; the new one is deleted once the rollback completes, ` +
+          `[back to its old physical id, by an Update only if it was already sent its Delete or a later deploy changed it; the new one is deleted by the end of the rollback, ` +
           `unless its policy, a reader or an older failed deploy keeps it]`
         );
       }

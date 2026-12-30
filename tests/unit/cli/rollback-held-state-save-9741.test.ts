@@ -39,6 +39,12 @@ describe('a state save held for the re-create links (#9741)', () => {
     expect(c.saved()).toBe(true);
   });
 
+  it('a failed write with no held save owes nothing, as before', async () => {
+    const c = chain([], [false]);
+    expect(await c.held.save()).toBe(false);
+    expect(c.held.owed()).toBe(false);
+  });
+
   it('writes as before once the rewrite was declined', async () => {
     const calls: string[] = [];
     const held = heldStateSave({

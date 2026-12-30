@@ -181,11 +181,11 @@ const SITES: Record<string, Site> = {
   ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {
     kind: 'carry',
     why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp, and calls it before the first and after the last step (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
-    count: 4,
+    count: 3,
   },
-  ['src/cli/commands/rollback/replay.ts#saveLanded#<ref>']: {
+  ['src/cli/commands/rollback/replay.ts#write#<ref>']: {
     kind: 'carry',
-    why: 'calls the local `saveState` closure above (classified) for the marker save, the revert gate and the settle before a pop',
+    why: 'the `heldStateSave` write: calls the local `saveState` closure above (classified) for the marker save, the revert gate, each step and the settle before a pop, once the re-create links are durable (go-to-k/cdkd#9741)',
     count: 1,
   },
   ['src/cli/commands/rollback/deferred-readers.ts#failedOpsSetter#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 2 },

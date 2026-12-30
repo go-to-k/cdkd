@@ -114,14 +114,14 @@ describe('findReplacedReadersOfRecreateTargets (go-to-k/cdkd#4383)', () => {
         resourceType: 'AWS::SNS::Topic',
         reads: 'Key',
         properties: ['TopicName'],
-        statefulReason: 'unreviewed',
+        statefulReason: 'possible',
       },
       {
         logicalId: 'NamedByParam',
         resourceType: 'AWS::SNS::Topic',
         reads: 'NamedByKey',
         properties: ['TopicName'],
-        statefulReason: 'unreviewed',
+        statefulReason: 'possible',
       },
     ]);
   });
