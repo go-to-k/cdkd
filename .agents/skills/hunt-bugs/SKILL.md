@@ -254,11 +254,10 @@ whole population, not hunt siblings one by one. Measure each sibling found by
 reading, on AWS and by CloudFormation A/B; a code comment is not a
 measurement.
 
-If the class is real and no issue closes it yet (a cross-type audit, or a
-generated table with a CI gate), file one: the class, every known instance,
-the closing audit or gate, and its constraints (no performance or
-safety regression). Its body says it is prevention, not a finding. If one
-exists, add the new instance to it as a comment.
+For prevention work still needed, extend an open issue with the same cause
+(`filing.md` §5-f). If none exists, file one naming the class, every known
+instance, the closing audit or gate and its constraints (no performance or
+safety regression). Identify the work as prevention in the body.
 
 ## Cleanup is non-negotiable (markgate-enforced)
 
