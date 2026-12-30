@@ -247,13 +247,45 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
 }
 
 /** The calls main's own plan (`_main-plan/`, vendored from origin/main) makes in this world. */
-async function mainPlanCalls(s: Scenario): Promise<string[]> {
+async function mainPlan(s: Scenario): Promise<{ calls: string[]; lines: string[] }> {
   hooks.asMain = true;
   try {
-    return (await runCommand(s, true)).planCalls ?? [];
+    const out = await runCommand(s, true);
+    return { calls: out.planCalls ?? [], lines: out.plan };
   } finally {
     hooks.asMain = false;
   }
+}
+
+const ROW = /^( *)- (?:\([^)]*\)|[a-z][a-z-]*) +(\S+) \(/;
+const CHILD = /^( *)\(?(?:a )?nested stack (\S+?)(?::| replays)(?! its revert is decided at run time)/;
+
+/** A plan's rows and child previews, in order, each with its depth. */
+function rowsOf(lines: readonly string[]): string[] {
+  return lines.flatMap((l) => {
+    const row = ROW.exec(l);
+    if (row) return [`row ${row[1]!.length} ${row[2]}`];
+    const child = CHILD.exec(l);
+    return child ? [`child ${child[1]!.length} ${child[2]}`] : [];
+  });
+}
+
+/**
+ * The plan keeps main's walk: every row and child preview main's plan shows, in its order and
+ * under its parent row, and no child preview main's plan does not show.
+ */
+function walkDiffers(plan: readonly string[], main: readonly string[]): string | undefined {
+  const mine = rowsOf(plan);
+  const theirs = rowsOf(main);
+  const children = (t: string[]) => t.filter((x) => x.startsWith('child ')).join(' | ');
+  if (children(mine) !== children(theirs)) return `children ${children(theirs)} -> ${children(mine)}`;
+  let at = 0;
+  for (const token of theirs) {
+    const next = mine.indexOf(token, at);
+    if (next < 0) return `missing ${token}`;
+    at = next + 1;
+  }
+  return undefined;
 }
 
 /** Where the plan's calls and main's differ, by key and count: `+` the plan's own, `-` main's. */
@@ -271,13 +303,18 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
   const bare = await runCommand(s, false);
-  const mainCalls = await mainPlanCalls(s);
+  const main = await mainPlan(s);
+  const mainCalls = main.calls;
+  // Runs where main's walk shows rows, and nested-stack previews, for the walk property to keep.
+  const mainRows = rowsOf(main.lines);
+  if (mainRows.some((t) => t.startsWith('row '))) stats.walkRows++;
+  if (mainRows.some((t) => t.startsWith('child ') && !t.startsWith('child 0'))) stats.walkChildren++;
   if (mainCalls.some((k) => k.startsWith('S3.getState(S~'))) stats.childReads++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource('))) stats.awsAsks++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource(') && k.includes('-d1,'))) stats.awsDifferent++;
@@ -306,6 +343,9 @@ async function findings(s: Scenario): Promise<string[]> {
   const found: string[] = [];
   // The plan reads exactly what main's plan reads (S3 state, journals, AWS), by key and count.
   for (const k of callDiff(printed.planCalls ?? [], mainCalls)) found.push(`plan-call-differs ${k}`);
+  // The overlay adds markers, labels and rows past main's stop; it removes none of main's walk.
+  const walk = walkDiffers(printed.plan, main.lines);
+  if (walk !== undefined) found.push(`plan-walk-differs ${walk}`);
   // A delete the run's registry holds, of any kind, is never shown as one the plan will send: every
   // delete row of its id carries its worst case.
   const errors = printed.errors.join('\n');
@@ -403,7 +443,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -428,6 +468,9 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.awsAsks).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.15));
       expect(stats.awsDifferent).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.05));
       expect(stats.revisits).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.06));
+      // The walk property sees main's rows in every run, and its nested previews in half.
+      expect(stats.walkRows).toBe(RUNS);
+      expect(stats.walkChildren).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.5));
     },
     600_000
   );
@@ -436,7 +479,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
 /** A finding's class: its kind and the depth it is at. */
 function classOf(f: string): string {
   const [kind, what] = f.split(' ');
-  if (kind === 'plan-changes-run' || kind === 'plan-call-differs') return kind;
+  if (kind === 'plan-changes-run' || kind === 'plan-call-differs' || kind === 'plan-walk-differs') return kind;
   const id = what!.split(/[:>-]/)[0]!;
   const depth = /^K*/.exec(id)![0].length;
   const code = kind === 'unplanned-refusal' ? ` ${f.split(' ').at(-1)}` : '';

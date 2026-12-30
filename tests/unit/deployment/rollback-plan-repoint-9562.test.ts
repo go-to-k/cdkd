@@ -1766,7 +1766,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
       });
 
-      it('a child previewed twice in one run reads its grandchild only where main does', async () => {
+      it('a child previewed three times in one run shows and reads its grandchild only under the visit that reverts it', async () => {
         const n = stackRow('N', 'new', 'old');
         const getState = vi.fn(async (name: string) =>
           name === 'P~C'
@@ -1800,7 +1800,9 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         } as never;
         const childViews = new Map();
         const childMoves = new Map();
-        await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves);
+        const first = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves);
+        // The visit that reverts N previews N's child, under N's row, and no later visit does.
+        expect(first.join('\n')).toMatch(/revert +N \([^\n]*\n +\(nested stack P~C~N: /);
         const second = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves);
         // The second visit finds N reverted and skips it: main reads N's child once, on the first.
         expect(second.join('\n')).toMatch(/skip +N /);

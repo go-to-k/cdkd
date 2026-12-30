@@ -5806,12 +5806,6 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
       1,
       "`${secure ? 'https' : 'http'}|…`; the first half is one of two literals",
     ],
-    [
-      'src/cli/commands/rollback/preview.ts',
-      2,
-      '`${childStackName}|${runId}|${s}|f|${index}` (and `|c|`), descent keys one plan run holds in ' +
-        'memory; no stack name or run id holds `|`, and the rest are numbers',
-    ],
   ];
 
   /** `git grep -E` is POSIX ERE: `\s` and `\w` match nothing there. */
