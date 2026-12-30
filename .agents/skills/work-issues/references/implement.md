@@ -252,8 +252,8 @@ completion still waiting on a reply you already sent crossed it: resend it
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
   each reviewer's (#7683). `--changed` misses fences that READ files
   (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061,changelog-entry-uniqueness,observed-properties-redaction}.test.ts`,
-  `tests/unit/{deployment/{deadline-loop-population,fresh-read-baseline-writers-9580},provisioning/verbatim-readback-population-9238,state/{malformed-resources-bag,resource-properties-writer-population}}.test.ts`
-  (#8568, #9706) and every test naming a changed `src/` path, any ANCESTOR directory
+  `tests/unit/{cli/commands/rollback,deployment/{deadline-loop-population,deploy-engine-cross-stack-read-writers,fresh-read-baseline-writers-9580,fresh-read-save-output-provenance-7110,kept-key-sites-8841,orphan-record-persist-fences},provisioning/verbatim-readback-population-9238,state/{malformed-resources-bag,resource-properties-writer-population,stack-instance-id-carriers,state-writer-choke-point-7061}}.test.ts`
+  (#8568, #9729) and every test naming a changed `src/` path, any ANCESTOR directory
   of it, or a function it changes or calls more (`grep -rlF` over `tests/unit`, then each
   test importing a hit `_*.ts` helper: path-pinning fences; #9294). Before
   EVERY push run `vp run gen:all-matrices` and
