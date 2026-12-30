@@ -179,12 +179,12 @@ export async function replaySingle(
         if (current !== undefined && why !== undefined) {
           const next = safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is that copy, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`;
           logger.warn(
-            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, which an earlier run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
+            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, which a run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
           );
           recordRollbackSkip(
             scope,
             op,
-            safeMsg`Its record holds a copy an earlier run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
+            safeMsg`Its record holds a copy a run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
           );
           return;
         }
@@ -325,5 +325,7 @@ function recreatedSkipCause(
       ? 'another resource of the stack records the same id'
       : undefined;
   }
-  return 'AWS did not confirm the id still names that copy (ids are reused)';
+  return moves?.liveReadMade?.(op.logicalId, current.physicalId) === true
+    ? 'AWS did not confirm the id still names that copy (ids are reused)'
+    : 'cdkd cannot confirm across runs that the id still names that copy (ids are reused)';
 }

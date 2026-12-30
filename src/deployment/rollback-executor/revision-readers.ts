@@ -29,6 +29,7 @@ import type { RecreatedLinks } from '../../types/rollback-journal.js';
 import {
   addCarriedLinks,
   linkNamesCopy,
+  liveReadMade,
   noteRunLink,
   runLinksRecord,
   vouches,
@@ -806,6 +807,7 @@ export function replayMovesOf(
     awaitsLiveCheck: (logicalId, fromId, record) =>
       verdict(logicalId, fromId, record) === 'needs-read',
     linkNames: (logicalId, fromId, copyId) => linkNamesCopy(moves, logicalId, fromId, copyId),
+    liveReadMade: (logicalId, physicalId) => liveReadMade(moves, logicalId, physicalId),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),

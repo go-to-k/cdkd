@@ -117,7 +117,10 @@ export function planRollback(
       }),
       op,
       action,
-      ...(atRunTime.has(op) && { checkedAtRunTime: true as const }),
+      // Only an act the read can still stop; a skip or refusal says nothing about it.
+      ...(atRunTime.has(op) &&
+        !action.startsWith('skip-') &&
+        !action.startsWith('refuse-') && { checkedAtRunTime: true as const }),
       replacement: isReplacementOp(op),
       effectiveProvisionedBy: effectiveProvisionedBy(
         stateResources[op.logicalId],

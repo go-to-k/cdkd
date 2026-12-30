@@ -485,6 +485,10 @@ describe('the plan reads what the run reads (#9446)', () => {
     const verified = await plan(linked, role('b'));
     expect(verified).not.toContain('physical id changed');
     expect(verified).toContain('only if AWS still holds the copy an earlier run of this rollback re-created');
+    // A step that skips for another reason (the copy holds other properties) claims no check.
+    const differs = await plan(linked, { ...role('b'), properties: { Other: 'x' } });
+    expect(differs).toContain('physical id changed');
+    expect(differs).not.toContain('only if AWS still holds');
     // A link with no identity (an older cdkd's), or of a type with none, the run skips.
     expect(await plan({ recreatedCopies: { R: { a: 'b' } } }, role('b'))).toContain('physical id changed');
     expect(await plan(linked)).toContain('physical id changed');

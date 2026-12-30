@@ -164,11 +164,10 @@ export async function readCopyIdentity(
       ? provider.resourceIdentity?.bind(provider)
       : provider.recreatedCopyIdentity?.bind(provider);
     if (read === undefined) return undefined;
-    return await withGuardReadRetry(
-      () => read(physicalId, resourceType, context),
-      resourceType,
-      { signal, silent: true }
-    );
+    return await withGuardReadRetry(() => read(physicalId, resourceType, context), resourceType, {
+      signal,
+      silent: true,
+    });
   });
   return answer === RESOURCE_NOT_FOUND || typeof answer !== 'string' || answer === ''
     ? undefined

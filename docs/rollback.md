@@ -120,7 +120,7 @@ A rollback re-run that finds a resource on a copy an earlier, interrupted run
 re-created acts on that copy only when AWS still holds it. Names are reused: a
 fixed-name resource deleted and created again between the two runs gets the
 same id. For an IAM role, user, group, instance profile or managed policy, a
-DynamoDB table, an RDS or DocumentDB or Neptune cluster or instance, a log
+DynamoDB table or global table, an RDS or DocumentDB or Neptune cluster or instance, a log
 group, a state machine, an ECR or CodeCommit repository, a Kinesis or Firehose
 stream, an Auto Scaling group, a CodeBuild project, an EventBridge archive, a
 Glue security configuration, an ECS service or a Lambda function URL, the re-run
@@ -129,8 +129,8 @@ only when it is the one the re-create got. A copy of any other type, an id AWS
 did not answer for, or a link an older cdkd wrote is left as it is, with a
 warning naming it and `cdkd deploy` or `cdkd destroy` to finish; the run exits
 2. An id AWS generates itself (a secret's ARN) needs no read. The plan shown
-before the prompt says such a step is checked when the run reaches it. The re-run of a rollback that
-was not interrupted makes no extra call.
+before the prompt says such a step is checked when the run reaches it. A rollback whose journal holds no
+re-create link makes no extra call.
 
 A resource can still be busy with the update the rollback undoes: a Redshift
 Serverless namespace stays `MODIFYING` for minutes after a password change.

@@ -218,6 +218,11 @@ export function vouches(
     : 'no';
 }
 
+/** Whether this segment's live read was sent for `physicalId` as the logical id's record. */
+export function liveReadMade(moves: Moves, logicalId: string, physicalId: string): boolean {
+  return LIVE.get(moves)?.get(logicalId)?.physicalId === physicalId;
+}
+
 /** The ids an op's links start from: its own copy, and for a replacement the copy before it. */
 export function linkFroms(op: Pick<CompletedOperation, 'physicalId' | 'previousState'>): string[] {
   return [op.physicalId, op.previousState?.physicalId].filter(

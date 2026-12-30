@@ -44,6 +44,7 @@ import {
   E,
   OLDER,
   R,
+  createOf,
   defaultWorld,
   idOf,
   legacyLinked,
@@ -56,6 +57,7 @@ import {
   type Options,
   type World,
 } from './_live-identity-harness.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 
 const harness = (opts: Options = {}) => worldHarness({ holder, setupMock }, opts);
 const KINDS = Object.keys(OLDER) as Array<keyof typeof OLDER>;
@@ -144,7 +146,10 @@ describe('a link AWS does not confirm never acts: the older op leaves the copy (
       const run = await h.run();
       expect(h.deletes).toEqual([]);
       expect(h.identityReads.filter((id) => id === R)).toEqual([]);
-      expect(skipsOf(run.warnings, 'T', R)).toHaveLength(1);
+      const skips = skipsOf(run.warnings, 'T', R);
+      expect(skips).toHaveLength(1);
+      // No read was sent: the warning does not say AWS answered.
+      expect(skips[0]).toContain('cdkd cannot confirm across runs that the id still names that copy');
     }, 60_000);
 
     it(`a chain whose second hop re-created another copy than the first made: the older ${kind} leaves it`, async () => {
@@ -172,6 +177,33 @@ describe('a link AWS does not confirm never acts: the older op leaves the copy (
       );
     }, 60_000);
   }
+});
+
+describe('a copy an in-place revert moved to (#9741)', () => {
+  // The revert's update answered another id; nothing journals an identity for that copy, so a
+  // re-run cannot tell it from a reused id and leaves it, where main deleted it.
+  it('the re-run of the older CREATE leaves it, with a warning', async () => {
+    const inPlace = {
+      ...createOf(D),
+      changeType: 'UPDATE',
+      properties: { DisplayName: 'v1' },
+      previousState: rec(D, 'v0'),
+    } as CompletedOperation;
+    const h = harness({
+      world: {
+        segments: [segment(1, [createOf(D)]), segment(2, [inPlace])],
+        resources: { T: rec(D, 'v1') },
+        live: [[D, { DisplayName: 'v1' }]],
+      },
+      answers: { T: 'role-moved' },
+      killAfterPop: 1,
+    });
+    await h.run();
+    expect(h.saved().resources['T']?.physicalId).toBe('role-moved');
+    const rerun = await h.run();
+    expect(h.deletes).toEqual([]);
+    expect(skipsOf(rerun.warnings, 'T', 'role-moved')).toHaveLength(1);
+  }, 60_000);
 });
 
 describe('interrupts around the evidence write (#9741)', () => {

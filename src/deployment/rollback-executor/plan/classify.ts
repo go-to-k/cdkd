@@ -161,6 +161,8 @@ export interface ReplayMoves {
   awaitsLiveCheck?: (logicalId: string, fromId: string, record: ResourceState) => boolean;
   /** Whether any link of `logicalId`, chaining or not, names `copyId` (the skip's warning). */
   linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
+  /** Whether this segment's live identity read was sent for the logical id's record id. */
+  liveReadMade?: (logicalId: string, physicalId: string) => boolean;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
