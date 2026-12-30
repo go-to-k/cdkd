@@ -151,7 +151,7 @@ cognito-custom-attribute-add	2026-12-25T07:33:30Z	PASS	361	verify.sh	PR 9292 at 
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-lambda-triggers	2026-12-12T02:52:30Z	PASS	85	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
-cognito-remove-protection-temp-password	2026-12-28T08:35:24Z	PASS	200	verify.sh	PR #9577; rc ok, orph clean
+cognito-remove-protection-temp-password	2026-12-30T00:14:03Z	PASS	195	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-schema-rollback	2026-12-24T07:40:33Z	PASS	75	verify.sh	PR #9120; rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -392,7 +392,7 @@ iam-role-prefixed-name-update	2026-12-26T14:57:10Z	PASS	471	verify.sh	PR 9409 at
 iam-secret-derived-principals	2026-12-24T03:55:18Z	PASS	200	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
-identical-create-rename	2026-12-29T21:42:49Z	PASS	456	verify.sh	PR 9718 merged with main: rc ok, destroy 0 errors, 0 orphans
+identical-create-rename	2026-12-30T00:17:29Z	PASS	406	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
 immutable-type-planned-replacement	2026-12-25T02:50:46Z	PASS	120	verify.sh	#9231 at cc034be30d plus this fixture edit; rc ok, orph clean
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -544,7 +544,7 @@ nested-retained-child	2026-12-29T22:01:38Z	PASS	216	verify.sh	#9720: rc ok, 0 or
 nested-stack	2026-12-29T21:29:01Z	PASS	145	verify.sh	#9720: rc ok, 0 orphans
 nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
-nested-stack-move-holder	2026-12-29T21:51:01Z	PASS	301	verify.sh	new fixture (#9720), five objects: rc ok, destroy 0 errors, 0 orphans
+nested-stack-move-holder	2026-12-30T01:35:33Z	PASS	677	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-29T21:57:52Z	PASS	712	verify.sh	#9720: rc ok, 0 orphans
 nested-stack-secret	2026-12-29T16:24:13Z	PASS	239	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
@@ -683,7 +683,7 @@ rollback-type-change-listed-reader	2026-12-28T13:15:50Z	PASS	190	verify.sh	rc ok
 rollback-type-change-same-id	2026-12-23T20:42:20Z	PASS	106	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 route53	2026-12-30T00:25:14Z	PASS	1132	verify.sh	rc ok, orph clean (us-east-1)
 route53-drift-import	2026-12-30T00:08:57Z	PASS	155	verify.sh	rc ok, orph clean (us-east-1)
-route53-record-takeover	2026-12-30T00:10:27Z	PASS	245	verify.sh	rc ok, orph clean (us-east-1)
+route53-record-takeover	2026-12-30T01:29:30Z	PASS	311	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-acl-cc-move-diff	2026-12-25T14:50:06Z	PASS	206	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
