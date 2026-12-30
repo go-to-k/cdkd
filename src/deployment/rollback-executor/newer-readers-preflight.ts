@@ -275,15 +275,19 @@ export function newerReaderHit(args: {
   const walked = [...args.newerIds].filter(
     (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
   );
-  // As on main, a record refuses where it depends on an id this segment acts on. A forward record,
-  // held, reads what it depends on as it is (#9767): it refuses only where something it reads,
-  // directly or through what that reads, is acted on here and not proven as this segment's deploy
-  // left it. So it never refuses where main does not.
+  // Main's verdict: a record refuses where it depends on an id this segment acts on. Exempting a
+  // forward record (#9767) overrides that verdict for the whole segment, as main's refusal anywhere
+  // kept every read of it safe: so an override needs every record walked to read nothing, through
+  // any records, that is acted on here and not proven as this segment's deploy left it.
   const depsOf = (id: string): string[] => stringDependencies(stateResources[id]?.dependencies);
-  for (const id of walked.sort()) {
-    const direct = depsOf(id).find((dep) => dep !== id && acting.has(dep));
-    if (direct === undefined) continue;
-    if (!forwardResult(id)) return { reader: id, target: direct };
+  const ids = walked.sort();
+  const direct = (id: string) => depsOf(id).find((dep) => dep !== id && acting.has(dep));
+  if (ids.every((id) => direct(id) === undefined)) return undefined;
+  for (const id of ids) {
+    const target = direct(id);
+    if (target !== undefined && !forwardResult(id)) return { reader: id, target };
+  }
+  for (const id of ids) {
     const seen = new Set([id]);
     const stack = [id];
     while (stack.length > 0) {

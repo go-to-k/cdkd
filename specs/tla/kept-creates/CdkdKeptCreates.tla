@@ -100,7 +100,9 @@
    (`K-forward-dep-prefix`), found in review of #9767: a T S1 undoes, exempted
    while A carries a newer deploy's value, is held at run time and left
    reading the A S1 changes (A beyond another record, newer or with no op
-   here, or beside an A S1 changes and has proven, is the same trace). *)
+   here, or beside an A S1 changes and has proven, is the same trace, as is
+   a T reading nothing S1 changes but through other records, walked only from
+   the records that read it directly while another record's read refuses S1). *)
 EXTENDS Naturals
 
 CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, Recorded, Contained, AtStep,

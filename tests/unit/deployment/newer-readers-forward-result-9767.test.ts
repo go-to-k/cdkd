@@ -348,8 +348,9 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
         D: fn('d-1', ['Param']),
         Param: param({ unsettledProperties: ['Name'] }),
       };
+      // B, walked itself, reaches Param first.
       expect(hit(state, [], [topicOp(['C']), paramOp, ops[1]!], { newerIds: ['Sub', 'Topic', 'B'] })).toEqual({
-        reader: 'Sub',
+        reader: 'B',
         target: 'Param',
         through: true,
       });
@@ -400,6 +401,64 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
       expect(hit(state, [], operations, { newerIds: ['Sub', 'Topic', 'Fn'] })).toEqual({ reader: 'Fn', target: 'Param' });
       // Not a reader of what nothing here changes, as on main.
       expect(hit(state, [], [topicOp([]), ops[1]!], { newerIds: ['Sub', 'Topic', 'Fn'] })).toBeUndefined();
+    });
+  });
+
+  describe('over the whole segment, as main refuses it anywhere', () => {
+    const PARAM = 'AWS::SSM::Parameter';
+    const FN = 'AWS::Lambda::Function';
+    const replaced = (id: string): CompletedOperation => ({
+      logicalId: id.toUpperCase(),
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: `${id}-1`,
+      properties: { TopicName: `${id}-1` },
+      previousState: rec(`${id}-0`),
+      wasReplaced: true,
+      oldResourceRetained: false,
+    });
+    const policyOnly = (logicalId: string, pid: string): CompletedOperation => ({
+      logicalId,
+      changeType: 'UPDATE',
+      resourceType: PARAM,
+      physicalId: pid,
+      properties: { Name: pid },
+      previousState: rec(pid, { resourceType: PARAM, properties: { Name: pid }, deletionPolicy: 'Retain' }),
+    });
+    const param = (pid: string, extra: Partial<ResourceState> = {}) =>
+      rec(pid, { resourceType: PARAM, properties: { Name: pid }, ...extra });
+    const fn = (id: string, deps: string[]) =>
+      rec(id, { resourceType: FN, properties: { FunctionName: id }, dependencies: deps });
+    // A (forward) reads P, which this segment changes: main refuses the segment there.
+    const base = {
+      A: rec('a-1', { dependencies: ['P'] }),
+      P: param('p-1'),
+      C: fn('c-1', ['A', 'B']),
+      B: param('b-1', { properties: { Name: 'b-1', Value: 'r1' } }),
+    };
+    const operations = [replaced('a'), policyOnly('P', 'p-1'), policyOnly('B', 'b-1')];
+
+    it('is a newer reader where another forward record reads, through what nothing here changes, a record a newer deploy left', () => {
+      const state = { ...base, T: rec('t-1', { dependencies: ['C'] }) };
+      expect(hit(state, [], [...operations, replaced('t')], { newerIds: ['A', 'T', 'B'] })).toEqual({
+        reader: 'T',
+        target: 'B',
+        through: true,
+      });
+    });
+
+    it('is a newer reader where a newer record with no op here reads it so', () => {
+      const state = { ...base, X: fn('x-1', ['C']) };
+      expect(hit(state, [], operations, { newerIds: ['A', 'X', 'B'] })).toEqual({
+        reader: 'X',
+        target: 'B',
+        through: true,
+      });
+    });
+
+    it('is no newer reader where main refuses nowhere, whatever is read further', () => {
+      const state = { ...base, A: rec('a-1'), X: fn('x-1', ['C']) };
+      expect(hit(state, [], operations, { newerIds: ['A', 'X', 'B'] })).toBeUndefined();
     });
   });
 
