@@ -1,4 +1,5 @@
 import { settleHeldNestedOutputs } from './held-nested-outputs.js';
+import { readsNothingSent, skipUnsentReader } from './unsent-reader.js';
 import { noteNestedRowLeftBehind } from '../deploy-flow/outside-reads.js';
 import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
@@ -125,6 +126,8 @@ export async function provisionUpdate(
   } catch (error) {
     // A function over the mask can fail where the value would not: `Fn::Select` past a split.
     if (await heldOutputs.needed()) return updateWithHeldOutputs();
+    if (readsNothingSent(engine, change, template))
+      return skipUnsentReader(engine, logicalId, counts);
     throw error;
   }
   await awaitPendingLambdaFunctionsReferencedBy(
@@ -250,7 +253,8 @@ export async function provisionUpdate(
     const stack = { template, stackName, resources: stateResources };
     warnOfHiddenOutputs(engine, logicalId, rows, currentResource, desiredProps, stack);
   };
-  if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+  const readsUnsent = readsRedacted && readsNothingSent(engine, change, template);
+  if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted || readsUnsent) {
     engine.noEchoRun.updatesNotSent.add(logicalId);
     if (!healRowReadsRedacted) {
       noteNestedRowLeftBehind(engine, logicalId);
@@ -325,7 +329,7 @@ export async function provisionUpdate(
   }
 
   // Its own NoEcho values are compared with AWS below: until then it may not be sent at all.
-  const maySkipBelow = (heldOutputs.readsMask() || readsRedacted) && mayTakeNoChangeSkip;
+  const maySkipBelow = heldOutputs.readsMask() && mayTakeNoChangeSkip;
   if (!maySkipBelow) {
     if (await heldOutputs.needed()) return updateWithHeldOutputs();
     // Never send the mask; must stay AFTER the no-change skip.
@@ -351,8 +355,7 @@ export async function provisionUpdate(
     engine.attemptedResolvedProps.set(logicalId, resolvedProps);
   }
 
-  // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS
-  // readback proves such a value unmoved.
+  // NoEcho is recorded as `***`, so only an AWS readback proves such a value unmoved.
   const noEchoHeldPaths = new Set<string>();
   // Take before the block below lowers them. The diff flag misses write-only keys: use the schema.
   const isSchemaCreateOnly = (key: string): boolean =>
@@ -533,8 +536,7 @@ export async function provisionUpdate(
   const parameterSettledPaths = new Set<string>();
   const parameterHeldKeys = new Set<string>();
   const parameterUnreadablePaths: string[] = [];
-  // Only unreported keys may be settled by MACs: replays never send unreadable ones, so AWS cannot
-  // diverge from a MAC.
+  // Only these may be settled by MACs: replays never send them, so AWS cannot diverge from a MAC.
   const parameterUnreportedPaths = new Set<string>();
   if (pendingParameterLeaves.size > 0 && !typeChanged) {
     // Only opted-in types make this extra readback; others re-send (performance first).
@@ -746,7 +748,8 @@ export async function provisionUpdate(
     confirmedPaths,
     mayTakeNoChangeSkip && template,
     resolved,
-    compared
+    compared,
+    engine.replacementRun.plan
   );
   if (
     confirmedPaths.size > 0 &&
@@ -837,8 +840,7 @@ export async function provisionUpdate(
       declinedError: late.declinedError,
     });
   }
-  // A prefix rename must replace create-first: `update()` would delete the old copy early,
-  // ignoring `UpdateReplacePolicy`.
+  // Replace create-first: `update()` would delete the old copy, ignoring `UpdateReplacePolicy`.
   await routeUnplannedPrefixRename(engine, {
     stackName,
     logicalId,
@@ -856,8 +858,7 @@ export async function provisionUpdate(
     typeChanged ||
     change.propertyChanges?.some((pc) => pc.requiresReplacement) ||
     change.prefixRename !== undefined;
-  // Scope recreate targets to the validated stack: nested engines inherit options, and
-  // `recreateFlagged` skips the stateful guard.
+  // Nested engines inherit the options, and `recreateFlagged` skips the stateful guard.
   const recreateTargets =
     engine.options.recreateTargets?.stackName === stackName
       ? engine.options.recreateTargets
@@ -901,8 +902,7 @@ export async function provisionUpdate(
     });
   if (needsReplacement && lostWithParent === undefined) await askUnasked(false);
 
-  // Never replace only because a `--prefer-sdk-route` drop flag went away; `--replace` or
-  // `--recreate-via-cc-api` opts in.
+  // Never replace only because a `--prefer-sdk-route` drop flag went away; a flag opts in.
   if (
     propertyDrivenReplacement &&
     !typeChanged &&

@@ -1,4 +1,6 @@
 /** The nested stacks a deploy runs only to have again an output that state holds as `***`. */
+import { siblingMovedValueReader } from '../analyzer/diff-calculator/sibling-moved-attrs.js';
+import { readsAcrossStacks } from '../analyzer/read-provenance-promotion.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
@@ -43,8 +45,8 @@ export async function runStacksForMaskedReads(
     marksPlanned?: true;
     /** Resources the deploy sends whatever their rows say. */
     sentAnyway?: ReadonlySet<string>;
-    /** Whether a row planned only to compare a `NoEcho` value is known to send nothing. */
-    settled?: (logicalId: string, row: PropertyChange) => Promise<boolean>;
+    /** Whether the `NoEcho` parameters a property reads are as last sent; undefined: it reads none. */
+    settled?: (logicalId: string, row: PropertyChange) => Promise<boolean | undefined>;
     /** A property that a rollback marked and no run of this deploy gives the value of. */
     onUnsendable?: (logicalId: string, path: string) => void;
   }
@@ -67,7 +69,6 @@ export async function runStacksForMaskedReads(
   const moves = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
-    // Of an unchanged app, a run for a reader that sends nothing would come with every deploy.
     if (moves.has(logicalId) && Object.hasOwn(declared, logicalId)) {
       pending.push(declared[logicalId]?.Properties);
     }
@@ -97,6 +98,15 @@ export async function runStacksForMaskedReads(
       pending.push(declared[row]?.Properties);
     }
   }
+  for (const change of marksPlanned ? changes.values() : []) {
+    if (
+      change.changeType === 'UPDATE' &&
+      !moves.has(change.logicalId) &&
+      !added.has(change.logicalId)
+    ) {
+      change.onlyIfReadMoves = true;
+    }
+  }
   return [...added];
 }
 
@@ -109,10 +119,29 @@ async function mayBeSent(
     settled,
   }: Pick<Parameters<typeof runStacksForMaskedReads>[2], 'sentAnyway' | 'settled'>
 ): Promise<Set<string>> {
+  const parser = new TemplateParser();
+  const readsOf = (id: string): Set<string> => {
+    const reads = parser.extractReferences(template.Resources?.[id]?.Properties);
+    return new Set([...reads].filter((read) => read !== id));
+  };
+  const moved = siblingMovedValueReader(changes, template, { resources } as StackState);
+  const planned = [...changes.values()].filter(({ changeType }) => changeType !== 'NO_CHANGE');
+  const updated = new Set(planned.map(({ logicalId }) => logicalId));
+  const comesFromReads = async (id: string, row: PropertyChange): Promise<boolean> => {
+    const value = template.Resources?.[id]?.Properties?.[row.path];
+    if (row.readProvenancePromoted === true || readsAcrossStacks(value) || moved(value)) {
+      return false;
+    }
+    if (row.noEchoPromoted === true) {
+      const compared = await settled?.(id, row);
+      if (compared !== undefined) return compared;
+    } else if (row.inPlacePropagated !== true) return false;
+    return [...parser.extractReferences(value)].some((read) => read !== id && updated.has(read));
+  };
   const ownChange = async (change: ResourceChange): Promise<boolean> => {
     const { logicalId, changeType, propertyChanges: rows = [] } = change;
-    if (changeType !== 'UPDATE') return changeType !== 'NO_CHANGE';
     if (
+      changeType !== 'UPDATE' ||
       rows.length === 0 ||
       sentAnyway?.has(logicalId) === true ||
       resources[logicalId]?.resourceType !== change.resourceType ||
@@ -124,29 +153,18 @@ async function mayBeSent(
     ) {
       return true;
     }
-    for (const row of rows) {
-      if (row.noEchoPromoted === true) {
-        if ((await settled?.(logicalId, row)) !== true) return true;
-      } else if (row.inPlacePropagated !== true) return true;
-    }
+    for (const row of rows) if (!(await comesFromReads(logicalId, row))) return true;
     return false;
   };
   const moves = new Set<string>();
-  const planned = [...changes.values()].filter(({ changeType }) => changeType !== 'NO_CHANGE');
-  for (const change of planned) if (await ownChange(change)) moves.add(change.logicalId);
-  const parser = new TemplateParser();
-  const reads = new Map(
-    planned.map(({ logicalId }) => [
-      logicalId,
-      parser.extractReferences(template.Resources?.[logicalId]?.Properties),
-    ])
-  );
-  for (let size = -1; size !== moves.size;) {
-    size = moves.size;
-    for (const [logicalId, ids] of reads) {
-      if ([...ids].some((id) => moves.has(id))) moves.add(logicalId);
-    }
+  const readers = new Map<string, string[]>();
+  for (const change of planned) {
+    const id = change.logicalId;
+    if (await ownChange(change)) moves.add(id);
+    for (const read of readsOf(id)) readers.set(read, [...(readers.get(read) ?? []), id]);
   }
+  // A set also visits what is added to it on the way.
+  for (const id of moves) for (const reader of readers.get(id) ?? []) moves.add(reader);
   return moves;
 }
 

@@ -36,21 +36,49 @@ const lambda = (Variables: Bag, more: Bag = {}): Bag => ({
 });
 const database = (properties: Bag): Bag => ({ Type: 'AWS::RDS::DBInstance', Properties: properties });
 
-/** `compares`: its own `NoEcho` value is one that only AWS can compare. */
-const READERS: Record<string, { compares?: true; of: (w: World, own: string) => Bag }> = {
+const PARAMETER_BESIDE = { S: { Ref: 'S' } };
+
+/** `unreported`: its value is one that AWS does not report, so without a key it is sent again. */
+const READERS: Record<string, { unreported?: true; of: (w: World, own: string) => Bag }> = {
   'a function': { of: (_w, own) => lambda({ B: OUT, OWN: own }) },
+  'text around it': { of: (_w, own) => lambda({ B: { 'Fn::Sub': 'x-${C.Outputs.Out}-y' }, OWN: own }) },
+  'a join with a parameter': {
+    of: (_w, own) => lambda({ B: { 'Fn::Join': ['/', [{ Ref: 'S' }, OUT, 'y']] }, OWN: own }),
+  },
+  'a join with an attribute': {
+    of: (_w, own) => lambda({ B: { 'Fn::Join': ['/', [{ 'Fn::GetAtt': ['Role', 'Arn'] }, OUT]] }, OWN: own }),
+  },
+  'the same output twice': {
+    of: (_w, own) => lambda({ B: { 'Fn::Sub': '${C.Outputs.Out}/${C.Outputs.Out}' }, OWN: own }),
+  },
+  'a part of it': {
+    of: (_w, own) =>
+      lambda({ B: { 'Fn::Join': ['', [{ 'Fn::Select': [0, { 'Fn::Split': ['/', OUT] }] }, '!']] }, OWN: own }),
+  },
   'a function with a secret of its own beside it': {
-    compares: true,
-    of: (_w, own) => lambda({ B: OUT, A: { 'Fn::Sub': 'a-${T}' }, S: { Ref: 'S' }, OWN: own }),
+    of: (_w, own) => lambda({ B: OUT, A: { 'Fn::Sub': 'a-${T}' }, ...PARAMETER_BESIDE, OWN: own }),
+  },
+  'a function with a secret of its own in the same text': {
+    of: (_w, own) => lambda({ B: { 'Fn::Sub': '${T}+${C.Outputs.Out}' }, OWN: own }),
   },
   'a function with a secret of its own elsewhere': {
-    compares: true,
     of: (_w, own) => lambda({ B: OUT, OWN: own }, { Description: { Ref: 'T' } }),
   },
-  'a password': { of: (_w, own) => database({ MasterUserPassword: OUT, DBInstanceClass: own }) },
+  'a password': { unreported: true, of: (_w, own) => database({ MasterUserPassword: OUT, DBInstanceClass: own }) },
   'a database with a password of its own': {
+    unreported: true,
     of: (_w, own) =>
       database({ MasterUserPassword: { Ref: 'T' }, DBInstanceClass: own, EngineVersion: OUT }),
+  },
+  'a nested stack given a secret of its own': {
+    of: (w, own) =>
+      w.nested(
+        {
+          Parameters: { P: NO_ECHO, A: NO_ECHO, O: { Type: 'String' } },
+          Resources: { L: lambda({ B: { Ref: 'P' }, A: { Ref: 'A' }, O: { Ref: 'O' } }) },
+        },
+        { P: OUT, A: { Ref: 'T' }, O: own }
+      ),
   },
   'a nested stack': {
     of: (w, own) =>
@@ -71,7 +99,7 @@ const cases = Object.keys(READERS).flatMap((reader) =>
 );
 
 describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reader, from, levels, usable) => {
-  const { compares, of } = READERS[reader]!;
+  const { unreported, of } = READERS[reader]!;
   const ran: string[] = [];
   beforeEach(() => {
     resetDoubles();
@@ -98,10 +126,14 @@ describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reade
     };
     return {
       Parameters: { T: NO_ECHO, S: { Type: 'String', Default: 'dev' } },
-      Resources: { C: w.nested(levels === 2 ? middle : leaf, { P: FROM[from] }), K: of(w, own) },
+      Resources: {
+        Role: { Type: 'AWS::IAM::Role', Properties: {} },
+        C: w.nested(levels === 2 ? middle : leaf, { P: FROM[from] }),
+        K: of(w, own),
+      },
     };
   };
-  const id = reader === 'a nested stack' ? 'L' : 'K';
+  const id = reader.startsWith('a nested stack') ? 'L' : 'K';
   const deploy = async (w: World, template: Bag, T = 'secret-one'): Promise<void> => {
     ran.length = 0;
     expect(await w.deploy(template, { parameters: { T } })).toBeUndefined();
@@ -109,18 +141,18 @@ describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reade
   const unchanged = async (w: World, template: Bag, T?: string): Promise<void> => {
     for (let i = 0; i < 2; i++) {
       await deploy(w, template, T);
-      expect(w.sent).toEqual([]);
-      if (usable && !compares) expect(ran).toEqual(['R']);
+      if (usable || !unreported) expect(w.sent).toEqual([]);
+      if (usable) expect(ran).toEqual(['R']);
     }
   };
   const holds = (w: World, scheme: string, T: string): void => {
     expect(JSON.stringify(w.live.get(id))).toContain(
-      `"${scheme}-${from === 'a parameter' ? T : 'literal-secret'}"`
+      `${scheme}-${from === 'a parameter' ? T : 'literal-secret'}`
     );
   };
 
   it('sends nothing while nothing changes, and each change once', async () => {
-    const w = new World();
+    const w = new World(['MasterUserPassword']);
     await deploy(w, templateOf(w));
     await unchanged(w, templateOf(w));
 

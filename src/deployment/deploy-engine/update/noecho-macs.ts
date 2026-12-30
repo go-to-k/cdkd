@@ -1,11 +1,9 @@
 import type { PseudoParameterName } from '../../intrinsic-resolver/pseudo-parameter-values.js';
 import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
-import type { PropertyChange, ResourceState } from '../../../types/state.js';
+import type { ResourceState } from '../../../types/state.js';
 import type { FreshNoEchoLeaf, NoEchoPositionSources } from '../../secret-redaction.js';
 import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
 import { subPlaceholders } from '../../masked-property-fingerprints/input-walk.js';
-import { noEchoExactEchoLeavesOf } from '../noecho/echo-fidelity.js';
-import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
 import {
   noEchoMacInputBindingsOf,
@@ -104,36 +102,19 @@ function boundAndEqual(recorded: string | undefined, today: string | undefined):
   return recorded !== undefined && today !== undefined && recorded === today;
 }
 
-/**
- * Whether a row planned only to compare a `NoEcho` value will find AWS holding it. What else its
- * property reads is the caller's to follow.
- */
-export async function settledNoEchoRow(
+/** Whether the `NoEcho` parameters a property reads are as last sent; undefined: it reads none. */
+export async function noEchoParametersSettled(
   record: ResourceState | undefined,
-  { path }: Pick<PropertyChange, 'path'>,
+  key: string,
   expression: unknown,
-  given: {
-    sources: NoEchoPositionSources | undefined;
-    macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>;
-    lookups: MacWriteOnlyLookups;
-  }
-): Promise<boolean> {
-  const parameters = noEchoMacParametersOf(expression, given.sources);
-  if (parameters.length === 0) return true;
-  const recorded = record && noEchoValueMacsOf(record).get(path);
-  if (record === undefined || recorded === undefined) return false;
-  if (
-    !readsOnlyNoEchoParameters(expression, given.sources?.parameters ?? new Set()) &&
-    !noEchoMacInputBindingsOf(record).has(path)
-  ) {
-    return false;
-  }
-  // Another property is compared with what AWS reports, which can be written otherwise.
-  const unreported =
-    record.resourceType === NESTED_STACK_RESOURCE_TYPE ||
-    (await macWriteOnlyKeys(record.resourceType, given.lookups))?.has(path) === true ||
-    noEchoExactEchoLeavesOf(record)?.some(([key]) => key === path) === true;
-  return unreported && noEchoMacVerdict(recorded, parameters, await given.macs()) === 'confirmed';
+  sources: NoEchoPositionSources | undefined,
+  macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
+): Promise<boolean | undefined> {
+  const parameters = noEchoMacParametersOf(expression, sources);
+  if (parameters.length === 0) return undefined;
+  const recorded = record && noEchoValueMacsOf(record).get(key);
+  if (recorded === undefined) return false;
+  return noEchoMacVerdict(recorded, parameters, await macs()) === 'confirmed';
 }
 
 export function noEchoMacVerdicts(args: {

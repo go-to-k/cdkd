@@ -6,7 +6,7 @@ import {
   runStacksForMaskedReads,
   unsendableNote,
 } from '../../masked-read-runs.js';
-import { settledNoEchoRow } from '../update/noecho-macs.js';
+import { noEchoParametersSettled } from '../update/noecho-macs.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
@@ -452,15 +452,12 @@ export async function calculateDeployDiff(
           ...(replaceResourceIdsFor(engine.options.replaceResources, stackName) ?? []),
         ]),
         settled: (logicalId, row) =>
-          settledNoEchoRow(
+          noEchoParametersSettled(
             currentState.resources[logicalId],
-            row,
+            row.path,
             effectiveTemplate.Resources?.[logicalId]?.Properties?.[row.path],
-            {
-              sources,
-              macs: async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false }),
-              lookups: engine.noEchoRun.macWriteOnlyLookups,
-            }
+            sources,
+            async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
           ),
         onUnsendable: (logicalId, path) => {
           const record = currentState.resources[logicalId]!;

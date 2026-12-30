@@ -30,6 +30,9 @@ export interface ResourceChange {
   /** Set with `nestedChildHeal` when the row runs only to give again an output state masks. */
   nestedChildMaskedRead?: true;
 
+  /** Planned only because of what it reads: nothing to send where none of that was sent. */
+  onlyIfReadMoves?: true;
+
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedStackTagsChanged?: true;
 
