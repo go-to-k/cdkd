@@ -23,6 +23,14 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => ({ ...logger, child: () => logger }) };
 });
 
+import {
+  replayFailedOperations,
+  replayRollback,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 
 const LISTENER = 'AWS::ElasticLoadBalancingV2::Listener';
@@ -116,4 +124,53 @@ describe('an update of a listener with an OIDC action', () => {
 it('a create sends the action as declared: AWS holds no secret yet', async () => {
   await new ELBv2Provider().create('L', LISTENER, listener({}));
   expect(sentOidc()).not.toHaveProperty('UseExistingClientSecret');
+});
+
+describe('a rollback of a client change, through the replay', () => {
+  const record = (properties: Record<string, unknown>): ResourceState =>
+    ({
+      physicalId: LISTENER_ARN,
+      resourceType: LISTENER,
+      provisionedBy: 'sdk',
+      properties,
+      attributes: {},
+      dependencies: [],
+    }) as ResourceState;
+  const provider = new ELBv2Provider();
+  const logger = { debug() {}, info() {}, warn() {}, error() {}, setLevel() {}, child: () => logger };
+  const ctx = {
+    region: 'us-east-1',
+    logger,
+    providerRegistry: {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      getProvider: () => provider,
+    },
+  } as unknown as RollbackExecutorContext;
+  const op = (changed: Record<string, unknown>) => ({
+    logicalId: 'L',
+    changeType: 'UPDATE',
+    resourceType: LISTENER,
+    provisionedBy: 'sdk',
+    physicalId: LISTENER_ARN,
+    previousState: record(listener({})),
+    properties: changed,
+    attemptedProperties: changed,
+  });
+
+  it.each([
+    [{ ClientId: 'other' }, true],
+    [{ ClientId: 'other', ClientSecret: 's2' }, undefined],
+  ])('undoing %j sends the flag as %s', async (change, flag) => {
+    const changed = listener(change);
+    const completed = [{ ...op(changed), oldResourceRetained: false }] as CompletedOperation[];
+    await replayRollback(completed, { L: record(changed) }, 'S', ctx);
+    expect(sentOidc()['ClientId']).toBe('c');
+    expect(sentOidc()['UseExistingClientSecret']).toBe(flag);
+
+    mockSend.mockClear();
+    const failed = [op(changed)] as FailedOperation[];
+    await replayFailedOperations(failed, { L: record(listener({})) }, 'S', ctx);
+    expect(sentOidc()['ClientId']).toBe('c');
+    expect(sentOidc()['UseExistingClientSecret']).toBe(flag);
+  });
 });

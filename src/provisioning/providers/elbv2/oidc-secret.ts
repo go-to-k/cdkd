@@ -44,8 +44,7 @@ export function keepingStoredOidcSecret<T>(action: T): T {
 }
 
 /**
- * Whether the secret AWS holds now is the one `action` goes with. A rollback or revert that kept
- * another client's would report success and break sign-in; sent as it is, AWS refuses it.
+ * Whether AWS holds the secret `action` goes with: another client's, kept, would break sign-in.
  * An update that changed the client but set no secret left the one from before.
  */
 export function storedOidcSecretIsFor(
