@@ -358,9 +358,10 @@ describe('a re-run of a stopped rollback keeps what a copy the stopped pass left
 
   it("deletes it on a re-run under the id K's Retain policy kept, as CloudFormation does", async () => {
     install9656({ updateReplacePolicy: 'Retain' });
-    interruptOn = 'k-2';
+    // K goes back to k-1 with no handler call, so the pass is stopped where its segment ends.
+    killOn = (event) => event === 'pop';
     await rollback();
-    expect(calls).toEqual(['update K k-2']);
+    expect(calls).toEqual([]);
     expect(journal.segments.map((seg) => seg.timestamp)).toEqual([1]);
     await rerun();
     expect(calls).toContain('delete X /x-2');

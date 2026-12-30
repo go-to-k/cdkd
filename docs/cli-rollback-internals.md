@@ -182,14 +182,26 @@ more without the tag.
 A replacement is undone by reversing it: the old resource is re-CREATEd from its
 journaled pre-deploy state (a create-first old resource whose delete was still
 deferred is still in AWS, so it is re-adopted instead), and the new resource is deleted unless its own
-`UpdateReplacePolicy: Retain` says otherwise (see below). A custom resource whose
-`Update` handler answered a new physical id is the exception: its old id was
-never deleted, so the rollback sends the new id an `Update` with the old
-properties instead, as CloudFormation does, and once the rollback has completed
-deletes the id the handler moved it off. A journal written by an
-older cdkd lacks the mark that says so and keeps the re-create. The default order is
+`UpdateReplacePolicy: Retain` says otherwise (see below). The default order is
 create-first; when a user-supplied physical name is still held by the new
 resource, cdkd falls back to delete-new-first with a bounded name-release retry.
+
+A custom resource whose `Update` handler answered a new physical id is the
+exception: its old id was never deleted, so the rollback takes that id back from
+its record without calling the handler, as CloudFormation does. Once the
+rollback has completed, the new id is sent its `Delete`. An id that the journal
+of an earlier failed deploy still goes back to is kept until that deploy is
+rolled back too.
+
+The new id is sent an `Update` with the old properties instead when:
+
+- the old id was already sent its `Delete`;
+- a later failed deploy answered the old id again with other properties;
+- the same rollback re-creates something the old properties name, under a new id
+  (here the old id gets the `Update`, once it is taken back).
+
+A journal written by an older cdkd lacks the mark that says the id moved this
+way, and the resource is re-created.
 
 A deferred old resource is re-adopted after the rollback reads AWS for it,
 and no snapshot of it is taken: under `UpdateReplacePolicy: Snapshot` its

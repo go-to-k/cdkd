@@ -57,6 +57,8 @@ export interface CompletedOperation {
   wasReplaced?: boolean | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
+  /** The deploy sent the id this update moved off its `Delete` before it failed. */
+  oldPhysicalIdDeleteSent?: true | undefined;
   /**
    * A rollback's delete of the copy this op made (`physicalId`) removed it or found it gone, so a
    * re-run seeds no copy left live for it. ADDITIVE, no `journalVersion` bump: absent says nothing.
@@ -205,6 +207,8 @@ export interface RollbackExecutorContext {
   logger: Logger;
   recordEvent?: (event: Omit<DeploymentEvent, 'timestamp'>) => void;
   finalSnapshotClients?: PreDeleteSnapshotClients | undefined;
+  /** Whether an older journal segment, not replayed yet, goes back to this copy. */
+  restoredByOlderSegment?: ((copy: ResourceState) => boolean) | undefined;
   skipFinalSnapshot?: boolean | undefined;
   captureObservedState?: boolean | undefined;
   otherStacks?: OtherStackMembers | undefined;
