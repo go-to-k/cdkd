@@ -797,6 +797,7 @@ export async function buildDiffTree(args: {
         parentRow: {
           changedParameters: changedChildParameters(changes.get(logicalId)),
           record: stateAfterAdoption.resources[logicalId],
+          recordedAttributes: stateAfterAdoption.resources[logicalId]?.attributes,
         },
         mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
         ...(canonicalizeProperties && { canonicalizeProperties }),

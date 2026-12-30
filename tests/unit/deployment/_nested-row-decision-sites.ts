@@ -153,6 +153,18 @@ export const SITES: Site[] = [
   },
   {
     role: 'signal',
+    files: ['src/deployment/nested-output-digests.ts'],
+    anchor: 'export function runStacksForMaskedReads(',
+    why: 'a run of the child gives again an output state holds masked, for a planned reader',
+  },
+  {
+    role: 'consumer',
+    files: ['src/cli/commands/diff-recursive/moved-outputs.ts'],
+    anchor: 'const suppliedByDeploy =',
+    why: 'asks whether the deploy gives the value an output of the child is made of',
+  },
+  {
+    role: 'signal',
     files: ['src/deployment/nested-ssm-key-rows.ts'],
     anchor: 'export function ssmKeyChildRunsFor(',
     why: 'rows passing an SSM-typed key, and the outside-read mark for diff',

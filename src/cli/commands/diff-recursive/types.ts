@@ -66,6 +66,7 @@ export type UnreadableContainer = 'resources' | 'orphans';
 export interface ParentRowInputs {
   changedParameters: ReadonlySet<string>;
   record?: ResourceState | undefined;
+  recordedAttributes?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface StackDiffResult {

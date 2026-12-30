@@ -982,6 +982,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'which properties are compared by the fingerprint of their inputs: one without a mask is compared by its value',
   },
+  'src/cli/commands/diff-recursive/moved-outputs.ts#suppliedByDeploy#holdsMaskLeaf(row.attributes?.[attribute])': {
+    count: 1,
+    why: 'asks whether the deploy can give the value the mask stands for; only the name of an output leaves',
+  },
+  'src/deployment/nested-output-digests.ts#maskedOutputRows#holdsMaskLeaf(row.attributes?.[attribute])': {
+    count: 1,
+    why: 'a hit plans one more run of the nested stack, which gives the value again; no value leaves',
+  },
   'src/deployment/nested-outside-reads.ts#ownReadsVerdict#mentionsMask(recorded)': {
     count: 1,
     why: "a masked value cannot show whether it moved; a hit at most runs the nested stack's own deploy, and nothing is saved or printed",

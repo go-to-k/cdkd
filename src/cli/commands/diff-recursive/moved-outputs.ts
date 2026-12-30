@@ -181,7 +181,7 @@ export async function movedOutputsReader(
         // The mask makes the preview differ from the record.
         else if (holdsMaskLeaf(stored) && !readsPlannedMove(value)) moved.delete(name);
       }
-      const recorded = parentRow.record?.attributes?.[attribute];
+      const recorded = parentRow.recordedAttributes?.[attribute];
       if (
         stored !== undefined &&
         recorded !== undefined &&

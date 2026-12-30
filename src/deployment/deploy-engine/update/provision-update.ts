@@ -226,7 +226,9 @@ export async function provisionUpdate(
   const noteUnsent = async (warned: (key: string) => boolean = () => false): Promise<void> => {
     recordSpelledReferences();
     await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
-    const rows = (change.propertyChanges ?? []).filter(({ path }) => !warned(path));
+    const rows = (change.propertyChanges ?? []).filter(
+      ({ path }) => !warned(path) && !unrecordedReferences.has(path)
+    );
     const told = (id: string, attribute: string): boolean =>
       comparesOutput(
         engine.secretsRun.outputDigestsBefore.get(id)?.[attribute],
