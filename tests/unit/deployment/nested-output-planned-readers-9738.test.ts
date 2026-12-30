@@ -138,3 +138,41 @@ describe('an output whose value AWS holds', () => {
     expect([...(await held(both, both, ['B'], 'one', own))]).toEqual([]);
   });
 });
+
+it.each([true, false])(
+  'an output that a run does not give again is named for a resource the deploy recreates: %s',
+  async (recreated) => {
+    const outputs = {
+      Good: { Value: { Ref: 'P' } },
+      Bad: { Value: { 'Fn::GetAtt': ['Source', 'Secret'] } },
+    };
+    const template = {
+      Resources: {
+        C: { Type: STACK, Properties: { TemplateURL: 'u', Parameters: { P: 'literal-secret' } } },
+        K: { Type: TYPES['K']!, Properties: { Environment: { 'Fn::GetAtt': ['C', 'Outputs.Good'] } } },
+        Q: { Type: TYPES['Q']!, Properties: { QueueName: { 'Fn::GetAtt': ['C', 'Outputs.Bad'] } } },
+      },
+    } as CloudFormationTemplate;
+    const changes = new Map<string, ResourceChange>(
+      (['C', 'K', 'Q'] as const).map((id) => [
+        id,
+        { logicalId: id, resourceType: TYPES[id]!, changeType: id === 'K' ? 'CREATE' : 'NO_CHANGE' },
+      ])
+    );
+    const Source = { ...record('Q', { Secret: '***' }), resourceType: 'Custom::Source' };
+    await runStacksForMaskedReads(
+      changes,
+      {
+        stackName: 'R',
+        template,
+        resources: { C: record('C', { 'Outputs.Good': '***', 'Outputs.Bad': '***' }), Q: record('Q') },
+        childTemplate: () =>
+          ({ template: { ...child, Outputs: outputs }, childTemplate: undefined }) as never,
+        stateOf: async () => ({ resources: { Source } }),
+      },
+      { conditions: {}, nestedChild: false, recreated: new Set(recreated ? ['Q'] : []) }
+    );
+    expect(changes.get('C')!.changeType).toBe('UPDATE');
+    expect([...(changes.get('C')!.nestedOutputsLacking ?? [])]).toEqual(recreated ? ['Outputs.Bad'] : []);
+  }
+);

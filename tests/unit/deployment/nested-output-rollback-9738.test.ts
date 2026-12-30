@@ -344,6 +344,7 @@ type Lacking =
   | 'an import that an output gives, read by a new resource'
   | 'an import by a parameter that an output gives, read by a new resource'
   | 'one of two outputs, read by a new resource'
+  | 'an output that a condition chooses, read by a new resource'
   | 'an attribute that this deploy gives again'
   | 'an attribute'
   | 'an attribute, beside the Ref'
@@ -369,18 +370,20 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
   const answered = { 'Fn::GetAtt': ['Source', 'Secret'] };
   const inside = lacking.includes('read by a new');
   const byName = lacking.startsWith('an import by a parameter');
-  const both = lacking.startsWith('one of two');
+  const chosen = lacking.startsWith('an output that a condition');
+  const both = chosen || lacking.startsWith('one of two');
   const imported = byName || lacking.startsWith('an import that');
   const importName = byName ? { Ref: 'ExportName' } : 'mask-key';
   const name = { Type: 'String' };
   const C = {
+    ...(chosen && { Conditions: { Always: { 'Fn::Equals': [{ Ref: 'AWS::Partition' }, 'aws'] } } }),
     Parameters: { ...(producer['Parameters'] as Json), ...((imported || both) && { G: secret }), ...(byName && { ExportName: name }) },
     Resources: {
       T: service('source', { 'Fn::Join': ['', [text, { Ref: 'Secret' }]] }),
       ...(inside && { Source }),
     },
     Outputs: { Key: key, Pub: { Value: 'published' },
-      ...(inside && { Answer: { Value: imported ? { 'Fn::ImportValue': importName } : answered } }),
+      ...(inside && { Answer: { Value: imported ? { 'Fn::ImportValue': importName } : chosen ? { 'Fn::If': ['Always', answered, 'public'] } : answered } }),
     },
   };
   const Resources: Json = { C: nested(C, {
@@ -487,6 +490,7 @@ it.each<Lacking>([
   'an import that an output gives, read by a new resource',
   'an import by a parameter that an output gives, read by a new resource',
   'one of two outputs, read by a new resource',
+  'an output that a condition chooses, read by a new resource',
 ])('with no rollback before it, a new resource is refused before anything is sent: %s', { timeout: 60_000 }, async (lacking) => {
   world = new TwinWorld();
   world.answer = () => ({ NoEcho: true, Data: { Secret: 'ANSWERED-once-9738' } });

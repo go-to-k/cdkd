@@ -69,6 +69,8 @@ export async function runStacksForMaskedReads(
     marksPlanned?: true;
     /** Resources the deploy sends whatever their rows say. */
     sentAnyway?: ReadonlySet<string>;
+    /** Resources the deploy creates anew though their rows may say nothing changed. */
+    recreated?: ReadonlySet<string> | undefined;
     /** Whether the `NoEcho` parameters a property reads are as last sent; undefined: it reads none. */
     settled?: (logicalId: string, row: PropertyChange) => Promise<boolean | undefined>;
     /** A property that a rollback marked and no run of this deploy gives the value of. */
@@ -87,34 +89,42 @@ export async function runStacksForMaskedReads(
   const { template, resources } = scope;
   const { conditions, nestedChild, marksPlanned } = given;
   const declared = template.Resources ?? {};
-  const pending: unknown[] = [];
+  const pending: Array<{ node: unknown; created?: boolean }> = [];
+  // The checks before the first change refuse these for an output that a run does not give.
+  const propertiesOf = (id: string): (typeof pending)[number] => ({
+    node: declared[id]?.Properties,
+    created: changes.get(id)?.changeType === 'CREATE' || given.recreated?.has(id) === true,
+  });
   const added = new Set<string>();
   const lacking = new Map<string, Set<string>>();
   for (const change of changes.values()) await sendReverted(change, changes, scope, given);
   if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) return [];
   const { moves, spread } = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
-    if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
-    if (moves.has(logicalId) && Object.hasOwn(declared, logicalId)) {
-      pending.push(declared[logicalId]?.Properties);
+    const recreates = changeType === 'NO_CHANGE' && given.recreated?.has(logicalId) === true;
+    if (changeType !== 'CREATE' && changeType !== 'UPDATE' && !recreates) continue;
+    if ((moves.has(logicalId) || recreates) && Object.hasOwn(declared, logicalId)) {
+      pending.push(propertiesOf(logicalId));
     }
   }
   // The parent runs a nested stack to read its outputs, too.
   for (const { Condition, Value } of nestedChild ? Object.values(template.Outputs ?? {}) : []) {
-    if (Condition === undefined || conditions?.[Condition] !== false) pending.push(Value);
+    if (Condition === undefined || conditions?.[Condition] !== false) pending.push({ node: Value });
   }
   while (pending.length > 0) {
-    for (const [row, attribute] of maskedReads(pending.pop(), resources, conditions)) {
+    const { node, created } = pending.pop()!;
+    const at: MaskedReadScope = created === true ? { ...scope, everyBranch: true } : scope;
+    for (const [row, attribute] of maskedReads(node, resources, conditions)) {
       const change = changes.get(row);
       if (change === undefined || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
         continue;
       }
       if (change.changeType === 'UPDATE') {
-        pending.push(...spread(row).map((id) => declared[id]?.Properties));
+        pending.push(...spread(row).map(propertiesOf));
         if (marksPlanned) change.nestedChildHeal = true;
       }
       if (change.changeType !== 'NO_CHANGE' && !added.has(row)) continue;
-      if (!(await runGives(row, attribute, scope, conditions))) {
+      if (!(await runGives(row, attribute, at, conditions))) {
         lacking.set(row, (lacking.get(row) ?? new Set()).add(attribute));
         continue;
       }
@@ -124,7 +134,7 @@ export async function runStacksForMaskedReads(
       change.nestedChildHeal = true;
       change.nestedChildMaskedRead = true;
       added.add(row);
-      pending.push(...spread(row).map((id) => declared[id]?.Properties));
+      pending.push(...spread(row).map(propertiesOf));
     }
   }
   for (const change of marksPlanned ? changes.values() : []) {

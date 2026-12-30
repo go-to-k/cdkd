@@ -521,6 +521,7 @@ export async function calculateDeployDiff(
           ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
           ...(replaceResourceIdsFor(engine.options.replaceResources, stackName) ?? []),
         ]),
+        recreated: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
         settled: (logicalId, row) =>
           noEchoParametersSettled(
             currentState.resources[logicalId],
