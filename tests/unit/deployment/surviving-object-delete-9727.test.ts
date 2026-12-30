@@ -1030,4 +1030,33 @@ describe('a rolled back rename of a record whose old name another stack took', (
     });
     expect([...zone].map(([name, set]) => [name, set.ResourceRecords[0]!.Value])).toEqual([['own.example.com', '"one"']]);
   });
+
+  it.each(['a nested tree', 'no tree'])('never writes over an equal record that nothing in the deploy left (%s)', async (scope) => {
+    aws.sent = [];
+    aws.answers = {
+      ListResourceRecordSetsCommand: () => ({
+        ResourceRecordSets: ['own', 'renamed'].map((name) => ({
+          Name: `${name}.example.com.`, Type: 'TXT', TTL: 60, ResourceRecords: [{ Value: '"one"' }],
+        })),
+      }),
+      ChangeResourceRecordSetsCommand: () => ({ ChangeInfo: { Id: 'C1', Status: 'INSYNC' } }),
+    };
+    const now: Records = { Own: row('renamed', 'one') };
+    const queue = new NestedCleanupQueue();
+    queue.tree.views.set('P', deploying(now, { Own: row('own', 'one') }));
+    queue.tree.views.set('P~C', deploying({}, {}));
+    const undo = (): Promise<unknown> =>
+      withStackRecords(replayStackRecordsView(now), () =>
+        updateLeavingSharedIds(provider()).update(
+          'Own', now['Own']!.physicalId, TYPE, txt('own', 'one'), txt('renamed', 'one'), { replayingState: true } as never
+        )
+      );
+    await (scope === 'no tree'
+      ? undo()
+      : withNestedCleanupQueue(queue, () =>
+          withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1' } as never, undo)
+        ));
+    const batch = aws.sent.find(({ name }) => name === 'ChangeResourceRecordSetsCommand')!.input['ChangeBatch'] as { Changes: { Action: string }[] };
+    expect(batch.Changes.map(({ Action }) => Action)).toEqual(['DELETE', 'CREATE']);
+  });
 });

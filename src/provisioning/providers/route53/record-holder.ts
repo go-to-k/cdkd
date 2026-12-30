@@ -6,6 +6,7 @@ import {
 import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { awaitInFlightSibling, getStackRecords } from '../../../deployment/stack-records-scope.js';
+import { injectiveKey } from '../../../state/record-keys.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
@@ -156,9 +157,11 @@ async function nameInRollback(
   const view = getStackRecords();
   if (holders.length === 0) {
     const key = recordSetKey(record);
+    if (key === undefined) return 'free';
     const zone = bareHostedZoneId(hostedZoneId);
+    if (view?.leftByRollback?.has(injectiveKey(zone, key))) return 'taken';
     for (const entry of view?.undoneElsewhere?.() ?? []) {
-      if (key === undefined || !RECORD_TYPES.has(entry[1].resourceType)) continue;
+      if (!RECORD_TYPES.has(entry[1].resourceType)) continue;
       const held = await heldMember(provider, entry, zone, key);
       if (held !== undefined && held[1].properties?.['HostedZoneId'] !== SECRET_MASK)
         return 'taken';
@@ -255,11 +258,6 @@ export async function newNameAction(
   const unlessTaken = oldName === 'gone' ? 'UPSERT' : 'CREATE';
   if (input.replaying) {
     const name = await nameInRollback(provider, logicalId, resourceType, hostedZoneId, record);
-    if (name === 'free' && unlessTaken === 'CREATE') {
-      // The delete of the record that took the name leaves it as this one declares it.
-      const live = await provider.findLiveRecordSet(hostedZoneId, record);
-      return live !== undefined && sameRecordSet(live, desired) ? 'UPSERT' : 'CREATE';
-    }
     if (name === 'free') return unlessTaken;
     return name === 'taken' ? 'UPSERT' : 'CREATE';
   }
@@ -287,6 +285,10 @@ export async function heldRecordSet(
 ): Promise<{ putBack?: Change } | undefined> {
   const holding = await recordSetHolders(provider, logicalId, resourceType, hostedZoneId, record);
   const slot = slotAmong(holding, recordBag(record));
+  const key = recordSetKey(record);
+  if (slot.kind !== 'delete' && key !== undefined) {
+    getStackRecords()?.leftByRollback?.add(injectiveKey(bareHostedZoneId(hostedZoneId), key));
+  }
   switch (slot.kind) {
     case 'delete':
       return undefined;

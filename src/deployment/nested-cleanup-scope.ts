@@ -73,10 +73,16 @@ export type Records = ReadonlyArray<readonly [string, ResourceState]>;
 export interface StackTreeRecords {
   readonly views: Map<string, StackRecordsView>;
   readonly saved: Map<string, Promise<Records>>;
+  /** What the deletes of a rollback left to a record of the tree, for the revert of that record. */
+  readonly leftByRollback: Set<string>;
 }
 
 export class NestedCleanupQueue {
-  readonly tree: StackTreeRecords = { views: new Map(), saved: new Map() };
+  readonly tree: StackTreeRecords = {
+    views: new Map(),
+    saved: new Map(),
+    leftByRollback: new Set(),
+  };
   private readonly entries: QueuedNestedCleanup[] = [];
   private open = true;
   private abandonCause: CleanupAbandonCause | undefined;

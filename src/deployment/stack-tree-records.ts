@@ -1,7 +1,6 @@
 import { getCurrentNestedStackContext } from '../provisioning/nested-stack-context.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import type { ResourceState } from '../types/state.js';
-import { shouldRetainResource } from '../types/state/helpers.js';
 import { getNestedCleanupQueue, type Records } from './nested-cleanup-scope.js';
 import { TREE_SHARED_TYPES } from './shared-id-types.js';
 import { getStackRecords, type StackRecordsView, type StackWrite } from './stack-records-scope.js';
@@ -107,7 +106,8 @@ function createdBy(stack: string, view: StackRecordsView): Array<readonly [strin
   return [...(view.recorded?.() ?? [])]
     .filter(
       ([logicalId, { deletionPolicy }]) =>
-        !before.has(logicalId) && !shouldRetainResource(deletionPolicy)
+        // A rollback deletes what `RetainExceptOnCreate` created.
+        !before.has(logicalId) && deletionPolicy !== 'Retain'
     )
     .map(([logicalId, record]) => [`${stack}/${logicalId}`, record] as const);
 }
@@ -126,7 +126,8 @@ export async function treeRecordsFor(
   }
   const others = await otherStacksRecords();
   if (others === undefined) return own;
-  const views = getNestedCleanupQueue()?.tree.views;
+  const tree = getNestedCleanupQueue()?.tree;
+  const views = tree?.views;
   const self = own.stackName ?? getCurrentNestedStackContext()?.parentStackName;
   return {
     ...own,
@@ -134,6 +135,7 @@ export async function treeRecordsFor(
     survivors: () => [...own.survivors(), ...others()],
     // A rollback counts the records another stack goes back to.
     ...(own.replaying === true && {
+      ...(tree && { leftByRollback: tree.leftByRollback }),
       undoneElsewhere: () =>
         [...(views ?? [])]
           .filter(([stack]) => stack !== self)

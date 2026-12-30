@@ -30,6 +30,8 @@ export interface StackRecordsView {
   readonly writing?: () => Iterable<readonly [string, StackWrite]>;
   /** In a rollback, what the other stacks of the nested tree created and do not go back to. */
   readonly undoneElsewhere?: () => Iterable<readonly [string, ResourceState]>;
+  /** In a rollback, the objects whose delete left them to another record of the nested tree. */
+  readonly leftByRollback?: Set<string>;
   /** Another stack's record as this deploy found it; `undefined` when that stack does not run. */
   readonly foundBefore?: (holder: string) => { readonly record?: ResourceState } | undefined;
   /** Each waiting write and the one it waits for. */
