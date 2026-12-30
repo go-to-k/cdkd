@@ -274,6 +274,8 @@ const ROLLBACK_ORDER = [
   'preview-holds.ts',
   'preview-repoints.ts',
   'preview-left-live.ts',
+  'preview-apply.ts',
+  'preview-walk.ts',
 ] as const;
 function rollbackModules(): string[] {
   return readdirSync(join(repoRoot, ROLLBACK_DIR), { recursive: true, encoding: 'utf8' })
@@ -5803,6 +5805,12 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
       'src/utils/proxy-routing-agent.ts',
       1,
       "`${secure ? 'https' : 'http'}|…`; the first half is one of two literals",
+    ],
+    [
+      'src/cli/commands/rollback/preview.ts',
+      2,
+      '`${childStackName}|${runId}|${s}|f|${index}` (and `|c|`), descent keys one plan run holds in ' +
+        'memory; no stack name or run id holds `|`, and the rest are numbers',
     ],
   ];
 
