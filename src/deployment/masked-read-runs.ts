@@ -29,6 +29,8 @@ export interface MaskedReadScope {
   stateOf: (stackName: string) => Promise<Pick<StackState, 'resources'> | undefined>;
   /** Whether a run must give the value in both branches of a condition that is not known. */
   everyBranch?: true;
+  /** Unfinished nested stacks that this deploy must leave as they are. */
+  notRun?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -210,8 +212,10 @@ async function sendReverted(
       lacking.set(`${row}.${attribute}`, row);
     }
   }
-  // A producer that this deploy changes can still give it.
-  const settled = reads.every(([row]) => changes.get(row)?.changeType === 'NO_CHANGE');
+  // A producer that this deploy changes, or that a later one still runs, can give it.
+  const settled = reads.every(
+    ([row]) => changes.get(row)?.changeType === 'NO_CHANGE' && scope.notRun?.has(row) !== true
+  );
   for (const path of reverted) {
     // A property that the template no longer declares is the diff's own to remove.
     if (declared[path] === undefined) continue;
@@ -261,6 +265,7 @@ async function runGives(
   if (depth > MAX_DEPTH || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
     return false;
   }
+  if (scope.notRun?.has(row) === true) return false;
   const given = async (node: unknown, at: MaskedReadScope, known: Conditions): Promise<boolean> => {
     const branches = unknownBranches(node, known);
     // Which branch the output takes is not known here. A run without its value sends nothing, but
@@ -294,6 +299,7 @@ async function runGives(
       template: child.template,
       resources: state.resources,
       childTemplate: child.childTemplate,
+      notRun: undefined,
     },
     undefined
   );

@@ -63,6 +63,7 @@ import {
   numberSpellingsOf,
 } from '../../number-spelling-refusal.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
+import { nestedStacksToFinish } from '../../reverted-nested-runs.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 
 export async function calculateDeployDiff(
@@ -77,7 +78,7 @@ export async function calculateDeployDiff(
     forcedNestedChildRuns,
     ssmKeyChildRuns,
     outsideReadChildRuns,
-    unfinishedChildren,
+    unfinishedChildren: unfinished,
     healed,
   }: {
     stackName: string;
@@ -192,6 +193,16 @@ export async function calculateDeployDiff(
         engine.options.inheritedSecrets,
       ]),
     };
+  const unfinishedChildren =
+    engine.asEarlier || engine.comparesOnly || unfinished === undefined
+      ? unfinished
+      : await nestedStacksToFinish(engine, unfinished, {
+          state: currentState,
+          template: effectiveTemplate,
+          conditions,
+          stackName,
+          context: diffResolverContext,
+        });
   let maskedInputs: ReturnType<typeof maskedInputsFor>;
   clock.lap('journal, parameters, conditions, DAG build');
   const subFloorTainted = subFloorDisplayTainted(
@@ -437,6 +448,7 @@ export async function calculateDeployDiff(
         template: effectiveTemplate,
         resources: currentState.resources,
         childTemplate: engine.secretsRun.fingerprintChildTemplates,
+        notRun: new Set([...(unfinished ?? [])].filter((id) => !unfinishedChildren?.has(id))),
         stateOf: async (child) =>
           (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
       },

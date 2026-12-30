@@ -166,7 +166,7 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
       expect(inner()).toBe(given.putBack ? `one-${SECRET}` : left);
       expect(JSON.stringify(world.sent)).not.toContain('***');
       sent.push(world.sent.filter((model) => (model as Json)['ServiceName'] === 'inner').length);
-      notRun.push(lines.filter((line) => line.includes('N: an earlier deploy left the update')).length);
+      notRun.push(lines.filter((line) => line.includes('N: its resources may still hold')).length);
       warned.push(lines.filter((line) => line.includes('L: Password may still hold')).length);
     }
     expect(sent).toEqual([given.putBack && !given.refused ? 1 : 0, 0, 0]);
@@ -175,9 +175,18 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
   });
 });
 
-/** Resources that main never planned: C, or N, runs again to put back what the rollback left. */
-type Shape = 'a resource' | 'a nested stack' | 'a nested stack that a new resource reads';
-function publishReader(shape: Shape, text: string, attempt: number): void {
+/** What reads C, whose own rollback left a value, beside the masked value of another stack. */
+const READERS = {
+  'a resource': [],
+  'a resource that also reads one the deploy changes': ['tagged'],
+  'a resource, through another nested stack': ['through'],
+  'a nested stack': ['nested'],
+  'a nested stack that a new resource reads': ['nested', 'new'],
+} satisfies Record<string, string[]>;
+type Reader = keyof typeof READERS;
+
+function publishReader(reader: Reader, text: string, attempt: number, rotated?: string): void {
+  const has = (part: string): boolean => (READERS[reader] as string[]).includes(part);
   const files: Record<string, Json> = {};
   const nested = (template: Json, Parameters: Json = {}): Json => {
     const file = `${createHash('sha256').update(JSON.stringify(template)).digest('hex')}.json`;
@@ -189,69 +198,105 @@ function publishReader(shape: Shape, text: string, attempt: number): void {
     };
   };
   const around = (name: string): Json => ({ 'Fn::Join': ['', [text, { Ref: name }]] });
-  const C = nested({ ...nestedProducer, Resources: { T: service('source', around('Secret')) } });
-  const elsewhere = { 'Fn::ImportValue': 'mask-key' };
-  const own = { 'Fn::GetAtt': ['C', 'Outputs.Key'] };
   const secret = { Type: 'String', NoEcho: true };
-  const N = nested(
-    {
+  const elsewhere = { 'Fn::ImportValue': 'mask-key' };
+  const output = (id: string, name = 'Key'): Json => ({ 'Fn::GetAtt': [id, `Outputs.${name}`] });
+  const Resources: Json = {
+    C: nested({ ...nestedProducer, Resources: { T: service('source', around('Secret')) } }),
+  };
+  if (has('nested')) {
+    const template = {
       Parameters: { E: secret, G: secret },
       Resources: { L: service('inner', around('E'), {}, [{ Ref: 'G' }]) },
       Outputs: { X: { Value: { Ref: 'E' } } },
-    },
-    { E: elsewhere, G: own }
-  );
-  const Resources: Json = {
-    C,
-    ...(shape === 'a resource' ? { L: service('inner', 'x', {}, [own, elsewhere]) } : { N }),
-  };
-  if (shape === 'a nested stack that a new resource reads' && attempt === 2) {
-    Resources['Early'] = service('early', 'x');
-    const X = { 'Fn::GetAtt': ['N', 'Outputs.X'] };
-    Resources['New'] = service('new', X, { DependsOn: ['Early'] });
+    };
+    Resources['N'] = nested(template, { E: elsewhere, G: output('C') });
+  } else {
+    const M = {
+      Parameters: { G: secret },
+      Resources: { Middle: service('middle', 'x') },
+      Outputs: { Key: { Value: { Ref: 'G' } } },
+    };
+    if (has('through')) Resources['M'] = nested(M, { G: output('C') });
+    if (has('tagged')) Resources['B'] = service('tagged', `b${attempt}`);
+    Resources['L'] = service('inner', { Ref: 'Own' }, {}, [
+      output(has('through') ? 'M' : 'C'),
+      elsewhere,
+      ...(has('tagged') ? [{ Ref: 'B' }] : []),
+    ]);
   }
-  Resources['Last'] = service('last', `a${attempt % 2}`, { DependsOn: ['C', ...(Resources['N'] ? ['N'] : ['L'])] });
-  world.writeApp({ P: producer, R: { Resources } } as never, files as never, ['P', 'R'] as never);
+  if (has('new') && attempt === 2) {
+    Resources['Early'] = service('early', 'x');
+    Resources['New'] = service('new', output('N', 'X'), { DependsOn: ['Early'] });
+  }
+  const DependsOn = Object.keys(Resources).filter((id) => id !== 'New' && id !== 'Early');
+  Resources['Last'] = service('last', `a${attempt % 2}`, { DependsOn });
+  const Parameters = { Own: { ...secret, Default: rotated ?? 'own-first' } };
+  world.writeApp({ P: producer, R: { Parameters, Resources } } as never, files as never, ['P', 'R'] as never);
 }
 
-it.each<Shape>(['a resource', 'a nested stack', 'a nested stack that a new resource reads'])(
-  'a deploy without the other stack takes %s that reads its value, too, out of the plan',
+const passwordOf = (name: string): unknown =>
+  [...world.live.values()].find((model) => (model as Json)['ServiceName'] === name)?.['Password'];
+
+/** Leaves the text of the resource in C, and in N, as a rolled-back deploy sent it. */
+async function leaveReverted(reader: Reader) {
+  world = new TwinWorld();
+  const deploy = (...args: string[]) => world.run('deploy', [...args, '--yes']);
+  publishReader(reader, 'one-', 0);
+  expect((await deploy('--all')).exitCode).toBe(0);
+  publishReader(reader, 'two-', 1);
+  world.refused.add('last');
+  expect((await deploy('--all')).exitCode).toBe(1);
+  world.refused.clear();
+  expect(passwordOf('source')).toBe(`two-${SECRET}`);
+  world.sent.splice(0);
+  return deploy;
+}
+
+it.each<Reader>([
+  'a resource',
+  'a resource that also reads one the deploy changes',
+  'a resource, through another nested stack',
+  'a nested stack',
+])(
+  'a nested stack is not run to put a value back where %s would be refused',
   { timeout: 60_000 },
-  async (shape) => {
-    world = new TwinWorld();
-    const deploy = (...args: string[]) => world.run('deploy', [...args, '--yes']);
-    const text = (name: string): unknown =>
-      [...world.live.values()].find((model) => (model as Json)['ServiceName'] === name)?.['Password'];
-    publishReader(shape, 'one-', 0);
-    expect((await deploy('--all')).exitCode).toBe(0);
-    publishReader(shape, 'two-', 1);
-    world.refused.add('last');
-    expect((await deploy('--all')).exitCode).toBe(1);
-    world.refused.clear();
-    expect(text('source')).toBe(`two-${SECRET}`);
-    publishReader(shape, 'one-', 2);
-    for (const nth of [0, 1, 2]) {
-      world.sent.splice(0);
+  async (reader) => {
+    const deploy = await leaveReverted(reader);
+    publishReader(reader, 'one-', 2);
+    for (const _ of [1, 2, 3]) {
       const { exitCode, lines } = await deploy('R', '--exclusively');
-      const log = lines.join('\n');
-      if (shape === 'a nested stack that a new resource reads') {
-        expect(exitCode).toBe(1);
-        expect(log).toContain('New reads N.Outputs.X');
-        expect(world.sent).toEqual([]);
-        continue;
-      }
       expect(exitCode).toBe(0);
-      expect(text('source')).toBe(`one-${SECRET}`);
-      expect(JSON.stringify(world.sent)).not.toContain('***');
-      expect(world.sent.some((model) => (model as Json)['ServiceName'] === 'inner')).toBe(false);
-      const nested = shape === 'a nested stack';
-      expect(log.includes('N: an earlier deploy left the update')).toBe(nested);
-      expect(log.includes('L: not updated, although C may run again')).toBe(!nested && nth === 0);
+      expect(passwordOf('source')).toBe(`two-${SECRET}`);
+      expect(world.sent.filter((model) => !['last', 'tagged'].includes((model as Json)['ServiceName'] as string))).toEqual([]);
+      const by = reader === 'a nested stack' ? 'N' : 'L';
+      const why = `because ${by}, which reads its outputs, also reads a value of another stack`;
+      expect(lines.filter((line) => /C: its resources may still hold/.test(line) && line.includes(why))).toHaveLength(1);
+      expect(lines.some((line) => line.includes('N: its resources may still hold'))).toBe(by === 'N');
+      expect(lines.join('\n')).not.toContain('it is deployed again even if');
     }
     expect((await deploy('--all')).exitCode).toBe(0);
-    if (shape !== 'a resource') expect(text('inner')).toBe(`one-${SECRET}`);
+    expect(passwordOf('source')).toBe(`one-${SECRET}`);
+    if (reader === 'a nested stack') expect(passwordOf('inner')).toBe(`one-${SECRET}`);
+    const settled = await deploy('R', '--exclusively');
+    expect(settled.exitCode).toBe(0);
+    expect(settled.lines.join('\n')).not.toContain('may still hold');
   }
 );
+
+it.each<[Reader, string | undefined, string]>([
+  ['a resource', 'own-second', 'Failed to update resource L'],
+  ['a nested stack that a new resource reads', undefined, 'New reads N.Outputs.X'],
+])('a change of its own is refused before anything is sent: %s', { timeout: 60_000 }, async (reader, rotated, refusal) => {
+  const deploy = await leaveReverted(reader);
+  publishReader(reader, 'one-', 2, rotated);
+  for (const _ of [1, 2]) {
+    const { exitCode, lines } = await deploy('R', '--exclusively');
+    expect(exitCode).toBe(1);
+    expect(lines.join('\n')).toContain(refusal);
+    expect(world.sent).toEqual([]);
+  }
+});
 
 it('a nested stack that a failed deploy left unfinished still refuses the deploy', { timeout: 60_000 }, async () => {
   world = new TwinWorld();

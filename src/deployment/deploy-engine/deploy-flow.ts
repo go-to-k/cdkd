@@ -1,6 +1,6 @@
 import { nestedOutputsOf } from '../nested-output-spelling.js';
 import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
-import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
+import { unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { ownStackOf } from '../nested-output-templates.js';
@@ -477,7 +477,6 @@ export async function doDeployWithPrefetch(
         ]),
       }),
     ]);
-    for (const row of unfinishedChildren) engine.logger.info(unfinishedChildNote(row));
     const marksNestedCheck =
       nestedCheck?.complete === true &&
       !Object.values(orphanPlan.adopted).some(

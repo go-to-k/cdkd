@@ -35,7 +35,6 @@ import {
   renderUnreplacedTarget,
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
-import { leaveReadersOfRevertedRuns } from '../../reverted-nested-runs.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import {
   legacyIpv6EgressGroups,
@@ -256,10 +255,6 @@ export async function refuseUnsafePlan(
     );
   }
   crossStackReads ??= await findCrossStackReads();
-  const scope = { currentState, template: effectiveTemplate, stackName };
-  if (await leaveReadersOfRevertedRuns(engine, changes, crossStackReads, scope)) {
-    crossStackReads = await findCrossStackReads();
-  }
   // A dry run resolves no outputs, so it cannot tell whether the deploy produces the value.
   const undecided =
     engine.options.dryRun && engine.options.onOutputsPlanned === undefined
