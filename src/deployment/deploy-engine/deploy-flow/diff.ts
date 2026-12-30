@@ -6,6 +6,7 @@ import {
   runStacksForMaskedReads,
   unsendableNote,
 } from '../../masked-read-runs.js';
+import { settledNoEchoRow } from '../update/noecho-macs.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
@@ -425,6 +426,12 @@ export async function calculateDeployDiff(
     secrets: diffResolverContext.recordedSecretValues,
   });
   if (!engine.asEarlier && !engine.comparesOnly) {
+    const sources = noEchoPositionSources(
+      engine.noEchoRun,
+      currentState.resources,
+      effectiveTemplate,
+      conditions
+    );
     const runs = await runStacksForMaskedReads(
       changes,
       {
@@ -439,6 +446,22 @@ export async function calculateDeployDiff(
         conditions,
         nestedChild: engine.options.parentStackInfo !== undefined,
         marksPlanned: true,
+        sentAnyway: new Set([
+          ...engine.replacementRun.resentUpdates.keys(),
+          ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+          ...(replaceResourceIdsFor(engine.options.replaceResources, stackName) ?? []),
+        ]),
+        settled: (logicalId, row) =>
+          settledNoEchoRow(
+            currentState.resources[logicalId],
+            row,
+            effectiveTemplate.Resources?.[logicalId]?.Properties?.[row.path],
+            {
+              sources,
+              macs: async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false }),
+              lookups: engine.noEchoRun.macWriteOnlyLookups,
+            }
+          ),
         onUnsendable: (logicalId, path) => {
           const record = currentState.resources[logicalId]!;
           // The row of a nested stack that holds such a property has its own warning.

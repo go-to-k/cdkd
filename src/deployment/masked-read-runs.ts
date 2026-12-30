@@ -1,6 +1,7 @@
 /** The nested stacks a deploy runs only to have again an output that state holds as `***`. */
+import { TemplateParser } from '../analyzer/template-parser.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { revertedPropertiesOf } from './masked-property-fingerprints/spelled-references.js';
@@ -40,6 +41,10 @@ export async function runStacksForMaskedReads(
     nestedChild: boolean;
     /** For a deploy: a planned update can still turn out to send nothing. */
     marksPlanned?: true;
+    /** Resources the deploy sends whatever their rows say. */
+    sentAnyway?: ReadonlySet<string>;
+    /** Whether a row planned only to compare a `NoEcho` value is known to send nothing. */
+    settled?: (logicalId: string, row: PropertyChange) => Promise<boolean>;
     /** A property that a rollback marked and no run of this deploy gives the value of. */
     onUnsendable?: (logicalId: string, path: string) => void;
   }
@@ -59,9 +64,13 @@ export async function runStacksForMaskedReads(
   const pending: unknown[] = [];
   const added = new Set<string>();
   for (const change of changes.values()) await sendReverted(change, changes, scope, given);
+  const moves = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
-    if (Object.hasOwn(declared, logicalId)) pending.push(declared[logicalId]?.Properties);
+    // Of an unchanged app, a run for a reader that sends nothing would come with every deploy.
+    if (moves.has(logicalId) && Object.hasOwn(declared, logicalId)) {
+      pending.push(declared[logicalId]?.Properties);
+    }
   }
   // The parent runs a nested stack to read its outputs, too.
   for (const { Condition, Value } of nestedChild ? Object.values(template.Outputs ?? {}) : []) {
@@ -72,6 +81,10 @@ export async function runStacksForMaskedReads(
       const change = changes.get(row);
       if (change === undefined || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
         continue;
+      }
+      if (change.changeType === 'UPDATE' && !moves.has(row)) {
+        moves.add(row);
+        pending.push(declared[row]?.Properties);
       }
       if (marksPlanned && change.changeType === 'UPDATE') change.nestedChildHeal = true;
       if (change.changeType !== 'NO_CHANGE') continue;
@@ -85,6 +98,56 @@ export async function runStacksForMaskedReads(
     }
   }
   return [...added];
+}
+
+/** The planned resources that a change of their own, or of one they read, can have sent. */
+async function mayBeSent(
+  changes: ReadonlyMap<string, ResourceChange>,
+  { template, resources }: MaskedReadScope,
+  {
+    sentAnyway,
+    settled,
+  }: Pick<Parameters<typeof runStacksForMaskedReads>[2], 'sentAnyway' | 'settled'>
+): Promise<Set<string>> {
+  const ownChange = async (change: ResourceChange): Promise<boolean> => {
+    const { logicalId, changeType, propertyChanges: rows = [] } = change;
+    if (changeType !== 'UPDATE') return changeType !== 'NO_CHANGE';
+    if (
+      rows.length === 0 ||
+      sentAnyway?.has(logicalId) === true ||
+      resources[logicalId]?.resourceType !== change.resourceType ||
+      change.nestedChildHeal === true ||
+      change.nestedStackTagsChanged === true ||
+      change.providerReplacement !== undefined ||
+      change.prefixRename !== undefined ||
+      (change.attributeChanges?.length ?? 0) > 0
+    ) {
+      return true;
+    }
+    for (const row of rows) {
+      if (row.noEchoPromoted === true) {
+        if ((await settled?.(logicalId, row)) !== true) return true;
+      } else if (row.inPlacePropagated !== true) return true;
+    }
+    return false;
+  };
+  const moves = new Set<string>();
+  const planned = [...changes.values()].filter(({ changeType }) => changeType !== 'NO_CHANGE');
+  for (const change of planned) if (await ownChange(change)) moves.add(change.logicalId);
+  const parser = new TemplateParser();
+  const reads = new Map(
+    planned.map(({ logicalId }) => [
+      logicalId,
+      parser.extractReferences(template.Resources?.[logicalId]?.Properties),
+    ])
+  );
+  for (let size = -1; size !== moves.size;) {
+    size = moves.size;
+    for (const [logicalId, ids] of reads) {
+      if ([...ids].some((id) => moves.has(id))) moves.add(logicalId);
+    }
+  }
+  return moves;
 }
 
 /** Plans an update of a resource that a rollback left with a value it could not put back. */

@@ -1,3 +1,4 @@
+import { settleHeldNestedOutputs } from './held-nested-outputs.js';
 import { noteNestedRowLeftBehind } from '../deploy-flow/outside-reads.js';
 import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
@@ -9,8 +10,7 @@ import {
   unreadHeldNoEcho,
 } from '../held-noecho.js';
 import { healRowSkippedWarning } from '../../nested-heal-skipped.js';
-import { type DeployEngine } from '../../deploy-engine.js';
-import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
+import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
@@ -105,7 +105,6 @@ export async function provisionUpdate(
     conditions,
     servesHeldOutputs,
   });
-  const { resolve } = heldOutputs;
   const updateWithHeldOutputs = () =>
     provisionUpdate(
       engine,
@@ -120,9 +119,9 @@ export async function provisionUpdate(
       progress,
       true
     );
-  let resolved: Awaited<ReturnType<typeof resolve>>;
+  let resolved: Awaited<ReturnType<typeof heldOutputs.resolve>>;
   try {
-    resolved = await resolve();
+    resolved = await heldOutputs.resolve();
   } catch (error) {
     // A function over the mask can fail where the value would not: `Fn::Select` past a split.
     if (await heldOutputs.needed()) return updateWithHeldOutputs();
@@ -146,7 +145,7 @@ export async function provisionUpdate(
     );
   let compared = await compare();
   if (await settleAsEarlierUpdate(engine, logicalId, change, stateResources, stackName, compared)) {
-    resolved = await resolve();
+    resolved = await heldOutputs.resolve();
     compared = await compare();
   }
   const {
@@ -220,11 +219,12 @@ export async function provisionUpdate(
     change.nestedStackTagsChanged !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
   // Sending a redacted read would be refused; the unmarked parent makes the next deploy recheck.
+  const readsRedacted = (context.redactedAttributeReads?.length ?? 0) > 0;
   const healRowReadsRedacted =
     change.nestedChildHeal === true &&
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
-    (context.redactedAttributeReads?.length ?? 0) > 0;
+    readsRedacted;
   if (healRowReadsRedacted) {
     engine.logger.warn(healRowSkippedWarning(change, stackName));
     engine.options.onNestedStackLeftBehind?.();
@@ -325,7 +325,7 @@ export async function provisionUpdate(
   }
 
   // Its own NoEcho values are compared with AWS below: until then it may not be sent at all.
-  const maySkipBelow = heldOutputs.readsMask() && mayTakeNoChangeSkip;
+  const maySkipBelow = (heldOutputs.readsMask() || readsRedacted) && mayTakeNoChangeSkip;
   if (!maySkipBelow) {
     if (await heldOutputs.needed()) return updateWithHeldOutputs();
     // Never send the mask; must stay AFTER the no-change skip.
@@ -354,8 +354,7 @@ export async function provisionUpdate(
   // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS
   // readback proves such a value unmoved.
   const noEchoHeldPaths = new Set<string>();
-  // Take before the block below lowers them. Use the SCHEMA: the diff flag misses write-only keys
-  // and failed lookups.
+  // Take before the block below lowers them. The diff flag misses write-only keys: use the schema.
   const isSchemaCreateOnly = (key: string): boolean =>
     (pendingParameterLeaves.get(key) ?? []).some((leaf) => {
       const full = [key, ...leaf.path.map(String)];
@@ -383,21 +382,16 @@ export async function provisionUpdate(
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
+  const sentTextInputs = {
+    resources: stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed: engine.untrimmed,
+  };
   /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
-  const liveHoldsReferenceText = liveHoldsSentTextOf(engine.earlier, {
-    resources: stateResources,
-    stackName,
-    desiredProps,
-    resolved,
-    untrimmed: engine.untrimmed,
-  });
-  const liveHoldsUntrimmedValue = liveHoldsSentTextOf(undefined, {
-    resources: stateResources,
-    stackName,
-    desiredProps,
-    resolved,
-    untrimmed: engine.untrimmed,
-  });
+  const liveHoldsReferenceText = liveHoldsSentTextOf(engine.earlier, sentTextInputs);
+  const liveHoldsUntrimmedValue = liveHoldsSentTextOf(undefined, sentTextInputs);
   const createOnlyInputs = {
     engine,
     logicalId,
@@ -473,8 +467,7 @@ export async function provisionUpdate(
         continue;
       }
       if (freshLeaves.length > 0 && !nested) {
-        // A Type change replaces anyway, and the record's provider describes the OLD type: no
-        // read.
+        // A Type change replaces anyway, and the record's provider reads the OLD type.
         if (typeChanged) {
           lowered.push(pc);
           continue;
@@ -668,8 +661,7 @@ export async function provisionUpdate(
         if (otherFreshAt(key).length > 0) continue;
         const held = heldKeys.get(key);
         let verdict = verdictAt(key);
-        // AWS holds the value an earlier cdkd bound untrimmed: no change. A reference's text it
-        // sent is corrected, as before.
+        // AWS holds the value an earlier cdkd bound untrimmed: no change, unlike a reference's text.
         if (
           verdict === 'differs' &&
           held === undefined &&
@@ -748,9 +740,14 @@ export async function provisionUpdate(
     );
   }
 
-  // Without this skip, a type with no update API (Lambda LayerVersion) gets replaced. Never skip a
-  // recreate target.
+  // Without this skip, a type with no update API is replaced. Never skip a recreate target.
   const confirmedPaths = new Set([...noEchoHeldPaths, ...parameterSettledPaths]);
+  const heldOutputKeys = await settleHeldNestedOutputs(
+    confirmedPaths,
+    mayTakeNoChangeSkip && template,
+    resolved,
+    compared
+  );
   if (
     confirmedPaths.size > 0 &&
     mayTakeNoChangeSkip &&
@@ -791,7 +788,10 @@ export async function provisionUpdate(
       );
     }
     // One that AWS did not confirm has its own warning.
-    await noteUnsent((key) => pendingParameterLeaves.has(key) && !parameterHeldKeys.has(key));
+    await noteUnsent(
+      (key) =>
+        heldOutputKeys.has(key) || (pendingParameterLeaves.has(key) && !parameterHeldKeys.has(key))
+    );
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
