@@ -4,6 +4,7 @@
  */
 
 import { foldAnnotationText } from './annotation-text.ts';
+import { isBinaryPath } from './check-source-control-bytes.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -20,6 +21,30 @@ export const ALLOWLIST_PATH = join(SCRIPT_DIR, 'non-english-allowlist.txt');
 /** Must stay identical to the class in `scripts/check-gh-body-english.ts`. */
 export const NON_ENGLISH_RE =
   /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/u;
+
+/** Characters that render as nothing, as blank space, or (private use) only with a special font. */
+const INVISIBLE =
+  '\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Co}\\x01-\\x08\\v\\f\\x0E-\\x1F\\x7F-\\x9F\\xA0\\u1680\\u2000-\\u200A' +
+  '\\u2028\\u2029\\u202F\\u205F\\u2800\\u3000\\u{16FE4}\\u{1D159}';
+const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, 'gu');
+
+/**
+ * Refused where even one is harmful: byte-encoding selectors and tags, Hangul fillers (valid
+ * identifiers), a run, or a mark that makes a second identifier look like the first.
+ */
+const HIDDEN_RE = new RegExp(
+  '[\\u115F\\u1160\\u3164\\uFFA0\\uFE00-\\uFE0D\\u{E0000}-\\u{E0FFF}]' +
+    `|[${INVISIBLE}]{2}` +
+    '|(?<=[\\p{ID_Continue}$}])[\\u034F\\u17B4\\u17B5\\u180B-\\u180D\\u180F\\u200C\\u200D\\uFE0E\\uFE0F]',
+  'u',
+);
+
+/** The selectors and joiners emoji need, removed before the checks above. */
+const EMOJI_GLUE_RE =
+  /(?<=\p{Extended_Pictographic}\p{Emoji_Modifier}?)(?:[\uFE0E\uFE0F]?\u200D(?=\p{Extended_Pictographic})|[\uFE0E\uFE0F])|(?<=[0-9#*])\uFE0F(?=\u20E3)/gu;
+
+/** Per file: separated by visible characters, scattered invisible ones still encode a payload. */
+export const MAX_INVISIBLE_PER_FILE = 16;
 
 export const MAX_REPORT = 20;
 
@@ -91,7 +116,7 @@ export function hasSkippedExtension(file: string): boolean {
 
 export function shouldScan(file: string, allowed: readonly string[]): boolean {
   if (isAllowlisted(file, allowed)) return false;
-  if (hasSkippedExtension(file)) return false;
+  if (hasSkippedExtension(file) || isBinaryPath(file)) return false;
   return true;
 }
 
@@ -109,14 +134,88 @@ export function findNonEnglishLines(content: string): Offender[] {
   return out;
 }
 
+/** Text formats the writing-system check skips, but where hidden code still matters. */
+const HIDDEN_SCANNED_EXTENSIONS: readonly string[] = ['.svg', '.lock'];
+
+/** The allow-list does not apply here: it exempts a path from the English-only rule only. */
+export function shouldScanForHidden(file: string): boolean {
+  return (
+    HIDDEN_SCANNED_EXTENSIONS.some((ext) => file.endsWith(ext)) ||
+    !(isBinaryPath(file) || SKIP_EXTENSIONS.some((ext) => file.endsWith(ext)))
+  );
+}
+
+function describeHidden(hit: string): string {
+  const code = hit.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+  return `invisible Unicode characters, such as U+${code}`;
+}
+
+export function findHiddenLines(content: string): Offender[] {
+  // ASCII text holds nothing to find, and most files are ASCII.
+  if (!/[^\t\n\r\x20-\x7E]/.test(content)) return [];
+  const out: Offender[] = [];
+  const lines = content.split('\n');
+  let seen = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] ?? '').replace(EMOJI_GLUE_RE, '');
+    const hit = HIDDEN_RE.exec(line)?.[0];
+    if (hit !== undefined) {
+      out.push({ line: i + 1, text: describeHidden(hit) });
+      continue;
+    }
+    if (seen > MAX_INVISIBLE_PER_FILE) continue;
+    for (const [char] of line.matchAll(INVISIBLE_RE)) {
+      if (++seen <= MAX_INVISIBLE_PER_FILE) continue;
+      out.push({
+        line: i + 1,
+        text: `${describeHidden(char)} (more than ${MAX_INVISIBLE_PER_FILE} in this file)`,
+      });
+      break;
+    }
+  }
+  return out;
+}
+
+export function scanFilesForHidden(
+  files: readonly string[],
+  readFile: (file: string) => string | null,
+): FileOffender[] {
+  const badNames = files.flatMap((file) => {
+    const hit = file.match(INVISIBLE_RE)?.[0];
+    return hit === undefined
+      ? []
+      : [{ file, line: 1, text: `in the file NAME: ${describeHidden(hit)}` }];
+  });
+  const named = new Set(badNames.map((o) => o.file));
+  return [
+    ...badNames,
+    ...collectOffenders(
+      files.filter((file) => !named.has(file) && shouldScanForHidden(file)),
+      readFile,
+      findHiddenLines,
+    ),
+  ].slice(0, MAX_REPORT);
+}
+
 export function scanChangedFiles(
   files: readonly string[],
   allowed: readonly string[],
   readFile: (file: string) => string | null,
 ): FileOffender[] {
+  return collectOffenders(
+    files.filter((file) => shouldScan(file, allowed)),
+    readFile,
+    findNonEnglishLines,
+  );
+}
+
+function collectOffenders(
+  files: readonly string[],
+  readFile: (file: string) => string | null,
+  findLines: (content: string) => Offender[],
+): FileOffender[] {
   const offenders: FileOffender[] = [];
   for (const file of files) {
-    if (!shouldScan(file, allowed)) continue;
     const content = readFile(file);
     if (content === null) {
       throw new Error(
@@ -124,7 +223,7 @@ export function scanChangedFiles(
           `reporting a clean scan that never read it.`,
       );
     }
-    for (const hit of findNonEnglishLines(content)) {
+    for (const hit of findLines(content)) {
       offenders.push({ file, ...hit });
       if (offenders.length >= MAX_REPORT) return offenders;
     }
@@ -171,6 +270,22 @@ export function selfProbe(): string[] {
     if (findNonEnglishLines(sample).length !== 0) {
       failures.push(`detector wrongly flagged ${label}`);
     }
+  }
+
+  const mustHide: Array<[string, string]> = [
+    ['variation selector U+FE01', cp(0xfe01)],
+    ['supplementary variation selector U+E0100', cp(0xe0100)],
+    ['Hangul filler U+3164', cp(0x3164)],
+    ['zero-width run', cp(0x200b, 0x200c)],
+    ['scattered zero-width characters', `${cp(0x200b)} `.repeat(MAX_INVISIBLE_PER_FILE + 1)],
+  ];
+  for (const [label, sample] of mustHide) {
+    if (findHiddenLines(`prefix ${sample} suffix`).length !== 1) {
+      failures.push(`hidden-character detector did not flag ${label}`);
+    }
+  }
+  if (findHiddenLines(`${cp(0x26a0, 0xfe0f)} ${cp(0x2764, 0xfe0f, 0x200d, 0x1f525)}`).length > 0) {
+    failures.push('hidden-character detector wrongly flagged emoji');
   }
 
   if (shouldScan('docs/x.png', [])) failures.push('skip list did not skip docs/x.png');
@@ -225,19 +340,20 @@ export function resolveDiffScope(baseSha: string, headSha: string): DiffScope {
         'sides of the PR are present.',
     );
   }
-  const split = (out: string | null) =>
-    (out ?? '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l !== '');
+  // `-z` and no trim: a trimmed or quoted name would make the scan read a different file.
+  const changed = (...flags: string[]): string[] => {
+    const out = gitOrNull(['diff', '--name-only', '-z', ...flags, mergeBase, headSha]);
+    if (out === null) throw new Error(`git diff ${mergeBase} ${headSha} failed; nothing was scanned.`);
+    return out.split('\0').filter((f) => f !== '');
+  };
 
   return {
     baseSha,
     headSha,
     mergeBase,
-    allChanged: split(gitOrNull(['diff', '--name-only', mergeBase, headSha])),
-    // AMR, not AM: a rename can bring in an offending file without any added line.
-    scannable: split(gitOrNull(['diff', '--name-only', '--diff-filter=AMR', mergeBase, headSha])),
+    allChanged: changed(),
+    // R and T too: a rename or a symlink-to-file change brings in content with no plain "A" or "M".
+    scannable: changed('--diff-filter=AMRT'),
   };
 }
 
@@ -253,9 +369,12 @@ function readAtHead(headSha: string, file: string): string | null {
  * File content and paths are fork-controlled: fold them so a raw CR cannot inject an Actions
  * workflow command.
  */
-export function formatAnnotation(o: FileOffender): string {
+export function formatAnnotation(
+  o: FileOffender,
+  label = 'non-English writing-system characters',
+): string {
   return (
-    `::error file=${foldAnnotationText(o.file)},line=${o.line}::non-English writing-system characters: ` +
+    `::error file=${foldAnnotationText(o.file)},line=${o.line}::${label}: ` +
     foldAnnotationText(o.text)
   );
 }
@@ -310,8 +429,10 @@ export function main(env: NodeJS.ProcessEnv = process.env): number {
     console.log(`No allow-list at ${ALLOWLIST_PATH} -- scanning every changed file.`);
   }
 
+  let hidden: FileOffender[];
   let offenders: FileOffender[];
   try {
+    hidden = scanFilesForHidden(scope.scannable, (f) => readAtHead(scope.headSha, f));
     offenders = scanChangedFiles(scope.scannable, allowed, (f) => readAtHead(scope.headSha, f));
   } catch (err) {
     console.error(`::error::${(err as Error).message}`);
@@ -323,7 +444,23 @@ export function main(env: NodeJS.ProcessEnv = process.env): number {
       `(${allowed.length} allow-listed path(s)).`,
   );
 
-  if (offenders.length === 0) return 0;
+  if (hidden.length > 0) {
+    for (const o of hidden) console.error(formatAnnotation(o, 'hidden characters'));
+    console.error('');
+    console.error('This PR contains characters that editors and the GitHub diff do not show.');
+    console.error('They can hide malicious code. REVIEWER: do not run or merge this PR until the');
+    console.error('lines below are explained. AUTHOR: remove them, or write them as escapes');
+    console.error('(\\uXXXX, or String.fromCodePoint in a test).');
+    console.error('');
+    console.error('Found:');
+    for (const o of hidden) console.error(formatFoundRow(o));
+    if (hidden.length >= MAX_REPORT) {
+      console.error(`  ... reporting stopped at ${MAX_REPORT} lines.`);
+    }
+    console.error('');
+  }
+
+  if (offenders.length === 0) return hidden.length === 0 ? 0 : 1;
 
   for (const o of offenders) {
     console.error(

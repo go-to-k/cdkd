@@ -195,7 +195,7 @@ describe('the CI checks on GitHub artifacts are still wired up', () => {
         'actions/checkout',
         'fetch the PR head as data',
         'voidzero-dev/setup-vp',
-        'non-English writing-system characters in the PR diff',
+        'non-English writing-system or hidden characters in the PR diff',
       ].sort(),
     );
     const at = (n: string): number => names.indexOf(n);
@@ -204,7 +204,7 @@ describe('the CI checks on GitHub artifacts are still wired up', () => {
     expect(
       at('voidzero-dev/setup-vp'),
       'node must be set up before any checker runs',
-    ).toBeLessThan(at('non-English writing-system characters in the PR diff'));
+    ).toBeLessThan(at('non-English writing-system or hidden characters in the PR diff'));
 
     const PREREQUISITES = new Set(['actions/checkout', 'fetch the PR head as data']);
     for (const st of steps.filter((x) => PREREQUISITES.has(name(x)))) {
