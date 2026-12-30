@@ -11984,6 +11984,7 @@
         "custom-resource-physid-replace",
         "custom-resource-provider",
         "custom-resource-resolved-secret",
+        "custom-resource-response-wait",
         "custom-resource-service-token-change",
         "custom-resource-url-expiry",
         "data-pipeline",
@@ -12272,6 +12273,9 @@
         "custom-resource-resolved-secret": [
           "l2",
           "literal"
+        ],
+        "custom-resource-response-wait": [
+          "l2"
         ],
         "custom-resource-service-token-change": [
           "l2",
@@ -14817,6 +14821,7 @@
         "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
+        "custom-resource-response-wait",
         "deep-getatt-chains",
         "deployment-events",
         "diff-cross-stack-ssm",
@@ -14966,6 +14971,9 @@
         "cross-region-concurrent-stacks": [
           "l2",
           "literal"
+        ],
+        "custom-resource-response-wait": [
+          "l2"
         ],
         "deep-getatt-chains": [
           "l1"

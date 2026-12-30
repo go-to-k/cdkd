@@ -188,6 +188,7 @@ custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph
 custom-resource-physid-replace	2026-12-29T22:36:43Z	PASS	912	verify.sh	PR 9729: rc ok, orph clean
 custom-resource-provider	2026-12-30T10:46:24Z	PASS	309	verify.sh	rc ok, orph clean; #9792
 custom-resource-resolved-secret	2026-12-29T19:27:48Z	PASS	516	verify.sh	PR 9729: rc ok, orph clean
+custom-resource-response-wait	2026-12-30T11:17:47Z	PASS	241	verify.sh	rc ok, orph clean; #9809
 custom-resource-service-token-change	2026-12-30T10:41:21Z	PASS	181	verify.sh	rc ok, orph clean; #9792
 custom-resource-url-expiry	2026-12-30T09:16:15Z	PASS	585	verify.sh	#9785 fix: rc ok, orph clean
 customer-profiles-intent-definition	2026-12-29T12:48:47Z	PASS	185	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean

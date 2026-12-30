@@ -243,6 +243,8 @@ export interface RollbackExecutorContext {
     | undefined;
   createdResourceRetryCommand?: string | undefined;
   orphanDeleteProven?: ReadonlySet<FailedOperation> | undefined;
+  /** The logical id's record is another resource's: no remedy may name it. */
+  recordNamesAnother?: boolean | undefined;
   /** The NoEcho values the journal holds only as a mask, for a custom resource's Delete. */
   noEchoDeleteValuesFor?:
     | ((logicalId: string, attempted: ResourceState) => Promise<NoEchoDeleteValues | undefined>)

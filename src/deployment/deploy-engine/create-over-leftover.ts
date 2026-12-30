@@ -285,19 +285,19 @@ async function deleteOwnLeftover(
       : safeMsg`AWS refused to create ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}), and an ` +
           'interrupted or failed deploy of this stack left one behind; deleting that one and creating again:'
   );
+  // A native resource that took over the logical id says nothing about the custom one's Create.
+  const { [logicalId]: ownRecord, ...others } = stateResources;
+  const replacedByNative =
+    custom && ownRecord !== undefined && !isCustomResourceType(ownRecord.resourceType);
   const outcome = await deleteJournaledOrphans(
     { segments, count },
-    // A native resource that took over the logical id says nothing about the custom one's Create.
-    Object.fromEntries(
-      Object.entries(stateResources).filter(
-        ([id, record]) => !custom || id !== logicalId || isCustomResourceType(record.resourceType)
-      )
-    ),
+    replacedByNative ? others : { ...stateResources },
     stackName,
     stackInstanceIdOf(previousState, displayStackName(stackName)),
     {
       ...rollbackExecutorContext(deps, previousState, stackName),
       foreignHolder: foreignHolderResolver(deps)({ stackName, region: deps.stackRegion }),
+      recordNamesAnother: replacedByNative,
       noEchoDeleteValuesFor: async (id, attempted) =>
         engine.replacementRun.customNoEchoValues.get(id)?.(attempted),
     },

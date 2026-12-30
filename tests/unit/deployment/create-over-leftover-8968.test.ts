@@ -385,6 +385,8 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
       });
       await deleteDroppedCustomLeftovers(engine, 'App', { Vpce: { Type: 'AWS::SNS::Topic' } });
       expect(calls).toEqual(['delete made-1']);
+      // Else a failed Delete would advise `state orphan --resource` for the topic's record.
+      expect(del.mock.calls[0]?.at(4)).toHaveProperty('recordNamesAnother', true);
     });
 
     it('sends the Delete before the Create of another custom type under the logical id', async () => {

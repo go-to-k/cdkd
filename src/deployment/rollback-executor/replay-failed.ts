@@ -515,7 +515,9 @@ export async function replayFailedOperationsUnbound(
               ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
               deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
               ...(failedCreateRecord === undefined &&
-                stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
+                (stateResources[op.logicalId] !== undefined || ctx.recordNamesAnother === true) && {
+                  recordNamesAnother: true,
+                }),
               recordedAttributes: failedCreateRecord?.attributes,
               recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
               recordedNoEchoLeaves: nonEmptyOrUndefined([

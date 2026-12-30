@@ -1384,6 +1384,11 @@
       ]
     },
     {
+      "name": "custom-resource-response-wait",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "custom-resource-service-token-change",
       "annotated": false,
       "scenarios": []
@@ -5827,6 +5832,7 @@
     "custom-resource-noecho-nested",
     "custom-resource-payload-types",
     "custom-resource-physid-replace",
+    "custom-resource-response-wait",
     "custom-resource-service-token-change",
     "custom-resource-url-expiry",
     "customer-profiles-intent-definition",

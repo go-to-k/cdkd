@@ -6,7 +6,7 @@ import {
   waitUntilFunctionUpdatedV2,
   type InvocationResponse,
 } from '@aws-sdk/client-lambda';
-import { PublishCommand } from '@aws-sdk/client-sns';
+import { ListSubscriptionsByTopicCommand, PublishCommand } from '@aws-sdk/client-sns';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { InterruptWatch } from '../../interrupt-watch.js';
@@ -27,6 +27,7 @@ import {
   noteSentToEmulatorRuntime,
 } from '../../../local/custom-resource-runtime-gate.js';
 import { refusedDelivery, reportUnansweredCreate } from './failed-create-id.js';
+import { responseWait } from './response-wait.js';
 import { ResponseUrlRenewal } from './response-url-renewal.js';
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
 import { noteAcceptedCall } from '../../../utils/accepted-writes.js';
@@ -34,6 +35,7 @@ import {
   deadlineAbortOption,
   deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -64,26 +66,6 @@ export async function sendRequest(
     }
   };
 
-  if (this.isSnsServiceToken(serviceToken)) {
-    this.logger.debug(`ServiceToken is SNS topic, publishing to: ${serviceToken}`);
-    await deliver(() => this.publishToSns(serviceToken, request));
-    onDelivered();
-    return {
-      response: await this.pollS3Response(
-        responseKey,
-        logicalId,
-        operation,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        mask
-      ),
-    };
-  }
-
-  await this.waitForBackingLambdaReady(serviceToken, logicalId, mask);
-
   const renewal =
     urlExpiresAt === undefined || typeof request['RequestId'] !== 'string'
       ? undefined
@@ -93,6 +75,39 @@ export async function sendRequest(
           responseKey,
           expiresAt: urlExpiresAt,
         });
+  const resourceType =
+    typeof request['ResourceType'] === 'string' ? request['ResourceType'] : undefined;
+
+  if (this.isSnsServiceToken(serviceToken)) {
+    this.logger.debug(`ServiceToken is SNS topic, publishing to: ${serviceToken}`);
+    if (operation !== 'Delete') {
+      await waitForTopicFunctionsReady.call(this, serviceToken, logicalId, mask);
+    }
+    await deliver(() => this.publishToSns(serviceToken, request));
+    onDelivered();
+    // The publish says nothing about the handler, which answers when it is done.
+    const wait = responseWait(
+      resourceType,
+      request['ResourceProperties'],
+      this.asyncResponseTimeoutMs
+    );
+    return {
+      response: await this.pollS3Response(
+        responseKey,
+        logicalId,
+        operation,
+        wait.timeoutMs,
+        true,
+        false,
+        wait.cutShort,
+        mask,
+        ...(renewal === undefined ? [] : [renewal])
+      ),
+    };
+  }
+
+  await this.waitForBackingLambdaReady(serviceToken, logicalId, mask);
+
   const invokeResponse = await deliver(() => this.invokeLambda(serviceToken, request));
   onDelivered();
   return {
@@ -102,8 +117,9 @@ export async function sendRequest(
       logicalId,
       operation,
       mask,
-      typeof request['ResourceType'] === 'string' ? request['ResourceType'] : undefined,
-      ...(renewal === undefined ? [] : [renewal])
+      resourceType,
+      renewal,
+      request['ResourceProperties']
     ),
     ...(invokeResponse.LogResult === undefined ? {} : { logResult: invokeResponse.LogResult }),
   };
@@ -233,6 +249,58 @@ export async function waitForReferencedLambdasActive(
   } finally {
     clearInterval(poll);
   }
+}
+
+/** SNS drops a message for a function that is still Pending, without a retry. */
+async function waitForTopicFunctionsReady(
+  this: CustomResourceProvider,
+  topicArn: string,
+  logicalId: string,
+  mask: MaskerFn | undefined
+): Promise<void> {
+  const read = async <T>(what: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await what();
+    } catch (error) {
+      rethrowIfDeadlineStopped(error);
+      this.logger.debug(
+        safeMsg`Custom resource ${logicalId}: could not read whether a function behind its topic is ready: ${describeAwsFailure(error).summary}`
+      );
+      return undefined;
+    }
+  };
+  const pending: string[] = [];
+  let NextToken: string | undefined;
+  do {
+    const page = await read(() =>
+      this.snsClient.send(
+        new ListSubscriptionsByTopicCommand({ TopicArn: topicArn, ...(NextToken && { NextToken }) })
+      )
+    );
+    for (const { Protocol, Endpoint } of page?.Subscriptions ?? []) {
+      if (Protocol !== 'lambda' || Endpoint === undefined) continue;
+      const config = await read(() =>
+        this.lambdaClient.send(new GetFunctionConfigurationCommand({ FunctionName: Endpoint }))
+      );
+      if (config?.State === 'Pending' || config?.LastUpdateStatus === 'InProgress') {
+        pending.push(Endpoint);
+      }
+    }
+    NextToken = page?.NextToken;
+  } while (NextToken);
+  for (const arn of pending) {
+    try {
+      await this.waitForBackingLambdaReady(arn, logicalId, mask);
+    } catch (error) {
+      rethrowIfDeadlineStopped(error);
+      // Another subscriber may be the handler: this one must not fail the request.
+      this.logger.warn(
+        `${error instanceof Error ? error.message : String(error)} SNS may not deliver the request to it.`
+      );
+    }
+  }
+  // The reads can outlast the deadline: nothing may be delivered after it.
+  throwIfDeadlineExpired();
 }
 
 export async function publishToSns(

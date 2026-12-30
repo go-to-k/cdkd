@@ -319,11 +319,13 @@ describe('the dispatch hands its logical id, operation and target on', () => {
       .spyOn(p, 'getCustomResourceResponse')
       .mockResolvedValue({ Status: 'SUCCESS' } as never);
     await p.sendRequest(TOKEN, { a: 1 }, 'key', 'MyRes', 'Update', () => undefined, undefined);
-    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined, undefined);
+    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined, undefined, undefined, undefined);
     // go-to-k/cdkd#8742: the request's ResourceType, for the async wait's cap.
     read.mockClear();
-    await p.sendRequest(TOKEN, { ResourceType: 'Custom::X' }, 'key', 'MyRes', 'Update', () => undefined, undefined);
-    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined, 'Custom::X');
+    await p.sendRequest(TOKEN, { ResourceType: 'Custom::X', ResourceProperties: { ServiceTimeout: '60' } }, 'key', 'MyRes', 'Update', () => undefined, undefined);
+    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined, 'Custom::X', undefined, {
+      ServiceTimeout: '60',
+    });
   });
 
   it('waitForBackingLambdaReady: the failure names the logical id', async () => {
