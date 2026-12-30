@@ -447,7 +447,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
   it.each([
     ['a reverted row', 'y'],
     ['a row the plan would skip', 'x'],
-  ])("%s past a row decided at run time leaves its child to the run", async (_what, current) => {
+  ])("%s past a row decided at run time plans its child's ops by their worst case too", async (_what, current) => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
     const row = {
       logicalId: 'Child', changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: 'child-arn',
@@ -484,8 +484,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
       orphanLogicalIds: new Set(),
     } as never);
     const shown = info.join('\n');
-    // Past a row decided at run time the plan descends into no child: it names the child as the run's.
-    expect(shown).toMatch(/its revert is decided at run time, so the plan does not preview it\)/);
+    expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
   });
 
   it("what follows a row decided at run time in its own segment names its worst case", async () => {
@@ -522,7 +521,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
   const failedRow = (id: string) =>
     ({ logicalId: id, changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: `${id}-arn`, attemptedProperties: {}, previousState: { physicalId: `${id}-arn`, resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] } }) as never;
 
-  it('failed ops past a row decided at run time name their worst case, and leave their children to the run', async () => {
+  it('failed ops past a row decided at run time name their worst case, and reach their children', async () => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
     const info: string[] = [];
     await printRollbackPlanSegments({
@@ -555,11 +554,10 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     } as never);
     const shown = info.join('\n');
     expect(shown).toMatch(/decided at run time\) F\b[^\n]*may delete/);
-    // Past a row decided at run time the plan descends into no child: it names the child as the run's.
-    expect(shown).toMatch(/its revert is decided at run time, so the plan does not preview it\)/);
+    expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
   });
 
-  it("a nested child's failed ops past a row decided at run time name their worst case, and leave their children to the run", async () => {
+  it("a nested child's failed ops past a row decided at run time name their worst case, and reach their children", async () => {
     const shown = (
       await previewNestedChildRevert(
         byName({
@@ -582,8 +580,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
       )
     ).join('\n');
     expect(shown).toMatch(/decided at run time\) F\b[^\n]*may delete/);
-    // Past a row decided at run time the plan descends into no child: it names the child as the run's.
-    expect(shown).toMatch(/its revert is decided at run time, so the plan does not preview it\)/);
+    expect(shown).toMatch(/decided at run time\) Y\b[^\n]*may delete/);
   });
 
   it("a nested child's reverted row shows its own child's plan", async () => {
@@ -613,7 +610,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/- delete +X\b/);
   });
 
-  it("in a nested child, a row after one decided at run time leaves its own child to the run, even one the plan would skip", async () => {
+  it("in a nested child, a row after one decided at run time reaches its own child, even one the plan would skip", async () => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
     // Equal templates: the plan alone would skip this row and never look at its child.
     const gRow = {
@@ -640,13 +637,12 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     );
     const shown = (await previewNestedChildRevert(stacks as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
     expect(shown).toMatch(/decided at run time; if not kept\) reverse-replace R/);
-    // Past a row decided at run time the plan descends into no child: it names the child as the run's.
-    expect(shown).toMatch(/its revert is decided at run time, so the plan does not preview it\)/);
+    expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
   });
 
   it.each([
     ['a held row shows no child reverts', false],
-    ["past a row decided at run time, a held row names its child as the run's", true],
+    ['past a row decided at run time, a held row still shows its child', true],
   ])('in a nested child, %s', async (_what, withRuntime) => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
     // A listed copy reads H: its delete-first reversal is held, and G, whose old record reads H, with it.
@@ -673,8 +669,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
       })),
     };
     const shown = (await previewNestedChildRevert(stacks as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
-    expect(shown).not.toMatch(/\bX\b/);
-    expect(/does not preview it\)/.test(shown)).toBe(withRuntime);
+    expect(/\bX\b/.test(shown)).toBe(withRuntime);
   });
 
   it("a custom resource's revert names the id it may move off and delete, completed or failed", async () => {

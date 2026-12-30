@@ -1630,7 +1630,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       const reads = (b: ReturnType<typeof backend>): string[] =>
         [...b.getState.mock.calls, ...b.loadRollbackJournal.mock.calls].map((c) => String(c[0])).sort();
 
-      it('a row past the gate shows its child as the run\'s and reads it not', async () => {
+      it("a row past the gate reads only the children main's plan reads", async () => {
         const b = backend();
         const shown = await planText(journal(), b);
         expect(decided(shown, 'G')).toBe(true);
@@ -1638,11 +1638,10 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(shown).toContain(
           '(nested stack S~Done: its revert is decided at run time, so the plan does not preview it)'
         );
-        // Rev's row is decided at run time too: under the gate the plan descends into no child.
-        expect(shown).toContain(
-          '(nested stack S~Rev: its revert is decided at run time, so the plan does not preview it)'
-        );
-        expect(reads(b)).toEqual([]);
+        // Main's plan reads Rev's child: the plan reads it too, and shows its rows at their worst case.
+        expect(shown).toMatch(/\(decided at run time\) Rev \(/);
+        expect(shown).toContain('(nested stack S~Rev: no journal record for this run');
+        expect(reads(b)).toEqual(['S~Rev', 'S~Rev']);
       });
 
       it("a nested child's failed skip past a tail main's plan lacks reads no grandchild", async () => {
@@ -1706,7 +1705,8 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           new Map(),
           new Map(),
           // A tail only this plan has: main's plan reads no child of a skipped row here.
-          true
+          true,
+          false
         );
         expect(lines.join('\n')).toContain(
           '(nested stack P~C~N: its revert is decided at run time, so the plan does not preview it)'
@@ -1766,7 +1766,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
       });
 
-      it("past where main's plan stops a nested child, it reads no grandchild", async () => {
+      it("a nested child whose newer reader main's plan proves reads the grandchild main's plan reads", async () => {
         const n = stackRow('N', 'new', 'old');
         const k = { ...reader('k-1', 'a-1', PLAIN_READER_TYPE), dependencies: ['A'] };
         const getState = vi.fn(async (name: string) =>
@@ -1816,11 +1816,12 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           false,
           new Map(),
           new Map(),
-          // Only this plan walks on: main's stops at the older segment's refusal.
-          true
+          // Only this plan is undecided: main's plan proves K and walks on into N's child.
+          true,
+          false
         );
         expect(lines.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
-        expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
+        expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C', 'P~C~N']);
       });
 
       it("past where main's plan stops a nested child, an older parent segment reads no grandchild either", async () => {
@@ -1877,7 +1878,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         const asMain = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, new Map(), new Map(), false);
         expect(asMain.join('\n')).toMatch(/^ {4}REFUSED: Not rolling back this journal segment: K,/m);
         getState.mockClear();
-        const first = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves, true);
+        const first = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves, true, false);
         expect(first.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
         const older = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r0', false, childViews, childMoves, false);
         expect(older.join('\n')).toMatch(/nested stack P~C~N: its revert is decided at run time/);
@@ -2014,7 +2015,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(reads(b)).toEqual([]);
       });
 
-      it("makes only S3 reads the plan with the gate off makes, which are main's", async () => {
+      it("makes exactly the S3 reads the plan with the gate off makes, which are main's", async () => {
         const gated = backend();
         await planText(journal(), gated);
         const off = backend();
@@ -2025,8 +2026,8 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         } finally {
           spy.mockRestore();
         }
-        expect(reads(off)).toEqual(['S~Rev', 'S~Rev']);
-        expect(reads(off)).toEqual(expect.arrayContaining(reads(gated)));
+        expect(reads(gated)).toEqual(['S~Rev', 'S~Rev']);
+        expect(reads(gated)).toEqual(reads(off));
       });
     });
   });

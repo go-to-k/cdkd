@@ -11,7 +11,6 @@ import {
   nameTakenCreateNote,
 } from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
-import { plannedFinalSnapshotRefused } from '../../../provisioning/final-snapshot.js';
 import {
   nestedChildStackName,
   newerJournalIds,
@@ -34,8 +33,6 @@ import {
   planRollback,
   planFailedOps,
   recheckFailedPlan,
-  recordUnderIdIsNotOwn,
-  withPreviousPolicies,
   type RollbackPlanItem,
   type FailedOpPlanItem,
 } from '../../../deployment/rollback-executor.js';
@@ -64,6 +61,18 @@ import {
 } from './render.js';
 import type { RollbackOptions } from './options.js';
 import { PlannedGate, afterCompletedPass, childNotPreviewed } from './preview-left-live.js';
+import { PlanWalk, silentLogger } from './preview-walk.js';
+import {
+  applyFailedPlanToPreview,
+  applyPlanToPreview,
+  planItemWillBeRefused,
+} from './preview-apply.js';
+
+export {
+  applyFailedPlanToPreview,
+  applyPlanToPreview,
+  planItemWillBeRefused,
+} from './preview-apply.js';
 import {
   childDoubts,
   heldLabel,
@@ -107,6 +116,22 @@ export interface RollbackPlanPreviewContext {
 }
 
 export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext): Promise<void> {
+  const walk = new PlanWalk(ctx.logger);
+  const setup = { ...ctx.setup, stateBackend: walk.backend(ctx.setup.stateBackend) } as StateSetup;
+  await printPass(
+    {
+      ...ctx,
+      logger: silentLogger(ctx.logger),
+      planStateView: structuredClone(ctx.planStateView),
+      setup,
+    },
+    walk
+  );
+  walk.recording = false;
+  await printPass({ ...ctx, setup }, walk);
+}
+
+async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promise<void> {
   const {
     journal,
     logger,
@@ -132,6 +157,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const listedRows = rowsAtStart(ctx.listedCopies, planStateView);
   const gate = new PlannedGate();
   gate.startWith(listedRows);
+  walk.silence(repoints, gate);
   // Set once a row the run decides at run time is planned: older segments then show every delete.
   let undecided = false;
   // Set once a move decides a segment's newer-reader check: the plan then walks what main never
@@ -229,18 +255,20 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       if (failedToReplay.length > 0) {
         // Past a verdict only the run decides, the plan asks AWS nothing: the re-check notes what
         // it proves on the op, which the run reads, and main never asks it here.
-        const failedPlan = await inSegmentScope(segment, async () =>
-          guessed
-            ? planFailedOps(failedToReplay, planStateView, moves)
-            : recheckFailedPlan(
-                planFailedOps(failedToReplay, planStateView, moves),
-                planStateView,
-                {
-                  providerRegistry,
-                  region,
-                  logger,
-                }
-              )
+        const planned = planFailedOps(failedToReplay, planStateView, moves);
+        const failedPlan = await inSegmentScope(segment, () =>
+          walk.recheck(
+            `${segment.timestamp}`,
+            planned,
+            guessed
+              ? undefined
+              : () =>
+                  recheckFailedPlan(planned, planStateView, {
+                    providerRegistry,
+                    region,
+                    logger: walk.logger,
+                  })
+          )
         );
         // The failed pass moves what it re-creates before the sweep meets its own skipped rows.
         const failedReached = repoints.note(
@@ -267,9 +295,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           }
           if (reader !== undefined) logger.info(repointLabel(reader, reader.upstreams));
           if (revertedNestedRowIds([item.op]).length === 0) continue;
-          // A row decided at run time leaves its child to the run: the plan reads it not.
           const decided = tail || failedHeld.has(item) || reader !== undefined;
-          if (decided || item.action.startsWith('skip-')) {
+          const mainReads = !guessed && (tail || !item.action.startsWith('skip-'));
+          if (!walk.descend(`${segment.timestamp}|f|${item.op.logicalId}`, mainReads)) {
             if (decided)
               logger.info(
                 childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
@@ -283,7 +311,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
               options.skipFinalSnapshot === true,
               childViews,
               childMoves,
-              undecided
+              undecided,
+              undecided,
+              walk
             )) {
               logger.info(line);
             }
@@ -382,9 +412,14 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       // moved row may revert after all: its child is the run's to decide.
       const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
       if (revertedNestedRowIds([item.op]).length === 0) continue;
-      // A row decided at run time leaves its child to the run; a held row replays none.
+      // As main's plan: a held row it shows outside its tail replays no child.
+      const mainReads =
+        !guessed &&
+        (thisTail ||
+          (item.action === 'revert' &&
+            (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
       const decided = thisTail || movedRow || gateHeld.has(item) || hold === 'runtime';
-      if (decided || item.action !== 'revert' || (hold !== undefined && hold !== 'kept-listed')) {
+      if (!walk.descend(`${segment.timestamp}|c|${item.op.logicalId}`, mainReads)) {
         if (decided)
           logger.info(
             childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
@@ -399,7 +434,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         options.skipFinalSnapshot === true,
         childViews,
         childMoves,
-        undecided
+        undecided,
+        undecided,
+        walk
       )) {
         logger.info(line);
       }
@@ -542,7 +579,67 @@ export async function previewNestedChildRevert(
   childViews: Map<string, Record<string, ResourceState>> = new Map(),
   childMoves: Map<string, RevisionMoves> = new Map(),
   /** A newer row of the plan is decided at run time: no refusal hides what follows. */
-  parentUndecided = false
+  parentUndecided = false,
+  /** Main's `parentUndecided`, for main's walk when called with no walk of its parent. */
+  mainParentUndecided = parentUndecided,
+  walk?: PlanWalk
+): Promise<string[]> {
+  if (walk !== undefined) {
+    return previewChildPass(
+      backend,
+      childStackName,
+      region,
+      runId,
+      skipFinalSnapshot,
+      childViews,
+      childMoves,
+      parentUndecided,
+      walk
+    );
+  }
+  let own = DIRECT_WALKS.get(childMoves);
+  if (own === undefined)
+    DIRECT_WALKS.set(childMoves, (own = new PlanWalk(silentLogger({} as never))));
+  const read = own.backend(backend);
+  own.recording = true;
+  await previewChildPass(
+    read,
+    childStackName,
+    region,
+    runId,
+    skipFinalSnapshot,
+    own.childViews,
+    own.childMoves,
+    mainParentUndecided,
+    own
+  );
+  own.recording = false;
+  return previewChildPass(
+    read,
+    childStackName,
+    region,
+    runId,
+    skipFinalSnapshot,
+    childViews,
+    childMoves,
+    parentUndecided,
+    own
+  );
+}
+
+/** A direct preview's own walk, by the child maps it carries across parent segments. */
+const DIRECT_WALKS = new WeakMap<Map<string, RevisionMoves>, PlanWalk>();
+
+async function previewChildPass(
+  backend: Pick<S3StateBackend, 'getState' | 'loadRollbackJournal'>,
+  childStackName: string,
+  region: string,
+  runId: string | undefined,
+  skipFinalSnapshot: boolean,
+  childViews: Map<string, Record<string, ResourceState>>,
+  childMoves: Map<string, RevisionMoves>,
+  parentUndecided: boolean,
+  walk: PlanWalk
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -595,6 +692,7 @@ export async function previewNestedChildRevert(
       childGate.startChild(journal?.segments ?? []);
       childGate.startWith(childState.state.supersededResources ?? []);
     }
+    walk.silence(repoints, childGate);
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       repoints.nextSegment();
@@ -688,7 +786,9 @@ export async function previewNestedChildRevert(
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         // A row decided at run time leaves its child to the run: the plan reads it not.
         const decided = rowTail || reader !== undefined;
-        if (decided || item.action.startsWith('skip-')) {
+        const mainReads = undecided || !item.action.startsWith('skip-');
+        const key = `${childStackName}|${segments[s]!.timestamp}|f|${item.op.logicalId}`;
+        if (!walk.descend(key, mainReads)) {
           if (decided)
             lines.push(
               childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
@@ -706,7 +806,9 @@ export async function previewNestedChildRevert(
               skipFinalSnapshot,
               childViews,
               childMoves,
-              undecided
+              undecided,
+              undecided,
+              walk
             )
           ).map((line) => `    ${line}`)
         );
@@ -807,7 +909,9 @@ export async function previewNestedChildRevert(
         const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         const decided = thisTail || movedRow || hold === 'runtime';
-        if (decided || keeps(hold) || item.action !== 'revert') {
+        const mainReads = !(!thisTail && keeps(hold)) && (thisTail || item.action === 'revert');
+        const key = `${childStackName}|${segments[s]!.timestamp}|c|${item.op.logicalId}`;
+        if (!walk.descend(key, mainReads)) {
           if (!(!thisRuntimeTail && keeps(hold)) && decided) {
             lines.push(
               childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
@@ -825,7 +929,9 @@ export async function previewNestedChildRevert(
               skipFinalSnapshot,
               childViews,
               childMoves,
-              undecided || itemTail
+              undecided || itemTail,
+              undecided || itemTail,
+              walk
             )
           ).map((line) => `    ${line}`)
         );
@@ -862,104 +968,5 @@ export async function previewNestedChildRevert(
       `      (${shown}: could not preview its revert: ` +
         `${malformedJournalText(error, childState, backendErrorText(error, childStackName, region))})`,
     ]);
-  }
-}
-
-/**
- * Must use the same predicate and route as snapshotNote, or the plan label and previewed state
- * disagree.
- */
-export function planItemWillBeRefused(
-  resourceType: string,
-  effectiveProvisionedBy: 'sdk' | 'cc-api' | undefined,
-  skipFinalSnapshot: boolean,
-  properties?: Record<string, unknown>
-): boolean {
-  return plannedFinalSnapshotRefused(
-    resourceType,
-    effectiveProvisionedBy,
-    skipFinalSnapshot,
-    properties
-  );
-}
-
-export function applyPlanToPreview(
-  plan: RollbackPlanItem[],
-  previewState: Record<string, ResourceState>,
-  skipFinalSnapshot: boolean
-): void {
-  for (const item of plan) {
-    const { op, action } = item;
-    switch (action) {
-      case 'delete-with-final-snapshot':
-        // A refused Snapshot delete must keep the record: older segments' items are classified and
-        // routed against it.
-        if (
-          planItemWillBeRefused(
-            op.resourceType,
-            item.effectiveProvisionedBy,
-            skipFinalSnapshot,
-            op.properties
-          )
-        ) {
-          break;
-        }
-        if (op.changeType === 'CREATE') delete previewState[op.logicalId];
-        break;
-      case 'delete':
-      case 'orphan-retain':
-      case 'orphan-flag':
-        if (op.changeType === 'CREATE') delete previewState[op.logicalId];
-        break;
-      case 'revert':
-      case 'reverse-replacement':
-      case 'reverse-replacement-readopt':
-        if (op.previousState) previewState[op.logicalId] = op.previousState;
-        break;
-      case 'restore-policies': {
-        const current = previewState[op.logicalId];
-        if (op.previousState && current) {
-          previewState[op.logicalId] = withPreviousPolicies(current, op.previousState);
-        }
-        break;
-      }
-      default:
-        break;
-    }
-  }
-}
-
-export function applyFailedPlanToPreview(
-  plan: FailedOpPlanItem[],
-  previewState: Record<string, ResourceState>,
-  skipFinalSnapshot: boolean
-): void {
-  for (const item of plan) {
-    const { op, action } = item;
-    switch (action) {
-      case 'delete-failed-create-with-final-snapshot':
-        if (
-          planItemWillBeRefused(
-            op.resourceType,
-            item.effectiveProvisionedBy,
-            skipFinalSnapshot,
-            op.attemptedProperties
-          )
-        ) {
-          break;
-        }
-        if (!recordUnderIdIsNotOwn(op, previewState)) delete previewState[op.logicalId];
-        break;
-      case 'delete-failed-create':
-      // A replacement orphan must not drop the record under its id: that is the replaced resource.
-      case 'orphan-failed-create-retain':
-        if (!recordUnderIdIsNotOwn(op, previewState)) delete previewState[op.logicalId];
-        break;
-      case 'revert-failed-update':
-        if (op.previousState) previewState[op.logicalId] = op.previousState;
-        break;
-      default:
-        break;
-    }
   }
 }

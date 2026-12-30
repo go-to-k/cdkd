@@ -244,10 +244,8 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
 }
 
 /**
- * The plan with every prediction and the gate switched off, and the calls it makes: a stand-in for
- * main's plan that reads no more than main's. It keeps this plan's cut at a row decided at run time
- * and the doubts that turn a refusal main's plan makes into a possible one, past which every row is
- * decided, so where it differs from main's walk it reads less.
+ * The plan with every prediction and the gate switched off, and the calls it makes: main's walk,
+ * whose reads, descents and AWS asks the plan's must equal.
  */
 async function mainPlanCalls(s: Scenario): Promise<string[]> {
   const spies = [
@@ -263,15 +261,12 @@ async function mainPlanCalls(s: Scenario): Promise<string[]> {
   }
 }
 
-/** Each call the plan makes that main's plan does not, matched by key and count. */
-function extraCalls(plan: readonly string[], main: readonly string[]): string[] {
-  const left = new Map<string, number>();
-  for (const k of main) left.set(k, (left.get(k) ?? 0) + 1);
-  return plan.filter((k) => {
-    const n = left.get(k) ?? 0;
-    left.set(k, n - 1);
-    return n <= 0;
-  });
+/** Where the plan's calls and main's differ, by key and count: `+` the plan's own, `-` main's. */
+function callDiff(plan: readonly string[], main: readonly string[]): string[] {
+  const count = new Map<string, number>();
+  for (const k of plan) count.set(k, (count.get(k) ?? 0) + 1);
+  for (const k of main) count.set(k, (count.get(k) ?? 0) - 1);
+  return [...count].filter(([, n]) => n !== 0).map(([k, n]) => `${n > 0 ? '+' : '-'}${k}`);
 }
 
 /**
@@ -308,8 +303,8 @@ async function findings(s: Scenario): Promise<string[]> {
     stats.precise++;
   }
   const found: string[] = [];
-  // The plan reads only what main's plan reads (S3 state, journals, AWS), by key and count.
-  for (const k of extraCalls(printed.planCalls ?? [], mainCalls)) found.push(`plan-extra-call ${k}`);
+  // The plan reads exactly what main's plan reads (S3 state, journals, AWS), by key and count.
+  for (const k of callDiff(printed.planCalls ?? [], mainCalls)) found.push(`plan-call-differs ${k}`);
   // A delete the run's registry holds, of any kind, is never shown as one the plan will send: every
   // delete row of its id carries its worst case.
   const errors = printed.errors.join('\n');
@@ -438,7 +433,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
 /** A finding's class: its kind and the depth it is at. */
 function classOf(f: string): string {
   const [kind, what] = f.split(' ');
-  if (kind === 'plan-changes-run' || kind === 'plan-extra-call') return kind;
+  if (kind === 'plan-changes-run' || kind === 'plan-call-differs') return kind;
   const id = what!.split(/[:>-]/)[0]!;
   const depth = /^K*/.exec(id)![0].length;
   const code = kind === 'unplanned-refusal' ? ` ${f.split(' ').at(-1)}` : '';

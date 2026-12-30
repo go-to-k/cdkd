@@ -176,9 +176,11 @@ In order, the command does the following:
    resource, in this and every older segment and in their nested stacks,
    shows as `decided at run time`, and a refusal the plan was sure of shows
    as `May be REFUSED at run time`: the plan does not work out which copy
-   reads what. A row the plan keeps is never shown that way. A nested
-   stack whose row is decided at run time is named without a preview: the
-   plan reads neither its state nor its journal.
+   reads what. A row the plan keeps is never shown that way. None of this
+   makes the plan read more: it reads the nested stacks it reads without
+   these predictions, and lists their rows at their worst case. A nested
+   stack it would not read is named as decided at run time, without a
+   preview.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment
