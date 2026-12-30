@@ -19,6 +19,7 @@
  * What the carriers DO at runtime is pinned through the real engine in
  * `tests/unit/deployment/deploy-engine-stack-instance-id-5064.test.ts`.
  */
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -428,5 +429,5 @@ describe('every field-by-field ResourceState writer states the name generation (
     ]) {
       expect(files).toContain(file);
     }
-  });
+  }, CONTENDED_CASE_TIMEOUT_MS);
 });

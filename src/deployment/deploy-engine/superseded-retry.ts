@@ -52,6 +52,8 @@ export async function retryCarriedSupersededResources(
 
 export interface CarriedRetryOptions {
   waitInUse?: boolean;
+  /** A queued pass runs in the root's context, which names the root. */
+  stackName?: string;
 }
 
 export function carriedSupersededRetrier(
@@ -61,6 +63,7 @@ export function carriedSupersededRetrier(
   options: CarriedRetryOptions = {}
 ): (entry: SupersededResourceRecord) => Promise<boolean> {
   const view = {
+    ...(options.stackName !== undefined && { stackName: options.stackName }),
     live: () => Object.entries(resources),
     survivors: () => Object.entries(resources),
   };

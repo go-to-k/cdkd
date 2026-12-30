@@ -417,6 +417,14 @@ describe('isRetryableTransientError', () => {
       expect(isRetryableTransientError(wrapped, wrapped.message)).toBe(true);
     });
 
+    it('retries a log group that another change is still being applied to', () => {
+      const err = Object.assign(
+        new Error('A conflicting operation is currently in progress against this resource. Please try again.'),
+        { name: 'OperationAbortedException', $metadata: { httpStatusCode: 400 } }
+      );
+      expect(isRetryableTransientError(err, err.message)).toBe(true);
+    });
+
     it('retries on the "Rate exceeded" message even when the name is lost', () => {
       const msg =
         'Failed to create SSM parameter WideParam54: Rate exceeded. Ensure you have the high-throughput setting enabled for higher limits';

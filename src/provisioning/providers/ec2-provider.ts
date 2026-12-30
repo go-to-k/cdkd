@@ -415,6 +415,7 @@ export class EC2Provider implements ResourceProvider {
       case 'AWS::EC2::RouteTable':
         return this.createRouteTable(logicalId, resourceType, properties, context);
       case 'AWS::EC2::Route':
+        await this.refuseForeignRoute(logicalId, resourceType, properties, context);
         return this.createRoute(
           logicalId,
           resourceType,

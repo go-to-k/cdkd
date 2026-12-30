@@ -115,7 +115,8 @@ function host(over: Record<string, string> = {}): SourceHost {
     [COVERAGE_FILE]: disk(COVERAGE_FILE),
     // No create-write population unless a test names one (`ccRouted`), so no baseline either.
     [UNREVIEWED_BASELINE_FILE]: '',
-    [UNMEASURED_REFUSALS_FILE]: disk(UNMEASURED_REFUSALS_FILE),
+    // The fixture registry names no SDK type, so no unmeasured SDK row either.
+    [UNMEASURED_REFUSALS_FILE]: disk(UNMEASURED_REFUSALS_FILE).replace('AWS::RDS::DBProxyTargetGroup\n', ''),
     ...over,
   };
   return (p) => {
@@ -352,7 +353,7 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
     const slots = (evidence: string, baseline = ''): string[] =>
       analyzeFx(slotHost(baseline), ROWS, FOREIGN, widget(evidence)).slots;
     const unmeasured =
-      'AWS::X::Widget: a refuses row rests on a measurement (the same key created twice through Cloud Control), and its evidence does not end in "(measured, #<n>)"';
+      'AWS::X::Widget: a refuses row rests on a measurement (the same create sent twice), and its evidence does not end in "(measured, #<n>)"';
     const stale = `AWS::X::Widget: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`;
     for (const evidence of ['x (documented)', 'x (inferred)', 'x', 'x (not measurable: y)', 'x (not measured)', 'x (measured)', 'x (measured only via SDK) (inferred)', 'x (measured, #1) (inferred)']) {
       expect(slots(evidence), evidence).toEqual([unmeasured]);
@@ -381,6 +382,7 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
       'AWS::CodeGuruReviewer::RepositoryAssociation',
       'AWS::ControlTower::EnabledBaseline',
       'AWS::GuardDuty::Master',
+      'AWS::RDS::DBProxyTargetGroup',
     ]);
   });
 
@@ -461,12 +463,21 @@ describe('the real tree (#7372)', () => {
     const count = (pred: (r: HeldKeyRow) => boolean): number => rows.filter(pred).length;
     expect(count((r) => r.verdict === 'refuses')).toBeGreaterThanOrEqual(80);
     expect(count((r) => r.verdict === 'unique')).toBeGreaterThanOrEqual(30);
-    expect(count((r) => r.verdict === 'adopts-same-id')).toBeGreaterThanOrEqual(20);
+    expect(count((r) => r.verdict === 'adopts-same-id')).toBeGreaterThanOrEqual(26);
     expect(count((r) => r.verdict === 'upserts-other-id')).toBeGreaterThanOrEqual(6);
     expect(count((r) => r.guard?.kind === 'holder-check')).toBeGreaterThanOrEqual(12);
+    expect(count((r) => r.guard?.kind === 'engine')).toBeGreaterThanOrEqual(6);
     expect(count((r) => r.guard?.kind === 'name-refusal')).toBeGreaterThanOrEqual(11);
     expect(count((r) => r.guard?.kind === 'recorded')).toBeGreaterThanOrEqual(8);
     expect(nameAdoptingTypes(disk(NAME_ADOPTING_FILE)).size).toBeGreaterThanOrEqual(11);
+  });
+
+  it('refuses the engine guard on a type the engine leaves to its provider (#9709)', () => {
+    const type = 'AWS::SQS::QueuePolicy';
+    const rows = { ...HELD_KEY_CREATES, [type]: { ...HELD_KEY_CREATES[type]!, guard: { kind: 'engine' as const } } };
+    expect(analyze(disk, rows).brokenGuards).toEqual([
+      `${type}: src/deployment/same-id-holder.ts leaves this type to its provider, so its row needs a holder check`,
+    ]);
   });
 
   it('has committed generated files matching what the script writes', () => {

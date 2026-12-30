@@ -13,7 +13,12 @@ import {
 } from '../../state-orphan-remedy.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { markDeleteStarted } from '../../delete-started.js';
-import { membersHeldBySurvivors } from '../../surviving-holders.js';
+import {
+  holderShown,
+  memberHeldElsewhere,
+  membersHeldBySurvivors,
+} from '../../surviving-holders.js';
+import { inMemberTurn } from '../../member-turn.js';
 import { diffPrincipalNames, readPrincipalLists } from '../../iam-policy-targets.js';
 import {
   isResolvableSecretPrincipalList,
@@ -53,8 +58,8 @@ const MEMBERSHIP_OWNER: PolicyOwner = {
   resourceType: 'AWS::IAM::UserToGroupAddition',
   membership: true,
 };
-const membershipKey = (group: string, user: string): string =>
-  JSON.stringify([group.toLowerCase(), user.toLowerCase()]);
+const membershipKey = (group: string | undefined, user: string): string =>
+  JSON.stringify([group?.toLowerCase(), user.toLowerCase()]);
 
 const membership = (group: string, user: string): MembershipPrincipals => [
   ['group', group],
@@ -103,12 +108,7 @@ export async function createUserToGroupAddition(
     await compareAdditionCreate.call(this, logicalId, groupName, users, log);
     for (const userName of users) {
       throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new AddUserToGroupCommand({
-          GroupName: groupName,
-          UserName: userName,
-        })
-      );
+      await addMember(this, resourceType, logicalId, groupName, userName);
       log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
     }
 
@@ -179,6 +179,31 @@ export async function additionCreateReadChecks(
   }
 }
 
+function addMember(
+  provider: IAMUserGroupProvider,
+  resourceType: string,
+  logicalId: string,
+  groupName: string,
+  userName: string
+): Promise<unknown> {
+  return inMemberTurn(
+    resourceType,
+    membershipKey(groupName, userName),
+    () =>
+      provider.iamClient.send(
+        new AddUserToGroupCommand({ GroupName: groupName, UserName: userName })
+      ),
+    logicalId
+  );
+}
+
+function declaredMemberships(properties: Record<string, unknown>): string[] {
+  const group = properties['GroupName'];
+  const listed = readPrincipalLists({ Users: properties['Users'] });
+  if (typeof group !== 'string' || 'malformed' in listed) return [];
+  return (listed.lists.Users ?? []).map((user) => membershipKey(group, user));
+}
+
 export async function updateUserToGroupAddition(
   this: IAMUserGroupProvider,
   logicalId: string,
@@ -223,59 +248,53 @@ export async function updateUserToGroupAddition(
       operation: 'update',
       warn: (message) => log.warn(message),
     });
+    const removeUnlessHeld = (group: string, user: string): Promise<boolean> =>
+      inMemberTurn(resourceType, membershipKey(group, user), async () => {
+        const holder = memberHeldElsewhere(
+          resourceType,
+          logicalId,
+          membershipKey(group, user),
+          declaredMemberships
+        );
+        if (holder !== undefined) {
+          this.logger.info(
+            log.mask(
+              safeMsg`UserToGroupAddition ${logicalId}: ${holder} of this stack also adds ${v(user)} to ${v(group)}, so the membership was left in place`
+            )
+          );
+          return false;
+        }
+        try {
+          await this.iamClient.send(
+            new RemoveUserFromGroupCommand({ GroupName: group, UserName: user })
+          );
+          return true;
+        } catch (error) {
+          if (error instanceof NoSuchEntityException) return false;
+          throw error;
+        }
+      });
     if (groupMoved) {
       for (const userName of oldUsers) {
         throwIfDeadlineExpired();
         if (skipRemoval(membership(oldGroupName, userName))) continue;
-        try {
-          await this.iamClient.send(
-            new RemoveUserFromGroupCommand({
-              GroupName: oldGroupName,
-              UserName: userName,
-            })
-          );
-        } catch (error) {
-          if (!(error instanceof NoSuchEntityException)) {
-            throw error;
-          }
-        }
+        await removeUnlessHeld(oldGroupName, userName);
       }
       for (const userName of newUsers) {
         throwIfDeadlineExpired();
-        await this.iamClient.send(
-          new AddUserToGroupCommand({
-            GroupName: groupName,
-            UserName: userName,
-          })
-        );
+        await addMember(this, resourceType, logicalId, groupName, userName);
       }
     } else {
       for (const userName of added) {
         throwIfDeadlineExpired();
-        await this.iamClient.send(
-          new AddUserToGroupCommand({
-            GroupName: groupName,
-            UserName: userName,
-          })
-        );
+        await addMember(this, resourceType, logicalId, groupName, userName);
         log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
       }
       for (const userName of removed) {
         throwIfDeadlineExpired();
-        if (!skipRemoval(membership(groupName, userName))) {
-          try {
-            await this.iamClient.send(
-              new RemoveUserFromGroupCommand({
-                GroupName: groupName,
-                UserName: userName,
-              })
-            );
-            log.debug(`Removed user ${v(userName)} from group ${v(groupName)}`);
-          } catch (error) {
-            if (!(error instanceof NoSuchEntityException)) {
-              throw error;
-            }
-          }
+        if (skipRemoval(membership(groupName, userName))) continue;
+        if (await removeUnlessHeld(groupName, userName)) {
+          log.debug(`Removed user ${v(userName)} from group ${v(groupName)}`);
         }
       }
     }
@@ -423,19 +442,16 @@ export async function deleteUserToGroupAddition(
   let removedAny = false;
   // `AddUserToGroup` succeeds for an existing member, so two records can name one membership; keep
   // it if a survivor names it.
-  const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
-    const group = record.properties?.['GroupName'];
-    const listed = readPrincipalLists({ Users: record.properties?.['Users'] });
-    if (typeof group !== 'string' || 'malformed' in listed) return [];
-    return (listed.lists.Users ?? []).map((user) => membershipKey(group, user));
-  });
+  const held = membersHeldBySurvivors(resourceType, logicalId, (record) =>
+    declaredMemberships(record.properties ?? {})
+  );
   const keptFor = (user: string): string | undefined => held.get(membershipKey(groupName, user));
   for (const user of users ?? []) {
     const holder = keptFor(user);
     if (holder !== undefined) {
       this.logger.info(
         mask(
-          safeMsg`UserToGroupAddition ${logicalId}: ${holder} of this stack also adds ${user} to ${groupName}, so the membership was left in place`
+          safeMsg`UserToGroupAddition ${logicalId}: ${holderShown(holder)} also adds ${user} to ${groupName}, so the membership was left in place`
         )
       );
     }

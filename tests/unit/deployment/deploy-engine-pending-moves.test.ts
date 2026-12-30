@@ -71,7 +71,7 @@ function makeState(patch: Partial<StackState>): StackState {
     version: STATE_SCHEMA_VERSION_CURRENT,
     region: REGION,
     stackName: STACK,
-    resources: { Kept: row(), Moving: row() } as never,
+    resources: { Kept: row(), Moving: { ...row(), physicalId: 'moving' } } as never,
     outputs: {},
     lastModified: 0,
     ...patch,

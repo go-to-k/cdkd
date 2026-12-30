@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../../same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
@@ -136,7 +137,7 @@ export async function replaceDeleteFirstAndRecreate(
   run.noteOldDeleteSent(logicalId);
   try {
     deleteResult = await withPrintingSecrets(secrets, () =>
-      oldDeleteProvider.delete(
+      leavingSharedIds(oldDeleteProvider, currentResource).delete(
         logicalId,
         currentResource.physicalId,
         oldResourceType,

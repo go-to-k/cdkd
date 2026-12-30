@@ -66,7 +66,7 @@ import { deployOnce, SECRET, type Bag } from './_held-reference-harness.js';
 const OLD = 'old-password-31c7';
 const CURRENT = 'current-password-5f0a';
 
-let job: Bag;
+let job: Bag | undefined;
 let tags: Record<string, string>;
 let updates: number;
 
@@ -132,6 +132,7 @@ async function deploy(text: string, color: string, from?: StackState) {
 
 beforeEach(() => {
   updates = 0;
+  job = undefined;
 });
 
 describe.each([
@@ -148,14 +149,14 @@ describe.each([
     name = named;
     aws.value = OLD;
     const first = await deploy(text, 'red');
-    expect(job['DefaultArguments']).toEqual({ '--password': text.replace(SECRET, OLD) });
+    expect(job?.['DefaultArguments']).toEqual({ '--password': text.replace(SECRET, OLD) });
     expect(first.after.resources['Job']!.properties['DefaultArguments']).toEqual({ '--password': '***' });
 
     aws.value = CURRENT;
     const second = await deploy(text, 'blue', first.after);
     expect(tags).toEqual({ color: 'blue' });
     expect(updates).toBe(1);
-    expect(job['DefaultArguments']).toEqual({ '--password': text.replace(SECRET, CURRENT) });
+    expect(job?.['DefaultArguments']).toEqual({ '--password': text.replace(SECRET, CURRENT) });
     for (const run of [first, second]) {
       for (const plaintext of [OLD, CURRENT]) {
         expect(JSON.stringify([run.saved, run.journal])).not.toContain(plaintext);

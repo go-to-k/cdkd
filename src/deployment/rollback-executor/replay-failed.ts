@@ -184,10 +184,8 @@ export async function replayFailedOperationsUnbound(
       for (let j = i; j >= 0; j--) pending.add(failedOps[j]!);
       break;
     }
-    /**
-     * Per iteration and outside the try: the shared catch masks with it, and one op's secrets must
-     * not mask another's.
-     */
+    // Per iteration and outside the try: the shared catch masks with it, and one op's secrets must
+    // not mask another's.
     const secrets: RecordedSecretValues = new Map();
     const opMasker = createOpMasker(logger, secrets, ctx.logOnlyNeedlesFor?.(op.logicalId));
     const mask = opMasker.mask;

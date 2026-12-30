@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
+import { notePossiblyLandedOn } from '../../foreign-create-holder.js';
 import {
   GlueClient,
   CreateJobCommand,
@@ -47,7 +48,7 @@ import {
   asRecord,
   withoutReadbackPlaceholders,
 } from './shared.js';
-import { jobReadResourceAbsence } from './absence.js';
+import { jobReadResourceAbsence, refuseGlueNameOutsideStack } from './absence.js';
 import { JOB_KEYS } from './readback-keys.js';
 import {
   jobCanonicalizeDriftPair,
@@ -139,6 +140,15 @@ export async function jobCreate(
     properties,
     context
   );
+  if (properties['Name'] !== undefined) {
+    await refuseGlueNameOutsideStack(this, {
+      logicalId,
+      resourceType: 'AWS::Glue::Job',
+      name,
+      replayingState: context?.replayingState === true,
+      maskSecrets: log.mask,
+    });
+  }
   try {
     await this.getCreateClient().send(
       new CreateJobCommand({
@@ -152,6 +162,7 @@ export async function jobCreate(
     log.debug(`Successfully created Glue Job ${logicalId}: ${v(name)}`);
     return { physicalId: name, attributes: {} };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
       log.mask,

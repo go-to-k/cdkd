@@ -6,6 +6,11 @@ import type {
 } from '../../../src/types/state.js';
 import { supersededInUseRetry } from '../../../src/deployment/superseded-resources.js';
 import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation/flip-record.js';
+import {
+  getStackRecords,
+  type StackRecordsView,
+  withStackRecords,
+} from '../../../src/deployment/stack-records-scope.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { LockManager } from '../../../src/state/lock-manager.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
@@ -176,6 +181,21 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
     expect(result.deletedCount).toBe(2);
     expect(mockDeleteState).toHaveBeenCalledTimes(1);
   });
+
+  it.each([[undefined], [true as const]])(
+    'marks its records view as a destroy, inside a rollback: %s',
+    async (replaying) => {
+      let view: StackRecordsView | undefined;
+      mockProviderDelete.mockImplementation(async (_logicalId: string, physicalId: string) => {
+        if (physicalId === OLD_TG) view = getStackRecords();
+      });
+      const state = makeState({}, { supersededResources: [entry] });
+      const outer = { ...(replaying && { replaying }), live: () => [], survivors: () => [] };
+      await withStackRecords(outer, () => runDestroyForStack('TestStack', state, makeCtx(state)));
+      expect(view?.destroying).toBe(true);
+      expect(view?.replaying).toBe(replaying);
+    }
+  );
 
   it('deletes an entry held for credential readers too (go-to-k/cdkd#8841), reading none of them', async () => {
     const deleted: string[] = [];

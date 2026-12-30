@@ -78,6 +78,14 @@ export const EXCEPTIONS: readonly Exception[] = [
   },
   {
     shape: 'provider-delete-call',
+    key: 'src/deployment/same-id-holder.ts:leavingSharedIds',
+    count: 1,
+    kind: 'caller-decided',
+    reason:
+      'sends the delete its caller asked for unless another record names the resource; every caller spells `leavingSharedIds(...).delete(...)`, a provider delete site of its own here',
+  },
+  {
+    shape: 'provider-delete-call',
     key: 'src/deployment/deploy-engine/delete.ts:provisionDelete',
     count: 1,
     kind: 'not-a-replacement',

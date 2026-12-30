@@ -11,7 +11,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
-import { slotAmong } from '../../surviving-holders.js';
+import { holderShown, slotAmong } from '../../surviving-holders.js';
 import { holdsUnresolvedValue } from '../../policy-document-content.js';
 import type { Route53Provider } from '../route53-provider.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
@@ -276,7 +276,7 @@ export async function heldRecordSet(
       return undefined;
     case 'leave':
       provider.logger.debug(
-        safeMsg`Route 53 record set ${logicalId}: ${slot.holder} of this stack names the same record set, so it was left in place`
+        safeMsg`Route 53 record set ${logicalId}: ${holderShown(slot.holder)} names the same record set, so it was left in place`
       );
       return {};
     case 'restore':
@@ -288,7 +288,7 @@ export async function heldRecordSet(
       };
     case 'conflict':
       provider.logger.warn(
-        safeMsg`Route 53 record set ${logicalId}: ${slot.holder} of this stack names the same record set, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
+        safeMsg`Route 53 record set ${logicalId}: ${holderShown(slot.holder)} names the same record set, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
       );
       return {};
   }

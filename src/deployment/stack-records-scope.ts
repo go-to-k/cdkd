@@ -3,6 +3,10 @@ import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 export interface StackRecordsView {
+  readonly stackName?: string;
+  /** A rollback: the stacks end with the records they started from. */
+  readonly replaying?: true;
+  readonly destroying?: true;
   readonly ccCreateKeys?: CcCreateKeys;
   /**
    * The old record of the replacement in progress. Only its create-first call, or the delete that
@@ -12,13 +16,16 @@ export interface StackRecordsView {
   readonly live: () => Iterable<readonly [string, ResourceState]>;
   /** Unlike live(), includes a record whose own update is still running. */
   readonly recorded?: () => Iterable<readonly [string, ResourceState]>;
+  /** The records as the deploy found them. */
+  readonly previous?: () => Iterable<readonly [string, ResourceState]>;
   /**
    * Excludes records this operation is concurrently deleting, or two deletes of a shared rule
    * would each leave it to the other.
    */
   readonly survivors: () => Iterable<readonly [string, ResourceState]>;
   readonly inFlight?: () => Iterable<InFlightWrite>;
-  readonly waiting?: Set<string>;
+  /** Each waiting write and the one it waits for. */
+  readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;
   readonly runKey?: object;
   readonly journaledWrites?: () => Iterable<JournaledWrite>;
@@ -182,8 +189,8 @@ export interface InFlightWrite {
 }
 
 /**
- * The waiting check and mark must stay one synchronous step, or two twin writes can wait on each
- * other forever.
+ * `undefined` when the sibling waits, through any chain, for this write. That check and the mark
+ * must stay one synchronous step, or the writes of a cycle wait on each other forever.
  */
 export async function awaitInFlightSibling(
   view: StackRecordsView,
@@ -191,8 +198,11 @@ export async function awaitInFlightSibling(
   sibling: InFlightWrite
 ): Promise<boolean | undefined> {
   const waiting = view.waiting;
-  if (waiting === undefined || waiting.has(sibling.logicalId)) return undefined;
-  waiting.add(self);
+  if (waiting === undefined) return undefined;
+  for (let at: string | undefined = sibling.logicalId; at !== undefined; at = waiting.get(at)) {
+    if (at === self) return undefined;
+  }
+  waiting.set(self, sibling.logicalId);
   try {
     return await sibling.settled;
   } finally {
@@ -242,14 +252,16 @@ export function deployStackRecordsView(
   pendingObservedKeyDropped?: (logicalId: string, key: string) => void,
   deletedBeforeCreate?: ReadonlySet<string>,
   history?: CcCreateHistory,
-  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1]
+  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1],
+  stackName?: string
 ): StackRecordsView {
   const settled = (): Array<[string, ResourceState]> =>
     Object.entries(records).filter(([lid]) => !unsettled(lid));
   const ccCreateKeys = new CcCreateKeys(records, deletedBeforeCreate, history, before);
   return {
+    ...(stackName !== undefined && { stackName }),
     ccCreateKeys,
-    ...(inFlight && { inFlight, waiting: new Set<string>() }),
+    ...(inFlight && { inFlight, waiting: new Map<string, string>() }),
     ...(writtenFresh && { writtenFreshThisRun: writtenFresh }),
     // Own runKey, not the bag: the auto-rollback replays over the same bag and must re-read
     // identities.
@@ -259,6 +271,7 @@ export function deployStackRecordsView(
     recordObservedEntriesDropped: observedEntriesDropper(records, pendingObservedEntriesDropped),
     live: settled,
     recorded: () => Object.entries(records),
+    previous: () => Object.entries(before),
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
       Object.hasOwn(before, lid) &&
@@ -277,7 +290,11 @@ export function deployStackRecordsView(
 }
 
 export function destroyStackRecordsView(records: Record<string, ResourceState>): StackRecordsView {
+  // Bound around the delete of a nested stack: a rollback destroys the one it had created.
+  const replaying = getStackRecords()?.replaying;
   return {
+    destroying: true,
+    ...(replaying === true && { replaying }),
     runKey: records,
     live: () => Object.entries(records),
     survivors: () =>
@@ -341,6 +358,7 @@ export function replayStackRecordsView(
     kept
   );
   return {
+    replaying: true,
     ccCreateKeys,
     runKey: records,
     recordMovedId: movedIdWriter(records, ccCreateKeys),

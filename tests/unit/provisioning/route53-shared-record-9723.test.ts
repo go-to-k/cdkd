@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceRecordSet } from '@aws-sdk/client-route-53';
 import type { ResourceState } from '../../../src/types/state.js';
 import {
+  deployStackRecordsView,
   replayStackRecordsView,
   withReadoptedRecord,
   withStackRecords,
@@ -16,6 +17,15 @@ import {
   priorAttemptLookup,
   withPriorAttempts,
 } from '../../../src/deployment/prior-attempt-scope.js';
+import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
+import {
+  NestedCleanupQueue,
+  withNestedCleanupQueue,
+} from '../../../src/deployment/nested-cleanup-scope.js';
+import {
+  withNestedStackContext,
+  type NestedStackProviderContext,
+} from '../../../src/provisioning/nested-stack-context.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
 
 /** Live record sets by zone, refusing what Route 53 refuses. */
@@ -270,7 +280,7 @@ describe('review findings (#9723)', () => {
     const taker = state('Taker', { type: RECORD }, member('two'));
     let settle!: (landed: boolean) => void;
     const settled = new Promise<boolean>((resolve) => (settle = resolve));
-    const waiting = new Set<string>();
+    const waiting = new Map<string, string>();
     const records = {
       live: () => Object.entries(others),
       survivors: () => Object.entries(others),
@@ -493,7 +503,7 @@ describe('review findings (#9723)', () => {
     const others: Record<string, ResourceState> = {};
     let settle!: (landed: boolean) => void;
     const settled = new Promise<boolean>((resolve) => (settle = resolve));
-    const waiting = new Set<string>();
+    const waiting = new Map<string, string>();
     const run = withStackRecords(
       {
         live: () => Object.entries(others),
@@ -616,5 +626,37 @@ describe('review findings (#9723)', () => {
       REMOVALS.delete(migrated)
     );
     expect(live()).toBe('one');
+  });
+});
+
+describe('a record that moved to another stack of the nested tree', () => {
+  it.each([
+    ['a record with the same value', 'v', 'v', []],
+    ['a record with another value', 'w', 'w', ['UPSERT']],
+    ['no record', undefined, undefined, ['DELETE']],
+  ])('is held by %s of the nested stack', async (_what, held, expected, changes) => {
+    const shape: Shape = { type: RECORD };
+    const old = state('Moved', shape, member('v'));
+    put(member('v'));
+    const nested = { physicalId: 'P~C', resourceType: 'AWS::CloudFormation::Stack', properties: {} };
+    const records = { C: nested as unknown as ResourceState };
+    const view = deployStackRecordsView(records, { ...records, Moved: old }, new Set(['Moved']));
+    const saved = { state: { resources: held === undefined ? {} : { Moved: state('Moved', shape, member(held)) } }, etag: 'e' };
+    const context = {
+      parentStackName: 'P',
+      parentRegion: 'us-east-1',
+      stateBackend: { getState: async (name: string) => (name === 'P~C' ? saved : null) },
+    } as unknown as NestedStackProviderContext;
+    await withNestedStackContext(context, () =>
+      withNestedCleanupQueue(new NestedCleanupQueue(), () =>
+        withStackRecords(view, () =>
+          leavingSharedIds(new Route53Provider(), old).delete('Moved', old.physicalId, RECORD, old.properties, {
+            expectedRegion: 'us-east-1',
+          })
+        )
+      )
+    );
+    expect(live()).toBe(expected);
+    expect(aws.changes).toEqual(changes);
   });
 });

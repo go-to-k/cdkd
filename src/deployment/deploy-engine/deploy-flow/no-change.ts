@@ -211,7 +211,15 @@ export async function deployWithoutChanges(
       ) {
         return false;
       }
-      return retryCarriedSupersededResources(engine, currentState, carried, currentState.resources);
+      return retryCarriedSupersededResources(
+        engine,
+        currentState,
+        carried,
+        currentState.resources,
+        {
+          stackName,
+        }
+      );
     };
     const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
     const rowsBefore = supersededResourcesOf(currentState);
@@ -230,7 +238,8 @@ export async function deployWithoutChanges(
             currentState.resources,
             currentState
           ),
-          currentState.resources
+          currentState.resources,
+          { stackName }
         );
       }
     )

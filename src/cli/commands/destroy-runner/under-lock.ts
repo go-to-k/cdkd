@@ -38,7 +38,7 @@ import {
   holdsSecretDerivedPrincipalRecord,
   holdsUnprovenSecretPrincipalRecord,
 } from '../../../provisioning/secret-principal-resolution.js';
-import { withStackRecords } from '../../../deployment/stack-records-scope.js';
+import { getStackRecords, withStackRecords } from '../../../deployment/stack-records-scope.js';
 import {
   deleteJournaledOrphans,
   isHandledOrphan,
@@ -513,6 +513,8 @@ export async function destroyStackUnderLock({
         try {
           outcome = await withStackRecords(
             {
+              destroying: true,
+              ...(getStackRecords()?.replaying === true && { replaying: true }),
               live: () => Object.entries(remainingResources),
               survivors: () => Object.entries(remainingResources),
             },
