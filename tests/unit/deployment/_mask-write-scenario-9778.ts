@@ -102,13 +102,14 @@ const WIDE = ['--concurrency', '50'];
 const target = (scope: Scope): string[] =>
   scope === 'all' ? ['--all'] : [...(scope === 'reader' ? [] : ['M']), 'R', '--exclusively'];
 
-/** A string with a mask in it that is not the mask alone. */
+/** A string with a mask in it, plain or in a base64 piece, that is not the mask alone. */
 export function holdsMask(value: string): boolean {
   if (value === '***') return false;
   return (
     value.includes('***') ||
-    (/^[A-Za-z0-9+/]+={0,2}$/.test(value) &&
-      Buffer.from(value, 'base64').toString('utf8').includes('***'))
+    (value.match(/[A-Za-z0-9+/]{8,}/g) ?? []).some((piece) =>
+      Buffer.from(piece, 'base64').toString('utf8').includes('***')
+    )
   );
 }
 

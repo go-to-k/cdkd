@@ -36,6 +36,7 @@ function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly 
       const reached = changed && !readsOnlyTheMask(kind, step);
       const isPublic = step.edit === 'another property' || step.edit === "the source's stack too";
       expect(sent, `${at}: writes`).toBe(reached && isPublic ? 1 : 0);
+      if (reached) expect(holds, `${at}: AWS holds the deploy's value`).toBe(true);
       expect(holdsFirst, `${at}: AWS holds the value from before`).toBe(!reached || isPublic);
       return;
     }
