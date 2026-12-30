@@ -17625,7 +17625,8 @@
           "literal"
         ],
         "stepfunctions-s3-definition": [
-          "l1"
+          "l1",
+          "l2"
         ],
         "stepfunctions-sync-managed-rule": [
           "l2"
