@@ -252,13 +252,6 @@ export interface ResourceProvider {
     context: { expectedRegion: string }
   ): Promise<string | ResourceNotFound | undefined>;
 
-  /** The live `copyIdentity`, in create's format, read with actions the provider already uses. */
-  recreatedCopyIdentity?(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string; signal?: AbortSignal }
-  ): Promise<string | ResourceNotFound | undefined>;
-
   /**
    * true only on the service's own not-found for that exact id via a client in expectedRegion; any
    * doubt is undefined.

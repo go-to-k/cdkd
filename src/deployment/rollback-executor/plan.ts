@@ -14,7 +14,6 @@ import {
 } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import {
-  awaitsLiveCheck,
   classifyRollbackOp,
   isReplacementOp,
   recordNamesOldCopy,
@@ -81,9 +80,6 @@ export function planRollback(
     moves === undefined
       ? journaled
       : journaled.map((op) => withRecreatedId(op, stateResources, moves));
-  const atRunTime = new Set(
-    operations.filter((_, i) => awaitsLiveCheck(journaled[i]!, stateResources, moves))
-  );
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
   for (const step of replaySteps(operations, stateResources, orphanLogicalIds, undefined, moves)) {
@@ -117,10 +113,6 @@ export function planRollback(
       }),
       op,
       action,
-      // Only an act the read can still stop; a skip or refusal says nothing about it.
-      ...(atRunTime.has(op) &&
-        !action.startsWith('skip-') &&
-        !action.startsWith('refuse-') && { checkedAtRunTime: true as const }),
       replacement: isReplacementOp(op),
       effectiveProvisionedBy: effectiveProvisionedBy(
         stateResources[op.logicalId],

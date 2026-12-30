@@ -25,8 +25,6 @@ import { underDeclaredKeys } from '../../readback-key-aliases.js';
 import { SNOWFLAKE_KEY, mapSnowflakeDescriptionToCfn } from './snowflake.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
-import { readCopyIdentityInRegion } from '../../recreated-copy-identity.js';
-import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 
 export async function unsettledInTransition(
   this: FirehoseProvider,
@@ -214,37 +212,6 @@ export function readResourceAbsence(
         new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
       );
       return resp.DeliveryStreamDescription?.DeliveryStreamName === physicalId ? false : undefined;
-    },
-    (error) => errorNamed(error, 'ResourceNotFoundException')
-  );
-}
-
-export function recreatedCopyIdentity(
-  this: FirehoseProvider,
-  physicalId: string,
-  resourceType: string,
-  context: { expectedRegion: string; signal?: AbortSignal }
-): Promise<string | ResourceNotFound | undefined> {
-  if (
-    resourceType !== 'AWS::KinesisFirehose::DeliveryStream' ||
-    !physicalId ||
-    physicalId.startsWith('arn:')
-  ) {
-    return Promise.resolve(undefined);
-  }
-  const client = this.getClient();
-  return readCopyIdentityInRegion(
-    client,
-    context,
-    async (options) => {
-      const resp = await client.send(
-        new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId }),
-        options
-      );
-      const stream = resp.DeliveryStreamDescription;
-      return stream?.DeliveryStreamName === physicalId
-        ? identityTimestamp(stream.CreateTimestamp)
-        : undefined;
     },
     (error) => errorNamed(error, 'ResourceNotFoundException')
   );

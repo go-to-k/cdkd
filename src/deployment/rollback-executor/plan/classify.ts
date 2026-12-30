@@ -153,24 +153,12 @@ export interface ReplayMoves {
   ownedTo?: (logicalId: string, physicalId: string) => string | undefined;
   /**
    * Whether `record`'s copy descends from `fromId` through re-creates of `logicalId` by reversals
-   * that ran: this run's, or a journaled one a live identity read confirms. Never a
+   * that ran: this run's, or a journaled one whose identity the record carries. Never a
    * re-point move or equal properties.
    */
   recreatedFrom?: (logicalId: string, fromId: string, record: ResourceState) => boolean;
-  /** Whether only a live read at run time can tell (the preview's note). */
-  awaitsLiveCheck?: (logicalId: string, fromId: string, record: ResourceState) => boolean;
   /** Whether any link of `logicalId`, chaining or not, names `copyId` (the skip's warning). */
   linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
-  /** Whether this segment's live identity read was sent for the logical id's record id. */
-  liveReadMade?: (logicalId: string, physicalId: string) => boolean;
-  /** An earlier run's re-create under the record's own id: what the act must find live. */
-  selfLinkIdentities?: (logicalId: string, record: ResourceState) => readonly string[] | undefined;
-  /** What an act allowed only by an earlier run's link must find live right before it sends. */
-  crossRunIdentities?: (
-    logicalId: string,
-    fromId: string,
-    record: ResourceState
-  ) => readonly string[] | undefined;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
@@ -217,28 +205,6 @@ function recreatedNewCopy(
   );
 }
 
-/** Whether a live identity read at run time decides the op's arm: the plan says so. */
-export function awaitsLiveCheck(
-  op: CompletedOperation,
-  stateResources: Record<string, ResourceState>,
-  moves: ReplayMoves | undefined
-): boolean {
-  const current = Object.hasOwn(stateResources, op.logicalId)
-    ? stateResources[op.logicalId]
-    : undefined;
-  if (current === undefined || moves?.awaitsLiveCheck === undefined) return false;
-  const ownIds = [op.physicalId, op.previousState?.physicalId];
-  if (ownIds.includes(current.physicalId) && moves.selfLinkIdentities?.(op.logicalId, current)) {
-    return true;
-  }
-  return ownIds.some(
-    (from) =>
-      typeof from === 'string' &&
-      from !== current.physicalId &&
-      moves.awaitsLiveCheck!(op.logicalId, from, current)
-  );
-}
-
 /**
  * Another row of the type records the copy's id: the id was reused (a handler answering it), and
  * acting on it would reach that row's resource.
@@ -275,16 +241,7 @@ export function withRecreatedId(
   ) {
     return op;
   }
-  const moved = { ...op, physicalId: current.physicalId, properties: current.properties };
-  if (typeof op.physicalId === 'string') REWRITTEN_FROM.set(moved, op.physicalId);
-  return moved;
-}
-
-const REWRITTEN_FROM = new WeakMap<CompletedOperation, string>();
-
-/** The op's own id before `withRecreatedId` pointed it at the re-created copy. */
-export function rewrittenFrom(op: CompletedOperation): string | undefined {
-  return REWRITTEN_FROM.get(op);
+  return { ...op, physicalId: current.physicalId, properties: current.properties };
 }
 
 /**

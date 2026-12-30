@@ -51,7 +51,6 @@ import type {
   ResourceImportResult,
   CreateContext,
   UpdateContext,
-  ResourceNotFound,
 } from '../../types/resource.js';
 import type { MaskedLogSinks, MaskerFn } from '../masked-retry-logger.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -69,7 +68,7 @@ import {
   deleteImpl,
   getAttribute,
 } from './ecs/core.js';
-import { readEcsResourceAbsence, readEcsServiceCopyIdentity } from './ecs/orphan-absence.js';
+import { readEcsResourceAbsence } from './ecs/orphan-absence.js';
 import {
   createCluster,
   updateCluster,
@@ -359,14 +358,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
       resourceType,
       context.expectedRegion
     );
-  }
-
-  recreatedCopyIdentity(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string; signal?: AbortSignal }
-  ): Promise<string | ResourceNotFound | undefined> {
-    return readEcsServiceCopyIdentity(this.getClient(), physicalId, resourceType, context);
   }
 
   getTaskDefinitionCreateClient(): ECSClient {

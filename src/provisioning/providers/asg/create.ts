@@ -1,5 +1,4 @@
 import type { ASGProvider } from '../asg-provider.js';
-import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import { waitForInService } from './instance-refresh.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
@@ -265,18 +264,13 @@ export async function create(
 
     debug(`Successfully created AutoScalingGroup ${logicalId}: ${maskSecrets(groupName)}`);
 
-    const created = await this.fetchCreatedGroup(groupName, maskSecrets);
-    const arn = created?.AutoScalingGroupARN;
+    const arn = await this.fetchArn(groupName, maskSecrets);
     const attributes: Record<string, unknown> = {};
     if (arn) attributes['Arn'] = arn;
     if (launchTemplate?.LaunchTemplateId) {
       attributes['LaunchTemplateID'] = launchTemplate.LaunchTemplateId;
     }
-    return {
-      physicalId: groupName,
-      attributes,
-      copyIdentity: identityTimestamp(created?.CreatedTime),
-    };
+    return { physicalId: groupName, attributes };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
     // A failed retire is appended to the wiring error and non-retryable: a replay would only hit

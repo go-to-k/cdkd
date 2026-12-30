@@ -1,5 +1,4 @@
 import { CreateProjectCommand, CreateWebhookCommand } from '@aws-sdk/client-codebuild';
-import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import {
@@ -152,7 +151,6 @@ export async function create(
       attributes: {
         Arn: projectArn,
       },
-      copyIdentity: identityTimestamp(result.project?.created),
     };
   } catch (error) {
     if (createdName !== undefined) markAuxiliaryFailure(error, logicalId);

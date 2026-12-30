@@ -29,13 +29,9 @@ import type { RecreatedLinks } from '../../types/rollback-journal.js';
 import {
   addCarriedLinks,
   linkNamesCopy,
-  liveReadMade,
-  crossRunIdentities,
-  selfLinkIdentities,
   noteRunLink,
   runLinksRecord,
   vouches,
-  type VouchVerdict,
 } from './recreated-copy-vouch.js';
 
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
@@ -787,8 +783,8 @@ function recreatedVerdict(
   logicalId: string,
   fromId: string,
   record: ResourceState
-): VouchVerdict {
-  if (HELD.get(moves)?.get(logicalId)?.has(record.physicalId) === true) return 'no';
+): boolean {
+  if (HELD.get(moves)?.get(logicalId)?.has(record.physicalId) === true) return false;
   return vouches(moves, logicalId, fromId, record);
 }
 
@@ -796,19 +792,11 @@ export function replayMovesOf(
   moves: RevisionMoves,
   listedIds: () => Iterable<string> = () => []
 ): ReplayMoves {
-  const verdict = (logicalId: string, fromId: string, record: ResourceState): VouchVerdict =>
-    recreatedVerdict(moves, logicalId, fromId, record);
   return {
     ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
-    recreatedFrom: (logicalId, fromId, record) => verdict(logicalId, fromId, record) === 'vouched',
-    // Re-checked right before the send: the plan says so.
-    awaitsLiveCheck: (logicalId, fromId, record) =>
-      crossRunIdentities(moves, logicalId, fromId, record) !== undefined,
+    recreatedFrom: (logicalId, fromId, record) =>
+      recreatedVerdict(moves, logicalId, fromId, record),
     linkNames: (logicalId, fromId, copyId) => linkNamesCopy(moves, logicalId, fromId, copyId),
-    liveReadMade: (logicalId, physicalId) => liveReadMade(moves, logicalId, physicalId),
-    selfLinkIdentities: (logicalId, record) => selfLinkIdentities(moves, logicalId, record),
-    crossRunIdentities: (logicalId, fromId, record) =>
-      crossRunIdentities(moves, logicalId, fromId, record),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),

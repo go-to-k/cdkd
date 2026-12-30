@@ -3,14 +3,13 @@
  * replacement takes a record on another physical id for its own copy only on evidence that a
  * reversal which RAN re-created that copy from the op's id, for the same logical id, in this run
  * (`noteOwned` / `noteRecreated`) or in an earlier one the journal records (`recreatedLinks`,
- * chained) whose identity one live read confirms (#9741). A link with no identity, a stale one,
- * or one no read checked is none; so is a re-point move (a held reversal notes one), equal properties, or a re-create for
+ * chained) whose identity the record carries (#9741). A link with no identity, a stale one,
+ * or a record with no identity is none; so is a re-point move (a held reversal notes one), equal properties, or a re-create for
  * another logical id, from another id or of another copy is none. Walks CREATE and replacement ops
  * against records on the op's id, its previous id and a third copy, over every evidence mode,
  * property bag, deletion policy and retain flag, through the real `replayMovesOf` view.
  */
 import { beforeAll, describe, it, expect } from 'vite-plus/test';
-import { verifyCarriedCopies } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import {
@@ -193,9 +192,12 @@ async function viewOf(
     default:
       break;
   }
-  if (mode !== 'carried-unread') {
-    await verifyCarriedCopies(moves, [op], state, async () => answer);
-  }
+  // The identity the record carries; `carried-unread`: none.
+  state['T'] = {
+    ...state['T']!,
+    attributes: mode === 'carried-unread' ? {} : { RoleId: answer },
+  };
+  void op;
   return view;
 }
 

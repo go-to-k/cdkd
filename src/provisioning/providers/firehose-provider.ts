@@ -89,7 +89,6 @@ import {
   getDriftUnknownPaths,
   importImpl,
   readResourceAbsence,
-  recreatedCopyIdentity,
 } from './firehose/read-state.js';
 import {
   completeLegacyHttpEndpointBaseline,
@@ -516,14 +515,6 @@ export class FirehoseProvider implements ResourceProvider {
     return readResourceAbsence.call(this, physicalId, resourceType, context);
   }
 
-  recreatedCopyIdentity(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string; signal?: AbortSignal }
-  ): Promise<string | ResourceNotFound | undefined> {
-    return recreatedCopyIdentity.call(this, physicalId, resourceType, context);
-  }
-
   getDriftUnknownPaths(): string[] {
     return getDriftUnknownPaths.call(this);
   }
@@ -569,7 +560,7 @@ export class FirehoseProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string,
     mask: MaskerFn
-  ): Promise<DeliveryStreamDescription | undefined> {
+  ): Promise<void> {
     return waitForActive.call(this, streamName, logicalId, resourceType, mask);
   }
 

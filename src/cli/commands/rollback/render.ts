@@ -309,18 +309,6 @@ export function actionLabel(
   /** Inside a nested stack's revert, where only re-deploying the top-level stack helps. */
   nested = false
 ): string {
-  const label = planActionLabel(item, skipFinalSnapshot, nested);
-  return item.checkedAtRunTime === true
-    ? `${label} — only if AWS still holds the copy an earlier run of this rollback re-created, ` +
-        `which the run checks again right before it sends`
-    : label;
-}
-
-function planActionLabel(
-  item: RollbackPlanItem,
-  skipFinalSnapshot: boolean,
-  nested: boolean
-): string {
   const { op, action, replacement } = item;
   const rep = replacement ? ' [replacement occurred, best-effort revert]' : '';
   if (

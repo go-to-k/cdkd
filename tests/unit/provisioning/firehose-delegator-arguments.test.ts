@@ -134,7 +134,6 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['unsettledInTransition', 'read-state', 'unsettledInTransition', 4],
   ['readCurrentState', 'read-state', 'readCurrentState', 4],
   ['readResourceAbsence', 'read-state', 'readResourceAbsence', 3],
-  ['recreatedCopyIdentity', 'read-state', 'recreatedCopyIdentity', 3],
   ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 0],
   ['import', 'read-state', 'importImpl', 1],
   ['waitForActive', 'core', 'waitForActive', 4],

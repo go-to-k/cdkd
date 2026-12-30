@@ -1,201 +1,215 @@
 /**
  * go-to-k/cdkd#9741: `vouches`, the one predicate every arm asks before it acts on a copy a
- * re-create link names. A link of this run, or one to an AWS-minted id, vouches with no read; an
- * earlier run's link vouches only when one live read answers the identity its create returned,
- * and each hop re-created the copy the hop before it made. The property is the twin of TLA+
- * `live-identity/CdkdLiveIdentity.tla` `NoStaleAct`.
+ * re-create link names. A link of this run, or one to an AWS-minted id, vouches. An earlier run's
+ * link vouches only for a type whose create never adopts a taken name and whose delete route
+ * compares the recorded identity with the live one, when the record carries the identity the
+ * link's create returned, and each hop re-created the copy the hop before it made. The property is
+ * the twin of TLA+ `live-identity/CdkdLiveIdentity.tla` `NoStaleAct`.
  */
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
+  ADOPTING_CREATE_TYPES,
   addCarriedLinks,
+  assertCrossRunIdentitySent,
+  crossRunVouchable,
   noteRunLink,
   recreatedLinkIdentities,
-  verifyCarriedCopies,
   vouches,
 } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
-import { readCopyIdentity } from '../../../src/deployment/rollback-executor/recreated-copy-read.js';
-import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { EMPTY_DELETE_REGISTRY, sendGatedDelete } from '../../../src/deployment/rollback-executor/delete-gate.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import {
+  DELETE_IDENTITY_ATTRIBUTES,
+  SURVIVOR_IDENTITY_ATTRIBUTES,
+} from '../../../src/deployment/recorded-identity-attributes.js';
+import { CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES } from '../../../src/provisioning/cloud-control/delete-guards.js';
+import { nameAdoptingSdkCreateTypes } from '../../../src/deployment/replacement-name-holder/deploy-name.js';
 
 const ROLE = 'AWS::IAM::Role';
 const TOPIC = 'AWS::SNS::Topic';
 const SECRET = 'AWS::SecretsManager::Secret';
 const SECRET_ID = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:s-AbCdEf';
 
-const record = (physicalId: string, resourceType = ROLE): ResourceState => ({
+const record = (
+  physicalId: string,
+  roleId: string | undefined,
+  resourceType = ROLE,
+  provisionedBy: 'sdk' | 'cc-api' = 'sdk'
+): ResourceState => ({
   physicalId,
   resourceType,
   properties: {},
-  attributes: {},
+  attributes: roleId === undefined ? {} : { RoleId: roleId },
   dependencies: [],
-  provisionedBy: 'sdk',
-});
-const create = (physicalId: string, resourceType = ROLE): CompletedOperation => ({
-  logicalId: 'T',
-  changeType: 'CREATE',
-  resourceType,
-  provisionedBy: 'sdk',
-  physicalId,
-  properties: {},
+  provisionedBy,
 });
 
-async function carried(
-  links: Array<{ from: string; to: string; identity?: string; replacedIdentity?: string }>,
-  current: ResourceState,
-  live: string | undefined
-) {
+const carried = (links: Array<{ from: string; to: string; identity?: string; replacedIdentity?: string }>) => {
   const moves = new Map();
   addCarriedLinks(moves, { T: links }, undefined);
-  const read = vi.fn(async () => live);
-  await verifyCarriedCopies(moves, [create('a', current.resourceType)], { T: current }, read);
-  return { verdict: vouches(moves, 'T', 'a', current), read };
-}
+  return moves;
+};
 
-describe('the three tiers (#9741)', () => {
-  it('an identity type vouches only on an exact live match, after one read', async () => {
-    const match = await carried([{ from: 'a', to: 'r', identity: 'AROA1' }], record('r'), 'AROA1');
-    expect(match.verdict).toBe('vouched');
-    expect(match.read).toHaveBeenCalledTimes(1);
-    expect((await carried([{ from: 'a', to: 'r', identity: 'AROA1' }], record('r'), 'AROA2')).verdict).toBe('no');
-    expect((await carried([{ from: 'a', to: 'r', identity: 'AROA1' }], record('r'), undefined)).verdict).toBe('no');
-    // An older cdkd's link has no identity: nothing to compare, nothing read.
-    const legacy = await carried([{ from: 'a', to: 'r' }], record('r'), 'AROA1');
-    expect(legacy.verdict).toBe('no');
-    expect(legacy.read).not.toHaveBeenCalled();
+describe('the tiers (#9741)', () => {
+  it("an admitted type vouches only when the record carries the link's identity", () => {
+    const moves = carried([{ from: 'a', to: 'r', identity: 'AROA1' }]);
+    expect(vouches(moves, 'T', 'a', record('r', 'AROA1'))).toBe(true);
+    expect(vouches(moves, 'T', 'a', record('r', 'AROA2'))).toBe(false);
+    expect(vouches(moves, 'T', 'a', record('r', undefined))).toBe(false);
   });
 
-  it('a type with no identity never vouches across runs, and reads nothing', async () => {
-    const topic = await carried([{ from: 'a', to: 'r', identity: 'x' }], record('r', TOPIC), 'x');
-    expect(topic.verdict).toBe('no');
-    expect(topic.read).not.toHaveBeenCalled();
+  it('a link with no identity (an older cdkd) never vouches across runs', () => {
+    expect(vouches(carried([{ from: 'a', to: 'r' }]), 'T', 'a', record('r', 'AROA1'))).toBe(false);
   });
 
-  it('an id AWS minted vouches with no read', async () => {
-    const secret = await carried([{ from: 'a', to: SECRET_ID }], record(SECRET_ID, SECRET), undefined);
-    expect(secret.verdict).toBe('vouched');
-    expect(secret.read).not.toHaveBeenCalled();
+  it('a type outside the admitted set never vouches across runs', () => {
+    const moves = carried([{ from: 'a', to: 'r', identity: 'AROA1' }]);
+    expect(vouches(moves, 'T', 'a', { ...record('r', 'AROA1'), resourceType: TOPIC })).toBe(false);
   });
 
-  it("this run's own link vouches with no read", async () => {
+  it('an id AWS minted vouches with no identity', () => {
+    expect(vouches(carried([{ from: 'a', to: SECRET_ID }]), 'T', 'a', record(SECRET_ID, undefined, SECRET))).toBe(true);
+  });
+
+  it("this run's own link vouches with no identity", () => {
     const moves = new Map();
     noteRunLink(moves, 'T', { from: 'a', to: 'r' });
-    const read = vi.fn(async () => 'AROA9');
-    await verifyCarriedCopies(moves, [create('a', TOPIC)], { T: record('r', TOPIC) }, read);
-    expect(vouches(moves, 'T', 'a', record('r', TOPIC))).toBe('vouched');
-    expect(read).not.toHaveBeenCalled();
+    expect(vouches(moves, 'T', 'a', record('r', undefined, TOPIC))).toBe(true);
+  });
+});
+
+describe('the admitted types (#9741)', () => {
+  const admitted = (provisionedBy: 'sdk' | 'cc-api') =>
+    Object.keys(SURVIVOR_IDENTITY_ATTRIBUTES).filter((type) =>
+      crossRunVouchable({ resourceType: type, provisionedBy })
+    );
+
+  it('are the recorded-identity types whose create never adopts', () => {
+    expect(admitted('sdk').sort()).toEqual(
+      Object.keys(SURVIVOR_IDENTITY_ATTRIBUTES)
+        .filter((type) => type !== 'AWS::StepFunctions::StateMachine' && type !== 'AWS::Logs::LogGroup')
+        .sort()
+    );
   });
 
-  it('a read not yet made says so (the preview); one read per logical id, anew each segment', async () => {
-    const moves = new Map();
-    addCarriedLinks(moves, { T: [{ from: 'a', to: 'r', identity: 'AROA1' }] }, undefined);
-    expect(vouches(moves, 'T', 'a', record('r'))).toBe('needs-read');
-    const read = vi.fn(async () => 'AROA1');
-    await verifyCarriedCopies(moves, [create('a'), create('a')], { T: record('r') }, read);
-    expect(read).toHaveBeenCalledTimes(1);
-    await verifyCarriedCopies(moves, [create('a')], { T: record('r') }, read);
-    expect(read).toHaveBeenCalledTimes(2);
+  it('never include an adopting create (ratchet)', () => {
+    const adopting = new Set([...ADOPTING_CREATE_TYPES, ...nameAdoptingSdkCreateTypes()]);
+    for (const route of ['sdk', 'cc-api'] as const) {
+      expect(admitted(route).filter((type) => adopting.has(type))).toEqual([]);
+    }
   });
 
-  it('with no carried link, no op reads (failure-free parity)', async () => {
-    const moves = new Map();
-    const read = vi.fn(async () => 'AROA1');
-    await verifyCarriedCopies(moves, [create('a'), create('b')], { T: record('r') }, read);
-    expect(read).not.toHaveBeenCalled();
+  it('on each route, only where that route compares the recorded identity (ratchet)', () => {
+    for (const type of admitted('sdk')) expect(Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, type)).toBe(true);
+    expect(admitted('cc-api').sort()).toEqual(
+      admitted('sdk')
+        .filter((type) => CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(type))
+        .sort()
+    );
+    // Cloud Control's model omits these identities: a CC record of them never vouches.
+    for (const type of ['AWS::DynamoDB::Table', 'AWS::IAM::User', 'AWS::IAM::Group', 'AWS::IAM::InstanceProfile', 'AWS::ECR::Repository', 'AWS::Logs::LogGroup']) {
+      expect(crossRunVouchable({ resourceType: type, provisionedBy: 'cc-api' })).toBe(false);
+    }
+  });
+});
+
+describe('the delete carries the vouched identity (#9741)', () => {
+  it('refuses a send whose context lacks it or names another', () => {
+    const moves = carried([{ from: 'a', to: 'r-send', identity: 'AROA1' }]);
+    expect(vouches(moves, 'T', 'a', record('r-send', 'AROA1'))).toBe(true);
+    const target = { logicalId: 'T', physicalId: 'r-send' };
+    expect(() => assertCrossRunIdentitySent(target, ROLE, { recordedAttributes: { RoleId: 'AROA1' } })).not.toThrow();
+    expect(() => assertCrossRunIdentitySent(target, ROLE, { recordedAttributes: {} })).toThrow(
+      'the delete would not carry the identity'
+    );
+    expect(() => assertCrossRunIdentitySent(target, ROLE, undefined)).toThrow();
+    expect(() => assertCrossRunIdentitySent(target, ROLE, { recordedAttributes: { RoleId: 'AROA9' } })).toThrow();
+  });
+
+  it('the rollback delete gate sends nothing without it', async () => {
+    const moves = carried([{ from: 'a', to: 'r-gate', identity: 'AROA1' }]);
+    expect(vouches(moves, 'T', 'a', record('r-gate', 'AROA1'))).toBe(true);
+    const del = vi.fn(async () => undefined);
+    const send = (recordedAttributes: Record<string, unknown>) =>
+      sendGatedDelete({
+        target: { kind: 'created', logicalId: 'T', physicalId: 'r-gate', resourceType: ROLE },
+        registry: EMPTY_DELETE_REGISTRY,
+        provider: { delete: del, disableOuterRetry: true } as never,
+        resourceType: ROLE,
+        properties: {},
+        context: { expectedRegion: 'us-east-1', recordedAttributes } as never,
+        printing: { ctx: {}, op: { logicalId: 'T' }, secrets: undefined } as never,
+        retry: { logger: { debug: vi.fn(), warn: vi.fn() }, isInterrupted: undefined, mask: (m: string) => m } as never,
+      });
+    await expect(send({})).rejects.toThrow('the delete would not carry the identity');
+    expect(del).not.toHaveBeenCalled();
+    await send({ RoleId: 'AROA1' });
+    expect(del).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing of a copy no earlier run vouched for', () => {
+    expect(() => assertCrossRunIdentitySent({ logicalId: 'T', physicalId: 'never' }, ROLE, undefined)).not.toThrow();
   });
 });
 
 describe('chains (#9741)', () => {
-  it('a chain ending in an earlier run\'s hop needs the read, even after one of this run\'s', async () => {
+  it("a chain ending in an earlier run's hop needs the record's identity, even after one of this run's", () => {
     const moves = new Map();
     noteRunLink(moves, 'T', { from: 'a', to: 'm', identity: 'AROA-m' });
     addCarriedLinks(moves, { T: [{ from: 'm', to: 'r', identity: 'AROA-r', replacedIdentity: 'AROA-m' }] }, undefined);
-    expect(vouches(moves, 'T', 'a', record('r'))).toBe('needs-read');
+    expect(vouches(moves, 'T', 'a', record('r', undefined))).toBe(false);
+    expect(vouches(moves, 'T', 'a', record('r', 'AROA-r'))).toBe(true);
+  });
+
+  it('a hop whose replaced identity is not the previous hop\'s breaks the chain', () => {
+    const moves = carried([
+      { from: 'a', to: 'm', identity: 'AROA-m' },
+      { from: 'm', to: 'r', identity: 'AROA-r', replacedIdentity: 'AROA-x' },
+    ]);
+    expect(vouches(moves, 'T', 'a', record('r', 'AROA-r'))).toBe(false);
   });
 
   it('a chain through ids AWS minted vouches with no identity on any hop', () => {
-    const moves = new Map();
     const second = `${SECRET_ID}2`;
-    addCarriedLinks(moves, { T: [{ from: 'a', to: SECRET_ID }, { from: SECRET_ID, to: second }] }, undefined);
-    expect(vouches(moves, 'T', 'a', record(second, SECRET))).toBe('vouched');
+    const moves = carried([{ from: 'a', to: SECRET_ID }, { from: SECRET_ID, to: second }]);
+    expect(vouches(moves, 'T', 'a', record(second, undefined, SECRET))).toBe(true);
   });
 
-  it('an interrupted run sends no more reads', async () => {
-    const moves = new Map();
-    addCarriedLinks(moves, { T: [{ from: 'a', to: 'r', identity: 'AROA1' }] }, undefined);
-    const read = vi.fn(async () => 'AROA1');
-    await verifyCarriedCopies(moves, [create('a')], { T: record('r') }, read, () => true);
-    expect(read).not.toHaveBeenCalled();
-  });
-
-  it("a type with no recorded identity journals its create's identity and no replaced one", () => {
+  it("a link journals its create's recorded identity and the replaced copy's", () => {
     expect(
-      recreatedLinkIdentities('AWS::Kinesis::Stream', { copyIdentity: '2026-01-02T03:04:05Z' }, {
-        ...record('s', 'AWS::Kinesis::Stream'),
-        attributes: { StreamCreationTimestamp: 'earlier' },
-      })
-    ).toEqual({ identity: '2026-01-02T03:04:05Z' });
+      recreatedLinkIdentities(ROLE, { attributes: { RoleId: 'AROA-new' } }, { attributes: { RoleId: 'AROA-old' } })
+    ).toEqual({ identity: 'AROA-new', replacedIdentity: 'AROA-old' });
+    expect(recreatedLinkIdentities(TOPIC, { attributes: { RoleId: 'x' } }, undefined)).toEqual({});
   });
 });
 
 describe('another row holding the copy (#9741)', () => {
   it('the replacement arm never treats it as already reversed', () => {
-    const prev = { ...record('z'), properties: { P: 1 } };
+    const prev = { ...record('z', undefined), properties: { P: 1 } };
     const op = {
-      ...create('d'),
+      logicalId: 'T',
       changeType: 'UPDATE',
+      resourceType: ROLE,
+      provisionedBy: 'sdk',
+      physicalId: 'd',
       previousState: prev,
       previousResourceType: ROLE,
       wasReplaced: true,
       oldResourceRetained: false,
       properties: { P: 2 },
     } as CompletedOperation;
-    const current = { ...record('r'), properties: { P: 1 } };
+    const current = { ...record('r', undefined), properties: { P: 1 } };
     const moves = {
       withMoves: (r: ResourceState) => ({ ...r, physicalId: 'copy' }),
       recreatedFrom: () => true,
     } as never;
     expect(classifyRollbackOp(op, { T: current }, new Set(), moves)).toBe('skip-already-done');
-    expect(classifyRollbackOp(op, { T: current, U: { ...record('r') } }, new Set(), moves)).not.toBe(
+    expect(classifyRollbackOp(op, { T: current, U: { ...record('r', undefined) } }, new Set(), moves)).not.toBe(
       'skip-already-done'
     );
-  });
-});
-
-describe('the live read (#9741)', () => {
-  const ctx = (provider: Record<string, unknown>) =>
-    ({ region: 'us-east-1', providerRegistry: { getProvider: () => provider } }) as never;
-
-  it('asks a survivor type resourceIdentity and any other type recreatedCopyIdentity', async () => {
-    const provider = {
-      resourceIdentity: vi.fn(async () => 'AROA1'),
-      recreatedCopyIdentity: vi.fn(async () => '2026-01-02T03:04:05Z'),
-    };
-    expect(await readCopyIdentity(ctx(provider), record('r'), 'T')).toBe('AROA1');
-    expect(await readCopyIdentity(ctx(provider), record('s', 'AWS::Kinesis::Stream'), 'T')).toBe(
-      '2026-01-02T03:04:05Z'
-    );
-    expect(provider.resourceIdentity).toHaveBeenCalledTimes(1);
-    expect(provider.recreatedCopyIdentity).toHaveBeenCalledTimes(1);
-    // A read past its deadline is aborted, not left running.
-    expect(provider.recreatedCopyIdentity).toHaveBeenCalledWith('s', 'AWS::Kinesis::Stream', {
-      expectedRegion: 'us-east-1',
-      signal: expect.any(AbortSignal),
-    });
-  });
-
-  it('answers nothing when gone, unanswered, failing or without a reader', async () => {
-    expect(await readCopyIdentity(ctx({ resourceIdentity: async () => RESOURCE_NOT_FOUND }), record('r'), 'T')).toBe(
-      undefined
-    );
-    expect(
-      await readCopyIdentity(ctx({ resourceIdentity: async () => { throw new Error('AccessDenied'); } }), record('r'), 'T')
-    ).toBe(undefined);
-    expect(await readCopyIdentity(ctx({}), record('r', TOPIC), 'T')).toBe(undefined);
-    const never = { resourceIdentity: () => new Promise<string>(() => undefined) };
-    expect(await readCopyIdentity(ctx(never), record('r'), 'T', 10)).toBe(undefined);
   });
 });
 
@@ -209,24 +223,20 @@ describe('NoStaleAct, as a property (#9741)', () => {
     replacedIdentity: fc.constantFrom('i0', 'i1', 'i2', 'i3', 'i4'),
   });
 
-  it('a vouched act lands on the copy a chain of re-creates from the op made', async () => {
-    await fc.assert(
-      fc.asyncProperty(
+  it("a vouched act's record carries the identity a chain of re-creates from the op made", () => {
+    fc.assert(
+      fc.property(
         fc.array(link, { maxLength: 5 }),
         fc.constantFrom('b', 'c', 'd'),
         fc.option(fc.constantFrom('i1', 'i2', 'i3', 'i4', 'i9'), { nil: undefined }),
-        async (links, recordId, live) => {
-          const moves = new Map();
-          addCarriedLinks(moves, { T: links }, undefined);
-          const current = record(recordId);
-          await verifyCarriedCopies(moves, [create('a')], { T: current }, async () => live);
-          if (vouches(moves, 'T', 'a', current) !== 'vouched') return;
-          // Some chain from a to the record's id whose hops agree ends in AWS's live identity.
+        (links, recordId, saved) => {
+          const moves = carried(links);
+          if (!vouches(moves, 'T', 'a', record(recordId, saved))) return;
           const chains = (at: string, prev: string | undefined, used: Set<number>): boolean =>
             links.some((l, i) => {
               if (used.has(i) || l.from !== at) return false;
               if (prev !== undefined && l.replacedIdentity !== prev) return false;
-              if (l.to === recordId && l.identity === live) return true;
+              if (l.to === recordId && l.identity === saved) return true;
               return chains(l.to, l.identity, new Set([...used, i]));
             });
           expect(chains('a', undefined, new Set())).toBe(true);

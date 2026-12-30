@@ -444,7 +444,11 @@ describe("the automatic rollback's pop marks what its replay left (#9446)", () =
 });
 
 describe('the plan reads what the run reads (#9446)', () => {
-  const role = (physicalId: string): ResourceState => ({ ...rec(physicalId), resourceType: 'AWS::IAM::Role' });
+  const role = (physicalId: string, roleId = 'AROAEXAMPLE1'): ResourceState => ({
+    ...rec(physicalId),
+    resourceType: 'AWS::IAM::Role',
+    attributes: { RoleId: roleId },
+  });
   const plan = async (
     extra: Record<string, unknown>,
     record: ResourceState = rec('b')
@@ -467,8 +471,7 @@ describe('the plan reads what the run reads (#9446)', () => {
       options: {},
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
       planStateView: { R: record },
-      // The plan reads the identity the run reads: AWS still answers the link's (#9741).
-      providerRegistry: { getProvider: () => ({ resourceIdentity: async () => 'AROAEXAMPLE1' }) },
+      providerRegistry: {},
       region: 'us-east-1',
       setup: { stateBackend: {} },
       stackName: 'S',
@@ -482,14 +485,12 @@ describe('the plan reads what the run reads (#9446)', () => {
       recreatedCopies: { R: { a: 'b' } },
       recreatedLinks: { R: [{ from: 'a', to: 'b', identity: 'AROAEXAMPLE1' }] },
     };
-    // #9741: a delete only a live read at run time decides, and the plan says so.
-    const verified = await plan(linked, role('b'));
-    expect(verified).not.toContain('physical id changed');
-    expect(verified).toContain('only if AWS still holds the copy an earlier run of this rollback re-created');
-    // A step that skips for another reason (the copy holds other properties) claims no check.
-    const differs = await plan(linked, { ...role('b'), properties: { Other: 'x' } });
-    expect(differs).toContain('physical id changed');
-    expect(differs).not.toContain('only if AWS still holds');
+    // #9741: the record carries the link's identity, which the provider's delete compares.
+    expect(await plan(linked, role('b'))).not.toContain('physical id changed');
+    // A record that carries another identity, or none, the run skips.
+    expect(await plan(linked, role('b', 'AROAEXAMPLE2'))).toContain('physical id changed');
+    expect(await plan(linked, { ...role('b'), attributes: {} })).toContain('physical id changed');
+    expect(await plan(linked, { ...role('b'), properties: { Other: 'x' } })).toContain('physical id changed');
     // A link with no identity (an older cdkd's), or of a type with none, the run skips.
     expect(await plan({ recreatedCopies: { R: { a: 'b' } } }, role('b'))).toContain('physical id changed');
     expect(await plan(linked)).toContain('physical id changed');

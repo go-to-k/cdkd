@@ -5,7 +5,6 @@ import {
   GetSecurityConfigurationCommand,
   EntityNotFoundException,
 } from '@aws-sdk/client-glue';
-import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
@@ -27,10 +26,7 @@ import { markNotGone } from '../../not-gone.js';
 import type { GlueSecurityConfigurationProvider } from '../glue-provider.js';
 import { wrapGlueError, newGlueClients, glueOperationSinks, secretNamePairs } from './names.js';
 import { buildEncryptionConfiguration, mapEncryptionConfigurationToCfn } from './shared.js';
-import {
-  securityConfigurationReadResourceAbsence,
-  securityConfigurationCopyIdentity,
-} from './absence.js';
+import { securityConfigurationReadResourceAbsence } from './absence.js';
 import { SECURITY_CONFIGURATION_KEYS } from './readback-keys.js';
 
 export function securityConfigurationWrapMaskedError(
@@ -113,7 +109,7 @@ export async function securityConfigurationCreate(
   );
 
   try {
-    const response = await this.getCreateClient().send(
+    await this.getCreateClient().send(
       new CreateSecurityConfigurationCommand({
         Name: name,
         EncryptionConfiguration: buildEncryptionConfiguration(
@@ -123,11 +119,7 @@ export async function securityConfigurationCreate(
     );
 
     log.debug(`Successfully created Glue SecurityConfiguration ${logicalId}: ${v(name)}`);
-    return {
-      physicalId: name,
-      attributes: {},
-      copyIdentity: identityTimestamp(response.CreatedTimestamp),
-    };
+    return { physicalId: name, attributes: {} };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
@@ -283,5 +275,4 @@ export const securityConfigurationMethods = {
   getDriftReadbackKeys: (): readonly string[] => SECURITY_CONFIGURATION_KEYS,
   refuseCreate: securityConfigurationCreatePreflight,
   readResourceAbsence: securityConfigurationReadResourceAbsence,
-  recreatedCopyIdentity: securityConfigurationCopyIdentity,
 };

@@ -4,15 +4,11 @@ import {
   DescribeAutoScalingGroupsCommand,
   type Tag as ASGTag,
   type LaunchTemplateSpecification,
-  type AutoScalingGroup,
 } from '@aws-sdk/client-auto-scaling';
 import { EC2Client } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import type { ResourceNotFound, SecretMasker } from '../../../types/resource.js';
-import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
-import { readCopyIdentityInRegion } from '../../recreated-copy-identity.js';
-import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
+import type { SecretMasker } from '../../../types/resource.js';
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
@@ -253,16 +249,9 @@ export async function fetchArn(
   groupName: string,
   maskSecrets: SecretMasker = (text) => text
 ): Promise<string | undefined> {
-  return (await this.fetchCreatedGroup(groupName, maskSecrets))?.AutoScalingGroupARN;
-}
-
-export async function fetchCreatedGroup(
-  this: ASGProvider,
-  groupName: string,
-  maskSecrets: SecretMasker = (text) => text
-): Promise<AutoScalingGroup | undefined> {
   try {
-    return await this.describeGroup(groupName);
+    const group = await this.describeGroup(groupName);
+    return group?.AutoScalingGroupARN;
   } catch (err) {
     this.logger.debug(
       maskSecrets(
@@ -287,32 +276,4 @@ export function isNotFoundError(this: ASGProvider, error: unknown): boolean {
 
 export function sleep(this: ASGProvider, ms: number): Promise<void> {
   return deadlineSleep(ms);
-}
-
-export function recreatedCopyIdentity(
-  this: ASGProvider,
-  physicalId: string,
-  resourceType: string,
-  context: { expectedRegion: string; signal?: AbortSignal }
-): Promise<string | ResourceNotFound | undefined> {
-  if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') return Promise.resolve(undefined);
-  if (physicalId === '' || physicalId.startsWith('arn:')) return Promise.resolve(undefined);
-  const client = this.getClient();
-  return readCopyIdentityInRegion(
-    client,
-    context,
-    async (options) => {
-      const r = await client.send(
-        new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [physicalId] }),
-        options
-      );
-      const groups = r.AutoScalingGroups;
-      if (groups === undefined) return undefined;
-      if (groups.length === 0) return r.NextToken ? undefined : RESOURCE_NOT_FOUND;
-      return groups.length === 1 && groups[0]!.AutoScalingGroupName === physicalId
-        ? identityTimestamp(groups[0]!.CreatedTime)
-        : undefined;
-    },
-    () => false
-  );
 }

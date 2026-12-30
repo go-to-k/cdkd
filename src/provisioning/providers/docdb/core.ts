@@ -293,16 +293,6 @@ export async function isSameResource(
   return journaledResourceId === recordResourceId ? 'same' : 'different';
 }
 
-export function recreatedCopyIdentity(
-  this: DocDBProvider,
-  physicalId: string,
-  resourceType: string,
-  context: { expectedRegion: string }
-): Promise<string | ResourceNotFound | undefined> {
-  if (resourceType !== 'AWS::DocDB::DBInstance') return Promise.resolve(undefined);
-  return resourceIdentity.call(this, physicalId, resourceType, context);
-}
-
 export async function resourceIdentity(
   this: DocDBProvider,
   physicalId: string,

@@ -80,7 +80,6 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['create', 'refuseCreate', 'createPreflight', 4],
   ['delete', 'delete', 'deleteImpl', 5],
   ['identity', 'isSameResource', 'isSameResource', 4],
-  ['identity', 'recreatedCopyIdentity', 'recreatedCopyIdentity', 3],
   ['identity', 'resourceIdentity', 'resourceIdentity', 3],
   ['import', 'import', 'importImpl', 1],
   ['read-state', 'canonicalizeDesiredProperties', 'canonicalizeDesiredProperties', 2],

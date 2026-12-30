@@ -1,5 +1,4 @@
 import { noteUnreadKeys } from '../../unread-keys.js';
-import { readCopyIdentityInRegion } from '../../recreated-copy-identity.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GetRepositoryCommand,
@@ -163,33 +162,6 @@ export function readResourceAbsence(
     async () => {
       const resp = await client.send(new GetRepositoryCommand({ repositoryName: physicalId }));
       return resp.repositoryMetadata?.repositoryName === physicalId ? false : undefined;
-    },
-    (error) => errorNamed(error, 'RepositoryDoesNotExistException')
-  );
-}
-
-export function recreatedCopyIdentity(
-  this: CodeCommitRepositoryProvider,
-  physicalId: string,
-  resourceType: string,
-  context: { expectedRegion: string; signal?: AbortSignal }
-): Promise<string | ResourceNotFound | undefined> {
-  if (resourceType !== 'AWS::CodeCommit::Repository' || !physicalId) {
-    return Promise.resolve(undefined);
-  }
-  const client = this.getClient();
-  return readCopyIdentityInRegion(
-    client,
-    context,
-    async (options) => {
-      const resp = await client.send(
-        new GetRepositoryCommand({ repositoryName: physicalId }),
-        options
-      );
-      const metadata = resp.repositoryMetadata;
-      return metadata?.repositoryName === physicalId
-        ? metadata.repositoryId || undefined
-        : undefined;
     },
     (error) => errorNamed(error, 'RepositoryDoesNotExistException')
   );

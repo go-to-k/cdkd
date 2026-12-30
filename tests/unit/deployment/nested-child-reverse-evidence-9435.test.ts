@@ -16,7 +16,8 @@ vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (import
     await importOriginal<typeof import('../../../src/deployment/recorded-identity-attributes.js')>();
   return {
     ...actual,
-    RECREATED_COPY_IDENTITY_TYPES: { ...actual.RECREATED_COPY_IDENTITY_TYPES, 'AWS::SNS::Topic': 'test' },
+    SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
+    DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
   };
 });
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -69,7 +70,6 @@ const PARENT = 'Parent';
 const CHILD = 'Parent~Child';
 const TOPIC = 'AWS::SNS::Topic';
 const LATER_IDENTITY = 'incarnation-later';
-const liveIdentity = vi.fn(async () => LATER_IDENTITY);
 const BEFORE = 'arn:aws:sns:us-east-1:123456789012:child-topic-before-0001';
 const RECREATED = 'arn:aws:sns:us-east-1:123456789012:child-topic-recreated-0002';
 
@@ -78,7 +78,8 @@ const topicRecord = (physicalId: string, displayName: string) => ({
   resourceType: TOPIC,
   provisionedBy: 'sdk',
   properties: { DisplayName: displayName },
-  attributes: {},
+  // The re-created copy's record carries the identity its create returned (#9741).
+  attributes: physicalId === LATER ? { test: LATER_IDENTITY } : {},
   dependencies: [],
 });
 
@@ -177,7 +178,6 @@ function harness(
     },
     providerRegistry: {
       getProviderFor: () => ({ provider: { create, update, delete: del }, provisionedBy: 'sdk' }),
-      getProvider: () => ({ recreatedCopyIdentity: liveIdentity }),
     },
     parentStackName: PARENT,
     parentRegion: REGION,
@@ -212,7 +212,6 @@ function harness(
 beforeEach(() => {
   update.mockClear();
   del.mockClear();
-  liveIdentity.mockClear();
   addRecreated.mockClear();
   calls.length = 0;
   mayStore.length = 0;
@@ -350,13 +349,11 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       recreatedLinks: { NestedTopic: [{ from: BEFORE, to: LATER, identity: LATER_IDENTITY }] },
     };
     await harness([carried as RollbackJournalSegment])();
-    // At the segment's start, and again right before the delete.
-    expect(liveIdentity).toHaveBeenCalledTimes(2);
     expect(del).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
   });
 
-  it("an older child segment's saved re-create AWS no longer confirms deletes nothing (#9741)", async () => {
+  it("an older child segment's saved re-create whose identity the record does not carry deletes nothing (#9741)", async () => {
     for (const links of [
       undefined,
       { NestedTopic: [{ from: BEFORE, to: LATER, identity: 'another-incarnation' }] },
@@ -368,8 +365,10 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
         recreatedCopies: { NestedTopic: { [BEFORE]: LATER } },
         ...(links !== undefined && { recreatedLinks: links }),
       };
-      await harness([carried as RollbackJournalSegment])();
+      const errors = await harness([carried as RollbackJournalSegment])();
       expect(del).not.toHaveBeenCalled();
+      // The child keeps the step: the revert counts it as a failure, not a success to drop.
+      expect(errors.map(String).join('\n')).toContain('failed to revert');
     }
   });
 
@@ -381,9 +380,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
           segments: [{ ...segment('r', [{ ...created, physicalId: BEFORE }]), ...extra }],
         }),
       };
-      return (
-        await previewNestedChildRevert(backend as never, CHILD, REGION, 'r', false, undefined, undefined, undefined, liveIdentity)
-      ).join('\n');
+      return (await previewNestedChildRevert(backend as never, CHILD, REGION, 'r', false)).join('\n');
     };
     const moved = { restoredMoves: { NestedTopic: { [BEFORE]: LATER } } };
     const linked = await preview({
@@ -392,7 +389,6 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       recreatedLinks: { NestedTopic: [{ from: BEFORE, to: LATER, identity: LATER_IDENTITY }] },
     });
     expect(linked).not.toContain('physical id changed');
-    expect(linked).toContain('only if AWS still holds the copy an earlier run of this rollback re-created');
     expect(await preview({ ...moved, recreatedCopies: { NestedTopic: { [BEFORE]: LATER } } })).toContain(
       'physical id changed'
     );
@@ -509,7 +505,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       options: {},
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
       planStateView: { Child: parentRecord },
-      providerRegistry: { getProvider: () => ({ recreatedCopyIdentity: liveIdentity }) },
+      providerRegistry: {},
       region: REGION,
       setup: {
         stateBackend: {
@@ -570,7 +566,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
         options: {},
         inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
         planStateView: { Child: parentView },
-        providerRegistry: { getProvider: () => ({ recreatedCopyIdentity: liveIdentity }) },
+        providerRegistry: {},
         region: REGION,
         setup: {
           stateBackend: {

@@ -1,9 +1,10 @@
 /**
  * go-to-k/cdkd#9741: a `cdkd rollback` re-run acts on a copy an earlier run's reversal re-created
- * only when one live read of the id answers the identity that re-create's create returned. A
- * reused id, a link an older cdkd left, a gone copy or a broken chain skips with a warning that
- * names the id; a genuine re-create still deletes or reverses, as on main. Each "leaves it" case
- * below deletes or reverses the copy on main.
+ * only when the record carries the identity that re-create's create returned; the provider's delete
+ * then compares it with the live copy (a role's RoleId), so a reused name is refused there. A link
+ * an older cdkd left or a broken chain skips with a warning that names the id; a genuine re-create
+ * still deletes or reverses, as on main. Each "leaves it" case below deletes or reverses the copy
+ * on main.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -89,16 +90,15 @@ describe('a genuine re-create still acts (positive control, #9741)', () => {
       expect(h.journal.segments).toHaveLength(0);
     }, 60_000);
 
-    it(`killed after the reversal pop: the re-run's older ${kind} acts after reading the identity at the segment's start and right before the send`, async () => {
+    it(`killed after the reversal pop: the re-run's older ${kind} acts, its delete carrying the record's identity`, async () => {
       const h = harness({ world: olderWorld(kind), killAfterPop: 1 });
       await h.run();
       expect(h.live.get(R)).toEqual({ DisplayName: 'v1' });
+      expect(h.saved().resources['T']?.attributes?.['RoleId']).toBe(h.identities.get(R));
       const rerun = await h.run();
       expect(rerun.failed).toBe(false);
-      // The plan's, the segment's start and right before the send.
-      expect(h.identityReads.filter((id) => id === R)).toEqual([R, R, R]);
       expect(h.deletes).toEqual([R]);
-      expect(rerun.lines.some((l) => l.includes('only if AWS still holds'))).toBe(true);
+      expect(h.guardRefusals).toEqual([]);
       expect(h.journal.segments).toHaveLength(0);
     }, 60_000);
 
@@ -118,7 +118,7 @@ describe('a genuine re-create still acts (positive control, #9741)', () => {
   }
 });
 
-describe('a link AWS does not confirm never acts: the older op leaves the copy (#9741)', () => {
+describe('a link the record and AWS do not both confirm never acts: the older op leaves the copy (#9741)', () => {
   for (const kind of KINDS) {
     it(`a fixed name freed and created again between runs: the older ${kind} leaves it`, async () => {
       const h = harness({ world: olderWorld(kind), killAfterPop: 1 });
@@ -128,49 +128,33 @@ describe('a link AWS does not confirm never acts: the older op leaves the copy (
       expect(h.deletes, 'the reused resource deleted').toEqual([]);
       expect(h.updates.filter((u) => u.physicalId === R)).toEqual([]);
       expect(h.live.get(R)).toEqual({ DisplayName: 'v1', owner: 'another' });
-      const skips = skipsOf(rerun.warnings, 'T', R);
-      expect(skips).toHaveLength(1);
-      expect(skips[0]).toContain('AWS did not confirm the id still names that copy');
-      expect(skips[0]).toContain('cdkd state show');
+      expect(rerun.failed || rerun.warnings.length > 0).toBe(true);
+      // The record still carries the first copy's identity: the provider's guard refuses the send.
+      expect(h.guardRefusals).toEqual([R]);
+      expect(rerun.failed).toBe(true);
+      expect(h.live.has('role-re-2'), 'a copy was created before the refusal').toBe(false);
       // The journal keeps the op for the user to settle.
       expect(h.journal.segments.length).toBeGreaterThan(0);
-      // The plan before the prompt read the same identity and showed the same skip.
-      expect(rerun.lines.some((l) => l.includes('T') && l.includes('physical id changed'))).toBe(true);
-      expect(rerun.lines.some((l) => l.includes('only if AWS still holds'))).toBe(false);
     }, 60_000);
 
-    it(`the id is reused after the segment's read, before the send: the older ${kind} sends nothing`, async () => {
-      // After the plan's read and the segment's: only the read right before the send sees it.
-      const h = harness({ world: olderWorld(kind), killAfterPop: 1, reuseAfterRead: { id: R, after: 2 } });
-      await h.run();
-      const rerun = await h.run();
-      expect(h.deletes, 'the copy reused after the check was deleted').toEqual([]);
-      expect(h.live.get(R)).toEqual({ reusedBy: 'another' });
-      expect(h.identityReads.filter((id) => id === R)).toEqual([R, R, R]);
-      expect(rerun.failed).toBe(true);
-      expect(rerun.lines.some((l) => l.includes('AWS no longer answers the identity of the copy'))).toBe(true);
-      expect(h.journal.segments.length).toBeGreaterThan(0);
-    }, 60_000);
-
-    it(`the copy the link names is gone: the older ${kind} sends nothing`, async () => {
+    it(`the copy the link names is gone: the older ${kind} deletes nothing`, async () => {
       const h = harness({ world: olderWorld(kind), killAfterPop: 1 });
       await h.run();
       h.live.delete(R);
       h.identities.delete(R);
-      const rerun = await h.run();
+      await h.run();
       expect(h.deletes).toEqual([]);
-      expect(skipsOf(rerun.warnings, 'T', R)).toHaveLength(1);
     }, 60_000);
 
-    it(`a link an older cdkd saved, with no identity: the older ${kind} leaves it, reading nothing`, async () => {
+    it(`a link an older cdkd saved, with no identity: the older ${kind} leaves it`, async () => {
       const h = harness({ world: linkedWorld(kind, legacyLinked({ T: { [D]: R } }), idOf(R)) });
       const run = await h.run();
       expect(h.deletes).toEqual([]);
-      expect(h.identityReads.filter((id) => id === R)).toEqual([]);
       const skips = skipsOf(run.warnings, 'T', R);
       expect(skips).toHaveLength(1);
-      // No read was sent: the warning does not say AWS answered.
-      expect(skips[0]).toContain('cdkd cannot confirm across runs that the id still names that copy');
+      expect(skips[0]).toContain('the record does not carry the identity that copy was created with');
+      expect(skips[0]).toContain('cdkd state show');
+      expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
 
     it(`a chain whose second hop re-created another copy than the first made: the older ${kind} leaves it`, async () => {
@@ -229,27 +213,22 @@ describe('a copy an in-place revert moved to (#9741)', () => {
 
 describe('a copy an earlier run re-created under the op\'s own id (#9741)', () => {
   for (const kind of KINDS) {
-    it(`the re-run's older ${kind} acts on it while AWS answers its identity`, async () => {
+    it(`the re-run's older ${kind} acts on it while AWS answers the identity its record carries`, async () => {
       const h = harness({ world: olderWorld(kind), createAnswers: D, killAfterPop: 1 });
       await h.run();
-      expect(h.journal.segments.at(-1)?.recreatedLinks?.['T']).toContainEqual(
-        expect.objectContaining({ from: D, to: D, identity: h.identities.get(D) })
-      );
       const rerun = await h.run();
       expect(rerun.failed).toBe(false);
       expect(h.deletes).toContain(D);
-      expect(rerun.lines.some((l) => l.includes('only if AWS still holds'))).toBe(true);
+      expect(h.guardRefusals).toEqual([]);
     }, 60_000);
 
     it(`freed and taken again under the same name: the re-run's older ${kind} sends nothing`, async () => {
       const h = harness({ world: olderWorld(kind), createAnswers: D, killAfterPop: 1 });
       await h.run();
       h.reuse(D, { DisplayName: 'v1', owner: 'another' });
-      const rerun = await h.run();
+      await h.run();
       expect(h.deletes, 'the reused name was deleted').toEqual([]);
       expect(h.live.get(D)).toEqual({ DisplayName: 'v1', owner: 'another' });
-      expect(rerun.failed).toBe(true);
-      expect(rerun.lines.some((l) => l.includes('AWS no longer answers the identity of the copy'))).toBe(true);
       expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
   }
@@ -315,5 +294,36 @@ describe('what a re-create journals (#9741)', () => {
       identity: h.identities.get(R),
       replacedIdentity: idOf(D),
     });
+  }, 60_000);
+});
+
+describe("a reversal that creates before it deletes an earlier run's copy (#9741)", () => {
+  // S2 replaced D with E, S3 replaced E with F, both deleting first. The first run reverses S3,
+  // re-creating E as R, and dies after the pop; the re-run reverses S2 on R.
+  const world = (): World => ({
+    segments: [segment(2, [replace(D, E, 'v1', 'v2')]), segment(3, [replace(E, 'role-f', 'v2', 'v3')])],
+    resources: { T: rec('role-f', 'v3') },
+    live: [['role-f', { DisplayName: 'v3' }]],
+  });
+
+  it('re-creates the old copy and deletes the one AWS still answers for', async () => {
+    const h = harness({ world: world(), killAfterPop: 1 });
+    await h.run();
+    expect(h.saved().resources['T']?.physicalId).toBe(R);
+    const rerun = await h.run();
+    expect(rerun.failed).toBe(false);
+    expect(h.deletes).toContain(R);
+  }, 60_000);
+
+  it('creates nothing when the copy was taken again, and keeps the step', async () => {
+    const h = harness({ world: world(), killAfterPop: 1 });
+    await h.run();
+    h.reuse(R, { DisplayName: 'v2', owner: 'another' });
+    const before = [...h.live.keys()];
+    const rerun = await h.run();
+    expect(h.deletes).not.toContain(R);
+    expect([...h.live.keys()], 'a copy was created before the check').toEqual(before);
+    expect(rerun.warnings.some((l) => l.includes('AWS no longer answers the identity of the copy'))).toBe(true);
+    expect(h.journal.segments.length).toBeGreaterThan(0);
   }, 60_000);
 });

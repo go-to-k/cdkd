@@ -1,7 +1,5 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
-import { verifyCarriedCopies } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
-import { takeLinkSkips } from '../../../deployment/rollback-executor/replay-single.js';
-import { readCopyIdentity } from '../../../deployment/rollback-executor/recreated-copy-read.js';
+import { takeLinkSkips } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
@@ -677,13 +675,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const segment = journal.segments[journal.segments.length - 1]!;
         const newerIds = newer.of(segment);
         evidence.replaying(revisionMoves, segment);
-        await verifyCarriedCopies(
-          revisionMoves,
-          segment.operations,
-          stateResources,
-          (record, logicalId) => readCopyIdentity(ctx, record, logicalId),
-          () => interrupted
-        );
         noteSegmentCarry(segment, stateResources);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;

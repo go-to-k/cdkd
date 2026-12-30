@@ -15,22 +15,22 @@
    only when a path of links leads from its own id to it, and the path
    vouches (`vouches` in recreated-copy-vouch.ts):
      - a link this run wrote is trusted (the copy is the run's own create);
-     - a carried link's last hop is checked by one live read: the identity
-       AWS answers for the record's id equals the link's `ident`
-       (`LiveCheck`; `CompareRecord` compares the record's saved identity
-       instead), also for a self-link back to P0 (`SameIdCheck`);
+     - a carried link's last hop vouches when the record's saved identity
+       equals the link's `ident`, and the provider's delete guard then finds
+       that identity live at the id (`LiveCheck`; `CompareRecord` drops the
+       guard);
+     - a record back on P0 under a re-created incarnation acts by id, and
+       only the guard stops it (`SameIdCheck`);
      - each hop's `repl` equals the previous hop's `ident` (`ChainCheck`),
        except a hop pair this run wrote, which is trusted as a whole.
    A path that does not vouch skips with a warning: nothing acts.
 
    Assumed (the code paths these stand for are outside the link arm):
-     - nothing reuses an id within one run: the run reads the identity
-       again right before each send, so the act is atomic with its check
-       here (the seconds of one provider call are the residual risk);
+     - nothing reuses an id within one run: the guard is atomic with the
+       act here (the provider's own waits after its guard are the residual);
      - a re-create may reuse the id it re-creates from, P0 included (a fixed
-       name): the link is a self-link, and a record back on P0 acts only
-       through it, as through any other path.  A re-create of another copy
-       never lands on P0 (its name is that copy's, or a new one);
+       name).  A re-create of another copy never lands on P0 (its name is
+       that copy's, or a new one);
      - an AWS-minted id is never reused, so a link to one acts with no
        read: not modelled.
 
@@ -168,14 +168,14 @@ Paths ==
       /\ \A i \in 1..(Len(s) - 1) : s[i + 1].from = s[i].to
       /\ \A i, j \in 1..Len(s) : i # j => s[i].to # s[j].to }
 
+\* The provider's delete guard: the record's identity is the one AWS holds at its id.
+Guard == rec[2] = liveInc[rec[1]]
+
 LastVouches(s) ==
   LET l == s[Len(s)] IN
     \/ l \in own
     \/ ~LiveCheck
-    \* Main's same-id arm: a record on the op's own id acts by id.
-    \/ (~SameIdCheck /\ l.from = P0 /\ l.to = P0)
-    \/ (CompareRecord /\ l.ident = rec[2])
-    \/ (~CompareRecord /\ l.ident = liveInc[rec[1]])
+    \/ (l.ident = rec[2] /\ (CompareRecord \/ Guard))
 
 ChainVouches(s) ==
   ~ChainCheck \/
@@ -189,15 +189,21 @@ Vouches(s) == LastVouches(s) /\ ChainVouches(s)
 (* The older op acts on the copy the record names (deletes it, reverses the
    replacement or reverts it in place).  Its state save may be lost: the
    record still names the id, and a re-run may act again. *)
+\* A record back on the op's own id acts by id: only the provider's guard stands in the way.
+SelfCarried == ~\E l \in own : l.to = P0 /\ l.ident = rec[2]
+
 Act ==
   /\ running /\ rec[1] # None
-  /\ \E s \in Paths :
-       /\ Vouches(s)
-       /\ liveInc[rec[1]] # None
+  /\ liveInc[rec[1]] # None
+  /\ \E isCarried \in BOOLEAN :
+       /\ \/ /\ rec[1] = P0 /\ rec[2] # 1
+             /\ (~SameIdCheck \/ Guard)
+             /\ isCarried = SelfCarried
+          \/ \E s \in Paths : Vouches(s) /\ isCarried = Carried(s)
        /\ acted' = acted \cup {liveInc[rec[1]]}
-       /\ actedCarried' = IF Carried(s) THEN actedCarried \cup {liveInc[rec[1]]}
-                                         ELSE actedCarried
-       /\ carried' = (carried \/ Carried(s))
+       /\ actedCarried' = IF isCarried THEN actedCarried \cup {liveInc[rec[1]]}
+                                        ELSE actedCarried
+       /\ carried' = (carried \/ isCarried)
        /\ liveInc' = [liveInc EXCEPT ![rec[1]] = None]
        /\ \E saveLands \in BOOLEAN :
             IF saveLands

@@ -18,9 +18,6 @@ import {
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
-import { verifyCarriedCopies } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
-import { readCopyIdentity } from '../../../src/deployment/rollback-executor/recreated-copy-read.js';
-import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import {
@@ -30,17 +27,18 @@ import {
   type Scenario,
 } from './_listed-copy-readers-driver.js';
 
-// The re-run tells the copy the first run re-created by its identity (#9741).
+// The re-run tells the copy the first run re-created by the identity its record carries (#9741).
 vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/deployment/recorded-identity-attributes.js')>();
+  const extra = {
+    'AWS::SNS::Topic': 'test',
+    'Custom::Unlistable': 'test',
+  };
   return {
     ...actual,
-    RECREATED_COPY_IDENTITY_TYPES: {
-      ...actual.RECREATED_COPY_IDENTITY_TYPES,
-      'AWS::SNS::Topic': 'test',
-      'Custom::Unlistable': 'test',
-    },
+    SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, ...extra },
+    DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, ...extra },
   };
 });
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -80,15 +78,9 @@ vi.mock('../../../src/deployment/old-copy-mismatch.js', async (importOriginal) =
   };
 });
 
-/**
- * What a journal driver saves of a run's moves and a re-run loads back, with the live identity read
- * the driver makes at the segment's start.
- */
+/** What a journal driver saves of a run's moves and a re-run loads back. */
 async function journaledMoves(
-  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  ops: CompletedOperation[],
-  state: Record<string, ResourceState>,
-  ctx: { providerRegistry: { getProvider: (type: string) => ResourceProvider } }
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
 ): Promise<RevisionMoves> {
   let saved: Parameters<Parameters<typeof saveRecreatedCopies>[1]>[0] | undefined;
   await saveRecreatedCopies(
@@ -100,9 +92,6 @@ async function journaledMoves(
   );
   const loaded: RevisionMoves = new Map();
   addRecreatedCopies(loaded, saved?.recreatedCopies, saved?.recreatedLinks);
-  await verifyCarriedCopies(loaded, ops, state, (record, logicalId) =>
-    readCopyIdentity(ctx as never, record, logicalId)
-  );
   return loaded;
 }
 
@@ -231,7 +220,7 @@ describe("a reversal's stamp records what it did with the new copy (#9571, #9579
       const journaled = structuredClone(run.ops);
       await replayRollback(journaled, state, 'S', again.ctx, {
         listedCopies: () => listed,
-        revisionMoves: await journaledMoves(run.moves, journaled, state, again.ctx),
+        revisionMoves: await journaledMoves(run.moves),
       });
       const resumedDeletes = new Set(again.provider.delete.mock.calls.map((c) => String((c as unknown[])[1])));
       const againNamed = named(state, listed);
@@ -280,7 +269,6 @@ function resumeContext(failing: string) {
       return { physicalId, wasReplaced: false };
     }),
     readCurrentState: vi.fn(async (): Promise<unknown> => ({})),
-    recreatedCopyIdentity: vi.fn(async (physicalId: string) => `incarnation-${physicalId}`),
   };
   const ctx: RollbackExecutorContext = {
     region: 'us-east-1',
@@ -330,7 +318,7 @@ describe('a resumed rollback warns of a reader left on a copy an earlier run del
     if (nested) ctx.nestedChildRevert = true;
     const resumed = structuredClone(first.state);
     const result = await replayRollback(journaled, resumed, 'S', ctx, {
-      revisionMoves: await journaledMoves(first.moves, journaled, resumed, ctx),
+      revisionMoves: await journaledMoves(first.moves),
     });
     expect(result.failures).toBe(1);
     expect(warned()).toEqual([
@@ -348,7 +336,7 @@ describe('a resumed rollback warns of a reader left on a copy an earlier run del
     const { ctx, warned } = resumeContext('T');
     const resumed = structuredClone(first.state);
     const result = await replayRollback(journaled, resumed, 'S', ctx, {
-      revisionMoves: await journaledMoves(first.moves, journaled, resumed, ctx),
+      revisionMoves: await journaledMoves(first.moves),
     });
     expect(result.failures).toBe(1);
     expect(warned()).toEqual([]);

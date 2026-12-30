@@ -4,7 +4,6 @@ import {
   type DescribeAutoScalingGroupsCommandOutput,
   type Tag as ASGTag,
   type LaunchTemplateSpecification,
-  type AutoScalingGroup,
 } from '@aws-sdk/client-auto-scaling';
 import { EC2Client } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -40,8 +39,6 @@ import {
   joinVpcZoneIdentifier,
   describeGroup,
   fetchArn,
-  fetchCreatedGroup,
-  recreatedCopyIdentity,
   isNotFoundError,
   sleep,
 } from './asg/core.js';
@@ -425,21 +422,6 @@ export class ASGProvider implements ResourceProvider {
     maskSecrets: SecretMasker = (text) => text
   ): Promise<string | undefined> {
     return fetchArn.call(this, groupName, maskSecrets);
-  }
-
-  fetchCreatedGroup(
-    groupName: string,
-    maskSecrets: SecretMasker = (text) => text
-  ): Promise<AutoScalingGroup | undefined> {
-    return fetchCreatedGroup.call(this, groupName, maskSecrets);
-  }
-
-  recreatedCopyIdentity(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string; signal?: AbortSignal }
-  ): Promise<string | ResourceNotFound | undefined> {
-    return recreatedCopyIdentity.call(this, physicalId, resourceType, context);
   }
 
   isNotFoundError(error: unknown): boolean {

@@ -8,8 +8,6 @@ import {
   type CreateArchiveCommandInput,
   type UpdateArchiveCommandInput,
 } from '@aws-sdk/client-eventbridge';
-import { readCopyIdentityInRegion } from '../recreated-copy-identity.js';
-import { identityTimestamp } from '../../deployment/recorded-identity-attributes.js';
 import { readAbsenceInRegion } from '../resource-absence.js';
 import { isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
@@ -260,11 +258,7 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
         arn = (await this.waitForSettled(name, logicalId, 'create', mask)) ?? arn;
       }
 
-      return {
-        physicalId: name,
-        attributes: definedAttributes({ Arn: arn }),
-        copyIdentity: identityTimestamp(response.CreationTime),
-      };
+      return { physicalId: name, attributes: definedAttributes({ Arn: arn }) };
     } catch (error) {
       if (isInterruptedWaitError(error)) throw error;
       const cause = error instanceof Error ? error : undefined;
@@ -572,28 +566,6 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
       return resp.ArchiveName === physicalId ? false : undefined;
     };
     return readAbsenceInRegion(client, context.expectedRegion, probe, isResourceNotFound);
-  }
-
-  recreatedCopyIdentity(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string; signal?: AbortSignal }
-  ): Promise<string | ResourceNotFound | undefined> {
-    if (resourceType !== 'AWS::Events::Archive') return Promise.resolve(undefined);
-    if (!/^[.\-_A-Za-z0-9]+$/.test(physicalId)) return Promise.resolve(undefined);
-    const client = this.eventBridgeClient;
-    return readCopyIdentityInRegion(
-      client,
-      context,
-      async (options) => {
-        const resp = await client.send(
-          new DescribeArchiveCommand({ ArchiveName: physicalId }),
-          options
-        );
-        return resp.ArchiveName === physicalId ? identityTimestamp(resp.CreationTime) : undefined;
-      },
-      isResourceNotFound
-    );
   }
 
   getDriftReadbackKeys(_resourceType: string): readonly string[] {

@@ -265,7 +265,7 @@ describe('EMR instance group send sites wait for the policy (#7132)', () => {
     expect(lists()).toBe(SCALING_POLICY_STALE_READ_GRACE_POLLS + 1);
   });
 
-  it.each<[string, () => Promise<unknown>, number]>([
+  it.each([
     ['update', () => small().update('Grp', GROUP, TYPE, { ...BASE, AutoScalingPolicy: POLICY }, BASE), 2],
     // One more read: the RUNNING wait before the policy wait.
     ['create', () => small().create('Grp', TYPE, { ...BASE, AutoScalingPolicy: POLICY }), 3],

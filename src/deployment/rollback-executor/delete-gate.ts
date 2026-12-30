@@ -1,4 +1,5 @@
 import { leavingSharedIds } from '../same-id-holder.js';
+import { assertCrossRunIdentitySent } from './recreated-copy-vouch.js';
 import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -10,7 +11,6 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { ATTEMPTING, shownLogicalId } from './messages.js';
 import { attemptHolds } from './attempt-reads.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
-import { confirmCrossRunCopy } from './cross-run-gate.js';
 import { withReplayDeletePrinting } from './replay-scope.js';
 import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
 import {
@@ -320,8 +320,9 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     const holders = registryHolders(target, registry);
     if (holdsAny(holders)) throw deleteHeldError(target, holders);
   };
+  // Async so a refusal rejects like any failed send.
   const attempt = async (): Promise<DeleteAnswer> => {
-    await confirmCrossRunCopy(target.logicalId, target.physicalId);
+    assertCrossRunIdentitySent(target, req.resourceType, req.context);
     req.beforeSend?.();
     return await withReplayDeletePrinting(req.printing, () =>
       leavingSharedIds(provider, target).delete(

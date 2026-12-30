@@ -113,8 +113,6 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ],
   ['listGroupInstanceIds', 'delete', 'listGroupInstanceIds', 3],
   ['fetchArn', 'core', 'fetchArn', 2],
-  ['fetchCreatedGroup', 'core', 'fetchCreatedGroup', 2],
-  ['recreatedCopyIdentity', 'core', 'recreatedCopyIdentity', 3],
   ['isNotFoundError', 'core', 'isNotFoundError', 1],
   ['waitForGroupDeleted', 'delete', 'waitForGroupDeleted', 2],
   ['sleep', 'core', 'sleep', 1],

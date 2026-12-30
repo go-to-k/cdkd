@@ -431,8 +431,8 @@ describe('replaying the older segment (#9435)', () => {
       expect(ownedMovesOf(revisionMoves).get('T')?.get(T0)).toBe(T_RE);
     });
 
-    it("journals the identity the re-create's create returned, for a re-run to compare (#9741)", async () => {
-      provider.create.mockResolvedValueOnce({ physicalId: T_RE, attributes: {}, copyIdentity: 'inc-1' } as never);
+    it('journals no identity for a type whose record carries none, so a re-run skips it (#9741)', async () => {
+      provider.create.mockResolvedValueOnce({ physicalId: T_RE, attributes: { TopicArn: T_RE } } as never);
       const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
       const revisionMoves: RevisionMoves = new Map();
       await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves });
@@ -444,7 +444,7 @@ describe('replaying the older segment (#9435)', () => {
         },
         () => undefined
       );
-      expect(saved?.recreatedLinks).toEqual({ T: [{ from: T0, to: T_RE, identity: 'inc-1' }] });
+      expect(saved?.recreatedLinks).toEqual({ T: [{ from: T0, to: T_RE }] });
     });
 
     it('notes nothing when the create answers a re-point move target', async () => {

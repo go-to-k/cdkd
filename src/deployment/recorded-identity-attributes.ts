@@ -25,25 +25,6 @@ export const SURVIVOR_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
 };
 
 /**
- * The AWS field telling one copy of a name from the next. Survivor types record it as an
- * attribute; the rest return it only as `copyIdentity` and read it with `recreatedCopyIdentity`.
- */
-export const RECREATED_COPY_IDENTITY_TYPES: Readonly<Record<string, string>> = {
-  ...SURVIVOR_IDENTITY_ATTRIBUTES,
-  'AWS::DocDB::DBInstance': 'DbiResourceId',
-  'AWS::Neptune::DBInstance': 'DbiResourceId',
-  'AWS::Kinesis::Stream': 'StreamCreationTimestamp',
-  'AWS::KinesisFirehose::DeliveryStream': 'CreateTimestamp',
-  'AWS::AutoScaling::AutoScalingGroup': 'CreatedTime',
-  'AWS::CodeBuild::Project': 'created',
-  'AWS::Events::Archive': 'CreationTime',
-  'AWS::Glue::SecurityConfiguration': 'CreatedTimeStamp',
-  'AWS::CodeCommit::Repository': 'repositoryId',
-  'AWS::ECS::Service': 'createdAt',
-  'AWS::Lambda::Url': 'CreationTime',
-};
-
-/**
  * What a delete compares before it acts by name. The types added here have no `resourceIdentity`
  * token equal to the attribute, so a rollback cannot compare a survivor with it. A value must stay
  * the same over every update, or the user's own resource can no longer be deleted.

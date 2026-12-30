@@ -33,7 +33,6 @@ import {
   wrapDeleteError,
   isSameResource,
   resourceIdentity,
-  recreatedCopyIdentity,
   readDbResourceIdIfExists,
   markChangedUnsettled,
   refuseBlock,
@@ -594,14 +593,6 @@ export class DocDBProvider implements ResourceProvider {
     context: { expectedRegion: string }
   ): Promise<string | ResourceNotFound | undefined> {
     return resourceIdentity.call(this, physicalId, resourceType, context);
-  }
-
-  recreatedCopyIdentity(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string }
-  ): Promise<string | ResourceNotFound | undefined> {
-    return recreatedCopyIdentity.call(this, physicalId, resourceType, context);
   }
 
   readDbResourceIdIfExists(

@@ -61,7 +61,6 @@ import {
   readCurrentState,
   importImpl,
   readResourceAbsence,
-  recreatedCopyIdentity,
 } from './codecommit-repository/read-state.js';
 import { canonicalizeTriggers } from './codecommit-repository/shared.js';
 import type { CfnCode, RepoListKind } from './codecommit-repository/shared.js';
@@ -353,14 +352,6 @@ export class CodeCommitRepositoryProvider implements ResourceProvider {
     context: { expectedRegion: string }
   ): Promise<boolean | undefined> {
     return readResourceAbsence.call(this, physicalId, resourceType, context);
-  }
-
-  recreatedCopyIdentity(
-    physicalId: string,
-    resourceType: string,
-    context: { expectedRegion: string; signal?: AbortSignal }
-  ): Promise<string | ResourceNotFound | undefined> {
-    return recreatedCopyIdentity.call(this, physicalId, resourceType, context);
   }
 
   getDriftUnknownPaths(_resourceType: string): string[] {

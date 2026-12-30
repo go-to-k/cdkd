@@ -1,6 +1,4 @@
 import { BatchGetProjectsCommand, ResourceNotFoundException } from '@aws-sdk/client-codebuild';
-import { readCopyIdentityInRegion } from '../../recreated-copy-identity.js';
-import { identityTimestamp } from '../../../deployment/recorded-identity-attributes.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../../import-helpers.js';
 import {
   type ResourceImportInput,
@@ -384,33 +382,6 @@ export function readResourceAbsence(
       const projects = resp.projects ?? [];
       if (projects.length === 0) return resp.projectsNotFound?.includes(physicalId) || undefined;
       return projects.length === 1 && projects[0]?.name === physicalId ? false : undefined;
-    },
-    () => false
-  );
-}
-
-export function recreatedCopyIdentity(
-  this: CodeBuildProvider,
-  physicalId: string,
-  resourceType: string,
-  context: { expectedRegion: string; signal?: AbortSignal }
-): Promise<string | ResourceNotFound | undefined> {
-  if (resourceType !== 'AWS::CodeBuild::Project' || !physicalId || physicalId.startsWith('arn:')) {
-    return Promise.resolve(undefined);
-  }
-  const client = this.getClient();
-  return readCopyIdentityInRegion(
-    client,
-    context,
-    async (options) => {
-      const resp = await client.send(new BatchGetProjectsCommand({ names: [physicalId] }), options);
-      const projects = resp.projects ?? [];
-      if (projects.length === 0) {
-        return resp.projectsNotFound?.includes(physicalId) ? RESOURCE_NOT_FOUND : undefined;
-      }
-      return projects.length === 1 && projects[0]?.name === physicalId
-        ? identityTimestamp(projects[0].created)
-        : undefined;
     },
     () => false
   );

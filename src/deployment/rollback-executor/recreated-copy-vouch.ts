@@ -6,29 +6,28 @@ import {
 } from '../../types/rollback-journal.js';
 import type { ResourceState } from '../../types/state.js';
 import {
+  DELETE_IDENTITY_ATTRIBUTES,
   isSameIdentityValue,
   physicalIdIsIdentity,
-  RECREATED_COPY_IDENTITY_TYPES,
+  SURVIVOR_IDENTITY_ATTRIBUTES,
 } from '../recorded-identity-attributes.js';
 import type { CompletedOperation } from './types.js';
 import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
-import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../recorded-identity-attributes.js';
+import { CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES } from '../../provisioning/cloud-control/delete-guards.js';
+import type { DeleteContext } from '../../provisioning/region-check.js';
+import { markNonRetryable } from '../retryable-errors.js';
+import { markNotGone } from '../../provisioning/not-gone.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { safe } from './messages.js';
 
 type Moves = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
-/** A re-create link; `inRun`: this run's own create made `to`, so it needs no read. */
+/** A re-create link; `inRun`: this run's own create made `to`. */
 export interface VouchLink extends RecreatedLink {
   inRun: boolean;
 }
 
-/** What one live read answered for a record's id; `identity` undefined: gone or no answer. */
-interface LiveRead {
-  physicalId: string;
-  identity: string | undefined;
-}
-
 const LINKS = new WeakMap<Moves, Map<string, VouchLink[]>>();
-const LIVE = new WeakMap<Moves, Map<string, LiveRead>>();
 
 function linksOf(moves: Moves): Map<string, VouchLink[]> {
   let links = LINKS.get(moves);
@@ -184,89 +183,118 @@ export function linkNamesCopy(
   return false;
 }
 
-export type VouchVerdict = 'vouched' | 'needs-read' | 'no';
+/** Creates that can hand back a resource they did not make: their identity names no copy of ours. */
+export const ADOPTING_CREATE_TYPES: ReadonlySet<string> = new Set([
+  'AWS::StepFunctions::StateMachine',
+  'AWS::ECS::Service',
+]);
 
 /**
- * Whether a chain of re-create links proves `record`'s copy descends from `fromId`. A
- * chain ending in this run's create, or at an id AWS minted, vouches; one ending in an earlier
- * run's link vouches only when one live read of the id answered the identity its create returned.
+ * Deletes that skip the comparison when a read does not list the resource, and still delete by
+ * name: a log group another owner just created may not be listed yet.
+ */
+export const UNCOMPARED_DELETE_TYPES: ReadonlySet<string> = new Set(['AWS::Logs::LogGroup']);
+
+/**
+ * Whether an earlier run's link can vouch for `record`: its type's create never adopts a taken
+ * name, and the delete route it took always compares the recorded identity with the live one.
+ */
+export function crossRunVouchable(
+  record: Pick<ResourceState, 'resourceType' | 'provisionedBy'>
+): boolean {
+  const type = record.resourceType;
+  if (
+    !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, type) ||
+    ADOPTING_CREATE_TYPES.has(type) ||
+    UNCOMPARED_DELETE_TYPES.has(type)
+  ) {
+    return false;
+  }
+  return record.provisionedBy === 'cc-api'
+    ? CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(type)
+    : Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, type);
+}
+
+/** By logical id and physical id, the identities an earlier run's link vouched for. */
+const CROSS_RUN = new Map<string, Set<string>>();
+const crossRunKey = (logicalId: string, physicalId: string): string =>
+  `${logicalId}\u0000${physicalId}`;
+
+/**
+ * Whether a chain of re-create links proves `record`'s copy descends from `fromId`. A chain ending
+ * in this run's create, or at an id AWS minted, vouches. One ending in an earlier run's link
+ * vouches only when the record carries the identity that link's create returned: the provider's
+ * delete then compares it with the live copy.
  */
 export function vouches(
   moves: Moves,
   logicalId: string,
   fromId: string,
   record: ResourceState
-): VouchVerdict {
+): boolean {
   const links = LINKS.get(moves)?.get(logicalId) ?? [];
   const chains = chainsTo(links, fromId, record.physicalId, record);
-  if (chains.length === 0) return 'no';
+  if (chains.length === 0) return false;
   if (chains.some((chain) => chain.at(-1)!.inRun) || minted(record, record.physicalId)) {
-    return 'vouched';
+    return true;
   }
-  if (!Object.hasOwn(RECREATED_COPY_IDENTITY_TYPES, record.resourceType)) return 'no';
-  const expected = chains
-    .map((chain) => chain.at(-1)!.identity)
-    .filter((identity): identity is string => identity !== undefined);
-  if (expected.length === 0) return 'no';
-  const live = LIVE.get(moves)?.get(logicalId);
-  if (live === undefined || live.physicalId !== record.physicalId) return 'needs-read';
-  return live.identity !== undefined &&
-    expected.some((identity) => isSameIdentityValue(identity, live.identity!))
-    ? 'vouched'
-    : 'no';
+  if (!crossRunVouchable(record)) return false;
+  const recorded = recordedIdentityId(record.resourceType, {
+    recordedAttributes: record.attributes,
+  });
+  if (recorded === undefined) return false;
+  const vouched = chains.some((chain) => {
+    const identity = chain.at(-1)!.identity;
+    return identity !== undefined && isSameIdentityValue(identity, recorded.value);
+  });
+  if (vouched) {
+    const key = crossRunKey(logicalId, record.physicalId);
+    CROSS_RUN.set(key, new Set([...(CROSS_RUN.get(key) ?? []), recorded.value]));
+  }
+  return vouched;
 }
 
-/**
- * The identities an act on `record`'s copy must still find right before it sends, when only an
- * earlier run's link allows it; undefined when this run's create or a minted id does.
- */
+/** The identities an earlier run's link vouched for on this copy; undefined when none did. */
 export function crossRunIdentities(
-  moves: Moves,
   logicalId: string,
-  fromId: string,
-  record: ResourceState
-): readonly string[] | undefined {
-  if (vouches(moves, logicalId, fromId, record) !== 'vouched') return undefined;
-  const chains = chainsTo(
-    LINKS.get(moves)?.get(logicalId) ?? [],
-    fromId,
-    record.physicalId,
-    record
+  physicalId: string
+): ReadonlySet<string> | undefined {
+  return CROSS_RUN.get(crossRunKey(logicalId, physicalId));
+}
+
+/** Whether `identity` is one an earlier run's link vouched for on this copy. */
+export function crossRunIdentityMatches(
+  logicalId: string,
+  physicalId: string,
+  identity: string | undefined
+): boolean {
+  const expected = crossRunIdentities(logicalId, physicalId);
+  return (
+    expected !== undefined &&
+    identity !== undefined &&
+    [...expected].some((id) => isSameIdentityValue(id, identity))
   );
-  if (chains.some((chain) => chain.at(-1)!.inRun) || minted(record, record.physicalId)) {
-    return undefined;
-  }
-  const expected = chains
-    .map((chain) => chain.at(-1)!.identity)
-    .filter((identity): identity is string => identity !== undefined);
-  return expected.length > 0 ? expected : undefined;
 }
 
 /**
- * An earlier run re-created the copy under the op's own id: the identities its creates returned,
- * which the act on that id must still find right before it sends. Undefined when this run made the
- * copy, or no such link carries an identity.
+ * Before a delete's send: a copy an earlier run's link vouched for is deleted only with the
+ * identity it vouched on, which the provider compares with the live copy.
  */
-export function selfLinkIdentities(
-  moves: Moves,
-  logicalId: string,
-  record: ResourceState
-): readonly string[] | undefined {
-  if (!Object.hasOwn(RECREATED_COPY_IDENTITY_TYPES, record.resourceType)) return undefined;
-  const id = record.physicalId;
-  const own = (LINKS.get(moves)?.get(logicalId) ?? []).filter(
-    (link) => link.from === id && link.to === id
+export function assertCrossRunIdentitySent(
+  target: { logicalId: string; physicalId: string },
+  resourceType: string,
+  context: DeleteContext | undefined
+): void {
+  if (crossRunIdentities(target.logicalId, target.physicalId) === undefined) return;
+  const sent = recordedIdentityId(resourceType, context)?.value;
+  if (crossRunIdentityMatches(target.logicalId, target.physicalId, sent)) return;
+  throw markNonRetryable(
+    markNotGone(
+      new Error(
+        safeMsg`The rollback did not delete ${safe(target.logicalId)}: the delete would not carry the identity of the copy an earlier run of this rollback re-created, so AWS could not confirm it.`
+      )
+    )
   );
-  if (own.some((link) => link.inRun)) return undefined;
-  const expected = own
-    .map((link) => link.identity)
-    .filter((identity): identity is string => identity !== undefined);
-  return expected.length > 0 ? expected : undefined;
-}
-
-/** Whether this segment's live read was sent for `physicalId` as the logical id's record. */
-export function liveReadMade(moves: Moves, logicalId: string, physicalId: string): boolean {
-  return LIVE.get(moves)?.get(logicalId)?.physicalId === physicalId;
 }
 
 /** The ids an op's links start from: its own copy, and for a replacement the copy before it. */
@@ -274,39 +302,6 @@ export function linkFroms(op: Pick<CompletedOperation, 'physicalId' | 'previousS
   return [op.physicalId, op.previousState?.physicalId].filter(
     (id): id is string => typeof id === 'string' && id !== ''
   );
-}
-
-/**
- * A journal driver's call at a segment's start, before its preflights: one live read for each
- * logical id whose record only an earlier run's link can tie to an op's copy. The preflights and
- * the acts then ask `vouches` with the same answer. A read that fails or times out answers
- * nothing, and a run that never called this reads nothing: the op skips.
- */
-export async function verifyCarriedCopies(
-  moves: Moves,
-  operations: readonly CompletedOperation[],
-  stateResources: Record<string, ResourceState>,
-  readIdentity: (record: ResourceState, logicalId: string) => Promise<string | undefined>,
-  isInterrupted?: () => boolean
-): Promise<void> {
-  // Each segment reads anew: an answer is good only near the acts it allows.
-  const live = new Map<string, LiveRead>();
-  LIVE.set(moves, live);
-  for (const op of operations) {
-    if (isInterrupted?.() === true) return;
-    const record = Object.hasOwn(stateResources, op.logicalId)
-      ? stateResources[op.logicalId]
-      : undefined;
-    if (record === undefined || typeof record.physicalId !== 'string') continue;
-    if (live.get(op.logicalId)?.physicalId === record.physicalId) continue;
-    const needs = linkFroms(op).some(
-      (from) =>
-        from !== record.physicalId && vouches(moves, op.logicalId, from, record) === 'needs-read'
-    );
-    if (!needs) continue;
-    const identity = await readIdentity(record, op.logicalId);
-    live.set(op.logicalId, { physicalId: record.physicalId, identity });
-  }
 }
 
 function recordedIdentityOf(
@@ -321,13 +316,36 @@ function recordedIdentityOf(
 /** What a re-create's link records: the identity its create returned and the replaced copy's. */
 export function recreatedLinkIdentities(
   resourceType: string,
-  created: { copyIdentity?: string | undefined; attributes?: Record<string, unknown> | undefined },
+  created: { attributes?: Record<string, unknown> | undefined },
   replaced: { attributes?: Record<string, unknown> | undefined } | undefined
 ): { identity?: string; replacedIdentity?: string } {
-  const identity = created.copyIdentity ?? recordedIdentityOf(resourceType, created.attributes);
+  const identity = recordedIdentityOf(resourceType, created.attributes);
   const replacedIdentity = recordedIdentityOf(resourceType, replaced?.attributes);
   return {
     ...(identity !== undefined && identity !== '' && { identity }),
     ...(replacedIdentity !== undefined && replacedIdentity !== '' && { replacedIdentity }),
   };
+}
+
+const LINK_SKIPS = new WeakMap<object, Set<string>>();
+
+export function noteLinkSkip(ctx: object, logicalId: string): void {
+  const ids = LINK_SKIPS.get(ctx) ?? new Set<string>();
+  ids.add(logicalId);
+  LINK_SKIPS.set(ctx, ids);
+}
+
+/**
+ * Ops left because a re-create link did not vouch for their record's copy: no later attempt owns
+ * it, so nothing re-points it and the journal keeps the op for the user to settle.
+ */
+export function linkSkipped(ctx: object, logicalId: string): boolean {
+  return LINK_SKIPS.get(ctx)?.has(logicalId) === true;
+}
+
+/** Whether the segment just replayed left such an op; clears the note for the next segment. */
+export function takeLinkSkips(ctx: object): boolean {
+  const any = (LINK_SKIPS.get(ctx)?.size ?? 0) > 0;
+  LINK_SKIPS.delete(ctx);
+  return any;
 }

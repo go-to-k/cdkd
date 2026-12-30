@@ -5,15 +5,14 @@
   between the two runs was deleted. A link now also journals the identity the
   re-create's create returned and the identity of the copy it replaced (a new
   segment field older cdkd ignores; the journal stays version 1, no state
-  change). Across runs the re-run reads the identity, again right before it sends
-  the delete (also for a copy re-created under its own name), and acts only on an
-  exact match, for the IAM, DynamoDB, RDS, DocumentDB, Neptune, log group, state
-  machine and ECR types cdkd already records an identity for, and now Kinesis and
-  Firehose streams, Auto Scaling groups, CodeBuild projects, EventBridge archives,
-  Glue security configurations, CodeCommit repositories, ECS services and Lambda
-  function URLs. An id AWS generates acts with no read. Any other type, a failed
-  read or an older cdkd's link is left with a warning naming the id and exit 2,
-  where it used to be deleted; the journal is kept. The plan before the prompt
-  makes the same read and shows the same skips.
+  change). Across runs the re-run acts only when the record carries that
+  identity, and the provider's delete compares it with the live resource, for
+  the IAM, DynamoDB, RDS, DocumentDB, Neptune and ECR types cdkd already records
+  an identity for (on Cloud Control, those whose model returns it). A reversal
+  that re-creates the old copy first reads the identity before it creates. An id
+  AWS generates acts with no identity. Any other type (log groups and state
+  machines included), a record without the identity or an older cdkd's link is
+  left with a warning naming the id and exit 2, where it used to be deleted; the
+  journal is kept. The plan before the prompt shows the same skips.
   New `src/deployment/rollback-executor/recreated-copy-vouch.ts`; TLA+ model
   `live-identity`; fixture `rollback-deferred-old-gone`.

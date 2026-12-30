@@ -4,6 +4,7 @@
  * and the identity AWS gave that copy (a role's RoleId), new on every create of the id.
  */
 import { vi } from 'vite-plus/test';
+import { RecordedIdentityMismatchError } from '../../../src/provisioning/recorded-identity.js';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
@@ -191,6 +192,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
   const identityReads: string[] = [];
   const updates: Array<{ physicalId: string; desired: Record<string, unknown> }> = [];
   const deletes: string[] = [];
+  const guardRefusals: string[] = [];
   const atDelete = new Map<string, StackState>();
   let dead = false;
   let killedAtDelete = false;
@@ -220,8 +222,29 @@ export function harness(mocks: Mocks, opts: Options = {}) {
         attributes: {},
       };
     },
-    delete: async (_id: string, physicalId: string) => {
+    delete: async (
+      logicalId: string,
+      physicalId: string,
+      resourceType: string,
+      _properties: unknown,
+      context?: { recordedAttributes?: Record<string, unknown> }
+    ) => {
       dies();
+      // A role already gone: IAM answers NoSuchEntity and the provider sends nothing.
+      if (!live.has(physicalId)) return;
+      // The provider's delete guard: a recorded RoleId the live role no longer has stops the send.
+      const recorded = context?.recordedAttributes?.['RoleId'];
+      if (typeof recorded === 'string' && recorded !== identities.get(physicalId)) {
+        guardRefusals.push(physicalId);
+        throw new RecordedIdentityMismatchError({
+          label: 'IAM role',
+          resourceType,
+          logicalId,
+          physicalId,
+          attribute: 'RoleId',
+          context: context as never,
+        });
+      }
       if (opts.killAtDelete?.id === physicalId && !killedAtDelete) {
         killedAtDelete = true;
         if (opts.killAtDelete.sent) {
@@ -239,6 +262,10 @@ export function harness(mocks: Mocks, opts: Options = {}) {
       identities.delete(physicalId);
     },
     readCurrentState: async (physicalId: string) => live.get(physicalId) ?? RESOURCE_NOT_FOUND,
+    replacedSurvivorIdentity: async (physicalId: string) => {
+      const identity = identities.get(physicalId);
+      return identity === undefined ? { kind: 'gone' } : { kind: 'owned', identity };
+    },
     resourceIdentity: async (physicalId: string) => {
       identityReads.push(physicalId);
       const answer = identities.get(physicalId) ?? RESOURCE_NOT_FOUND;
@@ -367,6 +394,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
     atDelete,
     identities,
     identityReads,
+    guardRefusals,
     saved: () => saved,
     statePuts: () => statePuts,
     /** Anyone frees `id` and creates a new copy under it: AWS gives it a new identity. */

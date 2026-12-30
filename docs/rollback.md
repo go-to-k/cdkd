@@ -117,23 +117,21 @@ reverts them once the failure is fixed, and `--orphan` for the replacement
 leaves both. Otherwise the rollback names `cdkd deploy`.
 
 A rollback re-run that finds a resource on a copy an earlier, interrupted run
-re-created acts on that copy only when AWS still holds it. Names are reused: a
-fixed-name resource deleted and created again between the two runs gets the
-same id. For an IAM role, user, group, instance profile or managed policy, a
-DynamoDB table or global table, an RDS or DocumentDB or Neptune cluster or instance, a log
-group, a state machine, an ECR or CodeCommit repository, a Kinesis or Firehose
-stream, an Auto Scaling group, a CodeBuild project, an EventBridge archive, a
-Glue security configuration, an ECS service or a Lambda function URL, the re-run
-reads the identity AWS gave the copy (a RoleId, a creation time) and acts only
-when it is the one the re-create got. It reads it again right before it sends
-the delete, also when the copy kept its own name; if the answer changed, the op
-fails with nothing sent and the journal is kept. A copy of any other type, an id AWS
-did not answer for, or a link an older cdkd wrote is left as it is, with a
-warning naming it and `cdkd deploy` or `cdkd destroy` to finish; the run exits
-2. An id AWS generates itself (a secret's ARN) needs no read. The plan shown
-before the prompt makes the same read, shows the same skips, and marks such a
-step as checked again right before the send. A rollback whose journal holds no
-re-create link makes no extra call.
+re-created acts on that copy only when its record carries the identity AWS gave
+that copy (a RoleId, a creation time). Names are reused: a fixed-name resource
+deleted and created again between the two runs gets the same id. The delete
+then compares that identity with the live resource and sends nothing when
+another resource holds the name; a reversal that re-creates the old copy first
+reads the identity before it creates anything. This holds for an IAM role,
+user, group, instance profile or managed policy, a DynamoDB table or global
+table, an RDS instance or cluster, a DocumentDB or Neptune cluster and an ECR
+repository, deployed through the SDK (on Cloud Control, only for the types
+whose Cloud Control model returns the identity). A copy of any other type, a
+record without the identity, or a link an older cdkd wrote is left as it is,
+with a warning naming it and `cdkd deploy` or `cdkd destroy` to finish; the run
+exits 2 and the journal is kept. An id AWS generates itself (a secret's ARN)
+needs no identity. The plan shown before the prompt shows the same skips. A
+rollback whose journal holds no re-create link makes no extra call.
 
 A resource can still be busy with the update the rollback undoes: a Redshift
 Serverless namespace stays `MODIFYING` for minutes after a password change.

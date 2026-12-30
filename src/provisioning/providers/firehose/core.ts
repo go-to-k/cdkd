@@ -2,7 +2,6 @@ import type { FirehoseProvider } from '../firehose-provider.js';
 import {
   FirehoseClient,
   DescribeDeliveryStreamCommand,
-  type DeliveryStreamDescription,
   type DescribeDeliveryStreamCommandOutput,
 } from '@aws-sdk/client-firehose';
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
@@ -102,7 +101,7 @@ export async function waitForActive(
   logicalId: string,
   resourceType: string,
   mask: MaskerFn
-): Promise<DeliveryStreamDescription | undefined> {
+): Promise<void> {
   const watch = startInterruptWatch(`Firehose ${logicalId} create`);
   try {
     let last: string | undefined;
@@ -127,7 +126,7 @@ export async function waitForActive(
       last = description?.DeliveryStreamStatus;
       if (last === 'ACTIVE') {
         this.logger.debug(`Firehose ${logicalId} is ACTIVE`);
-        return description;
+        return;
       }
       if (last !== undefined && last.endsWith('_FAILED')) {
         const failure = description?.FailureDescription;

@@ -3,18 +3,11 @@
  * through other newer records, which of this segment's ops own them, and which delete a copy.
  */
 import { restoredFingerprint } from '../../../src/state/newer-ids.js';
-import { verifyCarriedCopies } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
-  previewNestedChildRevert as previewNested,
+  previewNestedChildRevert,
   printRollbackPlanSegments,
 } from '../../../src/cli/commands/rollback/preview.js';
-
-/** As the top-level plan does: the identity read answers what T's re-create journaled (#9741). */
-const previewNestedChildRevert = (...args: Parameters<typeof previewNested>) => {
-  const [backend, child, region, runId, skip, views, moves, undecided] = args;
-  return previewNested(backend, child, region, runId, skip, views, moves, undecided, async () => 'incarnation-t');
-};
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -36,7 +29,8 @@ vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (import
     await importOriginal<typeof import('../../../src/deployment/recorded-identity-attributes.js')>();
   return {
     ...actual,
-    RECREATED_COPY_IDENTITY_TYPES: { ...actual.RECREATED_COPY_IDENTITY_TYPES, 'AWS::SNS::Topic': 'test' },
+    SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
+    DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
   };
 });
 
@@ -47,7 +41,8 @@ const rec = (physicalId: string, deps: string[] = [], extra: Partial<ResourceSta
     physicalId,
     resourceType: TYPE,
     properties: { DisplayName: physicalId },
-    attributes: {},
+    // The identity a re-create link journals for this logical id's copies (#9741).
+    attributes: { test: `incarnation-${physicalId[0]}` },
     dependencies: deps,
     provisionedBy: 'sdk',
     ...extra,
@@ -166,7 +161,6 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
       { A: { 'a-1': 'a-3' } },
       { A: [{ from: 'a-1', to: 'a-3', identity: 'incarnation-a' }] }
     );
-    await verifyCarriedCopies(moves, [createA], { A: rec('a-3') }, async () => 'incarnation-a');
     expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
       reader: 'T',
       target: 'A',
@@ -766,8 +760,7 @@ describe("the parent's plan hands each child's moves from one parent segment to 
       options: { revertFailed: true },
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
       planStateView: { Child: stackRec('y') },
-      // The plan reads T's identity as the run does (#9741).
-      providerRegistry: { getProvider: () => ({ recreatedCopyIdentity: async () => 'incarnation-t' }) },
+      providerRegistry: {},
       region: 'us-east-1',
       setup: {
         stateBackend: {

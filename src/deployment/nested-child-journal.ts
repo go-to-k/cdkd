@@ -1,5 +1,4 @@
-import { verifyCarriedCopies } from './rollback-executor/recreated-copy-vouch.js';
-import { readCopyIdentity } from './rollback-executor/recreated-copy-read.js';
+import { takeLinkSkips } from './rollback-executor/recreated-copy-vouch.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -757,9 +756,6 @@ async function revertNestedChildScoped(args: {
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
-      await verifyCarriedCopies(revisionMoves, segment.operations, stateResources, (record, id) =>
-        readCopyIdentity(execCtx, record, id)
-      );
       const older = segmentsBefore(journal?.segments ?? [], segment).filter(
         (kept) => !isSegmentSupersededBySuccess(supersededJournalSegmentsOf(base), kept)
       );
@@ -873,6 +869,11 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      // A copy a re-create link did not vouch for: the child keeps the step, as a failure.
+      if (takeLinkSkips(execCtx)) {
+        failures++;
+        break;
+      }
       restoredNow.set(segment, restoredByReplay(segment, stateResources));
       if (!(await keepRetained(segment))) failures++;
       else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;

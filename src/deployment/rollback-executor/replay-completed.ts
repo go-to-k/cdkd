@@ -90,7 +90,8 @@ import {
 } from './replay-completed-settle.js';
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
-import { linkSkipped, replaySingle } from './replay-single.js';
+import { replaySingle } from './replay-single.js';
+import { linkSkipped } from './recreated-copy-vouch.js';
 import {
   newCopyKept,
   PendingReversalStamps,
