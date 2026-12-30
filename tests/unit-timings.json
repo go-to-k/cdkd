@@ -3952,7 +3952,7 @@
   "tests/unit/provisioning/sdk-wire-coverage.test.ts": 6939,
   "tests/unit/provisioning/sdk-wire-member-renames.test.ts": 67,
   "tests/unit/provisioning/sdk-wire-nested-empty.test.ts": 8,
-  "tests/unit/provisioning/sdk-wire-nested-removals-required-only.test.ts": 45,
+  "tests/unit/provisioning/sdk-wire-nested-removals.test.ts": 45,
   "tests/unit/provisioning/sdk-wire-presigned-url-6126.test.ts": 25,
   "tests/unit/provisioning/sdk-wire-read-refuse-7632.test.ts": 50,
   "tests/unit/provisioning/sdk-wire-read-refuse-7656.test.ts": 36,

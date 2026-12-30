@@ -3,18 +3,26 @@
  * (`sdk-wire-nested-empty.ts`), which every wire case runs through the harness.
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { emptySends, emptySendsOfRemoval, NESTED_EMPTY_SENDS } from './sdk-wire-nested-empty.js';
+import { readFileSync } from 'node:fs';
 import {
+  CFN_REQUIRED,
+  emptySends,
+  emptySendsOfRemoval,
+  NESTED_EMPTY_SENDS,
+} from './sdk-wire-nested-empty.js';
+import {
+  isCfnRequiredMember,
+  type MemberSchema,
   NESTED_REMOVALS,
+  nestedRemovalMember,
   UNMEASURED_NESTED,
-  nestedRemovalStruct,
 } from './sdk-wire-nested-removals.js';
 
 const line = (command: string, input: unknown): string => JSON.stringify([command, input]);
 
 describe('sdk-wire nested-empty check (go-to-k/cdkd#7943)', () => {
-  // A row's evidence is DERIVED: its struct's nested-removal row, which must be
-  // a measurement. An unmeasured struct (AccessLogSetting before #7943) can
+  // A row's evidence is DERIVED: its member's nested-removal row, which must be
+  // a measurement. An unmeasured member (AccessLogSetting before #7943) can
   // never excuse an empty send.
   const rows = Object.entries(NESTED_EMPTY_SENDS).flatMap(([type, sends]) =>
     Object.entries(sends).map(([send, evidence]) => ({ type, send, evidence }))
@@ -22,13 +30,23 @@ describe('sdk-wire nested-empty check (go-to-k/cdkd#7943)', () => {
   it('has rows', () => {
     expect(rows.length).toBeGreaterThan(0);
   });
-  it.each(rows)('$type $send cites its struct’s measured nested-removal row', (row) => {
+  it.each(rows)('$type $send cites its member’s measured nested-removal row', (row) => {
     const label = row.send.split(' ')[0]!;
     const path = label.split('.').map((seg) => (/^\d+$/.test(seg) ? Number(seg) : seg));
-    const struct = nestedRemovalStruct(path);
-    expect(struct, label).toBeDefined();
-    const measured = NESTED_REMOVALS[row.type]?.[struct!];
-    expect(measured, `${row.type} ${struct}`).not.toBe(UNMEASURED_NESTED);
+    if (isCfnRequiredMember(row.type, path)) {
+      expect(row.evidence).toBe(CFN_REQUIRED);
+      return;
+    }
+    const schema = JSON.parse(
+      readFileSync(
+        new URL(`../../fixtures/cfn-schemas/${row.type.replaceAll('::', '-')}.json`, import.meta.url),
+        'utf8'
+      )
+    ) as MemberSchema;
+    const member = nestedRemovalMember(path, schema);
+    expect(member, label).toBeDefined();
+    const measured = NESTED_REMOVALS[row.type]?.[member!];
+    expect(measured, `${row.type} ${member}`).not.toBe(UNMEASURED_NESTED);
     expect(row.evidence).toBe(measured);
   });
 
