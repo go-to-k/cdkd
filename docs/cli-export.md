@@ -333,8 +333,14 @@ blocks the export, as does a type cdkd knows CloudFormation cannot import.
 
 ### Composite identifiers
 
-Some types have an identifier with more than one field. cdkd builds it from
-the physical id. Where a field is the parent's id (`ApiId`, `FunctionName`,
+Some types have an identifier with more than one field. For a resource that
+Cloud Control manages ([Provisioning Layers](provisioning-layers.md)), the
+physical id cdkd recorded holds every field, so cdkd builds the identifier of
+any such type. The export refuses a record whose physical id does not match its
+recorded properties.
+
+For a resource that one of cdkd's SDK providers manages, cdkd builds the
+identifier of the types below from the physical id. Where a field is the parent's id (`ApiId`, `FunctionName`,
 `RestApiId`, `UserPoolId`) and the physical id holds only the child's,
 cdkd takes it from the recorded properties.
 
@@ -342,16 +348,21 @@ cdkd takes it from the recorded properties.
 | --- | --- |
 | API Gateway (REST) | `AWS::ApiGateway::Method`, `AWS::ApiGateway::Resource`, `AWS::ApiGateway::Deployment`, `AWS::ApiGateway::Stage`, `AWS::ApiGateway::Authorizer`, `AWS::ApiGateway::Model`, `AWS::ApiGateway::RequestValidator` |
 | API Gateway (HTTP) | `AWS::ApiGatewayV2::Integration`, `AWS::ApiGatewayV2::Route`, `AWS::ApiGatewayV2::Stage`, `AWS::ApiGatewayV2::Authorizer` |
+| AppConfig | `AWS::AppConfig::Environment` |
 | Cognito | `AWS::Cognito::UserPoolClient`, `AWS::Cognito::UserPoolDomain` |
 | Customer Profiles | `AWS::CustomerProfiles::IntentDefinition` |
 | EC2 | `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPCCidrBlock`, `AWS::EC2::Route`, `AWS::EC2::EIP` |
+| ECS | `AWS::ECS::Service` |
+| EMR | `AWS::EMR::InstanceFleetConfig`, `AWS::EMR::InstanceGroupConfig` |
+| Glue | `AWS::Glue::Connection` |
 | Lake Formation | `AWS::LakeFormation::DataLakeSettings` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::Permission` |
 | AppSync | `AWS::AppSync::ApiKey` |
 | S3 Tables | `AWS::S3Tables::Namespace` |
+| WAF | `AWS::WAFv2::WebACL` |
 
-A type with a multi-field identifier that is not in this table is refused, and
-the message names the type. To keep such a resource, detach it with
+Any other SDK-managed type with a multi-field identifier is refused, and the
+message names the type. To keep such a resource, detach it with
 [`cdkd state orphan --resource`](cli-state-writing.md#cdkd-state-orphan) and remove it from the app before exporting,
 then adopt it into the CloudFormation stack with a resource import
 (`cdk import`). Or destroy it and let CloudFormation create it fresh. Please

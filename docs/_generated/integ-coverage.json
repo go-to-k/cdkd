@@ -1011,6 +1011,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "export-composite-identifiers",
         "force-delete-options",
         "migrate-from-cfn"
       ],
@@ -1019,6 +1020,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "export-composite-identifiers": [
           "literal"
         ],
         "force-delete-options": [
@@ -1852,6 +1856,7 @@
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "export-common-shapes",
+        "export-composite-identifiers",
         "import-attribute-readback-final",
         "import-migrate-cfn-drift",
         "local-start-alb-cognito-from-state",
@@ -1940,6 +1945,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "import-attribute-readback-final": [
           "l1"
@@ -2252,6 +2260,7 @@
         "dynamodb-table-policy-baseline",
         "dynamodb-tableclass-switch",
         "dynamodb-ttl-attr-change",
+        "export-composite-identifiers",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -2362,6 +2371,9 @@
           "l2"
         ],
         "dynamodb-ttl-attr-change": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "fifo-sqs-event-source": [
@@ -2671,6 +2683,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -2962,6 +2975,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "fsx-lustre": [
           "l2"
@@ -3261,6 +3277,7 @@
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -3534,6 +3551,9 @@
           "l2"
         ],
         "emr-instance-fleets": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "fsx-lustre": [
@@ -3912,6 +3932,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -4190,6 +4211,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "fsx-lustre": [
           "l2"
@@ -4477,6 +4501,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "failed-update-accepted-write",
         "fsx-lustre",
         "fsx-ontap",
@@ -4762,6 +4787,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "failed-update-accepted-write": [
           "l1"
@@ -5592,6 +5620,7 @@
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
+        "export-composite-identifiers",
         "firehose-msk-source",
         "fsx-lustre",
         "fsx-ontap",
@@ -5946,6 +5975,9 @@
           "l2"
         ],
         "emr-instance-fleets": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "firehose-msk-source": [
@@ -6334,6 +6366,7 @@
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -6604,6 +6637,9 @@
           "l2"
         ],
         "emr-instance-fleets": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "fsx-lustre": [
@@ -6936,6 +6972,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
@@ -7360,6 +7397,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "failed-update-accepted-write": [
           "l1"
@@ -7796,6 +7836,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -8085,6 +8126,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "fsx-lustre": [
           "l2"
@@ -8451,6 +8495,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "export-composite-identifiers",
         "iot-ecs-daemon-default-name",
         "local-ecs-service-connect",
         "local-engine-role-identity",
@@ -8530,6 +8575,9 @@
           "l1",
           "literal"
         ],
+        "export-composite-identifiers": [
+          "l2"
+        ],
         "iot-ecs-daemon-default-name": [
           "l1"
         ],
@@ -8589,6 +8637,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "export-composite-identifiers",
         "import-rule-event-bus",
         "local-ecs-service-connect",
         "local-engine-role-identity",
@@ -8655,6 +8704,10 @@
           "l1",
           "literal"
         ],
+        "export-composite-identifiers": [
+          "l2",
+          "literal"
+        ],
         "import-rule-event-bus": [
           "l1"
         ],
@@ -8711,6 +8764,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "export-composite-identifiers",
         "local-ecs-service-connect",
         "local-engine-role-identity",
         "local-invoke-aws-emulator-mixed-cfn",
@@ -8783,6 +8837,9 @@
         "ecs-taskdef-tags-launch-type": [
           "l1",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "local-ecs-service-connect": [
           "l1"
@@ -9693,11 +9750,16 @@
       "resourceType": "AWS::Glue::Connection",
       "integs": [
         "drift-unread-properties",
+        "export-composite-identifiers",
         "glue-update-hardening"
       ],
       "signals": {
         "drift-unread-properties": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l1",
+          "literal"
         ],
         "glue-update-hardening": [
           "l1"
@@ -13177,6 +13239,7 @@
         "ecs-service-update-props",
         "elasticache-snapshot-arns",
         "export",
+        "export-composite-identifiers",
         "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
@@ -13333,6 +13396,9 @@
           "l2"
         ],
         "export": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "export-stale-import": [
@@ -17658,6 +17724,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-10",
         "drift-no-snapshot-spellings",
+        "export-composite-identifiers",
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "unrecognized-key-autoroute",
@@ -17671,6 +17738,10 @@
         ],
         "drift-no-snapshot-spellings": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l1",
+          "literal"
         ],
         "getatt-iam-waf-s3vectors-evaluator": [
           "l1",
@@ -17774,6 +17845,7 @@
     "AWS::Cognito::UserPoolClient",
     "AWS::Cognito::UserPoolDomain",
     "AWS::Cognito::UserPoolGroup",
+    "AWS::Cognito::UserPoolIdentityProvider",
     "AWS::Cognito::UserPoolResourceServer",
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",

@@ -2173,6 +2173,13 @@
       ]
     },
     {
+      "name": "export-composite-identifiers",
+      "annotated": true,
+      "scenarios": [
+        "export-to-cfn-handover"
+      ]
+    },
+    {
       "name": "export-imported-bucket-notification",
       "annotated": true,
       "scenarios": [
@@ -5136,6 +5143,7 @@
       "fixtures": [
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "export-imported-bucket-notification"
       ]
     },

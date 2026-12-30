@@ -1,11 +1,15 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { showRecordValue } from './render.js';
+import { parseWebACLArn } from '../../../provisioning/providers/wafv2-arn.js';
 import {
   APIGWV2_GENERATED_ID_PATTERN,
+  APPCONFIG_ID_PATTERN,
   COGNITO_CLIENT_ID_PATTERN,
   COGNITO_DOMAIN_PATTERN,
   COGNITO_USER_POOL_ID_PATTERN,
+  ECS_SERVICE_ARN_PATTERN,
   EIP_ALLOCATION_ID_PREFIX,
+  EMR_CLUSTER_ID_PATTERN,
   parentChildSplitter,
   EIP_PUBLIC_IP_PATTERN,
   VPC_CIDR_ASSOCIATION_ID_PREFIX,
@@ -388,7 +392,125 @@ export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
     parentAndChildShapesOverlap: true,
     narrowOverlayToParent: true,
   }),
+  // State holds the service ARN (SDK) or `serviceArn|cluster` (Cloud Control).
+  'AWS::ECS::Service': (physicalId, properties) => {
+    const [serviceArn = '', cluster, ...rest] = physicalId.split('|');
+    if (!ECS_SERVICE_ARN_PATTERN.test(serviceArn) || rest.length > 0 || cluster === '') {
+      throw new Error(
+        `expected a service ARN or 'serviceArn|cluster', got ${showRecordValue(displayPhysicalId('AWS::ECS::Service', physicalId))}`
+      );
+    }
+    const recorded = properties['Cluster'];
+    const resolved =
+      typeof recorded === 'string' && recorded
+        ? recorded
+        : (cluster ?? ECS_SERVICE_ARN_PATTERN.exec(serviceArn)?.[1] ?? 'default');
+    return {
+      resourceIdentifier: { ServiceArn: serviceArn, Cluster: resolved },
+      propertiesOverlay: { Cluster: resolved },
+    };
+  },
+  // State holds the ARN (SDK) or `name|id|scope` (Cloud Control).
+  'AWS::WAFv2::WebACL': (physicalId) => {
+    if (!physicalId.startsWith('arn:')) {
+      return splitCloudControlIdentifier(
+        'AWS::WAFv2::WebACL',
+        ['Name', 'Id', 'Scope'],
+        physicalId,
+        {}
+      );
+    }
+    const { name, id, scope } = parseWebACLArn(physicalId);
+    if (!name || !id) {
+      throw new Error(
+        `${showRecordValue(displayPhysicalId('AWS::WAFv2::WebACL', physicalId))} is not a web ACL ARN`
+      );
+    }
+    return {
+      resourceIdentifier: { Name: name, Id: id, Scope: scope },
+      propertiesOverlay: { Name: name, Scope: scope },
+    };
+  },
+  'AWS::AppConfig::Environment': parentChildSplitter({
+    resourceType: 'AWS::AppConfig::Environment',
+    parentField: 'ApplicationId',
+    childField: 'EnvironmentId',
+    parentPattern: APPCONFIG_ID_PATTERN,
+    childPattern: APPCONFIG_ID_PATTERN,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: true,
+    narrowOverlayToParent: true,
+  }),
+  'AWS::EMR::InstanceFleetConfig': parentChildSplitter({
+    resourceType: 'AWS::EMR::InstanceFleetConfig',
+    parentField: 'ClusterId',
+    childField: 'InstanceFleetId',
+    parentPattern: EMR_CLUSTER_ID_PATTERN,
+    childPattern: /^if-[0-9A-Z]+$/,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: false,
+    narrowOverlayToParent: true,
+  }),
+  'AWS::EMR::InstanceGroupConfig': parentChildSplitter({
+    resourceType: 'AWS::EMR::InstanceGroupConfig',
+    parentField: 'JobFlowId',
+    childField: 'InstanceGroupId',
+    parentPattern: EMR_CLUSTER_ID_PATTERN,
+    childPattern: /^ig-[0-9A-Z]+$/,
+    childFirstInCompositeId: true,
+    parentAndChildShapesOverlap: false,
+    narrowOverlayToParent: true,
+  }),
+  'AWS::Glue::Connection': parentChildSplitter({
+    resourceType: 'AWS::Glue::Connection',
+    parentField: 'CatalogId',
+    childField: 'Name',
+    parentPattern: /./,
+    childPattern: /./,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: true,
+    narrowOverlayToParent: true,
+  }),
 };
+
+/**
+ * Cloud Control's identifier is the `primaryIdentifier` members joined with `|` in the registry's
+ * order. Only for a record Cloud Control manages: an SDK provider picks its own physical id.
+ */
+export function splitCloudControlIdentifier(
+  resourceType: string,
+  fields: readonly string[],
+  physicalId: string,
+  properties: Record<string, unknown>
+): CompositeIdResult {
+  const shown = (): string => showRecordValue(displayPhysicalId(resourceType, physicalId));
+  const recorded = fields.map((field) => properties[field]);
+  // A value may itself hold a `|`: the recorded values decide when they rebuild the whole id.
+  const parts =
+    recorded.every((value) => typeof value === 'string') && recorded.join('|') === physicalId
+      ? recorded
+      : physicalId.split('|');
+  if (parts.length !== fields.length || parts.some((part) => !part.trim())) {
+    throw new Error(
+      `${shown()} does not hold one value for each of ${fields.join(', ')}, which CloudFormation ` +
+        `identifies ${resourceType} by; re-deploy the resource to refresh state`
+    );
+  }
+  const resourceIdentifier: Record<string, string> = {};
+  fields.forEach((field, index) => {
+    const part = parts[index]!;
+    const declared = recorded[index];
+    if (typeof declared === 'string' && declared !== part) {
+      throw new Error(
+        `${shown()} does not carry the recorded ${field} ${showRecordValue(declared)}, so cdkd ` +
+          'cannot tell which resource CloudFormation would import; re-deploy the resource to ' +
+          'refresh state'
+      );
+    }
+    resourceIdentifier[field] = part;
+  });
+  return { resourceIdentifier };
+}
 
 export function hasCompositeIdSplitter(resourceType: string): boolean {
   return Object.prototype.hasOwnProperty.call(COMPOSITE_ID_SPLITTERS, resourceType);

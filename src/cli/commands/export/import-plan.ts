@@ -356,7 +356,8 @@ export async function buildImportPlan(
         stateEntry.attributes ?? {},
         schemaInfo,
         backfillDeps,
-        stateEntry.noEchoAttributeNames
+        stateEntry.noEchoAttributeNames,
+        stateEntry.provisionedBy
       );
     } catch (err) {
       blocked.push({
