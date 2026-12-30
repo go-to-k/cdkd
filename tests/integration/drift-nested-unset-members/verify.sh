@@ -48,15 +48,22 @@ LOG="$(mktemp)"
 STATE="$(mktemp)"
 
 # The deploy sets the account-wide API Gateway logging role and the destroy leaves it, so put the
-# earlier one back. One of an earlier run of this fixture is gone, and AWS refuses a deleted role.
+# earlier one back.
 PRE_LOG_ROLE="$(aws apigateway get-account --region "${REGION}" --query cloudwatchRoleArn --output text)"
-case "${PRE_LOG_ROLE}" in
-  None | *":role/${STACK}-"*) PRE_LOG_ROLE="" ;;
-esac
+[ "${PRE_LOG_ROLE}" != "None" ] || PRE_LOG_ROLE=""
 restore_log_role() {
-  aws apigateway update-account --region "${REGION}" --patch-operations \
-    "$(jq -nc --arg v "${PRE_LOG_ROLE}" '[{op: "replace", path: "/cloudwatchRoleArn", value: $v}]')" >/dev/null && return 0
-  echo "[verify] FAIL: could not put the account's API Gateway logging role back to '${PRE_LOG_ROLE:-<unset>}'"
+  local want="${PRE_LOG_ROLE}" ops out=""
+  # AWS refuses a role that no longer exists, so one a past run left behind is restored as unset.
+  if [ -n "${want}" ] && ! out="$(aws iam get-role --role-name "${want##*/}" 2>&1 >/dev/null)"; then
+    grep -q NoSuchEntity <<<"${out}" && want=""
+  fi
+  ops="$(jq -nc --arg v "${want}" '[{op: "replace", path: "/cloudwatchRoleArn", value: $v}]')"
+  for _ in 1 2 3 4 5 6; do
+    out="$(aws apigateway update-account --region "${REGION}" --patch-operations "${ops}" 2>&1 >/dev/null)" && return 0
+    grep -q TooManyRequests <<<"${out}" || break
+    sleep 15
+  done
+  echo "[verify] FAIL: could not put the account's API Gateway logging role back to '${want:-<unset>}': ${out}"
   return 1
 }
 
