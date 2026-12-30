@@ -414,6 +414,62 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(w.sent).toEqual([]);
   });
 
+  describe.each([1, 2])('a reader %i nested stacks down that AWS updated before it failed', (levels) => {
+    const readerIn = (w: World): Bag => {
+      const Parameters = { Q: { Type: 'String' } };
+      const leaf = { Parameters, Resources: { L: holding({ B: { Ref: 'Q' } }) } };
+      return levels === 1 ? leaf : { Parameters, Resources: { M: w.nested(leaf, { Q: { Ref: 'Q' } }) } };
+    };
+    const templateOf = (w: World, source: Bag, parameters: Bag): Bag => ({
+      Resources: {
+        C: w.nested(source, parameters),
+        N: w.nested(readerIn(w), { Q: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+      },
+    });
+    const L = levels === 1 ? 'R~N/L' : 'R~N~M/L';
+
+    it('is taken back by the next deploy, and the diff lists it', async () => {
+      const w = new World();
+      const of = (scheme: string): Bag =>
+        templateOf(
+          w,
+          { Parameters: SECRET_P, Resources: { F: holding({ A: 'x' }) }, Outputs: { Out: { Value: text(scheme) } } },
+          { P: 'literal-secret' }
+        );
+      expect(await w.deploy(of('db'), recorded())).toBeUndefined();
+      w.acceptedThenFailing.add('L');
+      expect(await w.deploy(of('pg'), recorded())).toBeInstanceOf(Error);
+      expect((await w.diff(of('db'))).changed).toContain(L);
+      expect(await w.deploy(of('db'))).toBeUndefined();
+      expect(w.live.get('L')).toEqual({ Environment: { Variables: { B: 'db://literal-secret@h' } } });
+      expect((await w.diff(of('db'))).changed).toEqual([]);
+      expect(await w.deploy(of('db'))).toBeUndefined();
+      expect(w.sent).toEqual([]);
+    });
+
+    it('is named by a warning where no run gives the value again', async () => {
+      const w = new World();
+      const of = (around: string): Bag =>
+        templateOf(
+          w,
+          {
+            Resources: { Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: around } } },
+            Outputs: { Out: { Value: { 'Fn::Sub': `${around}-${'${Source.Secret}'}` } } },
+          },
+          {}
+        );
+      answering(w, 'answer-one');
+      expect(await w.deploy(of('one'), recorded())).toBeUndefined();
+      answering(w, 'answer-two');
+      w.acceptedThenFailing.add('L');
+      expect(await w.deploy(of('two'), recorded())).toBeInstanceOf(Error);
+      expect(await w.deploy(of('one'))).toBeUndefined();
+      expect(w.sent).toEqual([]);
+      expect(logged.warn.filter((line) => line.startsWith('N: an earlier deploy left the update'))).toHaveLength(1);
+      expect((await w.diff(of('one'))).changed).toContain('R/N');
+    });
+  });
+
   it('a flipped hidden condition is sent when another output changes', async () => {
     const w = new World();
     const templateOf = (hidden: string, other: string): Bag => {

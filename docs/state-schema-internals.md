@@ -2510,7 +2510,8 @@ CloudFormation does.
   one is taken. A rollback cannot send a value recorded as `***`: where the update
   it takes back was sent other digests, or none to compare, it adds the word
   `reverted`, and the first deploy that can have the value sends the property and
-  drops the word. Where the entry does not tell what was sent
+  drops the word. The rows of the nested stacks that hold such a record get
+  `cdkd:ChildRecordChanged`, so that the deploy runs them. Where the entry does not tell what was sent
   but this deploy changes the output's recorded text, the property is sent;
   a text that only gains a reference is warned about, since an older cdkd may
   have recorded that secret as a value. An older cdkd ignores the field.

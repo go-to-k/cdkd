@@ -54,7 +54,7 @@ export async function runStacksForMaskedReads(
   const declared = template.Resources ?? {};
   const pending: unknown[] = [];
   const added = new Set<string>();
-  for (const change of changes.values()) await sendReverted(change, scope, conditions);
+  for (const change of changes.values()) await sendReverted(change, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
     if (Object.hasOwn(declared, logicalId)) pending.push(declared[logicalId]?.Properties);
@@ -87,7 +87,7 @@ export async function runStacksForMaskedReads(
 async function sendReverted(
   change: ResourceChange,
   scope: MaskedReadScope,
-  conditions: Conditions
+  { conditions, nestedChild }: { conditions: Conditions; nestedChild: boolean }
 ): Promise<void> {
   const { logicalId, changeType } = change;
   const record = scope.resources[logicalId];
@@ -95,7 +95,8 @@ async function sendReverted(
   if (changeType !== 'NO_CHANGE' || declared === undefined) return;
   for (const path of revertedPropertiesOf(record)) {
     const reads = maskedReads(declared[path], scope.resources, conditions);
-    let given = reads.length > 0;
+    // The parent runs a nested stack only with the value of each parameter.
+    let given = reads.length > 0 || nestedChild;
     for (const [row, attribute] of reads) {
       given &&= await runGives(row, attribute, scope, conditions);
     }
