@@ -565,6 +565,7 @@
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-dependent-readers",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
         "superseded-stage-equal-id"
@@ -605,6 +606,9 @@
         ],
         "cc-to-sdk-reroute-common-types-7": [
           "l1",
+          "literal"
+        ],
+        "drift-dependent-readers": [
           "literal"
         ],
         "drift-nested-unset-members": [
@@ -1681,12 +1685,17 @@
       "resourceType": "AWS::CloudTrail::Trail",
       "integs": [
         "cloudtrail-trail",
+        "drift-dependent-readers",
         "getatt-cloudtrail-appsync",
         "infra-security"
       ],
       "signals": {
         "cloudtrail-trail": [
           "l1"
+        ],
+        "drift-dependent-readers": [
+          "l1",
+          "literal"
         ],
         "getatt-cloudtrail-appsync": [
           "l2",
@@ -14265,6 +14274,7 @@
         "diff-intrinsic-target-change",
         "diff-superseded-old-copy",
         "drift-cc-unset-keys",
+        "drift-dependent-readers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -14451,6 +14461,9 @@
         ],
         "drift-cc-unset-keys": [
           "l1"
+        ],
+        "drift-dependent-readers": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2"
@@ -16581,6 +16594,7 @@
         "diff-fail-on-destructive",
         "docdb-neptune",
         "drift-cc-read-only-props",
+        "drift-dependent-readers",
         "drift-revert",
         "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
@@ -16887,6 +16901,10 @@
         ],
         "drift-cc-read-only-props": [
           "l1"
+        ],
+        "drift-dependent-readers": [
+          "l2",
+          "literal"
         ],
         "drift-revert": [
           "l1"

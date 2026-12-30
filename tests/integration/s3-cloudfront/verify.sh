@@ -147,7 +147,7 @@ legacy_defaults() {
   echo "$1" | jq -c '{
     d: (.DefaultCacheBehavior | {MinTTL, DefaultTTL, MaxTTL, H: .ForwardedValues.Headers.Quantity, Q: .ForwardedValues.QueryStringCacheKeys.Quantity, C: .ForwardedValues.Cookies.Forward}),
     api: (.CacheBehaviors.Items[0] | {MinTTL, H: .ForwardedValues.Headers.Quantity}),
-    e: .CustomErrorResponses.Items[0].ErrorCachingMinTTL,
+    e: [.CustomErrorResponses.Items[] | [.ErrorCode, .ErrorCachingMinTTL, .ResponsePagePath, .ResponseCode]] | sort,
     oai: (.Origins.Items[] | select(.Id == "legacy-s3") | .S3OriginConfig.OriginAccessIdentity),
     ssl: (.Origins.Items[] | select(.Id == "legacy-custom") | .CustomOriginConfig.OriginSslProtocols.Items | sort),
     geo: (.Restrictions.GeoRestriction | {RestrictionType, Quantity}),
@@ -157,7 +157,7 @@ legacy_defaults() {
 LEGACY_CONF=$(aws cloudfront get-distribution-config --id "${LEGACY_ID}" --region "${REGION}" \
   --query 'DistributionConfig' --output json)
 LEGACY_GOT=$(legacy_defaults "${LEGACY_CONF}")
-LEGACY_WANT='{"d":{"MinTTL":0,"DefaultTTL":86400,"MaxTTL":31536000,"H":0,"Q":0,"C":"none"},"api":{"MinTTL":5,"H":1},"e":300,"oai":"","ssl":["TLSv1","TLSv1.1","TLSv1.2"],"geo":{"RestrictionType":"whitelist","Quantity":1},"mpv":"TLSv1"}'
+LEGACY_WANT='{"d":{"MinTTL":0,"DefaultTTL":86400,"MaxTTL":31536000,"H":0,"Q":0,"C":"none"},"api":{"MinTTL":5,"H":1},"e":[[403,6,"",""],[404,300,"/e.html","200"]],"oai":"","ssl":["TLSv1","TLSv1.1","TLSv1.2"],"geo":{"RestrictionType":"whitelist","Quantity":1},"mpv":"TLSv1"}'
 if [ "${LEGACY_GOT}" != "${LEGACY_WANT}" ]; then
   echo "FAIL: legacy distribution ${LEGACY_ID} after create is ${LEGACY_GOT}, expected CloudFormation's ${LEGACY_WANT} (#7741)" >&2
   exit 1
@@ -486,7 +486,7 @@ for _ in $(seq 1 12); do
   sleep 5
 done
 LEGACY_GOT=$(legacy_defaults "${LEGACY_CONF}")
-LEGACY_WANT='{"d":{"MinTTL":0,"DefaultTTL":86400,"MaxTTL":31536000,"H":0,"Q":0,"C":"none"},"api":{"MinTTL":0,"H":0},"e":300,"oai":"","ssl":["TLSv1","TLSv1.1","TLSv1.2"],"geo":{"RestrictionType":"none","Quantity":0},"mpv":"TLSv1"}'
+LEGACY_WANT='{"d":{"MinTTL":0,"DefaultTTL":86400,"MaxTTL":31536000,"H":0,"Q":0,"C":"none"},"api":{"MinTTL":0,"H":0},"e":[[403,6,"",""],[404,300,"/e.html","200"]],"oai":"","ssl":["TLSv1","TLSv1.1","TLSv1.2"],"geo":{"RestrictionType":"none","Quantity":0},"mpv":"TLSv1"}'
 if [ -z "${LEGACY_UPDATED}" ] || [ "${LEGACY_GOT}" != "${LEGACY_WANT}" ]; then
   echo "FAIL: legacy distribution ${LEGACY_ID} after Phase 1.5 is ${LEGACY_GOT} (comment updated: ${LEGACY_UPDATED:-no}), expected CloudFormation's ${LEGACY_WANT} (#7741)" >&2
   exit 1

@@ -35,6 +35,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
+import { withUnsentMembers } from '../../../src/deployment/unsent-members.js';
 import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
 
 type Bag = Record<string, unknown>;
@@ -343,6 +344,24 @@ describe('CloudFront Distribution CloudFormation defaults (#7741, #7742)', () =>
       expect(sent.ViewerCertificate).toEqual({ CloudFrontDefaultCertificate: true, MinimumProtocolVersion: 'TLSv1' });
     });
 
+    it.each([
+      ['none', {}, { ResponsePagePath: '', ResponseCode: '' }],
+      ['both', { ResponsePagePath: '/e.html', ResponseCode: 200 }, { ResponsePagePath: '/e.html', ResponseCode: 200 }],
+    ])(
+      'sends the page and code UpdateDistribution requires of an error response declaring %s (#9844)',
+      async (_what, declared, expected) => {
+        const next = config({
+          Comment: 'changed',
+          CustomErrorResponses: [{ ErrorCode: 403, ErrorCachingMinTTL: 6, ...declared }],
+        });
+        const sent = await update(live(), next, next);
+        expect(sent.CustomErrorResponses).toEqual({
+          Quantity: 1,
+          Items: [{ ErrorCode: 403, ErrorCachingMinTTL: 6, ...expected }],
+        });
+      }
+    );
+
     it('resets a ViewerCertificate removed outright to the default certificate with TLSv1', async () => {
       const prev = config({ ViewerCertificate: { CloudFrontDefaultCertificate: true, MinimumProtocolVersion: 'TLSv1' } });
       const sent = await update(live(), config(), prev);
@@ -487,5 +506,41 @@ describe('CloudFront Distribution CloudFormation defaults (#7741, #7742)', () =>
       );
       expect(bodies(sent)).toEqual([true, true]);
     });
+  });
+});
+
+describe('drift baseline of a geo restriction whose locations were dropped', () => {
+  const geo = (GeoRestriction: Bag): Bag => ({
+    DistributionConfig: { Enabled: true, Restrictions: { GeoRestriction } },
+  });
+  const LISTED = geo({ RestrictionType: 'whitelist', Locations: ['JP'] });
+  const DROPPED = geo({ RestrictionType: 'whitelist' });
+  const NONE = geo({ RestrictionType: 'none' });
+  const settle = (after: Bag, read: Bag) =>
+    withUnsentMembers(read, {
+      logicalId: 'D',
+      record: {
+        physicalId: ID,
+        resourceType: 'AWS::CloudFront::Distribution',
+        properties: after,
+        observedProperties: read,
+        attributes: {},
+        dependencies: [],
+      },
+      provider: new CloudFrontDistributionProvider(),
+      readContext: undefined,
+      read,
+      keys: ['DistributionConfig'],
+      before: [LISTED],
+      earlierOf: () => LISTED,
+    });
+
+  it('takes the type cdkd sent, not the earlier one', async () => {
+    expect((await settle(DROPPED, NONE)).baseline).toEqual(NONE);
+  });
+
+  it('keeps the earlier type where AWS holds another one than cdkd sent', async () => {
+    const live = geo({ RestrictionType: 'blacklist', Locations: ['US'] });
+    expect((await settle(DROPPED, live)).baseline).toMatchObject(DROPPED);
   });
 });

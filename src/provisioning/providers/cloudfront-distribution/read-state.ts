@@ -11,6 +11,7 @@ import { DISTRIBUTION_LIST_ORDER, isStagingConfig } from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
+  type MirroredMember,
   type ResourceImportInput,
   type ResourceImportResult,
   type ResourceNotFound,
@@ -172,4 +173,32 @@ export async function importImpl(
   }
 
   return null;
+}
+
+/** With no `Locations`, `convertToSdkFormat` sends `none` whatever type the template declares. */
+export function getMirroredMembers(
+  this: CloudFrontDistributionProvider,
+  resourceType: string,
+  properties: Record<string, unknown>
+): Promise<MirroredMember[]> {
+  const path = ['DistributionConfig', 'Restrictions', 'GeoRestriction'];
+  const geo = path.reduce<unknown>(
+    (value, key) =>
+      typeof value === 'object' && value !== null
+        ? (value as Record<string, unknown>)[key]
+        : undefined,
+    properties
+  ) as Record<string, unknown> | undefined;
+  if (
+    resourceType !== 'AWS::CloudFront::Distribution' ||
+    typeof geo !== 'object' ||
+    geo === null ||
+    geo['RestrictionType'] === undefined ||
+    ['Locations', 'Items', 'Quantity'].some((key) => geo[key] !== undefined)
+  ) {
+    return Promise.resolve([]);
+  }
+  return Promise.resolve([
+    { path: [...path, 'RestrictionType'], holdsDeclared: (live) => live === 'none' },
+  ]);
 }

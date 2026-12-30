@@ -94,6 +94,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla',
       'destroy-holdback/CdkdDestroyHoldback.tla',
       'destroy-interrupt/CdkdDestroyInterrupt.tla',
+      'drift-revert-order/CdkdDriftRevertOrder.tla',
       'ecs-drain/CdkdEcsDrain.tla',
       'ecs-protection/CdkdEcsProtection.tla',
       'ecs-rollout-wait/CdkdEcsRolloutWait.tla',
