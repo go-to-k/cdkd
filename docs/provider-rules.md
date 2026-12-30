@@ -352,7 +352,10 @@ implementation. Three details are worth copying:
     - **Stop automatic retries after unconfirmed cleanup.** Cloud Control
       keeps the handler failure and request lookup together. A reusable
       multi-location canary name alone cannot authorize a delete, including
-      a delete of its Lambda resources.
+      a delete of its Lambda resources. The id of the failed AWS request,
+      shown by a live canary made after the create started and by the
+      create's failure, can, once no other canary has the name in a replica
+      Region.
     - **Do not record the remnant in state as an alternative.** It looks like
       the tidier answer and it is a trap: the recorded properties ARE the
       template's, so the next deploy diffs the resource as `NO_CHANGE` and

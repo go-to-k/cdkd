@@ -80,14 +80,19 @@ export class SyntheticsCanaryStack extends cdk.Stack {
       provisionedResourceCleanup: 'AUTOMATIC',
     });
 
-    // Deliberately reproduces the handler's Lambda trust refusal.
+    // late-trust: the role is made in the same deploy, and verify.sh lets Lambda assume it later.
+    // broken: the primary works and its replica cannot be made.
     const replicaName = process.env.CDKD_TEST_REPLICA_NAME;
+    const replicaMode = process.env.CDKD_TEST_REPLICA_MODE;
     if (replicaName && process.env.CDKD_TEST_REPLICA_REGION && process.env.CDKD_TEST_REPLICA_TAG) {
-      const replicaRole = new iam.Role(this, 'ReplicaRole', {
-        roleName: `${replicaName}-role`,
-        description: `cdkd replica probe ${process.env.CDKD_TEST_REPLICA_TAG}`,
-        assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
-      });
+      const replicaRole =
+        replicaMode === 'late-trust'
+          ? new iam.Role(this, 'ReplicaRole', {
+              roleName: `${replicaName}-role`,
+              description: `cdkd replica probe ${process.env.CDKD_TEST_REPLICA_TAG}`,
+              assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
+            })
+          : role;
       const target = new synthetics.CfnCanary(this, 'ReplicaCanary', {
         name: replicaName,
         artifactS3Location: `s3://${artifacts.bucketName}/replica`,
@@ -97,11 +102,22 @@ export class SyntheticsCanaryStack extends cdk.Stack {
         schedule: { expression: 'rate(1 hour)' },
         runConfig: { timeoutInSeconds: 60 },
         startCanaryAfterCreation: false,
-        provisionedResourceCleanup: 'AUTOMATIC',
+        // OFF: the delete of the failed canary leaves its functions, which cdkd has to remove.
+        provisionedResourceCleanup: replicaMode === 'broken' ? 'OFF' : 'AUTOMATIC',
         tags: [{ key: 'Probe', value: process.env.CDKD_TEST_REPLICA_TAG }],
       });
       // Override keeps this Cloud Control shape on every supported CDK version.
-      target.addPropertyOverride('Replicas', [{ Location: process.env.CDKD_TEST_REPLICA_REGION }]);
+      target.addPropertyOverride('Replicas', [
+        {
+          Location: process.env.CDKD_TEST_REPLICA_REGION,
+          ...(replicaMode === 'broken' && {
+            VpcConfig: {
+              SubnetIds: ['subnet-00000000000000000'],
+              SecurityGroupIds: ['sg-00000000000000000'],
+            },
+          }),
+        },
+      ]);
       target.overrideLogicalId('ReplicaCanary');
     }
   }
