@@ -288,6 +288,15 @@ describe('a Schema change on a pool', () => {
     );
   });
 
+  it('reads a boolean a template spells as a string in any case', async () => {
+    const dev = { Name: 'dev', AttributeDataType: 'String', Mutable: 'True', DeveloperOnlyAttribute: 'True' };
+    pool = new Map([['dev:dev', live(DECLARED['dev']!)]]);
+    await new CognitoUserPoolProvider().update('Pool', POOL, TYPE, { Schema: [dev] }, { Schema: [] });
+    expect(send.mock.calls.map(([command]) => command.constructor.name)).not.toContain(
+      'AddCustomAttributesCommand'
+    );
+  });
+
   it('trusts the record of a completed update over a lagging read', async () => {
     setPool(['plan']);
     const result = await new CognitoUserPoolProvider().update(

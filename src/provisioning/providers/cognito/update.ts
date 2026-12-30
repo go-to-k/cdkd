@@ -63,6 +63,8 @@ import {
 import { derivePartitionAndUrlSuffix } from '../../../utils/aws-partition.js';
 import { tagMapAsList, readTagList, compareTagLists } from '../../tag-list.js';
 import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
+import { dynamicReferenceTokens, SECRET_MASK } from '../../../deployment/secret-redaction.js';
 import type { CognitoUserPoolProvider } from '../cognito-provider.js';
 
 /**
@@ -628,7 +630,7 @@ export function planSchemaCustomAttributes(
 const poolAttributeName = (attr: SchemaAttributeType): string =>
   /^(?:dev:)?custom:/.test(attr.Name ?? '')
     ? attr.Name!
-    : `${String(attr.DeveloperOnlyAttribute) === 'true' ? 'dev:' : ''}custom:${attr.Name}`;
+    : `${coerceCfnBoolean(attr.DeveloperOnlyAttribute) === true ? 'dev:' : ''}custom:${attr.Name}`;
 
 function poolHoldsAttribute(declared: SchemaAttributeType, live: SchemaAttributeType): boolean {
   const constraints = (attr: SchemaAttributeType): string =>
@@ -644,7 +646,7 @@ function poolHoldsAttribute(declared: SchemaAttributeType, live: SchemaAttribute
   const wanted = { Mutable: true, Required: false, DeveloperOnlyAttribute: false, ...declared };
   return (
     (['AttributeDataType', 'Mutable', 'Required', 'DeveloperOnlyAttribute'] as const).every(
-      (key) => String(wanted[key]) === String(live[key])
+      (key) => (coerceCfnBoolean(wanted[key]) ?? wanted[key]) === live[key]
     ) && constraints(declared) === constraints(live)
   );
 }
@@ -664,7 +666,11 @@ export function schemaHeldByPool(
   const held = oldSchema.flatMap((attr) => {
     if (attr.Name === undefined || STANDARD_USER_POOL_ATTRIBUTES.has(attr.Name)) return [attr];
     const have = live.get(poolAttributeName(attr));
-    if (have === undefined) return /\*\*\*|\{\{resolve:/.test(attr.Name) ? [attr] : [];
+    if (have === undefined) {
+      const unread =
+        attr.Name.includes(SECRET_MASK) || dynamicReferenceTokens(attr.Name).length > 0;
+      return unread ? [attr] : [];
+    }
     const want = desired.get(attr.Name);
     if (!restoring) return [attr];
     if (want === undefined) return poolHoldsAttribute(attr, have) ? [attr] : [];
