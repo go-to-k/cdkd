@@ -32,6 +32,8 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { CustomResourceProvider } from '../../../src/provisioning/providers/custom-resource-provider.js';
 import {
   beginUnknownSecretWriter,
+  forgetSecretsWrittenThrough,
+  secretWriteCount,
   forgetAllWrittenSecretVersions,
   noteWrittenSecretVersion,
   readWrittenVersion,
@@ -164,6 +166,17 @@ it('no written version is read while any custom resource runs, nor kept after it
   expect(writtenSecretVersion(ARN)).toBeUndefined();
   noteWrittenSecretVersion([ARN], NEW);
   expect(writtenSecretVersion(ARN)).toBe(NEW);
+});
+
+it('a resource policy, which writes no value, leaves the version and the write count alone', () => {
+  noteWrittenSecretVersion([ARN], NEW);
+  const before = secretWriteCount(ARN);
+  forgetSecretsWrittenThrough('AWS::SecretsManager::ResourcePolicy', [ARN]);
+  expect(writtenSecretVersion(ARN)).toBe(NEW);
+  expect(secretWriteCount(ARN)).toBe(before);
+  forgetSecretsWrittenThrough('AWS::SecretsManager::RotationSchedule', [ARN]);
+  expect(writtenSecretVersion(ARN)).toBeUndefined();
+  expect(secretWriteCount(ARN)).toBe(before + 1);
 });
 
 describe('readWrittenVersion', () => {

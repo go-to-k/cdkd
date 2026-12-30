@@ -9,7 +9,7 @@ const written = new Map<string, { readonly versionId: string; readonly at: numbe
 /** Covers the read lag only: past it `AWSCURRENT` is right, and may hold a write cdkd never saw. */
 export const WRITTEN_VERSION_WINDOW_MS = 60_000;
 
-/** Counts every write cdkd made to a secret, known version or not; nothing clears it. */
+/** Counts every write cdkd made to a secret, known version or not; only a test reset clears it. */
 const writes = new Map<string, number>();
 
 function countWrite(id: string): void {
@@ -37,8 +37,9 @@ export function forgetWrittenSecretVersion(ids: readonly unknown[]): void {
   }
 }
 
-/** Cloud Control does not return the version it wrote. */
+/** Cloud Control does not return the version it wrote. A resource policy writes no value. */
 export function forgetSecretsWrittenThrough(resourceType: string, ids: readonly unknown[]): void {
+  if (resourceType === 'AWS::SecretsManager::ResourcePolicy') return;
   if (resourceType.startsWith('AWS::SecretsManager::')) forgetWrittenSecretVersion(ids);
 }
 
