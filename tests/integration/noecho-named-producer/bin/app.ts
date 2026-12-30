@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import {
+  NoEchoMiddleStack,
   NoEchoNamedConsumerStack,
   NoEchoNamedProducerStack,
   NoEchoOutputOnlyStack,
@@ -22,11 +23,19 @@ const outputOnly = new NoEchoOutputOnlyStack(app, 'CdkdNoEchoNamedProducerOutput
   env,
 });
 
+const middle = new NoEchoMiddleStack(app, 'CdkdNoEchoNamedProducerMiddle', {
+  description: 'cdkd: an output puts text around another stack\'s NoEcho value (go-to-k/cdkd#9757)',
+  env,
+  producerName: outputOnly.stackName,
+});
+middle.addDependency(outputOnly);
+
 const consumer = new NoEchoNamedConsumerStack(app, 'CdkdNoEchoNamedProducerConsumer', {
   description: "cdkd: imports the NoEcho-named topic's exported ARN (go-to-k/cdkd#4849)",
   env,
   producerName: outputOnly.stackName,
+  middleName: middle.stackName,
 });
 // `Fn.importValue` is a synth-time token and carries no stack dependency.
 consumer.addDependency(producer);
-if (process.env['CDKD_TEST_NOECHO_READER']) consumer.addDependency(outputOnly);
+if (process.env['CDKD_TEST_NOECHO_READER']) consumer.addDependency(middle);

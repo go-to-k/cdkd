@@ -1,4 +1,4 @@
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf, maskDerivedLeaves } from '../../secret-redaction/recorded-secrecy.js';
 import { sameAroundPadding } from '../../padded-comparison.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withLogMuted } from '../../../utils/log-mute.js';
@@ -142,11 +142,12 @@ export async function resolveOutputs(
       const provenanceSink: RecordedSecretValues = new Map();
       run.outputProvenanceSinks.set(outputKey, provenanceSink);
       try {
-        const resolved = await holdVersion(
+        const asResolved = await holdVersion(
           output.Value,
           await deps.resolver.resolve(output.Value, {
             ...context,
             redactedAttributeReads: ownReads,
+            servesHeldOutputs: true,
             provenanceSink,
             outputValue: output.Value,
           }),
@@ -155,6 +156,9 @@ export async function resolveOutputs(
           (value) => deps.resolver.resolve(value, context)
         );
         refuseMaskedOutputReads(outputKey, ownReads);
+        const resolved = ownReads.some((read) => read.kind === 'cross-stack')
+          ? maskDerivedLeaves(asResolved)
+          : asResolved;
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
         // Under --strict-getatt an undefined result fails like a throw; non-retryable so an output
         // key like AlreadyExists is not misread as transient.
@@ -231,6 +235,7 @@ export async function resolveOutputs(
                 ...context,
                 recordedSecretValues: nameSecrets,
                 redactedAttributeReads: nameReads,
+                servesHeldOutputs: true,
               });
         refuseMaskedOutputReads(outputKey, nameReads);
       } catch (error) {

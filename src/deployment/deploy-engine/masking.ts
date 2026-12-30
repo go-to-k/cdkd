@@ -10,7 +10,7 @@ import {
   credentialFingerprint,
 } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { derivedFromMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   type FreshNoEchoReadback,
   type ReadDenial,
@@ -200,16 +200,6 @@ export function rememberRecoverableMaskedOutputs(
       producerUnchanged
     );
   }
-}
-
-function derivedFromMask(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  if (mentionsMask(value)) return true;
-  return (
-    value.length % 4 === 0 &&
-    /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
-    mentionsMask(Buffer.from(value, 'base64').toString('utf8'))
-  );
 }
 
 export function absorbOutputsPassSecrets(deps: MaskingDeps): void {

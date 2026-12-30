@@ -19,6 +19,29 @@ export function mentionsMask(value: unknown): boolean {
   return (JSON.stringify(value) ?? '').includes(SECRET_MASK);
 }
 
+export function derivedFromMask(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  if (mentionsMask(value)) return true;
+  return (
+    value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
+    mentionsMask(Buffer.from(value, 'base64').toString('utf8'))
+  );
+}
+
+/**
+ * An output around a masked read is saved as the mask whole, as a deploy that holds the value
+ * saves it: readers recognize only a whole mask, and would send the text around it to AWS.
+ */
+export function maskDerivedLeaves(value: unknown): unknown {
+  if (derivedFromMask(value)) return SECRET_MASK;
+  if (Array.isArray(value)) return value.map(maskDerivedLeaves);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, maskDerivedLeaves(child)])
+  );
+}
+
 export function mentionsMaskedIdSegment(value: unknown): boolean {
   return (JSON.stringify(value) ?? '').includes('****');
 }

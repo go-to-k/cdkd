@@ -1,6 +1,9 @@
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
-import { mentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  maskDerivedLeaves,
+  mentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { IntrinsicResolveFn } from '../diff-calculator.js';
 import {
   collectPublishedOutputNames,
@@ -38,7 +41,7 @@ export async function resolveTemplateOutputs(
   storedOutputs?: Record<string, unknown>,
   skippedOutputKeys?: ReadonlySet<string>,
   outputsPass?: {
-    resolveInto: (bag: RecordedSecretValues) => IntrinsicResolveFn;
+    resolveInto: (bag: RecordedSecretValues, onMaskServed?: () => void) => IntrinsicResolveFn;
     secrets: RecordedSecretValues;
     noEchoParameterValues?: RecordedSecretValues;
     noEchoNameSources?: NoEchoPositionSources;
@@ -48,7 +51,11 @@ export async function resolveTemplateOutputs(
   versionSources?: HeldVersionSources,
   waitsForDeploy?: (value: unknown) => boolean
 ): Promise<ResolvedTemplateOutputs> {
-  const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
+  let maskServed = false;
+  const resolveValue =
+    outputsPass?.resolveInto(outputsPass.secrets, () => {
+      maskServed = true;
+    }) ?? resolveFn;
   const exporting: Array<{
     outputKey: string;
     output: TemplateOutput & { Export: { Name: unknown } };
@@ -245,6 +252,7 @@ export async function resolveTemplateOutputs(
     const sourceUsedSub = templateUsesSub(output.Value);
 
     let value: unknown;
+    maskServed = false;
     try {
       // Resolve a clone: the template is shared, and no resolved value (maybe a secret) may stay
       // reachable from it.
@@ -255,6 +263,7 @@ export async function resolveTemplateOutputs(
         versionSources,
         resolveValue
       );
+      if (maskServed) value = maskDerivedLeaves(value);
     } catch (error) {
       logger.debug(
         `Diff could not resolve output ${stripForDisplay(outputKey)}: ${stripForDisplay(safeStringify(error))}`

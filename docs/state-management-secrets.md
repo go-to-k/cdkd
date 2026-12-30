@@ -334,7 +334,8 @@ update a resource that reads it, deploy both stacks in one run, for example
 refused. A `--dry-run` only warns, since it does not produce the output.
 
 A resource with no change of its own is updated only when the same run also
-changes a resource of the producing stack. If only the output changed, such as
+changes a resource of the producing stack, or one of that stack's resources
+reads the `NoEcho` parameter itself. If only the output changed, such as
 the text around the value, cdkd sees `***` before and after, and the resource
 keeps the old value, as in CloudFormation. Edit the resource and deploy both
 stacks to send the new one.

@@ -68,7 +68,10 @@ export async function resolveUpdateInputs(
   parameterValues?: Record<string, unknown>,
   conditions?: Record<string, boolean>,
   /** The inputs of a plan: nothing in AWS may be created for them. */
-  { planOnly = false }: { planOnly?: boolean } = {}
+  {
+    planOnly = false,
+    servesHeldOutputs = planOnly,
+  }: { planOnly?: boolean; servesHeldOutputs?: boolean } = {}
 ) {
   const resourceType = change.resourceType;
   const existingState = stateResources[logicalId];
@@ -94,6 +97,7 @@ export async function resolveUpdateInputs(
       ...(conditions && { conditions }),
       redactedAttributeReads: [],
       serveUnreadNoEcho: true,
+      ...(servesHeldOutputs && { servesHeldOutputs: true as const }),
     },
     stackName
   );

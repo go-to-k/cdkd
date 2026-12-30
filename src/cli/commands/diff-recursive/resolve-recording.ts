@@ -45,7 +45,8 @@ export const resolvingInto =
     backend: S3StateBackend = stateBackend,
     records?: Readonly<Record<string, ResourceState>>,
     inputs?: Readonly<Record<string, unknown>>,
-    numbersAsBound?: true
+    numbersAsBound?: true,
+    onMaskServed?: () => void
   ) =>
   async (value: unknown): Promise<unknown> => {
     const context: ResolverContext = {
@@ -53,6 +54,7 @@ export const resolvingInto =
       recordedSecretValues: bag,
       ...(redactedAttributeReads && { redactedAttributeReads }),
       ...(printingSecrets && { printingSecrets }),
+      ...(onMaskServed && { onMaskServed }),
       ...(crossStackReads && { crossStackReads }),
       secretNameNeedles: secretNameNeedles(),
       resources: records ?? resources(),

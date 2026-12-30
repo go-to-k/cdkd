@@ -1,7 +1,7 @@
 /**
- * go-to-k/cdkd#9752: a producer with no resource change serves its NoEcho-fed outputs to the later
- * stacks of the run, only where the read would be refused. Route x consumer change, both stacks
- * driven through `DeployEngine.deploy` from the records this code writes.
+ * A producer with no resource change and its NoEcho-fed output, through a run of stacks driven by
+ * `DeployEngine.deploy` from the records this code writes: route x consumer change (#9752), route x
+ * output shape x stacks in the run (#9757), route x own NoEcho value (#9759).
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -21,8 +21,14 @@ vi.mock('../../../src/utils/logger.js', () => {
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
+const crossAccount = vi.hoisted(() => ({ read: undefined as undefined | (() => unknown) }));
+vi.mock('../../../src/deployment/intrinsic-resolver/stack-state.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getCrossAccountStackState: async () => crossAccount.read!(),
+}));
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { resolveTemplateOutputs } from '../../../src/analyzer/outputs-diff.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
@@ -34,19 +40,25 @@ const REGION = 'us-east-1';
 const SECRET = 'QZXW-unchanged-producer-9752';
 const EXPORT = 'Url9752';
 
+const live = new Map<string, Record<string, unknown>>();
 const provider = {
-  create: vi.fn((logicalId: string) =>
-    Promise.resolve({ physicalId: `${logicalId}-phys`, attributes: {} })
+  create: vi.fn((logicalId: string, _type: string, properties: Record<string, unknown>) => {
+    live.set(`${logicalId}-phys`, properties);
+    return Promise.resolve({ physicalId: `${logicalId}-phys`, attributes: {} });
+  }),
+  update: vi.fn(
+    (_id: string, physicalId: string, _type: string, properties: Record<string, unknown>) => {
+      live.set(physicalId, properties);
+      return Promise.resolve({ physicalId, wasReplaced: false });
+    }
   ),
-  update: vi.fn((_logicalId: string, physicalId: string) =>
-    Promise.resolve({ physicalId, wasReplaced: false })
-  ),
-  delete: vi.fn().mockResolvedValue(undefined),
+  readCurrentState: vi.fn((physicalId: string) => Promise.resolve(live.get(physicalId))),
+  delete: vi.fn(() => Promise.resolve(undefined)),
   getAttribute: vi.fn(),
 };
 const states = new Map<string, StackState>();
 
-function engine(options: { dryRun?: boolean } = {}): DeployEngine {
+function engine(options: { dryRun?: boolean; onOutputsPlanned?: () => void } = {}): DeployEngine {
   return new DeployEngine(
     {
       getState: vi.fn(async (stack: string) => {
@@ -186,5 +198,224 @@ describe.each(Object.entries(ROUTES))('%s of an unchanged producer (go-to-k/cdkd
     await engine({ dryRun: true }).deploy('C', consumer(read, 'two'));
     expect(logLines.join('\n')).toContain('unless the same run produces the value again');
     expect(provider.update).not.toHaveBeenCalled();
+  });
+});
+
+const SHAPES: Record<string, { wrap: (read: unknown) => unknown; value: unknown }> = {
+  bare: { wrap: (read) => read, value: `https://h?t=${SECRET}` },
+  Join: {
+    wrap: (read) => ({ 'Fn::Join': ['', ['pre:', read, ':post']] }),
+    value: `pre:https://h?t=${SECRET}:post`,
+  },
+  Sub: {
+    wrap: (read) => ({ 'Fn::Sub': ['pre:${V}', { V: read }] }),
+    value: `pre:https://h?t=${SECRET}`,
+  },
+  Base64: {
+    wrap: (read) => ({ 'Fn::Base64': { 'Fn::Join': ['', ['pre:', read]] } }),
+    value: Buffer.from(`pre:https://h?t=${SECRET}`).toString('base64'),
+  },
+};
+const LATER_RUNS: Record<string, string[][]> = {
+  'all three': [['P', 'M', 'D']],
+  'the middle and the last': [['M', 'D']],
+  'the last alone': [['D']],
+  'the middle, then the last': [['M'], ['D']],
+  'the middle, then all three': [['M'], ['P', 'M', 'D']],
+};
+const CHAINS = Object.entries(ROUTES).flatMap(([route, read]) =>
+  Object.keys(SHAPES).flatMap((shape) =>
+    Object.keys(LATER_RUNS).map((runs) => ({ route, read, shape, runs }))
+  )
+);
+
+describe('an output around another stack\'s NoEcho output (go-to-k/cdkd#9757)', () => {
+  it.each(CHAINS)('$route, $shape: $runs', async ({ read, shape, runs }) => {
+    const { wrap, value } = SHAPES[shape]!;
+    const templates: Record<string, CloudFormationTemplate> = {
+      P: PRODUCER,
+      M: {
+        Resources: {
+          Plain: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Name: '/m', Type: 'String', Value: 'x' },
+          },
+        },
+        Outputs: { Around: { Value: wrap(read) } },
+      } as unknown as CloudFormationTemplate,
+      D: {
+        Resources: {
+          Last: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: {
+              Name: '/d',
+              Type: 'String',
+              Value: { 'Fn::GetStackOutput': { StackName: 'M', OutputName: 'Around' } },
+            },
+          },
+        },
+      } as unknown as CloudFormationTemplate,
+    };
+    states.clear();
+    live.clear();
+    newRun();
+    for (const stack of ['P', 'M', 'D']) await engine().deploy(stack, templates[stack]!);
+    expect(live.get('Last-phys')!['Value']).toBe(value);
+    expect(states.get('M')!.outputs).toEqual({ Around: '***' });
+    for (const run of LATER_RUNS[runs]!) {
+      newRun();
+      for (const stack of run) await engine().deploy(stack, templates[stack]!);
+      expect(provider.update).not.toHaveBeenCalled();
+    }
+    expect(live.get('Last-phys')!['Value']).toBe(value);
+    expect(states.get('M')!.outputs).toEqual({ Around: '***' });
+
+    // What an earlier cdkd left: the text with the mask in it, saved and sent.
+    if (shape === 'bare' || !LATER_RUNS[runs]!.at(-1)!.includes('P')) return;
+    const damaged = String(value).startsWith('pre:') ? 'pre:***' : 'cHJlOioqKg==';
+    states.get('M')!.outputs = { Around: damaged };
+    states.get('D')!.resources['Last']!.properties['Value'] = damaged;
+    delete states.get('D')!.resources['Last']!.noEchoLeaves;
+    newRun();
+    for (const stack of ['P', 'M', 'D']) await engine().deploy(stack, templates[stack]!);
+    expect(sent(provider.update, 3)).toBe(value);
+    expect(states.get('M')!.outputs).toEqual({ Around: '***' });
+  });
+
+  it.each([true, false])('the preview compares it as the deploy saves it (mask served: %s)', async (served) => {
+    const { outputs } = await resolveTemplateOutputs(
+      { Resources: {}, Outputs: { Around: { Value: 'x' } } } as unknown as CloudFormationTemplate,
+      async (value) => value,
+      undefined,
+      undefined,
+      undefined,
+      {
+        secrets: new Map(),
+        resolveInto: (_bag, onMaskServed) => async () => {
+          if (served) onMaskServed?.();
+          return ['pre:***', 'plain'];
+        },
+      }
+    );
+    expect(outputs['Around']).toEqual([served ? '***' : 'pre:***', 'plain']);
+  });
+
+  it('keeps a mask the author wrote in an output that reads a plain value', async () => {
+    states.clear();
+    newRun();
+    const plain = structuredClone(PRODUCER);
+    plain.Outputs!['Url']!.Value = 'plain';
+    await engine().deploy('P', plain);
+    await engine().deploy('M', {
+      Resources: PRODUCER.Resources,
+      Outputs: {
+        Around: { Value: { 'Fn::Join': ['', ['*** ', { 'Fn::ImportValue': EXPORT }]] } },
+      },
+    } as unknown as CloudFormationTemplate);
+    expect(states.get('M')!.outputs).toEqual({ Around: '*** plain' });
+  });
+});
+
+describe.each(Object.entries(ROUTES))(
+  '%s beside a NoEcho parameter of the reading stack (go-to-k/cdkd#9759)',
+  (_r, read) => {
+    const reader = (own: string): CloudFormationTemplate =>
+      ({
+        Parameters: { Own: { Type: 'String', NoEcho: true, Default: own } },
+        Resources: {
+          Both: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Name: '/b', Type: 'String', Value: read, Description: { Ref: 'Own' } },
+          },
+        },
+      }) as unknown as CloudFormationTemplate;
+    beforeEach(async () => {
+      states.clear();
+      live.clear();
+      newRun();
+      await engine().deploy('P', PRODUCER);
+      await engine().deploy('C', reader('own-value-9759'));
+      newRun();
+    });
+
+    it.each([[['P', 'C']], [['C']]])('unchanged, run of %j: nothing is sent', async (run) => {
+      if (run.includes('P')) await engine().deploy('P', PRODUCER);
+      await engine().deploy('C', reader('own-value-9759'));
+      expect(provider.update).not.toHaveBeenCalled();
+    });
+
+    it('its own value changed: both values are sent, once', async () => {
+      await engine().deploy('P', PRODUCER);
+      await engine().deploy('C', reader('own-moved-9759'));
+      expect(provider.update).toHaveBeenCalledTimes(1);
+      expect(live.get('Both-phys')).toMatchObject({
+        Value: `https://h?t=${SECRET}`,
+        Description: 'own-moved-9759',
+      });
+      expect(JSON.stringify([...states.values()])).not.toContain('own-moved-9759');
+      expect(logLines.filter((line) => /own-moved-9759|QZXW/.test(line))).toEqual([]);
+    });
+
+    it('its own value changed without the producer in the run: refused, nothing sent', async () => {
+      await expect(engine().deploy('C', reader('own-moved-9759'))).rejects.toThrow();
+      expect(provider.update).not.toHaveBeenCalled();
+    });
+  }
+);
+
+describe('reads no run can settle', () => {
+  it('a create-only property of an edited reader stays refused', async () => {
+    states.clear();
+    newRun();
+    const named = (description: string): CloudFormationTemplate =>
+      ({
+        Resources: {
+          Reader: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: {
+              Name: { 'Fn::ImportValue': EXPORT },
+              Type: 'String',
+              Value: 'v',
+              Description: description,
+            },
+          },
+        },
+      }) as unknown as CloudFormationTemplate;
+    await engine().deploy('P', PRODUCER);
+    await engine().deploy('C', named('one'));
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    await expect(engine().deploy('C', named('two'))).rejects.toThrow(/holds only as \*\*\*/);
+    expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('a read through a role is refused (dry run: %s)', async (dryRun) => {
+    states.clear();
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    crossAccount.read = () => ({ state: states.get('P'), etag: 'e' });
+    const read = {
+      'Fn::GetStackOutput': {
+        StackName: 'P',
+        OutputName: 'Url',
+        RoleArn: 'arn:aws:iam::123456789012:role/Read',
+      },
+    };
+    await expect(engine({ dryRun }).deploy('C', consumer(read, 'one'))).rejects.toThrow(
+      /holds only as \*\*\*/
+    );
+  });
+
+  it('the plan-only run of a nested child refuses, so its parent does not start', async () => {
+    states.clear();
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    newRun();
+    await expect(
+      engine({ dryRun: true, onOutputsPlanned: () => {} }).deploy(
+        'C',
+        consumer(ROUTES['Fn::ImportValue'], 'one')
+      )
+    ).rejects.toThrow(/holds only as \*\*\*/);
   });
 });

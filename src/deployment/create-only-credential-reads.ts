@@ -18,6 +18,7 @@ import {
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { containsCreateOnlyCredential } from './secret-redaction/create-only-credential-copies.js';
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
+import { isNoEchoPromotionOnly } from './deployment-approval.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 
 export interface CreateOnlyCredentialRead {
@@ -488,14 +489,35 @@ function dottedRead(text: string): [string, string] | undefined {
 export interface MaskedCrossStackRead {
   consumer: string;
   display: string;
+  crossAccount?: true;
   nestedRow?: string;
   identity?: true;
+}
+
+/**
+ * Whether a create-only property reads another stack. State holds a masked read as `***`, so
+ * nothing shows whether it moved: an in-place update could record a value AWS did not take.
+ */
+export async function readsOtherStackAtCreateOnly(input: {
+  resourceType: string;
+  properties: unknown;
+  conditions?: Readonly<Record<string, boolean>> | undefined;
+}): Promise<boolean> {
+  const createOnly = await defaultCreateOnlyPaths(input.resourceType);
+  return crossStackReadNodes(input.properties, input.conditions).some(({ path }) =>
+    createOnly.some((candidate) => pathsOverlap(candidate, path))
+  );
 }
 
 export async function findMaskedCrossStackReads(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   template: CloudFormationTemplate;
-  resolve: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
+  /** `servesHeld`: the deploy serves this read a value the run holds. */
+  resolve: (
+    node: unknown,
+    reads: RedactedAttributeRead[],
+    servesHeld?: boolean
+  ) => Promise<unknown>;
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
@@ -513,30 +535,41 @@ export async function findMaskedCrossStackReads(input: {
     }
     const definition = Object.hasOwn(definitions, consumer) ? definitions[consumer] : undefined;
     if (definition === undefined) continue;
+    const recreated = input.recreateTargets?.has(consumer) === true;
+    // The provision skips one whose own NoEcho values did not move, and refuses the others.
+    const speculative = !recreated && isNoEchoPromotionOnly(change);
+    const inPlace = change.changeType === 'UPDATE' && !recreated;
     for (const { node, path } of crossStackReadNodes(definition.Properties, input.conditions)) {
+      const readsCreateOnly = async (): Promise<boolean> =>
+        (await pathsOf(change.resourceType)).some((createOnly) => pathsOverlap(createOnly, path));
       const reads: RedactedAttributeRead[] = [];
       let value: unknown;
       try {
-        value = await input.resolve(node, reads);
+        value = await input.resolve(node, reads, !inPlace || !(await readsCreateOnly()));
       } catch {
         continue;
       }
       for (const read of reads) {
-        if (read.kind === 'cross-stack') found.push({ consumer, display: read.display });
+        if (read.kind !== 'cross-stack' || speculative) continue;
+        found.push({
+          consumer,
+          display: read.display,
+          ...(read.crossAccount === true && { crossAccount: true as const }),
+        });
       }
       // A credential served by this run must not feed a create-only property: the secret would end
       // up in the physical id/ARN.
       if (
         reads.length === 0 &&
         containsCreateOnlyCredential(JSON.stringify(value) ?? '') &&
-        (await pathsOf(change.resourceType)).some((createOnly) => pathsOverlap(createOnly, path))
+        (await readsCreateOnly())
       ) {
         found.push({ consumer, display: path.join('.'), identity: true });
       }
     }
     // Only CREATE or recreate: an UPDATE may be a speculative promotion that the provision skips
     // unchanged.
-    if (change.changeType !== 'CREATE' && !(input.recreateTargets?.has(consumer) === true)) {
+    if (change.changeType !== 'CREATE' && !recreated) {
       continue;
     }
     for (const node of nestedOutputReadNodes(definition.Properties, input.conditions, (id) =>

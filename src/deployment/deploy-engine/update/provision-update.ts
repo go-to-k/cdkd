@@ -72,6 +72,7 @@ import {
   readersReplacedWith,
 } from './create-only-moves.js';
 import { warnOfHiddenOutputs } from './hidden-outputs.js';
+import { readsOtherStackAtCreateOnly } from '../../create-only-credential-reads.js';
 import { differsOnlyByRotation } from './rotated-only.js';
 import { settleAsEarlierUpdate } from './earlier-verdict.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
@@ -93,7 +94,8 @@ export async function provisionUpdate(
   parameterValues?: Record<string, unknown>,
   conditions?: Record<string, boolean>,
   counts?: ProvisionCounts,
-  progress?: { current: number; total: number }
+  progress?: { current: number; total: number },
+  servesHeldOutputs = false
 ): Promise<ResourceOutcomeSignal | void> {
   const resolve = () =>
     resolveUpdateInputs(
@@ -104,7 +106,8 @@ export async function provisionUpdate(
       stackName,
       template,
       parameterValues,
-      conditions
+      conditions,
+      { servesHeldOutputs }
     );
   let resolved = await resolve();
   await awaitPendingLambdaFunctionsReferencedBy(
@@ -301,8 +304,38 @@ export async function provisionUpdate(
     throw unread.error;
   }
 
-  // Never send the mask; must stay AFTER the no-change skip.
-  refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
+  const readsMaskedOutput =
+    context.redactedAttributeReads?.some((read) => read.kind === 'cross-stack') === true;
+  const needsHeldOutputs = async (): Promise<boolean> =>
+    !servesHeldOutputs &&
+    readsMaskedOutput &&
+    (typeChanged ||
+      !(await readsOtherStackAtCreateOnly({
+        resourceType,
+        properties: desiredProps,
+        conditions,
+      })));
+  const updateWithHeldOutputs = () =>
+    provisionUpdate(
+      engine,
+      logicalId,
+      change,
+      stateResources,
+      stackName,
+      template,
+      parameterValues,
+      conditions,
+      counts,
+      progress,
+      true
+    );
+  // Its own NoEcho values are compared with AWS below: until then it may not be sent at all.
+  const maySkipBelow = readsMaskedOutput && mayTakeNoChangeSkip;
+  if (!maySkipBelow) {
+    if (await needsHeldOutputs()) return updateWithHeldOutputs();
+    // Never send the mask; must stay AFTER the no-change skip.
+    refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
+  }
 
   // Keep below the no-change skip and above every arm that hands the record to a provider.
   refuseUnaddressableUpdate(engine, stackName, logicalId, currentResource, oldResourceType);
@@ -798,6 +831,11 @@ export async function provisionUpdate(
     return;
   }
 
+  if (maySkipBelow) {
+    engine.attemptedResolvedProps.delete(logicalId);
+    if (await needsHeldOutputs()) return updateWithHeldOutputs();
+    refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
+  }
   if (unread !== undefined) throw unread.error;
   for (const [key, shown] of unrecordedReferences) {
     if (!shown) engine.logger.warn(unrecordedReferencesNote(logicalId, key, true));

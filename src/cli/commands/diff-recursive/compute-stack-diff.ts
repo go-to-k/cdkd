@@ -839,7 +839,18 @@ async function stackDiffOf(
       inheritedForResolver,
       parameters,
       resolveFn,
-      resolveInto: (bag) => resolveRecordingInto(bag, diffSecrets),
+      resolveInto: (bag, onMaskServed) =>
+        resolveRecordingInto(
+          bag,
+          diffSecrets,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          onMaskServed
+        ),
       ...(asBound && {
         untrimmedResolve: resolveRecordingInto(
           new Map(),

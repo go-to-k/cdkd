@@ -44,13 +44,13 @@ import {
 
 function maskedOutputServed(
   producer: { stackName: string; region: string; outputKey: string },
-  refusable: boolean
+  servesHeld: boolean
 ): unknown {
   const at = [producer.stackName, producer.region, producer.outputKey] as const;
   const identity = credentialFingerprint(ambientCredentialConfig());
   return (
     recoverMaskedOutput(identity, ...at) ??
-    (refusable ? heldMaskedOutput(identity, ...at) : undefined)
+    (servesHeld ? heldMaskedOutput(identity, ...at) : undefined)
   );
 }
 
@@ -100,7 +100,7 @@ export async function reresolveCrossStackValue(
     const recovered =
       producerOutput === undefined || producerOutput.crossAccount === true
         ? undefined
-        : maskedOutputServed(producerOutput, context.redactedAttributeReads !== undefined);
+        : maskedOutputServed(producerOutput, context.servesHeldOutputs === true);
     const publicTokens = new Set(publicNoEchoTokens(resolver, context));
     if (producerOutput !== undefined) {
       publicTokens.add(producerOutput.stackName);
@@ -129,6 +129,7 @@ export async function reresolveCrossStackValue(
       for (const leaf of unfound) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       return recovered;
     }
+    context.onMaskServed?.();
     if (context.redactedAttributeReads !== undefined) {
       // Mask `origin` before the dedup, which compares `display`. No `logicalId` on purpose: `cdkd
       // import` here cannot reach the producer's record.
@@ -136,6 +137,7 @@ export async function reresolveCrossStackValue(
       pushRedactedAttributeRead(resolver, context, {
         kind: 'cross-stack',
         display: loggedOrigin,
+        ...(producerOutput?.crossAccount === true && { crossAccount: true as const }),
       });
     }
   }
