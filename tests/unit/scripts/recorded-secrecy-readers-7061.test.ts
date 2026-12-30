@@ -998,6 +998,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a literal *** only turns an unsettled mark into a warning, as before go-to-k/cdkd#9784',
   },
+  'src/deployment/rollback-executor/masked-values-left.ts#withMaskedValuesLeft#holdsMaskLeaf(previous.properties)': {
+    count: 1,
+    why: 'a literal *** only journals an empty list for a revert that landed; the marks come from the leaves it read back',
+  },
   'src/deployment/rollback-executor/masked-values-left.ts#unexplainedMaskedUpdates#holdsMaskLeaf(record.properties![key])': {
     count: 1,
     why: 'a literal *** only adds a warning that says "may"; nothing is sent or marked from it',
