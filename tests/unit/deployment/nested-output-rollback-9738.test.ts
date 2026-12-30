@@ -35,6 +35,8 @@ interface Case {
   /** The reader is in the parent, not in a nested stack. */
   inParent?: true;
   putBack: boolean;
+  /** Its nested stack cannot run, which every deploy says. */
+  skipped?: true;
   /** The reader is planned already, so a deploy without the other stack is refused. */
   refused?: true;
 }
@@ -59,6 +61,12 @@ const CASES: Record<string, Case> = {
     given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
     beside: { 'Fn::ImportValue': 'public-key' },
     putBack: true,
+  },
+  'a parameter given the value of another stack': {
+    read: { Ref: 'Given' },
+    given: { Given: { 'Fn::ImportValue': 'mask-key' } },
+    putBack: false,
+    skipped: true,
   },
   'a nested output, in one list with a public value of another stack and a secret': {
     read: { 'Fn::GetAtt': ['C', 'Outputs.Key'] },
@@ -148,6 +156,7 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
       expect((await deploy('--all')).exitCode).toBe(0);
       expect(inner()).toBe(`one-${SECRET}`);
     }
+    const notRun: number[] = [];
     const warned: number[] = [];
     const sent: number[] = [];
     for (const _ of [1, 2, 3]) {
@@ -157,9 +166,11 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
       expect(inner()).toBe(given.putBack ? `one-${SECRET}` : left);
       expect(JSON.stringify(world.sent)).not.toContain('***');
       sent.push(world.sent.filter((model) => (model as Json)['ServiceName'] === 'inner').length);
+      notRun.push(lines.filter((line) => line.includes('N: an earlier deploy left the update')).length);
       warned.push(lines.filter((line) => line.includes('L: Password may still hold')).length);
     }
     expect(sent).toEqual([given.putBack && !given.refused ? 1 : 0, 0, 0]);
-    expect(warned).toEqual([given.putBack ? 0 : 1, 0, 0]);
+    expect(warned).toEqual([given.putBack || given.skipped ? 0 : 1, 0, 0]);
+    expect(notRun).toEqual(given.skipped ? [1, 1, 1] : [0, 0, 0]);
   });
 });

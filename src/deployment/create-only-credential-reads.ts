@@ -541,7 +541,7 @@ export async function findMaskedCrossStackReads(input: {
     if (definition === undefined) continue;
     const recreated = input.recreateTargets?.has(consumer) === true;
     // The provision skips one whose own NoEcho values did not move, and refuses the others.
-    const speculative = !recreated && isNoEchoPromotionOnly(change);
+    const speculative = !recreated && (isNoEchoPromotionOnly(change) || onlyRunsAgain(change));
     const recordedType = input.recordedTypeOf?.(consumer) ?? change.resourceType;
     const inPlace =
       change.changeType === 'UPDATE' && !recreated && recordedType === change.resourceType;
@@ -595,6 +595,16 @@ export async function findMaskedCrossStackReads(input: {
     }
   }
   return found;
+}
+
+/** A nested stack run only for what is below it: without the value, the deploy warns and skips it. */
+function onlyRunsAgain(change: ResourceChange): boolean {
+  return (
+    change.nestedChildHeal === true &&
+    change.nestedStackTagsChanged !== true &&
+    (change.attributeChanges?.length ?? 0) === 0 &&
+    (change.propertyChanges ?? []).every((row) => row.noEchoPromoted === true)
+  );
 }
 
 function isUntouchedNestedRow(
