@@ -235,7 +235,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
@@ -245,6 +245,19 @@ async function findings(s: Scenario): Promise<string[]> {
   if (printed.deleted.length > 0) stats.deleting++;
   if (printed.refused.length > 0) stats.refusing++;
   if (printed.deleted.some((d) => d.startsWith('K'))) stats.nestedDeletes++;
+  // A delete the run sends that a row names as sure, with no worst case above it.
+  if (
+    printed.deleted.some((d) => {
+      const id = d.split(':')[0]!;
+      return printed.plan.some(
+        (l, i) =>
+          new RegExp(`^\\s*- (?:delete\\S*|reverse-replace)\\s+${id} \\(`).test(l) &&
+          !/\(decided at run time\)/.test(printed.plan[i - 1] ?? '')
+      );
+    })
+  ) {
+    stats.precise++;
+  }
   const found: string[] = [];
   // A delete the run's registry holds, of any kind, is never shown as one the plan will send: every
   // delete row of its id carries its worst case.
@@ -285,6 +298,7 @@ async function findings(s: Scenario): Promise<string[]> {
     byId.set(d.slice(0, at), (byId.get(d.slice(0, at)) ?? new Set()).add(d.slice(at + 1)));
   }
   for (const [id, ids] of byId) {
+    if (planLeavesStackToRun(printed.plan, id)) continue;
     const named = planDeleteCount(printed.plan, id);
     if (named > 0 && ids.size > named) found.push(`uncounted-delete ${id}:${[...ids].join(',')} (plan names ${named})`);
   }
@@ -342,7 +356,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -351,13 +365,15 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         }),
         { seed: SEED, numRuns: RUNS }
       );
-      // Not vacuous: below the lowest rates seen across seeds (deleting, refusing, nested deletes,
-      // and runs where the run kept a created resource).
+      // Not vacuous: about half the rates seed 9562 shows (0.66 deleting, 0.21 refusing, 0.34 nested
+      // deletes, 0.52 kept a created resource, 0.06 a sure delete row).
       expect(stats.runs).toBe(RUNS);
       expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.32));
       expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.1));
       if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.17));
       expect(stats.kept).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.26));
+      // Runs where a row names a delete the run sends as sure: the gate leaves most to the run.
+      expect(stats.precise).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.025));
     },
     600_000
   );

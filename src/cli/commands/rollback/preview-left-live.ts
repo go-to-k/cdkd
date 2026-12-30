@@ -4,6 +4,10 @@ import type {
   FailedOperation,
 } from '../../../deployment/rollback-executor/types.js';
 import { seedMayBeLive } from '../../../deployment/rollback-executor/left-live-seed.js';
+import {
+  holdingEntries,
+  type LeftLiveReaders,
+} from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { isPasteableIdent } from '../../../utils/display-safe.js';
 
@@ -37,8 +41,10 @@ const PLAIN_DELETES: ReadonlySet<string> = new Set([
 export class PlannedGate {
   /** The logical ids whose copies the registry may hold. */
   private readonly seeds = new Set<string>();
-  /** Those a confirmed delete never retires: an attempt, a saved read, a listed copy. */
+  /** Those a confirmed delete never retires: an attempt, a saved read, a listed copy, a row's. */
   private readonly fixed = new Set<string>();
+  /** The ids only the current completed pass seeded: the run retires those copies alone. */
+  private pass = new Set<string>();
 
   private note(ids: Iterable<string>, fixed = true): void {
     for (const id of ids) {
@@ -75,28 +81,36 @@ export class PlannedGate {
     completed: readonly CompletedOperation[],
     alongside: readonly FailedOperation[] | undefined
   ): void {
-    const queue: { leftLiveReaders: { logicalId: string }[] } = { leftLiveReaders: [] };
-    seedMayBeLive(queue as never, view, { completed, alongside });
-    this.note(
-      queue.leftLiveReaders.map((seed) => seed.logicalId),
-      false
-    );
+    const queue = { leftLiveReaders: [] as LeftLiveReaders };
+    seedMayBeLive(queue, view, { completed, alongside });
+    // A copy its own record still names holds nothing until a row changes that record, and a row
+    // that does seeds its id itself.
+    const ids = holdingEntries({ ...queue, records: view }).map((seed) => seed.logicalId);
+    this.pass = new Set(ids.filter((id) => !this.seeds.has(id)));
+    this.note(ids, false);
   }
 
   /**
    * In run order, the rows that may send a delete while the registry may hold one. A row the plan
    * keeps sends none, but what it keeps may be left live.
    */
-  held<T extends GateItem>(plan: readonly T[], kept: (item: T) => boolean = () => false): Set<T> {
+  held<T extends GateItem>(
+    plan: readonly T[],
+    kept: (item: T) => boolean = () => false,
+    afterCompleted: (item: T) => boolean = () => false
+  ): Set<T> {
     const out = new Set<T>();
     for (const item of plan) {
       if (inert(item)) continue;
       const { logicalId } = item.op;
-      if (!kept(item) && [...this.seeds].some((id) => id !== logicalId)) out.add(item);
-      if (!PLAIN_DELETES.has(item.action)) this.seeds.add(logicalId);
+      if (!kept(item) && (afterCompleted(item) || [...this.seeds].some((id) => id !== logicalId))) {
+        out.add(item);
+      }
+      if (!PLAIN_DELETES.has(item.action)) this.note([logicalId]);
       // The delete the plan is sure of lands, and retires the copy its own pass seeded.
-      else if (item.action === 'delete' && !out.has(item) && !this.fixed.has(logicalId)) {
-        this.seeds.delete(logicalId);
+      else if (item.action === 'delete' && !out.has(item) && this.pass.has(logicalId)) {
+        this.pass.delete(logicalId);
+        if (!this.fixed.has(logicalId)) this.seeds.delete(logicalId);
       }
     }
     return out;

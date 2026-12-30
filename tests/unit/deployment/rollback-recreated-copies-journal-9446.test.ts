@@ -514,8 +514,8 @@ describe('the plan predicts a reversal a listed copy holds, as the run does (#94
   it('keeps the held copy, so the older segment skips it and deletes the rest', async () => {
     const listed = [{ logicalId: 'Q', state: record('q-old', ['R']) }];
     const shown = await preview(listed);
-    // A listed copy may hold a delete, so the older segment's check is the run's to decide.
-    expect(shown).not.toMatch(/^ {4}REFUSED:/m);
+    // A listed copy may hold a delete: the rows show their worst case, and no check refuses.
+    expect(shown).not.toMatch(/^ +(REFUSED: |May be REFUSED at run time: )/m);
     expect(shown).toMatch(/keep +R\b/);
     // D's old record depends on R, which stays: the run keeps D too (`heldBehind`).
     expect(shown).toMatch(/keep +D\b/);

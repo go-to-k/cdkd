@@ -320,8 +320,8 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
       const backend = install([older(), updateT]);
       expect(await run()).toBeUndefined();
       expect(deleted()).toContain('a-new');
-      // L's listed copy reads T, so T's revert is the run's to decide: never a refusal the plan is sure of.
-      expect(infoLines().some((line) => /^ +REFUSED: /.test(line))).toBe(false);
+      // L's listed copy reads T, so T's revert is the run's to decide; no refusal line, only worst cases.
+      expect(infoLines().some((line) => /^ +(REFUSED: |May be REFUSED at run time: )/.test(line))).toBe(false);
       const [first] = backend.popRollbackJournalSegment.mock.calls as unknown[][];
       expect(first!.at(-1)).toEqual({ T: expect.any(String) });
     });

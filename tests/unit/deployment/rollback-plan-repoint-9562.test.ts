@@ -1149,6 +1149,57 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(shown).toMatch(/\(decided at run time\) Z \(/);
     });
 
+    it("a nested child's checked segment's own move does not decide its newer check, which runs first", async () => {
+      // K's newer record is proven and the check runs before X's reversal moves what K reads, so the
+      // run asks nothing of the move: only K's re-point after it is the run's.
+      const k = { ...reader('k-1', 'x-new-2', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const x = upstream('x-new-2', 'new');
+      const seg = (timestamp: number, extra: Record<string, unknown>) => ({
+        timestamp,
+        runId: 'r1',
+        reason: 'nested-pending-parent',
+        initialDeploy: false,
+        operations: [],
+        ...extra,
+      });
+      const lines = await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~C',
+              region: 'us-east-1',
+              outputs: {},
+              lastModified: 0,
+              resources: { A: a('new'), X: x, K: k },
+            },
+          })),
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn().mockResolvedValue({
+              segments: [
+                seg(1, {
+                  operations: [replacedX('x-old-1', 'x-new-2')],
+                  ownRestoredRecords: { X: restoredFingerprint(upstream('x-old-1', 'old')) },
+                }),
+                seg(2, {
+                  operations: [unchangedReader('K', k)],
+                  ownRestoredRecords: { K: restoredFingerprint(k) },
+                }),
+              ],
+            }),
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      );
+      const shown = lines.join('\n');
+      expect(shown).not.toMatch(/REFUSED/);
+      expect(shown).toMatch(/- reverse-replace X \(/);
+      expect(shown).toMatch(/\(decided at run time\) K \([^)]*\) — may be updated to read what the rollback restores for X/);
+    });
+
     it('a sure refusal a move may still change shows as possible, with the rows past it', async () => {
       // T is never proven (a dynamic reference), so main stops; a dependency a nested revert puts
       // back is one the plan cannot pin, so the run decides the check.
@@ -1363,15 +1414,63 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
     const decided = (shown: string, id: string): boolean =>
       new RegExp(`\\(decided at run time\\) ${id} \\(`).test(shown);
 
-    it('a journal nothing seeds plans as with the gate off', async () => {
+    const gateOff = async (journal: Journal): Promise<string> => {
+      const spy = vi.spyOn(PlannedGate.prototype, 'held').mockReturnValue(new Set());
+      try {
+        return await planText(journal);
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it('creates their own records still name seed nothing: the plan is the one with the gate off', async () => {
       const journal: Journal = {
-        segments: [{ ops: [createOp('Y', rec('y-1'))] }, { ops: [createOp('X', rec('x-1', ['Y']))] }],
-        state: { Y: rec('y-1'), X: rec('x-1', ['Y']) },
+        segments: [
+          { ops: [createOp('Y', rec('y-1'))] },
+          { ops: [createOp('W', rec('w-1')), createOp('X', rec('x-1', ['Y', 'W']))] },
+        ],
+        state: { Y: rec('y-1'), W: rec('w-1'), X: rec('x-1', ['Y', 'W']) },
       };
       const shown = await planText(journal);
+      expect(shown).toBe(await gateOff(journal));
       expect(shown).not.toMatch(/decided at run time/);
       expect(shown).toMatch(/- delete +X \(/);
+      expect(shown).toMatch(/- delete +W \(/);
       expect(shown).toMatch(/- delete +Y \(/);
+    });
+
+    it("a sure delete retires only its own pass's seed, never the copy a newer row may leave", async () => {
+      const now = rec('x-1', ['Y'], 'new');
+      const journal: Journal = {
+        segments: [
+          { ops: [createOp('Y', rec('y-1'))] },
+          { ops: [createOp('X', rec('x-1', ['Y'], 'old'))] },
+          { ops: [updateOp('X', now, rec('x-1', ['Y'], 'old'))] },
+        ],
+        state: { Y: rec('y-1'), X: now },
+      };
+      const oldest = (await planText(journal)).split('Segment 1/3')[1] ?? '';
+      expect(oldest).toMatch(/delete/);
+      expect(decided(oldest, 'Y')).toBe(true);
+    });
+
+    it("a failed re-create the run replays after the completed pass shows as the run's", async () => {
+      const p = rec('p-2');
+      const replaceP = {
+        ...updateOp('P', p, rec('p-1')),
+        wasReplaced: true,
+      } as unknown as CompletedOperation;
+      const late = {
+        ...failedUpdate('L', rec('l-1', ['P'])),
+        oldDeletedBeforeCreate: true,
+      } as unknown as FailedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [replaceP], failed: [late] }],
+        state: { P: p, L: { ...rec('l-1', ['P']), properties: { Type: 'String', Value: 'attempted' } } },
+      };
+      const shown = await planText(journal);
+      expect(shown).toMatch(/- recreate +L /);
+      expect(shown).toMatch(/\(decided at run time\) L \([^)]*\) — may re-create/);
     });
 
     it("an in-place revert's partial replacement may leave its old copy, which holds an older delete it reads", async () => {

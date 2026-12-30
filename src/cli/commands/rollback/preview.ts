@@ -63,6 +63,7 @@ import {
   repointLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
+import { splitDeferredReaders } from './deferred-readers.js';
 import { PlannedGate, childNotPreviewed } from './preview-left-live.js';
 import {
   childDoubts,
@@ -251,7 +252,20 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           new Set(),
           true
         );
-        const failedHeld = gate.held(failedPlan);
+        // The run replays these after the completed pass, whose rows may seed the registry first.
+        const { deferred, late } = splitDeferredReaders(
+          failedToReplay,
+          planStateView,
+          completedOps.replay
+        );
+        const afterCompleted = new Set([...deferred, ...late].map((op) => op.logicalId));
+        const failedHeld = gate.held(
+          failedPlan,
+          () => false,
+          (item) =>
+            afterCompleted.has(item.op.logicalId) &&
+            completedOps.replay.some((op) => op.logicalId !== item.op.logicalId)
+        );
         for (const item of failedPlan) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
           if (tail || failedHeld.has(item)) {
