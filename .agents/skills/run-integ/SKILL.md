@@ -109,8 +109,10 @@ verify, clean up.
    prefix, and fails closed on one it cannot read**, such as a peer session's
    newer-schema record. `grep -l rollback-journal` over the set's `verify.sh`
    names the settle readers (#5104); a `cdkd rollback` caller is picked by its
-   invocation. A fixture that PLANTS such a record (a null row in `lambda`, a
-   newer schema, #6456) breaks a peer's reader. Give each, planters too, its own
+   invocation. `drift --revert` reads them too: a peer's custom resource naming
+   this stack's resources makes it refuse them ("possible sibling writer"). A
+   fixture that PLANTS such a record (a null row in `lambda`, a newer schema,
+   #6456) breaks a peer's reader. Give each, planters too, its own
    bucket (`cdkd-state-<tag>-<accountId>` when the fix concerns the default
    name's account id, #7309): `cdkd bootstrap --state-bucket <unique> --no-assets`, pass
    `STATE_BUCKET=<unique>`, then after step 6 delete it, every version and
