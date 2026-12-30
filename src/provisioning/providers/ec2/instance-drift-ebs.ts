@@ -286,6 +286,8 @@ export function templateOf(
  */
 const READ_PROJECTED_PATHS: Readonly<Record<string, readonly string[]>> = {
   'AWS::EC2::Instance': ['BlockDeviceMappings'],
+  // Its empty `PolicyNames`, dropped for the comparison, says that no policy is attached.
+  'AWS::ElasticLoadBalancing::LoadBalancer': ['Listeners'],
 };
 
 export function acceptRawReadValue(

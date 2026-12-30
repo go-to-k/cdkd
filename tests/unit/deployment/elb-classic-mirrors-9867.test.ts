@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { deploySentKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
-import { maskedCopiesIn, withClassicElbMirrors } from '../../../src/provisioning/cloud-control/elb-classic-mirrors.js';
+import { withClassicElbMirrors } from '../../../src/provisioning/cloud-control/elb-classic-mirrors.js';
 import { recordMirrorSources } from '../../../src/cli/commands/drift/baseline-keys.js';
 import {
   type Bag, type Live, DEFAULT, ELB, PP, app, apply, attach, baselineOf, converge, defined, deploy, detach, driftOf, http, https,
@@ -293,38 +293,22 @@ describe('a change made outside cdkd stays reported', () => {
     expect(await driftOf(await deploy(record(own, now), { ...own, HealthCheck: { Target: 'TCP:80' } }, now), now)).toEqual([]);
   });
 
-  it('a policy detached outside cdkd and accepted is not attached again', async () => {
+  it('a policy detached outside cdkd and accepted by an earlier cdkd stays accepted', async () => {
     const own = port80(sticky('st', ['80']));
     const { live, state } = start(own);
     detach(live, '80', 'st');
-    const now = read(live);
-    // Accept removes the member AWS no longer lists.
-    const accepted: Bag = { ...baselineOf(state), Listeners: [http()] };
-    recordMirrorSources(ELB, accepted, ['Listeners'], now, own);
-    expect(accepted['Listeners']).toEqual([http('80', [])]);
-    expect(await driftOf(record(own, accepted), now)).toEqual([]);
+    // It stored no empty list.
+    expect(await driftOf(record(own, { ...baselineOf(state), Listeners: [http()] }), read(live))).toEqual([]);
   });
 
-  it('a detach whose report was not accepted stays reported', async () => {
-    const own = port80(sticky('st', ['80']));
+  it('an accepted swap is reported again when its policy goes too', async () => {
+    const own = port80(sticky('a', ['80']), sticky('b', []));
     const { live } = start(own);
-    detach(live, '80', 'st');
-    const [now, before] = [read(live), { ...read(start(own).live), Listeners: [http()] }];
-    for (const [address, expected] of [['HealthCheck', [http()]], ['Listeners', [http('80', [])]]] as const) {
-      const accepted: Bag = { ...before };
-      recordMirrorSources(ELB, accepted, [address], now, own);
-      expect(accepted['Listeners']).toEqual(expected);
-    }
-  });
-
-  it('an SSL policy accepted beside a secret has its reference masked', () => {
-    const { live } = start({ Listeners: [https()] });
-    const before = read(live);
-    swapSsl(live);
-    const accepted: Bag = { ...before, Listeners: read(live)['Listeners'] };
-    recordMirrorSources(ELB, accepted, ['Listeners'], read(live), { Tags: [{ Key: 'k', Value: SECRET }] });
-    expect((accepted['Policies'] as Bag[]).at(-1)).toMatchObject({ PolicyName: OLD_TLS, Attributes: [{ Name: 'Reference-Security-Policy', Value: '***' }] });
-    expect(maskedCopiesIn(ELB, accepted, before)).toEqual([['Policies', (accepted['Policies'] as Bag[]).length - 1, 'Attributes', 0, 'Value']]);
+    attach(live, '80', 'b');
+    const state = record(own, read(live));
+    expect(await driftOf(state, read(live))).toEqual([]);
+    detach(live, '80', 'b');
+    expect(await driftOf(state, read(live))).toEqual(['Listeners']);
   });
 
   it('takes the policies of the template, not of a read baseline or an earlier template', async () => {
@@ -347,14 +331,17 @@ describe('a change made outside cdkd stays reported', () => {
   it('a revert never gets a reference as a policy name', async () => {
     const [own, now] = [port80(app(SECRET, ['80'])), read(apply(undefined, {}, port80(app('hidden', ['80']))))];
     const was = { ...now, Listeners: [http('80', ['old'])], AppCookieStickinessPolicy: [{ PolicyName: SECRET, CookieName: 'c' }] };
-    const pair = await providerOf({}).canonicalizeDriftPair(ELB, was, now, own);
-    expect(JSON.stringify(pair.baseline['Listeners'])).not.toContain('resolve');
+    for (const baseline of [was, own]) {
+      const pair = await providerOf({}).canonicalizeDriftPair(ELB, baseline, now, own);
+      expect(JSON.stringify(pair.baseline['Listeners'])).not.toContain('resolve');
+    }
   });
 
   it('an accepted baseline has the reference of a setting, never AWS\'s value', () => {
     const now = read(apply(undefined, {}, secretApp('a', 'mycookie')));
     const accepted = { ...now };
-    recordMirrorSources(ELB, accepted, ['Listeners'], now, secretApp('a'));
+    // Also where every change was refused.
+    recordMirrorSources(ELB, accepted, [], now, secretApp('a'));
     expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'a', CookieName: SECRET }]);
   });
 
@@ -387,7 +374,7 @@ describe('a change made outside cdkd stays reported', () => {
     const from = { ...read(start(port80()).live), Listeners: [http('80', ['x'])], AppCookieStickinessPolicy: [{ PolicyName: 'x', CookieName: 'mycookie' }] };
     const accepted: Bag = { ...from, AppCookieStickinessPolicy: [] };
     recordMirrorSources(ELB, accepted, ['Listeners'], from, own);
-    expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x', CookieName: isHidden ? '***' : 'mycookie' }]);
+    expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x', ...(!isHidden && { CookieName: 'mycookie' }) }]);
     const { live } = start(port80());
     live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'mycookie' });
     attach(live, '80', 'x');

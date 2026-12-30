@@ -54,7 +54,6 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
-import { maskedCopiesIn } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
@@ -454,18 +453,8 @@ export async function runAccept(
             }).provider
         );
         const kept = new Set((outcome.recordedInstead ?? []).map(([key]) => key));
-        const copies = maskedCopiesIn(
-          outcome.resourceType,
-          written,
-          existing.observedProperties ?? {}
-        );
-        const observedMaskedLeaves = [...(settled.observedMaskedLeaves ?? []), ...copies];
         const acceptedRecord = withOffTemplateEchoesMasked(
-          {
-            ...settled,
-            observedProperties: written,
-            ...(copies.length > 0 && { observedMaskedLeaves }),
-          },
+          { ...settled, observedProperties: written },
           {
             readback: outcome.awsProperties,
             isEditable: existing.observedProperties === undefined,
