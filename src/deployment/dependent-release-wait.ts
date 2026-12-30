@@ -1,4 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { markNotGone } from '../provisioning/not-gone.js';
+import {
+  CLEARED_BY_TLS_DOWNGRADE,
+  LISTENER_LEFT_IN_PLACE_ON_REMOVAL,
+  LISTENER_TLS_DOWNGRADE,
+} from '../provisioning/providers/elbv2/shared.js';
 import { startInterruptWatch, type InterruptWatch } from '../provisioning/interrupt-watch.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -17,6 +23,20 @@ export interface HeldResource {
   readonly physicalId: string;
   readonly resourceType: string;
 }
+
+const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
+/** What AWS counts as using a trust store or certificate; anything else only mentions its ARN. */
+const HOLDER_TYPES: ReadonlySet<string> = new Set([
+  LISTENER_TYPE,
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+  'AWS::ElasticLoadBalancing::LoadBalancer',
+  'AWS::ApiGateway::DomainName',
+  'AWS::ApiGatewayV2::DomainName',
+  'AWS::AppSync::DomainName',
+  'AWS::CloudFront::Distribution',
+  'AWS::Cognito::UserPoolDomain',
+  'AWS::OpenSearchService::Domain',
+]);
 
 /** Dependents name an IAM server certificate by ARN, its record by name alone. */
 function isArnOf(arn: string, physicalId: string): boolean {
@@ -37,8 +57,30 @@ function arnsIn(value: unknown, into = new Set<string>()): Set<string> {
   return into;
 }
 
-/** Call once AWS took the delete (no `kept`) or the update that replaced `previous` by `kept`. */
-export function noteLetGo(previous: unknown, kept?: unknown): void {
+type Bag = Record<string, unknown>;
+
+/** What a listener keeps in AWS although its update no longer declares it. */
+function leftInPlace(previous: Bag, desired: Bag): unknown[] {
+  const downgrade =
+    LISTENER_TLS_DOWNGRADE.get(String(previous['Protocol'])) === desired['Protocol'];
+  return LISTENER_LEFT_IN_PLACE_ON_REMOVAL.filter(
+    (key) => desired[key] === undefined && !(downgrade && CLEARED_BY_TLS_DOWNGRADE.has(key))
+  ).map((key) => previous[key]);
+}
+
+/** Call once AWS took the delete. */
+export function noteDeleted(resourceType: string, properties: unknown): void {
+  if (HOLDER_TYPES.has(resourceType)) noteLetGo(properties, undefined);
+}
+
+/** Call once AWS took the update. */
+export function noteUpdated(resourceType: string, previous: Bag, desired: Bag): void {
+  if (!HOLDER_TYPES.has(resourceType)) return;
+  const kept = resourceType === LISTENER_TYPE ? leftInPlace(previous, desired) : [];
+  noteLetGo(previous, [desired, kept]);
+}
+
+function noteLetGo(previous: unknown, kept: unknown): void {
   const still = arnsIn(kept);
   for (const arn of still) letGoAt.delete(arn);
   for (const arn of arnsIn(previous)) if (!still.has(arn)) letGoAt.set(arn, Date.now());
@@ -48,11 +90,22 @@ export function resetLetGoForTests(): void {
   letGoAt.clear();
 }
 
-const callerStops = new AsyncLocalStorage<() => boolean>();
+interface Caller {
+  readonly stopped: () => boolean;
+  readonly stillOurs?: (() => Promise<boolean>) | undefined;
+}
+const callers = new AsyncLocalStorage<Caller>();
 
-/** `stopped` also ends the wait of a delete inside `fn`, e.g. once a sibling has failed. */
-export function endingReleaseWaits<T>(stopped: () => boolean, fn: () => T): T {
-  return callerStops.run(stopped, fn);
+/**
+ * `stopped` also ends the wait of a delete inside `fn`, e.g. once a sibling has failed.
+ * `stillOurs` is asked before each re-send: a name can have been taken again meanwhile.
+ */
+export function endingReleaseWaits<T>(
+  stopped: () => boolean,
+  fn: () => T,
+  stillOurs?: () => Promise<boolean>
+): T {
+  return callers.run({ stopped, stillOurs }, fn);
 }
 
 /** When this run made the last dependent it knows of let go; `undefined` while a record holds on. */
@@ -62,7 +115,7 @@ function letGoSince(held: HeldResource): number | undefined {
   const since = Math.max(...ownArns(letGoAt.keys()).map((arn) => letGoAt.get(arn)!));
   if (since === -Infinity) return undefined;
   for (const [logicalId, record] of getStackRecords()?.survivors() ?? []) {
-    if (logicalId === held.logicalId) continue;
+    if (logicalId === held.logicalId || !HOLDER_TYPES.has(record.resourceType)) continue;
     if (ownArns(arnsIn(record.properties)).length > 0) return undefined;
   }
   return since;
@@ -93,7 +146,7 @@ export async function deleteOnceReleased<T>(
         if (!isSlowRelease(error)) throw error;
         const since = letGoSince(held);
         const delayMs = DELAYS_MS[Math.min(waits, DELAYS_MS.length - 1)]!;
-        const stopped = callerStops.getStore();
+        const { stopped, stillOurs } = callers.getStore() ?? {};
         if (
           since === undefined ||
           Date.now() + delayMs > since + DEPENDENT_RELEASE_BUDGET_MS ||
@@ -114,6 +167,7 @@ export async function deleteOnceReleased<T>(
           await deadlineRetrySleep(Math.min(left, STOP_POLL_MS), error);
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
+        if (stillOurs !== undefined && !(await stillOurs())) throw markNotGone(error);
         if (stopped?.() === true) throw error;
       }
     }

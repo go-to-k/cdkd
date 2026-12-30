@@ -1,7 +1,7 @@
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { scalarText } from '../provisioning/comparable-scalars.js';
 import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling.js';
-import { deleteOnceReleased, noteLetGo } from './dependent-release-wait.js';
+import { deleteOnceReleased, noteDeleted, noteUpdated } from './dependent-release-wait.js';
 import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
 import { comparableId, holderShown } from '../provisioning/surviving-holders.js';
@@ -164,7 +164,7 @@ export function leavingSharedIds(
           )
         );
         if (result === undefined || (result.outcome === 'deleted' && !result.handedOver)) {
-          noteLetGo([deleted.properties, properties]);
+          noteDeleted(resourceType, [deleted.properties, properties]);
         }
         across?.warnOfOtherDocuments();
         return result;
@@ -239,7 +239,7 @@ export function updateLeavingSharedIds(
   };
   const update: ResourceProvider['update'] = async (...args) => {
     const result = await route(...args);
-    noteLetGo(args[4], args[3]);
+    if (result?.oldRetained !== true) noteUpdated(args[2], args[4], args[3]);
     return result;
   };
   return { update };

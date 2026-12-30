@@ -34,6 +34,10 @@ CA_BUCKET="cdkd-integ-lcvgw-ca-${RUN_ID}"
 export CDKD_INTEG_CA_BUCKET="${CA_BUCKET}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+# shellcheck source=../s3-versions.sh
+. ../s3-versions.sh
+# The server certificate's private key stands in the template, so in every version of the state.
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 PROBE_PREFIX="cdkd-integ-lcvgw-${RUN_ID}"
 PROBE_KEY="${PROBE_PREFIX}/${STACK}/${REGION}/state.json"
 WORK_DIR="$(mktemp -d)"
@@ -82,6 +86,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${PROBE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${PROBE_PREFIX}/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent
+    s3_purge_key_versions "${STATE_BUCKET}" "${PROBE_KEY}" all
   fi
   rm -rf "${WORK_DIR}"
   set -eu
@@ -325,6 +331,12 @@ for c in default a b; do
   assert_gone "server certificate ${CERT_PREFIX}${c} still exists" \
     aws iam get-server-certificate --server-certificate-name "${CERT_PREFIX}${c}"
 done
+s3_purge_key_versions "${STATE_BUCKET}" "${PROBE_KEY}" all
+s3_assert_key_versions_swept "${STATE_BUCKET}" "${PROBE_KEY}" all "orphan probe teardown"
+trap - EXIT INT TERM
+cleanup
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "stack state teardown"
 echo "    OK: nothing left"
 
 echo ""

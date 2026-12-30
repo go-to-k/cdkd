@@ -716,10 +716,16 @@ export async function retryWhileInUse<T>(
 ): Promise<T> {
   let lastRefusal: unknown;
   let started = false;
+  const stillOurs =
+    judgeHolder &&
+    (async (): Promise<boolean> => {
+      const judged = await judgeHolder();
+      return judged === 'ours' || (typeof judged === 'object' && 'incomparable' in judged);
+    });
   for (let attempt = 1; ; attempt++) {
     throwIfDeadlineExpired(lastRefusal);
     try {
-      return await endingReleaseWaits(stop, send);
+      return await endingReleaseWaits(stop, send, stillOurs);
     } catch (error) {
       // Read before the mark of an earlier attempt is carried onto this error.
       const retried = isInUseRefusal(error) || isThrottledDelete(error);
@@ -738,10 +744,8 @@ export async function retryWhileInUse<T>(
       // markNotGone: stopping on this refusal does not show the copy is gone.
       if (!(await sleepWithinDeadline(supersededInUseRetry.delayMs))) throw markNotGone(error);
       if (stop()) throw error;
-      if (judgeHolder !== undefined) {
-        const judged = await judgeHolder();
-        const ours = judged === 'ours' || (typeof judged === 'object' && 'incomparable' in judged);
-        if (!ours) throw markNotGone(error);
+      if (stillOurs !== undefined) {
+        if (!(await stillOurs())) throw markNotGone(error);
         if (stop()) throw error;
       }
     }

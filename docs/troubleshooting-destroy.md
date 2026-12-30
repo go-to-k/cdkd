@@ -81,9 +81,10 @@ certificate the listener named meanwhile. When the same `cdkd destroy`,
 something else, cdkd waits up to 10 minutes from then, within
 `--resource-timeout`.
 
-When cdkd did not remove what holds the resource, for example a listener made
-by hand, it reports the refusal within a minute. Remove the holder, then run
-the command again.
+When the run removed nothing that held the resource, for example only a listener
+made by hand does, cdkd reports the refusal within a minute. When such a listener
+holds it beside one the run removed, cdkd cannot tell them apart and waits the
+full 10 minutes. Remove the holder, then run the command again.
 
 ## "has DeletionPolicy: Snapshot, but ..." refusal on delete
 

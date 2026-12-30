@@ -49,6 +49,12 @@ import {
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from '../../../src/deployment/retryable-errors.js';
 import { SLOW_RELEASE_ERROR_MESSAGE_PATTERNS } from '../../../src/deployment/retryable-errors/dependent-release.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import {
+  replayRollback,
+  type CompletedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
 import { deleteWithRollbackRetry } from '../../../src/deployment/rollback-executor/replay-retry.js';
 import {
   leavingSharedIds,
@@ -76,25 +82,34 @@ interface Held {
   physicalId: string;
   refusal: string;
   listener: Record<string, unknown>;
+  /** The listener after an update that names something else. */
+  changed: Record<string, unknown>;
 }
+const OTHER_CERTIFICATE = {
+  Protocol: 'TLS',
+  Certificates: [{ CertificateArn: 'arn:aws:iam::123456789012:server-certificate/other' }],
+};
 const TRUST_STORE: Held = {
   type: 'AWS::ElasticLoadBalancingV2::TrustStore',
   physicalId: TS_ARN,
   refusal: `DELETE failed for Held: Trust store with ARN '${TS_ARN}' is currently associated (Service: ElasticLoadBalancingV2, Status Code: 400, Request ID: 1)`,
-  listener: { MutualAuthentication: { Mode: 'verify', TrustStoreArn: TS_ARN } },
+  listener: { Protocol: 'TLS', MutualAuthentication: { Mode: 'verify', TrustStoreArn: TS_ARN } },
+  changed: { Protocol: 'TLS', MutualAuthentication: { Mode: 'off' } },
 };
 const ACM_CERTIFICATE: Held = {
   type: 'AWS::CertificateManager::Certificate',
   physicalId: ACM_ARN,
   refusal: `Certificate ${ACM_ARN} in account 123456789012 is in use.`,
-  listener: { Certificates: [{ CertificateArn: ACM_ARN }] },
+  listener: { Protocol: 'TLS', Certificates: [{ CertificateArn: ACM_ARN }] },
+  changed: OTHER_CERTIFICATE,
 };
 const IAM_CERTIFICATE: Held = {
   type: 'AWS::IAM::ServerCertificate',
   physicalId: 'web-cert',
   refusal:
     'DELETE failed for Held: Certificate: ASCAEXAMPLE is currently in use by arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/net/n/1. Please remove it first',
-  listener: { Certificates: [{ CertificateArn: IAM_ARN }] },
+  listener: { Protocol: 'TLS', Certificates: [{ CertificateArn: IAM_ARN }] },
+  changed: OTHER_CERTIFICATE,
 };
 const HELD: Array<[string, Held]> = [
   ['trust store', TRUST_STORE],
@@ -115,7 +130,24 @@ const VERDICTS: Array<[string, 'long' | 'short', string]> = [
   ],
 ];
 
-type LetGo = 'deleted' | 'updated' | 'not at all' | 'still recorded elsewhere';
+type LetGo =
+  | 'deleted'
+  | 'updated'
+  | 'deleted, and a kept parameter names it'
+  | 'not at all'
+  | 'still recorded elsewhere'
+  | 'only a parameter naming it'
+  | 'left in place by the update'
+  | 'replaced and retained';
+const WAITS = ['deleted', 'updated', 'deleted, and a kept parameter names it'] as const;
+const STANDS = [
+  'not at all',
+  'still recorded elsewhere',
+  'only a parameter naming it',
+  'left in place by the update',
+  'replaced and retained',
+] as const;
+const PARAMETER = 'AWS::SSM::Parameter';
 type Loop = 'deploy' | 'rollback' | 'replaced copy';
 const LOOPS: Loop[] = ['deploy', 'rollback', 'replaced copy'];
 
@@ -125,13 +157,19 @@ const record = (resourceType: string, physicalId: string, properties = {}): Reso
 let releasedAt = Infinity;
 let sends = 0;
 
-function providerFor(held: Held): ResourceProvider {
+function providerFor(held: Held, oldRetained = false): ResourceProvider {
   return {
-    update: async (_id: string, physicalId: string) => ({ physicalId, wasReplaced: false }),
+    update: async (_id: string, physicalId: string) => ({
+      physicalId,
+      wasReplaced: oldRetained,
+      ...(oldRetained && { oldRetained }),
+    }),
     delete: async (_id: string, physicalId: string) => {
       if (physicalId !== held.physicalId) return undefined;
       sends++;
-      if (Date.now() < releasedAt) throw new Error(held.refusal);
+      if (Date.now() < releasedAt) {
+        throw new ProvisioningError(held.refusal, held.type, 'Held', physicalId, new Error('AWS'));
+      }
       return undefined;
     },
   } as unknown as ResourceProvider;
@@ -154,19 +192,31 @@ async function runLoop(
   loop: Loop,
   held: Held,
   letGo: LetGo,
-  stop: () => boolean = () => false
+  stop: () => boolean = () => false,
+  judge?: Parameters<typeof retryWhileInUse>[2]
 ): Promise<unknown> {
-  const provider = providerFor(held);
+  const provider = providerFor(held, letGo === 'replaced and retained');
   const records: Record<string, ResourceState> = {};
   if (letGo === 'still recorded elsewhere') {
     records['Other'] = record(LISTENER, `${LISTENER_ARN}-other`, held.listener);
   }
+  if (letGo === 'deleted, and a kept parameter names it') {
+    records['Kept'] = record(PARAMETER, 'kept', held.listener);
+  }
   const view = { live: () => Object.entries(records), survivors: () => Object.entries(records) };
   return withStackRecords(view, async () => {
     const listener = record(LISTENER, LISTENER_ARN, held.listener);
-    if (letGo === 'updated') {
+    const desired = {
+      updated: held.changed,
+      'left in place by the update': { Protocol: 'TLS' },
+      'replaced and retained': held.changed,
+    }[letGo as string];
+    if (desired !== undefined) {
       const updates = updateLeavingSharedIds(provider);
-      await updates.update('Listener', LISTENER_ARN, LISTENER, { Port: 443 }, held.listener);
+      await updates.update('Listener', LISTENER_ARN, LISTENER, desired, held.listener);
+    } else if (letGo === 'only a parameter naming it') {
+      const deletes = leavingSharedIds(provider, record(PARAMETER, 'p', held.listener));
+      await deletes.delete('Parameter', 'p', PARAMETER, held.listener);
     } else if (letGo !== 'not at all') {
       const deletes = leavingSharedIds(provider, listener);
       await deletes.delete('Listener', LISTENER_ARN, LISTENER, held.listener);
@@ -176,7 +226,7 @@ async function runLoop(
       const deletes = leavingSharedIds(provider, copy);
       return deletes.delete('Held', held.physicalId, held.type, {});
     };
-    if (loop === 'replaced copy') return retryWhileInUse(send, stop);
+    if (loop === 'replaced copy') return retryWhileInUse(send, stop, judge);
     if (loop === 'rollback') {
       return deleteWithRollbackRetry(provider, send, 'Held', {
         logger: { debug() {}, info() {}, warn() {}, error() {} } as never,
@@ -235,8 +285,8 @@ it('every wording has one verdict on waiting for minutes', () => {
 
 describe.each(LOOPS)('the %s delete loop', (loop) => {
   describe.each(HELD)('%s', (_name, held) => {
-    it.each(['deleted', 'updated'] as const)(
-      'waits out a listener this run %s, whenever AWS lets go within the budget',
+    it.each(WAITS)(
+      'waits out a listener the run let go (%s), whenever AWS lets go within the budget',
       async (letGo) => {
         for (const seconds of [1, 14, 25, 48, 120, 296, 570]) {
           resetLetGoForTests();
@@ -244,11 +294,12 @@ describe.each(LOOPS)('the %s delete loop', (loop) => {
           const { seconds: took, error } = await timed(() => runLoop(loop, held, letGo));
           expect(error, `${seconds}s`).toBeUndefined();
           expect(took).toBeLessThan(seconds + 21);
+          expect(took).toBeGreaterThanOrEqual(seconds);
         }
       }
     );
 
-    it.each(['not at all', 'still recorded elsewhere'] as const)(
+    it.each(STANDS)(
       'reports a standing hold after the short budget when the run let go %s',
       async (letGo) => {
         const { seconds, error } = await timed(() => runLoop(loop, held, letGo));
@@ -316,7 +367,106 @@ describe.each(LOOPS)('the %s delete loop', (loop) => {
   });
 });
 
+it.each(HELD.slice(1))('%s: a listener that leaves TLS lets go of it', async (_name, held) => {
+  for (const [desired, waits] of [
+    [{ Protocol: 'TCP' }, true],
+    [{ Protocol: 'TLS' }, false],
+  ] as const) {
+    resetLetGoForTests();
+    releaseAfter(296);
+    const provider = providerFor(held);
+    const { error } = await timed(async () => {
+      const updates = updateLeavingSharedIds(provider);
+      await updates.update('Listener', LISTENER_ARN, LISTENER, desired, held.listener);
+      const deletes = leavingSharedIds(provider, record(held.type, held.physicalId));
+      await deletes.delete('Held', held.physicalId, held.type, {});
+    });
+    expect(error === undefined, desired.Protocol).toBe(waits);
+  }
+});
+
+it('a name taken again during the wait is never deleted', async () => {
+  releaseAfter(100);
+  const takenAt = Date.now() + 60_000;
+  const { error } = await timed(() =>
+    runLoop('replaced copy', IAM_CERTIFICATE, 'deleted', undefined, async () =>
+      Date.now() < takenAt ? 'ours' : { notOurs: 'creation time' }
+    )
+  );
+  expect((error as Error).message).toBe(IAM_CERTIFICATE.refusal);
+  const sent = sends;
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(sends).toBe(sent);
+});
+
+describe('`replayRollback`', () => {
+  const replay = async (
+    held: Held,
+    listenerOp: 'CREATE' | 'UPDATE'
+  ): Promise<Record<string, ResourceState>> => {
+    const provider = providerFor(held);
+    const logger = { debug() {}, info() {}, warn() {}, error() {}, setLevel() {}, child: () => logger };
+    const old = record(LISTENER, LISTENER_ARN, held.changed);
+    const state: Record<string, ResourceState> = {
+      Held: record(held.type, held.physicalId),
+      Listener: { ...record(LISTENER, LISTENER_ARN, held.listener), dependencies: ['Held'] },
+    };
+    const completed = [
+      {
+        logicalId: 'Held',
+        changeType: 'CREATE',
+        resourceType: held.type,
+        provisionedBy: 'sdk',
+        physicalId: held.physicalId,
+        properties: {},
+      },
+      {
+        logicalId: 'Listener',
+        changeType: listenerOp,
+        resourceType: LISTENER,
+        provisionedBy: 'sdk',
+        physicalId: LISTENER_ARN,
+        properties: held.listener,
+        ...(listenerOp === 'UPDATE' && { previousState: old, oldResourceRetained: false }),
+      },
+    ] as unknown as CompletedOperation[];
+    const { failures } = await replayRollback(completed, state, 'S', {
+      region: 'us-east-2',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+        getProvider: () => provider,
+      },
+    } as unknown as RollbackExecutorContext);
+    if (failures > 0) throw new Error('rollback failed');
+    return state;
+  };
+
+  describe.each(HELD)('%s', (_name, held) => {
+    it.each(['CREATE', 'UPDATE'] as const)(
+      'goes once the listener whose %s it reverts lets go',
+      async (listenerOp) => {
+        vi.useRealTimers();
+        releasedAt = 0;
+        await replay(held, listenerOp);
+        vi.useFakeTimers();
+        resetLetGoForTests();
+        sends = 0;
+        releaseAfter(296);
+        let left: Record<string, ResourceState> = {};
+        const { error } = await timed(async () => {
+          left = await replay(held, listenerOp);
+        });
+        expect(error).toBeUndefined();
+        expect(sends).toBeGreaterThan(5);
+        expect(Object.keys(left)).toEqual(listenerOp === 'CREATE' ? [] : ['Listener']);
+      }
+    );
+  });
+});
+
 describe('`cdkd destroy`', () => {
+  let stateDeleted = 0;
   const destroy = async (held: Held): Promise<void> => {
     const state = {
       version: 15,
@@ -333,7 +483,7 @@ describe('`cdkd destroy`', () => {
       stateBackend: {
         saveState: async () => '"etag"',
         loadCreateTokenLedger: async () => null,
-        deleteState: async () => undefined,
+        deleteState: async () => void stateDeleted++,
         getState: async () => ({ state, etag: 'e' }),
         listStacks: async () => [],
       },
@@ -357,8 +507,11 @@ describe('`cdkd destroy`', () => {
     for (const seconds of [25, 296]) {
       resetLetGoForTests();
       releaseAfter(seconds);
+      sends = stateDeleted = 0;
       const { seconds: took, error } = await timed(() => destroy(held));
       expect(error, `${seconds}s`).toBeUndefined();
+      expect(sends).toBeGreaterThan(1);
+      expect(stateDeleted).toBe(1);
       expect(took).toBeLessThan(seconds + 25);
     }
   });
