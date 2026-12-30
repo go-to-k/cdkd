@@ -748,7 +748,8 @@ stays drift, except where AWS then holds what the template says. An unfinished
 deploy leaves two gaps: a change at a listener only it added, and a detach that
 puts a listener back to what it held before that deploy. None of this
 applies to a load balancer whose policies hold a mask or a dynamic reference
-(`hasHiddenPolicy`): it is saved and compared as any other list. Which other types read one value at two properties is mostly
+(`hasHiddenPolicy`): it is saved and compared as any other list. A deploy that
+resolved the reference has its value, so it can still record what it attached. Which other types read one value at two properties is mostly
 unmeasured: `scripts/mirrored-values-unmeasured-baseline.txt` lists the candidates.
 
 `--revert` on a Cloud Control routed record sends the template's value at
