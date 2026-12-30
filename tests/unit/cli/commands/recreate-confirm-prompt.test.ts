@@ -164,14 +164,14 @@ describe('promptRecreateConfirm (#649)', () => {
     expect(warnLines).not.toContain('**DATA LOSS** OtherFn');
   });
 
-  it.each(['unreviewed', null] as const)('distinguishes an unreviewed replacement from measured loss or a skipped probe (%s)', async (statefulReason) => {
+  it.each(['possible', null] as const)('distinguishes a possible loss from measured loss or a skipped probe (%s)', async (statefulReason) => {
     readlineQuestion.mockResolvedValueOnce('y');
     await promptRecreateConfirm({
       stackName: 'S',
       targets: [target({ logicalId: 'Topic', resourceType: 'AWS::SNS::Topic', statefulReason })],
       replacedReaders: [{
         logicalId: 'Reader', resourceType: 'AWS::SNS::Subscription', reads: 'Topic',
-        properties: ['TopicArn'], statefulReason: 'unreviewed',
+        properties: ['TopicArn'], statefulReason: 'possible',
       }],
       yes: false,
       forceStatefulRecreation: true,

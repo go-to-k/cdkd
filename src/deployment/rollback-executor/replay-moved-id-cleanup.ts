@@ -33,9 +33,13 @@ import { isCustomResourceType } from '../../provisioning/custom-resource-secure-
 import { EQUAL_ID_HOOK_TYPES, equalIdScopeBag } from '../type-change-guard.js';
 import { mayNameCopy, namesCopy, provesCopy, type CopyRef } from './registry-identity.js';
 import { attemptReader, depsOf, isCopy, movedIdReaders } from './moved-id-readers.js';
+import { recordedNow } from './left-live-copies.js';
+export { leftLiveCopiesOf } from './left-live-copies.js';
 import { attemptCopy, attemptHolds, attemptReadsReader, attemptSpells } from './attempt-reads.js';
 
 export { attemptReader, movedIdReaders } from './moved-id-readers.js';
+import { aliasesOf } from './copy-aliases.js';
+export { aliasesOf } from './copy-aliases.js';
 
 export interface MovedIdCleanup {
   readonly logicalId: string;
@@ -77,6 +81,15 @@ export interface LeftLiveReader {
    * CloudFormation does not.
    */
   byPolicy?: true;
+  /**
+   * A template's policy (`Retain`, `Snapshot`) kept it, whatever else a note says: the journal
+   * records it as its rollback ends (`leftLiveCopiesOf`). `--orphan` is the command's, not this.
+   */
+  retained?: true;
+  /** A completed op's step kept it so: no journaled op re-derives it, so each state save saves it. */
+  stepKept?: true;
+  /** A kept failed create no record names: what its op journaled it reads (`reads`), or unknown. */
+  keptReads?: readonly string[] | 'unknown';
   /** A new copy whose deferred delete has not been decided yet: it holds only until then. */
   waiting?: true;
   /**
@@ -240,33 +253,15 @@ export function noteLeftLiveCopy(
   queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'>,
   logicalId: string,
   record: ResourceState,
-  how: 'policy' | 'unrecorded'
+  how: 'policy' | 'orphan' | 'unrecorded'
 ): void {
   noteLeftLive(queue.leftLiveReaders, [
-    { logicalId, record, ...(how === 'policy' && { byPolicy: true as const }) },
-  ]);
-}
-
-/** The logical ids naming the target's resource: its own, and any whose record, entry or row may. */
-export function aliasesOf(
-  queue: Pick<MovedIdCleanupQueue, 'leftLiveReaders'> &
-    Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
-  target: CopyRef & { readonly logicalId: string }
-): Set<string> {
-  // A custom resource's id is its handler's to mint, per logical id as it likes: another logical
-  // id answering the same one is no evidence it is the same resource.
-  if (isCustomResourceType(target.resourceType)) return new Set([target.logicalId]);
-  return new Set([
-    target.logicalId,
-    ...Object.entries(queue.records ?? {})
-      .filter(([, record]) => mayNameCopy(record, target))
-      .map(([id]) => id),
-    ...queue.leftLiveReaders
-      .filter((r) => isCopy(r) && mayNameCopy(r.record, target))
-      .map((r) => r.logicalId),
-    ...(queue.listedCopies?.() ?? [])
-      .filter((row) => mayNameCopy(row.state, target))
-      .map((row) => row.logicalId),
+    {
+      logicalId,
+      record,
+      ...(how !== 'unrecorded' && { byPolicy: true as const }),
+      ...(how === 'policy' && { retained: true as const, stepKept: true as const }),
+    },
   ]);
 }
 
@@ -371,6 +366,8 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
         same.byPolicy = true;
       }
       if (reader.byPolicy !== true && reader.seeded !== true) delete same.byPolicy;
+      if (reader.retained === true) same.retained = true;
+      if (reader.stepKept === true) same.stepKept = true;
       if (reader.readsUnknown === true) same.readsUnknown = true;
       const namesNone = (same.namesNone ?? []).filter((c) =>
         (reader.namesNone ?? []).some((d) => provesCopy(d, c))
@@ -380,6 +377,9 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
       const deps = depsOf(reader.record).filter((d) => !depsOf(same.record).includes(d));
       if (deps.length > 0) {
         same.record = { ...same.record, dependencies: [...depsOf(same.record), ...deps] };
+      }
+      if (reader.keptReads !== undefined && same.keptReads === undefined) {
+        same.keptReads = reader.keptReads;
       }
       if (reader.waiting === true) same.waiting = true;
       else if (reader.seeded !== true) {
@@ -392,28 +392,6 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
     seen.add(key(reader));
     leftLive.push(reader);
   }
-}
-
-/**
- * Whether a record of the replay, or a listed row, of the copy's own logical id names its resource
- * now: another logical id's record of the same resource says nothing of what this copy reads.
- */
-function recordedNow(
-  queue: Partial<Pick<MovedIdCleanupQueue, 'records' | 'listedCopies'>>,
-  r: LeftLiveReader
-): boolean {
-  const records = queue.records ?? {};
-  // The record must carry the copy's reads too: a record of the copy it replaced under the same
-  // name (a delete-first replacement) says nothing of what the new one reads.
-  const covers = (record: ResourceState | undefined): boolean =>
-    r.readsUnknown !== true &&
-    record !== undefined &&
-    namesCopy(record, r.record) &&
-    depsOf(r.record).every((d) => depsOf(record).includes(d));
-  return (
-    (Object.hasOwn(records, r.logicalId) && covers(records[r.logicalId])) ||
-    (queue.listedCopies?.() ?? []).some((row) => row.logicalId === r.logicalId && covers(row.state))
-  );
 }
 
 /** The registry's entries that hold now: an attempt or a saved read, or a copy no record names. */
@@ -446,7 +424,21 @@ export function noteRetainedCreate(
   noteLeftLive(leftLive, [
     ...(kept === undefined
       ? []
-      : [{ logicalId: op.logicalId, record: kept, byPolicy: true as const }]),
+      : [
+          {
+            logicalId: op.logicalId,
+            record: kept,
+            byPolicy: true as const,
+            retained: true as const,
+            ...(record === undefined && {
+              keptReads:
+                Array.isArray(op.reads) &&
+                op.reads.every((id) => typeof id === 'string' && id !== '')
+                  ? op.reads
+                  : ('unknown' as const),
+            }),
+          },
+        ]),
     ...(attempt === undefined ? [] : [attempt]),
   ]);
 }

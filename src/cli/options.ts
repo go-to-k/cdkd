@@ -191,7 +191,7 @@ export const forceStatefulRecreationOption = new Option(
   'Deprecated: removed in v1.0.0, which replaces a resource without a flag where it can ' +
     'create the new one first. ' +
     'Accept possible data loss on replacement. Required for stateful types ' +
-    'and unreviewed types with create-only properties on the ' +
+    'and types that may hold what the template does not on the ' +
     '--recreate-via-cc-api / --recreate-via-sdk-provider pre-flight, with ' +
     '--replace, AND on the paths a plain deploy reaches with no flag: a ' +
     'template immutable-property change, and an in-place update the ' +
@@ -215,7 +215,7 @@ export const replaceOption = new Option(
     'immutable property changed and AWS exposes no update API for it (e.g. Lambda LayerVersion ' +
     'content, EFS AccessPoint, ECS TaskDefinition, ApiGatewayV2 immutable fields). Without this ' +
     'flag such a change fails the deploy. Stateful types (RDS / DynamoDB / EFS / any S3 bucket / ' +
-    'any Logs log group / etc.) and unreviewed types ALSO require --force-stateful-recreation since the replacement ' +
+    'any Logs log group / etc.) and types that may hold what the template does not ALSO require --force-stateful-recreation since the replacement ' +
     'is a data-losing DELETE + CREATE — mid-deploy neither emptiness probe can run, so both ' +
     'conditional types count as stateful there.'
 ).default(false);

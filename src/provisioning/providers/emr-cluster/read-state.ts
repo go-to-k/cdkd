@@ -296,6 +296,17 @@ export async function readUnsettled(
   return out;
 }
 
+/** EMR refuses to hold both policies, so this refusal of the read says there is no managed one. */
+function provesNoManagedScalingPolicy(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    err.name === 'ValidationException' &&
+    /^Managed scaling not available for clusters with existing auto scaling policies\.?$/i.test(
+      err.message.trim()
+    )
+  );
+}
+
 /**
  * Emit an unset undeclared policy as no key, never `{}`: drift never compares a key captured
  * empty.
@@ -339,7 +350,13 @@ async function readDeclaredPolicies(
       ? readOne('ManagedScalingPolicy', 'GetManagedScalingPolicy', wanted.managedScaling, () =>
           this.getClient()
             .send(new GetManagedScalingPolicyCommand({ ClusterId: clusterId }))
-            .then((resp) => resp.ManagedScalingPolicy)
+            .then(
+              (resp) => resp.ManagedScalingPolicy,
+              (err: unknown) => {
+                if (provesNoManagedScalingPolicy(err)) return undefined;
+                throw err;
+              }
+            )
         )
       : Promise.resolve(undefined),
   ]);

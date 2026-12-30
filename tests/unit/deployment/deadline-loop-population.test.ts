@@ -232,6 +232,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the resend of the route settings a drift revert just deleted',
   },
+  'src/deployment/dependent-release-wait.ts': {
+    count: 1,
+    reason: 'the resend after deadlineRetrySleep, which ends the loop at the deadline',
+  },
   'src/deployment/deploy-engine/create-over-leftover.ts': {
     count: 1,
     reason: 'the resend after sleepWithinDeadline, which ends the loop at the deadline',
@@ -334,6 +338,8 @@ const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> 
 
 const RETRACT_WITHOUT_KEEP_GOING: Record<string, string> = {
   'src/provisioning/created-resource-sink.ts': 'defines it',
+  'src/provisioning/providers/custom-resource/failed-create-id.ts':
+    'no cleanup: AWS refused the request, so the handler never ran',
   'src/provisioning/providers/rds-dbproxy-targetgroup-provider.ts':
     'retireRegistrationAfterFailedCreate, whose every caller (rds-dbproxy-targetgroup/create.ts) wraps it',
 };

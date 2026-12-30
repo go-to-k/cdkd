@@ -18,7 +18,6 @@ import {
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import { orphanReaders } from '../../../deployment/rollback-executor/plan.js';
-import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import {
   dropHeldSuperseded,
   supersededResourcesOf,
@@ -33,8 +32,6 @@ import {
   planRollback,
   planFailedOps,
   recheckFailedPlan,
-  type RollbackPlanItem,
-  type FailedOpPlanItem,
 } from '../../../deployment/rollback-executor.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
@@ -44,8 +41,8 @@ import { asIsMessage, isPasteableIdent, safeMsg } from '../../../utils/display-s
 import type { StateSetup } from '../state.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type {
+  LeftLiveReaderCopy,
   RollbackJournal,
-  RollbackJournalSegment,
   RestoredRecords,
 } from '../../../types/rollback-journal.js';
 import {
@@ -65,7 +62,9 @@ import { PlanWalk, silentLogger } from './preview-walk.js';
 import {
   applyFailedPlanToPreview,
   applyPlanToPreview,
-  planItemWillBeRefused,
+  mayYetSettle,
+  plannedFailure,
+  proofsInDoubt,
 } from './preview-apply.js';
 
 export {
@@ -90,9 +89,10 @@ import {
 import {
   newerReaderHit,
   newerReaderRefusal,
+  copiesBeside,
+  newerRetainedCreates,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
-  revertMayMoveRevision,
   loadNewerSegmentMoves,
   loadSegmentMoves,
   replayMovesOf,
@@ -151,6 +151,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
   // The op ids each pop carries onto the next older segment.
   let popped = NOTHING_NEWER;
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
+  // Before any restore: the record of a newer replacement's new copy carries its policy.
+  const planAtStart = structuredClone(planStateView);
   const journalOps = journal.segments.flatMap((segment) => segment.operations);
   // The run's listed copies, which a reversal that keeps its new copy adds to.
   // As `recordsToReplay` before the run's first step: a copy a record holds is no longer listed.
@@ -193,7 +195,19 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       journal.segments.slice(s + 1),
       planStateView
     );
-    const hitBy = (ids: ReadonlySet<string>) =>
+    // What a newer segment's run keeps by policy is known only then.
+    const mayLeave = newerRetainedCreates(
+      journal.segments.slice(s + 1).map((n) => ({
+        operations: n.operations,
+        failedOperations: failedOpsToReplay(
+          n.failedOperations ?? [],
+          options.revertFailed === true,
+          orphanLogicalIds
+        ),
+      })),
+      [planAtStart, planStateView]
+    );
+    const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
       newerReaderHit({
         operations: completedOps.replay,
         failedOperations: failedToReplay,
@@ -202,11 +216,15 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         orphanLogicalIds,
         moves,
         orphanedReaders,
+        ...copiesBeside(undefined, journal, segment, kept),
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
     // The run strips a failed op its revert lands before the pop, so what it wrote may be newer.
-    const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure, ...popped.failed]));
+    const newerHit =
+      sureHit ??
+      hitBy(newerIds, mayLeave) ??
+      hitBy(new Set([...newerIds, ...unsure, ...popped.failed]), mayLeave);
     // A move may change what this segment's ops or a newer segment's resources read, and rewrite a
     // record a proof names, so the check's verdict is the run's: show it as possible, and from here
     // every op's worst case.
@@ -221,7 +239,10 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     const mainStops =
       sureHit !== undefined &&
       !mainUndecided &&
-      !mayYetSettle(planStateView, sureHit.reader, options.revertFailed ? popped.failed : []);
+      !(
+        sureHit.copy === undefined &&
+        mayYetSettle(planStateView, sureHit.reader, options.revertFailed ? popped.failed : [])
+      );
     if (newerHit !== undefined) {
       const refusal = newerReaderRefusal(
         newerHit,
@@ -463,25 +484,6 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
   }
 }
 
-/** An item the run counts as a failure, which keeps its segment journaled. */
-function plannedFailure(
-  item: RollbackPlanItem | FailedOpPlanItem,
-  skipFinalSnapshot: boolean,
-  properties: Record<string, unknown> | undefined
-): boolean {
-  return (
-    item.action.startsWith('refuse-') ||
-    ((item.action === 'delete-with-final-snapshot' ||
-      item.action === 'delete-failed-create-with-final-snapshot') &&
-      planItemWillBeRefused(
-        item.op.resourceType,
-        item.effectiveProvisionedBy,
-        skipFinalSnapshot,
-        properties
-      ))
-  );
-}
-
 /** The children whose plan met a row decided at run time. */
 const CHILD_UNDECIDED = new WeakSet<RevisionMoves>();
 /** By child, the re-points its revert may send, carried across parent segments as its moves are. */
@@ -511,50 +513,6 @@ function rowsAtStart(
   const host = { supersededResources: [...(rows ?? [])] };
   dropHeldSuperseded(host, records);
   return supersededResourcesOf(host);
-}
-
-/** The run's revert may settle what the plan still shows as unsettled, and then prove it. */
-const mayYetSettle = (
-  view: Readonly<Record<string, ResourceState>>,
-  id: string,
-  /** The failed updates the run reverts first, which then void no proof. */
-  reverted: Iterable<string>
-): boolean =>
-  [...reverted].includes(id) ||
-  (Object.hasOwn(view, id) && (view[id]!.unsettledProperties ?? []).length > 0);
-
-/**
- * The proven ids whose record the run may write again: a planned segment moves one it depends on to
- * another copy or revision, or its own handler may answer another id. Known only once that ran.
- */
-function proofsInDoubt(
-  proofs: RestoredRecords,
-  planned: readonly RollbackJournalSegment[],
-  view: Readonly<Record<string, ResourceState>>
-): ReadonlySet<string> {
-  const reverted = planned
-    .flatMap((segment) => segment.operations)
-    .filter((op) => op.previousState);
-  const handled = new Set(
-    reverted.filter((op) => isCustomResourceType(op.resourceType)).map((op) => op.logicalId)
-  );
-  const moved = new Set([
-    ...handled,
-    ...reverted
-      .filter((op) => op.previousState!.physicalId !== op.physicalId || revertMayMoveRevision(op))
-      .map((op) => op.logicalId),
-    ...planned
-      .flatMap((segment) => segment.failedOperations ?? [])
-      .filter((op) => op.replacementAttempt !== undefined)
-      .map((op) => op.logicalId),
-  ]);
-  return new Set(
-    Object.keys(proofs).filter(
-      (id) =>
-        handled.has(id) ||
-        (Object.hasOwn(view, id) ? (view[id]!.dependencies ?? []) : []).some((on) => moved.has(on))
-    )
-  );
 }
 
 /** By child, what each segment this preview already planned (by timestamp) puts back. */
@@ -717,7 +675,7 @@ async function previewChildPass(
         newer,
         view
       );
-      const hitBy = (ids: ReadonlySet<string>) =>
+      const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
         newerReaderHit({
           operations: childOps.replay,
           failedOperations: failed.replay.get(segments[s]!) ?? [],
@@ -725,13 +683,24 @@ async function previewChildPass(
           newerIds: ids,
           orphanLogicalIds: new Set(),
           moves: revisionMoves,
+          ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept),
         });
       const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
         planned.get(newer.timestamp)
       );
+      const mayLeave = newerRetainedCreates(
+        newer.map((n) => ({
+          operations: n.operations,
+          failedOperations: failed.replay.get(n) ?? [],
+        })),
+        [childState.state.resources, view]
+      );
       const sureHit = hitBy(newerIds);
       const doubted = childDoubts(journal?.segments ?? [], segments[s]!, planned);
-      const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure, ...doubted]));
+      const newerHit =
+        sureHit ??
+        hitBy(newerIds, mayLeave) ??
+        hitBy(new Set([...newerIds, ...unsure, ...doubted]), mayLeave);
       let undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
       const revertedNow = (journal?.segments ?? [])
         .filter((segment) => planned.has(segment.timestamp))
@@ -750,7 +719,7 @@ async function previewChildPass(
           !undecided &&
           !moveDecides &&
           sureHit !== undefined &&
-          !mayYetSettle(view, newerHit.reader, revertedNow)
+          !(newerHit.copy === undefined && mayYetSettle(view, newerHit.reader, revertedNow))
         ) {
           lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;
@@ -760,7 +729,7 @@ async function previewChildPass(
         if (
           !walk.recording &&
           sureHit !== undefined &&
-          !mayYetSettle(view, sureHit.reader, revertedNow)
+          !(sureHit.copy === undefined && mayYetSettle(view, sureHit.reader, revertedNow))
         ) {
           CHILD_UNDECIDED.add(revisionMoves);
         }

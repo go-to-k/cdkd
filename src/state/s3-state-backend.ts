@@ -837,7 +837,7 @@ export class S3StateBackend {
     region: string,
     evidence: Parameters<typeof addRollbackJournalEvidence>[2],
     at?: { timestamp: number; runId?: string }
-  ): Promise<void> {
+  ): Promise<boolean | void> {
     return addRollbackJournalEvidence.call(this, stack, region, evidence, at);
   }
 
@@ -847,9 +847,11 @@ export class S3StateBackend {
     moves?: RestoredMoves,
     secrets?: Iterable<string>,
     held?: HeldCopies,
-    restored?: RestoredRecords
+    restored?: RestoredRecords,
+    copies?: Parameters<typeof popRollbackJournalSegment>[6]
   ): Promise<number> {
-    return popRollbackJournalSegment.call(this, stack, region, moves, secrets, held, restored);
+    const left = [held, restored, copies] as const;
+    return popRollbackJournalSegment.call(this, stack, region, moves, secrets, ...left);
   }
 
   markRollbackJournalSuperseded(

@@ -256,6 +256,7 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
         unsettledMarks: new Map(),
         attemptedResolvedProps: new Map(),
         replacementRun: {
+          sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
           oldDeletedBeforeCreate: new Set(),
@@ -379,6 +380,7 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
         unsettledMarks: new Map(),
         attemptedResolvedProps: new Map(),
         replacementRun: {
+          sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
           oldDeletedBeforeCreate: new Set(),

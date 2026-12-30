@@ -9126,6 +9126,7 @@
           "literal"
         ],
         "listener-cert-vgw-propagation": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -9249,6 +9250,7 @@
           "l1"
         ],
         "listener-cert-vgw-propagation": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -9323,6 +9325,7 @@
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
+        "listener-cert-vgw-propagation",
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -9369,6 +9372,9 @@
         "import-migrate-cfn-drift": [
           "l1",
           "literal"
+        ],
+        "listener-cert-vgw-propagation": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l1",
@@ -10440,6 +10446,7 @@
         "iam-sibling-managed-policy-drift",
         "identical-create-rename",
         "imagebuilder-infra-update",
+        "immutable-type-planned-replacement",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -10540,6 +10547,7 @@
         "sgw-file-share-encryption-removal",
         "sns-sqs-event",
         "ssm-generated-name-grant",
+        "stateless-replacements",
         "stepfunctions-logging",
         "stepfunctions-s3-definition",
         "stream-delete-redeploy",
@@ -10927,6 +10935,9 @@
         "imagebuilder-infra-update": [
           "l2"
         ],
+        "immutable-type-planned-replacement": [
+          "l2"
+        ],
         "import-attribute-readback": [
           "l2"
         ],
@@ -11251,6 +11262,9 @@
         ],
         "ssm-generated-name-grant": [
           "literal"
+        ],
+        "stateless-replacements": [
+          "l2"
         ],
         "stepfunctions-logging": [
           "l2"
@@ -11974,6 +11988,7 @@
         "cross-stack-early-delete-consumer",
         "cross-stack-export-in-use",
         "cross-stack-replace-consumer-rollback",
+        "custom-resource-failed-create",
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-masked-service-token",
@@ -11983,6 +11998,7 @@
         "custom-resource-physid-replace",
         "custom-resource-provider",
         "custom-resource-resolved-secret",
+        "custom-resource-response-wait",
         "custom-resource-service-token-change",
         "custom-resource-url-expiry",
         "data-pipeline",
@@ -12238,6 +12254,9 @@
           "l2",
           "literal"
         ],
+        "custom-resource-failed-create": [
+          "l2"
+        ],
         "custom-resource-getatt-data": [
           "l2"
         ],
@@ -12269,6 +12288,9 @@
         "custom-resource-resolved-secret": [
           "l2",
           "literal"
+        ],
+        "custom-resource-response-wait": [
+          "l2"
         ],
         "custom-resource-service-token-change": [
           "l2",
@@ -14817,6 +14839,7 @@
         "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
+        "custom-resource-response-wait",
         "deep-getatt-chains",
         "deployment-events",
         "diff-cross-stack-ssm",
@@ -14893,6 +14916,7 @@
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "state-destroy-consumer-order",
+        "stateless-replacements",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -14966,6 +14990,9 @@
         "cross-region-concurrent-stacks": [
           "l2",
           "literal"
+        ],
+        "custom-resource-response-wait": [
+          "l2"
         ],
         "deep-getatt-chains": [
           "l1"
@@ -15219,6 +15246,9 @@
         "state-destroy-consumer-order": [
           "l2"
         ],
+        "stateless-replacements": [
+          "l1"
+        ],
         "superseded-sg-destroy-order": [
           "l2",
           "literal"
@@ -15362,6 +15392,7 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
@@ -15684,6 +15715,9 @@
           "literal"
         ],
         "diff-superseded-old-copy": [
+          "l1"
+        ],
+        "dlm-lifecycle-policy": [
           "l1"
         ],
         "drift-cross-stack-writers": [
@@ -16361,6 +16395,7 @@
         "cross-stack-export-in-use",
         "cross-stack-references",
         "cross-stack-secret-import",
+        "custom-resource-failed-create",
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
@@ -16615,6 +16650,9 @@
         ],
         "cross-stack-secret-import": [
           "l1",
+          "l2"
+        ],
+        "custom-resource-failed-create": [
           "l2"
         ],
         "custom-resource-getatt-data": [
@@ -17866,6 +17904,7 @@
     "AWS::HealthImaging::Datastore",
     "AWS::IAM::GroupPolicy",
     "AWS::IAM::RolePolicy",
+    "AWS::IAM::ServerCertificate",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
     "AWS::IVS::AdConfiguration",
@@ -17895,6 +17934,8 @@
     "AWS::Lambda::CodeSigningConfig",
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
+    "AWS::Lex::Bot",
+    "AWS::Lex::BotVersion",
     "AWS::Lightsail::Disk",
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",

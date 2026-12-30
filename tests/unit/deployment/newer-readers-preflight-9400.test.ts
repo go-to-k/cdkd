@@ -439,6 +439,86 @@ describe("a nested child's plan runs the pre-flight too (#9400)", () => {
   });
 });
 
+describe("a nested child's plan reads the copies newer rollbacks left live (#9767)", () => {
+  const segment = (runId: string, timestamp: number, operations: unknown[], extra = {}) => ({
+    runId,
+    timestamp,
+    reason: 'nested-pending-parent',
+    initialDeploy: false,
+    operations,
+    ...extra,
+  });
+  const backendWith = (journal: Record<string, unknown>, resources: Record<string, unknown> = {}) => ({
+    getState: vi.fn(async () => ({
+      state: {
+        version: 10,
+        stackName: 'P~C',
+        region: 'us-east-1',
+        resources: { A: rec('a-1'), ...resources },
+        outputs: {},
+        lastModified: 0,
+      },
+    })),
+    loadRollbackJournal: vi.fn().mockResolvedValue(journal),
+  });
+  const actsOnA = segment('r1', 1, [op('A', { changeType: 'CREATE', physicalId: 'a-1' })]);
+  const preview = async (journal: Record<string, unknown>, resources: Record<string, unknown> = {}) =>
+    (
+      await previewNestedChildRevert(backendWith(journal, resources) as never, 'P~C', 'us-east-1', 'r1', false)
+    ).join('\n');
+
+  const kept = { logicalId: 'K', physicalId: 'k-2', resourceType: TYPE, reads: ['A'] };
+
+  it('refuses a segment whose delete a copy on it reads, as the run does', async () => {
+    const lines = await preview({
+      journalVersion: 2,
+      segments: [{ ...actsOnA, leftLiveCopies: [kept] }],
+    });
+    expect(lines).toContain('REFUSED: Not rolling back this journal segment: the copy of K at k-2');
+  });
+
+  it('refuses for certain a copy on it, though state shows its logical id unsettled', async () => {
+    const lines = await preview(
+      { journalVersion: 2, segments: [{ ...actsOnA, leftLiveCopies: [kept] }] },
+      { K: { ...rec('k-1'), unsettledProperties: ['DisplayName'] } }
+    );
+    expect(lines).toContain('    REFUSED: Not rolling back this journal segment: the copy of K at k-2');
+    expect(lines).not.toContain('May be REFUSED');
+  });
+
+  it('refuses nothing for a copy on an older segment, below this one', async () => {
+    const lines = await preview({
+      journalVersion: 2,
+      segments: [segment('r1', 0, [], { leftLiveCopies: [kept] }), actsOnA],
+    });
+    expect(lines).not.toContain('REFUSED');
+  });
+
+  it("marks a segment a newer segment's Retain failed create reads as maybe refused", async () => {
+    const failedCreate = {
+      logicalId: 'K',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      physicalId: 'k-2',
+      attemptedProperties: { DisplayName: 'k-2' },
+      deletionPolicy: 'Retain',
+      reads: ['A'],
+    };
+    const lines = await preview({
+      segments: [actsOnA, segment('r1', 2, [], { reason: 'no-rollback-failure', failedOperations: [failedCreate] })],
+    });
+    expect(lines).toContain('May be REFUSED at run time: Not rolling back this journal segment: the copy of K at k-2');
+  });
+  it("marks a segment a newer replacement's new copy UpdateReplacePolicy Retain may keep reads, from the record before its restore", async () => {
+    const replaceX = op('X', { physicalId: 'x-1', previousState: rec('x-0'), reads: ['A'] });
+    const lines = await preview(
+      { segments: [actsOnA, segment('r1', 2, [replaceX])] },
+      { X: rec('x-1', [], { updateReplacePolicy: 'Retain' }) }
+    );
+    expect(lines).toContain('May be REFUSED at run time: Not rolling back this journal segment: the copy of X at x-1');
+  });
+});
+
 describe("a nested child's plan reads the moves its revert would (#9400)", () => {
   it("owns a newer record through a segment's carried moves, as the run does", async () => {
     const segment = (runId: string, operations: unknown[], extra: Record<string, unknown> = {}) => ({

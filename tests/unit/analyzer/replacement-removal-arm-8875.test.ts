@@ -166,8 +166,8 @@ async function refusal(
 }
 
 describe('the stateful guard on each new rule', () => {
-  // A resolver rule holds no data of its own.
-  const STATELESS = new Set([RULE]);
+  // A resolver rule and a cluster endpoint hold no data of their own.
+  const STATELESS = new Set([RULE, ENDPOINT]);
 
   it.each(REPLACED)('%s: removing %s %j', async (type, key, value, rest) => {
     const before = { ...rest, [key]: value };
@@ -182,22 +182,16 @@ describe('the stateful guard on each new rule', () => {
     }
   });
 
-  it('a named endpoint is told to change its identifier, as CloudFormation asks', async () => {
-    const message = await refusal(ENDPOINT, { ...named, StaticMembers: ['i-1'] }, named);
-    expect(message).toContain('the template declares DBClusterEndpointIdentifier');
-    expect(message).toContain('To replace it, change DBClusterEndpointIdentifier as well');
-    expect(message).toContain('--force-stateful-recreation alone cannot replace it');
-    const renamed = { ...named, DBClusterEndpointIdentifier: 'ep2' };
-    const other = await refusal(ENDPOINT, { ...named, StaticMembers: ['i-1'] }, renamed);
-    expect(other).not.toContain('alone cannot replace it');
-  });
-
-  it('a kept knowledge base name is named in the refusal', async () => {
-    const KB = 'AWS::Wisdom::KnowledgeBase';
+  it('a kept knowledge base name is named in the refusal, as CloudFormation asks', async () => {
     const kept = { Name: 'kb', KnowledgeBaseType: 'MANAGED' };
-    const message = await refusal(KB, { ...kept, VectorIngestionConfiguration: { ChunkingConfiguration: {} } }, kept);
+    const before = { ...kept, VectorIngestionConfiguration: { ChunkingConfiguration: {} } };
+    const message = await refusal(KB, before, kept);
     expect(message).toContain('the template declares Name');
     expect(message).toContain('To replace it, change Name as well');
+    expect(message).toContain('--force-stateful-recreation alone cannot replace it');
+    const renamed = await refusal(KB, before, { ...kept, Name: 'kb2' });
+    expect(renamed).toContain('--force-stateful-recreation');
+    expect(renamed).not.toContain('alone cannot replace it');
   });
 
   it('an endpoint has no generated name: its identifier is required', () => {

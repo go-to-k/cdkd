@@ -1323,6 +1323,11 @@
       ]
     },
     {
+      "name": "custom-resource-failed-create",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "custom-resource-getatt-data",
       "annotated": true,
       "scenarios": [
@@ -1377,6 +1382,11 @@
       "scenarios": [
         "dynamic-reference-resolution"
       ]
+    },
+    {
+      "name": "custom-resource-response-wait",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "custom-resource-service-token-change",
@@ -4650,6 +4660,11 @@
       "scenarios": []
     },
     {
+      "name": "stateless-replacements",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "stepfunctions",
       "annotated": true,
       "scenarios": []
@@ -5817,10 +5832,12 @@
     "cross-stack-early-delete-consumer",
     "cross-stack-export-in-use",
     "cross-stack-replace-consumer-rollback",
+    "custom-resource-failed-create",
     "custom-resource-noecho-answer",
     "custom-resource-noecho-nested",
     "custom-resource-payload-types",
     "custom-resource-physid-replace",
+    "custom-resource-response-wait",
     "custom-resource-service-token-change",
     "custom-resource-url-expiry",
     "customer-profiles-intent-definition",
@@ -6223,6 +6240,7 @@
     "stage-assets",
     "state-bucket-kms",
     "state-destroy-consumer-order",
+    "stateless-replacements",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",

@@ -348,6 +348,7 @@ const MARK_SITES: Readonly<Record<string, readonly string[]>> = {
   'provisioning/providers/codecommit-repository/create.ts': STOPS,
   'provisioning/providers/cognito/create.ts': STOPS,
   'provisioning/providers/connect-instance-provider.ts': ['AWS::Connect::Instance'],
+  'provisioning/providers/custom-resource/create-update.ts': STOPS,
   'provisioning/providers/docdb/cluster-create.ts': STOPS,
   'provisioning/providers/docdb/instance.ts': STOPS,
   'provisioning/providers/dynamodb-globaltable/create-commit.ts': STOPS,

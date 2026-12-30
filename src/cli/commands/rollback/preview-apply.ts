@@ -5,6 +5,9 @@ import {
   type FailedOpPlanItem,
 } from '../../../deployment/rollback-executor.js';
 import type { ResourceState } from '../../../types/state.js';
+import type { RestoredRecords, RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import { revertMayMoveRevision } from '../../../deployment/rollback-executor/revision-readers.js';
+import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import { plannedFinalSnapshotRefused } from '../../../provisioning/final-snapshot.js';
 
 /**
@@ -104,4 +107,67 @@ export function applyFailedPlanToPreview(
         break;
     }
   }
+}
+
+/** An item the run counts as a failure, which keeps its segment journaled. */
+export function plannedFailure(
+  item: RollbackPlanItem | FailedOpPlanItem,
+  skipFinalSnapshot: boolean,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  return (
+    item.action.startsWith('refuse-') ||
+    ((item.action === 'delete-with-final-snapshot' ||
+      item.action === 'delete-failed-create-with-final-snapshot') &&
+      planItemWillBeRefused(
+        item.op.resourceType,
+        item.effectiveProvisionedBy,
+        skipFinalSnapshot,
+        properties
+      ))
+  );
+}
+
+/** The run's revert may settle what the plan still shows as unsettled, and then prove it. */
+export const mayYetSettle = (
+  view: Readonly<Record<string, ResourceState>>,
+  id: string,
+  /** The failed updates the run reverts first, which then void no proof. */
+  reverted: Iterable<string>
+): boolean =>
+  [...reverted].includes(id) ||
+  (Object.hasOwn(view, id) && (view[id]!.unsettledProperties ?? []).length > 0);
+
+/**
+ * The proven ids whose record the run may write again: a planned segment moves one it depends on to
+ * another copy or revision, or its own handler may answer another id. Known only once that ran.
+ */
+export function proofsInDoubt(
+  proofs: RestoredRecords,
+  planned: readonly RollbackJournalSegment[],
+  view: Readonly<Record<string, ResourceState>>
+): ReadonlySet<string> {
+  const reverted = planned
+    .flatMap((segment) => segment.operations)
+    .filter((op) => op.previousState);
+  const handled = new Set(
+    reverted.filter((op) => isCustomResourceType(op.resourceType)).map((op) => op.logicalId)
+  );
+  const moved = new Set([
+    ...handled,
+    ...reverted
+      .filter((op) => op.previousState!.physicalId !== op.physicalId || revertMayMoveRevision(op))
+      .map((op) => op.logicalId),
+    ...planned
+      .flatMap((segment) => segment.failedOperations ?? [])
+      .filter((op) => op.replacementAttempt !== undefined)
+      .map((op) => op.logicalId),
+  ]);
+  return new Set(
+    Object.keys(proofs).filter(
+      (id) =>
+        handled.has(id) ||
+        (Object.hasOwn(view, id) ? (view[id]!.dependencies ?? []) : []).some((on) => moved.has(on))
+    )
+  );
 }
