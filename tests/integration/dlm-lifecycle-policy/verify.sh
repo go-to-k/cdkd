@@ -388,6 +388,7 @@ assert_multi_az_policy "${MULTI_AZ_POLICY_ID}" 12 "phase 2"
 echo "==> Phase 2a: a start time DLM chose again is no drift, one set by hand is (#9789)"
 PICKED_P2="$(times_of Picked)"
 echo "    DLM's start time: ${PICKED_P1} before the update of the description, ${PICKED_P2} after"
+[ "${PICKED_P1}" != "${PICKED_P2}" ] || { echo "FAIL: #9789 premise: DLM kept the start time over the update of the description (a chance match is about 1 in 1000; run again)" >&2; exit 1; }
 assert_picked_drift clean "phase 2a, after the update"
 HAND="23:58"; [ "${PICKED_P2}" != "${HAND}" ] || HAND="23:57"
 set_time_by_hand "${HAND}"
@@ -410,8 +411,12 @@ P2R_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${P2R_LOG}")"
 rm -f "${P2R_LOG}"
 printf '%s\n' "${P2R_PLAIN}" | sed 's/^/  /'
 [ "${rollback_rc}" -ne 0 ] || { echo "FAIL: the deploy with the refused queue succeeded (#9789)" >&2; exit 1; }
+grep -qF "FailingQueue" <<<"${P2R_PLAIN}" || { echo "FAIL: #9789 premise: the deploy failed before it reached the refused queue" >&2; exit 1; }
 PICKED_P2R="$(times_of Picked)"
-[ "${PICKED_P2R}" != "03:33" ] || { echo "FAIL: the rollback left the failed deploy's start time (#9789)" >&2; exit 1; }
+if [ "${PICKED_P2R}" = "03:33" ] || [ "${PICKED_P2R}" = "${HAND}" ]; then
+  echo "FAIL: after the rollback the start time is ${PICKED_P2R}: the failed deploy's one stayed, or no update was sent (#9789)" >&2
+  exit 1
+fi
 if grep -qF "Schedules[Picked].CreateRule.Times" <<<"${P2R_PLAIN}"; then
   echo "FAIL: the rollback reports the start time DLM chose as left behind (#9789)" >&2
   exit 1
@@ -488,12 +493,7 @@ if [ "${DP_REMOVAL_SUMMARY}" != "${DP_BASE_SUMMARY}" ]; then
 fi
 echo "    removal retained all shorthand fields at their live values (CloudFormation parity, issue #5004)"
 
-PICKED_P2B="$(times_of Picked)"
 assert_picked_drift clean "phase 2b, after a retention change"
-if [ "${PICKED_P1}" = "${PICKED_P2}" ] && [ "${HAND}" = "${PICKED_P2R}" ] && [ "${PICKED_P2R}" = "${PICKED_P2B}" ]; then
-  echo "FAIL: #9789 premise: DLM did not choose the start time again on any update, so nothing above was tested" >&2
-  exit 1
-fi
 [ "$(times_of Fixed)" = "09:00" ] || { echo "FAIL: the declared start time moved (#9789)" >&2; exit 1; }
 
 echo "==> Phase 3: destroy"

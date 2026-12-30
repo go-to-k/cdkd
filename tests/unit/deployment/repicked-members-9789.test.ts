@@ -265,6 +265,41 @@ describe.each(['sdk', 'cc-api'] as const)('through %s', (route) => {
     });
   });
 
+  it.each(Object.entries(CHANGES))('a failed deploy of %s, undone by the next deploy or by one that fails too', async (_name, [from, to]) => {
+    for (const failsAgain of [false, true]) {
+      const { aws, before } = start(from, route);
+      aws.write(to, from);
+      aws.write(from, to);
+      const one = failed(before, to);
+      const two = failed(one.state[ID]!, from);
+      const state = failsAgain ? two.state : one.state;
+      const segments = failsAgain
+        ? [...one.segments, { ...two.segments[0]!, timestamp: 2, runId: 'two' }]
+        : one.segments;
+      const provider = providerOf(aws.live, route);
+      const capture = captureOf(provider, route);
+      const now = structuredClone(state);
+      capture.kickOffAutoRefreshObservedProperties(now, { stackInstanceId: 'i' }, segments, async function* () {});
+      const next: Records = failsAgain ? now : { [ID]: { ...now[ID]!, properties: from } };
+      if (!failsAgain) kickOff(capture, provider, from);
+      await capture.drainObservedCaptures(next, structuredClone(state));
+      expect(await drift(next[ID]!, aws.live, route), `fails again: ${failsAgain}`).toEqual([]);
+    }
+  });
+
+  it('an update that sends an unsettled property again, unchanged', async () => {
+    const [from] = CHANGES['the description']!;
+    const { aws, before } = start(from, route);
+    before.unsettledProperties = [route === 'sdk' ? 'Description' : 'PolicyDetails'];
+    aws.write(from, route === 'sdk' ? from : {});
+    const provider = providerOf(aws.live, route);
+    const capture = captureOf(provider, route);
+    const now: Records = { [ID]: recordOf(from, route) };
+    kickOff(capture, provider, from);
+    await capture.drainObservedCaptures(now, structuredClone({ [ID]: before }));
+    expect(await drift(now[ID]!, aws.live, route)).toEqual([]);
+  });
+
   it('an empty list of times leaves the choice to AWS too', async () => {
     const [from, to] = [1, 2].map((count) => policy([schedule('a', { Times: [] }, count)])) as [Bag, Bag];
     const { aws, before } = start(from, route);
