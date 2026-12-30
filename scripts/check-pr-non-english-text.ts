@@ -21,6 +21,19 @@ export const ALLOWLIST_PATH = join(SCRIPT_DIR, 'non-english-allowlist.txt');
 export const NON_ENGLISH_RE =
   /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/u;
 
+/**
+ * One is enough: these render as nothing yet encode bytes (variation selectors, tags) or form a
+ * valid identifier (Hangul fillers). U+FE0F is absent because emoji use it.
+ */
+const HIDDEN_SINGLE_RE = /[\u115F\u1160\u3164\uFFA0\uFE00-\uFE0E\u{E0000}-\u{E0FFF}]/u;
+
+/** Legitimate alone (emoji, a BOM, a sanitizer test's probe); a run of them can hold a payload. */
+const HIDDEN_RUN_RE =
+  /[\u00AD\u034F\u061C\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uE000-\uF8FF\uFE0F\uFEFF\uFFF0-\uFFFB\u{F0000}-\u{10FFFF}]{2,}/gu;
+
+/** The one run emoji need: a presentation selector followed by a joiner. */
+const EMOJI_JOIN = '\uFE0F\u200D';
+
 export const MAX_REPORT = 20;
 
 const SKIP_EXTENSIONS: readonly string[] = [
@@ -109,14 +122,58 @@ export function findNonEnglishLines(content: string): Offender[] {
   return out;
 }
 
+/** Text formats the writing-system check skips, but where hidden code still matters. */
+const HIDDEN_SCANNED_EXTENSIONS: readonly string[] = ['.svg', '.lock'];
+
+/** The allow-list does not apply here: it exempts a path from the English-only rule only. */
+export function shouldScanForHidden(file: string): boolean {
+  return (
+    HIDDEN_SCANNED_EXTENSIONS.some((ext) => file.endsWith(ext)) ||
+    !SKIP_EXTENSIONS.some((ext) => file.endsWith(ext))
+  );
+}
+
+export function findHiddenLines(content: string): Offender[] {
+  const out: Offender[] = [];
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    const hit =
+      HIDDEN_SINGLE_RE.exec(line)?.[0] ??
+      line.match(HIDDEN_RUN_RE)?.find((run) => run !== EMOJI_JOIN);
+    if (hit === undefined) continue;
+    const code = hit.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+    out.push({ line: i + 1, text: `invisible Unicode characters, first U+${code}` });
+  }
+  return out;
+}
+
+export function scanFilesForHidden(
+  files: readonly string[],
+  readFile: (file: string) => string | null,
+): FileOffender[] {
+  return collectOffenders(files.filter(shouldScanForHidden), readFile, findHiddenLines);
+}
+
 export function scanChangedFiles(
   files: readonly string[],
   allowed: readonly string[],
   readFile: (file: string) => string | null,
 ): FileOffender[] {
+  return collectOffenders(
+    files.filter((file) => shouldScan(file, allowed)),
+    readFile,
+    findNonEnglishLines,
+  );
+}
+
+function collectOffenders(
+  files: readonly string[],
+  readFile: (file: string) => string | null,
+  findLines: (content: string) => Offender[],
+): FileOffender[] {
   const offenders: FileOffender[] = [];
   for (const file of files) {
-    if (!shouldScan(file, allowed)) continue;
     const content = readFile(file);
     if (content === null) {
       throw new Error(
@@ -124,7 +181,7 @@ export function scanChangedFiles(
           `reporting a clean scan that never read it.`,
       );
     }
-    for (const hit of findNonEnglishLines(content)) {
+    for (const hit of findLines(content)) {
       offenders.push({ file, ...hit });
       if (offenders.length >= MAX_REPORT) return offenders;
     }
@@ -171,6 +228,21 @@ export function selfProbe(): string[] {
     if (findNonEnglishLines(sample).length !== 0) {
       failures.push(`detector wrongly flagged ${label}`);
     }
+  }
+
+  const mustHide: Array<[string, string]> = [
+    ['variation selector U+FE01', cp(0xfe01)],
+    ['supplementary variation selector U+E0100', cp(0xe0100)],
+    ['Hangul filler U+3164', cp(0x3164)],
+    ['zero-width run', cp(0x200b, 0x200c)],
+  ];
+  for (const [label, sample] of mustHide) {
+    if (findHiddenLines(`prefix ${sample} suffix`).length !== 1) {
+      failures.push(`hidden-character detector did not flag ${label}`);
+    }
+  }
+  if (findHiddenLines(`${cp(0x26a0, 0xfe0f)} ${cp(0x2764, 0xfe0f, 0x200d, 0x1f525)}`).length > 0) {
+    failures.push('hidden-character detector wrongly flagged emoji');
   }
 
   if (shouldScan('docs/x.png', [])) failures.push('skip list did not skip docs/x.png');
@@ -236,8 +308,8 @@ export function resolveDiffScope(baseSha: string, headSha: string): DiffScope {
     headSha,
     mergeBase,
     allChanged: split(gitOrNull(['diff', '--name-only', mergeBase, headSha])),
-    // AMR, not AM: a rename can bring in an offending file without any added line.
-    scannable: split(gitOrNull(['diff', '--name-only', '--diff-filter=AMR', mergeBase, headSha])),
+    // R and T too: a rename or a symlink-to-file change brings in content with no plain "A" or "M".
+    scannable: split(gitOrNull(['diff', '--name-only', '--diff-filter=AMRT', mergeBase, headSha])),
   };
 }
 
@@ -253,9 +325,12 @@ function readAtHead(headSha: string, file: string): string | null {
  * File content and paths are fork-controlled: fold them so a raw CR cannot inject an Actions
  * workflow command.
  */
-export function formatAnnotation(o: FileOffender): string {
+export function formatAnnotation(
+  o: FileOffender,
+  label = 'non-English writing-system characters',
+): string {
   return (
-    `::error file=${foldAnnotationText(o.file)},line=${o.line}::non-English writing-system characters: ` +
+    `::error file=${foldAnnotationText(o.file)},line=${o.line}::${label}: ` +
     foldAnnotationText(o.text)
   );
 }
@@ -310,8 +385,10 @@ export function main(env: NodeJS.ProcessEnv = process.env): number {
     console.log(`No allow-list at ${ALLOWLIST_PATH} -- scanning every changed file.`);
   }
 
+  let hidden: FileOffender[];
   let offenders: FileOffender[];
   try {
+    hidden = scanFilesForHidden(scope.scannable, (f) => readAtHead(scope.headSha, f));
     offenders = scanChangedFiles(scope.scannable, allowed, (f) => readAtHead(scope.headSha, f));
   } catch (err) {
     console.error(`::error::${(err as Error).message}`);
@@ -323,7 +400,23 @@ export function main(env: NodeJS.ProcessEnv = process.env): number {
       `(${allowed.length} allow-listed path(s)).`,
   );
 
-  if (offenders.length === 0) return 0;
+  if (hidden.length > 0) {
+    for (const o of hidden) console.error(formatAnnotation(o, 'hidden characters'));
+    console.error('');
+    console.error('This PR contains characters that editors and the GitHub diff do not show.');
+    console.error('They can hide malicious code. REVIEWER: do not run or merge this PR until the');
+    console.error('lines below are explained. AUTHOR: remove them, or write them as escapes');
+    console.error('(\\uXXXX, or String.fromCodePoint in a test).');
+    console.error('');
+    console.error('Found:');
+    for (const o of hidden) console.error(formatFoundRow(o));
+    if (hidden.length >= MAX_REPORT) {
+      console.error(`  ... reporting stopped at ${MAX_REPORT} lines.`);
+    }
+    console.error('');
+  }
+
+  if (offenders.length === 0) return hidden.length === 0 ? 0 : 1;
 
   for (const o of offenders) {
     console.error(

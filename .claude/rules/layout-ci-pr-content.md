@@ -26,6 +26,9 @@ TAB and NUL are KEPT, and the fold is to a SPACE, not a deletion.
   hiragana U+3040-309F, katakana U+30A0-30FF, CJK U+4E00-9FFF, Hangul
   U+AC00-D7AF, CJK punctuation U+3000-303F. Typography passes: the subject is
   writing systems.
+- It also refuses HIDDEN characters (code smuggled where no diff shows it): one
+  variation selector, tag or Hangul filler, or a run of other invisible ones.
+  This half ignores the allow-list and reads lockfiles and SVGs.
 - WHOLE-FILE, not added lines — hence the allow-list. Entries match EXACTLY,
   resolve from the script's directory, and a STALE entry fails.
 - Describe the characters, never reproduce them: `String.fromCodePoint` /

@@ -10,14 +10,17 @@ vi.setConfig({ testTimeout: 60_000 });
 import {
   ALLOWLIST_PATH,
   MAX_REPORT,
+  findHiddenLines,
   findNonEnglishLines,
   findStaleAllowlistEntries,
   hasSkippedExtension,
   isAllowlisted,
   parseAllowlist,
   scanChangedFiles,
+  scanFilesForHidden,
   selfProbe,
   shouldScan,
+  shouldScanForHidden,
 } from '../../../scripts/check-pr-non-english-text.js';
 
 /**
@@ -79,6 +82,73 @@ describe('findNonEnglishLines -- the Unicode class, character for character', ()
   it('reports 1-based line numbers and strips a trailing CR', () => {
     const content = `line one\r\n// ${HIRAGANA}\r\nline three\r\n`;
     expect(findNonEnglishLines(content)).toEqual([{ line: 2, text: `// ${HIRAGANA}` }]);
+  });
+});
+
+describe('findHiddenLines', () => {
+  it.each([
+    ['one variation selector', cp(0xfe00)],
+    ['the last non-emoji variation selector', cp(0xfe0e)],
+    ['one supplementary variation selector', cp(0xe0100)],
+    ['the supplementary ceiling', cp(0xe01ef)],
+    ['one tag character', cp(0xe0041)],
+    ['a Hangul filler used as an identifier', cp(0x3164)],
+    ['a halfwidth Hangul filler', cp(0xffa0)],
+    ['a zero-width run', cp(0x200b, 0x200c)],
+    ['a run of emoji selectors', cp(0xfe0f, 0xfe0f)],
+    ['an emoji join extended by one more', cp(0xfe0f, 0x200d, 0xfe0f)],
+    ['a private-use run', cp(0xe000, 0xe001)],
+    ['a supplementary private-use run', cp(0xf0000, 0x10fffd)],
+  ])('flags %s', (_label, sample) => {
+    expect(findHiddenLines(`ok\nconst a = '${sample}';`)).toMatchObject([{ line: 2 }]);
+  });
+
+  it.each([
+    ['an emoji with a selector', cp(0x26a0, 0xfe0f)],
+    ['a joined emoji with a selector', cp(0x2764, 0xfe0f, 0x200d, 0x1f525)],
+    ['a lone BOM', cp(0xfeff)],
+    ['a lone bidi override', cp(0x202e)],
+    ['ordinary typography', 'naïve — “quoted” → done'],
+  ])('passes %s', (_label, sample) => {
+    expect(findHiddenLines(`const a = '${sample}';`)).toEqual([]);
+  });
+
+  it('finds a payload that follows a legitimate emoji join on the same line', () => {
+    const line = `${cp(0x2764, 0xfe0f, 0x200d, 0x1f525)} ${cp(0x200b, 0x200b)}`;
+    expect(findHiddenLines(line)).toHaveLength(1);
+  });
+
+  it('names the code point and never echoes the characters', () => {
+    const [hit] = findHiddenLines(`x${cp(0xe0101, 0xe0102)}`);
+    expect(hit?.text).toContain('U+E0101');
+    expect(hit?.text).toMatch(/^[\x20-\x7e]+$/);
+  });
+
+  it('scans text formats the English-only check skips, but not binaries', () => {
+    for (const f of ['pnpm-lock.yaml', 'a/deps.lock', 'docs/x.svg', 'src/a.ts']) {
+      expect(shouldScanForHidden(f), f).toBe(true);
+    }
+    expect(shouldScanForHidden('docs/x.png')).toBe(false);
+  });
+
+  it('refuses an unreadable file', () => {
+    expect(() => scanFilesForHidden(['gone.ts'], () => null)).toThrow(/cannot read gone\.ts/);
+  });
+
+  it('passes every tracked file, so no unrelated PR is blocked by existing content', () => {
+    const root = join(import.meta.dirname, '../../..');
+    // Mode 100*: a symlink or gitlink has no text of its own.
+    const files = execFileSync('git', ['ls-files', '-s', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
+      .split('\0')
+      .filter((entry) => entry.startsWith('100'))
+      .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+      .filter((file) => existsSync(join(root, file)));
+    expect(files.length).toBeGreaterThan(1000);
+    expect(scanFilesForHidden(files, (f) => readFileSync(join(root, f), 'utf8'))).toEqual([]);
   });
 });
 
@@ -341,6 +411,18 @@ describe('end-to-end against a real repository', () => {
     expect(allowedRun.status).toBe(0);
     expect(blockedRun.status).toBe(1);
     expect(blockedRun.output).toContain(sibling);
+  });
+
+  it('FAILS on hidden characters, in an allow-listed path too', () => {
+    const listed = parseAllowlist(readFileSync(ALLOWLIST_PATH, 'utf8'))[0]!;
+    const payload = cp(0xe0101, 0xe0102, 0xe0103);
+    const repo = build({ [listed]: `const a = 1;\nconst p = '${payload}';\n` });
+    const { status, output } = runCheck(repo);
+    cleanup();
+    expect(status).toBe(1);
+    expect(output).toContain(`file=${listed},line=2::hidden characters`);
+    expect(output).toContain('U+E0101');
+    expect(output).not.toContain(payload);
   });
 
   it('skips a binary asset carrying the characters', () => {
