@@ -39,7 +39,11 @@
    earlier run wrote descends through `par` from its own copy, incarnation
    1.  A path of this run's links only ends at a copy this run created,
    which nothing reuses within the run.  NeverActs and NeverActsCarried (witnesses) say
-   no act, and no act on a carried link, happens. *)
+   no act, and no act on a carried link, happens.
+
+   Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/deployment/rollback-executor/recreated-copy-vouch.ts
+     src/deployment/rollback-executor/plan/classify.ts *)
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS LiveCheck, CompareRecord, ChainCheck, SameIdCheck,
