@@ -280,6 +280,17 @@ describe('a removed property changed outside cdkd is removed again (go-to-k/cdkd
     expect(await noteResentRemovals(record, outcome, { provider, provisionedBy: 'sdk' })).toEqual([]);
   });
 
+  it('does not take a dynamic reference in the baseline for a document', async () => {
+    const type = 'AWS::ServiceDiscovery::Service';
+    const { record, outcome } = caseOf(type, ['Description'], {
+      observedProperties: { Description: '{{resolve:ssm:/p}}' },
+    });
+    const provider = registry.getProvider(type);
+    expect(await noteResentRemovals(record, outcome, { provider, provisionedBy: 'sdk' })).toEqual([
+      'Description',
+    ]);
+  });
+
   it('resends a block whose every member the schema names', async () => {
     const type = 'AWS::Lambda::Function';
     const { record, outcome } = caseOf(type, ['TracingConfig'], {

@@ -73,7 +73,8 @@ function hasFixedShape(value: unknown, node: ScalarTypeTree | string | undefined
   if (value === undefined || value === null) return true;
   if (Array.isArray(value)) return value.length === 0;
   if (typeof value !== 'object') {
-    const document = typeof value === 'string' && /^\s*[[{]/.test(value);
+    // `{{` opens a dynamic reference, which JSON text cannot start with.
+    const document = typeof value === 'string' && /^\s*(?:\[|\{(?!\{))/.test(value);
     return typeof node === 'string' && !document;
   }
   return Object.entries(value).every(
