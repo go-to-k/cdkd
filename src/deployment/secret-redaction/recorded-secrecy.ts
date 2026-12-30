@@ -19,6 +19,60 @@ export function mentionsMask(value: unknown): boolean {
   return (JSON.stringify(value) ?? '').includes(SECRET_MASK);
 }
 
+export function derivedFromMask(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  if (mentionsMask(value)) return true;
+  return (
+    value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
+    mentionsMask(Buffer.from(value, 'base64').toString('utf8'))
+  );
+}
+
+/**
+ * What a masked read answers in the second resolution `maskDerivedLeaves` compares with: private-use
+ * characters, so no template splits on one.
+ */
+export const MASK_STAND_IN = '\u{E000}\u{E001}\u{E002}';
+
+/** A stored output, unless it is text around a mask: that is never a value to keep. */
+export function intactStoredOutput(stored: unknown): unknown {
+  return stored !== SECRET_MASK && derivedFromMask(stored) ? undefined : stored;
+}
+
+/** `value` with each whole-mask leaf spelled `standIn`. */
+export function withMaskAs(value: unknown, standIn: string): unknown {
+  if (value === SECRET_MASK) return standIn;
+  if (Array.isArray(value)) return value.map((item) => withMaskAs(item, standIn));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, withMaskAs(child, standIn)])
+  );
+}
+
+/**
+ * An output leaf made from a masked read is saved as the mask whole: readers recognize only that,
+ * and would send any other text to AWS. `probed` is the same output resolved with
+ * `MASK_STAND_IN` in the mask's place: a leaf that differs is made from it.
+ */
+export function maskDerivedLeaves(value: unknown, probed: unknown): unknown {
+  if (Array.isArray(value)) {
+    if (!Array.isArray(probed) || probed.length !== value.length)
+      return value.map(() => SECRET_MASK);
+    return value.map((item, index) => maskDerivedLeaves(item, probed[index]));
+  }
+  if (value !== null && typeof value === 'object') {
+    const other = probed !== null && typeof probed === 'object' ? (probed as object) : {};
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [
+        key,
+        maskDerivedLeaves(child, Object.hasOwn(other, key) ? Reflect.get(other, key) : undefined),
+      ])
+    );
+  }
+  return value === undefined || Object.is(value, probed) ? value : SECRET_MASK;
+}
+
 export function mentionsMaskedIdSegment(value: unknown): boolean {
   return (JSON.stringify(value) ?? '').includes('****');
 }

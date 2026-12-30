@@ -191,6 +191,13 @@ export interface ResolverContext {
    * The resolver records, never throws.
    */
   redactedAttributeReads?: RedactedAttributeRead[];
+  /**
+   * Serves a masked output of a producer this run left unchanged. Never set it for a diff or a
+   * no-change comparison: every unchanged reader would be sent on every deploy.
+   */
+  servesHeldOutputs?: true;
+  /** Called when a cross-stack read answers the mask itself; a string it returns replaces the mask. */
+  onMaskServed?: () => string | undefined;
 
   /**
    * A non-empty bag MUST fail the operation: abandoned units stay unresolved in the value.

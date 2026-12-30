@@ -248,6 +248,8 @@ export function recordedExpressionsOf(secrets: RecordedSecretValues): Set<string
  * it as a mask-only needle.
  */
 const recoverableMaskedOutputs = new Map<string, unknown>();
+/** Outputs of a producer with no resource change in this run: see `heldMaskedOutput`. */
+const heldMaskedOutputs = new Map<string, unknown>();
 
 function maskedOutputKey(
   identity: string,
@@ -265,9 +267,11 @@ export function recordRecoverableMaskedOutput(
   stackName: string,
   region: string,
   outputKey: string,
-  plaintext: unknown
+  plaintext: unknown,
+  producerUnchanged = false
 ): void {
-  recoverableMaskedOutputs.set(maskedOutputKey(identity, stackName, region, outputKey), plaintext);
+  const store = producerUnchanged ? heldMaskedOutputs : recoverableMaskedOutputs;
+  store.set(maskedOutputKey(identity, stackName, region, outputKey), plaintext);
 }
 
 /**
@@ -283,6 +287,20 @@ export function recoverMaskedOutput(
   return recoverableMaskedOutputs.get(maskedOutputKey(identity, stackName, region, outputKey));
 }
 
+/**
+ * Serve only a read that would otherwise be refused, never a diff: a diff that sees the plaintext
+ * re-sends every unchanged reader on every deploy.
+ */
+export function heldMaskedOutput(
+  identity: string,
+  stackName: string,
+  region: string,
+  outputKey: string
+): unknown | undefined {
+  return heldMaskedOutputs.get(maskedOutputKey(identity, stackName, region, outputKey));
+}
+
 export function clearRecoverableMaskedOutputs(): void {
   recoverableMaskedOutputs.clear();
+  heldMaskedOutputs.clear();
 }

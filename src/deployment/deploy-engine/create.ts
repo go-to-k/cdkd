@@ -127,6 +127,7 @@ export async function provisionCreate(
       ...(parameterValues && { parameters: parameterValues }),
       ...(conditions && { conditions }),
       redactedAttributeReads: [],
+      servesHeldOutputs: true,
     },
     stackName
   );

@@ -30,6 +30,8 @@ export PATH="${PWD}/node_modules/.bin:${PATH}"
 
 STACK="CdkdNoEchoNamedProducerExample"
 CONSUMER="CdkdNoEchoNamedProducerConsumer"
+OUTPUT_ONLY="CdkdNoEchoNamedProducerOutputOnly"
+MIDDLE="CdkdNoEchoNamedProducerMiddle"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -48,6 +50,9 @@ RUN_HEX="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 TOKEN="cdkd-test-noecho-producer-${RUN_HEX}"
 QUEUE_NAME="cdkd-test-noecho-producer-q-${RUN_HEX}"
 PARAM_NAME="/cdkd-test/noecho-producer/${RUN_HEX}"
+READER_NAME="${PARAM_NAME}/name"
+URL_READER_NAME="${PARAM_NAME}/url"
+BOTH_READER_NAME="${PARAM_NAME}/both"
 if [ "${#RUN_HEX}" -ne 16 ]; then
   echo "FAIL: premise: could not generate the per-run value" >&2
   exit 1
@@ -60,8 +65,12 @@ TOPIC_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${TOKEN}"
 EXPORT_NAME="CdkdNoEchoNamedProducerTopicArn"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CONSUMER_STATE_KEY="cdkd/${CONSUMER}/${REGION}/state.json"
+OUTPUT_ONLY_STATE_KEY="cdkd/${OUTPUT_ONLY}/${REGION}/state.json"
+MIDDLE_STATE_KEY="cdkd/${MIDDLE}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 CONSUMER_STATE_PREFIX="$(s3_stack_prefix "${CONSUMER}" "${REGION}")"
+OUTPUT_ONLY_STATE_PREFIX="$(s3_stack_prefix "${OUTPUT_ONLY}" "${REGION}")"
+MIDDLE_STATE_PREFIX="$(s3_stack_prefix "${MIDDLE}" "${REGION}")"
 INDEX_KEY="cdkd/_index/${REGION}/exports.json"
 
 # Backdated 5 minutes so local clock skew cannot drop this run's own writes (compared with S3
@@ -77,10 +86,17 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${MIDDLE}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${OUTPUT_ONLY}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws ssm delete-parameter --name "${PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${URL_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${BOTH_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   local queue_url
   queue_url=$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" \
@@ -90,6 +106,8 @@ cleanup() {
   fi
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${CONSUMER_STATE_PREFIX:-}" noncurrent || true
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${OUTPUT_ONLY_STATE_PREFIX:-}" noncurrent || true
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${MIDDLE_STATE_PREFIX:-}" noncurrent || true
   # The exports index is shared with other stacks: purge by key and noncurrent only, never `all`.
   s3_purge_key_versions "${STATE_BUCKET:-}" "${INDEX_KEY:-}" noncurrent || true
   set -eu
@@ -112,6 +130,10 @@ assert_gone "premise: state file ${STATE_KEY} already exists — clean it up fir
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "premise: state file ${CONSUMER_STATE_KEY} already exists — clean it up first" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "premise: state file ${OUTPUT_ONLY_STATE_KEY} already exists — clean it up first" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${OUTPUT_ONLY_STATE_KEY}"
+assert_gone "premise: state file ${MIDDLE_STATE_KEY} already exists — clean it up first" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MIDDLE_STATE_KEY}"
 
 deploy_stack() { # deploy_stack <label> <stack> [env assignments...]; sets DEPLOY_OUT
   local label="$1" stack="$2"
@@ -238,10 +260,64 @@ if [ "${P3_SHAPE}" != '[true,true,"***",true,true]' ]; then
 fi
 echo "    OK: the edited reader redeployed; the edit reached AWS on the topic's one subscription"
 
+reader_deploy() { # reader_deploy <label> <reader description> <expected version>
+  set +e
+  DEPLOY_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER="$2" node "${LOCAL_DIST}" deploy "${CONSUMER}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
+  local rc=$?
+  set -e
+  assert_value_only_in_arn "the $1 output" "${DEPLOY_OUT}"
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: the $1 exited ${rc}: a consumer deployed with its unchanged producer was refused (go-to-k/cdkd#9752)" >&2
+    printf '%s\n' "${DEPLOY_OUT}" >&2
+    exit 1
+  fi
+  if ! grep -q 'No changes detected. Stack is up to date.' <<< "${DEPLOY_OUT}"; then
+    echo "FAIL: premise: the producer was not unchanged in the $1" >&2
+    exit 1
+  fi
+  assert_reader "$1" "${READER_NAME}" "${TOKEN}" "$3"
+  assert_reader "$1" "${URL_READER_NAME}" "name=${TOKEN}" 1
+  assert_reader "$1" "${BOTH_READER_NAME}" "${TOKEN}" 1
+}
+assert_reader() { # assert_reader <label> <parameter> <value> <version>
+  local live
+  live=$(aws ssm get-parameter --name "$2" --region "${REGION}" \
+    --query 'Parameter.[Value,Version]' --output text) || return 1
+  if [ "${live}" != "$3"$'\t'"$4" ]; then
+    echo "FAIL: after the $1, ${2##*/} does not hold its NoEcho value at version $4 (version ${live##*$'\t'})" >&2
+    exit 1
+  fi
+}
+echo "==> Phase 3b: an unchanged producer serves its NoEcho output to a consumer of the same run"
+deploy_stack "output-only producer deploy" "${OUTPUT_ONLY}"
+reader_deploy "deploy that adds a reader" one 1
+reader_deploy "deploy that edits the reader" two 2
+reader_deploy "deploy that changes nothing" two 2
+deploy_stack "middle stack deploy without its producer" "${MIDDLE}"
+URL_OUT=$(aws s3 cp "s3://${STATE_BUCKET}/${MIDDLE_STATE_KEY}" - | jq -r '.outputs.UrlOut')
+if [ "${URL_OUT}" != '***' ]; then
+  echo "FAIL: the middle stack deployed alone saved UrlOut other than as the whole mask" >&2
+  exit 1
+fi
+reader_deploy "deploy after the middle stack ran alone" two 2
+set +e
+DIFF_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER=two node "${LOCAL_DIST}" diff "${MIDDLE}" "${CONSUMER}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail 2>&1)
+DIFF_RC=$?
+set -e
+assert_value_only_in_arn "the diff of the deployed stacks" "${DIFF_OUT}"
+if [ "${DIFF_RC}" -ne 0 ]; then
+  echo "FAIL: diff --fail exited ${DIFF_RC} for unchanged stacks" >&2
+  printf '%s\n' "${DIFF_OUT}" >&2
+  exit 1
+fi
+echo "    OK: the added and the edited reader got the value; the unchanged ones were not sent"
+
 echo "==> Phase 4: no object version carries the value outside the ARN"
 VERSIONS_SCANNED=0
 INDEX_VERSIONS_SCANNED=0
-for prefix in "${STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${INDEX_KEY}"; do
+for prefix in "${STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${OUTPUT_ONLY_STATE_PREFIX}" "${MIDDLE_STATE_PREFIX}" "${INDEX_KEY}"; do
   VERSION_ROWS=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" \
     --prefix "${prefix}" --output json \
     | jq -r --arg index "${INDEX_KEY}" --arg prefix "${prefix}" \
@@ -270,9 +346,17 @@ echo "    OK: ${VERSIONS_SCANNED} versions scanned"
 
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${MIDDLE}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${OUTPUT_ONLY}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${PARAM_NAME} exists after destroy" \
   aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
+assert_gone "${READER_NAME} exists after destroy" \
+  aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}"
+assert_gone "${URL_READER_NAME} exists after destroy" \
+  aws ssm get-parameter --name "${URL_READER_NAME}" --region "${REGION}"
+assert_gone "${BOTH_READER_NAME} exists after destroy" \
+  aws ssm get-parameter --name "${BOTH_READER_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_ARN} exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "subscription ${SUB_ARN_P3} exists after destroy" \
@@ -283,16 +367,24 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "state file ${CONSUMER_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "state file ${MIDDLE_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MIDDLE_STATE_KEY}"
+assert_gone "state file ${OUTPUT_ONLY_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${OUTPUT_ONLY_STATE_KEY}"
 
 echo "==> Final teardown + state-version sweep"
 cleanup
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CONSUMER_STATE_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${OUTPUT_ONLY_STATE_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${MIDDLE_STATE_PREFIX}" all || true
 s3_purge_key_versions "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent || true
 s3_assert_key_versions_swept "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent \
   "noecho-named-producer exports index teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "noecho-named-producer producer state teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${CONSUMER_STATE_PREFIX}" "noecho-named-producer consumer state teardown"
+s3_assert_versions_swept "${STATE_BUCKET}" "${OUTPUT_ONLY_STATE_PREFIX}" "noecho-named-producer output-only state teardown"
+s3_assert_versions_swept "${STATE_BUCKET}" "${MIDDLE_STATE_PREFIX}" "noecho-named-producer middle state teardown"
 
 echo "[verify] PASS - a resource named from a NoEcho parameter keeps its ARN in state, outputs, exports and readers; an edited Fn::GetAtt reader redeploys, a later consumer imports the ARN, and the name stays ***"

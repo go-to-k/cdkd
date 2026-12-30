@@ -1,3 +1,4 @@
+import { isLogMuted } from '../../utils/log-mute.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { describeAwsFailure, verbosePointerSentence } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
@@ -325,7 +326,7 @@ export function guardedPhysicalIdFallback(
       )
     );
   }
-  resolver.physicalIdFallbackCount++;
+  if (!isLogMuted()) resolver.physicalIdFallbackCount++;
   if (recordMayBeStale) {
     resolver.logger.warn(
       `The state record for ${displayMasked(resolver, logicalId, context)} (${loggedType}) holds no ` +
