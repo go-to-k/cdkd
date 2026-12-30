@@ -110,7 +110,7 @@ verify, clean up.
    newer-schema record. `grep -l rollback-journal` over the set's `verify.sh`
    names the settle readers (#5104); a `cdkd rollback` caller is picked by its
    invocation. `drift --revert` reads them too: a peer's custom resource naming
-   this stack's resources makes it refuse them ("possible sibling writer"). A
+   this stack's resources can make it refuse them ("possible sibling writer"). A
    fixture that PLANTS such a record (a null row in `lambda`, a newer schema,
    #6456) breaks a peer's reader. Give each, planters too, its own
    bucket (`cdkd-state-<tag>-<accountId>` when the fix concerns the default
