@@ -592,7 +592,7 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
       notes.push(logged.warn.filter((line) => line.includes('may still hold')));
     }
     expect(notes[0]!.find((line) => line.startsWith('K: Description'))).toContain(
-      'because K also reads Source.Secret,'
+      'because K also reads a value of Source that'
     );
     expect(notes[1]).toEqual([]);
   });

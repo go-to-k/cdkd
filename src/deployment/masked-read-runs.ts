@@ -204,10 +204,10 @@ async function sendReverted(
     readsMaskAcrossStacks(value, record?.properties[key])
   );
   const reads = maskedReads(taken, scope.resources, conditions);
-  const lacking: string[] = [];
+  const lacking = new Set<string>();
   for (const [row, attribute] of maskedElsewhere ? [] : reads) {
     if (!(await runGives(row, attribute, { ...scope, everyBranch: true }, conditions))) {
-      lacking.push(`${row}.${attribute}`);
+      lacking.add(row);
     }
   }
   // A producer that this deploy changes can still give it.
@@ -222,9 +222,9 @@ async function sendReverted(
       }
       continue;
     }
-    if (lacking.length > 0) {
-      const own = maskedReads(taken[path], scope.resources, conditions).map((r) => r.join('.'));
-      const other = lacking.some((read) => own.includes(read)) ? undefined : lacking[0];
+    if (lacking.size > 0) {
+      const own = maskedReads(taken[path], scope.resources, conditions);
+      const other = own.some(([row]) => lacking.has(row)) ? undefined : [...lacking][0];
       if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path, other));
       continue;
     }
@@ -361,16 +361,16 @@ function maskedReads(
   });
 }
 
-/** `other`: a read of another property that keeps the resource from being sent. */
+/** `other`: a resource that another property reads, which keeps this one from being sent. */
 export function unsendableNote(logicalId: string, path: string, other?: string): string {
   if (other !== undefined) {
-    return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. It is not sent, because ${logicalId} also reads ${other}, which cdkd stores masked and nothing this deploy runs gives again. To send it, change the resource that ${other} comes from.`;
+    return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. It is not sent, because ${logicalId} also reads a value of ${other} that cdkd stores masked and nothing this deploy runs gives again. To send it, change the resource that this other value comes from.`;
   }
   return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. cdkd stores that value masked and nothing this deploy runs gives it again, so it is not sent. To send it, change the resource that the value comes from.`;
 }
 
 function unsendableAcrossStacksNote(logicalId: string, path: string): string {
-  return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. ${logicalId} reads a masked value of another stack, so it is not sent again by itself. To send it, change the property and deploy that stack with this one; a secret that AWS shows only once, such as an access key's, must also be created again.`;
+  return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. ${logicalId} reads a value of another stack that cdkd may hold only masked, so it is not sent again by itself. To send it, change the property and deploy that stack with this one; a secret that AWS shows only once, such as an access key's, must also be created again.`;
 }
 
 export function maskedReadRunNote(logicalId: string): string {
