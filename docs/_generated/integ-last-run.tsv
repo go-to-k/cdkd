@@ -178,16 +178,17 @@ cross-stack-export-in-use	2026-12-30T04:33:54Z	PASS	290	verify.sh	rc ok, orph cl
 cross-stack-references	2026-12-30T05:46:26Z	PASS	49	standard	PR 9755 at 3cd700183c: rc ok, orph clean
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-30T05:46:26Z	PASS	951	verify.sh	PR 9755 at 3cd700183c: rc ok, orph clean
-custom-resource-getatt-data	2026-12-29T19:26:53Z	PASS	461	verify.sh	PR 9729: rc ok, orph clean
+custom-resource-getatt-data	2026-12-30T09:13:54Z	PASS	444	verify.sh	#9785 fix: rc ok, orph clean
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-answer	2026-12-26T18:48:50Z	PASS	65	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-noecho-nested	2026-12-30T05:46:26Z	PASS	1968	verify.sh	PR 9755 at 3cd700183c: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-29T22:36:43Z	PASS	912	verify.sh	PR 9729: rc ok, orph clean
-custom-resource-provider	2026-12-26T18:48:50Z	PASS	282	verify.sh	PR 9430; rc ok, orph clean
+custom-resource-provider	2026-12-30T09:06:30Z	PASS	309	verify.sh	#9785 fix: rc ok, orph clean
 custom-resource-resolved-secret	2026-12-29T19:27:48Z	PASS	516	verify.sh	PR 9729: rc ok, orph clean
 custom-resource-service-token-change	2026-12-29T19:21:57Z	PASS	165	verify.sh	PR 9729: rc ok, orph clean
+custom-resource-url-expiry	2026-12-30T09:16:15Z	PASS	585	verify.sh	#9785 fix: rc ok, orph clean
 customer-profiles-intent-definition	2026-12-29T12:48:47Z	PASS	185	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 data-pipeline	2026-11-29T12:58:04Z	PASS	72	standard	rc ok, orph clean; #7208 full sweep
@@ -634,7 +635,7 @@ remove-protection-compensation	2026-12-28T08:28:52Z	PASS	297	verify.sh	PR 9578 a
 remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok, orph clean, own prefix
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
-rendered-definition-secrets	2026-12-29T02:37:30Z	PASS	1260	verify.sh	PR #9640 and #9653 sha 820734e5f (#9626 #9652 phases 2e, 2f); rc=0, orph clean
+rendered-definition-secrets	2026-12-30T09:42:14Z	PASS	1292	verify.sh	us-east-1: #9787; rc=0, orph clean
 replace-delete-first-failed-rollback	2026-12-29T13:40:18Z	PASS	676	verify.sh	rc ok, orph clean; PR #9670
 replace-predelete-snapshot-failed-rollback	2026-12-23T17:37:57Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
