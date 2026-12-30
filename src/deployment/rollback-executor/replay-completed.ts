@@ -937,8 +937,8 @@ export async function replayRollbackUnbound(
     if (options.isInterrupted?.() === true) result.interrupted = true;
     return result.interrupted;
   };
-  await leftLive.settle(interruptedNow);
-  interruptedNow();
+  // A Ctrl-C during the last waiting delete holds the cleanup below.
+  if (await leftLive.settle(interruptedNow)) interruptedNow();
   if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();

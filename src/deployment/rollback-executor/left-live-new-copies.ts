@@ -138,8 +138,9 @@ export function leftLiveNewCopies(run: {
      * After the cleanup: delete what nothing left live or kept from the queue reads now. A copy
      * another waiting copy reads waits for that one's verdict; a cycle of them is kept.
      */
-    settle: async (interrupted: () => boolean = () => false): Promise<void> => {
+    settle: async (interrupted: () => boolean = () => false): Promise<boolean> => {
       let left = waiting.splice(0);
+      const any = left.length > 0;
       for (let progressed = true; left.length > 0 && progressed;) {
         progressed = false;
         const next: typeof left = [];
@@ -175,6 +176,7 @@ export function leftLiveNewCopies(run: {
         if (pending.keep === undefined) await keepUntracked(op, pending, why(holders));
         else await pending.keep(why(holders));
       }
+      return any;
     },
   };
 }
