@@ -333,9 +333,7 @@ wait_tags() { # usage: wait_tags <phase label> <reader> <want>; EC2 and IAM read
   echo "FAIL: $1: $2 is '${got}', want '$3'" >&2
   return 1
 }
-deploy_mode() { # usage: deploy_mode <CDKD_TEST_UPDATE modes>
-  CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-}
+DEPLOY_ARGS=("${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes)
 UNFILLED="$(plain_settings)"
 expect_text "Phase 10" "plain job before any UpdateJob" "${UNFILLED}" "$(printf 'plain one\tNone\tNone\t10.0\t2')"
 
@@ -384,7 +382,7 @@ expect_drifted "Phase 11 (by hand)" "${DIFF_LIDS[@]}"
 run_drift --accept -y
 expect_drift_rc 0 "Phase 11 (accept)"
 expect_clean "Phase 11 (after the accept)"
-deploy_mode color-blue
+CDKD_TEST_UPDATE=color-blue node "${LOCAL_DIST}" deploy "${DEPLOY_ARGS[@]}"
 wait_diff_tags "Phase 11 (accepted)" "color=blue extra=x team=accepted"
 wait_whole_tags "Phase 11 (accepted)" "color=blue extra=x team=core"
 expect_text "Phase 11" "plain job color tag" "$(job_tag color)" "blue"
@@ -392,7 +390,7 @@ expect_text "Phase 11" "plain job after a tag-only deploy" "$(plain_settings)" "
 expect_clean "Phase 11 (accepted, after the deploy)"
 hand_edit_team unaccepted
 wait_diff_tags "Phase 11 (by hand again)" "color=blue extra=x team=unaccepted"
-deploy_mode color-green
+CDKD_TEST_UPDATE=color-green node "${LOCAL_DIST}" deploy "${DEPLOY_ARGS[@]}"
 wait_diff_tags "Phase 11 (unaccepted)" "color=green extra=x team=unaccepted"
 wait_whole_tags "Phase 11 (unaccepted)" "color=green extra=x team=core"
 expect_drifted "Phase 11 (unaccepted, after the deploy)" "${DIFF_LIDS[@]}"
@@ -431,7 +429,7 @@ expect_text "Phase 13" "plain job after the revert" "$(plain_settings)" "$(print
 expect_clean "Phase 13 (after the revert)"
 
 echo "==> Phase 14: deploy a setting, beside only removed tags elsewhere"
-deploy_mode color-green,setting,untag
+CDKD_TEST_UPDATE=color-green,setting,untag node "${LOCAL_DIST}" deploy "${DEPLOY_ARGS[@]}"
 wait_diff_tags "Phase 14" "color=green team=accepted"
 expect_text "Phase 14" "plain job after a deployed setting" "$(plain_settings)" "$(printf 'plain two\tG.1X\t10\t10.0\t3')"
 expect_clean "Phase 14 (after the deploy)"
@@ -447,7 +445,7 @@ expect_capacity_drift() { # usage: expect_capacity_drift <phase label>
   fi
 }
 expect_capacity_drift "Phase 15 (drift)"
-deploy_mode color-purple,setting,untag
+CDKD_TEST_UPDATE=color-purple,setting,untag node "${LOCAL_DIST}" deploy "${DEPLOY_ARGS[@]}"
 expect_text "Phase 15" "plain job color tag" "$(job_tag color)" "purple"
 expect_text "Phase 15" "plain job after a tag-only deploy" "$(plain_settings)" "$(printf 'plain two\tG.1X\t5\t5.0\t3')"
 expect_capacity_drift "Phase 15 (after the deploy)"
@@ -456,7 +454,72 @@ expect_drift_rc 0 "Phase 15 (revert)"
 expect_text "Phase 15" "plain job after the revert" "$(plain_settings)" "$(printf 'plain two\tG.1X\t10\t10.0\t3')"
 expect_clean "Phase 15 (after the revert)"
 
-echo "==> Phase 16: destroy"
+echo "==> Phase 16: a deploy or rollback of another member leaves a member changed by hand"
+STAGE_LID="$(logical_id_at "${STACK}/Rest/DeploymentStage.prod/Resource")"
+STAGE="$(pid_of "${STAGE_LID}")"
+REST_ID="$(jq -r --arg id "${STAGE_LID}" '.resources[$id].properties.RestApiId // empty' <<<"${STATE_JSON}")"
+if [ -z "${STAGE}" ] || [ -z "${REST_ID}" ]; then
+  echo "FAIL: Phase 16: the state lacks the stage record" >&2
+  exit 1
+fi
+STAGE="${STAGE##*|}"
+stage_variables() {
+  aws apigateway get-stage --region "${REGION}" --rest-api-id "${REST_ID}" --stage-name "${STAGE}" --output json \
+    | jq -r '.variables | to_entries | map("\(.key)=\(.value)") | sort | join(" ")'
+}
+bucket_metrics() {
+  aws s3api list-bucket-metrics-configurations --bucket "${SCRIPTS}" --output json \
+    | jq -r '[.MetricsConfigurationList[] | "\(.Id)=\(.Filter.Prefix)"] | sort | join(" ")'
+}
+hand_edit_members() {
+  aws apigateway update-stage --region "${REGION}" --rest-api-id "${REST_ID}" --stage-name "${STAGE}" \
+    --patch-operations op=replace,path=/variables/color,value=red op=replace,path=/variables/extra,value=x >/dev/null
+  aws s3api put-bucket-metrics-configuration --bucket "${SCRIPTS}" --id kept \
+    --metrics-configuration '{"Id":"kept","Filter":{"Prefix":"hand/"}}'
+}
+expect_members_drifted() { # usage: expect_members_drifted <phase label>; the hand edits, and nothing the deploy sent
+  local path
+  expect_drifted "$1" "${STAGE_LID}" "${BUCKET_LID}"
+  for path in Variables.color Variables.extra hand/; do
+    if ! grep -qF "${path}" "${DRIFT_LOG}"; then
+      echo "FAIL: $1: drift does not report ${path}" >&2
+      exit 1
+    fi
+  done
+  if grep -qF "Variables.size" "${DRIFT_LOG}"; then
+    echo "FAIL: $1: drift reports the variable the deploy sent" >&2
+    exit 1
+  fi
+}
+hand_edit_members
+expect_members_drifted "Phase 16 (by hand)"
+CDKD_TEST_UPDATE=color-purple,setting,untag,size-m node "${LOCAL_DIST}" deploy "${DEPLOY_ARGS[@]}"
+wait_tags "Phase 16 (deploy)" stage_variables "color=red extra=x size=m" || exit 1
+wait_tags "Phase 16 (deploy)" bucket_metrics "kept=hand/ sized=m/" || exit 1
+expect_members_drifted "Phase 16 (after the deploy)"
+rm -f "${DRIFT_LOG:-}"
+DRIFT_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=color-purple,setting,untag,size-l,refused node "${LOCAL_DIST}" deploy "${DEPLOY_ARGS[@]}" >"${DRIFT_LOG}" 2>&1; then
+  echo "FAIL: Phase 16: premise: the deploy of the refused parameter succeeded" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${DRIFT_LOG}"
+for id in "${STAGE_LID}" "${BUCKET_LID}"; do
+  if ! grep -F "${id}" "${DRIFT_LOG}" | grep -qF "updated"; then
+    echo "FAIL: Phase 16: premise: the refused deploy did not update ${id} first" >&2
+    exit 1
+  fi
+done
+wait_tags "Phase 16 (rollback)" stage_variables "color=red extra=x size=m" || exit 1
+wait_tags "Phase 16 (rollback)" bucket_metrics "kept=hand/ sized=m/" || exit 1
+expect_members_drifted "Phase 16 (after the rollback)"
+run_drift --revert -y
+expect_drift_rc 0 "Phase 16 (revert)"
+wait_tags "Phase 16 (revert)" stage_variables "color=blue size=m" || exit 1
+wait_tags "Phase 16 (revert)" bucket_metrics "kept=a/ sized=m/" || exit 1
+expect_clean "Phase 16 (after the revert)"
+
+echo "==> Phase 17: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "API ${API_ID} leaked" aws appsync get-graphql-api --region "${REGION}" --api-id "${API_ID}"
 assert_gone "job ${JOB} leaked" aws glue get-job --region "${REGION}" --job-name "${JOB}"
@@ -468,6 +531,7 @@ assert_gone "table ${TABLE} leaked" aws dynamodb describe-table --region "${REGI
 assert_gone "table ${GLOBAL} leaked" aws dynamodb describe-table --region "${REGION}" --table-name "${GLOBAL}"
 assert_gone "function ${FUNCTION} leaked" aws lambda get-function --region "${REGION}" --function-name "${FUNCTION}"
 assert_gone "group ${GROUP_ARN} leaked" aws xray get-group --region "${REGION}" --group-arn "${GROUP_ARN}"
+assert_gone "API ${REST_ID} leaked" aws apigateway get-rest-api --region "${REGION}" --rest-api-id "${REST_ID}"
 assert_gone "trigger ${TRIGGER} leaked" aws glue get-trigger --region "${REGION}" --name "${TRIGGER}"
 assert_gone "bucket ${SCRIPTS} leaked" aws s3api head-bucket --bucket "${SCRIPTS}"
 assert_gone "role ${GLUE_ROLE} leaked" aws iam get-role --role-name "${GLUE_ROLE}"

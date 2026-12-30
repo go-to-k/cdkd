@@ -261,6 +261,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'NOT a write: `withForwardRemovals` (go-to-k/cdkd#8493) READS the restored ' +
       "record's `observedProperties` to name the keys a Cloud Control read returns.",
   },
+  'src/deployment/unsent-members.ts': {
+    sites: 1,
+    why:
+      'NOT a write: `withUnsentMembers` (go-to-k/cdkd#9714) hands the comparator an in-memory copy of ' +
+      'the record with the baseline it is about to store, which is redacted when it is saved.',
+  },
   'src/deployment/unsettled-convergence.ts': {
     sites: 1,
     why:
@@ -364,8 +370,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(61);
-    expect(Object.keys(EXPECTED)).toHaveLength(36);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(62);
+    expect(Object.keys(EXPECTED)).toHaveLength(37);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

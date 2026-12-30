@@ -81,7 +81,13 @@ export async function baselineHoldingExpected(
   const { record, unsent, readContext } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
   if (unsent !== undefined) {
-    expected.baseline = withoutOutsideMembers(record, expected.baseline, unsent, readContext);
+    expected.baseline = withoutOutsideMembers(
+      record,
+      expected.baseline,
+      unsent,
+      readContext,
+      args.sentFrom
+    );
   } else if (prior !== undefined) {
     expected.baseline = withoutAddedIdMembers(record, expected.baseline, prior, readContext);
   } else {

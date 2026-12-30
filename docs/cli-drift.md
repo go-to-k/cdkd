@@ -102,7 +102,12 @@ a failed or interrupted one left a resource without a snapshot, `cdkd import`,
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
 `--revert` restores it. That includes a member only AWS holds in a map or a list
-you declare, such as a Lambda environment variable. A value the same deploy or
+you declare, such as a Lambda environment variable. The same holds inside a
+property the deploy or rollback changed, for the members it left alone: after a
+deploy that changes one stage variable, another one changed out of band is still
+reported. Two kinds of member are not: one AWS may add by itself, such as a load
+balancer attribute, and a setting the template leaves out of a block the deploy
+or rollback changed. A value the same deploy or
 rollback moved is not kept that way where AWS shows it under a second property,
 as it shows a global table's table-level read limit under `Replicas`. A deploy or
 a rollback also keeps what the snapshot had at an undeclared property that decides who has
