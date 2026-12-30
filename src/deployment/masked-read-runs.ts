@@ -38,6 +38,8 @@ export async function runStacksForMaskedReads(
     nestedChild: boolean;
     /** For a deploy: a planned update can still turn out to send nothing. */
     marksPlanned?: true;
+    /** A property that a rollback marked and no run of this deploy gives the value of. */
+    onUnsendable?: (logicalId: string, path: string) => void;
   }
 ): Promise<string[]> {
   const states = new Map<string, ReturnType<MaskedReadScope['stateOf']>>();
@@ -54,7 +56,7 @@ export async function runStacksForMaskedReads(
   const declared = template.Resources ?? {};
   const pending: unknown[] = [];
   const added = new Set<string>();
-  for (const change of changes.values()) await sendReverted(change, scope, given);
+  for (const change of changes.values()) await sendReverted(change, changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
     if (Object.hasOwn(declared, logicalId)) pending.push(declared[logicalId]?.Properties);
@@ -86,8 +88,12 @@ export async function runStacksForMaskedReads(
 /** Plans an update of a resource that a rollback left with a value it could not put back. */
 async function sendReverted(
   change: ResourceChange,
+  changes: ReadonlyMap<string, ResourceChange>,
   scope: MaskedReadScope,
-  { conditions, nestedChild }: { conditions: Conditions; nestedChild: boolean }
+  {
+    conditions,
+    onUnsendable,
+  }: { conditions: Conditions; onUnsendable?: (logicalId: string, path: string) => void }
 ): Promise<void> {
   const { logicalId, changeType } = change;
   const record = scope.resources[logicalId];
@@ -95,12 +101,16 @@ async function sendReverted(
   if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return;
   for (const path of revertedPropertiesOf(record)) {
     const reads = maskedReads(declared[path], scope.resources, conditions);
-    // The parent runs a nested stack only with the value of each parameter.
-    let given = reads.length > 0 || nestedChild;
+    let given = true;
     for (const [row, attribute] of reads) {
       given &&= await runGives(row, attribute, scope, conditions);
     }
-    if (!given) continue;
+    if (!given) {
+      // A producer that this deploy changes can still give it.
+      const settled = reads.every(([row]) => changes.get(row)?.changeType === 'NO_CHANGE');
+      if (settled) onUnsendable?.(logicalId, path);
+      continue;
+    }
     const value = record?.properties[path];
     change.changeType = 'UPDATE';
     // A row that only compares a `NoEcho` value could still find nothing to send.
@@ -199,6 +209,10 @@ function maskedReads(
       .filter(([name, value]) => (attribute ?? name) === name && holdsMaskLeaf(value))
       .map(([name]): [string, string] => [id, name]);
   });
+}
+
+export function unsendableNote(logicalId: string, path: string): string {
+  return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. cdkd stores that value masked and nothing this deploy runs gives it again, so it is not sent. To send it, change the resource that the value comes from.`;
 }
 
 export function maskedReadRunNote(logicalId: string): string {

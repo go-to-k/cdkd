@@ -153,6 +153,27 @@ export function withRevertedOutputs(
     : withSpelledBackfill(restored, Object.fromEntries(entries));
 }
 
+/** `record` with `key` no longer marked: nothing can send it, so no later deploy tries again. */
+export function withoutRevertedMark(record: ResourceState, key: string): ResourceState {
+  const { maskedPropertySpelledFingerprints: _all, ...rest } = record;
+  const entries = [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([name, entry]) => {
+    if (name !== key) return [[name, entry] as const];
+    const digests = digestsOf(entry).filter((digest) => digest !== REVERTED && digest !== '');
+    const input = maskedPropertyInputFingerprintsOf(record).get(key);
+    return digests.length === 0 || input === undefined
+      ? []
+      : [
+          [
+            name,
+            `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}${TEXT_HALF_SEPARATOR}${input}`,
+          ] as const,
+        ];
+  });
+  return entries.length === 0
+    ? rest
+    : { ...rest, maskedPropertySpelledFingerprints: Object.fromEntries(entries) };
+}
+
 /** The properties that AWS can still hold as the deploy sent them that a rollback took back. */
 export const revertedPropertiesOf = (record: unknown): string[] =>
   [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([key, entry]) =>

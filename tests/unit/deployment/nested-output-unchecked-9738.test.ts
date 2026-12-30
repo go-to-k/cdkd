@@ -308,7 +308,7 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'db://literal-secret@h' } } });
   });
 
-  it('a value no run gives again fails no deploy after a rollback, and stays marked', async () => {
+  it.each([0, 1])('a value no run gives again is named once after a rollback, %i nested stacks down', async (levels) => {
     const w = new World();
     const templateOf = (around: string, broken = false): Bag => {
       const child = {
@@ -317,22 +317,46 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
         },
         Outputs: { Out: { Value: { 'Fn::Sub': `${around}-${'${Source.Secret}'}` } } },
       };
-      return {
-        Resources: {
-          C: w.nested(child),
-          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
-          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
-        },
+      const both = {
+        C: w.nested(child),
+        K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
       };
+      const Z = { ...holding({ A: 'z' }), DependsOn: [levels === 0 ? 'K' : 'W'] };
+      return { Resources: { ...(levels === 0 ? both : { W: w.nested({ Resources: both }) }), ...(broken && { Z }) } };
     };
+    const row = (): ResourceState => (w.states.get(levels === 0 ? 'R' : 'R~W') as StackState).resources['K']!;
     answering(w, 'answer-one');
     expect(await w.deploy(templateOf('one'))).toBeUndefined();
     answering(w, 'answer-two');
     w.failing.add('Z');
     expect(await w.deploy(templateOf('two', true), recorded())).toBeInstanceOf(Error);
-    expect(revertedPropertiesOf((w.states.get('R') as StackState).resources['K'])).toEqual(['Environment']);
-    expect(await w.deploy(templateOf('one'))).toBeUndefined();
-    expect(revertedPropertiesOf((w.states.get('R') as StackState).resources['K'])).toEqual(['Environment']);
+    expect(revertedPropertiesOf(row())).toEqual(['Environment']);
+
+    // A deploy that changes the source gives the value.
+    const later = structuredClone([w.states, w.live]) as [World['states'], World['live']];
+    answering(w, 'answer-four');
+    expect(await w.deploy(templateOf('four'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'four-answer-four' } } });
+    expect(logged.warn.filter((line) => line.includes('may still hold'))).toEqual([]);
+    for (const [name, state] of later[0]) w.states.set(name, state);
+    for (const [id, props] of later[1]) w.live.set(id, props);
+
+    const seen: unknown[] = [];
+    for (const _ of [1, 2, 3]) {
+      expect(await w.deploy(templateOf('one'))).toBeUndefined();
+      seen.push([
+        w.sent.length,
+        logged.warn.filter((line) => line.startsWith('K: Environment may still hold')).length,
+        logged.all.some((line) => line.startsWith('Updating nested stack')),
+      ]);
+    }
+    expect(seen).toEqual([[0, 1, levels === 1], [0, 0, false], [0, 0, false]]);
+    expect(revertedPropertiesOf(row())).toEqual([]);
+    expect((await w.diff(templateOf('one'))).changed).toEqual([]);
+
+    answering(w, 'answer-three');
+    expect(await w.deploy(templateOf('three'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'three-answer-three' } } });
   });
 
   it('a resumed rollback does not count a property it could not put back as moved', async () => {
