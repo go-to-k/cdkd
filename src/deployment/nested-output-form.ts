@@ -30,6 +30,13 @@ export function takenBranch(operand: unknown, conditions: KnownConditions): [unk
   return [conditions[operand[0]] === true ? operand[1] : operand[2]];
 }
 
+/** Whether `value` is no value, or can be by a condition that is not told here. */
+const mayBeNoValue = (value: unknown): boolean =>
+  isNoValue(value) ||
+  (isBag(value) &&
+    Array.isArray(value['Fn::If']) &&
+    (value['Fn::If'] as unknown[]).slice(1).some(mayBeNoValue));
+
 /** The item that `Fn::Select` takes, in a list. `AWS::NoValue` moves the items behind it. */
 function selected(
   operand: unknown,
@@ -38,7 +45,7 @@ function selected(
   const [index, list] = Array.isArray(operand) ? (operand as unknown[]) : [];
   const named = isBag(index) && typeof index['Ref'] === 'string' ? index['Ref'] : undefined;
   const at = selectIndexPosition(named === undefined ? index : valueOf?.(named));
-  return Array.isArray(list) && !list.some(isNoValue) && at !== undefined && at < list.length
+  return Array.isArray(list) && !list.some(mayBeNoValue) && at !== undefined && at < list.length
     ? [list[at]]
     : undefined;
 }
@@ -74,23 +81,26 @@ export function heldPart(
   return item === undefined ? held : item[0];
 }
 
-/** A walked form with the texts that `Fn::Sub` and `Fn::Join` put together as one list of parts. */
-export function foldedForm(form: unknown): unknown {
-  if (Array.isArray(form)) return form.map(foldedForm);
+/**
+ * A walked form with the texts that `Fn::Sub` and `Fn::Join` put together as one list of parts.
+ * Without `encode`, the text inside a `Fn::Base64` stays readable.
+ */
+export function foldedForm(form: unknown, encode = true): unknown {
+  if (Array.isArray(form)) return form.map((item) => foldedForm(item, encode));
   if (!isBag(form)) return form;
   const [key, operand] = only(form) ?? [];
   if (key === 'Fn::GetAtt' && (typeof operand === 'string' || isNameList(operand))) {
     return { [key]: getAttParts(operand) };
   }
-  if (key === 'Fn::Sub') return subText(operand) ?? form;
+  if (key === 'Fn::Sub') return subText(operand, encode) ?? form;
   const inner = Object.fromEntries(
-    Object.entries(form).map(([name, child]) => [name, foldedForm(child)])
+    Object.entries(form).map(([name, child]) => [name, foldedForm(child, encode)])
   );
   if (key === 'Fn::Select') {
     const item = selected(inner[key]);
     return item === undefined ? inner : item[0];
   }
-  if (key === 'Fn::Base64' && typeof inner[key] === 'string') {
+  if (encode && key === 'Fn::Base64' && typeof inner[key] === 'string') {
     return Buffer.from(inner[key]).toString('base64');
   }
   if (key !== 'Fn::Join') return inner;
@@ -103,7 +113,7 @@ const isNameList = (value: unknown): boolean =>
   Array.isArray(value) && value.every((part) => typeof part === 'string');
 
 /** `operand` as the walk leaves it: the text, its own variables and the other names it reads. */
-function subText(operand: unknown): unknown {
+function subText(operand: unknown, encode: boolean): unknown {
   const [text, ...named] = Array.isArray(operand) ? (operand as unknown[]) : [operand];
   if (typeof text !== 'string' || !named.every(isBag)) return undefined;
   const parts: unknown[] = [];
@@ -118,7 +128,7 @@ function subText(operand: unknown): unknown {
     }
     const from = named.find((names) => Object.hasOwn(names as Bag, name)) as Bag | undefined;
     if (from === undefined) return undefined;
-    parts.push(foldedForm(from[name]));
+    parts.push(foldedForm(from[name], encode));
   }
   return textOf([...parts, text.slice(cursor)]);
 }

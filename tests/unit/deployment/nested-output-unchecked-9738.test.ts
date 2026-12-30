@@ -357,6 +357,63 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(withRevertedOutputs(before, maskedPropertySpelledFingerprintsOf(before))).toEqual(before);
   });
 
+  it.each([1, { Ref: 'I' }])('an item that a hidden condition can remove moves the selected one, index %j', async (index) => {
+    const w = new World();
+    const templateOf = (text: string): Bag => {
+      const child = {
+        Parameters: { P: secret('own-secret'), H: secret('off'), I: { Type: 'Number', Default: 1 } },
+        Conditions: { Hit: { 'Fn::Equals': [{ Ref: 'H' }, 'on'] } },
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: {
+          Out: {
+            Value: {
+              'Fn::Select': [
+                index,
+                [
+                  { 'Fn::If': ['Hit', 'first', { Ref: 'AWS::NoValue' }] },
+                  { Ref: 'P' },
+                  { 'Fn::Sub': `${text}-${'${P}'}` },
+                ],
+              ],
+            },
+          },
+        },
+      };
+      return { Resources: { C: w.nested(child), K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) } };
+    };
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    expect(await w.deploy(templateOf('two'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'two-own-secret' } } });
+  });
+
+  it('a reader that an earlier cdkd recorded beside a newer nested stack is taken back, too', async () => {
+    const w = new World();
+    const templateOf = (scheme: string, broken = false): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text(scheme) } },
+      };
+      return {
+        Resources: {
+          C: w.nested(child, { P: 'literal-secret' }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
+        },
+      };
+    };
+    const row = (): ResourceState => (w.states.get('R') as StackState).resources['K']!;
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    delete (row() as { maskedPropertySpelledFingerprints?: unknown }).maskedPropertySpelledFingerprints;
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf('pg', true), recorded())).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'db://literal-secret@h' } } });
+    expect(revertedPropertiesOf(row())).toEqual([]);
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    expect(w.sent).toEqual([]);
+  });
+
   it('a flipped hidden condition is sent when another output changes', async () => {
     const w = new World();
     const templateOf = (hidden: string, other: string): Bag => {
@@ -562,6 +619,10 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(await digestOf('public')).toBeDefined();
     expect(await digestOf('demo-secret')).toBeUndefined();
     expect(await digestOf("${E}", { E: { 'Fn::Base64': 'demo-secret' } })).toBeUndefined();
+    const joined = { 'Fn::Join': ['', ['demo-', 'secret']] };
+    for (const E of [{ 'Fn::Base64': joined }, { 'Fn::Base64': { 'Fn::Base64': joined } }]) {
+      expect(await digestOf("${E}", { E })).toBeUndefined();
+    }
   });
 
   it('the diff lists a sibling reader of a secret whose default changed', async () => {

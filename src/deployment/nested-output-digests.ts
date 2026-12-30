@@ -93,7 +93,7 @@ export async function outputDigestsFor(
     const walked = await maskedInputWalk(value, sources.inputs);
     if (walked === undefined) continue;
     const form = foldedForm(walked.form);
-    if (sources.carriesSecret?.([walked.form, form]) === true) continue;
+    if (sources.carriesSecret?.([foldedForm(walked.form, false), form]) === true) continue;
     const parameters = sources.hiddenParameters(form);
     const texts = parameters.map((p) => sources.textOf(p));
     const unnamed = parameters.filter((_, i) => texts[i] === undefined);

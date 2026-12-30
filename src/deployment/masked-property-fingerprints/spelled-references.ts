@@ -200,14 +200,18 @@ export function unrecordedReferencesNote(logicalId: string, key: string, updated
   );
 }
 
-/** Adds the entries an older record lacks, so the next move is seen. Sends nothing. */
+/**
+ * Adds the entries an older record lacks, so the next move is seen. Sends nothing, so a property
+ * that a rollback marked stays marked.
+ */
 export function withSpelledBackfill(
   record: ResourceState,
   entries: Readonly<Record<string, string>>
 ): ResourceState {
+  const marked = new Set(revertedPropertiesOf(record));
   const spelled = boundSpelledFingerprints(maskedPropertyInputFingerprintsOf(record), {
     ...Object.fromEntries(maskedPropertySpelledFingerprintsOf(record)),
-    ...entries,
+    ...Object.fromEntries(Object.entries(entries).filter(([key]) => !marked.has(key))),
   });
   return spelled === undefined ? record : { ...record, maskedPropertySpelledFingerprints: spelled };
 }
