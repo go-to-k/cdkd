@@ -2,7 +2,6 @@
  * A Classic ELB names every attached policy in `Listeners[].PolicyNames`, lists a cookie policy of
  * `Policies` under its own key, and adds its default SSL policy for a listener with TLS.
  */
-import { isDeepStrictEqual } from 'node:util';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -106,7 +105,7 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
       .map(policyName)
       .filter((name) => name !== undefined && !inTemplate.has(name))
   );
-  const hasTemplate = arrayOf(earlier['Policies']).some(isOfTemplate);
+  const isTemplate = arrayOf(earlier['Policies']).some(isOfTemplate);
   return arrayOf(earlier['Listeners']).map((entry) => {
     const port = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
     const live = port === undefined ? undefined : listenerAt(read, port);
@@ -115,10 +114,6 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
     const held = namesOf(live['PolicyNames']);
     // `--revert` sends this bag, so an unresolved reference must not become a name there.
     if (sentFrom.length === 0 && [...wanted].some(isSecretText)) return entry;
-    // `--accept` can put AWS's names beside `Policies` of the template.
-    const isTemplate =
-      hasTemplate &&
-      isDeepStrictEqual(listenerAt(declared, port)?.['PolicyNames'], entry['PolicyNames']);
     const isAsTemplate = [...wanted].every((name) => held.includes(name));
     const was = namesOf(entry['PolicyNames']);
     if (was.some(mentionsMask)) return entry;
@@ -269,22 +264,11 @@ function withResolved({ declared, sentFrom, earlier }: MirrorSides): Bag {
     : declared;
 }
 
-/** Of a policy kept by name alone, only that it exists is compared; `--revert` needs its setting. */
-function withNamedOnlyLive({ earlier, read }: MirrorSides): Bag {
-  const list = arrayOf(earlier[APP_COOKIES]);
-  if (!list.some((entry) => isNameOnly(APP_COOKIES, entry))) return earlier;
-  const live = new Map(arrayOf(read[APP_COOKIES]).map((entry) => [policyName(entry), entry]));
-  const settled = list.map((entry) =>
-    isNameOnly(APP_COOKIES, entry) ? (live.get(policyName(entry)) ?? entry) : entry
-  );
-  return { ...earlier, [APP_COOKIES]: settled };
-}
-
 /** A policy attached or detached outside cdkd stays a difference. By identity if nothing moves. */
 export function withClassicElbMirrors(resourceType: string, given: MirrorSides): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return given.earlier;
-  const earlier = withNamedOnlyLive(given);
-  const sides = { ...given, earlier, declared: withResolved(given) };
+  const { earlier } = given;
+  const sides = { ...given, declared: withResolved(given) };
   let out = earlier;
   const put = (key: string, next: unknown[]): void => {
     const was = arrayOf(earlier[key]);
@@ -309,19 +293,13 @@ function withEntriesOf(list: unknown, hidden: ReadonlyMap<string, unknown>): unk
 
 const POLICY_KEYS = CLASSIC_ELB_MIRROR_KEYS.filter((key) => key !== 'Listeners');
 
-/** `recordAttachedPolicies` keeps an app cookie policy by name alone, which AWS never lists so. */
-const isNameOnly = (key: string, entry: unknown): boolean =>
-  key === APP_COOKIES && isObject(entry) && Object.keys(entry).join() === 'PolicyName';
-const isHiddenIn = (key: string, entry: unknown): boolean =>
-  isSecretText(entry) || isNameOnly(key, entry);
-
 /** The entries of `key` with a hidden setting that the template does not declare at `key` itself. */
 function hiddenEntries(declared: Bag, bag: Bag, key: string): Map<string, unknown> {
   const own = new Set(arrayOf(declared[key]).map(policyName));
   return new Map(
     arrayOf(bag[key]).flatMap((entry) => {
       const name = policyName(entry);
-      return name === undefined || own.has(name) || !isHiddenIn(key, entry) ? [] : [[name, entry]];
+      return name === undefined || own.has(name) || !isSecretText(entry) ? [] : [[name, entry]];
     })
   );
 }
@@ -329,20 +307,15 @@ function hiddenEntries(declared: Bag, bag: Bag, key: string): Map<string, unknow
 /** AWS shows the value of a hidden setting, and a run that wrote nothing cannot redact it. */
 export function withDeclaredSecrets(
   record: { resourceType: string; properties?: Bag },
-  baseline: Bag,
-  /** Keeps what `recordAttachedPolicies` hid. */
-  earlier: Bag = {}
+  baseline: Bag
 ): Bag {
   if (record.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return baseline;
   const declared = record.properties ?? {};
-  const inTemplate = definedPolicyNames([declared]);
   const out = { ...baseline };
-  for (const key of POLICY_KEYS.filter((one) => Array.isArray(baseline[one]))) {
-    const hidden = hiddenEntries(declared, earlier, key);
-    for (const name of inTemplate) hidden.delete(name);
-    for (const [name, entry] of key in STICKINESS_ATTRIBUTE ? cookiePolicies(declared, key) : []) {
-      if (isSecretText(entry)) hidden.set(name, entry);
-    }
+  for (const key of Object.keys(STICKINESS_ATTRIBUTE)) {
+    if (!Array.isArray(baseline[key])) continue;
+    const hidden = cookiePolicies(declared, key);
+    for (const [name, entry] of hidden) if (!isSecretText(entry)) hidden.delete(name);
     out[key] = withEntriesOf(baseline[key], hidden);
   }
   return out;
@@ -369,6 +342,19 @@ export function withHiddenSettings(
   return out;
 }
 
+/** `Policies` of the template beside accepted `Listeners` would attach its policies again. */
+export function withPoliciesAsRead(
+  record: { resourceType: string; properties?: Bag },
+  baseline: Bag,
+  read: Bag
+): Bag {
+  if (record.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return baseline;
+  if (!arrayOf(baseline['Policies']).some(isOfTemplate)) return baseline;
+  const sides = { declared: record.properties ?? {}, sentFrom: [], earlier: baseline, read };
+  const settled = withClassicElbMirrors(record.resourceType, sides);
+  return withDeclaredSecrets(record, { ...settled, Listeners: baseline['Listeners'] });
+}
+
 /** A name in `Listeners` whose policy `baseline` lists nowhere reads as stale, so it is added. */
 export function recordAttachedPolicies(
   resourceType: string,
@@ -384,14 +370,10 @@ export function recordAttachedPolicies(
       .filter((name) => !known.has(name))
   );
   if (lost.size === 0) return;
-  // Copied from AWS, another policy's cookie name can be a secret of the record.
+  // Read from AWS, another policy's cookie name can be a secret of the record.
   const isHidden = record !== undefined && [record, baseline].some(isSecretText);
-  for (const key of POLICY_KEYS) {
-    const entries = arrayOf(from[key])
-      .filter((entry) => lost.has(policyName(entry) ?? ''))
-      .map((entry) =>
-        isHidden && key === APP_COOKIES ? { PolicyName: policyName(entry) } : entry
-      );
+  for (const key of POLICY_KEYS.filter((one) => !isHidden || one !== APP_COOKIES)) {
+    const entries = arrayOf(from[key]).filter((entry) => lost.has(policyName(entry) ?? ''));
     if (entries.length > 0) {
       baseline[key] = [...arrayOf(baseline[key]), ...(structuredClone(entries) as unknown[])];
     }

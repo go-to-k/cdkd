@@ -54,6 +54,7 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
+import { withPoliciesAsRead } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
@@ -493,6 +494,13 @@ export async function runAccept(
         }
         const isSaved = (change: PropertyDrift): boolean =>
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
+        if (recordedChanges.some((change) => change.path === 'Listeners' && isSaved(change))) {
+          acceptedRecord.observedProperties = withPoliciesAsRead(
+            existing,
+            acceptedRecord.observedProperties ?? {},
+            outcome.awsProperties
+          );
+        }
         if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
         listAcceptedDeclaredRemovals(

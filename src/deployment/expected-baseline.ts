@@ -93,7 +93,7 @@ export async function baselineHoldingExpected(
   } else {
     expected.baseline = withoutSiblingBusStatements(record, expected.baseline, readContext);
   }
-  expected.baseline = withDeclaredSecrets(record, expected.baseline, unsent ?? prior);
+  expected.baseline = withDeclaredSecrets(record, expected.baseline);
   if (args.settle === undefined) return expected;
   return { ...expected, baseline: await args.settle(expected.baseline) };
 }

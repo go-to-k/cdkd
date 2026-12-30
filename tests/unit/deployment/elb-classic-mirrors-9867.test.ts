@@ -301,6 +301,18 @@ describe('a change made outside cdkd stays reported', () => {
     expect(await driftOf(record(own, { ...baselineOf(state), Listeners: [http()] }), read(live))).toEqual([]);
   });
 
+  it('an accepted policy the baseline does not list is reported when it goes', async () => {
+    const { live } = start(secretApp('a', 'c'));
+    live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'cx' });
+    attach(live, '80', 'x');
+    // Beside a secret, `--accept` saves its name at the listener only.
+    const state = record(secretApp('a'), { ...read(live), AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: SECRET }] });
+    expect(await driftOf(state, read(live))).toEqual(['AppCookieStickinessPolicy']);
+    live.policies.delete('x');
+    detach(live, '80', 'x');
+    expect(await driftOf(state, read(live))).toEqual(['Listeners']);
+  });
+
   it('an accepted swap is reported again when its policy goes too', async () => {
     const own = port80(sticky('a', ['80']), sticky('b', []));
     const { live } = start(own);
@@ -369,24 +381,18 @@ describe('a change made outside cdkd stays reported', () => {
     expect(await driftOf(record(own, secretApp('a', 'mycookie')), read(live))).toEqual(['AppCookieStickinessPolicy']);
   });
 
-  it.each([[SECRET, true], ['c', false]])('an accepted name takes no setting of its policy beside a secret (%s)', async (value, isHidden) => {
-    const own = port80(app('a', [], value));
-    const from = { ...read(start(port80()).live), Listeners: [http('80', ['x'])], AppCookieStickinessPolicy: [{ PolicyName: 'x', CookieName: 'mycookie' }] };
-    const accepted: Bag = { ...from, AppCookieStickinessPolicy: [] };
-    recordMirrorSources(ELB, accepted, ['Listeners'], from, own);
-    expect(accepted['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'x', ...(!isHidden && { CookieName: 'mycookie' }) }]);
-    const { live } = start(port80());
+  it.each([[SECRET, true], ['c', false]])('an accepted name takes no cookie name of its policy beside a secret (%s)', (value, isHidden) => {
+    const { live } = start({ Listeners: [http(), https()] });
+    const before = read(live);
     live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'mycookie' });
     attach(live, '80', 'x');
-    const state = record({ ...port80(), Tags: [{ Key: 'k', Value: value }] }, { ...accepted, Listeners: read(live)['Listeners'] });
-    expect(await driftOf(state, read(live))).toEqual([]);
-    const own2 = { ...recordOf(state).properties, HealthCheck: { Target: 'TCP:80' } };
-    for (const next of [await deploy(state, own2, read(live)), await converge(state, own2, own2, read(live)), await converge(state, own2, own2, read(live), true), await rollBack(state, own2, read(live))]) {
-      expect(baselineOf(next)['AppCookieStickinessPolicy']).toEqual(accepted['AppCookieStickinessPolicy']);
-    }
-    live.policies.delete('x');
-    detach(live, '80', 'x');
-    expect(await driftOf(state, read(live))).toEqual(['AppCookieStickinessPolicy', 'Listeners']);
+    swapSsl(live);
+    const now = read(live);
+    const accepted: Bag = { ...before, Listeners: now['Listeners'] };
+    recordMirrorSources(ELB, accepted, ['Listeners'], now, { Tags: [{ Key: 'k', Value: value }] });
+    expect(accepted['AppCookieStickinessPolicy']).toEqual(isHidden ? [] : now['AppCookieStickinessPolicy']);
+    // A predefined SSL policy is no secret.
+    expect((accepted['Policies'] as Bag[]).at(-1)).toEqual((now['Policies'] as Bag[]).at(-1));
   });
 
   it.each(['detached', 'attached'])('a policy of the template %s outside cdkd and accepted stays accepted', async (how) => {

@@ -232,15 +232,24 @@ describe('drift --accept of a Classic ELB policy changed by hand', () => {
     return seeded;
   };
 
-  it('never saves a secret the policy repeats, and keeps each name over several accepts', async () => {
-    let held = seed(hidden);
-    for (const [names, all] of [[['x'], ['a', 'x']], [['y'], ['a', 'x', 'y']]]) {
-      held = await accept(held, names!, all!);
-      const { observedProperties } = saved();
-      expect(observedProperties!['Listeners']).toEqual([listener(names)]);
-      expect((observedProperties!['AppCookieStickinessPolicy'] as { PolicyName: string }[]).map((one) => one.PolicyName)).toEqual(expect.arrayContaining(['a', names![0]]));
-      expect(JSON.stringify(saved())).not.toMatch(/mycookie|\*\*\*/);
-    }
+  it.each([hidden, '***'])('never saves a secret the policy repeats, nor renames a policy (%s)', async (value) => {
+    const held = seed(value);
+    if (value === '***') held.state.resources['M']!.observedMaskedLeaves = [['AppCookieStickinessPolicy', 0, 'CookieName']];
+    mockGetState.mockResolvedValue(held);
+    provider.readCurrentState.mockResolvedValue({ ...read, Listeners: [listener(['x'])], AppCookieStickinessPolicy: cookies('a', 'x') });
+    await runDrift(['--accept', '--yes']);
+    expect(saved().observedProperties!['Listeners']).toEqual([listener(['x'])]);
+    expect(saved().observedProperties!['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'a', CookieName: value }]);
+    expect(JSON.stringify(saved())).not.toContain('mycookie');
+  });
+
+  it('a policy the template attaches by its ports is not attached again', async () => {
+    const seeded = seed('***');
+    const { observedProperties: _none, ...rest } = seeded.state.resources['M']!;
+    seeded.state.resources['M'] = { ...rest, properties: { ...rest.properties, Listeners: [listener([])] } };
+    await accept(seeded, [], ['a']);
+    expect(saved().observedProperties!['Policies']).toEqual([]);
+    expect(saved().observedProperties!['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'a', CookieName: '***' }]);
   });
 
   it.each([hidden, '***'])('without a baseline, a swap stays accepted and no setting of the template is saved (%s)', async (value) => {
