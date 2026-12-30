@@ -23,6 +23,7 @@ import type {
   CfnCustomResourceResponse,
   CustomResourceProviderConfig,
 } from './custom-resource/lambda-payload.js';
+import type { ResponseUrlRenewal } from './custom-resource/response-url-renewal.js';
 import type { WaiterRejections } from './custom-resource/lambda-waiter.js';
 import {
   CR_AUTHZ_MAX_RETRIES_DEFAULT,
@@ -52,6 +53,7 @@ import {
   findTransientAuthzLogLine,
   truncateReason,
   generateResponseURL,
+  presignResponseURL,
 } from './custom-resource/invoke-retry.js';
 import {
   recycleBackingFunctionExecEnv,
@@ -384,7 +386,8 @@ export class CustomResourceProvider implements ResourceProvider {
     logicalId: string,
     operation: string,
     onDelivered: () => void,
-    mask: MaskerFn | undefined
+    mask: MaskerFn | undefined,
+    urlExpiresAt?: number
   ): Promise<{ response: CfnCustomResourceResponse; logResult?: string }> {
     return sendRequest.call(
       this,
@@ -394,7 +397,8 @@ export class CustomResourceProvider implements ResourceProvider {
       logicalId,
       operation,
       onDelivered,
-      mask
+      mask,
+      urlExpiresAt
     );
   }
 
@@ -442,7 +446,8 @@ export class CustomResourceProvider implements ResourceProvider {
     logicalId: string,
     operation: string,
     mask: MaskerFn | undefined,
-    resourceType?: string
+    resourceType?: string,
+    renewal?: ResponseUrlRenewal
   ): Promise<CfnCustomResourceResponse> {
     return getCustomResourceResponse.call(
       this,
@@ -451,7 +456,8 @@ export class CustomResourceProvider implements ResourceProvider {
       logicalId,
       operation,
       mask,
-      resourceType
+      resourceType,
+      renewal
     );
   }
 
@@ -463,6 +469,7 @@ export class CustomResourceProvider implements ResourceProvider {
     requestId: string;
     responseKey: string;
     responseURL: string;
+    urlExpiresAt: number;
   }> {
     return prepareInvocation.call(this, logicalId, watch, mask);
   }
@@ -476,6 +483,10 @@ export class CustomResourceProvider implements ResourceProvider {
     return generateResponseURL.call(this, responseKey, logicalId, watch, mask);
   }
 
+  presignResponseURL(responseKey: string): Promise<string> {
+    return presignResponseURL.call(this, responseKey);
+  }
+
   pollS3Response(
     responseKey: string,
     logicalId: string,
@@ -484,7 +495,8 @@ export class CustomResourceProvider implements ResourceProvider {
     useBackoff: boolean = false,
     uploadRefused: boolean = false,
     cutShort: boolean = false,
-    mask?: MaskerFn
+    mask?: MaskerFn,
+    renewal?: ResponseUrlRenewal
   ): Promise<CfnCustomResourceResponse> {
     return pollS3Response.call(
       this,
@@ -495,7 +507,8 @@ export class CustomResourceProvider implements ResourceProvider {
       useBackoff,
       uploadRefused,
       cutShort,
-      mask
+      mask,
+      renewal
     );
   }
 

@@ -1,8 +1,8 @@
 {
   "issue": 7132,
-  "total": 184,
+  "total": 185,
   "counts": {
-    "no-wait-by-design": 55,
+    "no-wait-by-design": 56,
     "waits": 129
   },
   "rows": [
@@ -6205,6 +6205,27 @@
       "classification": {
         "verdict": "no-wait-by-design",
         "reason": "CloudFormation does not wait for replication either: adding a replica completed in 1.3 s while ReplicationStatus read InProgress (InSync ~2 s later) (#7132)"
+      }
+    },
+    {
+      "key": "sfn:StartExecution",
+      "client": "sfn",
+      "operation": "StartExecution",
+      "evidence": [
+        {
+          "signal": "start-operation",
+          "detail": "StartExecution"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/custom-resource/waiter-execution.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/custom-resource-provider.ts"
+      ],
+      "classification": {
+        "verdict": "no-wait-by-design",
+        "reason": "a custom resource provider's waiter: pollS3Response waits for the answer it uploads, not for the execution (#9785)"
       }
     },
     {
