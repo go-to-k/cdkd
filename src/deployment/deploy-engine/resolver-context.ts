@@ -1,3 +1,5 @@
+import { nestedChildStackName } from '../nested-child-journal.js';
+import { digestAsText, outputDigestOf } from '../nested-output-digests.js';
 import { outputTextChanged } from '../nested-output-spelling.js';
 import { checkedOutputText } from '../intrinsic-resolver/cross-stack/attribute-read.js';
 import type { DeployEngine } from '../deploy-engine.js';
@@ -21,6 +23,7 @@ export interface ResolverContextDeps {
   options: DeployEngine['options'];
   stateBackend: DeployEngine['stateBackend'];
   exportIndexStore: DeployEngine['exportIndexStore'];
+  stackRegion: DeployEngine['stackRegion'];
   resolver: Pick<DeployEngine['resolver'], 'resolve'>;
   secretsRun: () => DeployEngine['secretsRun'];
   noEchoRun: () => DeployEngine['noEchoRun'];
@@ -222,7 +225,14 @@ export function maskedInputSources(
         logicalId,
         attribute
       );
-      if (text === undefined) return undefined;
+      if (text === undefined) {
+        const row = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+        const child = nestedChildStackName(stackName, logicalId);
+        return digestAsText(
+          outputDigestOf(row, child, deps.stackRegion, attribute),
+          run.outputDigestsBefore.get(logicalId)?.[attribute]
+        );
+      }
       const before = run.outputsBefore.get(logicalId)?.[attribute];
       return { text, changed: outputTextChanged(before, text) };
     },

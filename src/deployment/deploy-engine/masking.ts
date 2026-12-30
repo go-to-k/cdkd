@@ -96,6 +96,7 @@ export class SecretsRunState {
   fingerprintChildTemplates: ChildTemplateLoader | undefined = undefined;
   /** What each nested stack's row held when the run started. */
   outputsBefore: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map();
+  outputDigestsBefore: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map();
   perResourceInputFingerprints = new Map<string, Record<string, string>>();
   perResourceReferenceFingerprints = new Map<string, Record<string, string>>();
   perResourceSpelledFingerprints = new Map<string, Record<string, string>>();
@@ -173,6 +174,7 @@ export function redactParametersForDiff(
   return out;
 }
 
+/** Returns the masked outputs for which this run has no value. */
 export function rememberRecoverableMaskedOutputs(
   deps: MaskingDeps,
   stackName: string,
@@ -181,13 +183,15 @@ export function rememberRecoverableMaskedOutputs(
   /** Keys whose resolution read a masked value; never record them as recoverable plaintext. */
   maskReadOutputs: ReadonlySet<string> = new Set(),
   producerUnchanged = false
-): void {
-  if (resolved === redacted) return;
+): ReadonlySet<string> {
+  const withoutValue = new Set<string>();
+  if (resolved === redacted) return withoutValue;
   // Recorded under the identity that produced it: readers compute the same fingerprint, so another
   // identity's same-named stack misses.
   const identity = credentialFingerprint(ambientCredentialConfig());
   for (const [key, redactedValue] of Object.entries(redacted)) {
     if (!carriesSecretMask(redactedValue)) continue;
+    withoutValue.add(key);
     const plaintext = resolved[key];
     if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
     if (maskReadOutputs.has(key) || derivedFromMask(plaintext)) continue;
@@ -199,7 +203,9 @@ export function rememberRecoverableMaskedOutputs(
       plaintext,
       producerUnchanged
     );
+    withoutValue.delete(key);
   }
+  return withoutValue;
 }
 
 export function absorbOutputsPassSecrets(deps: MaskingDeps): void {

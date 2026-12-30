@@ -1,3 +1,4 @@
+import { digestAsText, recordedDigest } from '../../../deployment/nested-output-digests.js';
 import { movedValueReader } from '../../../analyzer/cross-stack-preview.js';
 import type { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
@@ -72,10 +73,12 @@ export function diffInputSources({
     nestedOutputText: (logicalId, attribute) => {
       const row = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
       const text = row?.attributes?.[attribute];
-      if (typeof text !== 'string') return undefined;
-      return row?.wholeReferenceOutputs?.includes(attribute) || isSingleDynamicReferenceToken(text)
+      const told =
+        typeof text === 'string' &&
+        (row?.wholeReferenceOutputs?.includes(attribute) || isSingleDynamicReferenceToken(text));
+      return told
         ? { text, changed: false }
-        : undefined;
+        : digestAsText(recordedDigest(row, attribute), undefined);
     },
     resolve: async (node: unknown) => {
       const secrets: RecordedSecretValues = new Map();

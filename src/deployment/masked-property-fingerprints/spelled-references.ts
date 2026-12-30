@@ -4,10 +4,12 @@
  */
 import type { ResourceState } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   boundSpelledFingerprints,
   SPELLED_FINGERPRINT_PREFIX,
   splitInputFingerprint,
+  TEXT_HALF_SEPARATOR,
 } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import { isUnnamed, outputKeyOf, type SpelledTexts } from './nested-outputs.js';
@@ -52,7 +54,7 @@ export async function maskedSpelledFingerprintsFor(
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-function maskedPropertySpelledFingerprintsOf(record: unknown): ReadonlyMap<string, string> {
+export function maskedPropertySpelledFingerprintsOf(record: unknown): ReadonlyMap<string, string> {
   const field = (record as { maskedPropertySpelledFingerprints?: unknown } | undefined)
     ?.maskedPropertySpelledFingerprints;
   if (!isPlainObject(field)) return new Map();
@@ -70,10 +72,10 @@ export async function spelledReferencesVerdict(
   const now = await textsOf(key, fingerprinter);
   if (now === undefined || digestsOf(now.entry).every(isUnnamed)) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
-  if (recorded === undefined) {
+  const sent = digestsOf(recorded).filter((digest) => digest !== REVERTED);
+  if (sent.length === 0) {
     return now.used.some(({ changed }) => changed) ? 'moved' : 'unrecorded';
   }
-  const sent = digestsOf(recorded);
   const moved = now.used.some(({ digest, unnamed, output, changed }) => {
     if (sent.includes(digest)) return false;
     // An entry of an earlier cdkd has no digest for a nested stack's output.
@@ -97,7 +99,10 @@ export async function spelledReferencesVerdict(
 export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
   const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
   if (one === undefined || other === undefined) return false;
-  const [mine, theirs] = [digestsOf(one), digestsOf(other)];
+  // A resumed rollback that counted the mark would replay it every time.
+  const [mine, theirs] = [one, other].map((entry) =>
+    digestsOf(entry).filter((digest) => digest !== REVERTED)
+  ) as [string[], string[]];
   // An entry of an earlier cdkd has no digest for a nested stack's output.
   const outputMoved = mine.some((digest) => {
     const output = outputKeyOf(digest);
@@ -119,6 +124,65 @@ export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): bo
     (texts(mine, true) === texts(theirs, true) && texts(mine, false) !== texts(theirs, false))
   );
 }
+
+/** Stands in an entry whose property a rollback left at the value of the deploy it took back. */
+const REVERTED = 'reverted';
+
+/**
+ * `restored` for a resource whose rollback could not put back a property held as `***`: the next
+ * deploy sends it where a nested stack gives its value again. `sent` is what the update taken back
+ * was sent, by property; without it any such property may have moved. `sentInputs`, for a nested
+ * stack: the parent's row shows nothing of a property that names no reference.
+ */
+export function withRevertedOutputs(
+  restored: ResourceState,
+  sent: ReadonlyMap<string, string> | undefined,
+  sentInputs?: ReadonlyMap<string, string>
+): ResourceState {
+  const before = maskedPropertySpelledFingerprintsOf(restored);
+  const inputs = maskedPropertyInputFingerprintsOf(restored);
+  const entries = Object.entries(restored.properties ?? {}).flatMap(([key, value]) => {
+    const input = inputs.get(key);
+    if (!mentionsMask(value) || input === undefined) return [];
+    const inputMoved =
+      !before.has(key) && sentInputs !== undefined && sentInputs.get(key) !== input;
+    if (sent !== undefined && sent.get(key) === before.get(key) && !inputMoved) return [];
+    const digests = [...new Set([...digestsOf(before.get(key)), REVERTED])].join(',');
+    return [
+      [key, `${SPELLED_FINGERPRINT_PREFIX}${digests}${TEXT_HALF_SEPARATOR}${input}`] as const,
+    ];
+  });
+  return entries.length === 0
+    ? restored
+    : withSpelledBackfill(restored, Object.fromEntries(entries));
+}
+
+/** `record` with `key` no longer marked: nothing can send it, so no later deploy tries again. */
+export function withoutRevertedMark(record: ResourceState, key: string): ResourceState {
+  const { maskedPropertySpelledFingerprints: _all, ...rest } = record;
+  const entries = [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([name, entry]) => {
+    if (name !== key) return [[name, entry] as const];
+    const digests = digestsOf(entry).filter((digest) => digest !== REVERTED && digest !== '');
+    const input = maskedPropertyInputFingerprintsOf(record).get(key);
+    return digests.length === 0 || input === undefined
+      ? []
+      : [
+          [
+            name,
+            `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}${TEXT_HALF_SEPARATOR}${input}`,
+          ] as const,
+        ];
+  });
+  return entries.length === 0
+    ? rest
+    : { ...rest, maskedPropertySpelledFingerprints: Object.fromEntries(entries) };
+}
+
+/** The properties that AWS can still hold as the deploy sent them that a rollback took back. */
+export const revertedPropertiesOf = (record: unknown): string[] =>
+  [...maskedPropertySpelledFingerprintsOf(record)].flatMap(([key, entry]) =>
+    digestsOf(entry).includes(REVERTED) ? [key] : []
+  );
 
 /** Whether the record names every reference the property reads now, and no other input moved. */
 export function provesSameReferences(
@@ -161,14 +225,18 @@ export function unrecordedReferencesNote(logicalId: string, key: string, updated
   );
 }
 
-/** Adds the entries an older record lacks, so the next move is seen. Sends nothing. */
+/**
+ * Adds the entries an older record lacks, so the next move is seen. Sends nothing, so a property
+ * that a rollback marked stays marked.
+ */
 export function withSpelledBackfill(
   record: ResourceState,
   entries: Readonly<Record<string, string>>
 ): ResourceState {
+  const marked = new Set(revertedPropertiesOf(record));
   const spelled = boundSpelledFingerprints(maskedPropertyInputFingerprintsOf(record), {
     ...Object.fromEntries(maskedPropertySpelledFingerprintsOf(record)),
-    ...entries,
+    ...Object.fromEntries(Object.entries(entries).filter(([key]) => !marked.has(key))),
   });
   return spelled === undefined ? record : { ...record, maskedPropertySpelledFingerprints: spelled };
 }
