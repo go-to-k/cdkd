@@ -119,18 +119,18 @@ export function withChosenNoted(
   const known = earlier.map((one) => {
     const resent = unsettledPropertiesOf(one);
     return Object.fromEntries(
-      Object.entries(one?.properties ?? record.properties).filter(([key]) => !resent.has(key))
+      Object.entries(one?.properties ?? record.properties ?? {}).filter(([key]) => !resent.has(key))
     );
   });
   const writes = [...sentFrom, ...known];
   const keys = repickedMembers(record, writes)
     .filter(({ path }) => {
       const at = (bag: unknown): unknown => path.reduce<unknown>(child, bag);
-      if (read === undefined) return true;
+      if (read === undefined) return at(record.observedProperties) !== undefined;
       const shown = at(read);
       return (
         shown !== undefined &&
-        [...writes, ...earlier.map((one) => one?.observedProperties)].some(
+        [...sentFrom, ...earlier.flatMap((one) => [one?.properties, one?.observedProperties])].some(
           (bag) => keyOrderFreeJson(at(bag)) === keyOrderFreeJson(shown)
         )
       );

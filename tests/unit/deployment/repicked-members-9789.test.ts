@@ -395,6 +395,15 @@ describe.each(['sdk', 'cc-api'] as const)('through %s', (route) => {
     }
   });
 
+  it('a late read of a declared time is noted where the property was unsettled', async () => {
+    const [from, to] = [policy([fixed, b]), policy([a, b])];
+    const { aws, before } = start(from, route);
+    const { observedProperties: _none, ...unread } = before;
+    const late = { live: aws.live, write: () => undefined } as unknown as Dlm;
+    const after = await deploy({ before: { ...unread, unsettledProperties: ['PolicyDetails'] }, to, aws: late, route });
+    expect(after.sentUnshownKeys).toEqual(['PolicyDetails']);
+  });
+
   it('a rollback AWS answers no read after is noted, and keeps the time it had', async () => {
     const { aws, before } = start(policy([a, b]), route);
     const unanswered = { live: undefined, write: () => undefined } as unknown as Dlm;
