@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { sentUnshownDriftKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
@@ -81,6 +81,10 @@ const record = (type: string, properties: Bag, observedProperties: Bag): Resourc
 });
 
 describe('every measured-unordered list is a set to each reader of its order', () => {
+  // Under --no-wait a late apply is not marked.
+  beforeEach(() => vi.stubEnv('CDKD_NO_WAIT', ''));
+  afterEach(() => vi.unstubAllEnvs());
+
   it('generates the known instances', () => {
     expect(measured.length).toBeGreaterThanOrEqual(10);
     for (const type of ['AWS::EC2::PrefixList', 'AWS::GlobalAccelerator::EndpointGroup']) {

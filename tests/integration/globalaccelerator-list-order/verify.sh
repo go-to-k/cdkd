@@ -57,7 +57,7 @@ cleanup() {
   fi
   if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
     echo "WARN: state destroy left ${STATE_KEY}; the accelerator may still exist:" >&2
-    tail -20 "${WORK}/cleanup.log" >&2
+    [ -f "${WORK}/cleanup.log" ] && tail -20 "${WORK}/cleanup.log" >&2
   fi
   case "${WORK}" in
     ?*) (cd "${WORK}" && rm -f out.log cleanup.log ids-before ids-after); rmdir "${WORK}" ;;
@@ -115,7 +115,8 @@ export CDKD_TEST_UPDATE=true
 
 echo "==> Phase 2: add three port overrides; AWS answers them in another order"
 run 0 "the deploy that adds the port overrides" deploy "${STACK}"
-[ "$(group_record | jq -r '.physicalId')" = "${GROUP_ARN}" ] || fail "adding port overrides replaced the endpoint group"
+PHYSICAL_ID="$(group_record | jq -er '.physicalId')" || fail "no endpoint group ARN in state after the update"
+[ "${PHYSICAL_ID}" = "${GROUP_ARN}" ] || fail "adding port overrides replaced the endpoint group"
 LIVE="$(cc_overrides)" || fail "could not read the endpoint group"
 echo "    sent: ${SENT}; AWS answers: ${LIVE}"
 [ "$(sorted "${LIVE}")" = "$(sorted "${SENT}")" ] || fail "AWS does not hold the port overrides that were sent"
