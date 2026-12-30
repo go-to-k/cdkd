@@ -17,17 +17,18 @@ import type { CompletedOperation } from './types.js';
 /**
  * A replacement whose journaled reversal re-adopted the old copy and deleted the new one, under
  * two ids: nothing that deploy made of it is left. A custom resource's handler may answer any id.
+ * `planned`: an op with no reversal yet is taken as reversed so, which only its run can show.
  */
-function reversedWhole(op: CompletedOperation, before: ResourceState): boolean {
+function reversedWhole(op: CompletedOperation, before: ResourceState, planned: boolean): boolean {
   const fact = op.reversal;
   return (
-    fact?.oldCopy === 'readopted' &&
-    fact.newCopy === 'deleted' &&
-    fact.newCopyDeleted !== undefined &&
-    (fact.newCopyId === undefined || fact.newCopyId === op.physicalId) &&
+    ((planned && fact === undefined) ||
+      (fact?.oldCopy === 'readopted' &&
+        fact.newCopy === 'deleted' &&
+        fact.newCopyDeleted === 'readopt' &&
+        fact.newCopyId === op.physicalId)) &&
     typeof op.physicalId === 'string' &&
     op.physicalId !== before.physicalId &&
-    op.wasReplaced !== false &&
     op.oldDeletedBeforeCreate !== true &&
     !oldAndNewCopyDiffer(op) &&
     !isCustomResourceType(op.resourceType)
@@ -44,7 +45,9 @@ export function restoredByReplay(
   segment: Pick<RollbackJournalSegment, 'operations' | 'failedOperations'>,
   records: Readonly<Record<string, ResourceState>>,
   /** The records as state saves them, where `records` may still hold a secret in the clear. */
-  saved: Readonly<Record<string, ResourceState>> = records
+  saved: Readonly<Record<string, ResourceState>> = records,
+  /** For a plan: what the run proves if each replacement it reverses comes out whole. */
+  planned = false
 ): RestoredRecords {
   const unproven = new Set((segment.failedOperations ?? []).map((op) => op.logicalId));
   const out: RestoredRecords = {};
@@ -56,7 +59,7 @@ export function restoredByReplay(
       record !== undefined &&
       before !== undefined &&
       // A replacement that took the old id does not tell the two copies apart.
-      ((op.wasReplaced !== true && !isReplacementOp(op)) || reversedWhole(op, before)) &&
+      ((op.wasReplaced !== true && !isReplacementOp(op)) || reversedWhole(op, before, planned)) &&
       record.physicalId === before.physicalId &&
       record.resourceType === before.resourceType &&
       deepEqual(record.properties, before.properties) &&

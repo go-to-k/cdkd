@@ -164,7 +164,8 @@ In order, the command does the following:
 > clears the journal; in a nested stack, re-deploy the top-level stack.
 > A resource the newer segment's own rollback put back exactly as it was
 > before that deploy is not checked: an update it reverted in place, or a
-> replacement it reversed by re-adopting the old copy and deleting the new one.
+> replacement it reversed by re-adopting the old copy and deleting the new one
+> (not a custom resource, whose handler may answer another id).
 
 You can run the command again after a partial rollback. It skips what is
 already reverted.

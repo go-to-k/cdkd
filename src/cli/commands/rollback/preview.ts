@@ -110,6 +110,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const childMoves = new Map<string, RevisionMoves>();
   // The op ids each pop carries onto the next older segment.
   let popped = NOTHING_NEWER;
+  // As `popped`, with each planned replacement reversal taken as whole: only its run shows that.
+  let poppedIfWhole = NOTHING_NEWER;
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
   const journalOps = journal.segments.flatMap((segment) => segment.operations);
   // The run's listed copies, which a reversal that keeps its new copy adds to.
@@ -134,11 +136,15 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds
     );
     const newerIds = newerIdsOf(segment, popped, planStateView);
-    const unsure = proofsInDoubt(
-      { ...popped.restored, ...segment.restoredRecords },
-      journal.segments.slice(s + 1),
-      planStateView
-    );
+    const sureIds = newerIdsOf(segment, poppedIfWhole, planStateView);
+    const unsure = new Set([
+      ...proofsInDoubt(
+        { ...popped.restored, ...segment.restoredRecords },
+        journal.segments.slice(s + 1),
+        planStateView
+      ),
+      ...[...newerIds].filter((id) => !sureIds.has(id)),
+    ]);
     const hitBy = (ids: ReadonlySet<string>) =>
       newerReaderHit({
         operations: completedOps.replay,
@@ -150,7 +156,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         orphanedReaders,
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
-    const sureHit = hitBy(newerIds);
+    const sureHit = hitBy(sureIds);
     const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure]));
     if (newerHit !== undefined) {
       const refusal = newerReaderRefusal(
@@ -290,7 +296,11 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     }
     // What a row the run decides leaves is not known here.
     const restored = undecided ? {} : restoredByReplay(segment, planStateView);
+    const restoredIfWhole = undecided
+      ? {}
+      : restoredByReplay(segment, planStateView, planStateView, true);
     popped = newerIdsLeftBy(segment, newerIds, popped, restored);
+    poppedIfWhole = newerIdsLeftBy(segment, sureIds, poppedIfWhole, restoredIfWhole);
   }
 }
 
@@ -466,11 +476,17 @@ function proofsInDoubt(
 /** By child, what each segment this preview already planned (by timestamp) puts back. */
 const PLANNED = new WeakMap<RevisionMoves, Map<number, RestoredRecords>>();
 
-function plannedSegments(moves: RevisionMoves): Map<number, RestoredRecords> {
-  let planned = PLANNED.get(moves);
+/** As `PLANNED`, with each replacement reversal taken as whole (`restoredByReplay`'s `planned`). */
+const PLANNED_IF_WHOLE = new WeakMap<RevisionMoves, Map<number, RestoredRecords>>();
+
+function plannedSegments(
+  moves: RevisionMoves,
+  table: WeakMap<RevisionMoves, Map<number, RestoredRecords>> = PLANNED
+): Map<number, RestoredRecords> {
+  let planned = table.get(moves);
   if (planned === undefined) {
     planned = new Map();
-    PLANNED.set(moves, planned);
+    table.set(moves, planned);
   }
   return planned;
 }
@@ -526,7 +542,11 @@ export async function previewNestedChildRevert(
     loadNewerSegmentMoves(revisionMoves, journal?.segments ?? [], segments, view, (segment) =>
       planned.has(segment.timestamp)
     );
-    for (const segment of segments) planned.set(segment.timestamp, {});
+    const plannedIfWhole = plannedSegments(revisionMoves, PLANNED_IF_WHOLE);
+    for (const segment of segments) {
+      planned.set(segment.timestamp, {});
+      plannedIfWhole.set(segment.timestamp, {});
+    }
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
@@ -535,7 +555,7 @@ export async function previewNestedChildRevert(
       const newer = (journal?.segments ?? []).filter(
         (segment, at, all) => at > all.indexOf(segments[s]!) && planned.has(segment.timestamp)
       );
-      const unsure = proofsInDoubt(
+      const doubted = proofsInDoubt(
         Object.assign(
           {},
           segments[s]!.restoredRecords,
@@ -556,7 +576,11 @@ export async function previewNestedChildRevert(
       const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
         planned.get(newer.timestamp)
       );
-      const sureHit = hitBy(newerIds);
+      const sureIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
+        plannedIfWhole.get(newer.timestamp)
+      );
+      const unsure = new Set([...doubted, ...[...newerIds].filter((id) => !sureIds.has(id))]);
+      const sureHit = hitBy(sureIds);
       const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure]));
       const undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
       const revertedNow = (journal?.segments ?? [])
@@ -683,6 +707,10 @@ export async function previewNestedChildRevert(
       if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
       if (!parentUndecided && !CHILD_UNDECIDED.has(revisionMoves)) {
         planned.set(segments[s]!.timestamp, restoredByReplay(segments[s]!, view));
+        plannedIfWhole.set(
+          segments[s]!.timestamp,
+          restoredByReplay(segments[s]!, view, view, true)
+        );
       }
     }
     for (const op of failed.left)

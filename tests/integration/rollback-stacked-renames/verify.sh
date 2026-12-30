@@ -178,7 +178,11 @@ CDKD_TEST_SUFFIX=a run_cdkd rollback "${STACK}" --yes
 # The newer segment's rollback re-adopts the b subscription and deletes the c one, so the older
 # segment runs. The first subscription's entry still names Queue, so queue c stays listed and the
 # run reports it (exit 2).
-expect_no_log "Not rolling back this journal segment"
+# The plan may print "May be REFUSED at run time"; only the run's own refusal fails this.
+if grep -F -- "Not rolling back this journal segment" "${LOG}" | grep -qvF "REFUSED"; then
+  fail_log "the rollback refused the older segment"
+fi
+expect_no_log "Journal preserved"
 expect_rc 2 "cdkd rollback"
 grep -qF -- "keeping its new resource (https://sqs.${REGION}.amazonaws.com/${ACCT}/${PREFIX}-q-c)" "${LOG}" \
   || fail_log "the rollback did not keep queue c for the listed first subscription"

@@ -67,12 +67,19 @@ interface Options {
   kept?: boolean;
   /** The second deploy replaces only the subscription. */
   subOnlySecond?: boolean;
+  /** The old copies were kept by `UpdateReplacePolicy: Retain`: the plan decides the re-adopt. */
+  retainedOld?: boolean;
+  /** The queue reads a dead-letter queue the first deploy renamed and the second left. */
+  queueReadsDlq?: boolean;
+  /** Deletes of the first deploy's new queue that AWS refuses, first to last. */
+  olderQueueDeleteRefusals?: number;
 }
 
 function world(opts: Options) {
   const live = new Map<string, Record<string, unknown>>();
   let minted = 0;
   let refusals = opts.newSubDeleteRefusals ?? 0;
+  let queueRefusals = opts.olderQueueDeleteRefusals ?? 0;
   const put = (type: string, properties: Record<string, unknown>): string => {
     const id =
       type === SUB
@@ -101,7 +108,14 @@ function world(opts: Options) {
     ...(v > 1 && { RawMessageDelivery: 'true' }),
   });
   const resources: Record<string, ResourceState> = {};
-  resources['Queue'] = record(QUEUE, queueOf(0), []);
+  const dlqOf = (v: number) => ({ QueueName: `d-${v}` });
+  const withDlq = (props: Record<string, unknown>) =>
+    opts.queueReadsDlq === true
+      ? { ...props, RedrivePolicy: { deadLetterTargetArn: arn(resources['Dlq']!.physicalId) } }
+      : props;
+  const queueDeps = opts.queueReadsDlq === true ? ['Dlq'] : [];
+  if (opts.queueReadsDlq === true) resources['Dlq'] = record(QUEUE, dlqOf(0), []);
+  resources['Queue'] = record(QUEUE, withDlq(queueOf(0)), queueDeps);
   resources['Sub'] = record(SUB, subOf(resources['Queue'].physicalId), ['Queue']);
   const firstSub = resources['Sub'].physicalId;
   const host: Pick<StackState, 'supersededResources'> = {};
@@ -122,12 +136,17 @@ function world(opts: Options) {
         previousState: old,
         previousResourceType: old.resourceType,
         wasReplaced: true,
-        oldResourceRetained: false,
+        oldResourceRetained: opts.retainedOld === true,
         oldDeletedBeforeCreate: false,
-        oldResourceMaySurvive: opts.kept === true ? 'kept' : 'deferred',
+        ...(opts.retainedOld !== true && {
+          oldResourceMaySurvive: opts.kept === true ? 'kept' : 'deferred',
+        }),
       } as CompletedOperation);
     };
-    if (v === 1 || opts.subOnlySecond !== true) replace('Queue', record(QUEUE, queueOf(v), []), []);
+    if (v === 1 && opts.queueReadsDlq === true) replace('Dlq', record(QUEUE, dlqOf(1), []), []);
+    if (v === 1 || opts.subOnlySecond !== true) {
+      replace('Queue', record(QUEUE, withDlq(queueOf(v)), queueDeps), queueDeps);
+    }
     replace('Sub', record(SUB, subOf(resources['Queue']!.physicalId, v), ['Queue']), ['Queue']);
     return {
       runId: `run-${v}`,
@@ -148,8 +167,10 @@ function world(opts: Options) {
       throw new Error('test: no in-place update expected');
     },
     delete: async (id: string, physicalId: string, type: string) => {
-      if (physicalId === newestSub && refusals > 0) {
-        refusals--;
+      const olderQueue = physicalId.endsWith('/q-1') && queueRefusals > 0;
+      if (olderQueue) queueRefusals--;
+      if ((physicalId === newestSub && refusals > 0) || olderQueue) {
+        if (!olderQueue) refusals--;
         throw new ProvisioningError(
           'test: ConflictException',
           type,
@@ -177,6 +198,8 @@ function world(opts: Options) {
   return { live, state, segments, firstSub };
 }
 
+const flaky = { journal: false };
+
 function install(w: ReturnType<typeof world>) {
   const journal = { journalVersion: 1, stackName: 'S', region: REGION, segments: w.segments };
   const box = { saved: structuredClone(w.state) };
@@ -193,11 +216,12 @@ function install(w: ReturnType<typeof world>) {
       ...rollbackJournalFake({
         loadRollbackJournal: async () =>
           journal.segments.length === 0 ? null : (structuredClone(journal) as RollbackJournal),
-        popRollbackJournalSegment: (stack, region, moves) =>
-          popRollbackJournalSegment.call(journalStore as never, stack, region, moves),
+        popRollbackJournalSegment: (...args) =>
+          popRollbackJournalSegment.call(journalStore as never, ...args),
         addRollbackJournalEvidence: (stack, region, evidence, at) =>
           addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at),
         rewriteRollbackJournalOperations: async (_stack, _region, rewrite) => {
+          if (flaky.journal) throw new Error('test: journal write failed');
           for (const segment of journal.segments) {
             segment.operations = segment.operations.map((op) => rewrite(op, segment));
           }
@@ -273,16 +297,36 @@ const tracked = (state: StackState): Set<string> =>
   ]);
 
 describe('cdkd rollback over two failed renames of a queue and its subscription', () => {
-  it.each([
-    ['as deployed', {}],
-    ['with the first subscription deleted by hand', { firstSubGone: true }],
-    ['with the old copies kept', { kept: true }],
-    ['when the second deploy replaced only the subscription', { subOnlySecond: true }],
-    ['when the second deploy replaced only the subscription, old copies kept', { subOnlySecond: true, kept: true }],
-  ])('rolls both segments back in one run, %s', async (_label, opts: Options) => {
+  // Where the second deploy also renamed the queue, the listed first subscription keeps queue 2
+  // for the next deploy (#9768), and old copies a deploy kept warn: both exit 2.
+  it.each<[string, Options, string | undefined, boolean]>([
+    ['as deployed', {}, 'PartialFailureError', true],
+    ['with the first subscription deleted by hand', { firstSubGone: true }, 'PartialFailureError', true],
+    ['with the old copies kept', { kept: true }, 'PartialFailureError', true],
+    ['when the second deploy replaced only the subscription', { subOnlySecond: true }, undefined, false],
+    [
+      'when only the subscription was replaced again, old copies kept',
+      { subOnlySecond: true, kept: true },
+      'PartialFailureError',
+      false,
+    ],
+    [
+      'with the old copies retained by policy, so the plan decides the re-adopt',
+      { retainedOld: true },
+      'PartialFailureError',
+      true,
+    ],
+    [
+      'retained by policy, only the subscription replaced again',
+      { retainedOld: true, subOnlySecond: true },
+      undefined,
+      false,
+    ],
+  ])('runs both segments in one run, %s', async (_label, opts, outcome, keptNewest) => {
     const w = world(opts);
     const { journal, box } = install(w);
-    await rollback();
+    expect(await rollback()).toBe(outcome);
+    expect(queues(w).includes('q-2')).toBe(keptNewest);
     expect(lines('error').filter((l) => l.includes(REFUSED))).toEqual([]);
     expect(lines('info').filter((l) => l.includes(`REFUSED: ${REFUSED}`))).toEqual([]);
     expect(journal.segments).toEqual([]);
@@ -292,9 +336,47 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect([...w.live.keys()].filter((id) => !tracked(box.saved).has(id))).toEqual([]);
   });
 
-  it('keeps the older segment journaled while the newer copy of the subscription is live', async () => {
-    const w = world({ newSubDeleteRefusals: 100 });
+  it('runs the older segment in the same run when the reversal stamp could not be journaled', async () => {
+    flaky.journal = true;
+    try {
+      const w = world({ subOnlySecond: true });
+      const { journal, box } = install(w);
+      expect(await rollback()).toBeUndefined();
+      expect(journal.segments).toEqual([]);
+      expect(names(box.saved)).toEqual(['q-0', 'q-0']);
+    } finally {
+      flaky.journal = false;
+    }
+  });
+
+  it('keeps the older segment refused when the newer rollback keeps a new copy that reads what it changes', async () => {
+    const w = world({ queueReadsDlq: true });
+    const { journal } = install(w);
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(lines('error')).toContainEqual(
+      expect.stringContaining('Not rolling back this journal segment: Queue, which a newer deploy wrote')
+    );
+    expect(queues(w)).toEqual(expect.arrayContaining(['d-1', 'q-2']));
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
+  });
+
+  it('finishes the older segment on a re-run after its own step failed', async () => {
+    const w = world({ olderQueueDeleteRefusals: 1, subOnlySecond: true });
     const { journal, box } = install(w);
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
+    vi.clearAllMocks();
+    expect(await rollback()).toBeUndefined();
+    expect(lines('error').filter((l) => l.includes(REFUSED))).toEqual([]);
+    expect(lines('info').filter((l) => l.includes(`REFUSED: ${REFUSED}`))).toEqual([]);
+    expect(journal.segments).toEqual([]);
+    expect(names(box.saved)).toEqual(['q-0', 'q-0']);
+    expect(queues(w)).not.toContain('q-1');
+  });
+
+  it('runs nothing older while the newer copy of the subscription cannot be deleted', async () => {
+    const w = world({ newSubDeleteRefusals: 100 });
+    const { journal } = install(w);
     expect(await rollback()).toBe('PartialFailureError');
     expect(queues(w)).toEqual(expect.arrayContaining(['q-0', 'q-1']));
     expect(journal.segments.map((s) => s.timestamp)).toContain(1);
@@ -303,15 +385,12 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
   it('runs the older segment on a re-run once the newer copy is gone', async () => {
     const w = world({ newSubDeleteRefusals: 1 });
     const { journal, box } = install(w);
-    for (let run = 0; run < 4 && journal.segments.length > 0; run++) {
-      await rollback();
-      }
+    for (let run = 0; run < 4 && journal.segments.length > 0; run++) await rollback();
     expect(journal.segments).toEqual([]);
     expect(names(box.saved)).toEqual(['q-0', 'q-0']);
     expect(queues(w)).not.toContain('q-1');
   });
 });
-
 
 describe("a nested child's revert over the same two segments of one run", () => {
   it.each([
@@ -374,7 +453,7 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     attributes: {},
     dependencies: ['A'],
   };
-  const whole = { newCopy: 'deleted', newCopyId: 'q-new', oldCopy: 'readopted', newCopyDeleted: 'after' } as const;
+  const whole = { newCopy: 'deleted', newCopyId: 'q-new', oldCopy: 'readopted', newCopyDeleted: 'readopt' } as const;
   const op = (over: Partial<CompletedOperation> = {}): CompletedOperation => ({
     logicalId: 'Q',
     changeType: 'UPDATE',
@@ -392,7 +471,6 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
 
   it('proves the old copy re-adopted whole once the new copy is deleted', () => {
     expect(proven(op())).toBe(true);
-    expect(proven(op({ reversal: { ...whole, newCopyId: undefined, newCopyDeleted: 'gone' } }))).toBe(true);
   });
 
   it.each<[string, Partial<CompletedOperation>, ResourceState?]>([
@@ -401,12 +479,20 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     ['a delete of the new copy not yet landed', { reversal: { ...whole, newCopyDeleted: undefined } }],
     ['an old copy re-created', { reversal: { ...whole, oldCopy: 'recreated' } }],
     ['another new copy named', { reversal: { ...whole, newCopyId: 'q-other' } }],
-    ['the old id taken by the new copy', { physicalId: 'q-old', reversal: { ...whole, newCopyId: undefined } }],
+    ['no new copy named', { reversal: { ...whole, newCopyId: undefined } }],
+    ['a delete of the new copy after a re-create', { reversal: { ...whole, newCopyDeleted: 'after' } }],
+    ['a new copy found gone by a re-create', { reversal: { ...whole, newCopyDeleted: 'gone' } }],
+    ['the old id taken by the new copy', { physicalId: 'q-old', reversal: { ...whole, newCopyId: 'q-old' } }],
+    ['no new copy id', { physicalId: undefined, reversal: { ...whole, newCopyId: undefined } }],
     ['the old id re-created delete-first', { physicalId: 'q-old', oldDeletedBeforeCreate: true }],
     ['a delete stamp beside a kept new copy', { reversal: { ...whole, newCopy: 'retained' } }],
     ['a delete-first replacement', { oldDeletedBeforeCreate: true }],
     ['a type change', { previousResourceType: 'AWS::SNS::Topic' }],
-    ['a custom resource', { resourceType: 'Custom::Thing', previousState: { ...before, resourceType: 'Custom::Thing' } }],
+    [
+      'a custom resource',
+      { resourceType: 'Custom::Thing', previousState: { ...before, resourceType: 'Custom::Thing' } },
+      { ...before, resourceType: 'Custom::Thing' },
+    ],
     ['a record on the new copy', {}, { ...before, physicalId: 'q-new' }],
     ['a record with other properties', {}, { ...before, properties: { QueueName: 'q-new' } }],
     ['a record with other dependencies', {}, { ...before, dependencies: ['A', 'B'] }],
