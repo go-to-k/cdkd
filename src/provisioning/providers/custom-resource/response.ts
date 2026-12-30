@@ -34,6 +34,7 @@ import {
   RESPONSE_UPLOAD_TIMEOUT_POINTER,
   tailCarriesResponseUploadRefusal,
 } from './response-upload-refusal.js';
+import { responseUrlExpiresAt, type ResponseUrlRenewal } from './response-url-renewal.js';
 import {
   ResourceDeadlineStoppedError,
   continueAfterDeadline,
@@ -49,7 +50,8 @@ export async function getCustomResourceResponse(
   logicalId: string,
   operation: string,
   mask: MaskerFn | undefined,
-  resourceType?: string
+  resourceType?: string,
+  renewal?: ResponseUrlRenewal
 ): Promise<CfnCustomResourceResponse> {
   const asyncResponseTimeoutMs =
     resourceType === undefined
@@ -73,7 +75,9 @@ export async function getCustomResourceResponse(
     }
     // Append only the constant hint, never matched output: the thrown message is persisted.
     const uploadRefused =
-      carriesResponseUploadRefusal(errorPayload) || tailCarriesResponseUploadRefusal(logTail);
+      // The handler already failed, so a 400 here only adds the hint.
+      carriesResponseUploadRefusal(errorPayload, true) ||
+      tailCarriesResponseUploadRefusal(logTail, renewal?.expired);
     throw new Error(
       `Lambda function error (${lambdaResponse.FunctionError}): ${maskHandlerText(errorPayload, mask)}` +
         (uploadRefused ? `\n${RESPONSE_UPLOAD_REFUSAL_HINT}` : '')
@@ -134,12 +138,13 @@ export async function getCustomResourceResponse(
   // A logged upload refusal from a returned handler cannot land later: wait only the sync window
   // (not for Provider framework).
   const uploadRefused = tailCarriesResponseUploadRefusal(
-    decodeInvokeLogTail(lambdaResponse.LogResult)
+    decodeInvokeLogTail(lambdaResponse.LogResult),
+    renewal?.expired
   );
   const isAsyncPattern = !hasDirectPayload && !uploadRefused;
   if (uploadRefused) {
     this.logger.debug(
-      safeMsg`Custom resource ${logicalId}: the handler's log shows its response upload was refused (HTTP 403)`
+      safeMsg`Custom resource ${logicalId}: the handler's log shows its response upload was refused`
     );
   } else if (isAsyncPattern) {
     this.logger.debug(
@@ -159,7 +164,8 @@ export async function getCustomResourceResponse(
     isAsyncPattern,
     uploadRefused,
     isAsyncPattern && cutShort,
-    mask
+    mask,
+    ...(isAsyncPattern && renewal !== undefined ? [renewal] : [])
   );
 }
 
@@ -176,11 +182,13 @@ export async function prepareInvocation(
   requestId: string;
   responseKey: string;
   responseURL: string;
+  urlExpiresAt: number;
 }> {
   const requestId = `cdkd-${Date.now()}-${Math.random().toString(36).substring(7)}`;
   const responseKey = this.getResponseKey(requestId);
+  const urlExpiresAt = await responseUrlExpiresAt(this.s3Client);
   const responseURL = await this.generateResponseURL(responseKey, logicalId, watch, mask);
-  return { requestId, responseKey, responseURL };
+  return { requestId, responseKey, responseURL, urlExpiresAt };
 }
 
 export async function pollS3Response(
@@ -192,7 +200,8 @@ export async function pollS3Response(
   useBackoff: boolean = false,
   uploadRefused: boolean = false,
   cutShort: boolean = false,
-  mask?: MaskerFn
+  mask?: MaskerFn,
+  renewal?: ResponseUrlRenewal
 ): Promise<CfnCustomResourceResponse> {
   const startTime = Date.now();
   let currentInterval = this.INITIAL_POLL_INTERVAL_MS;
@@ -247,6 +256,7 @@ export async function pollS3Response(
         }
       }
 
+      await renewal?.renewIfDue(() => interrupted || Date.now() - startTime >= timeoutMs);
       await this.sleep(currentInterval);
 
       if (useBackoff) {

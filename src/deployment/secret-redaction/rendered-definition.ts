@@ -354,16 +354,23 @@ function sentSecretsOf(properties: Bag, sent: Bag): string[] | undefined {
   return texts;
 }
 
-/** The texts that filled the placeholders, as sent and as JSON spells them. */
-function filledSecretsOf(properties: Bag, sent: Bag): string[] {
+/** Whether YAML reads `text` as itself wherever it stands: no syntax, no number, no `true`. */
+function isKeptByYaml(text: string): boolean {
+  return /^[\w+/=.-]{8,}$/.test(text) && /[g-nq-wyz]/i.test(text);
+}
+
+/** Whether a definition held as text may show a secret that filled one of its placeholders. */
+function mayShowFilledSecret(held: string, properties: Bag, sent: Bag): boolean {
   const recorded = properties['DefinitionSubstitutions'];
   const raw = sent['DefinitionSubstitutions'];
-  if (!isPlainObject(raw)) return [''];
-  return Object.entries(raw)
-    .filter(([name, value]) => !(isPlainObject(recorded) && recorded[name] === value))
-    .map(([, value]) => String(value))
-    .filter((text) => text !== '')
-    .flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]);
+  if (!isPlainObject(raw)) return true;
+  const decoded = JSON.stringify(parsedJson(held)) ?? '';
+  return Object.entries(raw).some(([name, value]) => {
+    const text = String(value);
+    if (text === '' || (isPlainObject(recorded) && recorded[name] === value)) return false;
+    // The service may have read the body as YAML, which spells other texts anew.
+    return !isKeptByYaml(text) || held.includes(text) || decoded.includes(text);
+  });
 }
 
 function maskLeavesHolding(value: unknown, texts: readonly string[]): unknown {
@@ -446,7 +453,7 @@ export function editedDefinitionTest(
   const marked =
     isRenderedElsewhere(properties) &&
     proof !== undefined &&
-    proof === provenDefinitionHashOf(observed, true)
+    proof === provenDefinitionHashOf(observed, true, properties)
       ? markedDefinitionOf(properties, { isSecretReference })
       : undefined;
   if (typeof marked !== 'object') return () => false;
@@ -460,10 +467,16 @@ export function editedDefinitionTest(
 }
 
 /** Of a definition that holds its masks already, so it tells nothing of a secret. */
-export function provenDefinitionHashOf(bag: Bag, isAsSent = false): string {
+export function provenDefinitionHashOf(bag: Bag, isAsSent = false, properties: Bag = {}): string {
   const held = [...RENDERED_DEFINITION_KEYS].map((key) => bag[key] ?? null);
+  // Voids the proofs of versions that missed what YAML makes of a secret.
+  const isUnplacedText =
+    isRenderedElsewhere(properties) &&
+    declaredBodyKey(properties) === undefined &&
+    held.some((value) => typeof value === 'string' && !isMaskLeaf(value));
+  const tags = [...(isAsSent ? ['as sent'] : []), ...(isUnplacedText ? ['yaml'] : [])];
   return createHash('sha256')
-    .update(JSON.stringify(isAsSent ? ['as sent', ...held] : held))
+    .update(JSON.stringify([...tags, ...held]))
     .digest('hex');
 }
 
@@ -510,9 +523,9 @@ export function maskRenderedDefinition(
     (key) => bag[key] !== undefined && bag[key] !== null && !isMaskLeaf(bag[key])
   );
   const { isSecretReference, sent, secretTexts, proof } = evidence;
-  const wasAsSent = proof !== undefined && proof === provenDefinitionHashOf(bag, true);
+  const wasAsSent = proof !== undefined && proof === provenDefinitionHashOf(bag, true, properties);
   const isProvenBefore =
-    wasAsSent || (proof !== undefined && proof === provenDefinitionHashOf(bag));
+    wasAsSent || (proof !== undefined && proof === provenDefinitionHashOf(bag, false, properties));
   const before = { ...asIs, isProven: isProvenBefore, isAsSent: wasAsSent };
   if (keys.length === 0) return before;
   const key = declaredBodyKey(properties);
@@ -533,9 +546,7 @@ export function maskRenderedDefinition(
     const held = bag[definitionKey];
     let next: unknown = SECRET_MASK;
     if (marked === 'unplaced' && typeof held === 'string' && key === undefined && isSent) {
-      // In a text nothing decodes, each value stands whole.
-      const texts = filledSecretsOf(properties, sent);
-      if (!texts.some((text) => held.includes(text))) next = held;
+      if (!mayShowFilledSecret(held, properties, sent)) next = held;
     } else if (marked === 'unplaced') {
       const texts = key === undefined && isSent ? sentSecretsOf(properties, sent) : undefined;
       isAsSent = false;
