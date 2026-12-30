@@ -48,7 +48,8 @@ export interface StackSpec {
    */
   own?: boolean;
   /** `recovered`: its id came from the create's error, so the plan asks AWS whether it is the recorded one. */
-  f?: { seg: number; recovered?: boolean };
+  /** `different`: AWS answers that id is not the recorded resource (`-d1`). */
+  f?: { seg: number; recovered?: boolean; different?: boolean };
   /** A segment's `leftLiveReads`: a stopped pass saved a copy it left live that reads B. */
   saved?: { seg: number };
   prevDeps?: { seg: number; reader: 'B' | 'R'; to: 'restore' | 'remove' };
@@ -99,7 +100,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
     o: opt(fc.record({ target: fc.constantFrom<Target>('X', 'G', 'A') })),
     held: fc.boolean(),
     own: depth > 0 ? fc.boolean() : fc.constant(undefined),
-    f: opt(fc.record({ seg: seg(nSeg), recovered: fc.boolean() })),
+    f: opt(fc.record({ seg: seg(nSeg), recovered: fc.boolean(), different: fc.boolean() })),
     // Rare, as a stopped pass is: present one time in eight.
     saved: fc.oneof(
       { arbitrary: fc.constant(undefined), weight: 7 },
@@ -415,7 +416,7 @@ function buildStack(
       changeType: 'CREATE',
       resourceType: T,
       provisionedBy: 'sdk',
-      physicalId: `${lower('F')}-1`,
+      physicalId: `${lower('F')}-${spec.f.different === true ? 'd1' : '1'}`,
       attemptedProperties: { Tag: 'new' },
       ...(spec.f.recovered === true && { physicalIdRecoveredFromError: true }),
     } as never);

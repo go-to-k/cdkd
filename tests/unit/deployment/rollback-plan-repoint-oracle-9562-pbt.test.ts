@@ -271,7 +271,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
@@ -280,6 +280,7 @@ async function findings(s: Scenario): Promise<string[]> {
   const mainCalls = await mainPlanCalls(s);
   if (mainCalls.some((k) => k.startsWith('S3.getState(S~'))) stats.childReads++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource('))) stats.awsAsks++;
+  if (mainCalls.some((k) => k.startsWith('AWS.isSameResource(') && k.includes('-d1,'))) stats.awsDifferent++;
   stats.runs++;
   if (printed.deleted.length > 0) stats.deleting++;
   if (printed.refused.length > 0) stats.refusing++;
@@ -397,7 +398,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -416,10 +417,11 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.kept).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.26));
       // Runs where a row names a delete the run sends as sure: the gate leaves most to the run.
       expect(stats.precise).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.025));
-      // Runs where main's plan reads a nested child's state: the call-subset property has reads to see.
+      // Runs where main's plan reads a nested child's state: the call-equality property has reads to see.
       expect(stats.childReads).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.2));
       // Runs where main's plan asks AWS about a failed create whose id came from its error.
       expect(stats.awsAsks).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.15));
+      expect(stats.awsDifferent).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.05));
     },
     600_000
   );

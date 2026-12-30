@@ -16,7 +16,8 @@ type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown };
  */
 export class PlanWalk {
   recording = true;
-  private readonly descents = new Set<string>();
+  /** By row, each visit's decision in order: a child the run revisits may decide anew. */
+  private readonly descents = new Map<string, boolean[]>();
   private readonly reads = new Map<string, Promise<Outcome>[]>();
   private readonly rechecks = new Map<string, FailedOpPlanItem[]>();
   /** The first pass's child maps, carried across calls as the second pass's are. */
@@ -32,8 +33,8 @@ export class PlanWalk {
 
   /** Main's rule decides in the first pass; the second descends where the first did. */
   descend(key: string, mainReads: boolean): boolean {
-    if (!this.recording) return this.descents.has(key);
-    if (mainReads) this.descents.add(key);
+    if (!this.recording) return this.descents.get(key)?.shift() ?? false;
+    this.descents.set(key, [...(this.descents.get(key) ?? []), mainReads]);
     return mainReads;
   }
 

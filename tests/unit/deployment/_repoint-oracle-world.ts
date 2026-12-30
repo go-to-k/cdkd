@@ -168,7 +168,10 @@ export function makeProvider(
     }),
     getAttribute: vi.fn(),
     // The plan's re-check of a failed create whose id came from its error (recheckFailedPlan).
-    isSameResource: vi.fn(async () => false),
+    // Both verdicts the contract allows, by id, so the plan and the run see the same one.
+    isSameResource: vi.fn(async (journaled: string) =>
+      journaled.endsWith('-d1') ? ('different' as const) : ('unknown' as const)
+    ),
   };
 }
 

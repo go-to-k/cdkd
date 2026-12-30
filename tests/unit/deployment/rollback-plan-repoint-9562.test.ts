@@ -1766,6 +1766,50 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
       });
 
+      it('a child previewed twice in one run reads its grandchild only where main does', async () => {
+        const n = stackRow('N', 'new', 'old');
+        const getState = vi.fn(async (name: string) =>
+          name === 'P~C'
+            ? {
+                state: {
+                  version: 10,
+                  stackName: 'P~C',
+                  region: 'us-east-1',
+                  outputs: {},
+                  lastModified: 0,
+                  resources: {
+                    N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } },
+                  },
+                },
+              }
+            : null
+        );
+        const backend = {
+          getState,
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn(async (name: string) =>
+              name === 'P~C'
+                ? {
+                    segments: [
+                      { timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [n] },
+                    ],
+                  }
+                : null
+            ),
+          }),
+        } as never;
+        const childViews = new Map();
+        const childMoves = new Map();
+        await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves);
+        const second = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves);
+        // The second visit finds N reverted and skips it: main reads N's child once, on the first.
+        expect(second.join('\n')).toMatch(/skip +N /);
+        expect(second.join('\n')).not.toContain('P~C~N');
+        const third = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves);
+        expect(third.join('\n')).not.toContain('P~C~N');
+        expect(getState.mock.calls.filter((c) => c[0] === 'P~C~N')).toHaveLength(1);
+      });
+
       it("a nested child whose newer reader main's plan proves reads the grandchild main's plan reads", async () => {
         const n = stackRow('N', 'new', 'old');
         const k = { ...reader('k-1', 'a-1', PLAIN_READER_TYPE), dependencies: ['A'] };
