@@ -75,6 +75,8 @@
        (classify.ts#classifyRollbackOp); ClassifyGate = TRUE (main) keeps a record naming
        unsettled properties in the revert (classify.ts#classifyRollbackOp), whether or not
        the restored record named them too: the forward update re-sent them.
+       Not modeled: marks the op's own landed revert left for a masked value
+       (`maskedValuesLeft`), which a re-run has no value to send for.
      ManualRollback  `cdkd rollback` after failNoRb: the same Revert over the
        saved record.
      Land    AWS makes the pending write visible, at any point.

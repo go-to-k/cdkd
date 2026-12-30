@@ -92,7 +92,7 @@ export function withMaskedValuesLeft(
     }
   }
   const left = withLeft(record, reverted, proven, unproven);
-  if (substituted.length > 0) {
+  if (holdsMaskLeaf(previous.properties)) {
     // A mark the revert's own send left is not one of these: a re-run sends that one again.
     const before = unsettledPropertiesOf(record);
     op.maskedValuesLeft = [...unsettledPropertiesOf(left)].filter((name) => !before.has(name));

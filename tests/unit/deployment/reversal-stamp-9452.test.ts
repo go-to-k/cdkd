@@ -104,6 +104,16 @@ describe('journalReversalStamp (#9452)', () => {
     expect(journaled.every((o) => !('reversal' in o))).toBe(true);
   });
 
+  it('keeps the reversal of an op added again without one', async () => {
+    const record = vi.fn(async () => true);
+    const stamps = new PendingReversalStamps(record);
+    const reversed = op();
+    stamps.add(reversed, () => FACT);
+    stamps.add(reversed);
+    await stamps.flush();
+    expect(record).toHaveBeenCalledWith(reversed, FACT, false);
+  });
+
   it('the journal parser refuses malformed masked marks', () => {
     const journal = (maskedValuesLeft: unknown) =>
       JSON.stringify({

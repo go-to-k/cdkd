@@ -262,9 +262,10 @@ it.each([
 });
 
 it.each([
-  ['none', undefined, ['Value']],
-  ['the same property', ['Value'], []],
-])("a mark of the revert's own send is left to a re-run: %s", (_what, unsettledProperties, left) => {
+  ['no mark', undefined, [{ coordinate: ['Value'] }], ['Value'], 'skip-already-done'],
+  ["its own send's mark", ['Value'], [{ coordinate: ['Value'] }], [], 'revert'],
+  ['a value it did not have to send', undefined, [], [], 'skip-already-done'],
+])('a landed revert says what it left, given %s', (_what, unsettledProperties, substituted, left, rerun) => {
   const record = (text: string, marks?: string[]) =>
     ({
       physicalId: 'r-1',
@@ -287,16 +288,13 @@ it.each([
   const reverted = withMaskedValuesLeft(record('old', unsettledProperties), {
     op,
     current: record('new'),
-    noEcho: { substituted: [{ coordinate: ['Value'] }] as never },
+    noEcho: { substituted: substituted as never },
     stateResources: {},
     stackName: 'S',
     ctx: { logger: { warn: () => undefined } } as never,
   });
-  expect(reverted.unsettledProperties).toEqual(['Value']);
   expect((op as Json)['maskedValuesLeft']).toEqual(left);
-  expect(classifyRollbackOp(op, { Reader: reverted }, new Set())).toBe(
-    left.length > 0 ? 'skip-already-done' : 'revert'
-  );
+  expect(classifyRollbackOp(op, { Reader: reverted }, new Set())).toBe(rerun);
 });
 
 describe('a reverted failed update (go-to-k/cdkd#9784)', () => {

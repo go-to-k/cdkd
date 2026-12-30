@@ -3,6 +3,7 @@ import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
+import { deepEqual } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 
 export type ReversalFact = NonNullable<CompletedOperation['reversal']>;
@@ -72,11 +73,14 @@ export function journalReversalStamp(
         (journaled, segment) => {
           if (!ours(segment) || !sameJournaledOp(journaled, op)) return journaled;
           const moved = fact !== undefined && !sameFact(journaled.reversal, fact);
-          if (!moved && maskedValuesLeft === undefined) return journaled;
+          const left =
+            maskedValuesLeft !== undefined &&
+            !deepEqual(journaled.maskedValuesLeft, maskedValuesLeft);
+          if (!moved && !left) return journaled;
           return {
             ...journaled,
             ...(moved && { reversal: fact }),
-            ...(maskedValuesLeft !== undefined && { maskedValuesLeft }),
+            ...(left && { maskedValuesLeft }),
           };
         }
       );
