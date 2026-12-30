@@ -359,6 +359,37 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'three-answer-three' } } });
   });
 
+  it.each([
+    ['a branch that the output does not take', { 'Fn::If': ['Always', { 'Fn::GetAtt': ['Source', 'Secret'] }, { Ref: 'P' }] }, 0],
+    ['a variable named as an attribute', { 'Fn::Sub': ['${Source.Secret}', { 'Source.Secret': { Ref: 'P' } }] }, 1],
+  ])('after a rollback, %s does not decide what is sent', async (_name, value, sends) => {
+    const w = new World();
+    const templateOf = (around: string, broken = false): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Conditions: { Always: { 'Fn::Equals': ['a', 'a'] } },
+        Resources: { Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: around } } },
+        Outputs: { Out: { Value: { 'Fn::Join': ['-', [around, value]] } } },
+      };
+      return {
+        Resources: {
+          C: w.nested(child, { P: 'literal-secret' }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
+        },
+      };
+    };
+    answering(w, 'answer-one');
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    answering(w, 'answer-two');
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf('two', true), recorded())).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    expect(w.sent.map(({ id }) => id)).toEqual(sends === 1 ? ['K'] : []);
+    expect(logged.warn.filter((line) => line.includes('may still hold'))).toHaveLength(1 - sends);
+    if (sends === 1) expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'one-literal-secret' } } });
+  });
+
   it('a resumed rollback does not count a property it could not put back as moved', async () => {
     const w = new World();
     const templateOf = (scheme: string): Bag => {
@@ -738,7 +769,10 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(await digestOf("${E}", { E: { 'Fn::Base64': 'demo-secret' } })).toBeUndefined();
     const joined = { 'Fn::Join': ['', ['demo-', 'secret']] };
     const dropping = { 'Fn::Join': ['-', ['demo', { Ref: 'AWS::NoValue' }, 'secret']] };
-    for (const E of [dropping, { 'Fn::Base64': dropping }, { 'Fn::Base64': joined }, { 'Fn::Base64': { 'Fn::Base64': joined } }]) {
+    const picked = {
+      'Fn::Join': ['-', [{ 'Fn::Select': [0, [{ Ref: 'AWS::NoValue' }, 'demo']] }, 'secret']],
+    };
+    for (const E of [picked, dropping, { 'Fn::Base64': dropping }, { 'Fn::Base64': joined }, { 'Fn::Base64': { 'Fn::Base64': joined } }]) {
       expect(await digestOf("${E}", { E })).toBeUndefined();
     }
   });

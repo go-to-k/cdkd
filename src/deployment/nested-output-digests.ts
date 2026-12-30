@@ -246,10 +246,13 @@ export function attributeReads(
       return [read, ...attributeReads(inner, conditions)];
     }
     if (key !== 'Fn::Sub') return attributeReads(inner, conditions);
-    const text: unknown = Array.isArray(inner) ? inner[0] : inner;
+    const [text, variables]: unknown[] = Array.isArray(inner) ? inner : [inner];
     const named =
       typeof text === 'string'
-        ? [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((match) => getAttParts(match[1]!.trim()))
+        ? [...text.matchAll(/\$\{([^!}][^}]*)\}/g)]
+            .map((match) => match[1]!.trim())
+            .filter((name) => !isBag(variables) || !Object.hasOwn(variables, name))
+            .map(getAttParts)
         : [];
     return [...named, ...attributeReads(inner, conditions)];
   });

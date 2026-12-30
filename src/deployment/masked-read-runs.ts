@@ -24,6 +24,8 @@ export interface MaskedReadScope {
   resources: Resources;
   childTemplate: ChildTemplateLoader | undefined;
   stateOf: (stackName: string) => Promise<Pick<StackState, 'resources'> | undefined>;
+  /** Whether a run must give the value in both branches of a condition that is not known. */
+  everyBranch?: true;
 }
 
 /**
@@ -103,7 +105,7 @@ async function sendReverted(
     const reads = maskedReads(declared[path], scope.resources, conditions);
     let given = true;
     for (const [row, attribute] of reads) {
-      given &&= await runGives(row, attribute, scope, conditions);
+      given &&= await runGives(row, attribute, { ...scope, everyBranch: true }, conditions);
     }
     if (!given) {
       // A producer that this deploy changes can still give it.
@@ -144,9 +146,12 @@ async function runGives(
   }
   const given = async (node: unknown, at: MaskedReadScope, known: Conditions): Promise<boolean> => {
     const branches = unknownBranches(node, known);
-    // The branch the output takes is not known here, and a run without its value sends nothing.
+    // Which branch the output takes is not known here. A run without its value sends nothing, but
+    // a planned send without it fails.
     if (branches !== undefined) {
-      return (await given(branches[0], at, known)) || (await given(branches[1], at, known));
+      const first = await given(branches[0], at, known);
+      if (first !== (scope.everyBranch === true)) return first;
+      return given(branches[1], at, known);
     }
     for (const [id, read] of maskedReads(node, at.resources, known)) {
       if (!(await runGives(id, read, at, known, depth + 1))) return false;

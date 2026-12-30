@@ -45,9 +45,8 @@ function selected(
   const [index, list] = Array.isArray(operand) ? (operand as unknown[]) : [];
   const named = isBag(index) && typeof index['Ref'] === 'string' ? index['Ref'] : undefined;
   const at = selectIndexPosition(named === undefined ? index : valueOf?.(named));
-  return Array.isArray(list) && !list.some(mayBeNoValue) && at !== undefined && at < list.length
-    ? [list[at]]
-    : undefined;
+  const kept = Array.isArray(list) ? list.filter((item) => !isNoValue(item)) : [];
+  return !kept.some(mayBeNoValue) && at !== undefined && at < kept.length ? [kept[at]] : undefined;
 }
 
 const only = (value: Bag): [string, unknown] | undefined => {
