@@ -189,10 +189,28 @@ export function refuseRemovingFailedReadersCopy(
         (onlyRefused
           ? `State and the rollback journal keep the new resource.`
           : `State and the rollback journal keep the new resource; re-running ` +
-            `${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then reverses it.`) +
+            rerunAfter(s, holders, readers.settledAttempting ?? [])) +
         refusedReadersWayOut(s.ctx, refused, onlyRefused, nestedRows, unrestorable) +
         orphanToo,
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );
+}
+
+/** An unreverted failed update that may read the copy holds it too: only --revert-failed reverts it. */
+function rerunAfter(
+  s: ReplayOpScope,
+  holders: readonly string[],
+  attempting: readonly string[]
+): string {
+  const them = holders.length === 1 ? 'it' : 'them';
+  const failed = [...new Set(attempting)].filter((id) => !holders.includes(id)).sort();
+  if (failed.length === 0) {
+    return `${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${them} first, then reverses it.`;
+  }
+  const rerun = rerunRollbackPhrase(
+    s.ctx,
+    proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')
+  );
+  return safeMsg`${rerun} reverts ${them} and the failed update of ${failed.map(shownLogicalId).join(', ')} first, then reverses it.`;
 }

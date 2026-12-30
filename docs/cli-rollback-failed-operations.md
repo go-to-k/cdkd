@@ -188,11 +188,16 @@ cdkd deletes the resource only when it can show two things:
 
 Even then, a rollback keeps the resource while a failed update the run
 does not revert may still read it: one whose write AWS may hold, and whose
-recorded reads, or sent values, name the resource. The warning names that
-update as one "whose failed update this rollback has not reverted". Run
-`cdkd rollback --revert-failed` to revert the update first, then delete the
-resource. The same hold keeps a resource the deploy created and a
-replacement's new resource. When the update's revert waits for a delete-first
+recorded reads, or sent values, name the resource. The recorded reads include
+a `DependsOn`, since cdkd cannot tell what an explicit dependency uses. The
+warning names that update as one "whose failed update this rollback has not
+reverted". Run `cdkd rollback --revert-failed` to revert the update first,
+then delete the resource. The same hold keeps a resource the deploy created
+and a replacement's new resource. A plain `cdkd rollback` that has already
+kept such a resource and finished leaves the update as it is and drops the
+journal: `cdkd deploy` re-converges it. While the journal stays, for example
+because another reader's revert failed too, the message names
+`cdkd rollback --revert-failed` for the re-run. When the update's revert waits for a delete-first
 replacement it reads, that replacement keeps its new resource and the update
 stays as the deploy left it: the run exits `2`, and `cdkd deploy`
 re-converges both.

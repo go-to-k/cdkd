@@ -240,7 +240,7 @@ if [ "$(reader_value)" != "c" ]; then
 fi
 echo "    OK: ${POLICY_ID} replaced by ${POLICY_2} (${POLICY_1} deleted); ${READER_ID} holds c; Gate failed"
 
-echo "==> Phase 3: cdkd rollback with ${READER_ID}'s revert failing"
+echo "==> Phase 3: cdkd rollback --revert-failed with ${READER_ID}'s revert failing"
 aws ssm put-parameter --name "${ROOT}/block-reader" --value yes --type String \
   --overwrite --region "${REGION}" >/dev/null
 set +e
@@ -299,7 +299,7 @@ if [ "${REV_3}" != "deleted/after" ]; then
 fi
 echo "    OK: the journal records that ${POLICY_ID}'s new copy was deleted after the re-create"
 
-echo "==> Phase 3b: re-run cdkd rollback with ${READER_ID}'s revert still failing (#9579)"
+echo "==> Phase 3b: re-run cdkd rollback --revert-failed with ${READER_ID}'s revert still failing (#9579)"
 set +e
 RB1B_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -332,7 +332,7 @@ if [ "$(inline_policies)" != "${POLICY_1}" ] || [ "$(reader_value)" != "c" ]; th
 fi
 echo "    OK: the re-run read the journal and warned again that ${READER_ID} may name the deleted copy"
 
-echo "==> Phase 4: re-run cdkd rollback: ${READER_ID} reverts"
+echo "==> Phase 4: re-run cdkd rollback --revert-failed: ${READER_ID} reverts"
 aws ssm delete-parameter --name "${ROOT}/block-reader" --region "${REGION}" >/dev/null
 set +e
 RB2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
