@@ -541,6 +541,19 @@ describe('SSMDocumentProvider', () => {
         expect(result).toEqual({ physicalId: 'my-doc', wasReplaced: false });
       });
 
+      it('completes the removal on a document with attachments', async () => {
+        refuse({ ...live, AttachmentsInformation: [{ Name: 'k' }] });
+        const result = await provider.update('Doc', 'my-doc', TYPE, without('VersionName'), all);
+        expect(result).toEqual({ physicalId: 'my-doc', wasReplaced: false });
+      });
+
+      it('keeps the refusal when the default version failed', async () => {
+        refuse({ ...live, Status: 'Failed' });
+        await expect(
+          provider.update('Doc', 'my-doc', TYPE, without('VersionName'), all)
+        ).rejects.toThrow(/Failed to update SSM document Doc/);
+      });
+
       it('takes the new version when AWS makes one', async () => {
         mockSend.mockResolvedValueOnce({
           DocumentDescription: { Status: 'Active', DocumentVersion: '2', DefaultVersion: '1' },
@@ -610,6 +623,72 @@ describe('SSMDocumentProvider', () => {
       ])('keeps the refusal when %s', async (_label, desired, before, document) => {
         refuse(document);
         await expect(provider.update('Doc', 'my-doc', TYPE, desired, before)).rejects.toThrow(
+          /Failed to update SSM document Doc/
+        );
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
+      });
+    });
+
+    describe('the revert of a Content update AWS refused (#9683)', () => {
+      // No VersionName: a named version is found by its name instead.
+      const attempted = { ...previous, Content: { ...CONTENT, description: 'refused' } };
+      const live = { ...SENT, DocumentVersion: '1', VersionName: undefined };
+      const attachments = [{ Key: 'SourceUrl', Values: ['s3://b/k'] }];
+      const attached = { AttachmentsInformation: [{ Name: 'k' }] };
+      const refuse = (document: object = live): void => {
+        mockSend.mockRejectedValueOnce(duplicate()).mockResolvedValueOnce({ Document: document });
+      };
+
+      it.each<[string, Record<string, unknown>, Record<string, unknown>, object]>([
+        ['Content alone', previous, attempted, live],
+        ['Content and an added VersionName', previous, { ...attempted, VersionName: 'vn2' }, live],
+        [
+          'Content and an added DocumentFormat, live at the default one',
+          previous,
+          { ...attempted, DocumentFormat: 'YAML' },
+          { ...live, DocumentFormat: 'JSON' },
+        ],
+        [
+          'Content of a document with attachments',
+          { ...previous, Attachments: attachments },
+          { ...attempted, Attachments: attachments },
+          { ...live, ...attached },
+        ],
+      ])('completes when the default version still has what is restored: %s', async (_label, restored, before, document) => {
+        refuse(document);
+        const result = await provider.update('Doc', 'my-doc', TYPE, restored, before);
+        expect(result).toEqual({ physicalId: 'my-doc', wasReplaced: false });
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['the recorded name', 'vn1'],
+        ['a name set outside cdkd', 'vn9'],
+      ])('says the live document keeps %s that the same change removed', async (_label, name) => {
+        refuse({ ...live, VersionName: name });
+        await provider.update('Doc', 'my-doc', TYPE, previous, { ...attempted, VersionName: 'vn1' });
+        expect(warn.mock.calls.flat().join('\n')).toMatch(/the removal of VersionName changed nothing/);
+      });
+
+      it.each<[string, Record<string, unknown>, Record<string, unknown>, object]>([
+        ['AWS gives no hash', previous, attempted, { ...live, HashType: undefined, Hash: undefined }],
+        ['AWS gives a legacy Sha1 hash', previous, attempted, { ...live, HashType: 'Sha1', Hash: 'a'.repeat(40) }],
+        ['the live content is not the restored one', previous, attempted, { ...live, Hash: 'f'.repeat(64) }],
+        ['Attachments changed too', previous, { ...attempted, Attachments: attachments }, live],
+        ['only the live version has attachments', previous, attempted, { ...live, ...attached }],
+        [
+          'only the template has attachments',
+          { ...previous, Attachments: attachments },
+          { ...attempted, Attachments: attachments },
+          live,
+        ],
+        ['the default version failed', previous, attempted, { ...live, Status: 'Failed' }],
+        ['the default version is still updating', previous, attempted, { ...live, Status: 'Updating' }],
+        ['the default version is being deleted', previous, attempted, { ...live, Status: 'Deleting' }],
+      ])('keeps the refusal when %s', async (_label, restored, before, document) => {
+        refuse(document);
+        await expect(provider.update('Doc', 'my-doc', TYPE, restored, before)).rejects.toThrow(
           /Failed to update SSM document Doc/
         );
         expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);

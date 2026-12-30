@@ -9,7 +9,8 @@ import {
   carriedNotHeldByConsumers,
   oldCopiesKeptByThisDeploy,
 } from '../consumer-held-superseded.js';
-import { supersededResourcesOf } from '../../superseded-resources.js';
+import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
+import { supersededHolderOf, supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { redactOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -49,6 +50,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { heldKeyOwnerRecorded } from '../credential-held-superseded.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { DeployResult } from '../options.js';
+import { stampsJournalBeforeCleanup } from '../stamp-before-cleanup.js';
 import type { buildConditionVerdictRecord } from '../../condition-verdicts.js';
 
 export async function deployWithoutChanges(
@@ -57,7 +59,7 @@ export async function deployWithoutChanges(
     stackName,
     template,
     currentState,
-    currentEtag,
+    currentEtag: loadedEtag,
     effectiveTemplate,
     outputsDigestSource,
     parameterValues,
@@ -94,6 +96,7 @@ export async function deployWithoutChanges(
 
   // Outputs-only changes (e.g. a new Export) land here and must still be persisted, or consumers'
   // `Fn::ImportValue` fails.
+  let currentEtag = loadedEtag;
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
   if (!engine.options.dryRun) {
     const resolvedOutputs = redactOutputs(
@@ -164,6 +167,52 @@ export async function deployWithoutChanges(
       outputsChange:
         asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
     });
+    // Only before a delete, which the approval above covers. A queued cleanup runs after the save
+    // below, which stamps too.
+    const stampJournal = async (): Promise<boolean> => {
+      if (migrationPending || !stampsJournalBeforeCleanup(engine, currentState)) return true;
+      await resolveStackInstanceId();
+      const stamped = {
+        ...currentState,
+        ...supersededJournalSegmentsField(engine.journalSegmentsAtStart),
+        lastModified: Date.now(),
+      };
+      const save = currentEtag === undefined ? {} : { expectedEtag: currentEtag };
+      try {
+        currentEtag = await engine.stateBackend
+          .saveState(stackName, engine.stackRegion, engine.withParentInfo(stamped), save)
+          .catch(() =>
+            retryStateSaveOverOwnWrite(
+              engine.stateBackend,
+              stackName,
+              engine.stackRegion,
+              engine.withParentInfo(stamped)
+            )
+          );
+        return true;
+      } catch (error) {
+        engine.logger.warn(
+          safeMsg`The old resources of an earlier deploy were not deleted, because the state could not be saved first (${asIsMessage(describeAwsFailure(error).detail)}). The next deploy retries them.`
+        );
+        return false;
+      }
+    };
+    const retryOwn = async (): Promise<boolean> => {
+      const carried = await carriedNotHeldByConsumers(
+        engine,
+        stackName,
+        supersededResourcesOf(currentState),
+        currentState.resources,
+        currentState
+      );
+      if (
+        carried.some((e) => supersededHolderOf(e, currentState.resources) === undefined) &&
+        !(await stampJournal())
+      ) {
+        return false;
+      }
+      return retryCarriedSupersededResources(engine, currentState, carried, currentState.resources);
+    };
     const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
     const rowsBefore = supersededResourcesOf(currentState);
     const retriedChanged = queueNestedCleanup(
@@ -186,18 +235,7 @@ export async function deployWithoutChanges(
       }
     )
       ? engine.options.parentStackInfo === undefined && unmarked
-      : await retryCarriedSupersededResources(
-          engine,
-          currentState,
-          await carriedNotHeldByConsumers(
-            engine,
-            stackName,
-            supersededResourcesOf(currentState),
-            currentState.resources,
-            currentState
-          ),
-          currentState.resources
-        );
+      : await retryOwn();
     // The held-credential check may drop a row without a delete.
     const rowsAfter = supersededResourcesOf(currentState);
     const supersededChanged =

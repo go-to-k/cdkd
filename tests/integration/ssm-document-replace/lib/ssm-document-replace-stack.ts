@@ -46,6 +46,16 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
       named.addPropertyOverride('Content', JSON.stringify(content('named', namedContent)));
     }
 
+    if (process.env.CDKD_TEST_NAMED_REFUSED === 'true') {
+      // No such action: AWS refuses the update with InvalidDocumentContent, after the tag landed.
+      named.addPropertyOverride('Tags', [
+        { Key: 'cdkd-integ', Value: this.stackName },
+        { Key: 'cdkd-9683', Value: 'refused' },
+      ]);
+      const refused = JSON.stringify(content('named', namedContent));
+      named.addPropertyOverride('Content', refused.replace('aws:runShellScript', 'aws:noSuchAction'));
+    }
+
     if (process.env.CDKD_TEST_FAIL === 'true') {
       // AWS refuses the retention period; after the document, so its new version exists by then.
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 9999999 });

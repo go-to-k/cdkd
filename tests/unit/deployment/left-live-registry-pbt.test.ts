@@ -136,7 +136,7 @@ function build(c: Case): {
   const r2 = update('R2', CR, rec('r2-1', crProps('r-1'), { dependencies: ['R'] }), state['R2'], {
     oldPhysicalIdLeftForCleanup: true,
   });
-  return { ops: [x, r, r2], state, watched: 'X x-new', reached: 'update R r-fwd', failing, reverted };
+  return { ops: [x, r, r2], state, watched: 'X x-new', reached: 'restored R r-1', failing, reverted };
 }
 
 async function run(c: Case): Promise<{ calls: string[]; watched: string; reached: string }> {
@@ -167,6 +167,7 @@ async function run(c: Case): Promise<{ calls: string[]; watched: string; reached
     } as unknown as RollbackExecutorContext['providerRegistry'],
   };
   await replayRollback(ops, state, 'S', ctx, segmentCleanupOptions(true, {}));
+  if (state['R']?.physicalId === 'r-1') calls.push('restored R r-1');
   return { calls, watched, reached };
 }
 

@@ -83,6 +83,7 @@ export async function deleteOldIdAfterDeploy(
       }
       return;
     }
+    run.oldIdDeleteSent.add(logicalId);
     await deleteReplacedAfterCreate(
       run,
       deps,
