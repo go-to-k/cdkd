@@ -66,7 +66,7 @@ export function keptUndeclaredKeys(resourceType: string, declared: Bag | undefin
     ...undeclaredEmptyComparedDriftKeys(resourceType),
     ...Object.keys(propertyScrutinies(resourceType)),
     ...ACCESS_KEYS,
-    ...(POLICY_LIST_KEYS[resourceType] ?? []),
+    ...(hasOwnKey(POLICY_LIST_KEYS, resourceType) ? POLICY_LIST_KEYS[resourceType]! : []),
   ].filter((key) => !hasOwnKey(declared ?? {}, key));
 }
 
@@ -281,12 +281,20 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
         !secretBearingKey(args.record, earlier, key)
     )
   );
+  // A reference beside it does not hide which policy moved; a mask does.
+  const unmasked = new Set(
+    [...(args.keys ?? [])].filter(
+      (key) =>
+        args.byTemplate?.(key) !== true &&
+        [read, earlier, template].every((bag) => maskedLeafCoordinatesOf(bag[key]).length === 0)
+    )
+  );
   const unsent = withMirroredEntries(
     resourceType,
     template,
     sentFrom,
     { earlier: withMirroredMembers(earlier, read, mirrored, comparable), read },
-    comparable
+    unmasked
   );
   const record = { ...args.record, observedProperties: unsent };
   // A mask cannot be compared with AWS's value, so only the template decides there.

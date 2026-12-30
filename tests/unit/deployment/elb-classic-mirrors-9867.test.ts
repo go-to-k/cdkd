@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { deploySentKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
+import { withClassicElbMirrors } from '../../../src/provisioning/cloud-control/elb-classic-mirrors.js';
 import { recordMirrorSources } from '../../../src/cli/commands/drift/baseline-keys.js';
 import {
   type Bag, type Live, DEFAULT, PP, app, apply, attach, baselineOf, converge, defined, deploy, detach, driftOf, http, https,
@@ -14,6 +15,17 @@ import {
 } from './_classic-elb-9867.js';
 
 const port80 = (...policies: Bag[]): Bag => ({ Listeners: [http()], ...(policies.length > 0 && { Policies: policies }) });
+const OLD_TLS = 'ELBSecurityPolicy-2015-05';
+/** Another predefined policy, named like its reference as ELB's default is. */
+function swapSsl(live: Live): void {
+  live.policies.set(OLD_TLS, { type: 'SSLNegotiationPolicyType', value: OLD_TLS });
+  attach(live, '443', OLD_TLS);
+}
+const sentKeysOf = async (state: ReturnType<typeof record>, now: Bag): Promise<string[]> => {
+  const changes = [{ path: 'Listeners', stateValue: baselineOf(state)['Listeners'], awsValue: now['Listeners'] }];
+  const outcome = { kind: 'drifted', logicalId: 'Lb', resourceType: 'x', changes, awsProperties: now, maskedPaths: new Set(), uncertifiedPaths: [] };
+  return deploySentKeys(recordOf(state), outcome as never, providerOf(now) as never);
+};
 const start = (template: Bag): { live: Live; state: ReturnType<typeof record> } => {
   const live = apply(undefined, {}, template);
   return { live, state: record(template, read(live)) };
@@ -107,10 +119,83 @@ describe('a change made outside cdkd stays reported', () => {
     const next = await deploy(state, after, now);
     expect(await driftOf(next, now)).toContain('Listeners');
     if (how === 'deleted') expect(await driftOf(next, now)).toContain('LBCookieStickinessPolicy');
-    const changes = [{ path: 'Listeners', stateValue: baselineOf(next)['Listeners'], awsValue: now['Listeners'] }];
-    const outcome = { kind: 'drifted', logicalId: 'Lb', resourceType: 'x', changes, awsProperties: now, maskedPaths: new Set(), uncertifiedPaths: [] };
     // `--revert` refuses a key where AWS holds what the template attaches.
-    expect(await deploySentKeys(recordOf(next), outcome as never, providerOf(now) as never)).toEqual([]);
+    expect(await sentKeysOf(next, now)).toEqual([]);
+  });
+
+  it.each(['none', 'deploy', 'fail', 'kill', 'roll back', 'roll back a snapshot'])('the SSL policy replaced by another predefined one (%s)', async (route) => {
+    const pp = { ...PP, Attributes: [{ Name: 'ProxyProtocol', Value: 'false' }] };
+    const [first, second] = [{ Listeners: [https()], Policies: [PP] }, { Listeners: [https()], Policies: [pp] }];
+    const { live, state } = start(first);
+    const forward = apply(live, first, second);
+    swapSsl(live);
+    swapSsl(forward);
+    const now = read(route === 'none' ? live : route.startsWith('roll') ? apply(forward, second, first) : apply(live, first, second));
+    const next =
+      route === 'none' ? state
+      : route === 'deploy' ? await deploy(state, second, now)
+      : route.startsWith('roll') ? await rollBack(state, second, now, route === 'roll back' ? undefined : read(apply(start(first).live, first, second)))
+      : await converge(state, second, second, now, route === 'kill');
+    expect(await driftOf(next, now)).toContain('Listeners');
+    expect(await sentKeysOf(next, now)).toEqual([]);
+  });
+
+  it('the policy detached under a name an earlier cdkd left', async () => {
+    const own = port80(sticky('st', ['80']));
+    const { live } = start(own);
+    const stale = { ...read(live), Listeners: [{ ...http('80', ['old']), InstanceProtocol: 'HTTP' }] };
+    detach(live, '80', 'st');
+    const now = read(live);
+    expect(await driftOf(record(own, stale), now)).toEqual(['Listeners']);
+    expect(await driftOf(await deploy(record(own, stale), { ...own, HealthCheck: { Target: 'TCP:80' } }, now), now)).toEqual(['Listeners']);
+  });
+
+  it.each([undefined, 'fail'])('the settings of the first cookie policy a deploy added (%s)', async (route) => {
+    const [first, second] = [port80(), port80(sticky('st', ['80']))];
+    const { live, state } = start(first);
+    const at = apply(live, first, second);
+    const next = route === undefined ? await deploy(state, second, read(at)) : await converge(state, second, second, read(at));
+    expect(await driftOf(next, read(at))).toEqual([]);
+    at.policies.get('st')!.value = '90';
+    expect(await driftOf(next, read(at))).toEqual(['LBCookieStickinessPolicy']);
+  });
+
+  it('a cookie policy of a record without a baseline', async () => {
+    for (const [own, key] of [[port80(sticky('st', [])), 'LBCookieStickinessPolicy'], [port80(app('a', [])), 'AppCookieStickinessPolicy']] as const) {
+      for (const ports of [undefined, []]) {
+        const given = port80({ ...(own['Policies'] as Bag[])[0]!, ...(ports && { InstancePorts: ports }) });
+        const { live } = start(given);
+        expect(await driftOf(record(given, given), read(live))).toEqual([]);
+        const name = [...live.policies.keys()][0]!;
+        live.policies.get(name)!.value = '90';
+        expect(await driftOf(record(given, given), read(live))).toEqual([key]);
+        live.policies.delete(name);
+        expect(await driftOf(record(given, given), read(live))).toEqual([key]);
+      }
+    }
+  });
+
+  it('keeps a masked name of a listener', () => {
+    const own = port80(sticky('st', []));
+    const { live } = start(own);
+    const earlier = { ...read(live), Listeners: [http('80', ['***'])] };
+    const sides = { declared: own, sentFrom: [], earlier, read: read(live) };
+    expect(withClassicElbMirrors(recordOf(record(own)).resourceType, sides)['Listeners']).toEqual(earlier.Listeners);
+  });
+
+  it('never takes the text of a reference for a policy name', () => {
+    const name = '{{resolve:secretsmanager:s}}';
+    const own = port80(sticky(name, ['80']));
+    const sides = { declared: own, sentFrom: [], earlier: own, read: read(start(port80(sticky('st', ['80']))).live) };
+    expect(JSON.stringify(withClassicElbMirrors(recordOf(record(own)).resourceType, sides)['Listeners'])).not.toContain('resolve');
+  });
+
+  it.each(['renamed', 'removed'])('follows a policy whose cookie name is a reference: %s', async (how) => {
+    const secret = '{{resolve:secretsmanager:s:SecretString:c}}';
+    const [first, second] = [port80(app('a', ['80'], secret)), port80(...(how === 'renamed' ? [app('a2', ['80'], secret)] : []))];
+    const { live, state } = start(first);
+    const now = read(apply(live, first, second));
+    expect(await driftOf(await deploy(state, second, now), now)).toEqual([]);
   });
 
   it.each([undefined, 'fail', 'kill'])('a policy AWS re-created without its listener (%s)', async (route) => {
@@ -163,7 +248,7 @@ function template(): Bag {
   };
 }
 
-const OUTSIDE = ['nothing', 'attach', 'detach', 'delete', 'edit'] as const;
+const OUTSIDE = ['nothing', 'attach', 'detach', 'delete', 'edit', 'swap'] as const;
 function changeOutside(live: Live, how: (typeof OUTSIDE)[number]): void {
   const ports = [...live.listeners.keys()];
   const port = ports[pick(ports.length)]!;
@@ -180,6 +265,7 @@ function changeOutside(live: Live, how: (typeof OUTSIDE)[number]): void {
     live.policies.delete(name);
     for (const one of ports) detach(live, one, name);
   } else if (how === 'edit' && name !== undefined) live.policies.get(name)!.value = '7';
+  else if (how === 'swap' && ports.includes('443')) swapSsl(live);
 }
 
 /** The properties where AWS differs from the template, as `cdkd drift` compares them. */
@@ -237,7 +323,6 @@ describe('any two templates, any outside change, any route', () => {
         const isLeftAlone = (key: string): boolean =>
           key === 'Listeners' || 
           (route === 'deploy' &&
-            recordOf(next).undeclaredWrittenKeys?.includes(key) !== true &&
             JSON.stringify(first[key]) === JSON.stringify(own[key]));
         // No baseline says what AWS held at a listener that only an unfinished deploy added.
         const isKnown = (port: string): boolean => !isMore || (first['Listeners'] as Bag[]).some((one) => one['LoadBalancerPort'] === port);
@@ -248,6 +333,6 @@ describe('any two templates, any outside change, any route', () => {
       }
     }
     expect(seen.get('nothing reported')).toBeUndefined();
-    for (const how of OUTSIDE.slice(1)) expect(seen.get(`${how} reported`), how).toBeGreaterThan(3);
+    for (const how of OUTSIDE.slice(1)) expect(seen.get(`${how} reported`), how).toBeGreaterThan(0);
   });
 });

@@ -2,7 +2,11 @@
  * A Classic ELB names every attached policy in `Listeners[].PolicyNames`, lists a cookie policy of
  * `Policies` under its own key, and adds its default SSL policy for a listener with TLS.
  */
-import { mentionsMask } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { hasOwnKey } from '../../utils/own-keys.js';
 import {
   arrayOf,
   CLASSIC_ELB_RESOURCE_TYPE,
@@ -21,6 +25,11 @@ import {
 type Bag = Record<string, unknown>;
 
 const SSL_TYPE = 'SSLNegotiationPolicyType';
+const COOKIE_TYPES = new Set(Object.values(STICKINESS_ATTRIBUTE).map(([, type]) => type));
+
+/** Other predefined policies are named like their reference too, but only a user attaches them. */
+const isElbDefault = (entry: unknown): boolean =>
+  isDefaultSslPolicy(entry) && policyName(entry) === 'ELBSecurityPolicy-2016-08';
 
 export const CLASSIC_ELB_MIRROR_KEYS: readonly string[] = [
   'Listeners',
@@ -67,12 +76,13 @@ function typesIn(bags: readonly Bag[]): Map<string, string> {
   return out;
 }
 
-/** Cloud Control reads both port lists of a policy, and always as `[]`. */
+/** Cloud Control reads both port lists of a policy as `[]`, and no cookie policy here. */
 const isOfTemplate = (entry: unknown): boolean =>
   isObject(entry) &&
-  ['InstancePorts', 'LoadBalancerPorts'].some(
-    (key) => !Array.isArray(entry[key]) || (entry[key] as unknown[]).length > 0
-  );
+  (COOKIE_TYPES.has(String(entry['PolicyType'])) ||
+    ['InstancePorts', 'LoadBalancerPorts'].some(
+      (key) => !Array.isArray(entry[key]) || (entry[key] as unknown[]).length > 0
+    ));
 
 function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): unknown[] {
   const wantedBy = desiredAttachments(declared).listener;
@@ -86,7 +96,7 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
   const isRead = Array.isArray(read['Policies']) && ![...inBaseline].some(mentionsMask);
   const defaults = new Set(
     arrayOf(read['Policies'])
-      .filter(isDefaultSslPolicy)
+      .filter(isElbDefault)
       .map(policyName)
       .filter((name) => name !== undefined && !inTemplate.has(name))
   );
@@ -95,22 +105,30 @@ function settledListeners({ declared, sentFrom, earlier, read }: MirrorSides): u
     const port = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
     const live = port === undefined ? undefined : listenerAt(read, port);
     if (!isObject(entry) || port === undefined || live === undefined) return entry;
-    const wanted = wantedBy.get(port) ?? new Set<string>();
+    const wanted = new Set(
+      [...(wantedBy.get(port) ?? [])].filter(
+        (name) => !mentionsMask(name) && !valueMentionsDynamicReference(name)
+      )
+    );
     const held = namesOf(live['PolicyNames']);
     const fromTemplate = isTemplate || entry['PolicyNames'] === undefined;
     const was = namesOf(entry['PolicyNames']);
+    if (was.some(mentionsMask)) return entry;
+    let isStale = false;
     const out = was.filter((name) => {
       if (wanted.has(name)) return true;
       if (before.some((ports) => ports.get(port)?.has(name) === true)) return false;
       // Where the template defines the policy, AWS holds what it says.
       if (inTemplate.has(name) && !held.includes(name)) return false;
       // ELB attaches no policy it does not have: an earlier cdkd left the name of one removed.
-      return fromTemplate || !isRead || inBaseline.has(name) || inAws.has(name);
+      const exists = fromTemplate || !isRead || inBaseline.has(name) || inAws.has(name);
+      isStale ||= !exists;
+      return exists;
     });
     for (const name of wanted) {
       if (out.includes(name)) continue;
       const isSent = before.some((ports) => ports.get(port)?.has(name) !== true);
-      if (!isSent && !held.includes(name) && !fromTemplate) continue;
+      if (!isSent && !held.includes(name) && !fromTemplate && !isStale) continue;
       // ELB takes one policy of each type per listener.
       const replaced = out.findIndex(
         (other) => !wanted.has(other) && types.has(name) && types.get(other) === types.get(name)
@@ -156,6 +174,12 @@ function cookiePolicies(bag: Bag, key: string): Map<string, Bag> {
   return out;
 }
 
+/** Whether AWS lists a policy of the template's `Policies` under `key`. */
+export const listsDeclaredPolicy = (resourceType: string, declared: Bag, key: string): boolean =>
+  resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+  hasOwnKey(STICKINESS_ATTRIBUTE, key) &&
+  cookiePolicies(declared, key).size > 0;
+
 function settledCookies(
   key: string,
   { declared, sentFrom, earlier, read }: MirrorSides
@@ -163,6 +187,7 @@ function settledCookies(
   const [attribute] = STICKINESS_ATTRIBUTE[key]!;
   const own = new Set(arrayOf(declared[key]).map(policyName));
   const wanted = cookiePolicies(declared, key);
+  const isTemplate = arrayOf(earlier['Policies']).some(isOfTemplate);
   const before = sentFrom.map((bag) => cookiePolicies(bag, key));
   const isSame = (a: unknown, b: unknown): boolean =>
     isObject(a) && isObject(b) && String(a[attribute]) === String(b[attribute]);
@@ -181,7 +206,7 @@ function settledCookies(
     const live = liveOf(name);
     const isHeld = isSame(live, entry);
     const isSent = before.some((policies) => !isSame(policies.get(name), entry));
-    if (!isHeld && !isSent) continue;
+    if (!isHeld && !isSent && !isTemplate) continue;
     const at = out.findIndex((one) => policyName(one) === name);
     if (at >= 0 && isSame(out[at], entry)) continue;
     out.splice(at < 0 ? out.length : at, at < 0 ? 0 : 1, isHeld ? live : entry);
@@ -192,12 +217,11 @@ function settledCookies(
 /** With the default SSL policy ELB adds for the first listener with TLS, and as AWS spells them. */
 function settledPolicies({ declared, sentFrom, earlier, read }: MirrorSides): unknown[] {
   const live = new Map(arrayOf(read['Policies']).map((entry) => [policyName(entry), entry]));
-  const cookies = new Set(Object.values(STICKINESS_ATTRIBUTE).map(([, type]) => type));
   const before = arrayOf(earlier['Policies']);
   const isTemplate = before.some(isOfTemplate);
   const list = before.flatMap((entry) => {
     if (!isOfTemplate(entry)) return [entry];
-    if (cookies.has(String((entry as Bag)['PolicyType']))) return [];
+    if (COOKIE_TYPES.has(String((entry as Bag)['PolicyType']))) return [];
     const now = live.get(policyName(entry));
     return [isObject(now) && spellingOf(now) === spellingOf(entry as Bag) ? now : entry];
   });
@@ -220,7 +244,7 @@ function settledPolicies({ declared, sentFrom, earlier, read }: MirrorSides): un
   const added = [...live].filter(
     ([name, entry]) =>
       name !== undefined &&
-      isDefaultSslPolicy(entry) &&
+      isElbDefault(entry) &&
       !known.has(name) &&
       (isMoved || attached.has(name))
   );
@@ -233,12 +257,14 @@ export function withClassicElbMirrors(resourceType: string, sides: MirrorSides):
   const { earlier } = sides;
   let out = earlier;
   const put = (key: string, next: unknown[]): void => {
-    const was = earlier[key] as unknown[];
+    const was = arrayOf(earlier[key]);
     if (next.length === was.length && next.every((entry, i) => entry === was[i])) return;
     out = { ...out, [key]: next };
   };
   for (const key of CLASSIC_ELB_MIRROR_KEYS) {
-    if (!Array.isArray(earlier[key])) continue;
+    const isList = Array.isArray(earlier[key]);
+    // Without a baseline, only the template's `Policies` lists its cookie policies.
+    if (!isList && (hasOwnKey(earlier, key) || !(key in STICKINESS_ATTRIBUTE))) continue;
     if (key === 'Listeners') put(key, settledListeners(sides));
     else if (key === 'Policies') put(key, settledPolicies(sides));
     else put(key, settledCookies(key, sides));
