@@ -84,6 +84,7 @@ import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { changedTagKeys, withNewerUnsentTags, withStaleTagsMasked } from '../unsent-tags.js';
+import { withNewerUnsentMembers } from '../unsent-members.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -205,8 +206,7 @@ export async function withRefreshedObservedBaseline(
     }
   }
   const readCurrentState = provider.readCurrentState.bind(provider);
-  // The record being restored must stand for its own id, not the failed deploy's record still held
-  // there.
+  // The record being restored stands for its own id, not the failed deploy's record held there.
   const readContext = buildReadCurrentStateContext(
     {
       ...refresh.otherStacks?.droppedRecords(),
@@ -352,8 +352,7 @@ export async function withRefreshedObservedBaseline(
       }
     );
   observed = withoutRedacted(observed);
-  // Only a completed forward op's bag is evidence AWS holds a key; a failed op's attempted bag is
-  // not.
+  // Only a completed forward op's bag, not an attempted one, is evidence AWS holds a key.
   const forward = forwardRecordOf(refresh);
   if (inPlace) {
     const read = observed;
@@ -653,7 +652,6 @@ function leftoverBagsOf(
       .filter(([id]) => id !== refresh.op.logicalId)
       .map(([, { resourceType: type }]) => type)
   );
-  // A value only AWS sets was never sent.
   const sendable = (bag: Record<string, unknown> | undefined): typeof bag =>
     bag &&
     Object.fromEntries(
@@ -881,19 +879,25 @@ async function withNewestSnapshot(
     if (Object.hasOwn(now, key)) observed[key] = now[key];
     else delete observed[key];
   }
-  let merged: Record<string, unknown> = observed;
+  let tagged: Record<string, unknown> = observed;
   if (before !== undefined) {
     // Only the older baseline can hold tags that an older cdkd never read.
-    merged = withDeclaredTagsWhereNeverRead(observed, record, now);
+    tagged = withDeclaredTagsWhereNeverRead(observed, record, now);
     const { resourceType, properties: after } = record;
     for (const key of changedTagKeys(resourceType, bags, after)) {
       if (refresh.sent?.names.has(key)) continue;
       // What the newer capture could not read is unknown, not absent.
       const newer = withoutUnreadAt(now, current!, key);
       if (newer === undefined) continue;
-      merged = withNewerUnsentTags(merged, newer, { resourceType, key, before: bags, after });
+      tagged = withNewerUnsentTags(tagged, newer, { resourceType, key, before: bags, after });
     }
   }
+  const merged = await withNewerUnsentMembers(
+    tagged,
+    (key) => withoutUnreadAt(now, current!, key),
+    { resourceType: record.resourceType, before: bags, after: record.properties },
+    (key) => before === undefined || refresh.sent?.names.has(key) === true
+  );
   const newest = { ...record, observedProperties: merged };
   listAcceptedRemovals(newest, before);
   return newest;

@@ -16205,6 +16205,7 @@
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-revert",
+        "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "dynamic-ref-cross-region",
         "ec2-instance",
@@ -16502,6 +16503,9 @@
           "l1"
         ],
         "drift-revert": [
+          "l1"
+        ],
+        "drift-revert-readback-placeholders": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
