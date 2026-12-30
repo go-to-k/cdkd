@@ -160,6 +160,14 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
+    file: 'src/cli/commands/drift/revert-deploy-sent.ts',
+    fn: 'onlyInChosenMembers',
+    count: 1,
+    reason:
+      'the stored baseline without the members AWS chooses again (go-to-k/cdkd#9789), on an in-memory copy ' +
+      'that only this comparison reads, never stored; it removes members and adds no text',
+  },
+  {
     file: 'src/deployment/earlier-comparison.ts',
     fn: 'settle',
     count: 1,
@@ -350,6 +358,13 @@ export interface BaselineWriter {
 }
 
 export const BASELINE_WRITERS: readonly BaselineWriter[] = [
+  {
+    file: 'src/cli/commands/drift/revert-deploy-sent.ts',
+    fn: 'onlyInChosenMembers',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'an in-memory copy of a stored baseline loses the members AWS chooses again, for one comparison (#9789); never stored',
+  },
   {
     file: 'src/deployment/earlier-comparison.ts',
     fn: 'settle',

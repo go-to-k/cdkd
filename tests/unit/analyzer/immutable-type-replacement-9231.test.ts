@@ -17,7 +17,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
             Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' })
           );
         }
-        const isConfig = command.input.TypeName === 'AWS::MediaPackage::PackagingConfiguration';
+        const isConfig = command.input.TypeName === 'AWS::Lex::BotVersion';
         return Promise.resolve({
           ProvisioningType: isConfig ? registry.provisioningType : 'FULLY_MUTABLE',
           Schema: JSON.stringify({
@@ -46,9 +46,9 @@ import { planReplaceResourceTargets } from '../../../src/deployment/replace-reso
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { PropertyChange, ResourceChange, StackState } from '../../../src/types/state.js';
 
-const CONFIG = 'AWS::MediaPackage::PackagingConfiguration';
+const CONFIG = 'AWS::Lex::BotVersion';
 const READER = 'AWS::MediaPackage::Channel';
-const BASE = { Id: 'cfg', PackagingGroupId: 'group', HlsPackage: { SegmentDurationSeconds: 6 } };
+const BASE = { Id: 'cfg', BotId: 'bot', Description: 'one' };
 
 function stateOf(provisionedBy: 'sdk' | 'cc-api' | undefined = 'cc-api'): StackState {
   const record = (resourceType: string, physicalId: string, properties: Record<string, unknown>) => ({
@@ -97,7 +97,7 @@ const plan = (
     resolveRefs
   );
 
-const NEXT = { HlsPackage: { SegmentDurationSeconds: 4 } };
+const NEXT = { Description: 'two' };
 
 const nodeOf = (changes: Map<string, ResourceChange>): DiffTreeNode =>
   ({
@@ -162,7 +162,7 @@ describe('an update of a type without an update handler (#9231)', () => {
     current.resources['Second'] = {
       ...current.resources['Config']!,
       physicalId: 'second',
-      properties: { Id: 'second', HlsPackage: 'cfg' },
+      properties: { Id: 'second', Description: 'cfg' },
     };
     current.resources['Third'] = {
       ...current.resources['Reader']!,
@@ -172,7 +172,7 @@ describe('an update of a type without an update handler (#9231)', () => {
     const template = templateOf(NEXT);
     template.Resources['Second'] = {
       Type: CONFIG,
-      Properties: { Id: 'second', HlsPackage: { Ref: 'Config' } },
+      Properties: { Id: 'second', Description: { Ref: 'Config' } },
     };
     template.Resources['Third'] = {
       Type: READER,
@@ -238,7 +238,7 @@ describe('an update of a type without an update handler (#9231)', () => {
   });
 
   it.each([
-    ['the changed property', [`destructive=${CONFIG}#HlsPackage`], 0],
+    ['the changed property', [`destructive=${CONFIG}#Description`], 0],
     ['the whole resource', [`destructive=${CONFIG}`], 0],
     ['another property', [`destructive=${CONFIG}#DashPackage`], 1],
   ])('--allow-change for %s', async (_name, rules, left) => {
@@ -261,8 +261,8 @@ describe('a create-only property and another one change together (#9231)', () =>
 
   it.each([
     [['#Id'], 'WILL_REPLACE'],
-    [['#HlsPackage'], 'WILL_REPLACE'],
-    [['#Id', '#HlsPackage'], undefined],
+    [['#Description'], 'WILL_REPLACE'],
+    [['#Id', '#Description'], undefined],
   ])('rules for %s leave %s', async (properties, impact) => {
     const changes = await plan({ ...NEXT, Id: 'new' });
     const records = stateOf().resources;
@@ -282,7 +282,7 @@ describe('the mark follows the rows that are left (#9231)', () => {
     providerReplacement: NO_UPDATE_HANDLER_REASON,
     updateUnsupported: 'will',
   });
-  const plain = { path: 'HlsPackage', oldValue: 1, newValue: 2, requiresReplacement: false };
+  const plain = { path: 'Description', oldValue: 1, newValue: 2, requiresReplacement: false };
   const ceiling = {
     path: 'Id',
     oldValue: 'cfg',
@@ -303,7 +303,7 @@ describe('the mark follows the rows that are left (#9231)', () => {
     ['a re-check of a NoEcho value', noEcho, undefined],
   ])('allowing the plain change leaves %s', (_name, left, impact) => {
     const records = stateOf().resources;
-    const { changes: open } = new ChangeAllowance([`destructive=${CONFIG}#HlsPackage`]).filter({
+    const { changes: open } = new ChangeAllowance([`destructive=${CONFIG}#Description`]).filter({
       check: 'destructive',
       changes: [changeOf([plain, left])],
       records,
@@ -356,7 +356,7 @@ describe('the stateful guard at plan time (#9231)', () => {
   });
 
   it('does not judge a value the plan cannot settle', async () => {
-    expect(await refusals({}, { HlsPackage: '{{resolve:ssm:/p}}' })).toEqual([]);
+    expect(await refusals({}, { Description: '{{resolve:ssm:/p}}' })).toEqual([]);
   });
 
   it('does not refuse on a propagated row beside a value it cannot settle', () => {
@@ -365,7 +365,7 @@ describe('the stateful guard at plan time (#9231)', () => {
       changeType: 'UPDATE',
       resourceType: CONFIG,
       propertyChanges: [
-        { path: 'HlsPackage', oldValue: 1, newValue: '{{resolve:ssm:/p}}', requiresReplacement: false },
+        { path: 'Description', oldValue: 1, newValue: '{{resolve:ssm:/p}}', requiresReplacement: false },
         { path: 'Tags', oldValue: 1, newValue: 2, requiresReplacement: false, inPlacePropagated: true },
       ],
       providerReplacement: NO_UPDATE_HANDLER_REASON,
