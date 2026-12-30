@@ -190,7 +190,7 @@ A custom resource whose `Update` handler answered a new physical id is the
 exception: its old id was never deleted, so the rollback takes that id back from
 its record without calling the handler, as CloudFormation does. The new id is
 sent its `Delete` as soon as nothing left to replay and no live resource reads
-it, before the steps that delete what that id reads; anything else waits for
+it and the rollback's last save of the state landed, before the steps that delete what that id reads; anything else waits for
 the end of the rollback. An id that the journal
 of an earlier failed deploy still goes back to is kept until that deploy is
 rolled back too.

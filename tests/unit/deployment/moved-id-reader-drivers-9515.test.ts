@@ -120,7 +120,10 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
   });
 
   let evidence: unknown[];
-  function engine(): InstanceType<typeof DeployEngine> {
+  function engine(
+    saveState: (...args: unknown[]) => Promise<string> = async () => 'etag',
+    ownWrite: unknown = { kind: 'foreign' }
+  ): InstanceType<typeof DeployEngine> {
     const registry = {
       getProvider: vi.fn().mockReturnValue(provider),
       getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
@@ -131,8 +134,8 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
     return new DeployEngine(
       {
         getState: vi.fn(),
-        saveState: vi.fn(async () => 'etag'),
-        readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'foreign' }),
+        saveState: vi.fn(saveState),
+        readOwnStateWrite: vi.fn().mockResolvedValue(ownWrite),
         stackRef: (stack: string, region: string) => `${stack} (${region})`,
         addRollbackJournalEvidence: vi.fn(async (_s: string, _r: string, e: unknown) => {
           evidence.push(e);
@@ -262,6 +265,48 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
       leftLiveReads: [{ logicalId: 'Res', physicalId: 'name-2', readers: ['N'] }],
     });
     expect(deleted()).toBe(false);
+  });
+
+  it('#9641: sends the moved-off id its Delete after the replay while no step save landed', async () => {
+    const state: Record<string, ResourceState> = {
+      Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),
+      P: ssm('/app/p', 'v2', { dependencies: [] }),
+    };
+    const before = {
+      Res: record('name-1', { ServiceToken: TOKEN, Name: 'name-1' }),
+      P: ssm('/app/p', 'v1', { dependencies: [] }),
+    };
+    const pOp: CompletedOperation = {
+      logicalId: 'P',
+      changeType: 'UPDATE',
+      resourceType: SSM,
+      provisionedBy: 'sdk',
+      physicalId: '/app/p',
+      properties: { Type: 'String', Value: 'v2' },
+      previousState: before.P,
+      previousResourceType: SSM,
+      wasReplaced: false,
+    } as CompletedOperation;
+    let failing: number | undefined;
+    const e = engine(async (...args: unknown[]) => {
+      const body = args[2] as StackState;
+      // The save after Res's revert fails, its retry too; a later one lands.
+      if (failing === undefined && body.resources?.['Res']?.physicalId === 'name-1') failing = 2;
+      if (failing !== undefined && failing > 0) {
+        failing--;
+        throw new Error('ServiceUnavailable: state bucket');
+      }
+      return 'etag';
+    }, { kind: 'own', etag: 'etag' });
+    const current = previousState(before);
+    const ops = [pOp, movedOp()];
+    const steps = rollbackStepSaves(e as never, 'S', current, state, ops, [], { current: undefined }, 7);
+    await performRollback(e.rollbackDeps(), ops, state, 'S', current, [], [], undefined, true, steps);
+    expect(failing).toBe(0);
+    expect(calls.filter((c) => c.startsWith('update P') || c === 'delete Res name-2')).toEqual([
+      'update P /app/p',
+      'delete Res name-2',
+    ]);
   });
 
   // #9656: B (a bucket whose identity cannot be read, so no entry lists it) replaced with a copy

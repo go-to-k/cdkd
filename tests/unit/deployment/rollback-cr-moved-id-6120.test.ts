@@ -171,6 +171,8 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       settleSaveFails?: boolean;
       /** A later `cdkd rollback` whose state no longer lists name-1: its Delete was sent since. */
       oldIdDeleted?: boolean;
+      /** No step save landed. */
+      unsaved?: boolean;
     } = {}
   ) {
     if (opts.oldIdDeleted) ctx.supersededResources = [];
@@ -191,6 +193,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
         }
       },
       isInterrupted: () => interrupted,
+      ...(opts.unsaved && { stepSaved: () => false }),
       onSuperseded: (entry) => superseded.push(entry),
       onSupersededSettled: (entry) => superseded.splice(superseded.indexOf(entry), 1),
     });
@@ -420,6 +423,11 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
     });
     expect(provider.delete).not.toHaveBeenCalled();
     expect(recorded.some((e) => e['physicalId'] === 'name-2')).toBe(true);
+  });
+
+  it('waits for the end of the replay to delete the new id while no step save landed', async () => {
+    await replay({ unsaved: true });
+    expect(calls).toEqual(['update Topic topic', 'delete Res name-2']);
   });
 
   it('a failed save after the Delete settles warns and does not throw', async () => {

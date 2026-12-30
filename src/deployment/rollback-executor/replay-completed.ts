@@ -127,6 +127,8 @@ export async function replayRollbackUnbound(
   options: {
     orphanLogicalIds?: Set<string>;
     afterOp?: (logicalId: string) => Promise<void> | void;
+    /** Whether the last `afterOp` save landed: an early moved-id cleanup waits for one that did. */
+    stepSaved?: () => boolean;
     isInterrupted?: () => boolean;
     /** Call before `afterOp` saves, or a crash loses the only record of a live, billing resource. */
     onOrphan?: (record: StackOrphanRecord) => void;
@@ -763,8 +765,9 @@ export async function replayRollbackUnbound(
   for (const { op } of steps) stepsLeft.set(op, (stepsLeft.get(op) ?? 0) + 1);
   // A moved-off copy goes once nothing left to replay can read it, ahead of the copies it reads:
   // their delete steps then count no reader that is gone.
-  const runReadyCleanups = (): Promise<void> =>
-    runReadyMovedIdCleanups(movedIdCleanups, {
+  const runReadyCleanups = async (): Promise<void> => {
+    if (options.stepSaved?.() === false) return;
+    await runReadyMovedIdCleanups(movedIdCleanups, {
       stateResources,
       stackName,
       ctx,
@@ -780,6 +783,7 @@ export async function replayRollbackUnbound(
         { logicalId: op.logicalId, record: op.previousState },
       ]),
     });
+  };
   for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;

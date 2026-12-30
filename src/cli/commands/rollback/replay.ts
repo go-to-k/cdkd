@@ -770,6 +770,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   };
                   const failedOpOptions = {
                     afterOp: saveAfterStep,
+                    stepSaved: () => stateSaved && !displacedUnsaved,
                     isInterrupted: () => interrupted,
                     ...cleanup,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
