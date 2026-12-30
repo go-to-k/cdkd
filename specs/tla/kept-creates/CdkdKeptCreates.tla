@@ -43,7 +43,11 @@
    `addRollbackJournalEvidence`), and refuses S1 whatever S1 changes that it
    reads.  A segment is held only by the copies on it and on newer segments
    (Contained; left-live-reads.ts `newerLeftLiveCopies`), so a re-run of S2
-   after a stop between that save and its pop runs S2.
+   after a stop between that save and its pop runs S2.  A T that S2's
+   rollback puts back exactly as S1's deploy left it (tFwd) is left out of the
+   walk only where S1's own op on T undoes it (tOwn = "act"; a reversal,
+   revert or delete, never a skip) and no copy of T is on S1 (Forward, OwnActs,
+   #9767; newer-readers-preflight.ts `forwardResult`).
 
    History (Init): S1 (older) holds A's op, whose verdict is a delete-first
    reversal, an in-place revert, or a non-act (a skip, orphan or refusal); S2 (newer) holds T's op.  T and A
@@ -55,7 +59,10 @@
               first pass left it.  Any pass may leave the copy (copyLive),
               saved onto S1 (onS1) when Recorded, before the step's state
               save (AtStep; left-live-copies.ts `stepKept`), else only at
-              the pop, held in memory until then (pending).
+              the pop, held in memory until then (pending).  Without Chain,
+              S2 may also put T back as S1's deploy left it, on S1's copy,
+              reading S1's A (tFwd): S1 replaced T too, and its op on T is
+              one S1's run undoes or skips (tOwn).
      PopS2    the pop, carrying S2's op ids onto S1 when Carry (main), and
               T as put back when Proven (main) and StepT did not leave it.
      StepA    S1: the check, then A's op (a reversal or revert changes A).  Chain: T reads M, another
@@ -81,16 +88,20 @@
    the one below refused its own re-run; AtStep = FALSE (`K-leave-prefix`),
    found in review of #9767: a copy saved only as S2 leaves is lost to a stop
    after the step's state save, and a re-run that finds the step done leaves
-   it unsaved. *)
+   it unsaved; Forward = FALSE (`K-forward-prefix`), main before #9767: a T
+   put back as S1's deploy left it still refused S1, on every re-run;
+   OwnActs = FALSE (`K-forward-skip-prefix`), found in review of #9767: a T
+   S1 skips, exempted, is left reading the A S1 changes. *)
 EXTENDS Naturals
 
-CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, Recorded, Contained, AtStep
+CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, Recorded, Contained, AtStep,
+  Forward, OwnActs
 
 VARIABLES aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase,
-  copyLive, onS1, selfRefused, pending
+  copyLive, onS1, selfRefused, pending, tFwd, tOwn
 
 vars == <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase,
-  copyLive, onS1, selfRefused, pending>>
+  copyLive, onS1, selfRefused, pending, tFwd, tOwn>>
 
 Init ==
   /\ aAct \in {"reverse", "revert", "skip"}
@@ -98,31 +109,34 @@ Init ==
   /\ segs = 2 /\ s1Carried = {} /\ s1Restored = {}
   /\ failed = FALSE /\ interrupts = 0 /\ phase = "T"
   /\ copyLive = FALSE /\ onS1 = FALSE /\ selfRefused = FALSE /\ pending = FALSE
+  /\ tFwd = FALSE /\ tOwn \in {"act", "skip"}
 
 \* S2's check reads the copies on S2 and above, or, without Contained, also those on S1.
 StepT ==
   /\ ~failed /\ ~selfRefused /\ segs = 2 /\ phase = "T"
   /\ IF ~Contained /\ onS1
        THEN /\ selfRefused' = TRUE
-            /\ UNCHANGED <<tInState, tLeft, copyLive, onS1, phase, pending>>
-       ELSE /\ \/ UNCHANGED <<tInState, tLeft>>
-               \/ tLeft /\ tLeft' = FALSE /\ UNCHANGED tInState
-               \/ tLeft /\ tLeft' = FALSE /\ tInState' = FALSE
+            /\ UNCHANGED <<tInState, tLeft, copyLive, onS1, phase, pending, tFwd>>
+       ELSE /\ \/ UNCHANGED <<tInState, tLeft, tFwd>>
+               \/ tLeft /\ tLeft' = FALSE /\ UNCHANGED <<tInState, tFwd>>
+               \/ tLeft /\ ~Chain /\ tLeft' = FALSE /\ tFwd' = TRUE /\ UNCHANGED tInState
+               \/ tLeft /\ tLeft' = FALSE /\ tInState' = FALSE /\ UNCHANGED tFwd
             /\ \E left \in BOOLEAN :
                  /\ copyLive' = (copyLive \/ left)
                  /\ onS1' = (onS1 \/ (Recorded /\ AtStep /\ left))
                  /\ pending' = (pending \/ (Recorded /\ ~AtStep /\ left))
             /\ phase' = "pop" /\ UNCHANGED selfRefused
-  /\ UNCHANGED <<aAct, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts>>
+  /\ UNCHANGED <<aAct, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, tOwn>>
 
 PopS2 ==
   /\ ~failed /\ segs = 2 /\ phase = "pop"
   /\ segs' = 1
   /\ s1Carried' = IF Carry THEN {"T"} ELSE {}
-  /\ s1Restored' = IF Proven /\ ~tLeft THEN {"T"} ELSE {}
+  \* A replacement's record put back is never proven by its digest.
+  /\ s1Restored' = IF Proven /\ ~tLeft /\ ~tFwd THEN {"T"} ELSE {}
   /\ phase' = "A"
   /\ onS1' = (onS1 \/ pending) /\ pending' = FALSE
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, failed, interrupts, copyLive, selfRefused>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, failed, interrupts, copyLive, selfRefused, tFwd, tOwn>>
 
 \* The proofs the check takes: Checked, only while the record is the one put back.
 trusted == IF Checked /\ tLeft THEN {} ELSE s1Restored
@@ -131,17 +145,18 @@ trusted == IF Checked /\ tLeft THEN {} ELSE s1Restored
 \* keeps S1; a re-run refuses again, and `cdkd deploy` is the way out.
 StepA ==
   /\ ~failed /\ ~refused /\ segs = 1 /\ phase = "A"
-  /\ LET newerHit == tInState /\ "T" \in s1Carried \ trusted /\ (~Chain \/ Closure)
+  /\ LET forward == Forward /\ tFwd /\ (tOwn = "act" \/ ~OwnActs) /\ ~onS1
+         newerHit == tInState /\ "T" \in s1Carried \ trusted /\ (~Chain \/ Closure) /\ ~forward
          hit == aAct # "skip" /\ (newerHit \/ onS1)
      IN IF hit
           THEN /\ refused' = TRUE /\ UNCHANGED <<aIntact, segs>>
           ELSE /\ aIntact' = (aIntact /\ aAct = "skip") /\ segs' = 0 /\ UNCHANGED refused
-  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused, pending>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused, pending, tFwd, tOwn>>
 
 Interrupt ==
   /\ ~failed /\ ~refused /\ ~selfRefused /\ segs > 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase, copyLive, onS1, selfRefused, pending>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase, copyLive, onS1, selfRefused, pending, tFwd, tOwn>>
 
 Rerun ==
   /\ failed /\ segs > 0
@@ -149,13 +164,13 @@ Rerun ==
   /\ phase' = IF segs = 2 THEN "T" ELSE "A"
   \* What the stopped run held in memory is gone.
   /\ pending' = FALSE
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, interrupts, copyLive, onS1, selfRefused>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, interrupts, copyLive, onS1, selfRefused, tFwd, tOwn>>
 
 \* Between two runs T is written again without a segment of its own, reading A's copy.
 Rewrite ==
   /\ failed /\ segs = 1 /\ tInState /\ ~tLeft
-  /\ tLeft' = TRUE
-  /\ UNCHANGED <<aAct, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused, pending>>
+  /\ tLeft' = TRUE /\ tFwd' = FALSE
+  /\ UNCHANGED <<aAct, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused, pending, tOwn>>
 
 Done == (segs = 0 \/ refused \/ selfRefused) /\ UNCHANGED vars
 
@@ -166,14 +181,17 @@ TypeOK ==
   /\ aAct \in {"reverse", "revert", "skip"} /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aIntact \in BOOLEAN /\ refused \in BOOLEAN
   /\ segs \in 0..2 /\ s1Carried \subseteq {"T"} /\ s1Restored \subseteq {"T"} /\ failed \in BOOLEAN
   /\ copyLive \in BOOLEAN /\ onS1 \in BOOLEAN /\ selfRefused \in BOOLEAN /\ pending \in BOOLEAN
+  /\ tFwd \in BOOLEAN /\ tOwn \in {"act", "skip"}
 
 \* NoDeleteReadByNewer (#9400): the rollback never changes what a record a newer
-\* segment's rollback left on its deploy's copy reaches, or what a copy it kept by policy reads (#9767).
-NoDeleteReadByNewer == (tInState /\ tLeft) \/ copyLive => aIntact
+\* segment's rollback left on its deploy's copy reaches, or what a copy it kept by policy reads (#9767),
+\* or what a T put back as S1's deploy left it reads where S1 leaves T as it is.
+readsA == tInState /\ (tLeft \/ (tFwd /\ tOwn = "skip"))
+NoDeleteReadByNewer == readsA \/ copyLive => aIntact
 \* The carried ids cover every record the newer replay did not restore.
 CarriedCoversLeft == segs < 2 /\ phase # "pop" /\ tInState /\ tLeft => "T" \in s1Carried \ trusted
 \* A refusal only where a newer record is left on its deploy's copy (#9601) and A is acted on.
-RefusesOnlyForLeft == refused => aAct # "skip" /\ ((tInState /\ tLeft) \/ copyLive)
+RefusesOnlyForLeft == refused => aAct # "skip" /\ (readsA \/ copyLive)
 \* A segment's re-run is never refused by the copy its own rollback left (#9767).
 OwnSegmentRuns == ~selfRefused
 Converges == <>(segs = 0 \/ refused \/ selfRefused)

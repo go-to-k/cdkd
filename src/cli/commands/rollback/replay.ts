@@ -739,7 +739,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     orphanLogicalIds,
                     moves: revisionMoves,
                     orphanedReaders: orphaned,
-                    ...copiesBeside(supersededHost, journal, segment),
+                    ...copiesBeside(supersededHost, journal, segment, [], kept.listed()),
                   });
                   if (newerHit !== undefined) {
                     newerRefusal = newerReaderRefusal(

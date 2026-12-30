@@ -509,6 +509,60 @@ describe("a nested child's plan reads the copies newer rollbacks left live (#976
     });
     expect(lines).toContain('May be REFUSED at run time: Not rolling back this journal segment: the copy of K at k-2');
   });
+  describe("a record the newer rollback puts back as this segment's deploy left it (#9767)", () => {
+    const subAt = (pid: string, topic: string) =>
+      rec(pid, ['Topic'], { properties: { DisplayName: pid, TopicArn: topic } });
+    const older = segment('r1', 1, [
+      op('Topic', { physicalId: 't-1', properties: { DisplayName: 't-1' }, previousState: rec('t-0'), wasReplaced: true }),
+      op('Sub', {
+        physicalId: 's-1',
+        properties: { DisplayName: 's-1', TopicArn: 't-1' },
+        previousState: subAt('s-0', 't-0'),
+        wasReplaced: true,
+      }),
+    ]);
+    const newer = segment('r1', 2, [
+      op('Sub', {
+        physicalId: 's-2',
+        properties: { DisplayName: 's-2', TopicArn: 't-1' },
+        previousState: subAt('s-1', 't-1'),
+        wasReplaced: true,
+      }),
+    ]);
+    const plan = (extra: Record<string, unknown> = {}) =>
+      previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~C',
+              region: 'us-east-1',
+              resources: { Topic: rec('t-1'), Sub: subAt('s-2', 't-1') },
+              outputs: {},
+              lastModified: 0,
+              ...extra,
+            },
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({ segments: [older, newer] }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      ).then((l) => l.join('\n'));
+
+    it('does not refuse the older segment', async () => {
+      expect(await plan()).not.toContain('Not rolling back this journal segment');
+    });
+
+    it('refuses it while state lists another copy of the id', async () => {
+      const lines = await plan({
+        supersededResources: [{ logicalId: 'Sub', supersededAt: 1, state: subAt('s-9', 't-1') }],
+      });
+      expect(lines).toContain('Not rolling back this journal segment: Sub, which a newer deploy wrote');
+    });
+  });
+
   it("marks a segment a newer replacement's new copy UpdateReplacePolicy Retain may keep reads, from the record before its restore", async () => {
     const replaceX = op('X', { physicalId: 'x-1', previousState: rec('x-0'), reads: ['A'] });
     const lines = await preview(

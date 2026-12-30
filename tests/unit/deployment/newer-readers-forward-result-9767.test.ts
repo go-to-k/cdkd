@@ -1,0 +1,175 @@
+/**
+ * A newer segment's record that is exactly this older segment's own forward result, which this
+ * replay's own action undoes (#9767), reads nothing the newer deploy made while no other copy of its
+ * id is live. A skip, a failed op or a copy a newer op left in the record proves nothing.
+ */
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  copiesBeside,
+  newerReaderHit,
+  newerReaderRefusal,
+  type ListedCopy,
+} from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
+import {
+  loadSegmentMoves,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { leftLiveReadersOf } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+
+const TOPIC = 'AWS::SNS::Topic';
+const SUB = 'AWS::SNS::Subscription';
+const rec = (physicalId: string, extra: Partial<ResourceState> = {}): ResourceState => ({
+  physicalId,
+  resourceType: TOPIC,
+  properties: { TopicName: physicalId },
+  attributes: {},
+  dependencies: [],
+  ...extra,
+});
+const subRec = (physicalId: string, topic: string, extra: Partial<ResourceState> = {}) =>
+  rec(physicalId, {
+    resourceType: SUB,
+    properties: { TopicArn: topic },
+    dependencies: ['Topic'],
+    ...extra,
+  });
+/** This segment replaced the topic (t-0 -> t-1) and the subscription reading it (s-0 -> s-1). */
+const ops: CompletedOperation[] = [
+  {
+    logicalId: 'Topic',
+    changeType: 'UPDATE',
+    resourceType: TOPIC,
+    physicalId: 't-1',
+    properties: { TopicName: 't-1' },
+    previousState: rec('t-0'),
+    wasReplaced: true,
+    oldResourceRetained: false,
+  },
+  {
+    logicalId: 'Sub',
+    changeType: 'UPDATE',
+    resourceType: SUB,
+    physicalId: 's-1',
+    properties: { TopicArn: 't-1' },
+    previousState: subRec('s-0', 't-0'),
+    wasReplaced: true,
+    oldResourceRetained: false,
+  },
+];
+// As this segment's deploy left them: what the newer rollback put back.
+const forward = (): Record<string, ResourceState> => ({
+  Topic: rec('t-1'),
+  Sub: subRec('s-1', 't-1'),
+});
+
+const hit = (
+  state: Record<string, ResourceState>,
+  listedCopies: ListedCopy[] = [],
+  operations = ops,
+  extra: { moves?: RevisionMoves; failedOperations?: never[]; orphans?: string[] } = {}
+) =>
+  newerReaderHit({
+    operations,
+    failedOperations: extra.failedOperations ?? [],
+    stateResources: state,
+    newerIds: new Set(['Sub']),
+    orphanLogicalIds: new Set(extra.orphans),
+    moves: extra.moves ?? new Map(),
+    listedCopies,
+  });
+
+describe('newerReaderHit: a record as this segment left it (#9767)', () => {
+  it('is no newer reader', () => {
+    expect(hit(forward())).toBeUndefined();
+  });
+
+  it('leaves the old copy this segment takes back out of the other copies', () => {
+    expect(hit(forward(), [{ logicalId: 'Sub', state: { physicalId: 's-0' } }])).toBeUndefined();
+  });
+
+  it.each<[string, () => Record<string, ResourceState>, ListedCopy[]?]>([
+    ['the newer deploy left other properties', () => ({ ...forward(), Sub: subRec('s-1', 't-2') })],
+    ['the record names another copy', () => ({ ...forward(), Sub: subRec('s-2', 't-1') })],
+    [
+      'the record is of another type',
+      () => ({ ...forward(), Sub: { ...subRec('s-1', 't-1'), resourceType: TOPIC } }),
+    ],
+    [
+      'state masks a value of the record',
+      () => ({ ...forward(), Sub: subRec('s-1', 't-1', { properties: { TopicArn: '****' } }) }),
+    ],
+    [
+      'a value of the record is unsettled',
+      () => ({ ...forward(), Sub: subRec('s-1', 't-1', { unsettledProperties: ['TopicArn'] }) }),
+    ],
+    ['state lists another copy of its id', forward, [{ logicalId: 'Sub', state: { physicalId: 's-2' } }]],
+  ])('is a newer reader where %s', (_label, state, listed) => {
+    expect(hit(state(), listed)).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where this segment has no op on its id', () => {
+    expect(hit(forward(), [], [ops[0]!])).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it("is a newer reader where this replay skips its op: a newer op left the record's copy (held)", () => {
+    const moves: RevisionMoves = new Map();
+    loadSegmentMoves(moves, { heldCopies: { Sub: ['s-1'] } } as never);
+    expect(hit(forward(), [], ops, { moves })).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where its old copy, taken back otherwise, is one a newer op left (held)', () => {
+    const moves: RevisionMoves = new Map();
+    loadSegmentMoves(moves, { heldCopies: { Sub: ['s-0'] } } as never);
+    expect(
+      hit(forward(), [{ logicalId: 'Sub', state: { physicalId: 's-0' } }], ops, { moves })
+    ).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where this replay leaves its record as it is (--orphan)', () => {
+    expect(hit(forward(), [], ops, { orphans: ['Sub'] })).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where this segment also failed an op on its id', () => {
+    const failed = { logicalId: 'Sub', changeType: 'CREATE', resourceType: SUB } as never;
+    expect(hit(forward(), [], ops, { failedOperations: [failed] })).toEqual({
+      reader: 'Sub',
+      target: 'Topic',
+    });
+  });
+
+  it("counts the journal's left-live copies, a failure's copies, the plan's and the listed as other copies", () => {
+    const copy = { logicalId: 'Sub', physicalId: 's-2', resourceType: SUB };
+    const at = { timestamp: 1 };
+    const of = (beside: { listedCopies: ListedCopy[] }) => hit(forward(), beside.listedCopies);
+    expect(of(copiesBeside(undefined, { segments: [{ ...at, leftLiveCopies: [copy] }] }, at))).toBeDefined();
+    expect(
+      of(
+        copiesBeside(
+          undefined,
+          {
+            segments: [
+              {
+                ...at,
+                leftLiveReads: [{ logicalId: 'Topic', physicalId: 't-1', readers: ['Sub'], leftBy: [copy] }],
+              },
+            ],
+          },
+          at
+        )
+      )
+    ).toBeDefined();
+    expect(of(copiesBeside(undefined, { segments: [] }, at, [copy]))).toBeDefined();
+    expect(
+      of(copiesBeside(undefined, { segments: [] }, at, [], [{ logicalId: 'Sub', state: { physicalId: 's-2' } }]))
+    ).toBeDefined();
+    const run = { supersededResources: [{ logicalId: 'Sub', state: { physicalId: 's-2' } }] };
+    expect(of(copiesBeside(run, { segments: [] }, at))).toBeDefined();
+    const left = {};
+    leftLiveReadersOf(left).push({ logicalId: 'Sub', record: subRec('s-2', 't-1') } as never);
+    expect(of(copiesBeside(left, { segments: [] }, at))).toBeDefined();
+    expect(of(copiesBeside({}, { segments: [] }, at))).toBeUndefined();
+    expect(of(copiesBeside(undefined, { segments: [] }, at))).toBeUndefined();
+  });
+});

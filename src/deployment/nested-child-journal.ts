@@ -610,6 +610,7 @@ async function revertNestedChildScoped(args: {
     });
     const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
     let displacedUnsaved = false;
+    const kept = journalKept(base, mintedOrphans, () => journal);
     const evidence = withLeftLiveReads(
       recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver),
       ctx.stateBackend,
@@ -619,7 +620,7 @@ async function revertNestedChildScoped(args: {
         logger,
         host: supersededHost,
         stateResources,
-        kept: journalKept(base, mintedOrphans, () => journal),
+        kept,
       },
       () => saver.declined(),
       () => (readsUnsaved = true)
@@ -783,7 +784,7 @@ async function revertNestedChildScoped(args: {
         newerIds,
         orphanLogicalIds: new Set(),
         moves: revisionMoves,
-        ...copiesBeside(supersededHost, journal ?? undefined, segment),
+        ...copiesBeside(supersededHost, journal ?? undefined, segment, [], kept.listed()),
       });
       if (newerHit !== undefined) {
         logger.error(newerReaderRefusal(newerHit, childStackName, true).message);

@@ -165,7 +165,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         orphanLogicalIds,
         moves,
         orphanedReaders,
-        ...copiesBeside(undefined, journal, segment, kept),
+        ...copiesBeside(undefined, journal, segment, kept, listedRows),
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
@@ -574,7 +574,10 @@ export async function previewNestedChildRevert(
           newerIds: ids,
           orphanLogicalIds: new Set(),
           moves: revisionMoves,
-          ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept),
+          ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept, [
+            ...(childState.state.supersededResources ?? []),
+            ...(childState.state.orphans ?? []),
+          ]),
         });
       const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
         planned.get(newer.timestamp)

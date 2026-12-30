@@ -175,7 +175,16 @@ for i in $(seq 1 12); do
   sleep 5
 done
 CDKD_TEST_SUFFIX=a run_cdkd rollback "${STACK}" --yes
-expect_rc 0 "cdkd rollback"
+# #9390's hold, which #9768 narrows (the #9768 change removes this pin and expects exit 0): a listed
+# old Subscription may read the newest queue, so the rollback keeps it for the next deploy to delete.
+expect_rc 2 "cdkd rollback"
+HELD="Rollback: re-adopting the surviving old Queue and keeping its new resource ($(queue_url c)): Subscription, whose other copy state keeps for the next deploy to delete, still uses it."
+grep -qF -- "${HELD}" "${LOG}" || fail_log "cdkd rollback: expected the line: ${HELD}"
+expect_no_log "Not rolling back this journal segment"
+[ "$(superseded_logical_ids)" = "Queue" ] \
+  || { echo "FAIL: state does not keep only the held queue: $(superseded_logical_ids)" >&2; exit 1; }
+CDKD_TEST_SUFFIX=a run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy deleting the held queue"
 assert_copies_live a "after the rollback"
 assert_copies_gone b "after the rollback"
 assert_copies_gone c "after the rollback"

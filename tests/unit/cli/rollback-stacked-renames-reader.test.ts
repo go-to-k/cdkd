@@ -381,25 +381,71 @@ const copiesOn = (journal: RollbackJournal): unknown[] =>
 const managedWarnings = (): string[] => warned().filter((l) => l.includes('no longer managed by cdkd'));
 
 describe('cdkd rollback over two failed renames of a queue and its subscription', () => {
-  // As on main: the newer deploy's subscription holds the older segment (#9767, #9768), and a
-  // rollback that keeps no copy by a template's policy saves none: the journal stays at version 1.
-  it.each<[string, Options]>([
-    ['as deployed', {}],
-    ['with the first subscription deleted by hand', { firstSubGone: true }],
-    ['with the old copies kept', { kept: true }],
-    ['when the second deploy replaced only the subscription', { subOnlySecond: true }],
-    ['when only the subscription was replaced again, old copies kept', { subOnlySecond: true, kept: true }],
-    ['with the old copies retained by policy', { retainedOld: true }],
-    ['retained by policy, only the subscription replaced again', { retainedOld: true, subOnlySecond: true }],
-    ['over three deploys', { deploys: 3 }],
-  ])('keeps the older segment held by the newer subscription, saving no copy, %s', async (_label, opts) => {
-    const w = world(opts);
+  // Over three deploys the middle segment's records are not what its own deploy left: the newer
+  // subscription still holds it (#9768), and a rollback that keeps no copy by policy saves none.
+  it('keeps the older segment held by the newer subscription over three deploys, saving no copy', async () => {
+    const w = world({ deploys: 3 });
     const { journal } = install(w);
     expect(await rollback()).toBe('PartialFailureError');
     expect(lines('error')).toContainEqual(expect.stringContaining(REFUSED));
     expect(journal.segments.map((s) => s.timestamp)).toContain(1);
     expect(copiesOn(journal).flat()).toEqual([]);
     expect(journal.journalVersion).toBe(1);
+    expect(managedWarnings()).toEqual([]);
+  });
+
+  // The newer rollback puts the subscription back exactly as the older deploy left it, which the
+  // older segment's own reversal undoes: it no longer holds that segment (#9767).
+  it.each<[string, Options]>([
+    ['as deployed', {}],
+    ['with the first subscription deleted by hand', { firstSubGone: true }],
+    ['with the old copies kept', { kept: true }],
+    ['with the old copies retained by policy', { retainedOld: true }],
+    // The integ fixture's shape.
+    ['with the old copies kept and the first subscription deleted by hand', { kept: true, firstSubGone: true }],
+  ])('rolls the older segment back past the subscription put back, %s', async (_label, opts) => {
+    const w = world(opts);
+    const { journal, box } = install(w);
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(lines('error')).not.toContainEqual(expect.stringContaining(REFUSED));
+    // The plan agrees: it names no refusal.
+    expect(lines('info')).not.toContainEqual(expect.stringContaining('Not rolling back this journal segment'));
+    expect(journal.segments).toEqual([]);
+    expect(box.saved.resources['Queue']!.physicalId).toContain('/q-0');
+    expect(queues(w)).toContain('q-0');
+    // #9390's hold, which #9768 narrows (the next change removes this pin): a listed subscription
+    // of the same id may read the newest queue, so it is kept for the next deploy to delete.
+    expect(warned()).toContainEqual(
+      expect.stringContaining(
+        `Rollback: re-adopting the ${opts.retainedOld === true ? 'retained' : 'surviving'} old Queue and keeping its new resource (${KEPT}): Sub, whose other copy state keeps for the next deploy to delete, still uses it.`
+      )
+    );
+    expect((box.saved.supersededResources ?? []).map((e) => e.state.physicalId)).toEqual([KEPT]);
+    expect(copiesOn(journal).flat()).toEqual([]);
+    expect(managedWarnings()).toEqual([]);
+  });
+
+  it.each<[string, Options, string | undefined]>([
+    ['when the second deploy replaced only the subscription', { subOnlySecond: true }, undefined],
+    [
+      'when only the subscription was replaced again, old copies kept',
+      { subOnlySecond: true, kept: true },
+      'PartialFailureError',
+    ],
+    [
+      'retained by policy, only the subscription replaced again',
+      { retainedOld: true, subOnlySecond: true },
+      undefined,
+    ],
+  ])('rolls both segments back %s', async (_label, opts, outcome) => {
+    const w = world(opts);
+    const { journal, box } = install(w);
+    expect(await rollback()).toBe(outcome);
+    expect(lines('error')).toEqual([]);
+    expect(journal.segments).toEqual([]);
+    expect(queues(w)).toEqual(['q-0']);
+    expect(box.saved.resources['Queue']!.physicalId).toContain('/q-0');
+    expect(box.saved.supersededResources ?? []).toEqual([]);
     expect(managedWarnings()).toEqual([]);
   });
 
