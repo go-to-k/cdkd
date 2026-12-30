@@ -792,8 +792,8 @@ describe('S3DirectoryBucketProvider drift hooks (go-to-k/cdkd#2762)', () => {
 
   it('compares the two Id-keyed lists as sets', () => {
     expect(provider.getDriftUnorderedPaths(TYPE)).toEqual([
-      'MetricsConfigurations',
-      'InventoryConfigurations',
+      'MetricsConfigurations[]',
+      'InventoryConfigurations[]',
     ]);
     expect(provider.getDriftUnorderedPaths('AWS::S3::Bucket')).toEqual([]);
   });
@@ -951,7 +951,7 @@ describe('S3DirectoryBucketProvider readUnsettled (go-to-k/cdkd#5487)', () => {
     });
   });
 
-  it("reads an inventory's OptionalFields as a set", async () => {
+  it("keeps the AWS order of an inventory's OptionalFields", async () => {
     armReads({
       ListBucketInventoryConfigurationsCommand: {
         InventoryConfigurationList: [
@@ -982,8 +982,9 @@ describe('S3DirectoryBucketProvider readUnsettled (go-to-k/cdkd#5487)', () => {
       {},
       { ...BASE, InventoryConfigurations: INVENTORY }
     );
-    // INVENTORY declares ['Size', 'ETag']: the template's spelling comes back.
-    expect(live).toEqual({ InventoryConfigurations: INVENTORY });
+    expect(live).toEqual({
+      InventoryConfigurations: [{ ...INVENTORY[0], OptionalFields: ['ETag', 'Size'] }],
+    });
   });
 
   it('throws when a read fails', async () => {

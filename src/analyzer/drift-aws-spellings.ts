@@ -3,7 +3,7 @@
  * and only where it names the very value the baseline holds.
  */
 import { holds, isPlainObject, mapChanged, withOmitted } from './drift-aws-spellings/members.js';
-import { isBucketConfigurationList } from '../provisioning/positional-list-classification.js';
+import { literalConfigurationId } from '../provisioning/positional-list-classification.js';
 import { sameFilledValue } from './drift-filled-value.js';
 import { parseJsonDocument } from './drift-json-document.js';
 import { LOG_GROUP_ARN_PATHS, sameLogGroupArn } from './drift-log-group-arns.js';
@@ -117,6 +117,7 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
     ['InventoryConfigurations', '*', 'OptionalFields'],
     ['ReplicationConfiguration', 'Rules', '*', 'Filter'],
   ],
+  'AWS::S3Express::DirectoryBucket': [['InventoryConfigurations', '*', 'OptionalFields']],
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
@@ -424,7 +425,7 @@ export function alignAwsSpellings(
     }) as Record<string, unknown>;
   }
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
-    const by = isBucketConfigurationList(resourceType, path[0]!) ? 'Id' : undefined;
+    const by = literalConfigurationId(resourceType, path[0]!);
     out = withOmitted(baseline, out, path, isEmptyContainer, by) as Record<string, unknown>;
   }
   for (const path of ZERO_OMITTED_PATHS[resourceType] ?? []) {

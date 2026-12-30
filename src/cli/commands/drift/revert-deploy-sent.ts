@@ -3,8 +3,8 @@
  * baseline keeps the read taken before AWS applied it: reverting them would undo the deploy.
  */
 import { alignMapKeys } from '../../../analyzer/drift-map-keys.js';
-import { calculateResourceDrift, type PropertyDrift } from '../../../analyzer/drift-calculator.js';
-import { isBucketConfigurationList } from '../../../provisioning/positional-list-classification.js';
+import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
+import { savedListShowsWrite } from './saved-list-write.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
@@ -108,41 +108,17 @@ async function compareAgainstTemplate(
   });
 }
 
-// Older captures marked whole S3 configuration lists unshown when S3 listed their IDs in another order.
-function bucketSnapshotShowsWrite(record: ResourceState, key: string): boolean {
-  const { resourceType, properties, observedProperties } = record;
-  if (!isBucketConfigurationList(resourceType, key)) return false;
-  const sent = properties?.[key];
-  const read = observedProperties?.[key];
-  if (
-    !Array.isArray(sent) ||
-    !Array.isArray(read) ||
-    sent.length < 2 ||
-    read.length !== sent.length ||
-    !comparableRecordedValue(sent) ||
-    !comparableRecordedValue(read)
-  )
-    return false;
-  return (
-    calculateResourceDrift(
-      { [key]: sent },
-      { [key]: read },
-      {
-        resourceType,
-        declaredProperties: properties,
-        unionWalkObjects: true,
-      }
-    ).length === 0
-  );
-}
-
-export function sentUnshownDriftKeys(record: ResourceState, outcome: DriftedOutcome): string[] {
+export function sentUnshownDriftKeys(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  provider?: ResourceProvider
+): string[] {
   const unshown = sentUnshownKeysOf(record);
   return [...new Set(outcome.changes.map(topLevelKey))]
     .filter(
       (key) =>
         (unshown.has(key) &&
-          !bucketSnapshotShowsWrite(record, key) &&
+          !savedListShowsWrite(record, key, provider) &&
           !baselineIsTemplateList(
             record.resourceType,
             key,

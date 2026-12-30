@@ -234,7 +234,7 @@ drift-mirrored-values	2026-12-29T23:58:04Z	PASS	472	verify.sh	rc=0 with #9714, o
 drift-nested-unset-members	2026-12-29T07:34:01Z	PASS	461	verify.sh	PR #9666 sha c7703a297 (#9665); rc=0, orph clean
 drift-no-snapshot-spellings	2026-12-28T13:48:45Z	PASS	1622	verify.sh	issue 9600; rc ok, orph clean
 drift-revert	2026-12-29T17:21:18Z	PASS	1078	verify.sh	rc ok, orph clean; us-east-1
-drift-revert-arrays	2026-12-28T18:19:55Z	PASS	537	verify.sh	PR #9619 sha 20e344192 (#9606 #9607); rc=0, orph clean
+drift-revert-arrays	2026-12-30T04:44:58Z	PASS	335	verify.sh	PR #9751 sha ad29c0d87f (#9743); us-east-2; rc=0, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cc-sg-rule-direction	2026-12-29T23:56:41Z	PASS	212	verify.sh	rc=0, orph clean
@@ -254,7 +254,7 @@ drift-sg-sibling-rules	2026-12-29T23:53:09Z	PASS	950	verify.sh	rc=0 (#9714 phase
 drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
-drift-unapplied-update	2026-12-29T21:26:26Z	PASS	246	verify.sh	rc ok, orph clean (us-west-2)
+drift-unapplied-update	2026-12-30T04:28:57Z	PASS	255	verify.sh	rc ok, orph clean (us-west-2)
 drift-unread-properties	2026-12-28T02:41:13Z	PASS	758	verify.sh	PR #9542; rc ok, orph clean
 drift-verbatim-readback	2026-12-29T15:56:03Z	PASS	2209	verify.sh	rc ok, orph clean; PR #9689
 drift-vpn-tunnel-options	2026-12-28T17:12:25Z	PASS	1892	verify.sh	PR #9617 sha f9d0325c2 (#9614); rc=0, orph clean
@@ -691,8 +691,8 @@ s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, o
 s3-autodelete-objects-disable	2026-12-26T18:48:50Z	PASS	101	verify.sh	PR 9430; rc ok, orph clean
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
 s3-cloudfront	2026-12-25T04:34:59Z	PASS	491	verify.sh	#9260; rc ok, orph clean
-s3-configuration-order	2026-12-29T23:19:22Z	PASS	111	verify.sh	rc=0 with #9714, orph clean
-s3-directory-bucket	2026-12-29T13:40:26Z	PASS	190	verify.sh	rc ok, orph clean; PR #9670
+s3-configuration-order	2026-12-30T04:33:38Z	PASS	115	verify.sh	us-east-2, rc=0, orph clean
+s3-directory-bucket	2026-12-30T04:29:15Z	PASS	281	verify.sh	rc ok, orph clean; PR #9751
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-lifecycle	2026-12-25T21:36:42Z	PASS	771	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean

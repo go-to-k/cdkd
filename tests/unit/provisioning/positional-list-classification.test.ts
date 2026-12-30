@@ -1,11 +1,3 @@
-/**
- * go-to-k/cdkd#7414: every positional `uniqueItems` list of a type the
- * classification holds a row for is classified, against the committed capture
- * of the registry schemas, and only `measured-unordered` rows reach drift as
- * sets. A schema change adding such a list to a classified type fails here
- * until someone decides it; a list the schema drops leaves a stale row that
- * fails too.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import {
@@ -30,6 +22,9 @@ import {
 const text = readFileSync(POSITIONAL_SETS_PATH, 'utf8');
 const capture = JSON.parse(text) as { types: Record<string, string[][]> };
 const rows = Object.entries(POSITIONAL_LIST_CLASSIFICATION);
+const unmeasured = JSON.parse(
+  readFileSync(new URL('../../fixtures/positional-lists-unmeasured.json', import.meta.url), 'utf8')
+) as Record<string, string[]>;
 
 describe('positional uniqueItems lists are classified (go-to-k/cdkd#7414)', () => {
   it('reads the real capture (literal floors: an emptied capture fails here)', () => {
@@ -50,10 +45,19 @@ describe('positional uniqueItems lists are classified (go-to-k/cdkd#7414)', () =
     ]);
   });
 
-  it.each(rows)('%s classifies exactly the lists its schema leaves positional', (type, table) => {
-    const captured = (capture.types[type] ?? []).map(driftPathOf).sort();
-    expect(captured.length, `${type} is not in the capture: its row is stale`).toBeGreaterThan(0);
-    expect(Object.keys(table).sort()).toEqual(captured);
+  it('accounts for every captured type exactly once, including types without measurements', () => {
+    const types = [...Object.keys(unmeasured), ...Object.keys(POSITIONAL_LIST_CLASSIFICATION)];
+    expect(types.sort()).toEqual(Object.keys(capture.types).sort());
+  });
+
+  it.each(Object.entries(capture.types))('%s decides every positional list', (type, paths) => {
+    const decisions = POSITIONAL_LIST_CLASSIFICATION[type];
+    const listed = decisions ? Object.keys(decisions).sort() : unmeasured[type];
+    expect(listed).toEqual(paths.map(driftPathOf).sort());
+    if (!decisions) {
+      const declared = registryDriftUnorderedPaths(type);
+      for (const path of paths) expect(declared).not.toContain(driftPathOf(path));
+    }
   });
 
   it.each(rows)('%s: only measured-unordered rows compare as sets', (type, table) => {
