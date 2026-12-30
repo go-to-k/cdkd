@@ -208,14 +208,14 @@ const withoutRows = (
 ): ReadonlySet<string> => new Set([...(rows ?? [])].filter((id) => !left.has(id)));
 
 /**
- * The unfinished nested stacks this deploy leaves as they are: only a rollback left them so, and
+ * The unfinished nested stacks this deploy leaves as they are, and why: only a rollback left them so, and
  * a trial of the plan and its checks shows that a run of them would have the deploy refused.
  */
 export async function nestedStacksToLeave(
   engine: DeployEngine,
   plan: Plan,
   checks: PlanChecks
-): Promise<ReadonlySet<string>> {
+): Promise<ReadonlyMap<string, string>> {
   const { currentState: state, effectiveTemplate: template, stackName } = plan;
   const { stackRegion: region, stateBackend } = engine;
   const unfinished = plan.unfinishedChildren ?? new Set<string>();
@@ -256,16 +256,26 @@ export async function nestedStacksToLeave(
       again = true;
     }
   }
+  return left;
+}
+
+/** Says of each unfinished nested stack whether `changes` runs it. */
+export function noteUnfinishedNestedStacks(
+  engine: DeployEngine,
+  unfinished: ReadonlySet<string>,
+  left: ReadonlyMap<string, string>,
+  changes: ReadonlyMap<string, ResourceChange>
+): void {
   for (const logicalId of unfinished) {
     const why = left.get(logicalId);
-    if (why === undefined) {
+    // One left out can still run for a change of its own.
+    if (why === undefined || changes.get(logicalId)?.changeType !== 'NO_CHANGE') {
       engine.logger.info(unfinishedChildNote(logicalId));
       continue;
     }
     engine.logger.warn(leftBehindWarning(logicalId, why));
     engine.options.onNestedStackLeftBehind?.();
   }
-  return new Set(left.keys());
 }
 
 function leftBehindWarning(logicalId: string, why: string): string {

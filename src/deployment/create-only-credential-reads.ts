@@ -8,6 +8,7 @@ import {
   cachedCreateOnlyPropertyPaths,
   getCreateOnlyPropertyPaths,
 } from '../provisioning/create-only-properties.js';
+import { isPlainTemplateDiffRow } from '../analyzer/replacement-certainty.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent } from '../utils/display-safe.js';
@@ -575,15 +576,15 @@ export async function findMaskedCrossStackReads(input: {
     }
     // Only CREATE or recreate: an UPDATE may be a speculative promotion that the provision skips
     // unchanged.
-    if (change.changeType !== 'CREATE' && !recreated) {
-      continue;
-    }
+    const edited = change.propertyChanges?.some(isPlainTemplateDiffRow) === true;
+    if (change.changeType !== 'CREATE' && !recreated && !edited) continue;
     for (const node of nestedOutputReadNodes(
       definition.Properties,
       input.conditions,
       (id, output) =>
         input.changes.get(id)?.nestedOutputsLacking?.has(output) === true ||
-        isUntouchedNestedRow(id, definitions, input.changes)
+        ((change.changeType === 'CREATE' || recreated) &&
+          isUntouchedNestedRow(id, definitions, input.changes))
     )) {
       const reads: RedactedAttributeRead[] = [];
       try {
@@ -702,7 +703,7 @@ function renderCrossStackIdentityReads(reads: readonly MaskedCrossStackRead[]): 
 function renderNestedOutputReads(reads: readonly MaskedCrossStackRead[]): string {
   const lines = reads.map((read) => `  - ${displayIdent(read.consumer)} reads ${read.display}`);
   return (
-    `Cannot create a resource that reads a nested stack output its row holds only as ***:\n` +
+    `Cannot create or update a resource that reads a nested stack output its row holds only as ***:\n` +
     `${lines.join('\n')}\n` +
     `The nested stack keeps the value out of state (a credential AWS returns only when it is ` +
     `created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), and this ` +

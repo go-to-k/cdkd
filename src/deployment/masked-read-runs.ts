@@ -29,6 +29,8 @@ export interface MaskedReadScope {
   stateOf: (stackName: string) => Promise<Pick<StackState, 'resources'> | undefined>;
   /** Whether a run must give the value in both branches of a condition that is not known. */
   everyBranch?: true;
+  /** Whether what the nested stack itself reads from other stacks must be at hand, too. */
+  ownImports?: true;
   /** Unfinished nested stacks that this deploy must leave as they are. */
   notRun?: ReadonlySet<string> | undefined;
   /** Unfinished nested stacks: each runs whatever its inputs are, unless it is in `notRun`. */
@@ -89,7 +91,7 @@ export async function runStacksForMaskedReads(
   const { template, resources } = scope;
   const { conditions, nestedChild, marksPlanned } = given;
   const declared = template.Resources ?? {};
-  const pending: Array<{ node: unknown; created?: boolean }> = [];
+  const pending: Array<{ node: unknown; created?: boolean; output?: true }> = [];
   // The checks before the first change refuse these for an output that a run does not give.
   const propertiesOf = (id: string): (typeof pending)[number] => ({
     node: declared[id]?.Properties,
@@ -109,11 +111,18 @@ export async function runStacksForMaskedReads(
   }
   // The parent runs a nested stack to read its outputs, too.
   for (const { Condition, Value } of nestedChild ? Object.values(template.Outputs ?? {}) : []) {
-    if (Condition === undefined || conditions?.[Condition] !== false) pending.push({ node: Value });
+    if (Condition === undefined || conditions?.[Condition] !== false) {
+      pending.push({ node: Value, output: true });
+    }
   }
   while (pending.length > 0) {
-    const { node, created } = pending.pop()!;
-    const at: MaskedReadScope = created === true ? { ...scope, everyBranch: true } : scope;
+    const { node, created, output } = pending.pop()!;
+    const at: MaskedReadScope = {
+      ...scope,
+      ...(created === true && { everyBranch: true }),
+      // A run that only an output asks for must not have the deploy refused.
+      ...(output === true && { ownImports: true }),
+    };
     for (const [row, attribute] of maskedReads(node, resources, conditions)) {
       const change = changes.get(row);
       if (change === undefined || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
@@ -317,7 +326,8 @@ async function runGives(
       return given(branches[1], at, known);
     }
     // The checks before the first change see only what this stack itself reads.
-    if ((at !== scope || depth > 0) && (await scope.lacksImport?.(node)) === true) return false;
+    const checked = at === scope && depth === 0 && scope.ownImports !== true;
+    if (!checked && (await scope.lacksImport?.(node)) === true) return false;
     for (const [id, read] of maskedReads(node, at.resources, known)) {
       if (!(await runGives(id, read, at, known, depth + 1))) return false;
     }

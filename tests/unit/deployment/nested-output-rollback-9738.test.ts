@@ -1,6 +1,7 @@
 /** Text around a masked value inside a nested stack, after a rollback that could not put it back. */
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { noteUnfinishedNestedStacks } from '../../../src/deployment/reverted-nested-runs.js';
 import { HANDLER, SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
 
 const SECRET = 'QZXWfirst9738';
@@ -345,6 +346,7 @@ type Lacking =
   | 'an import by a parameter that an output gives, read by a new resource'
   | 'one of two outputs, read by a new resource'
   | 'an output that a condition chooses, read by a new resource'
+  | 'an output, read by an edited resource beside a new one'
   | 'an attribute that this deploy gives again'
   | 'an attribute'
   | 'an attribute, beside the Ref'
@@ -368,10 +370,11 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
     Properties: { ServiceToken: HANDLER, ...(again && { Ask: `ask-${attempt}` }) },
   };
   const answered = { 'Fn::GetAtt': ['Source', 'Secret'] };
-  const inside = lacking.includes('read by a new');
+  const edited = lacking.includes('read by an edited');
+  const inside = edited || lacking.includes('read by a new');
   const byName = lacking.startsWith('an import by a parameter');
   const chosen = lacking.startsWith('an output that a condition');
-  const both = chosen || lacking.startsWith('one of two');
+  const both = edited || chosen || lacking.startsWith('one of two');
   const imported = byName || lacking.startsWith('an import that');
   const importName = byName ? { Ref: 'ExportName' } : 'mask-key';
   const name = { Type: 'String' };
@@ -410,9 +413,11 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
     Resources['L'] = service('inner', 'x', {}, [output('C'), output('B')]);
   }
   const DependsOn = Object.keys(Resources);
+  if (edited) Resources['L'] = service('inner', `text-${attempt}`, {}, [output('C', 'Answer')]);
   if (inside && attempt === 2) {
     Resources['Early'] = service('early', 'x');
-    Resources['New'] = service('new', output('C', 'Answer'), { DependsOn: ['Early'] }, [output('C')]);
+    const read = output('C', edited ? 'Key' : 'Answer');
+    Resources['New'] = service('new', read, { DependsOn: ['Early'] }, [output('C')]);
   }
   Resources['Last'] = service('last', `a${attempt % 2}`, { DependsOn });
   // Its removal has the checks look for importers.
@@ -491,6 +496,7 @@ it.each<Lacking>([
   'an import by a parameter that an output gives, read by a new resource',
   'one of two outputs, read by a new resource',
   'an output that a condition chooses, read by a new resource',
+  'an output, read by an edited resource beside a new one',
 ])('with no rollback before it, a new resource is refused before anything is sent: %s', { timeout: 60_000 }, async (lacking) => {
   world = new TwinWorld();
   world.answer = () => ({ NoEcho: true, Data: { Secret: 'ANSWERED-once-9738' } });
@@ -501,9 +507,64 @@ it.each<Lacking>([
   publishLacking(lacking, 'one-', 2);
   const { exitCode, lines } = await deploy('R', '--exclusively');
   expect(exitCode).toBe(1);
-  expect(lines.join('\n')).toContain('New reads C.Outputs.Answer');
+  const reader = lacking.includes('read by an edited') ? 'L' : 'New';
+  expect(lines.join('\n')).toContain(`${reader} reads C.Outputs.Answer`);
   expect(world.sent).toEqual([]);
   if (lacking !== 'an import that an output gives, read by a new resource') return;
   expect((await deploy('--all')).exitCode).toBe(0);
   expect(passwordOf('new')).toBe(SECRET);
+});
+
+it('a nested stack in a nested stack is not run for an output where the deploy lacks what it reads', { timeout: 60_000 }, async () => {
+  world = new TwinWorld();
+  const publishDeep = (text: string): void => {
+    const files: Record<string, Json> = {};
+    const nested = (template: Json, Parameters: Json = {}): Json => {
+      const file = `${createHash('sha256').update(JSON.stringify(template)).digest('hex')}.json`;
+      files[file] = template;
+      return {
+        Type: 'AWS::CloudFormation::Stack',
+        Properties: { TemplateURL: `https://s3.amazonaws.com/assets/${file}`, Parameters },
+        Metadata: { 'aws:asset:path': file },
+      };
+    };
+    const secret = { Type: 'String', NoEcho: true };
+    const B = {
+      Parameters: { E: secret, G: secret },
+      Resources: { Middle: service('middle', 'x') },
+      Outputs: { Key: { Value: { Ref: 'G' } } },
+    };
+    const N = {
+      Resources: {
+        A: nested(nestedProducer),
+        B: nested(B, { E: { 'Fn::ImportValue': 'mask-key' }, G: { 'Fn::GetAtt': ['A', 'Outputs.Key'] } }),
+        L: service('inner', text),
+      },
+      Outputs: { Key: { Value: { 'Fn::GetAtt': ['B', 'Outputs.Key'] } } },
+    };
+    world.writeApp({ P: producer, R: { Resources: { N: nested(N) } } } as never, files as never, ['P', 'R'] as never);
+  };
+  publishDeep('one');
+  expect((await world.run('deploy', ['--all', '--yes'])).exitCode).toBe(0);
+  publishDeep('two');
+  expect((await world.run('deploy', ['R', '--exclusively', '--yes'])).exitCode).toBe(0);
+  expect(passwordOf('inner')).toBe('two');
+});
+
+it.each([
+  ['NO_CHANGE', 1],
+  ['UPDATE', 0],
+] as const)('a nested stack left out is named only where nothing else runs it: %s', (changeType, times) => {
+  const warn = vi.fn();
+  const onNestedStackLeftBehind = vi.fn();
+  const engine = { logger: { warn, info: vi.fn() }, options: { onNestedStackLeftBehind } };
+  const change = { logicalId: 'C', changeType, resourceType: 'AWS::CloudFormation::Stack' };
+  noteUnfinishedNestedStacks(
+    engine as never,
+    new Set(['C']),
+    new Map([['C', 'L reads a masked value']]),
+    new Map([['C', change]])
+  );
+  expect(warn).toHaveBeenCalledTimes(times);
+  expect(onNestedStackLeftBehind).toHaveBeenCalledTimes(times);
 });
