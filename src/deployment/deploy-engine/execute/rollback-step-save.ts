@@ -111,11 +111,13 @@ export function rollbackStepSaves(
   let declined = false;
   let readsUnsaved = false;
   // No segment to note what it left live on, or which copies it re-created: an older segment's
-  // re-run would not know it (#9741).
+  // re-run would not know it (#9741). With no older segment, nothing reads the links.
+  const olderSegments = engine.journalSegmentsAtStart?.length !== 0;
   const declineUnjournaled = (progress: RollbackProgress): void => {
     if (
       evidence === undefined &&
-      ((progress.leftLiveReads?.() ?? []).length > 0 || hasRunLinks(progress.revisionMoves))
+      ((progress.leftLiveReads?.() ?? []).length > 0 ||
+        (olderSegments && hasRunLinks(progress.revisionMoves)))
     ) {
       declined = true;
       readsUnsaved = true;

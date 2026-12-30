@@ -157,4 +157,14 @@ describe('a step save of the automatic rollback (#9242)', () => {
     expect(steps.readsUnsaved?.()).toBe(true);
     expect(engine.stateBackend.saveState).not.toHaveBeenCalled();
   });
+
+  it('with no journal segment and no older one, a step that re-created a copy saves its state, as on main', async () => {
+    const engine = Object.assign(engineWith(async () => 'etag-2'), { journalSegmentsAtStart: [] });
+    const steps = rollbackStepSaves(engine as never, 'S', { version: 1, stackName: 'S', resources: {}, outputs: {} } as never, {}, [], [], { current: 'etag-1' });
+    const revisionMoves = new Map();
+    noteRunLink(revisionMoves, 'T', { from: 'role-d', to: 'role-e', identity: 'AROA1' });
+    expect(await steps.save({ ...progress(), revisionMoves })).toBe(true);
+    expect(engine.stateBackend.saveState).toHaveBeenCalledTimes(1);
+    expect(steps.readsUnsaved?.()).toBe(false);
+  });
 });
