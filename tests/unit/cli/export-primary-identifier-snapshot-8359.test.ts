@@ -64,9 +64,11 @@ const SHAPES: Array<[string, () => unknown]> = [
 
 const TYPES = [...PRIMARY_IDENTIFIER_SNAPSHOT.keys()];
 
-/** The export parse: every pointer, `/properties/` stripped. */
+/** The export parse: every pointer, `/properties/` stripped and a nested one dotted. */
 const exportFields = (type: string): string[] =>
-  PRIMARY_IDENTIFIER_SNAPSHOT.get(type)!.map((p) => p.replace(/^\/properties\//, ''));
+  PRIMARY_IDENTIFIER_SNAPSHOT.get(type)!.map((p) =>
+    p.replace(/^\/properties\//, '').replaceAll('/', '.')
+  );
 /**
  * The import parse: top-level pointers in order, `undefined` when any is nested
  * or the type is one cdkd never asks the registry about.
@@ -74,7 +76,7 @@ const exportFields = (type: string): string[] =>
 const importFields = (type: string): string[] | undefined => {
   if (hasNoRegistrySchema(type)) return undefined;
   const fields = exportFields(type);
-  return fields.some((f) => f.includes('/')) ? undefined : fields;
+  return fields.some((f) => f.includes('.')) ? undefined : fields;
 };
 
 describe('the primary-identifier snapshot covers the registry (#8359)', () => {

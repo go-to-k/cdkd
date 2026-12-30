@@ -12,6 +12,13 @@ export const EIP_PUBLIC_IP_PATTERN = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
 export const VPC_CIDR_ASSOCIATION_ID_PREFIX = 'vpc-cidr-assoc-';
 
+export const APPCONFIG_ID_PATTERN = /^[a-z0-9]{4,7}$/;
+
+/** Captures the cluster name, which only the long ARN format carries. */
+export const ECS_SERVICE_ARN_PATTERN = /^arn:[^:]+:ecs:[^:]*:\d*:service\/(?:([^/]+)\/)?[^/]+$/;
+
+export const EMR_CLUSTER_ID_PATTERN = /^j-[0-9A-Z]+$/;
+
 /** The class must not admit `-`, so `vpc-cidr-assoc-…` ids do not match. */
 export const VPC_ID_PATTERN = /^vpc-[0-9a-z]+$/;
 

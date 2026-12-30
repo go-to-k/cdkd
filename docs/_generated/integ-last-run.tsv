@@ -338,6 +338,7 @@ eventbus-policy	2026-12-24T06:44:16Z	PASS	331	verify.sh	PR for #9082 on the 77b8
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-30T06:44:45Z	PASS	942	verify.sh	PR 9771 at 76c85efc6d: rc ok, orph clean
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
+export-composite-identifiers	2026-12-30T16:17:19Z	PASS	327	verify.sh	rc ok, orph clean; incl. a path-less base path mapping and a Cloud Control HTTP API route
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
 export-nested-stack	2026-12-28T07:24:03Z	PASS	315	verify.sh	PR 9546: rc ok, orph clean
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
