@@ -54,7 +54,10 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
-import { policiesAsRead } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
+import {
+  listenersOfTemplate,
+  policiesAsRead,
+} from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
@@ -496,11 +499,13 @@ export async function runAccept(
         }
         const isSaved = (change: PropertyDrift): boolean =>
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
-        if (recordedChanges.some((change) => change.path === 'Listeners' && isSaved(change))) {
+        const isAccepted = recordedChanges.some((one) => one.path === 'Listeners' && isSaved(one));
+        if (isAccepted || existing.observedProperties === undefined) {
+          const asRead = isAccepted ? policiesAsRead : listenersOfTemplate;
           const bag = acceptedRecord.observedProperties ?? {};
           Object.assign(
             bag,
-            redactForState(policiesAsRead(existing, bag, outcome.awsProperties), {
+            redactForState(asRead(existing, bag, outcome.awsProperties), {
               provenance: 'value-scan',
               secrets: outcome.secrets,
             })

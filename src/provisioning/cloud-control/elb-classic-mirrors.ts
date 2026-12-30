@@ -356,6 +356,24 @@ export function policiesAsRead(
   return { Policies: settledPolicies({ declared, sentFrom: [], earlier: baseline, read }) };
 }
 
+/**
+ * Beside `Policies` as AWS lists them, `Listeners` of the template no longer say which policies it
+ * attaches. For a new baseline that took only the first of the two.
+ */
+export function listenersOfTemplate(
+  record: { resourceType: string; properties?: Bag },
+  baseline: Bag,
+  read: Bag
+): Bag {
+  const declared = record.properties ?? {};
+  if (record.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
+  if (!Array.isArray(baseline['Listeners'])) return {};
+  if (!arrayOf(declared['Policies']).some(isOfTemplate)) return {};
+  if (arrayOf(baseline['Policies']).some(isOfTemplate)) return {};
+  const earlier = { ...baseline, Policies: declared['Policies'] };
+  return { Listeners: settledListeners({ declared, sentFrom: [], earlier, read }) };
+}
+
 /** A name in `Listeners` whose policy `baseline` lists nowhere reads as stale, so it is added. */
 export function recordAttachedPolicies(
   resourceType: string,

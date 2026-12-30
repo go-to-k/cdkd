@@ -314,6 +314,31 @@ describe('drift --accept of a Classic ELB policy changed by hand', () => {
     });
   });
 
+  it('a refused listener change stays reported, and so does a later detach', async () => {
+    const tls = (names?: string[]) => ({ ...at('443', names), Protocol: 'HTTPS' });
+    const ssl = policy('ssl', 'SSLNegotiationPolicyType', ['443'], ['Protocol-TLSv1.2', 'true']);
+    const byDefault = policy('ELBSecurityPolicy-2016-08', 'SSLNegotiationPolicyType', [], ['Reference-Security-Policy', 'ELBSecurityPolicy-2016-08']);
+    const seeded = withoutBaseline({
+      Listeners: [at('80'), at('81'), tls()],
+      Policies: [policy('a', 'AppCookieStickinessPolicyType', ['80'], ['CookieName', hidden]), ssl],
+    });
+    const aws = (names: string[], sslName: string) => ({
+      Listeners: [at('80', names), at('81', []), tls([sslName])],
+      Policies: [ssl, byDefault].map((one) => ({ ...one, LoadBalancerPorts: [], InstancePorts: [] })),
+      LBCookieStickinessPolicy: [], AppCookieStickinessPolicy: cookies('a'),
+    });
+    mockGetState.mockResolvedValue(seeded);
+    provider.readCurrentState.mockResolvedValue(aws(['a'], 'ELBSecurityPolicy-2016-08'));
+    await runDrift(['--accept', '--yes']);
+    expect(warn.mock.calls.join()).toContain('Listeners');
+    mockGetState.mockResolvedValue({ ...seeded, state: { ...seeded.state, resources: { M: saved() } } });
+    expect(await runDrift([])).toContain('drift detected on');
+    provider.readCurrentState.mockResolvedValue(aws(['a'], 'ssl'));
+    expect(await runDrift([])).not.toContain('drift detected on');
+    provider.readCurrentState.mockResolvedValue(aws([], 'ssl'));
+    expect(await runDrift([])).toContain('drift detected on');
+  });
+
   it.each([hidden, '***'])('saves no secret of a policy with a predefined reference (%s)', async (value) => {
     const seeded = withoutBaseline({
       Listeners: [at('80')],
