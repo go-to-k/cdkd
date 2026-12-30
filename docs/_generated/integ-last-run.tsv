@@ -304,7 +304,6 @@ ecs-service-circuit-breaker-rollback	2026-12-30T04:54:58Z	PASS	445	verify.sh	PR 
 ecs-service-crash-loop	2026-12-25T15:10:47Z	PASS	1005	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
 ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
 ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, orph clean; rerun after refusal-message change
-ecs-service-update-props	2026-12-30T05:09:56Z	PASS	1331	verify.sh	PR #9769 before the target group retry (#9756); rc=0, orph clean
 ecs-service-update-props	2026-12-30T06:35:14Z	PASS	1353	verify.sh	PR 9771 at 197faf6541: rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-24T16:27:38Z	PASS	95	verify.sh	PR #9168; rc ok, orph clean
@@ -441,8 +440,6 @@ kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refu
 lakeformation-data-lake-settings	2026-12-23T16:42:00Z	PASS	171	verify.sh	PR 9012 (part of 9018 at d67336d29)
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 lambda	2026-12-30T07:04:33Z	PASS	135	verify.sh	PR 9755 at 6b63a983e3: rc ok, orph clean
-lambda	2026-12-30T04:37:28Z	PASS	103	verify.sh	rc ok, orph clean (us-east-1)
-lambda	2026-12-30T06:47:19Z	PASS	132	verify.sh	PR 9771 at 10050695d0: rc ok, orph clean
 lambda-accelerator-config	2026-12-24T12:16:52Z	PASS	1083	verify.sh	PR #9136; rc ok, orph clean
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -530,16 +527,11 @@ logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 s
 lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
 macro-expansion	2026-12-30T06:50:57Z	PASS	102	verify.sh	#9770: rc ok, orph clean
 macro-include-asset	2026-12-30T06:53:51Z	PASS	174	verify.sh	#9770: rc ok, orph clean; main fails at the first diff
-microservices	2026-12-30T04:33:31Z	PASS	64	standard	rc ok, orph clean (us-east-2)
-macro-expansion	2026-12-28T07:20:58Z	PASS	105	verify.sh	#9574 rc ok, orph clean
 microservices	2026-12-30T06:11:17Z	PASS	73	standard	PR 9771 at 33bc066c24: rc ok, orph clean
 migrate-from-cfn	2026-12-28T13:30:07Z	PASS	757	verify.sh	rc ok, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-12-24T02:03:55Z	PASS	80	verify.sh	#9072 us-east-1; rc 0, orph clean
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
-multi-resource	2026-12-30T04:37:56Z	PASS	98	standard	rc ok, orph clean (us-east-2)
-multi-stack-deps	2026-12-30T05:46:26Z	PASS	97	standard	PR 9755 at 3cd700183c: rc ok, orph clean
-multi-stack-deps	2026-12-30T04:33:53Z	PASS	74	standard	rc ok, orph clean (us-east-1)
 multi-resource	2026-12-30T06:09:59Z	PASS	142	standard	PR 9771 at 33bc066c24: rc ok, orph clean
 multi-stack-deps	2026-12-30T06:19:11Z	PASS	96	standard	PR 9771 at 197faf6541: rc ok, orph clean
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
