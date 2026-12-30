@@ -108,6 +108,8 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
 BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
+CI_CONFIGS="$CI_CONFIGS reboot-busy/B"
+BUG_CONFIGS="$BUG_CONFIGS reboot-busy/B-prefix:RebootLands"
 # late-default/CdkdLateDefault.tla (#9273).
 CI_CONFIGS="$CI_CONFIGS late-default/LD"
 BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
@@ -412,6 +414,7 @@ module_for() {
     replica-scaling) echo CdkdReplicaScaling.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
+    reboot-busy) echo CdkdRebootBusy.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
     late-supplier) echo CdkdLateSupplier.tla ;;
     sibling-derived) echo CdkdSiblingDerived.tla ;;

@@ -11,6 +11,10 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const update = process.env.CDKD_TEST_UPDATE === 'true';
+    // A static parameter, which leaves the instance `pending-reboot`; no deploy reboots for it alone.
+    const staticEdit = process.env.CDKD_TEST_STATIC === 'true';
+    // RDS works on this without showing it, and refuses a reboot meanwhile (go-to-k/cdkd#9866).
+    const insights = process.env.CDKD_TEST_INSIGHTS === 'true';
     // AWS keeps the last group attached, so its delete is refused and its record kept.
     const removal = process.env.CDKD_TEST_REMOVAL === 'true';
 
@@ -29,7 +33,10 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
     });
     const paramsB = new rds.ParameterGroup(this, 'ParamsB', {
       engine,
-      parameters: { log_min_duration_statement: '2000' },
+      parameters: {
+        log_min_duration_statement: '2000',
+        ...(staticEdit && { max_connections: '60' }),
+      },
     });
     new rds.DatabaseInstance(this, 'Db', {
       engine,
@@ -38,6 +45,7 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
       allocatedStorage: update ? 25 : 20,
       parameterGroup: removal ? undefined : update ? paramsB : paramsA,
+      enablePerformanceInsights: insights,
       credentials: rds.Credentials.fromGeneratedSecret('postgres'),
       backupRetention: cdk.Duration.days(0),
       deletionProtection: false,

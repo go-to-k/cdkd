@@ -519,6 +519,8 @@ gates:
       - "src/provisioning/cloud-control/ec2-instance-restart.ts"
       - "src/provisioning/cloud-control/sdk-pre-delete-steps.ts"
       - "src/provisioning/dynamodb-tag-conflict.ts"
+      - "src/provisioning/providers/rds/waits.ts"
+      - "src/provisioning/providers/db-instance-modify-retry.ts"
       - "src/provisioning/resource-timeout-registry.ts"
       - "src/provisioning/slow-cc-operation-timeouts.ts"
       - "src/provisioning/cloud-control/managed-stack-settle.ts"

@@ -620,7 +620,9 @@ A wait that runs out fails the update.
 
 When an instance's parameter group reads `applying` or `pending-reboot` after
 an update, cdkd waits for the group to settle. A group left `pending-reboot`
-is then rebooted, and cdkd waits for it to read `in-sync`. Both waits accept
+is then rebooted, and cdkd waits for it to read `in-sync`. RDS refuses the
+reboot while it still switches Performance Insights or monitoring; cdkd waits
+and sends it again, in every mode. The waits for the group accept
 an instance in `storage-optimization` as well as `available`. A storage change
 in the same update can hold the instance in `storage-optimization` for hours
 after the new size is in place, and the instance serves meanwhile. The same
