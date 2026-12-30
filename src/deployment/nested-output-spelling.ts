@@ -254,6 +254,9 @@ function attributeParts(
 const isPlain = (parts: Parts): boolean =>
   parts.every((part) => part === GAP || !mentionsDynamicReference(part));
 
+const holdsReference = (value: unknown): boolean =>
+  mentionsDynamicReference(JSON.stringify(value) ?? '');
+
 function readsNoSecret(node: unknown, scope: Scope, depth = 0): boolean {
   if (depth > MAX_DEPTH) return false;
   if (typeof node === 'string') return !mentionsDynamicReference(node);
@@ -261,6 +264,7 @@ function readsNoSecret(node: unknown, scope: Scope, depth = 0): boolean {
   if (node === null || typeof node !== 'object') return true;
   return Object.entries(node).every(([key, inner]) => {
     if (key === 'Fn::ImportValue' || key === 'Fn::GetStackOutput') return false;
+    if (key === 'Fn::FindInMap' && holdsReference(scope.entry.template.Mappings)) return false;
     if (key === 'Ref' || key === 'Fn::GetAtt' || key === 'Fn::Sub') {
       const parts = partsOf({ [key]: inner }, scope);
       return parts !== undefined && isPlain(parts);

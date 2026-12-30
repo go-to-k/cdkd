@@ -3,6 +3,7 @@
  * text with the secret's reference, so another stack can read it. Rows an older cdkd wrote stay as they were:
  * no update on the first deploy, no plaintext kept (#9675).
  */
+import { carriesWholeSecrets } from '../../../src/deployment/nested-output-spelling.js';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -298,6 +299,22 @@ describe('an output of the parent', () => {
     row.attributes = { ...row.attributes, 'Outputs.Out': `db://${TOKEN}|cutPiece@h` };
     expect(await w.deploy(template)).toBeUndefined();
     expect(w.states.get('R')!.outputs).toEqual({ Root: '***' });
+  });
+});
+
+describe('a value picked from a mapping', () => {
+  it.each([
+    ['plain', true],
+    [TOKEN, false],
+  ])('of %s is a text no secret reaches: %s', (entry, expected) => {
+    const own = {
+      template: { Resources: {}, Mappings: { M: { a: { b: entry } } } },
+      childTemplate: () => undefined,
+      inherited: undefined,
+      parameters: undefined,
+    };
+    const picked = { 'Fn::Base64': { 'Fn::FindInMap': ['M', 'a', 'b'] } };
+    expect(carriesWholeSecrets(own, { 'Fn::Join': ['', ['x-', picked]] })).toBe(expected);
   });
 });
 
