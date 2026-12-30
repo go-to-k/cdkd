@@ -245,21 +245,6 @@ const hiddenOutput = (form: Form, text: string, level: string): boolean => {
   if (level === 'given an output of a sibling') return true;
   return level === 'an output of a child' && text !== 'secret' && form !== FORMS['a selected part'];
 };
-/**
- * The diff lists the new reference and the deploy does not send it, as before (or, where the older
- * one cannot deploy twice, as its first deploy does).
- */
-const neverSent = (form: Form, text: string, level: string, move: string): boolean => {
-  if (move !== 'another reference' || text === 'public') return false;
-  // Such an output is shown to hold its secret as a whole reference, which its reader's record names.
-  const shown = level === 'an output of a child' || level === 'given an output of a sibling';
-  if (shown && (text === 'secret' || text === 'script')) return false;
-  if (level === 'an output of a child' && form === FORMS['alone']) return true;
-  const refuses =
-    form === FORMS['a name that cannot be replaced'] && level === 'given an output of a sibling';
-  return hiddenOutput(form, text, level) && form !== FORMS['a selected part'] && !refuses;
-};
-
 /** The diff lists a value that it cannot compare, as it did before; the deploy then sends nothing. */
 const shownUnproven = (form: Form, text: string, level: string, move: string): boolean =>
   text !== 'public' &&
@@ -311,16 +296,15 @@ describe.each(MOVES)('%s', (move) => {
     // The diff reads no secret, so it takes an unchanged reference to stand for the same value.
     const unlisted =
       move === 'rotation' &&
-      (form === FORMS['alone'] || (form === FORMS['a selected part'] && text === 'script')) &&
+      (form === FORMS['alone'] || (form === FORMS['a selected part'] && text !== 'secret')) &&
       level === 'given an output of a sibling';
     if (second.sent.includes('create') && !second.noted && !unlisted) {
       expect(second.shown).toHaveLength(1);
     }
-    const unsent = neverSent(form, text, level, move);
     // Only a database refuses its replacement, and only where its value changed.
     const refused =
       form === FORMS['a name that cannot be replaced'] &&
-      ((move === 'another reference' && !unsent) ||
+      (move === 'another reference' ||
         (move === 'its own value' && text !== 'public') ||
         (move === 'rotation' && text !== 'public' && level === 'given an output of a sibling'));
     if (refused) {
@@ -350,11 +334,7 @@ describe.each(MOVES)('%s', (move) => {
       } else {
         const right = new World([]);
         expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
-        if (unsent) {
-          expect(second.sent).toEqual([]);
-          expect(second.shown).toHaveLength(1);
-          expect(w.live.get('F')).not.toEqual(right.live.get('F'));
-        } else expect(w.live.get('F')).toEqual(right.live.get('F'));
+        expect(w.live.get('F')).toEqual(right.live.get('F'));
       }
     }
 

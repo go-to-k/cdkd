@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-29T12:57:48.864Z",
+  "generatedAt": "2026-12-30T12:13:40.491Z",
   "summary": {
     "tier1Count": 156,
-    "tier2Count": 1715,
+    "tier2Count": 1716,
     "tier3Count": 324,
-    "totalCount": 2195
+    "totalCount": 2196
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -562,6 +562,7 @@
     "AWS::Connect::AnalyticsWidget",
     "AWS::Connect::ApprovedOrigin",
     "AWS::Connect::ContactFlow",
+    "AWS::Connect::ContactFlowAlias",
     "AWS::Connect::ContactFlowModule",
     "AWS::Connect::ContactFlowModuleAlias",
     "AWS::Connect::ContactFlowModuleVersion",

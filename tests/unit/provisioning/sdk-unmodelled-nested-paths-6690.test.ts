@@ -8,6 +8,7 @@ import {
   STICKY_CC_MIGRATION_EXEMPT,
   wouldReturnToSdkProvider,
 } from '../../../src/provisioning/provider-registry.js';
+import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/agentcore-evaluator-provider.js';
 import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
@@ -23,6 +24,7 @@ import {
 } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 
 const DISTRIBUTION = 'AWS::CloudFront::Distribution';
+const EVALUATOR = 'AWS::BedrockAgentCore::Evaluator';
 const ZONE = 'AWS::Route53::HostedZone';
 
 function zone(features: Record<string, unknown>): Record<string, unknown> {
@@ -128,6 +130,29 @@ describe('findSdkUnmodelledNestedProperties', () => {
     expect(
       findSdkUnmodelledNestedProperties(ZONE, { Name: 'example.com', ...extra }).map((r) => r.property)
     ).toEqual([top]);
+  });
+});
+
+describe('an evaluator with prompt caching', () => {
+  const evaluator = (kind: string, model: string, member: Record<string, unknown>) => ({
+    EvaluatorName: 'e',
+    Level: 'TRACE',
+    EvaluatorConfig: { [kind]: { ModelConfig: { [model]: { ModelId: 'm', ...member } } } },
+  });
+
+  it.each([
+    ['LlmAsAJudge', 'BedrockEvaluatorModelConfig'],
+    ['LlmAsAJudge', 'ResponsesEvaluatorModelConfig'],
+    ['Derived', 'BedrockEvaluatorModelConfig'],
+    ['Derived', 'ResponsesEvaluatorModelConfig'],
+  ])('goes through Cloud Control from %s.%s, and without it stays on the SDK', (kind, model) => {
+    const r = new ProviderRegistry();
+    r.register(EVALUATOR, new AgentCoreEvaluatorProvider());
+    const route = (member: Record<string, unknown>) =>
+      r.getProviderFor({ resourceType: EVALUATOR, properties: evaluator(kind, model, member) })
+        .provisionedBy;
+    expect(route({ PromptCachingConfig: { Mode: 'DISABLED' } })).toBe('cc-api');
+    expect(route({})).toBe('sdk');
   });
 });
 

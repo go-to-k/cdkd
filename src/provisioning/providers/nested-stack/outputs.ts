@@ -11,6 +11,7 @@ import type { NestedStackProviderContext } from '../../nested-stack-context.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   recordAttributeIdCopy,
+  heldMaskedOutput,
   recoverMaskedOutput,
 } from '../../../deployment/secret-redaction.js';
 import {
@@ -97,7 +98,8 @@ export async function readChildOutputsAsAttributes(
   const identity = credentialFingerprint(ambientCredentialConfig());
   for (const [outputKey, persisted] of Object.entries(childStateData.state.outputs ?? {})) {
     if (!holdsMaskLeaf(persisted)) continue;
-    const recovered = recoverMaskedOutput(identity, childStackName, childRegion, outputKey);
+    const at = [identity, childStackName, childRegion, outputKey] as const;
+    const recovered = recoverMaskedOutput(...at) ?? heldMaskedOutput(...at);
     if (recovered === undefined) continue;
     const attributeName = this.outputAttributeName(outputKey);
     attributes[attributeName] = recovered;

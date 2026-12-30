@@ -172,6 +172,18 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
         'go-to-k/cdkd#9607 (us-east-1, 2026-12-28): recorded a, b; read b, a after a was removed and added back',
     },
   },
+  'AWS::GlobalAccelerator::EndpointGroup': {
+    'EndpointConfigurations[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#9857 (us-west-2 API, 2026-12-30): two endpoints sent in both orders with three pairs of weights; all six reads returned one order',
+    },
+    'PortOverrides[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#9857 (us-west-2 API, 2026-12-30): sent listener ports 443, 80, 8000 and then 8000, 80, 443; both read 8000, 443, 80, through Cloud Control too',
+    },
+  },
   'AWS::ElasticLoadBalancing::LoadBalancer': {
     'Listeners[]': {
       verdict: 'measured-unordered',

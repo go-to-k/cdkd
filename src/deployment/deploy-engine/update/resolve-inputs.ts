@@ -379,6 +379,8 @@ export async function resolveUpdateInputs(
     );
   }
   return {
+    stackName,
+    conditions,
     resourceType,
     renderer,
     currentResource,

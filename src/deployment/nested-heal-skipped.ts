@@ -14,5 +14,8 @@ export function healRowSkippedWarning(change: ResourceChange, stackName: string)
   if (change.nestedChildOutsideRead === true) {
     return safeMsg`${logicalId}: the nested stack is not updated although a value it reads from outside the stack (Parameter Store, or another stack's export or output) may have changed: its Parameters read a value cdkd stores masked. The value is sent by the next deploy that changes this nested stack; until then each deploy repeats this warning.`;
   }
+  if (change.nestedChildMaskedRead === true) {
+    return safeMsg`${logicalId}: the nested stack is not updated to give again an output that cdkd stores masked: its Parameters read a value cdkd stores masked.`;
+  }
   return safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`;
 }

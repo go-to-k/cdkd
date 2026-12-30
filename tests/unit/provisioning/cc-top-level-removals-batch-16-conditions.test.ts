@@ -190,7 +190,6 @@ const NO_LIFT: ReadonlyArray<[string, readonly string[]]> = [
   ['AWS::Cognito::UserPool', ['UsernameConfiguration']],
   ['AWS::Connect::AnalyticsDashboard', ['DataSegments', 'Name', 'Status', 'Widgets']],
   ['AWS::Connect::AnalyticsWidget', ['MetricConfiguration', 'Name', 'Presentation', 'Status']],
-  ['AWS::Connect::ContactFlowAlias', ['ContactFlowVersion', 'Name']],
   ['AWS::Connect::ViewVersion', ['VersionDescription']],
   ['AWS::ConnectCampaignsV2::Campaign', ['Source']],
   ['AWS::CustomerProfiles::IntentDefinition', ['Intents']],
