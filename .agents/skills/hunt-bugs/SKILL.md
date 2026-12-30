@@ -158,10 +158,10 @@ with a CloudFormation A/B stack.
 
 ### 5. Destroy + verify zero orphans — non-negotiable
 
-Destroy **every** stack, consumers before producers,
-(`node dist/cli.js destroy <Stack> -a <cdk.out that defines it> --state-bucket
-<bucket> --force`: a stack the app does not define is skipped with exit 0),
-verify nothing leaked, then clear the sentinel:
+Destroy **every** stack, consumers before producers, with
+`node dist/cli.js destroy <Stack> -a <cdk.out.step> --state-bucket <bucket> --force`
+(a stack that assembly does not define can be skipped with exit 0), verify
+nothing leaked, then clear the sentinel:
 ```bash
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
@@ -186,8 +186,7 @@ anything found during destroy. Finish §5 (`verify` then `clear`) every round.
 - **No confirmed bug after three rounds** ends the hunt. Report coverage
   and results.
 - **Otherwise** repeat §§1–5 in this session. Change hypotheses and tactics
-  based on what passed. For example, after a clean replacement, fail a
-  dependent mid-deploy. Keep the run id, synthesize fresh assemblies and
+  based on what passed. Keep the run id, synthesize fresh assemblies and
   register new stacks before deploy.
 
 **A finding, an exposure included, is a bug only if all three hold** (policy:

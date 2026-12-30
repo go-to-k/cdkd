@@ -243,7 +243,7 @@ a table's verdict is its ROWS, not its headline (#6628).
   command list** — fix rounds too (#4561). **Forbid the FULL SUITE (`tests` /
   `tests/unit` too), to the lane AND, verbatim,
   to every reviewer it dispatches; run it yourself, serially, and start ANY vitest of yours only while
-  no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
+  no lane's is running** (#6871).
   rx takes only the full suite before a push,
   once per SHA (#8176); once it refuses, push and read `gh pr checks <N> --watch`. **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next; never pass
@@ -253,9 +253,9 @@ a table's verdict is its ROWS, not its headline (#6628).
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
   each reviewer's (#7683). `--changed` misses fences that READ files
   (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061,template-keyed-bag-reads,changelog-entry-uniqueness,observed-properties-redaction}.test.ts`,
-  for a new or changed `verify.sh` `tests/unit/scripts/integ-*.test.ts` (in batches of at most 20 files),
   `tests/unit/{cli/commands/rollback,deployment/{secret-redaction-dynamic-reference-pattern,deadline-loop-population,deploy-engine-cross-stack-read-writers,fresh-read-baseline-writers-9580,fresh-read-save-output-provenance-7110,kept-key-sites-8841,orphan-record-persist-fences},provisioning/{verbatim-readback-population-9238,boolean-literal-readers-8038},state/{malformed-resources-bag,resource-properties-writer-population,stack-instance-id-carriers,state-writer-choke-point-7061}}.test.ts`
-  (#8568, #9729) and every test naming a changed `src/` path, any ANCESTOR directory
+  (#8568, #9729), `tests/unit/scripts/integ-*.test.ts`
+  (at most 20 files a run) if a `verify.sh` is new or changed, and every test naming a changed `src/` path, any ANCESTOR directory
   of it, or a function it changes or calls more (`grep -rlF` over `tests/unit`, then each
   test importing a hit `_*.ts` helper: path-pinning fences; #9294). Before
   EVERY push run `vp run gen:all-matrices` and
