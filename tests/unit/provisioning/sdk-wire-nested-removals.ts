@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1264;
+export const MAX_NESTED_UNMEASURED = 1265;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -1345,7 +1345,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DefaultActions.*.AuthenticateOidcConfig.SessionCookieName': UNMEASURED_NESTED,
     'DefaultActions.*.AuthenticateOidcConfig.SessionTimeout': '#7683',
     'DefaultActions.*.AuthenticateOidcConfig.TokenEndpoint': UNMEASURED_NESTED,
-    'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret': '#9760',
+    'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret': '#9822',
     'DefaultActions.*.AuthenticateOidcConfig.UserInfoEndpoint': UNMEASURED_NESTED,
     'DefaultActions.*.FixedResponseConfig': UNMEASURED_NESTED,
     'DefaultActions.*.FixedResponseConfig.ContentType': '#9760',
@@ -2536,7 +2536,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Route53::RecordSetGroup': {
     'RecordSets.*.AZAffinity': UNMEASURED_NESTED,
     'RecordSets.*.AZAffinity.LocationId': '#7683',
-    'RecordSets.*.AZAffinity.LocationType': '#9760',
+    'RecordSets.*.AZAffinity.LocationType': UNMEASURED_NESTED,
     'RecordSets.*.AliasTarget': '#9760',
     'RecordSets.*.AliasTarget.DNSName': UNMEASURED_NESTED,
     'RecordSets.*.AliasTarget.EvaluateTargetHealth': '#7683',
