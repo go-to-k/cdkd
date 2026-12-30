@@ -12118,6 +12118,7 @@
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-observed-baseline-refresh",
+        "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
@@ -12713,6 +12714,9 @@
         ],
         "rollback-observed-baseline-refresh": [
           "l1"
+        ],
+        "rollback-recreated-connection-readers": [
+          "l2"
         ],
         "rollback-regenerated-secret": [
           "l2"
@@ -15370,6 +15374,7 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
@@ -15692,6 +15697,9 @@
           "literal"
         ],
         "diff-superseded-old-copy": [
+          "l1"
+        ],
+        "dlm-lifecycle-policy": [
           "l1"
         ],
         "drift-cross-stack-writers": [
@@ -17641,7 +17649,8 @@
           "literal"
         ],
         "stepfunctions-s3-definition": [
-          "l1"
+          "l1",
+          "l2"
         ],
         "stepfunctions-sync-managed-rule": [
           "l2"

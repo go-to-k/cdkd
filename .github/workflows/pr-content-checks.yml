@@ -139,7 +139,7 @@ jobs:
       # PR head as data` is exempt -- it is the prerequisite, not a check.
       # (`actions/checkout` carries none either; there is nothing to keep
       # reporting when the checkout that supplies the checker failed.)
-      - name: non-English writing-system characters in the PR diff
+      - name: non-English writing-system or hidden characters in the PR diff
         if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

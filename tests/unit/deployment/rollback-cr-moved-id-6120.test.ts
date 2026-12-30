@@ -171,6 +171,8 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       settleSaveFails?: boolean;
       /** A later `cdkd rollback` whose state no longer lists name-1: its Delete was sent since. */
       oldIdDeleted?: boolean;
+      /** No step save landed. */
+      unsaved?: boolean;
     } = {}
   ) {
     if (opts.oldIdDeleted) ctx.supersededResources = [];
@@ -186,11 +188,12 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       afterOp: (id) => {
         events.push(`save ${id} ${superseded.map((e) => e.state.physicalId).join(',')}`);
         if (opts.interruptAfterRes && id === 'Res') interrupted = true;
-        if (opts.settleSaveFails && id === 'Res' && events.length > 2) {
+        if (opts.settleSaveFails && events.filter((e) => e.startsWith('save Res')).length > 1) {
           throw new Error('PreconditionFailed: state changed');
         }
       },
       isInterrupted: () => interrupted,
+      ...(opts.unsaved && { stepSaved: () => false }),
       onSuperseded: (entry) => superseded.push(entry),
       onSupersededSettled: (entry) => superseded.splice(superseded.indexOf(entry), 1),
     });
@@ -202,8 +205,8 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
     answer = 'name-3';
     const { outcome, state, superseded, events } = await replay();
     expect(provider.create).not.toHaveBeenCalled();
-    // The Delete waits until every op has been reverted.
-    expect(calls).toEqual(['update Topic topic', 'delete Res name-2']);
+    // Nothing left to revert reads the id: its Delete goes before Topic's revert.
+    expect(calls).toEqual(['delete Res name-2', 'update Topic topic']);
     expect(provider.delete).toHaveBeenCalledWith(
       'Res',
       'name-2',
@@ -243,7 +246,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
     answer = 'name-3';
     const { state } = await replay({ oldIdDeleted: true });
     expect(state['Res']?.physicalId).toBe('name-3');
-    expect(calls.at(-1)).toBe('delete Res name-2');
+    expect(calls.slice(0, 2)).toEqual(['update Res name-2', 'delete Res name-2']);
     expect(provider.create).not.toHaveBeenCalled();
   });
 
@@ -259,7 +262,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       live: record('name-1', NEW_PROPS),
     });
     expect(state['Res']?.physicalId).toBe('name-9');
-    expect(calls).toEqual(['update Res name-1', 'update Topic topic', 'delete Res name-1']);
+    expect(calls).toEqual(['update Res name-1', 'delete Res name-1', 'update Topic topic']);
   });
 
   it('deletes nothing for a provider that retires the id it moved off itself', async () => {
@@ -422,9 +425,14 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
     expect(recorded.some((e) => e['physicalId'] === 'name-2')).toBe(true);
   });
 
+  it('waits for the end of the replay to delete the new id while no step save landed', async () => {
+    await replay({ unsaved: true });
+    expect(calls).toEqual(['update Topic topic', 'delete Res name-2']);
+  });
+
   it('a failed save after the Delete settles warns and does not throw', async () => {
     const { outcome } = await replay({ settleSaveFails: true });
-    expect(calls.at(-1)).toBe('delete Res name-2');
+    expect(calls[0]).toBe('delete Res name-2');
     expect(printed.warn.some((l) => l.includes('saving state after settling'))).toBe(true);
     expect(outcome.warnings).toBe(1);
   });
@@ -440,7 +448,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       op: movedOp({ physicalId: `name-${SECRET}` }),
       live: record(`name-${SECRET}`, NEW_PROPS),
     });
-    expect(calls.at(-1)).toBe(`delete Res name-${SECRET}`);
+    expect(calls[0]).toBe(`delete Res name-${SECRET}`);
     const lines = [...printed.info, ...printed.warn];
     expect(lines.some((l) => l.includes('moved off'))).toBe(true);
     expect(lines.filter((l) => l.includes(SECRET))).toEqual([]);
@@ -545,7 +553,7 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
     expect(calls).toEqual(['update Res name-1', 'delete Res name-1']);
   });
 
-  it("a segment's shared queue deletes only after its completed ops", async () => {
+  it("a segment's shared queue deletes only after the completed ops that read the id", async () => {
     answer = 'name-9';
     const failed = {
       logicalId: 'Res',
@@ -555,15 +563,20 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       physicalId: 'name-1',
       previousState: record('name-1', OLD_PROPS),
     } as FailedOperation;
+    const reads = { DisplayName: 'name-1' };
     const state: Record<string, ResourceState> = {
       Res: record('name-1', NEW_PROPS),
-      Topic: record('topic', { DisplayName: 'v2' }, { resourceType: TOPIC }),
+      Topic: record('topic', reads, { resourceType: TOPIC, dependencies: ['Res'] }),
+      Other: record('other', { DisplayName: 'v2' }, { resourceType: TOPIC }),
     };
     const queue = newMovedIdCleanupQueue({});
     await replayFailedOperations([failed], state, 'S', ctx, { movedIdCleanups: queue });
     expect(provider.delete).not.toHaveBeenCalled();
-    await replayRollback([topicOp], state, 'S', ctx, { movedIdCleanups: queue });
-    expect(calls).toEqual(['update Res name-1', 'update Topic topic', 'delete Res name-1']);
+    const otherOp = { ...topicOp, logicalId: 'Other', physicalId: 'other' } as CompletedOperation;
+    await replayRollback([{ ...topicOp, properties: reads }, otherOp], state, 'S', ctx, {
+      movedIdCleanups: queue,
+    });
+    expect(calls).toEqual(['update Res name-1', 'update Other other', 'update Topic topic', 'delete Res name-1']);
   });
 });
 
