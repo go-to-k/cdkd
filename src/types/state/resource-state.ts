@@ -71,7 +71,7 @@ export interface ResourceState {
 
   /**
    * Keys an in-place SDK update removed but the read right after still showed; `drift --revert`
-   * refuses one AWS no longer holds. Key names only.
+   * refuses one AWS no longer holds, else removes it again where that is safe. Key names only.
    */
   sdkRemovalShownKeys?: string[];
 

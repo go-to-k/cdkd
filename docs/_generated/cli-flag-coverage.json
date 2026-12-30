@@ -815,6 +815,7 @@
         "stepfunctions",
         "stepfunctions-logging",
         "stepfunctions-removal-keep",
+        "stepfunctions-s3-definition",
         "stepfunctions-sync-managed-rule",
         "stream-delete-redeploy",
         "subnet-mappublicip-removal",

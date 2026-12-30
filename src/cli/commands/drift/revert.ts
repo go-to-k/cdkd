@@ -787,6 +787,7 @@ async function runRevert(
   let totalWithheld = 0;
   let totalUnverified = 0;
   let totalIntroduced = 0;
+  let totalRemovalLeft = 0;
   for (const report of reports) {
     const reverted = tally.reverted.filter(
       (r) => r.stackName === report.stackName && r.region === report.region
@@ -803,11 +804,12 @@ async function runRevert(
     totalWithheld += verified.withheld;
     totalUnverified += verified.unverified;
     totalIntroduced += verified.introduced;
+    totalRemovalLeft += verified.removalLeft ?? 0;
   }
 
   finishRevertRun(
     tally,
-    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced },
+    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced, totalRemovalLeft },
     writeAheadFailedStacks,
     logger
   );
