@@ -12,6 +12,8 @@ const secret = vi.hoisted(() => ({
   // A version becomes readable by id only after this many reads of it.
   hiddenFor: {} as Record<string, number>,
   lookups: [] as string[],
+  // The ARN of the secret AWSCURRENT is read from.
+  currentArn: undefined as string | undefined,
   // AWS refuses a request naming a version and a stage the version lost.
   bothNamed: [] as string[],
 }));
@@ -34,7 +36,11 @@ const answer = vi.hoisted(() => async (command?: unknown): Promise<unknown> => {
     }
     return { SecretString: value, VersionId: input.VersionId };
   }
-  return { SecretString: secret.history[secret.current], VersionId: secret.current };
+  return {
+    SecretString: secret.history[secret.current],
+    VersionId: secret.current,
+    ...(secret.currentArn !== undefined && { ARN: secret.currentArn }),
+  };
 });
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const clients = (region: string): Record<string, unknown> => ({
@@ -160,6 +166,7 @@ beforeEach(() => {
   secret.current = FWD;
   secret.hiddenFor = {};
   secret.lookups = [];
+  secret.currentArn = undefined;
   secret.bothNamed = [];
   const provider = {
     create: vi.fn(),
@@ -271,6 +278,53 @@ describe('a reader resolved right after a rollback regenerates its secret (#9805
     expect(fnPw()).toBe('rollback-pw');
     expect(secret.lookups).not.toContain(`${ARN}@${FWD}`);
     expect(currentReads().length).toBeGreaterThan(0);
+  });
+});
+
+describe('a reference by name or partial ARN reads the version written to that secret (#9805)', () => {
+  it.each([
+    ['its name', 'lag-sec'],
+    ['its partial ARN', 'arn:aws:secretsmanager:us-east-1:123456789012:secret:lag-sec'],
+  ])('by %s', async (_label, id) => {
+    secret.history[RB] = pw('rollback-pw');
+    noteWrittenSecretVersion([ARN], RB);
+    const got = await resolveDynamicReferences(
+      new IntrinsicFunctionResolver('us-east-1'),
+      `{{resolve:secretsmanager:${id}:SecretString:password::}}`,
+      { template: { Resources: {} }, resources: {}, recordedSecretValues: new Map() }
+    );
+    expect(got).toBe('rollback-pw');
+    expect(secret.lookups).toEqual([`${id}@${RB}`]);
+  });
+
+  it('a name that reaches another account\'s secret reads that secret, once the version proves foreign', async () => {
+    noteWrittenSecretVersion([ARN], RB);
+    secret.history[RB] = pw('rollback-pw');
+    secret.hiddenFor[RB] = 1000;
+    secret.currentArn = 'arn:aws:secretsmanager:us-east-1:999999999999:secret:lag-sec-XyZ123';
+    const read = (): Promise<string> =>
+      resolveDynamicReferences(
+        new IntrinsicFunctionResolver('us-east-1'),
+        '{{resolve:secretsmanager:lag-sec:SecretString:password::}}',
+        { template: { Resources: {} }, resources: {}, recordedSecretValues: new Map() }
+      );
+    expect(await read()).toBe('forward-pw-24ch');
+    expect(secret.lookups.at(-1)).toBe('lag-sec@');
+    // The same secret, its version still unreadable: no older value.
+    secret.currentArn = ARN;
+    await expect(read()).rejects.toThrow(/that cdkd just wrote is still not readable/);
+  });
+
+  it('a name cdkd did not write, or only resembles, reads AWSCURRENT', async () => {
+    noteWrittenSecretVersion([ARN], RB);
+    for (const id of ['lag', 'lag-sec-AbCdEf', 'other']) {
+      await resolveDynamicReferences(
+        new IntrinsicFunctionResolver('us-east-1'),
+        `{{resolve:secretsmanager:${id}:SecretString:password::}}`,
+        { template: { Resources: {} }, resources: {}, recordedSecretValues: new Map() }
+      );
+    }
+    expect(secret.lookups).toEqual(['lag@AWSCURRENT', 'lag-sec-AbCdEf@AWSCURRENT', 'other@AWSCURRENT']);
   });
 });
 

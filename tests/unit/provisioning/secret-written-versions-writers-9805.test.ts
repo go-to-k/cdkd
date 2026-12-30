@@ -33,6 +33,8 @@ import { CustomResourceProvider } from '../../../src/provisioning/providers/cust
 import {
   beginUnknownSecretWriter,
   forgetSecretsWrittenThrough,
+  forgetWrittenSecretVersion,
+  readPlaceMatters,
   secretWriteCount,
   forgetAllWrittenSecretVersions,
   noteWrittenSecretVersion,
@@ -177,6 +179,62 @@ it('a resource policy, which writes no value, leaves the version and the write c
   forgetSecretsWrittenThrough('AWS::SecretsManager::RotationSchedule', [ARN]);
   expect(writtenSecretVersion(ARN)).toBeUndefined();
   expect(secretWriteCount(ARN)).toBe(before + 1);
+});
+
+describe('a secret named by name or partial ARN', () => {
+  const NAME = 'my-secret';
+  const here = { region: 'us-east-1' };
+
+  it('matches only the same name and region, and for a partial ARN the same partition and account', () => {
+    noteWrittenSecretVersion([ARN], NEW);
+    expect(writtenSecretVersion(NAME, here)).toBe(NEW);
+    expect(writtenSecretVersion('arn:aws:secretsmanager:us-east-1:000000000000:secret:my-secret')).toBe(NEW);
+    expect(writtenSecretVersion(NAME)).toBeUndefined();
+    expect(writtenSecretVersion(NAME, { region: 'eu-west-1' })).toBeUndefined();
+    expect(writtenSecretVersion('arn:aws:secretsmanager:us-east-1:111111111111:secret:my-secret')).toBeUndefined();
+    expect(writtenSecretVersion('arn:aws-cn:secretsmanager:us-east-1:000000000000:secret:my-secret')).toBeUndefined();
+    expect(writtenSecretVersion('my', here)).toBeUndefined();
+    expect(writtenSecretVersion('my-secret-AbCdEf', here)).toBeUndefined();
+    expect(writtenSecretVersion('arn:aws:secretsmanager:eu-west-1:000000000000:secret:my-secret')).toBeUndefined();
+    expect(writtenSecretVersion('arn:aws:secretsmanager:us-east-1:000000000000:secret:my-secret-ZzZzZz')).toBeUndefined();
+  });
+
+  it('two secrets of one name in reach pin neither', () => {
+    noteWrittenSecretVersion([ARN], NEW);
+    noteWrittenSecretVersion(['arn:aws:secretsmanager:us-east-1:000000000000:secret:my-secret-QwErTy'], OLD);
+    expect(writtenSecretVersion(NAME, here)).toBeUndefined();
+  });
+
+  it('asks where a bare name is read only when cdkd wrote a secret of that name', () => {
+    expect(readPlaceMatters(NAME)).toBe(false);
+    noteWrittenSecretVersion([ARN], NEW);
+    expect(readPlaceMatters(NAME)).toBe(true);
+    expect(readPlaceMatters('other')).toBe(false);
+    expect(readPlaceMatters(ARN)).toBe(false);
+  });
+
+  it.each([
+    ['a bare name, in any region or account', NAME],
+    ['a partial ARN', 'arn:aws:secretsmanager:us-east-1:000000000000:secret:my-secret'],
+  ])('a write named by %s forgets the version and moves the write count', (_label, id) => {
+    noteWrittenSecretVersion([ARN], NEW);
+    noteWrittenSecretVersion(['arn:aws:secretsmanager:eu-west-1:000000000000:secret:my-secret-QwErTy'], OLD);
+    const before = secretWriteCount(ARN);
+    const byName = secretWriteCount(NAME, here);
+    forgetSecretsWrittenThrough('AWS::SecretsManager::RotationSchedule', [id]);
+    expect(writtenSecretVersion(ARN)).toBeUndefined();
+    expect(secretWriteCount(ARN)).toBeGreaterThan(before);
+    expect(secretWriteCount(NAME, here)).toBeGreaterThan(byName);
+    const other = writtenSecretVersion('arn:aws:secretsmanager:eu-west-1:000000000000:secret:my-secret-QwErTy');
+    expect(other).toBe(id === NAME ? undefined : OLD);
+  });
+
+  it('a write of a name cdkd never noted still moves the count readers by that name see', () => {
+    const before = secretWriteCount(NAME, here);
+    forgetWrittenSecretVersion([NAME]);
+    expect(secretWriteCount(NAME, here)).toBeGreaterThan(before);
+    expect(secretWriteCount(ARN)).toBeGreaterThan(0);
+  });
 });
 
 describe('readWrittenVersion', () => {

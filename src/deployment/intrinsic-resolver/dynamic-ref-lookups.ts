@@ -16,9 +16,11 @@ import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { namedRequestMasks } from './stack-output.js';
 import {
-  secretWriteCount,
+  type SecretReadPlace,
+  readPlaceMatters,
   readWrittenVersion,
-  writtenSecretVersion,
+  secretWriteCount,
+  writtenSecretEntry,
 } from '../../provisioning/secret-written-versions.js';
 
 /**
@@ -84,15 +86,33 @@ function currentVersionReadOf(inner: string): string | undefined {
   return secretId;
 }
 
-export function writtenVersionReadBy(inner: string): string | undefined {
+/** A bare name is read in its client's region: no AWS call, and only when cdkd wrote one. */
+async function readPlaceOf(
+  resolver: IntrinsicFunctionResolver,
+  secretId: string
+): Promise<SecretReadPlace | undefined> {
+  if (!readPlaceMatters(secretId)) return undefined;
+  const client = resolver.clients.clientsForRegion(resolver.explicitRegion).secretsManager;
+  return { region: await client.config.region() };
+}
+
+export async function writtenVersionReadBy(
+  resolver: IntrinsicFunctionResolver,
+  inner: string
+): Promise<{ readonly versionId: string; readonly arn: string } | undefined> {
   const secretId = currentVersionReadOf(inner);
-  return secretId === undefined ? undefined : writtenSecretVersion(secretId);
+  if (secretId === undefined) return undefined;
+  return writtenSecretEntry(secretId, await readPlaceOf(resolver, secretId));
 }
 
 /** How many writes cdkd made to the secret a current-version reference reads. */
-export function secretWriteCountReadBy(inner: string): number | undefined {
+export async function secretWriteCountReadBy(
+  resolver: IntrinsicFunctionResolver,
+  inner: string
+): Promise<number | undefined> {
   const secretId = currentVersionReadOf(inner);
-  return secretId === undefined ? undefined : secretWriteCount(secretId);
+  if (secretId === undefined) return undefined;
+  return secretWriteCount(secretId, await readPlaceOf(resolver, secretId));
 }
 
 export async function resolveSecretsManagerReference(
@@ -107,7 +127,9 @@ export async function resolveSecretsManagerReference(
   const parts = secretsManagerReferenceParts(inner);
   const { secretId, jsonKey } = parts;
   let { versionStage, versionId } = parts;
-  const written = pinVersion === undefined ? writtenVersionReadBy(inner) : undefined;
+  const writtenTo =
+    pinVersion === undefined ? await writtenVersionReadBy(resolver, inner) : undefined;
+  const written = writtenTo?.versionId;
   const pinned = pinVersion ?? written;
 
   if (pinned !== undefined) {
@@ -143,9 +165,16 @@ export async function resolveSecretsManagerReference(
   const response = await sendWithThrottleRetry(
     resolver,
     () =>
-      readWrittenVersion(
-        () => client.send(command),
-        pinned !== undefined && pinned === writtenSecretVersion(secretId)
+      readWrittenVersion(() => client.send(command), written !== undefined).catch(
+        async (error: unknown) => {
+          // A bare name in another account is another secret: it never held this version.
+          if (writtenTo === undefined || secretId.startsWith('arn:')) throw error;
+          if ((error as { name?: unknown } | null)?.name !== 'ResourceNotFoundException')
+            throw error;
+          const current = await client.send(new GetSecretValueCommand({ SecretId: secretId }));
+          if (typeof current.ARN === 'string' && current.ARN !== writtenTo.arn) return current;
+          throw error;
+        }
       ),
     `secretsmanager:${loggedSecretId}`,
     namedRequestMasks(
