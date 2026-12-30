@@ -4,6 +4,7 @@
  */
 
 import { foldAnnotationText } from './annotation-text.ts';
+import { isBinaryPath } from './check-source-control-bytes.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -140,7 +141,7 @@ const HIDDEN_SCANNED_EXTENSIONS: readonly string[] = ['.svg', '.lock'];
 export function shouldScanForHidden(file: string): boolean {
   return (
     HIDDEN_SCANNED_EXTENSIONS.some((ext) => file.endsWith(ext)) ||
-    !SKIP_EXTENSIONS.some((ext) => file.endsWith(ext))
+    !(isBinaryPath(file) || SKIP_EXTENSIONS.some((ext) => file.endsWith(ext)))
   );
 }
 

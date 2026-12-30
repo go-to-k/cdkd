@@ -179,7 +179,9 @@ describe('findHiddenLines', () => {
     for (const f of ['pnpm-lock.yaml', 'a/deps.lock', 'docs/x.svg', 'src/a.ts']) {
       expect(shouldScanForHidden(f), f).toBe(true);
     }
-    expect(shouldScanForHidden('docs/x.png')).toBe(false);
+    for (const f of ['docs/x.png', 'lambda/main.wasm']) {
+      expect(shouldScanForHidden(f), f).toBe(false);
+    }
   });
 
   it('refuses an unreadable file', () => {
