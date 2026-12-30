@@ -55,7 +55,12 @@ import {
   effectiveLifecycleConfiguration,
 } from './lifecycle-fold.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
-import { declaresBucketObjectLock, declaresNestedObjectLock } from './shared.js';
+import {
+  caughtErrorName,
+  declaresBucketObjectLock,
+  declaresNestedObjectLock,
+  isPlainObject,
+} from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -63,6 +68,7 @@ import {
   effectiveIntelligentTieringItem,
   effectiveInventoryItem,
   effectiveNotificationConfiguration,
+  eventBridgeEnabledOf,
 } from './effective-items.js';
 import {
   explicitDenyPolicyKind,
@@ -228,7 +234,7 @@ async function updateBucket(
     for (const [key, value] of await this.applySubConfigDiffs(
       physicalId,
       properties,
-      previousProperties,
+      await withHeldSubConfigs.call(this, physicalId, properties, previousProperties, context),
       context
     )) {
       effectiveOverrides.set(key, value);
@@ -281,6 +287,102 @@ async function updateBucket(
   } catch (error) {
     throw this.wrapOperationError('update', logicalId, resourceType, physicalId, error);
   }
+}
+
+/**
+ * The previous side of a failed update's revert, without what that update only attempted. Clearing a
+ * lock rule turns Object Lock on for good on a bucket without it.
+ */
+async function withHeldSubConfigs(
+  this: S3BucketProvider,
+  bucketName: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context: UpdateContext | undefined
+): Promise<Record<string, unknown>> {
+  if (context?.replayingState !== true || context.previousIsAttempted === undefined) {
+    return previousProperties;
+  }
+  const clears = (key: string): boolean =>
+    properties[key] == null && previousProperties[key] != null;
+  const held = { ...previousProperties };
+  const leftAsItIs = (what: string, why: string): void =>
+    this.logger.warn(
+      safeMsg`Bucket ${this.shown(bucketName)}: the ${what} ${why}, so it is left as it is. If the failed update did add one, remove it in S3.`
+    );
+
+  if (clears('ObjectLockConfiguration')) {
+    const live = await readForRevert.call(this, 'Object Lock configuration', () =>
+      this.readObjectLock(bucketName)
+    );
+    const locked = live === undefined || live['ObjectLockEnabled'] === 'Enabled';
+    const attempted = previousProperties['ObjectLockConfiguration'];
+    if (!locked || live === undefined || retentionOf(live) !== retentionOf(attempted)) {
+      delete held['ObjectLockConfiguration'];
+      held['ObjectLockEnabled'] = locked;
+      if (live === undefined) leftAsItIs('Object Lock configuration', 'could not be read');
+      else if (retentionOf(live) !== NO_RETENTION) {
+        leftAsItIs('default retention rule', 'is not the one the failed update declared');
+      }
+    }
+  }
+
+  if (clears('NotificationConfiguration')) {
+    const live = await readForRevert.call(this, 'notification configuration', () =>
+      this.readNotification(bucketName)
+    );
+    const attempted = notificationTargetsOf(previousProperties['NotificationConfiguration']);
+    const present = live === undefined ? undefined : notificationTargetsOf(live);
+    if (present !== undefined && !attempted.some((target) => present.includes(target))) {
+      delete held['NotificationConfiguration'];
+      if (present.length > 0) {
+        leftAsItIs('notification configuration', 'has no target the failed update declared');
+      }
+    }
+  }
+  return held;
+}
+
+async function readForRevert(
+  this: S3BucketProvider,
+  what: string,
+  read: () => Promise<Record<string, unknown>>
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    this.logger.debug(safeMsg`Could not read the ${what} back (${caughtErrorName(error)})`);
+    return undefined;
+  }
+}
+
+const NO_RETENTION = JSON.stringify(['', '', '']);
+
+function retentionOf(lock: unknown): string {
+  const rule = isPlainObject(lock) ? lock['Rule'] : undefined;
+  const retention = isPlainObject(rule) ? rule['DefaultRetention'] : undefined;
+  const members = isPlainObject(retention) ? retention : {};
+  return JSON.stringify(['Mode', 'Days', 'Years'].map((key) => String(members[key] ?? '')));
+}
+
+function notificationTargetsOf(config: unknown): string[] {
+  if (!isPlainObject(config)) return [];
+  const targets = (
+    [
+      ['TopicConfigurations', 'Topic'],
+      ['QueueConfigurations', 'Queue'],
+      ['LambdaConfigurations', 'Function'],
+    ] as const
+  ).flatMap(([family, key]) => {
+    const items = config[family];
+    return Array.isArray(items)
+      ? items.map((item: unknown) => (isPlainObject(item) ? String(item[key]) : ''))
+      : [];
+  });
+  const eventBridge = config['EventBridgeConfiguration'];
+  return eventBridge != null && eventBridgeEnabledOf(eventBridge)
+    ? [...targets, 'EventBridge']
+    : targets;
 }
 
 /**

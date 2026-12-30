@@ -203,6 +203,19 @@ describe('RDS DBInstance DBName and AvailabilityZone (go-to-k/cdkd#5640)', () =>
       expect(warn).not.toHaveBeenCalled();
     });
 
+    it('the revert of a failed update keeps the restored zone when the instance cannot be read', async () => {
+      arm({ AvailabilityZone: 'us-east-1a' });
+      mockSend.mockImplementationOnce(() =>
+        Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDenied' }))
+      );
+      const result = await update(
+        { ...BASE, AvailabilityZone: 'us-east-1a', MultiAZ: false },
+        { ...BASE, MultiAZ: true },
+        { replayingState: true, previousIsAttempted: true }
+      );
+      expect(result.effectiveProperties).toBeUndefined();
+    });
+
     it('a rollback replay restoring a record with no zone records none, without a warning', async () => {
       // Forward: the record lacked the zone, the template added the live one
       // (accepted, recorded); a sibling failed, so the replay restores the

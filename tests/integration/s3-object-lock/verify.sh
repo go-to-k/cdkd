@@ -89,7 +89,7 @@ echo "==> Pre-run cleanup"
 cleanup
 
 echo "==> Phase 1: deploy bucket with Object Lock + default retention 1 day"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REFUSED node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-capture-observed-state
 
 MODE_P1="$(aws s3api get-object-lock-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
@@ -138,6 +138,46 @@ if grep -q 'ObjectLockEnabled' <<<"${DRIFT_P1B}"; then
   exit 1
 fi
 echo "    drift clean: no ObjectLockEnabled drift without a baseline"
+
+echo "==> Phase 1c: revert a refused update that would add Object Lock to ${LATE_BUCKET_NAME}"
+# Made by hand, so the revert must leave it.
+aws s3api put-bucket-notification-configuration --bucket "${LATE_BUCKET_NAME}" --region "${REGION}" \
+  --notification-configuration '{"EventBridgeConfiguration":{}}'
+set +e
+env -u CDKD_TEST_UPDATE CDKD_TEST_REFUSED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback
+P1C_RC=$?
+set -e
+if [ "${P1C_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 1c deploy succeeded, but S3 should have refused the notification" >&2
+  exit 1
+fi
+if ! gone_probe aws s3api get-object-lock-configuration --bucket "${LATE_BUCKET_NAME}" --region "${REGION}"; then
+  echo "FAIL: Phase 1c premise broken: the refused update already turned Object Lock on" >&2
+  exit 1
+fi
+P1C_REVERT="$(node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || {
+  echo "FAIL: Phase 1c revert failed:" >&2
+  echo "${P1C_REVERT}" >&2
+  exit 1
+}
+echo "${P1C_REVERT}"
+if ! grep -q 'LateFlagBucket reverted successfully' <<<"${P1C_REVERT}"; then
+  echo "FAIL: Phase 1c did not revert LateFlagBucket, so it proves nothing" >&2
+  exit 1
+fi
+if ! gone_probe aws s3api get-object-lock-configuration --bucket "${LATE_BUCKET_NAME}" --region "${REGION}"; then
+  echo "FAIL: the revert turned Object Lock on for ${LATE_BUCKET_NAME} (go-to-k/cdkd#9806)" >&2
+  exit 1
+fi
+P1C_EVENTBRIDGE="$(aws s3api get-bucket-notification-configuration --bucket "${LATE_BUCKET_NAME}" \
+  --region "${REGION}" --output json)"
+if ! grep -q 'EventBridgeConfiguration' <<<"${P1C_EVENTBRIDGE}"; then
+  echo "FAIL: the revert removed the hand-made EventBridge setting of ${LATE_BUCKET_NAME}" >&2
+  exit 1
+fi
+echo "    ${LATE_BUCKET_NAME}: still no Object Lock after the revert, EventBridge setting kept"
 
 echo "==> Phase 2: re-deploy raising default retention 1 -> 5 days"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \

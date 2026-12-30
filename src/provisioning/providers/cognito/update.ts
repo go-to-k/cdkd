@@ -233,12 +233,14 @@ export async function update(
 
   // Must run before any write. `drift --revert` still refuses: its live-readback Schema would make
   // heldSchema wrong.
-  const schemaPlan = planSchemaCustomAttributes(
+  const schemaPlan = await planSchemaAgainstPool.call(
+    this,
     logicalId,
     physicalId,
     resourceType,
     properties['Schema'] as SchemaAttributeType[] | undefined,
-    previousProperties['Schema'] as SchemaAttributeType[] | undefined
+    previousProperties['Schema'] as SchemaAttributeType[] | undefined,
+    context
   );
   let keptSchema: SchemaAttributeType[] | undefined;
   if (schemaPlan.immutableChanges.length > 0) {
@@ -620,6 +622,107 @@ export function planSchemaCustomAttributes(
     (a) => a.Name !== undefined && !STANDARD_USER_POOL_ATTRIBUTES.has(a.Name)
   );
   return { addedCustom, immutableChanges, heldSchema: [...oldAttrs, ...addedCustom] };
+}
+
+/** A pool can hold `custom:x` and `dev:custom:x` at once. */
+const poolAttributeName = (attr: SchemaAttributeType): string =>
+  /^(?:dev:)?custom:/.test(attr.Name ?? '')
+    ? attr.Name!
+    : `${String(attr.DeveloperOnlyAttribute) === 'true' ? 'dev:' : ''}custom:${attr.Name}`;
+
+function poolHoldsAttribute(declared: SchemaAttributeType, live: SchemaAttributeType): boolean {
+  const constraints = (attr: SchemaAttributeType): string =>
+    JSON.stringify(
+      [attr.StringAttributeConstraints, attr.NumberAttributeConstraints].map((members) =>
+        Object.entries(members ?? {})
+          .filter(([, value]) => value != null)
+          .map(([key, value]) => `${key}=${String(value)}`)
+          .sort()
+      )
+    );
+  // What AWS gives an attribute that omits them.
+  const wanted = { Mutable: true, Required: false, DeveloperOnlyAttribute: false, ...declared };
+  return (
+    (['AttributeDataType', 'Mutable', 'Required', 'DeveloperOnlyAttribute'] as const).every(
+      (key) => String(wanted[key]) === String(live[key])
+    ) && constraints(declared) === constraints(live)
+  );
+}
+
+/**
+ * The recorded Schema, corrected to the custom attributes the pool has. Only a restored definition
+ * may replace the recorded one: a template's change to an attribute must still be refused.
+ */
+export function schemaHeldByPool(
+  newSchema: readonly SchemaAttributeType[],
+  oldSchema: readonly SchemaAttributeType[],
+  liveSchema: readonly SchemaAttributeType[],
+  restoring: boolean
+): SchemaAttributeType[] {
+  const live = new Map(liveSchema.map((attr) => [attr.Name, attr]));
+  const desired = new Map(newSchema.map((attr) => [attr.Name, attr]));
+  const held = oldSchema.flatMap((attr) => {
+    if (attr.Name === undefined || STANDARD_USER_POOL_ATTRIBUTES.has(attr.Name)) return [attr];
+    const have = live.get(poolAttributeName(attr));
+    if (have === undefined) return /\*\*\*|\{\{resolve:/.test(attr.Name) ? [attr] : [];
+    const want = desired.get(attr.Name);
+    if (!restoring) return [attr];
+    if (want === undefined) return poolHoldsAttribute(attr, have) ? [attr] : [];
+    return [poolHoldsAttribute(want, have) ? want : attr];
+  });
+  const recorded = new Set(held.map((attr) => attr.Name));
+  const unrecorded = newSchema.filter((attr) => {
+    const have = attr.Name === undefined ? undefined : live.get(poolAttributeName(attr));
+    return have !== undefined && !recorded.has(attr.Name) && poolHoldsAttribute(attr, have);
+  });
+  return [...held, ...unrecorded];
+}
+
+/**
+ * The previous side can name attributes the pool never got (a failed update that is being
+ * reverted) or lack ones it has (a failed update that was not), so a change is planned on a read.
+ */
+async function planSchemaAgainstPool(
+  this: CognitoUserPoolProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  newSchema: SchemaAttributeType[] | undefined,
+  oldSchema: SchemaAttributeType[] | undefined,
+  context: UpdateContext | undefined
+): Promise<ReturnType<typeof planSchemaCustomAttributes>> {
+  const planFrom = (
+    recorded: SchemaAttributeType[] | undefined
+  ): ReturnType<typeof planSchemaCustomAttributes> =>
+    planSchemaCustomAttributes(logicalId, physicalId, resourceType, newSchema, recorded);
+  const plan = planFrom(oldSchema);
+  if (plan.addedCustom.length === 0 && plan.immutableChanges.length === 0) return plan;
+  if (context?.desiredFromAwsReadback === true) return plan;
+  // A completed update's record is certain, and a lagging read must not contradict it.
+  const replaying = context?.replayingState === true;
+  if (replaying && context?.previousIsAttempted === undefined) return plan;
+  let live: SchemaAttributeType[] | undefined;
+  try {
+    const response = await this.getClient().send(
+      new DescribeUserPoolCommand({ UserPoolId: physicalId })
+    );
+    live = response.UserPool?.SchemaAttributes;
+  } catch (error) {
+    this.logger.debug(
+      safeMsg`Could not read the Schema of user pool ${physicalId}: ${describeAwsFailure(error).summary}`
+    );
+  }
+  // Every pool lists its standard attributes, so an empty list is no answer.
+  if (live !== undefined && live.length > 0) {
+    return planFrom(schemaHeldByPool(newSchema ?? [], oldSchema ?? [], live, replaying));
+  }
+  if (!replaying) return plan;
+  // Recording too little is safe: the next deploy that adds the attribute reads the pool again.
+  this.logger.warn(
+    safeMsg`Cognito User Pool ${logicalId} (${physicalId}): the pool could not be read, so cdkd ` +
+      safeMsg`records the restored Schema. The pool may also have custom attributes the failed update added.`
+  );
+  return { ...plan, immutableChanges: [] };
 }
 
 export async function reconcileSchemaCustomAttributes(

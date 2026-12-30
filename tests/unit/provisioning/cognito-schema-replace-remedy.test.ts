@@ -188,7 +188,9 @@ describe('Cognito UserPool immutable-Schema refusal (site 4)', () => {
       mockSend.mockClear();
       const message = await schemaRefusal(desired, previous);
       expect(message).toContain('Nothing was applied to the user pool.');
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(mockSend.mock.calls.map(([command]) => command.constructor.name)).toEqual([
+        'DescribeUserPoolCommand',
+      ]);
     }
   });
 });

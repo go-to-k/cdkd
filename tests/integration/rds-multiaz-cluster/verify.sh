@@ -224,7 +224,7 @@ assert_in_place() {
 }
 
 echo "==> Phase 1: deploy db.c6gd.medium, io1 100 GiB at 1000 IOPS"
-env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_REFUSED node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -253,6 +253,32 @@ if [ "${OBSERVED}" != '{"DBClusterInstanceClass":"db.c6gd.medium","AllocatedStor
   exit 1
 fi
 echo "    OK: phase 1: the observed baseline holds the class, size and IOPS"
+
+echo "==> Phase 1b: RDS refuses the phase 2 update, and its revert records the size the cluster has"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_REFUSED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes --no-rollback
+REFUSED_RC=$?
+set -e
+if [ "${REFUSED_RC}" -eq 0 ]; then
+  echo "FAIL: phase 1b: the deploy succeeded, but RDS should have refused BackupRetentionPeriod 36" >&2
+  exit 1
+fi
+assert_live "db.c6gd.medium" "100" "1000" "phase 1b (refused)"
+node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_live "db.c6gd.medium" "100" "1000" "phase 1b (reverted)"
+RECORDED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+  jq -c '[.resources | to_entries[] | select(.value.resourceType == "AWS::RDS::DBCluster") | .value.properties.AllocatedStorage] | first')
+if [ "${RECORDED}" != "100" ]; then
+  echo "FAIL: phase 1b: state records AllocatedStorage ${RECORDED} after the revert, but the cluster has 100 GiB" >&2
+  exit 1
+fi
+echo "    OK: phase 1b: state records 100 GiB"
 
 echo "==> Phase 2: update to db.c6gd.large, 120 GiB at 1200 IOPS"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \

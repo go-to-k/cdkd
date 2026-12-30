@@ -206,12 +206,13 @@ export function kafkaConfigForUpdate(
 const DOCUMENTDB_CREATE_ONLY_KEYS = ['DatabaseName', 'CollectionName'] as const;
 
 /**
- * AWS refuses DatabaseName / CollectionName on update, even unchanged. `recorded` keeps the old
- * values so the next diff still reports them.
+ * AWS refuses DatabaseName / CollectionName on update, even unchanged: `recorded` keeps the old ones
+ * for the next diff. A failed update never changed them, so its revert already names the real ones.
  */
 export function documentDbConfigForUpdate(
   desired: unknown,
-  previous: unknown
+  previous: unknown,
+  previousIsAttempted = false
 ): {
   send: unknown;
   unchangeable: readonly string[];
@@ -231,7 +232,7 @@ export function documentDbConfigForUpdate(
   const had = asObject(previous);
   if (had === undefined) return { send: sendable(want), ...none };
   const unchangeable = DOCUMENTDB_CREATE_ONLY_KEYS.filter(
-    (key) => JSON.stringify(want[key]) !== JSON.stringify(had[key])
+    (key) => !previousIsAttempted && JSON.stringify(want[key]) !== JSON.stringify(had[key])
   );
   let recorded: Record<string, unknown> | undefined;
   if (unchangeable.length > 0) {
