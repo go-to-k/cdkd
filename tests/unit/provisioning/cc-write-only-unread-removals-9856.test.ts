@@ -12,7 +12,8 @@ import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-wri
 import { CC_READ_BACK_EXCLUSIVE_KEYS } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { ccWriteOnlyRemovalText } from '../../../src/provisioning/cc-write-only-removals.js';
-import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import { classifyCcRemovals, keepRecordedCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import { confirmableRemovals } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -71,6 +72,30 @@ describe('removals CloudFormation completes (go-to-k/cdkd#9856)', () => {
       const { [property]: _dropped, ...desired } = recorded as Bag;
       expect(refused(type, recorded, desired), property).toEqual([]);
     }
+  });
+
+  it('a revert that drops an Amplify setting says AWS keeps it, naming no value', () => {
+    const app = 'AWS::Amplify::App';
+    const state = (properties: Bag) =>
+      ({ physicalId: 'p', resourceType: app, properties, attributes: {} }) as unknown as ResourceState;
+    const warned: string[] = [];
+    const revert = (current: Bag) =>
+      keepRecordedCcRemovals({
+        logicalId: 'R',
+        resourceType: app,
+        restored: state({ Name: 'n' }),
+        current: state(current),
+        warn: (line) => warned.push(line),
+        viaCloudControl: true,
+      });
+    const off = { EnableBasicAuth: false, Username: 'marker-user' };
+    expect(revert({ Name: 'n', BasicAuthConfig: off }).properties).toEqual({ Name: 'n' });
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('AWS keeps the setting');
+    expect(warned[0]).toContain('BasicAuthConfig');
+    expect(warned[0]).not.toContain('marker-user');
+    revert({ Name: 'n' });
+    expect(warned).toHaveLength(1);
   });
 
   it('keeps refusing the unmeasured neighbours', () => {
@@ -163,6 +188,17 @@ describe('every read-back-exclusive pair can move back to its read-back spelling
       )
       .map((move) => move.join(' '));
     expect(wrong).toEqual([]);
+  });
+
+  it('undoing a move does not wait for the read-back spelling to disappear', () => {
+    for (const [type, from, to] of moves) {
+      const label = `${type} ${from} ${to}`;
+      expect(confirmableRemovals(type, { [from]: 'v' }, new Set([to])), label).not.toContain(to);
+    }
+    // With neither spelling declared the removal is still confirmed.
+    expect(confirmableRemovals(ALIAS, {}, new Set(['RoutingConfiguration']))).toEqual([
+      'RoutingConfiguration',
+    ]);
   });
 
   it('undoing a move sends one spelling', () => {

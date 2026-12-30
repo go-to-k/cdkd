@@ -35,6 +35,8 @@ export type CcWriteOnlyRemovalMeasurement =
        * update removes every one of these recorded siblings.
        */
       readonly orWhileRemovedWith?: readonly string[];
+      /** AWS keeps a live setting, not an option of the call: a revert removing it warns. */
+      readonly keepsSetting?: true;
       readonly onlyWhileUndeclared?: readonly string[];
     }
   | {
@@ -97,6 +99,11 @@ const MEASURED_IN_9856 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-31',
   evidence: '#9856',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+const KEPT_IN_9856 = {
+  ...MEASURED_IN_9856,
+  keepsSetting: true,
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
 const MEASURED_IN_8310 = {
@@ -464,14 +471,11 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   ],
   ['AWS::ServiceCatalog::Portfolio', { AcceptLanguage: MEASURED }],
   ['AWS::ServiceCatalog::ServiceAction', { AcceptLanguage: MEASURED_IN_9856 }],
-  [
-    'AWS::Amplify::App',
-    { AutoBranchCreationConfig: MEASURED_IN_9856, BasicAuthConfig: MEASURED_IN_9856 },
-  ],
-  ['AWS::Amplify::Branch', { BasicAuthConfig: MEASURED_IN_9856 }],
+  ['AWS::Amplify::App', { AutoBranchCreationConfig: KEPT_IN_9856, BasicAuthConfig: KEPT_IN_9856 }],
+  ['AWS::Amplify::Branch', { BasicAuthConfig: KEPT_IN_9856 }],
   ['AWS::CloudFormation::StackSet', { OperationPreferences: MEASURED_IN_9856 }],
   ['AWS::Cognito::ManagedLoginBranding', { ReturnMergedResources: MEASURED_IN_9856 }],
-  ['AWS::Location::APIKey', { ForceUpdate: MEASURED_IN_9856, NoExpiry: MEASURED_IN_9856 }],
+  ['AWS::Location::APIKey', { ForceUpdate: MEASURED_IN_9856, NoExpiry: KEPT_IN_9856 }],
   ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
   ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
   [
@@ -708,6 +712,11 @@ export function decideCcWriteOnlyRemoval(
     return { refused: false, why: 'delete-parameter' };
   }
   return { refused: true };
+}
+
+export function removalKeepsSetting(resourceType: string, property: string): boolean {
+  const row = CC_WRITE_ONLY_REMOVALS.get(resourceType)?.[property];
+  return row?.verdict === 'no-op-cfn-parity' && row.keepsSetting === true;
 }
 
 export function findCcWriteOnlyRemovalRefusals(input: {

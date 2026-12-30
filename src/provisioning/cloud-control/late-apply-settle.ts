@@ -40,6 +40,7 @@ import { neverAppliesUpdate, withNeverAppliedSettled } from './never-applied-upd
 import { respelledWatch, type RespelledWatch } from './whole-object-resend.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { CC_READ_BACK_EXCLUSIVE_KEYS } from '../cc-read-back-exclusive-keys.js';
 import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../cc-top-level-removals.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
@@ -130,9 +131,18 @@ export function confirmableRemovals(
   unsettled: ReadonlySet<string> | undefined
 ): string[] {
   const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
+  const exclusive = Object.hasOwn(CC_READ_BACK_EXCLUSIVE_KEYS, resourceType)
+    ? CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!
+    : [];
+  // AWS reads a declared write-only spelling back under this name, so it never shows as removed.
+  const readBackOfDeclared = (name: string): boolean =>
+    exclusive.some(
+      (pair) => pair.readBack === name && pair.writtenAs.some((key) => desired[key] !== undefined)
+    );
   return [...(unsettled ?? [])].filter(
     (name) =>
       desired[name] === undefined &&
+      !readBackOfDeclared(name) &&
       name !== 'Tags' &&
       !(measured[name] && keepsRemovedValue(measured[name]))
   );

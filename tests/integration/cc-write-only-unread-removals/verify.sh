@@ -204,7 +204,8 @@ set -e
 mask <"${LOG}"
 [ "${RC}" != "0" ] || { echo "FAIL: phase 3 deploy exited 0; the failing queue did not fail" >&2; exit 1; }
 for needle in "App restored successfully" "Alias restored successfully" "BusPolicy restored successfully" "Stream restored successfully" \
-  "leaves ProcessingConfiguration of the previous ExtendedS3DestinationConfiguration in effect"; do
+  "leaves ProcessingConfiguration of the previous ExtendedS3DestinationConfiguration in effect" \
+  "declare BasicAuthConfig, and AWS keeps the setting the reverted deploy sent"; do
   grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 3 output lacks '${needle}'" >&2; exit 1; }
 done
 eq "phase 3: physical ids" "$(physical_ids)" "${IDS}"
