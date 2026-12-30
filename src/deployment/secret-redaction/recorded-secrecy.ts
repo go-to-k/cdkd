@@ -29,20 +29,40 @@ export function derivedFromMask(value: unknown): boolean {
   );
 }
 
+/** What a masked read answers in the second resolution `maskDerivedLeaves` compares with. */
+export const MASK_STAND_IN = 'cdkd-mask-stand-in';
+
+/** `value` with each whole-mask leaf spelled `standIn`. */
+export function withMaskAs(value: unknown, standIn: string): unknown {
+  if (value === SECRET_MASK) return standIn;
+  if (Array.isArray(value)) return value.map((item) => withMaskAs(item, standIn));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, withMaskAs(child, standIn)])
+  );
+}
+
 /**
- * An output around a masked read is saved as the mask whole, as a deploy that holds the value
- * saves it: readers recognize only a whole mask, and would send the text around it to AWS.
- * `source` is the template's value: text around an encoded mask does not show the mask.
+ * An output leaf made from a masked read is saved as the mask whole: readers recognize only that,
+ * and would send any other text to AWS. `probed` is the same output resolved with
+ * `MASK_STAND_IN` in the mask's place: a leaf that differs is made from it.
  */
-export function maskDerivedLeaves(value: unknown, source: unknown): unknown {
-  const encodes = (JSON.stringify(source) ?? '').includes('"Fn::Base64"');
-  const walk = (node: unknown): unknown => {
-    if (typeof node === 'string') return encodes || derivedFromMask(node) ? SECRET_MASK : node;
-    if (Array.isArray(node)) return node.map(walk);
-    if (node === null || typeof node !== 'object') return node;
-    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, walk(child)]));
-  };
-  return walk(value);
+export function maskDerivedLeaves(value: unknown, probed: unknown): unknown {
+  if (Array.isArray(value)) {
+    if (!Array.isArray(probed) || probed.length !== value.length)
+      return value.map(() => SECRET_MASK);
+    return value.map((item, index) => maskDerivedLeaves(item, probed[index]));
+  }
+  if (value !== null && typeof value === 'object') {
+    const other = probed !== null && typeof probed === 'object' ? (probed as object) : {};
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [
+        key,
+        maskDerivedLeaves(child, Object.hasOwn(other, key) ? Reflect.get(other, key) : undefined),
+      ])
+    );
+  }
+  return value === undefined || Object.is(value, probed) ? value : SECRET_MASK;
 }
 
 export function mentionsMaskedIdSegment(value: unknown): boolean {

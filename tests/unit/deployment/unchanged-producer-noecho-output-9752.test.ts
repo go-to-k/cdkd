@@ -182,6 +182,30 @@ describe.each(Object.entries(ROUTES))('%s of an unchanged producer (go-to-k/cdkd
     expect(provider.update).not.toHaveBeenCalled();
   });
 
+  it('serves a nested stack that reads the value in its parameters', async () => {
+    const row = (note: string): CloudFormationTemplate => ({
+      Resources: {
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'child', Parameters: { Url: read, Note: note } },
+        },
+      },
+    });
+    await engine().deploy('P', PRODUCER);
+    await engine().deploy('N', row('one'));
+    expect(provider.create.mock.lastCall![2]['Parameters']).toMatchObject({
+      Url: `https://h?t=${SECRET}`,
+    });
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    await engine().deploy('N', row('two'));
+    expect(provider.update.mock.lastCall![3]['Parameters']).toEqual({
+      Url: `https://h?t=${SECRET}`,
+      Note: 'two',
+    });
+    expect(JSON.stringify([...states.values()])).not.toContain(SECRET);
+  });
+
   it('sends nothing to an unchanged reader, and saves the same outputs', async () => {
     const before = structuredClone(states.get('C')!.outputs);
     await engine().deploy('P', PRODUCER);
@@ -226,6 +250,30 @@ SHAPES['text around Base64'] = {
   }),
   value: `pre: Basic ${Buffer.from(`svc:https://h?t=${SECRET}`).toString('base64')}`,
 };
+SHAPES['text before a split of it'] = {
+  wrap: (read) => ({
+    'Fn::Join': ['', ['pre: ', { 'Fn::Select': [0, { 'Fn::Split': ['*', read] }] }]],
+  }),
+  value: `pre: https://h?t=${SECRET}`,
+};
+it.each(['Fn::Base64', 'plain'])('a public piece beside the masked read is saved (%s)', async (kind) => {
+  states.clear();
+  newRun();
+  await engine().deploy('P', PRODUCER);
+  newRun();
+  const read = { 'Fn::ImportValue': EXPORT };
+  const masked = kind === 'plain' ? read : { 'Fn::Base64': read };
+  const joined = { 'Fn::Join': ['|', ['public', masked]] };
+  await engine().deploy('M', {
+    Resources: { Own: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'v' } } },
+    Outputs: {
+      Public: { Value: { 'Fn::Select': [0, { 'Fn::Split': ['|', joined] }] } },
+      Masked: { Value: { 'Fn::Select': [1, { 'Fn::Split': ['|', joined] }] } },
+    },
+  });
+  expect(states.get('M')!.outputs).toMatchObject({ Public: 'public', Masked: '***' });
+});
+
 const LATER_RUNS: Record<string, string[][]> = {
   'all three': [['P', 'M', 'D']],
   'the middle and the last': [['M', 'D']],
@@ -302,8 +350,8 @@ describe('an output around another stack\'s NoEcho output (go-to-k/cdkd#9757)', 
       {
         secrets: new Map(),
         resolveInto: (_bag, onMaskServed) => async () => {
-          if (served) onMaskServed?.();
-          return ['pre:***', 'plain'];
+          const standIn = served ? onMaskServed?.() : undefined;
+          return [`pre:${standIn ?? '***'}`, 'plain'];
         },
       }
     );
@@ -464,6 +512,52 @@ describe('a create-only property of the reader', () => {
     expect(sent(provider.create, 2)).toBe(`https://h?t=${SECRET}`);
   });
 
+  it('a masked read there refuses an update its own NoEcho value needs', async () => {
+    await first(reader(url, '/own-old-9759', { Ref: 'Own' }));
+    await expect(
+      engine().deploy('C', reader(url, '/own-new-9759', { Ref: 'Own' }))
+    ).rejects.toThrow();
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(provider.create.mock.calls.filter(([id]) => id === 'Reader')).toEqual([]);
+  });
+
+  it('a masked read there in an untaken branch does not refuse the edited reader', async () => {
+    const name = { 'Fn::If': ['Never', url, '/literal'] };
+    const conditional = (description: string): CloudFormationTemplate => ({
+      ...reader(name, 'own', description),
+      Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },
+    });
+    await first(conditional('one'));
+    await engine().deploy('C', conditional('two'));
+    expect(sent(provider.update, 3)).toBe(`https://h?t=${SECRET}`);
+  });
+
+  it('a reader whose Type changes is created with the value', async () => {
+    await first({
+      Resources: { Reader: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } } },
+    });
+    await engine({ forceStatefulRecreation: true })
+      .deploy('C', reader(url, 'own', 'one'))
+      // The mock hands back one id for both types; only what is sent matters here.
+      .catch(() => undefined);
+    expect(sent(provider.create, 2)).toBe(`https://h?t=${SECRET}`);
+  });
+
+  it('an edited reader recreated through another route is not refused', async () => {
+    await first(reader(url, 'own', 'one'));
+    await engine({
+      forceStatefulRecreation: true,
+      recreateTargets: {
+        stackName: 'C',
+        viaCcApi: new Set(['Reader']),
+        viaSdkProvider: new Set(),
+      },
+    })
+      .deploy('C', reader(url, 'own', 'two'))
+      .catch(() => undefined);
+    expect(sent(provider.create, 2)).toBe(`https://h?t=${SECRET}`);
+  });
+
   it('its own changed NoEcho value: the replacement is asked for once', async () => {
     const asked: unknown[] = [];
     await first(reader({ Ref: 'Own' }, '/own-old-9759', { Ref: 'Own' }));
@@ -531,6 +625,26 @@ describe('reads no run can settle', () => {
     };
     await expect(engine({ dryRun }).deploy('C', consumer(read, 'one'))).rejects.toThrow(
       /holds only as \*\*\*/
+    );
+  });
+
+  it('a masked output of a nested stack the run does not touch is refused in a dry run', async () => {
+    const child = {
+      Type: 'AWS::CloudFormation::Stack',
+      Properties: { TemplateURL: 'child' },
+    };
+    const row = (more: object): CloudFormationTemplate =>
+      ({ Resources: { Child: child, ...more } }) as unknown as CloudFormationTemplate;
+    states.clear();
+    newRun();
+    await engine().deploy('N', row({}));
+    states.get('N')!.resources['Child']!.attributes = { 'Outputs.Key': '***' };
+    const added = {
+      Type: 'AWS::SSM::Parameter',
+      Properties: { Type: 'String', Value: { 'Fn::GetAtt': ['Child', 'Outputs.Key'] } },
+    };
+    await expect(engine({ dryRun: true }).deploy('N', row({ Added: added }))).rejects.toThrow(
+      /nested stack output/
     );
   });
 

@@ -1,6 +1,11 @@
-import { holdsMaskLeaf, maskDerivedLeaves } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  MASK_STAND_IN,
+  maskDerivedLeaves,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { sameAroundPadding } from '../../padded-comparison.js';
 import { isDeepStrictEqual } from 'node:util';
+import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -142,23 +147,23 @@ export async function resolveOutputs(
       const provenanceSink: RecordedSecretValues = new Map();
       run.outputProvenanceSinks.set(outputKey, provenanceSink);
       try {
-        const asResolved = await holdVersion(
+        const asResolved = await deps.resolver.resolve(output.Value, {
+          ...context,
+          redactedAttributeReads: ownReads,
+          servesHeldOutputs: true,
+          provenanceSink,
+          outputValue: output.Value,
+        });
+        const resolved = await holdVersion(
           output.Value,
-          await deps.resolver.resolve(output.Value, {
-            ...context,
-            redactedAttributeReads: ownReads,
-            servesHeldOutputs: true,
-            provenanceSink,
-            outputValue: output.Value,
-          }),
+          ownReads.some((read) => read.kind === 'cross-stack')
+            ? maskDerivedLeaves(asResolved, await probedWithoutMask(deps, output.Value, context))
+            : asResolved,
           storedOutputs?.[outputKey],
           versionSources,
           (value) => deps.resolver.resolve(value, context)
         );
         refuseMaskedOutputReads(outputKey, ownReads);
-        const resolved = ownReads.some((read) => read.kind === 'cross-stack')
-          ? maskDerivedLeaves(asResolved, output.Value)
-          : asResolved;
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
         // Under --strict-getatt an undefined result fails like a throw; non-retryable so an output
         // key like AlreadyExists is not misread as transient.
@@ -393,4 +398,23 @@ async function keptAsBound(
     return stored;
   }
   return resolved;
+}
+
+/** The output as `maskDerivedLeaves` compares it, recording nothing. */
+function probedWithoutMask(
+  deps: OutputsDeps,
+  value: unknown,
+  context: ResolverContext
+): Promise<unknown> {
+  return deps.resolver
+    .resolve(value, {
+      ...context,
+      recordedSecretValues: new Map(),
+      printingSecrets: new Map(),
+      recordedImports: [],
+      recordedOutputReads: [],
+      servesHeldOutputs: true,
+      onMaskServed: () => MASK_STAND_IN,
+    })
+    .catch(() => undefined);
 }

@@ -523,6 +523,7 @@ export async function findMaskedCrossStackReads(input: {
   ) => Promise<unknown>;
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
+  recordedTypeOf?: (logicalId: string) => string | undefined;
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
 }): Promise<MaskedCrossStackRead[]> {
   const found: MaskedCrossStackRead[] = [];
@@ -541,7 +542,9 @@ export async function findMaskedCrossStackReads(input: {
     const recreated = input.recreateTargets?.has(consumer) === true;
     // The provision skips one whose own NoEcho values did not move, and refuses the others.
     const speculative = !recreated && isNoEchoPromotionOnly(change);
-    const inPlace = change.changeType === 'UPDATE' && !recreated;
+    const recordedType = input.recordedTypeOf?.(consumer) ?? change.resourceType;
+    const inPlace =
+      change.changeType === 'UPDATE' && !recreated && recordedType === change.resourceType;
     for (const { node, path } of crossStackReadNodes(definition.Properties, input.conditions)) {
       const readsCreateOnly = async (): Promise<boolean> =>
         (await pathsOf(change.resourceType)).some((createOnly) => pathsOverlap(createOnly, path));
@@ -713,7 +716,8 @@ function renderCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
     `it is created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), ` +
     `and this run did not produce it again. Produce it again in the same run as this stack ` +
     `(${cdkdRemedy('cdkd deploy', '--all')}): for a NoEcho parameter, deploy both stacks ` +
-    `together; for an access key, change its Serial property and deploy both stacks together. ` +
+    `together (an existing resource that reads it in a create-only property also needs a ` +
+    `resource of the producing stack to change in that run); for an access key, change its Serial property and deploy both stacks together. ` +
     `The old key is then deleted, so everything that uses it must switch to the new one.`
   );
 }

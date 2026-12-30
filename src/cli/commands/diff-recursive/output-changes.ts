@@ -63,7 +63,7 @@ export async function previewOutputChanges({
   resolveFn: (value: unknown) => Promise<unknown>;
   resolveInto: (
     bag: RecordedSecretValues,
-    onMaskServed?: () => void
+    onMaskServed?: () => string | undefined
   ) => (value: unknown) => Promise<unknown>;
   conditions: Record<string, boolean> | undefined;
   knownConditions: Record<string, boolean> | undefined;

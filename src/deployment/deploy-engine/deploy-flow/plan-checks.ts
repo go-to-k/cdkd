@@ -208,6 +208,7 @@ export async function refuseUnsafePlan(
       template: effectiveTemplate,
       conditions,
       recreateTargets,
+      recordedTypeOf: (logicalId) => currentState.resources[logicalId]?.resourceType,
       resolve: (node, reads, servesHeld) =>
         engine.resolver.resolve(node, {
           ...diffResolverContext,

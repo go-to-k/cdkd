@@ -333,11 +333,14 @@ update a resource that reads it, deploy both stacks in one run, for example
 `cdkd deploy --all`. A separate run of the consuming stack reads `***` and is
 refused. A `--dry-run` only warns, since it does not produce the output. An
 existing resource that reads it in a property that forces a replacement is
-refused as well, since cdkd cannot tell whether the value changed.
+refused as well, unless a resource of the producing stack changes in that run:
+cdkd cannot tell whether the value changed.
 
 A resource with no change of its own is updated only when the same run also
 changes a resource of the producing stack, or one of that stack's resources
-reads the `NoEcho` parameter itself. If only the output changed, such as
+reads the `NoEcho` parameter itself. One that takes a piece of the value
+(`Fn::Select` over `Fn::Split`), or joins it with its own stack's `NoEcho`
+value, is sent the same value again on each deploy. If only the output changed, such as
 the text around the value, cdkd sees `***` before and after, and the resource
 keeps the old value, as in CloudFormation. Edit the resource and deploy both
 stacks to send the new one.

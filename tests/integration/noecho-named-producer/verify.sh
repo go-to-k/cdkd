@@ -295,6 +295,11 @@ reader_deploy "deploy that adds a reader" one 1
 reader_deploy "deploy that edits the reader" two 2
 reader_deploy "deploy that changes nothing" two 2
 deploy_stack "middle stack deploy without its producer" "${MIDDLE}"
+URL_OUT=$(aws s3 cp "s3://${STATE_BUCKET}/${MIDDLE_STATE_KEY}" - | jq -r '.outputs.UrlOut')
+if [ "${URL_OUT}" != '***' ]; then
+  echo "FAIL: the middle stack deployed alone saved UrlOut other than as the whole mask" >&2
+  exit 1
+fi
 reader_deploy "deploy after the middle stack ran alone" two 2
 set +e
 DIFF_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER=two node "${LOCAL_DIST}" diff "${MIDDLE}" "${CONSUMER}" \

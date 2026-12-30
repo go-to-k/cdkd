@@ -1,6 +1,7 @@
 import {
   holdsMaskLeaf,
   mentionsDynamicReference,
+  withMaskAs,
 } from '../../secret-redaction/recorded-secrecy.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
@@ -129,7 +130,8 @@ export async function reresolveCrossStackValue(
       for (const leaf of unfound) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       return recovered;
     }
-    context.onMaskServed?.();
+    const standIn = context.onMaskServed?.();
+    if (standIn !== undefined) return withMaskAs(value, standIn);
     if (context.redactedAttributeReads !== undefined) {
       // Mask `origin` before the dedup, which compares `display`. No `logicalId` on purpose: `cdkd
       // import` here cannot reach the producer's record.

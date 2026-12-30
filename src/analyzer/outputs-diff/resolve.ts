@@ -1,6 +1,7 @@
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
 import {
+  MASK_STAND_IN,
   maskDerivedLeaves,
   mentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
@@ -41,7 +42,10 @@ export async function resolveTemplateOutputs(
   storedOutputs?: Record<string, unknown>,
   skippedOutputKeys?: ReadonlySet<string>,
   outputsPass?: {
-    resolveInto: (bag: RecordedSecretValues, onMaskServed?: () => void) => IntrinsicResolveFn;
+    resolveInto: (
+      bag: RecordedSecretValues,
+      onMaskServed?: () => string | undefined
+    ) => IntrinsicResolveFn;
     secrets: RecordedSecretValues;
     noEchoParameterValues?: RecordedSecretValues;
     noEchoNameSources?: NoEchoPositionSources;
@@ -55,6 +59,7 @@ export async function resolveTemplateOutputs(
   const resolveValue =
     outputsPass?.resolveInto(outputsPass.secrets, () => {
       maskServed = true;
+      return undefined;
     }) ?? resolveFn;
   const exporting: Array<{
     outputKey: string;
@@ -256,14 +261,18 @@ export async function resolveTemplateOutputs(
     try {
       // Resolve a clone: the template is shared, and no resolved value (maybe a secret) may stay
       // reachable from it.
+      value = await resolveValue(structuredClone(output.Value));
+      if (maskServed && outputsPass !== undefined) {
+        const probe = outputsPass.resolveInto(new Map(), () => MASK_STAND_IN);
+        value = maskDerivedLeaves(value, await probe(structuredClone(output.Value)));
+      }
       value = await holdVersion(
         output.Value,
-        await resolveValue(structuredClone(output.Value)),
+        value,
         storedOutputs?.[outputKey],
         versionSources,
         resolveValue
       );
-      if (maskServed) value = maskDerivedLeaves(value, output.Value);
     } catch (error) {
       logger.debug(
         `Diff could not resolve output ${stripForDisplay(outputKey)}: ${stripForDisplay(safeStringify(error))}`

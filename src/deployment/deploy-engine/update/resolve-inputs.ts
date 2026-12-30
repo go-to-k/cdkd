@@ -72,7 +72,11 @@ export async function resolveUpdateInputs(
     planOnly = false,
     servesHeldOutputs = planOnly,
     onMaskServed,
-  }: { planOnly?: boolean; servesHeldOutputs?: boolean; onMaskServed?: () => void } = {}
+  }: {
+    planOnly?: boolean;
+    servesHeldOutputs?: boolean;
+    onMaskServed?: () => string | undefined;
+  } = {}
 ) {
   const resourceType = change.resourceType;
   const existingState = stateResources[logicalId];

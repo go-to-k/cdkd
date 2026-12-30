@@ -42,6 +42,7 @@ export function heldOutputsPass(input: {
       recordedOutputReads: [],
       onMaskServed: () => {
         masked = true;
+        return undefined;
       },
     });
     return masked;
@@ -61,6 +62,7 @@ export function heldOutputsPass(input: {
           servesHeldOutputs,
           onMaskServed: () => {
             readsMask = true;
+            return undefined;
           },
         }
       ),
