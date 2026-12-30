@@ -294,9 +294,9 @@ export function recordAttachedPolicies(
   resourceType: string,
   baseline: Bag,
   from: Bag,
-  declared: Bag
+  templates: readonly Bag[]
 ): void {
-  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || hasHiddenPolicy([declared, baseline, from]))
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || hasHiddenPolicy([...templates, baseline, from]))
     return;
   const known = definedPolicyNames([baseline]);
   const lost = new Set(

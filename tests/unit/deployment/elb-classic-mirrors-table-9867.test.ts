@@ -48,8 +48,9 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
+import { unsentKeys } from '../../../src/deployment/unsent-baseline.js';
 import {
-  type Bag, type Live, PP, app, apply, attach, converge, deploy, detach, http, https, providerOf, read,
+  type Bag, type Live, ELB, PP, app, apply, attach, converge, deploy, detach, http, https, providerOf, read,
   record, recordOf, rollBack, ssl, sticky,
 } from './_classic-elb-9867.js';
 
@@ -194,6 +195,32 @@ describe('a hidden policy setting leaves every writer as it was', () => {
     }
   });
 
+  const LB_COOKIES = [[], [sticky('st7', [])], [sticky('st7', ['8081'])], [sticky('st8', ['8081'])]];
+  const MOVES = LB_COOKIES.flatMap((_from, from) => LB_COOKIES.flatMap((_to, to) => (from === to ? [] : [[from, to] as const])));
+  it.each(BASELINES)('a plain LB cookie policy added, removed, renamed or moved beside it, baseline: %s', async (baseline) => {
+    for (const hidden of Object.values(HIDDEN)) {
+      for (const [from, to] of MOVES) {
+        for (const how of ['nothing', 'edited', 'detached'] as const) {
+          for (const writer of ['deploy', 'deploy after a killed one', 'rollback']) {
+            const of = (cookies: Bag[], value: string): Bag => ({ Listeners: [http(), http('8081')], Policies: [app('a', ['80'], value), ...cookies] });
+            const [before, after] = [of(LB_COOKIES[from]!, hidden), of(LB_COOKIES[to]!, hidden)];
+            const was = apply(undefined, {}, of(LB_COOKIES[from]!, VALUE));
+            const listed = recorded(read(was), hidden);
+            const observed = { 'as AWS lists it': listed, none: undefined, 'left by an earlier cdkd': withoutPolicy(listed, before), 'with every value in the open': read(was) }[baseline];
+            const live = writer === 'rollback' ? was : apply(was, of(LB_COOKIES[from]!, VALUE), of(LB_COOKIES[to]!, VALUE));
+            changeOutside(live, how);
+            const results = [];
+            for (const on of [true, false]) {
+              rule.on = on;
+              results.push(await WRITERS[writer]!({ before, after, live, state: record(before, observed) }));
+            }
+            expect(results[0], `${hidden} ${from}-${to} ${how} ${writer}`).toEqual(results[1]);
+          }
+        }
+      }
+    }
+  });
+
   // The template is comparable again, and what the write started from is not.
   const DROPS = CELLS.filter(([, writer]) => ['deploy', 'deploy after a killed one', 'rollback'].includes(writer));
   it.each(DROPS)('%s, %s to a plain setting or none adds no false report and hides no detach, baseline: %s, marked: %s', async (place, writer, baseline, isMarked) => {
@@ -221,6 +248,17 @@ describe('a hidden policy setting leaves every writer as it was', () => {
       }
     }
   });
+});
+
+// "Off" cannot show this one: without the check, the lists are kept on both sides.
+it.each(Object.keys(PLACES))('the undeclared policy lists are kept only without a hidden setting: %s', (place) => {
+  const lists = (now: string, was: string): string[] =>
+    [...unsentKeys(ELB, PLACES[place]!(was), PLACES[place]!(now))].filter((key) => key.endsWith('CookieStickinessPolicy') && PLACES[place]!(now)[key] === undefined);
+  expect(lists(VALUE, VALUE)).not.toEqual([]);
+  for (const hidden of Object.values(HIDDEN)) {
+    expect(lists(hidden, hidden)).toEqual([]);
+    expect(lists(VALUE, hidden)).toEqual([]);
+  }
 });
 
 describe('a comparable policy setting is reported only where somebody changed it', () => {

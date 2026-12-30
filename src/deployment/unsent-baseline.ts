@@ -16,6 +16,7 @@ import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../provisioning/cloud-control/elb-classic-held-before.js';
+import { hasHiddenPolicy } from '../provisioning/cloud-control/elb-classic-mirrors.js';
 import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
 import {
   mirroredTopLevelValues,
@@ -60,13 +61,19 @@ const POLICY_LIST_KEYS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The undeclared keys to keep. AWS may move any other with a value the write sent. */
-export function keptUndeclaredKeys(resourceType: string, declared: Bag | undefined): string[] {
+export function keptUndeclaredKeys(
+  resourceType: string,
+  declared: Bag | undefined,
+  before: Bag = {}
+): string[] {
   return [
     ...undeclaredGrantDriftKeys(resourceType, declared),
     ...undeclaredEmptyComparedDriftKeys(resourceType),
     ...Object.keys(propertyScrutinies(resourceType)),
     ...ACCESS_KEYS,
-    ...(hasOwnKey(POLICY_LIST_KEYS, resourceType) ? POLICY_LIST_KEYS[resourceType]! : []),
+    ...(hasOwnKey(POLICY_LIST_KEYS, resourceType) && !hasHiddenPolicy([declared ?? {}, before])
+      ? POLICY_LIST_KEYS[resourceType]!
+      : []),
   ].filter((key) => !hasOwnKey(declared ?? {}, key));
 }
 
@@ -83,7 +90,7 @@ export function unsentKeys(
   const unsent = Object.keys(after).filter(
     (key) => hasOwnKey(before, key) && at(before, key) === at(after, key)
   );
-  const undeclared = keptUndeclaredKeys(resourceType, after).filter(
+  const undeclared = keptUndeclaredKeys(resourceType, after, before).filter(
     (key) => !hasOwnKey(before, key)
   );
   return new Set([...unsent, ...undeclared]);
@@ -336,7 +343,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     if (hasOwnKey(unsent, key)) setOwn(baseline, key, structuredClone(unsent[key]));
     else delete baseline[key];
   }
-  recordMirrorSources(resourceType, baseline, [...kept], unsent, template);
+  recordMirrorSources(resourceType, baseline, [...kept], unsent, [template, ...sentFrom]);
   if (byTemplate.size === 0) {
     return { baseline, seeded: [...kept].sort(), unseeded: [], compared: true };
   }

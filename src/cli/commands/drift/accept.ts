@@ -331,7 +331,7 @@ export async function runAccept(
           newBaseline,
           accepted.map(changeAddress),
           outcome.awsProperties,
-          existing.properties
+          [existing.properties]
         );
         if (outcome.withheld?.startsBaseline) {
           onlySiblingMembers = true;

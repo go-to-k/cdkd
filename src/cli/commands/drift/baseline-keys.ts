@@ -561,9 +561,9 @@ export function recordMirrorSources(
   baseline: Record<string, unknown>,
   kept: readonly (string | readonly string[])[],
   from: Record<string, unknown>,
-  declared: Record<string, unknown> = {}
+  templates: readonly Record<string, unknown>[] = []
 ): void {
-  if (kept.length > 0) recordAttachedPolicies(resourceType, baseline, from, declared);
+  if (kept.length > 0) recordAttachedPolicies(resourceType, baseline, from, templates);
   if (!hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return;
   for (const [parent, members] of Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!)) {
     for (const [member, source] of Object.entries(members)) {
