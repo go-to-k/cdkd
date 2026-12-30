@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
+import { holdsMaskLeaf } from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
   awaitInFlightSibling,
   getStackRecords,
@@ -178,9 +179,19 @@ export function sharedSlot(
   const holding = otherSurvivingRecordsOfType(resourceType, logicalId).filter(
     ([, record]) => record.physicalId === physicalId && sameSlot(record)
   );
+  return slotAmong(holding, deletedProperties);
+}
+
+/** For a type whose physical id does not spell the slot whole: the caller finds who holds it. */
+export function slotAmong(
+  holding: ReadonlyArray<readonly [string, ResourceState]>,
+  deletedProperties: Record<string, unknown> | undefined
+): SharedSlot {
   if (holding.length === 0) return { kind: 'delete' };
   const deleted = comparableBag(deletedProperties ?? {});
   for (const [holder, record] of holding) {
+    // Two masks do not show that two values are equal.
+    if (holdsMaskLeaf(record.properties)) continue;
     if (isDeepStrictEqual(comparableBag(record.properties ?? {}), deleted)) {
       return { kind: 'leave', holder };
     }

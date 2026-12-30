@@ -858,7 +858,7 @@ the stack names is refused at create, as CloudFormation refuses it (issue
 [#9709](https://github.com/go-to-k/cdkd/issues/9709)).
 
 A deploy's or a rollback's delete of a type this table names (not the "any type"
-row) also counts the records of the other stacks of the nested tree
+row) or of a Route 53 record also counts the records of the other stacks of the nested tree
 (`src/deployment/stack-tree-records.ts`), so a construct can move between a stack
 and its nested stack. A stack that did not run in the deploy may hold a record
 from an interrupted one, so its saved state is read. `cdkd destroy` removes the

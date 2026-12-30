@@ -13781,9 +13781,11 @@
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
+        "route53-record-takeover",
         "sdk-unmodelled-nested-route",
         "tags-propagation",
         "throttle-wide-dag",
@@ -13811,6 +13813,9 @@
         "migrate-from-cfn": [
           "l1"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "rollback-observed-baseline-refresh": [
           "l2"
         ],
@@ -13818,6 +13823,9 @@
           "l2"
         ],
         "route53-drift-import": [
+          "l2"
+        ],
+        "route53-record-takeover": [
           "l2"
         ],
         "sdk-unmodelled-nested-route": [
@@ -13841,9 +13849,11 @@
       "integs": [
         "cc-write-only-reapplied-inputs",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
+        "route53-record-takeover",
         "throttle-wide-dag"
       ],
       "signals": {
@@ -13855,6 +13865,9 @@
           "l1",
           "literal"
         ],
+        "nested-stack-move-holder": [
+          "l2"
+        ],
         "rollback-observed-baseline-refresh": [
           "l2"
         ],
@@ -13863,6 +13876,9 @@
           "l2"
         ],
         "route53-drift-import": [
+          "l2"
+        ],
+        "route53-record-takeover": [
           "l2"
         ],
         "throttle-wide-dag": [
@@ -13875,7 +13891,8 @@
       "integs": [
         "drift-no-snapshot-spellings",
         "route53",
-        "route53-drift-import"
+        "route53-drift-import",
+        "route53-record-takeover"
       ],
       "signals": {
         "drift-no-snapshot-spellings": [
@@ -13885,6 +13902,9 @@
           "l1"
         ],
         "route53-drift-import": [
+          "l1"
+        ],
+        "route53-record-takeover": [
           "l1"
         ]
       }
@@ -15314,6 +15334,7 @@
         "rollback-stacked-renames",
         "rollback-stacked-updates",
         "route53",
+        "route53-record-takeover",
         "s3-analytics-inventory",
         "s3-event-notification",
         "s3-lifecycle",
@@ -15913,6 +15934,9 @@
           "l1"
         ],
         "route53": [
+          "l1"
+        ],
+        "route53-record-takeover": [
           "l1"
         ],
         "s3-analytics-inventory": [

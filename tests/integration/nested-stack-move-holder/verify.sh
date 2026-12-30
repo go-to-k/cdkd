@@ -25,10 +25,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../cr-log-groups.sh
 
 STACK="CdkdNestedMoveHolderExample"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+ZONE_NAME="cdkd-nested-move.internal."
 Q=(--region "${REGION}" --output text)
 
 words() { tr '\t' '\n' | sed '/^$/d;/^None$/d' | sort | paste -sd' ' -; }
@@ -48,6 +50,12 @@ live() {
     --query 'Attributes.Policy' | node -e '
 const text = require("fs").readFileSync(0, "utf8").trim();
 console.log(text === "None" ? "none" : JSON.parse(text).Statement.map((s) => s.Sid).join(" "));')"
+  echo "record: $(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE}" --output text \
+    --query "ResourceRecordSets[?Type=='TXT'].ResourceRecords[0].Value" | tr -d '"')"
+}
+zone_id() {
+  aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" --max-items 1 --output text \
+    --query "HostedZones[?Name=='${ZONE_NAME}'].Id"
 }
 holder() { # prints the stacks whose state records the moved objects, one per object
   local name key out
@@ -58,7 +66,7 @@ holder() { # prints the stacks whose state records the moved objects, one per ob
     node -e '
 const s = JSON.parse(process.argv[2]);
 for (const id of Object.keys(s.resources)) {
-  if (/^(Association|Dhcp|Entry|Member|QueuePolicy)/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
+  if (/^(Association|Dhcp|Entry|Member|QueuePolicy|Record)([0-9A-F]{8})?$/.test(id)) console.log(`${process.argv[1]}/${id.replace(/[0-9A-F]{8}$/, "")}`);
 }' "${name#"${STACK}"}" "${out}"
   done | sort | paste -sd' ' -
 }
@@ -70,7 +78,7 @@ state_key() { # usage: state_key <record name>; CDK appends hashes to a nested s
 }
 assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
   local got want at
-  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\ndhcp: moved.internal\nmembers: %s-user\nqueue policy: moved' "${STACK}")"
+  want="$(printf 'associations: 1\nentries: 10.0.0.0/8\ndhcp: moved.internal\nmembers: %s-user\nqueue policy: moved\nrecord: one' "${STACK}")"
   got="$(live)"
   if [ "${got}" != "${want}" ]; then
     echo "FAIL: $1: AWS does not hold what the template declares" >&2
@@ -78,12 +86,12 @@ assert_live() { # usage: assert_live <phase> <holder: "", "~One" or "~Two">
     exit 1
   fi
   at="$(holder)"
-  want="$2/Association $2/Dhcp $2/Entry $2/Member $2/QueuePolicy"
+  want="$2/Association $2/Dhcp $2/Entry $2/Member $2/QueuePolicy $2/Record"
   if [ "${at}" != "${want}" ]; then
     echo "FAIL: $1: state records '${at}', expected '${want}'" >&2
     exit 1
   fi
-  echo "    $1: AWS holds all five objects, recorded once in '${STACK}$2'"
+  echo "    $1: AWS holds all six objects, recorded once in '${STACK}$2'"
 }
 deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
   local place="$1"
@@ -91,7 +99,7 @@ deploy() { # usage: [CDKD_TEST_UPDATE=<modes>] deploy <parent|One|Two> [flags]
   CDKD_TEST_PLACE="${place}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
-deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after it created all five
+deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after it created all six
   local rc=0 id out plain
   out="$(CDKD_TEST_UPDATE=fail deploy "$@" 2>&1)" || rc=$?
   echo "${out}"
@@ -100,7 +108,7 @@ deploy_fails() { # usage: deploy_fails <parent|One|Two> [flags]; it fails after 
     exit 1
   fi
   plain="$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"${out}")"
-  for id in Association Dhcp Entry Member QueuePolicy; do
+  for id in Association Dhcp Entry Member QueuePolicy Record; do
     if ! grep -qE " ${id} \\(AWS::[A-Za-z0-9:]+\\) created" <<<"${plain}"; then
       echo "FAIL: ${id} was not created before the failure" >&2
       exit 1
@@ -127,6 +135,14 @@ cleanup() {
   for x in One Two; do
     aws sns delete-topic --region "${REGION}" --topic-arn "arn:aws:sns:${REGION}:${v}:${STACK}-${x}" >/dev/null 2>&1
   done
+  sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
+  v="$(zone_id 2>/dev/null)"
+  if [ -n "${v}" ] && [ "${v}" != "None" ]; then
+    x="$(aws route53 list-resource-record-sets --hosted-zone-id "${v}" --output json 2>/dev/null \
+      | jq -c '{Changes: [.ResourceRecordSets[] | select(.Type == "TXT") | {Action: "DELETE", ResourceRecordSet: .}]}')"
+    aws route53 change-resource-record-sets --hosted-zone-id "${v}" --change-batch "${x}" >/dev/null 2>&1
+    aws route53 delete-hosted-zone --id "${v}" >/dev/null 2>&1
+  fi
   v="$(by_name describe-vpcs 'Vpcs[0].VpcId' vpc 2>/dev/null)"
   if [ -n "${v}" ] && [ "${v}" != "None" ]; then
     for x in $(aws ec2 describe-subnets "${Q[@]}" --filters "Name=vpc-id,Values=${v}" --query 'Subnets[].SubnetId' 2>/dev/null); do
@@ -155,12 +171,13 @@ cleanup
 set -eu
 [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
 
-echo "==> Phase 1: the parent declares the five objects"
+echo "==> Phase 1: the parent declares the six objects"
 deploy parent
 TABLE="$(by_name describe-route-tables 'RouteTables[0].RouteTableId' table)"
 ACL="$(by_name describe-network-acls 'NetworkAcls[0].NetworkAclId' acl)"
 VPC="$(by_name describe-vpcs 'Vpcs[0].VpcId' vpc)"
 QUEUE="$(aws sqs get-queue-url "${Q[@]}" --queue-name "${STACK}-queue" --query QueueUrl)"
+ZONE="$(zone_id)"
 assert_live "phase 1" ""
 
 echo "==> Phase 2: they move into a nested stack"
@@ -185,7 +202,7 @@ assert_live "phase 6" ""
 
 echo "==> Phase 7: the same deploy stops half-way (--no-rollback), and the next one finishes it"
 deploy_fails One --no-rollback
-if [ "$(holder | wc -w | tr -d ' ')" != 10 ]; then
+if [ "$(holder | wc -w | tr -d ' ')" != 12 ]; then
   echo "FAIL: phase 7: the stopped deploy did not leave a record of each object in both stacks" >&2
   exit 1
 fi
@@ -202,9 +219,11 @@ for name in "${STACK}" "${STACK}~One" "${STACK}~Two"; do
   fi
 done
 assert_gone "the VPC is left" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
+assert_gone "the hosted zone is left" aws route53 get-hosted-zone --id "${ZONE}"
 assert_gone "the group is left" aws iam get-group --group-name "${STACK}-group"
 assert_gone "the user is left" aws iam get-user --user-name "${STACK}-user"
 assert_gone "the queue is left" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-queue"
 
+sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 trap - EXIT INT TERM
 echo "[verify] PASS — objects that move between a stack and its nested stacks (#9720), all 8 phases passed"

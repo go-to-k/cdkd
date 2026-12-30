@@ -43,15 +43,19 @@ const PARENT_SLOT_TYPE_NAMES = [
   'AWS::WAFv2::WebACLAssociation',
 ];
 
+/**
+ * Records with an equal id can name two resources: the id omits `SetIdentifier`. Their provider asks
+ * who declares the record.
+ */
+export const ID_NOT_WHOLE_TYPES: ReadonlySet<string> = new Set([
+  'AWS::Route53::RecordSet',
+  'AWS::Route53::RecordSetGroup',
+]);
+
 /** Types whose object another stack of the nested tree can name as well. */
 export const TREE_SHARED_TYPES: ReadonlySet<string> = new Set([
   ...PROVIDER_SETTLED_SHARED_TYPES,
   ...SAME_ID_ON_CREATE_TYPES,
   ...PARENT_SLOT_TYPE_NAMES,
-]);
-
-/** Records with an equal id can name two resources: the id omits `SetIdentifier`. */
-export const ID_NOT_WHOLE_TYPES: ReadonlySet<string> = new Set([
-  'AWS::Route53::RecordSet',
-  'AWS::Route53::RecordSetGroup',
+  ...ID_NOT_WHOLE_TYPES,
 ]);

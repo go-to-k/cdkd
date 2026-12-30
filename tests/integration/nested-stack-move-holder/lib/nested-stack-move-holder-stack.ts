@@ -1,12 +1,13 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * `CDKD_TEST_PLACE` is the stack that declares the five objects: `parent`, or the nested stack
+ * `CDKD_TEST_PLACE` is the stack that declares the six objects: `parent`, or the nested stack
  * `One` or `Two`. `CDKD_TEST_UPDATE=fail` adds a resource that fails after them, `flat` drops both
  * nested stacks.
  */
@@ -41,6 +42,12 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
     const user = new iam.CfnUser(this, 'User', { userName: `${id}-user` });
     const queue = new sqs.CfnQueue(this, 'Queue', { queueName: `${id}-queue` });
 
+    const zoneName = 'cdkd-nested-move.internal';
+    const cfnZone = new route53.CfnHostedZone(this, 'Zone', {
+      name: zoneName,
+      vpcs: [{ vpcId: vpc.ref, vpcRegion: this.region }],
+    });
+
     const stacks: Record<string, cdk.Stack> = { parent: this };
     if (!modes.includes('flat')) {
       for (const name of ['One', 'Two']) {
@@ -50,7 +57,7 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
     }
 
     const home = stacks[place]!;
-    const moved = [
+    const moved: cdk.CfnResource[] = [
       new ec2.CfnSubnetRouteTableAssociation(home, 'Association', {
         subnetId: subnet.ref,
         routeTableId: table.ref,
@@ -86,6 +93,20 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
         },
       }),
     ];
+
+    // deleteExisting deletes the live record before this construct creates its own.
+    const record = new route53.TxtRecord(home, 'Record', {
+      zone: route53.HostedZone.fromHostedZoneAttributes(home, 'ZoneRef', {
+        hostedZoneId: cfnZone.ref,
+        zoneName,
+      }),
+      recordName: 'moved',
+      values: ['one'],
+      ttl: cdk.Duration.seconds(60),
+      deleteExisting: true,
+    });
+    moved.push(record.node.defaultChild as route53.CfnRecordSet);
+    (record.node.defaultChild as route53.CfnRecordSet).overrideLogicalId('Record');
 
     if (modes.includes('fail')) {
       // Out of range, so AWS refuses it.

@@ -773,12 +773,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     isInterrupted: () => interrupted,
                     ...cleanup,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
-                    onRolledBackCreate: (create: RolledBackCreate) =>
-                      rolledBackCreates.push(create),
+                    onRolledBackCreate: (op: RolledBackCreate) => rolledBackCreates.push(op),
                     inlinePolicyWriters,
                     revisionMoves,
                     ...journalStamps(journal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
+                    orphanLogicalIds,
                   };
                   if (failedToReplay.length > 0) {
                     const failedResult = await firstFailedOpPass(
