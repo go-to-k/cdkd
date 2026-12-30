@@ -152,6 +152,20 @@ export function newerReaderHit(args: {
   for (const [id, record] of Object.entries(stateResources)) {
     if (stringDependencies(record.dependencies).some((dep) => named.has(dep))) sending.add(id);
   }
+  // A held drop of a record that reads an id a replacement's op moves still repoints it to the
+  // copy the rollback keeps (#9838): a change under an `--orphan` reader, which no hold stops.
+  const moved = new Set([
+    ...operations
+      .filter((op) => op.wasReplaced === true || isReplacementOp(op))
+      .map((op) => op.logicalId),
+    ...args.failedOperations
+      .filter((op) => op.replacedPhysicalId !== undefined)
+      .map((op) => op.logicalId),
+  ]);
+  const repointed = (id: string): boolean =>
+    stringDependencies(stateResources[id]?.dependencies).some(
+      (dep) => dep !== id && moved.has(dep)
+    );
   // A copy a template's policy kept, which no deploy or destroy will touch again, reads by id
   // whatever this segment's ops would move or change: none of it may change here. Unknown reads
   // may be any.
@@ -175,7 +189,7 @@ export function newerReaderHit(args: {
       held !== undefined &&
       stringDependencies(stateResources[id]?.dependencies).every((dep) => {
         const act = acting.get(dep);
-        return act === undefined || (act === 'drop' && held.has(dep));
+        return act === undefined || (act === 'drop' && held.has(dep) && !repointed(dep));
       })
     );
   };

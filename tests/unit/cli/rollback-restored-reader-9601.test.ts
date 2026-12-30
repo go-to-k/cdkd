@@ -96,7 +96,7 @@ describe('restoredByReplay', () => {
 /**
  * Up to three segments newer than the oldest. Each has an op on T or none, or a failed one, and its
  * rollback puts T back or leaves it. T is left for the oldest when the oldest op on T was not
- * undone, or a failed one is newer than the undoing.
+ * undone, or any failed one was left as AWS holds it (#9838).
  */
 const outcomes = ['none', 'restored', 'left', 'failed'] as const;
 type Outcome = (typeof outcomes)[number];
@@ -113,10 +113,8 @@ const segmentOf = (o: Outcome): RollbackJournalSegment =>
     }),
   });
 const leftFor = (run: readonly Outcome[]): string[] => {
-  const written = run.filter((o) => o !== 'none');
-  const oldestOp = written.findIndex((o) => o !== 'failed');
-  if (oldestOp < 0) return [];
-  return written[oldestOp] === 'left' || written.slice(oldestOp).includes('failed') ? ['T'] : [];
+  if (run.includes('failed')) return ['T'];
+  return run.find((o) => o !== 'none') === 'left' ? ['T'] : [];
 };
 
 describe('the ids left for the oldest segment', () => {
@@ -137,11 +135,7 @@ describe('the ids left for the oldest segment', () => {
       for (let s = run.length; s > 0; s--) {
         carrySupersededIds(segments[s]!, segments[s - 1], run[s - 1] === 'restored' ? proof() : {});
       }
-      // A failed update leaves no id behind once its segment is popped; its marks are on the record.
-      const marked = { T: rec('now', { unsettledProperties: ['TopicArn'] }) };
-      const now = left(segments[0]!, run.includes('failed') ? marked : NOW);
-      expect(now).toEqual(expect.arrayContaining(leftFor(run)));
-      if (!run.includes('failed')) expect(now).toEqual(leftFor(run));
+      expect(left(segments[0]!)).toEqual(leftFor(run));
     }
   );
 
@@ -155,7 +149,6 @@ describe('the ids left for the oldest segment', () => {
       })),
     ];
     expect([...newerJournalIds(segments, segments[0]!, NOW)]).toEqual(leftFor(run));
-    if (run.includes('failed')) return;
     for (let s = run.length; s > 0; s--) carrySupersededIds(segments[s]!, segments[s - 1]);
     expect(left(segments[0]!)).toEqual(leftFor(run));
   });

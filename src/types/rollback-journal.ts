@@ -78,6 +78,12 @@ export interface RollbackJournalSegment {
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
   /**
+   * The ids a removed newer segment's failed op left as AWS holds them (no `--revert-failed`):
+   * AWS may hold part of that deploy's update, whatever the record says (#9838). Carried like
+   * `supersededLogicalIds`; an older cdkd ignores it.
+   */
+  failedNewerIds?: string[];
+  /**
    * Those of `supersededLogicalIds` whose record the removed segment's rollback proved it put back,
    * so it reads nothing the newer deploy left. Absent = none proven.
    */
@@ -689,15 +695,17 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         refuseMalformedOperation(shownStack, `segments[${s}].failedOperations[${i}]`, op)
       );
     }
-    const superseded = seg['supersededLogicalIds'];
-    if (
-      superseded !== undefined &&
-      (!Array.isArray(superseded) || !superseded.every((id: unknown) => typeof id === 'string'))
-    ) {
-      refuseMalformed(
-        shownStack,
-        `segments[${s}].supersededLogicalIds must be an array of strings when present.`
-      );
+    for (const field of ['supersededLogicalIds', 'failedNewerIds'] as const) {
+      const ids = seg[field];
+      if (
+        ids !== undefined &&
+        (!Array.isArray(ids) || !ids.every((id: unknown) => typeof id === 'string'))
+      ) {
+        refuseMalformed(
+          shownStack,
+          `segments[${s}].${field} must be an array of strings when present.`
+        );
+      }
     }
     for (const field of ['restoredRecords', 'ownRestoredRecords'] as const) {
       const bag = seg[field];

@@ -104,7 +104,10 @@ export function stillRestored(
  * record is still the one that was put back: any later writer may have changed it.
  */
 export function newerIdsOf(
-  segment: Pick<RollbackJournalSegment, 'supersededLogicalIds' | 'restoredRecords'>,
+  segment: Pick<
+    RollbackJournalSegment,
+    'supersededLogicalIds' | 'restoredRecords' | 'failedNewerIds'
+  >,
   newer: NewerLeft,
   records: Records
 ): Set<string> {
@@ -113,6 +116,9 @@ export function newerIdsOf(
   const now = stillRestored(newer.restored, records);
   return new Set([
     ...newer.ids,
+    // A failed update left as AWS holds it is a newer deploy's record, whatever state says.
+    ...newer.failed,
+    ...(segment.failedNewerIds ?? []),
     ...Object.keys(newer.restored).filter((id) => !Object.hasOwn(now, id)),
     ...(segment.supersededLogicalIds ?? []).filter((id) => !proven(id)),
   ]);
@@ -120,13 +126,17 @@ export function newerIdsOf(
 
 /** What `segment`, whose own newer ids are `newerIds`, leaves for the next older one. */
 export function newerIdsLeftBy(
-  segment: Pick<RollbackJournalSegment, 'operations' | 'failedOperations' | 'restoredRecords'>,
+  segment: Pick<
+    RollbackJournalSegment,
+    'operations' | 'failedOperations' | 'restoredRecords' | 'failedNewerIds'
+  >,
   newerIds: ReadonlySet<string>,
   newer: NewerLeft,
   restored: RestoredRecords
 ): NewerLeft {
   const failed = new Set([
     ...newer.failed,
+    ...(segment.failedNewerIds ?? []),
     ...(segment.failedOperations ?? []).map((op) => op.logicalId),
   ]);
   const ids = new Set([...newerIds, ...segment.operations.map((op) => op.logicalId)]);

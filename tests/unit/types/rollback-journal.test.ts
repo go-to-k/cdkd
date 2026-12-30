@@ -1079,6 +1079,18 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     );
   });
 
+  // #9838: the ids a removed newer segment's failed op left as AWS holds them.
+  it('round-trips failedNewerIds, and refuses one that is not an array of strings', () => {
+    expect(parseRollbackJournal(body({ failedNewerIds: ['Sub'] }), 'S').segments[0]).toMatchObject({
+      failedNewerIds: ['Sub'],
+    });
+    for (const value of ['Sub', ['Sub', 7]]) {
+      expect(() => parseRollbackJournal(body({ failedNewerIds: value }), 'S')).toThrow(
+        /segments\[0\]\.failedNewerIds must be an array of strings when present/
+      );
+    }
+  });
+
   // go-to-k/cdkd#4523: the resources `cdkd import` adopted after the segment.
   it('round-trips importedResources', () => {
     const marks = [{ logicalId: 'Bucket', physicalId: 'my-bucket', resourceType: 'AWS::S3::Bucket' }];

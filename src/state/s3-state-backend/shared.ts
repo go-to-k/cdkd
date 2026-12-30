@@ -191,6 +191,12 @@ export function carrySupersededIds(
     ...removed.operations.map((op) => op.logicalId),
     ...(removed.supersededLogicalIds ?? []),
   ]);
+  const failed = new Set([
+    ...(older.failedNewerIds ?? []),
+    ...(removed.failedNewerIds ?? []),
+    ...(removed.failedOperations ?? []).map((op) => op.logicalId),
+  ]);
+  if (failed.size > 0) older.failedNewerIds = [...failed];
   if (Object.keys(putBack).length > 0) older.restoredRecords = putBack;
   else delete older.restoredRecords;
   const deleted = { ...older.deletedNewCopies, ...removed.deletedNewCopies };
