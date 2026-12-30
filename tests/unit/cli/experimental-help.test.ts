@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import type { Command } from 'commander';
 import { buildProgram } from '../../../src/cli/program.js';
 
-/** go-to-k/cdkd#9861: `--help` marks what docs/public-contract.md lists as experimental. */
+/** `--help` marks what docs/public-contract.md lists as experimental. */
 const MARK = 'Experimental. ';
 
 function walk(cmd: Command, path: string[] = []): { path: string; cmd: Command }[] {
@@ -40,5 +40,10 @@ describe('experimental marks in --help', () => {
       expect(description.split('Experimental.').length - 1, path).toBe(1);
       expect(description.startsWith(MARK), path).toBe(true);
     }
+  });
+
+  it.each(['deploy', 'state list', 'local invoke'])('prints the option mark in %s --help', (path) => {
+    const { cmd } = all.find((c) => c.path === path)!;
+    expect(cmd.helpInformation()).toMatch(/--aws-emulator \[url\]\s+Experimental\. /);
   });
 });
