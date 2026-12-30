@@ -51,6 +51,24 @@ exports.handler = async (event) => {
     }
     return { PhysicalResourceId: 'pause' };
   }
+  if (event.ResourceProperties.Role === 'minted') {
+    // Every Create and Update makes a new object and answers its generated id.
+    if (event.RequestType === 'Delete') {
+      try {
+        await ssm.send(new DeleteParameterCommand({
+          Name: process.env.ROOT + '/minted/' + event.PhysicalResourceId,
+        }));
+      } catch (err) {
+        if (err.name !== 'ParameterNotFound') throw err;
+      }
+      return { PhysicalResourceId: event.PhysicalResourceId };
+    }
+    const id = 'minted-' + Math.random().toString(36).slice(2, 10);
+    await ssm.send(new PutParameterCommand({
+      Name: process.env.ROOT + '/minted/' + id, Value: 'empty', Type: 'String',
+    }));
+    return { PhysicalResourceId: id };
+  }
   if (event.ResourceProperties.Role === 'tail') return { PhysicalResourceId: 'tail' };
   if (event.ResourceProperties.Role === 'holder') {
     // Its id moves with Name; its Delete fails while block-holder-delete is set.
@@ -161,6 +179,8 @@ exports.handler = async (event) => {
       'leftover-base': 2,
       'leftover-leaf': 2,
       'leftover-keeper': 2,
+      'reuse-away': 8,
+      'reuse-back': 2,
     };
     const version = versions[mode ?? ''] ?? 1;
     const gateFails = [
@@ -172,6 +192,8 @@ exports.handler = async (event) => {
       'holder-move',
       'leftover-leaf',
       'leftover-keeper',
+      'reuse-away',
+      'reuse-back',
     ].includes(mode ?? '');
     const res = new cdk.CustomResource(this, 'Res', {
       serviceToken: provider.serviceToken,
@@ -187,6 +209,7 @@ exports.handler = async (event) => {
         // A second failing deploy must change Gate again to fail it again.
         ...(mode === 'interrupt-new' && { Round: '2' }),
         ...(mode === 'leftover-keeper' && { Round: '3' }),
+        ...(mode === 'reuse-back' && { Round: '4' }),
       },
     });
     // Created by the deploy whose failed Reader update names it: the rollback must not delete it
@@ -205,6 +228,13 @@ exports.handler = async (event) => {
       resourceType: 'Custom::CdkdPhysidReader',
       properties: { Role: 'reader', Target: attempt?.ref ?? res.ref },
     });
+    // Its handler answers a new id on every Update, so a rollback that sends one loses the original.
+    const minted = new cdk.CustomResource(this, 'Minted', {
+      serviceToken: provider.serviceToken,
+      resourceType: 'Custom::CdkdPhysidMinted',
+      properties: { Role: 'minted', Plan: mode === 'rollback' ? 'b' : 'a' },
+    });
+    gate.node.addDependency(minted);
     gate.node.addDependency(res);
     gate.node.addDependency(reader);
     if (mode === 'holder-base' || mode === 'holder-move') {
@@ -255,8 +285,20 @@ exports.handler = async (event) => {
               : 'cdkd-integ-keeper-plain',
         },
       });
+      // Depends on Keeper, so its revert follows Keeper's and holds the rollback for the interrupt.
+      const anchor = new cdk.CustomResource(this, 'Anchor', {
+        serviceToken: provider.serviceToken,
+        resourceType: 'Custom::CdkdPhysidHolder',
+        properties: {
+          Role: 'holder',
+          Name: `${this.stackName}-anchor`,
+          Target: mode === 'leftover-keeper' ? 'moved' : 'base',
+        },
+      });
+      anchor.node.addDependency(keeper);
       gate.node.addDependency(leaf);
       gate.node.addDependency(keeper);
+      gate.node.addDependency(anchor);
     }
     if (mode === 'interrupt-new') {
       // Created by the newer failed deploy: Late reads Res's id and is left by `--orphan`; Pause,

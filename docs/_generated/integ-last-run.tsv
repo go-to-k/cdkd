@@ -176,16 +176,16 @@ cross-stack-export-in-use	2026-12-29T16:46:27Z	PASS	270	verify.sh	PR 9699 at b54
 cross-stack-references	2026-12-27T04:36:59Z	PASS	26	standard	PR 9463 at 62b4cf651: deploy+destroy ok, 0 errors, us-west-1 own bucket
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-29T20:50:14Z	PASS	889	verify.sh	PR 9728 at 812b148bf: rc ok, orph clean
-custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
+custom-resource-getatt-data	2026-12-29T19:26:53Z	PASS	461	verify.sh	PR 9729: rc ok, orph clean
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-answer	2026-12-26T18:48:50Z	PASS	65	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-noecho-nested	2026-12-28T01:43:06Z	PASS	2042	verify.sh	PR 9508 at e85ec00184: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-physid-replace	2026-12-28T18:56:36Z	PASS	457	verify.sh	rc ok, orph clean
+custom-resource-physid-replace	2026-12-29T22:36:43Z	PASS	912	verify.sh	PR 9729: rc ok, orph clean
 custom-resource-provider	2026-12-26T18:48:50Z	PASS	282	verify.sh	PR 9430; rc ok, orph clean
-custom-resource-resolved-secret	2026-12-26T18:48:50Z	PASS	505	verify.sh	PR 9430; rc ok, orph clean
-custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
+custom-resource-resolved-secret	2026-12-29T19:27:48Z	PASS	516	verify.sh	PR 9729: rc ok, orph clean
+custom-resource-service-token-change	2026-12-29T19:21:57Z	PASS	165	verify.sh	PR 9729: rc ok, orph clean
 customer-profiles-intent-definition	2026-12-29T12:48:47Z	PASS	185	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 data-pipeline	2026-11-29T12:58:04Z	PASS	72	standard	rc ok, orph clean; #7208 full sweep
@@ -544,7 +544,7 @@ nested-stack	2026-12-29T16:43:13Z	PASS	76	verify.sh	PR 9699 at b54647b20d: us-we
 nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-29T16:28:03Z	PASS	469	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
+nested-stack-rollback	2026-12-29T19:48:18Z	PASS	827	verify.sh	PR 9729: rc ok, orph clean
 nested-stack-secret	2026-12-29T16:24:13Z	PASS	239	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
 nested-stack-transform	2026-12-28T07:20:58Z	PASS	170	verify.sh	#9574 rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -647,7 +647,7 @@ retain-orphan-redeploy	2026-12-25T05:12:19Z	PASS	280	verify.sh	PR 9271 at ef5df7
 retain-orphan-secret	2026-12-26T19:38:30Z	PASS	105	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc ok, orph clean
-rollback-command	2026-12-29T15:45:00Z	PASS	622	verify.sh	rc ok, orph clean; PR #9689
+rollback-command	2026-12-29T20:07:15Z	PASS	1137	verify.sh	PR 9729: rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-deferred-old-gone	2026-12-28T10:54:32Z	PASS	973	verify.sh	PR 9544 at 23f0e42e0; rc ok, orph clean
 rollback-delete-first-failed-reader	2026-12-28T13:15:50Z	PASS	266	verify.sh	rc ok, orph clean, post-rebase #9589

@@ -73,6 +73,7 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/deploy-flow.ts#doDeployWithPrefetch#engine.withParentInfo(conditionVerdicts ? { ...newState, conditionVerdicts } : newState)`]:
     { kind: 'redacted', count: 1 },
   [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#engine.withParentInfo(refreshedState)`]: { kind: 'redacted', count: 1 },
+  [`${ENGINE}/deploy-flow/no-change.ts#stampJournal#engine.withParentInfo(stamped)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute.ts#executeDeploymentBody#engine.withParentInfo(preRollbackState)`]: { kind: 'redacted', count: 1 },
   [`${ENGINE}/execute.ts#savePartialState#engine.withParentInfo(partialState)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute.ts#persistStateAfterOutputFailure#engine.withParentInfo(buildState())`]: { kind: 'redacted', count: 2 },

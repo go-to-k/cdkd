@@ -78,6 +78,11 @@ const SITES: Record<string, Site & { count: number }> = {
     outputs: 'deploy-state',
     count: 1,
   },
+  // The stamp before a no-change delete (#9713): the loaded record's outputs.
+  'src/deployment/deploy-engine/deploy-flow/no-change.ts#stampJournal#stamped': {
+    outputs: 'deploy-state',
+    count: 2,
+  },
   // `postRollbackState()` and each step's save: `postRollbackStateOf`'s
   // `currentState.outputs`; the final save's fresh read is for its ETag.
   'src/deployment/deploy-engine/execute/rollback-after-failure.ts#rollbackFailedDeploy#postRollbackState()':

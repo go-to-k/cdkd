@@ -171,6 +171,14 @@ An update AWS refused outright changed nothing, so nothing is reverted. One
 whose answer never arrived (a dropped connection, a server error) may have, so
 it is.
 
+A custom resource whose handler answered its `Update` with a new physical ID goes
+back to its old one, and the handler is not called: the old object is still
+there, since cdkd deletes it only once a deploy succeeds. The new object gets
+its `Delete` once the rollback completes. CloudFormation does the same. After
+several failed deploys, an ID that an older one goes back to is kept until that
+one is rolled back too. The few cases where the handler does get an `Update` are
+listed under [Reversing a replacement](cli-rollback-internals.md#reversing-a-replacement).
+
 A custom resource whose handler failed its `Update`, or did not answer in time,
 gets another `Update` with the previous properties, as in CloudFormation;
 `OldResourceProperties` are those of the failed deploy. When the same deploy
