@@ -186,8 +186,6 @@ custom-resource-noecho-answer	2026-12-30T10:44:12Z	PASS	73	verify.sh	rc ok, orph
 custom-resource-noecho-nested	2026-12-30T05:46:26Z	PASS	1968	verify.sh	PR 9755 at 3cd700183c: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-30T08:31:41Z	PASS	441	verify.sh	rc ok, orph clean (VM, #9738)
-custom-resource-provider	2026-12-30T09:06:30Z	PASS	309	verify.sh	#9785 fix: rc ok, orph clean
-custom-resource-physid-replace	2026-12-29T22:36:43Z	PASS	912	verify.sh	PR 9729: rc ok, orph clean
 custom-resource-provider	2026-12-30T10:46:24Z	PASS	309	verify.sh	rc ok, orph clean; #9792
 custom-resource-resolved-secret	2026-12-29T19:27:48Z	PASS	516	verify.sh	PR 9729: rc ok, orph clean
 custom-resource-response-wait	2026-12-30T11:17:47Z	PASS	241	verify.sh	rc ok, orph clean; #9809
