@@ -96,12 +96,12 @@ describe('an update of a listener with an OIDC action', () => {
   }
 
   it.each([{ ClientId: 'other' }, { Issuer: 'https://other.example.com' }])(
-    'keeps the stored secret of another client (%j) on a deploy only',
+    'keeps the stored secret across a client change (%j), unless a revert reads the change from AWS',
     async (other) => {
       for (const [route, context] of routes) {
         mockSend.mockClear();
         await new ELBv2Provider().update('L', LISTENER_ARN, LISTENER, listener({}), listener(other), context);
-        expect(sentOidc()['UseExistingClientSecret'], route).toBe(route === 'a deploy' ? true : undefined);
+        expect(sentOidc()['UseExistingClientSecret'], route).toBe(route === 'a drift --revert' ? undefined : true);
       }
     }
   );

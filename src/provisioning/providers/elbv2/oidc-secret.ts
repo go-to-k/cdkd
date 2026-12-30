@@ -46,17 +46,22 @@ export function keepingStoredOidcSecret<T>(action: T): T {
 /**
  * Whether the secret AWS holds now is the one `action` goes with. A rollback or revert that kept
  * another client's would report success and break sign-in; sent as it is, AWS refuses it.
+ * An update that changed the client but set no secret left the one from before.
  */
-export function storedOidcSecretIsFor(action: unknown, liveActions: unknown): boolean {
+export function storedOidcSecretIsFor(
+  action: unknown,
+  previousActions: unknown,
+  previousIsRead: boolean
+): boolean {
   const wanted = isBag(action) ? action['AuthenticateOidcConfig'] : undefined;
-  if (!isBag(wanted) || !Array.isArray(liveActions)) return false;
-  return liveActions.some((live) => {
-    const held = isBag(live) ? live['AuthenticateOidcConfig'] : undefined;
+  if (!isBag(wanted) || !Array.isArray(previousActions)) return false;
+  return previousActions.some((previous) => {
+    const held = isBag(previous) ? previous['AuthenticateOidcConfig'] : undefined;
     return (
       isBag(held) &&
       held['ClientSecret'] === undefined &&
-      held['Issuer'] === wanted['Issuer'] &&
-      held['ClientId'] === wanted['ClientId']
+      (!previousIsRead ||
+        (held['Issuer'] === wanted['Issuer'] && held['ClientId'] === wanted['ClientId']))
     );
   });
 }

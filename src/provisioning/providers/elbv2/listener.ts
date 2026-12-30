@@ -419,7 +419,7 @@ export async function updateListener(
     const defaultActions = this.convertActions(
       (properties['DefaultActions'] as Array<Record<string, unknown>> | undefined)?.map((action) =>
         (context?.replayingState === true || fromReadback) &&
-        !storedOidcSecretIsFor(action, previousProperties['DefaultActions'])
+        !storedOidcSecretIsFor(action, previousProperties['DefaultActions'], fromReadback)
           ? action
           : keepingStoredOidcSecret(action)
       )
