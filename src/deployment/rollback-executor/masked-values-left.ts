@@ -153,7 +153,7 @@ function withLeft(
     kept.add(op);
     ctx.logger.warn(
       safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} ${what} for ${named(sendable)}: ${because} ` +
-        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName.split('~')[0]!), '`')} sends the value your app then gives, or names the source it needs.`
+        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName.split('~')[0]!), '`')} sends the value your app then gives. If another stack gives it, deploy that stack together with this one.`
     );
   }
   if (others.length > 0) {

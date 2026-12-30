@@ -319,9 +319,13 @@ nested stack whose own `NoEcho` default holds a reference runs on every deploy.
   - The rollback names a resource when its record shows that it keeps, or may
     keep, what the failed deploy sent.
   - If cdkd can tell that the value came from another stack or a parameter and
-    was replaced, the next `cdkd deploy` sends what your app then gives.
-  - If the value comes from a nested stack or a custom resource, it is sent
-    again by a deploy that updates that source. The rollback names it.
+    was replaced, the next `cdkd deploy` sends what your app then gives. For a
+    value of another stack, deploy that stack together with this one. Until
+    then each deploy names the property and leaves it as it is.
+  - If the value comes from a nested stack, the next `cdkd deploy` runs that
+    stack again and sends the value, where that run can give it.
+  - If the value comes from a custom resource, it is sent again by a deploy
+    that updates the custom resource. The rollback names it.
   - If a public part of the same property changed too, or the update itself
     failed, cdkd cannot tell whether the value moved. Check it in AWS.
   - The record does not show that another stack now hands over another value.
