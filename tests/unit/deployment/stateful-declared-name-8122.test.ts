@@ -394,7 +394,7 @@ describe('a name the schema requires is never advised to be removed (#8875)', ()
       : 'change or remove it as well';
 
   it.each([
-    ['AWS::RDS::DBClusterEndpoint', 'DBClusterEndpointIdentifier', 'change it as well'],
+    ['AWS::Wisdom::KnowledgeBase', 'Name', 'change it as well'],
     ['AWS::DynamoDB::Table', 'TableName', 'change or remove it as well'],
   ])('--replace-resource on %s', (resourceType, property, expected) => {
     const Properties = { [property]: 'kept' };

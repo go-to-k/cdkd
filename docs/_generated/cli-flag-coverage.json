@@ -848,7 +848,6 @@
     {
       "flag": "--force-stateful-recreation",
       "integs": [
-        "acm-certificate",
         "api-gateway-retained-references",
         "appconfig",
         "backup",
@@ -925,7 +924,6 @@
         "healthimaging-stateful-update-fallback",
         "iam-access-key",
         "iam-recreate-reattach",
-        "immutable-type-planned-replacement",
         "lambda-esm-self-managed-kafka",
         "lambda-esm-vpc-destroy",
         "loggroup-class-guard",
@@ -4939,6 +4937,7 @@
     "--blocked-outputs-messaging",
     "--body",
     "--bootstrap-kms-key-id",
+    "--bot-id",
     "--branch-name",
     "--browser-id",
     "--bucket",

@@ -7,7 +7,7 @@
 # file byte-for-byte instead of appending a duplicate row (issue #1112).
 access-key-cloudmap-fix-forward-orphan	2026-12-24T03:04:20Z	PASS	170	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 access-key-foreign-user	2026-12-24T03:00:59Z	PASS	90	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
-acm-certificate	2026-12-26T14:57:10Z	PASS	160	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
+acm-certificate	2026-12-30T10:43:37Z	PASS	221	verify.sh	rc ok, orph clean (#9802)
 agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025; rc 0, orph clean
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-25T21:18:58Z	PASS	757	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
@@ -147,7 +147,7 @@ codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_
 codecommit	2026-12-23T06:29:38Z	PASS	195	verify.sh	PR 8984 at 4d89617d; rc ok, orph clean; own bucket
 codedeploy-lambda-deployment-group	2026-12-25T06:43:34Z	PASS	1489	verify.sh	rc ok, orph clean; Phase 2b drift after deployment (#9282)
 cognito	2026-12-29T17:21:18Z	PASS	336	verify.sh	rc ok, orph clean; us-east-1
-cognito-client-replace	2026-12-29T19:01:16Z	PASS	372	verify.sh	rc ok, orph clean
+cognito-client-replace	2026-12-30T10:34:39Z	PASS	293	verify.sh	rc ok, orph clean (#9802)
 cognito-custom-attribute-add	2026-12-25T07:33:30Z	PASS	361	verify.sh	PR 9292 at 9f3aba7ef4; rc ok, orph clean
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -397,7 +397,7 @@ iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for 
 iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
 identical-create-rename	2026-12-30T00:17:29Z	PASS	406	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
-immutable-type-planned-replacement	2026-12-25T02:50:46Z	PASS	120	verify.sh	#9231 at cc034be30d plus this fixture edit; rc ok, orph clean
+immutable-type-planned-replacement	2026-12-30T10:43:37Z	PASS	184	verify.sh	rc ok, orph clean (#9802)
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-misc	2026-12-29T15:42:50Z	PASS	255	verify.sh	rc ok, orph clean; PR #9689
@@ -613,7 +613,7 @@ recreate-nested-logical-id-collision	2026-12-28T18:46:18Z	PASS	152	verify.sh	#96
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-12-29T19:34:12Z	PASS	155	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
 recreate-sdk-generated-name-readers	2026-12-24T12:09:00Z	PASS	150	verify.sh	rc ok, orph clean
-recreate-sns-topic-subscriptions	2026-12-22T20:45:40Z	PASS	182	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
+recreate-sns-topic-subscriptions	2026-12-30T10:34:39Z	PASS	216	verify.sh	rc ok, orph clean (#9802)
 recreate-target-readers	2026-12-28T18:46:18Z	PASS	100	verify.sh	#9643: rc ok, orph clean
 recreate-via-cc-api	2026-12-30T06:10:26Z	PASS	276	verify.sh	PR 9771 at 33bc066c24: rc ok, orph clean
 recreate-via-sdk-provider	2026-12-28T18:46:18Z	PASS	130	verify.sh	#9643: rc ok, orph clean
@@ -778,6 +778,7 @@ state-bucket-ownership	2026-12-26T01:22:46Z	PASS	147	verify.sh	PR 9338 at cd9199
 state-destroy	2026-12-24T16:12:32Z	PASS	30	standard	us-east-1, PR #9158 7316cc2d1; rc ok, orph clean
 state-destroy-consumer-order	2026-12-25T08:49:23Z	PASS	65	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
+stateless-replacements	2026-12-30T10:34:39Z	PASS	339	verify.sh	rc ok, orph clean (#9802)
 stepfunctions	2026-12-24T03:55:10Z	PASS	195	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 stepfunctions-logging	2026-12-02T03:05:27Z	PASS	201	verify.sh	rc ok, orph clean; #7538 removal keep
 stepfunctions-removal-keep	2026-12-05T01:16:27Z	PASS	140	verify.sh	rc ok, destroy 0 errors 0 orphans (6 deleted); Phase 1b removed Level resets to OFF (#7712); pre-fix probe RED at Phase 1b (ALL kept)
