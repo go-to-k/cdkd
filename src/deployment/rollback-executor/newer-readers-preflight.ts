@@ -10,7 +10,6 @@ import { mergedLeftLiveCopies } from '../../types/rollback-journal-left-live-rea
 import { restoredFingerprint } from '../../state/newer-ids.js';
 import { isCopy } from './moved-id-readers.js';
 import { leftLiveReadersOf } from './replay-moved-id-cleanup.js';
-import { heldBehind, orphanedReplacements } from './unrestored-replacements.js';
 import { newerLeftLiveCopies } from './left-live-reads.js';
 import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
@@ -86,13 +85,6 @@ const UNDOING: ReadonlySet<string> = new Set([
   'delete-with-final-snapshot',
 ]);
 
-/** The verdicts the run holds back behind an unrestored replacement (`heldBehind`). */
-const HELD_BEHIND: ReadonlySet<string> = new Set([
-  'revert',
-  'reverse-replacement',
-  'reverse-replacement-readopt',
-]);
-
 /** A copy of a logical id state or the journal knows beside its record. */
 export interface ListedCopy {
   readonly logicalId: string;
@@ -141,44 +133,15 @@ export function newerReaderHit(args: {
   const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
   const orphans = new Set(args.orphanLogicalIds);
-  const verdicts = new Map<CompletedOperation, RollbackActionKind>();
-  const verdictOf = (op: CompletedOperation): RollbackActionKind => {
-    const known = verdicts.get(op);
-    if (known !== undefined) return known;
-    const verdict = classifyRollbackOp(
-      withRevisionReaderProperties(op, args.moves),
-      stateResources,
-      orphans,
-      view
-    );
-    verdicts.set(op, verdict);
-    return verdict;
-  };
-  // As the run holds back a revert or reversal whose record before reads an --orphaned replacement,
-  // and a reversal so held keeps its new copy for the reverts after it. Holds only the pass finds (a
-  // failed reversal, a held new copy, a listed reader) are not foreseen.
-  const unrestored = orphanedReplacements(args.operations, stateResources, orphans);
-  const heldBack = (op: CompletedOperation): boolean =>
-    HELD_BEHIND.has(verdictOf(op)) &&
-    heldBehind(op.previousState, op.logicalId, unrestored) !== undefined;
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const op of operations) {
-      if (unrestored.has(op.logicalId) || !isReplacementOp(op) || !heldBack(op)) continue;
-      unrestored.set(op.logicalId, 'left');
-      grew = true;
-    }
-  }
+  const verdictOf = (op: CompletedOperation): RollbackActionKind =>
+    classifyRollbackOp(withRevisionReaderProperties(op, args.moves), stateResources, orphans, view);
   const owned = (id: string): boolean =>
     operations.some((op) => {
       if (op.logicalId !== id) return false;
       const verdict = verdictOf(op);
       if (!OWNING_VERDICTS.has(verdict)) return false;
       if (verdict === 'revert') {
-        return (
-          !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep)) &&
-          !heldBack(op)
-        );
+        return !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep));
       }
       // Only a record still as this segment leaves it: a later deploy may have changed it since.
       const current = stateResources[id];
@@ -193,9 +156,10 @@ export function newerReaderHit(args: {
     });
   // A record exactly as this segment's deploy left it, which this replay's own action undoes, reads
   // nothing a newer deploy made while no other copy of its id is live (#9767). A skip (as of a copy
-  // a newer op left in the record, held), an act `--orphan` holds back, a failed op, or a held copy
-  // proves nothing, as ids recur; a copy is the same one only by id, type and properties.
-  const undoes = (op: CompletedOperation): boolean => UNDOING.has(verdictOf(op)) && !heldBack(op);
+  // a newer op left in the record, held), a failed op, or a held copy proves nothing, as ids recur; a
+  // copy is the same one only by id, type and properties. Where the run holds the act back, the
+  // record stays as this segment's deploy left it, as a rollback of that deploy alone leaves it.
+  const undoes = (op: CompletedOperation): boolean => UNDOING.has(verdictOf(op));
   const same = (row: ListedCopy, rec: ResourceState | undefined): boolean =>
     rec !== undefined &&
     row.state.physicalId === rec.physicalId &&

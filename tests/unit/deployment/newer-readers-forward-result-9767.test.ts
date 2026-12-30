@@ -115,7 +115,7 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     expect(held).toEqual({ reader: 'Sub', target: 'Topic' });
   });
 
-  describe('as --orphan holds back the undo behind a replacement it leaves (#9401)', () => {
+  describe('where --orphan holds back the undo behind a replacement it leaves (#9401), the record stays this segment\'s own', () => {
     const QUEUE = 'AWS::SQS::Queue';
     const queueOp: CompletedOperation = {
       logicalId: 'Queue',
@@ -167,14 +167,11 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
       ['its revert', subInPlace],
       ['its reversal', subReplaced],
       ['its re-adopting reversal', { ...subReplaced, oldResourceRetained: true }],
-    ])('is a newer reader where it holds back %s', (_label, subOp) => {
-      expect(hit(state('q-1'), [], [topicOp, queueOp, subOp], { orphans: ['Queue'] })).toEqual({
-        reader: 'Sub',
-        target: 'Topic',
-      });
+    ])('is no newer reader where the run holds back %s', (_label, subOp) => {
+      expect(hit(state('q-1'), [], [topicOp, queueOp, subOp], { orphans: ['Queue'] })).toBeUndefined();
     });
 
-    it('is a newer reader where a reversal held behind the --orphaned id holds back its revert in turn', () => {
+    it('is no newer reader where a reversal held behind the --orphaned id holds back its revert in turn', () => {
       const midOp: CompletedOperation = {
         logicalId: 'Mid',
         changeType: 'UPDATE',
@@ -192,10 +189,7 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
         Mid: rec('m-1', { resourceType: QUEUE, properties: { QueueName: 'm-1' }, dependencies: ['Queue'] }),
         Sub: subRec('s-1', 't-1', { properties: { TopicArn: 't-1', Endpoint: 'q-1' }, ...readsMid }),
       };
-      expect(hit(world, [], [topicOp, queueOp, midOp, sub], { orphans: ['Queue'] })).toEqual({
-        reader: 'Sub',
-        target: 'Topic',
-      });
+      expect(hit(world, [], [topicOp, queueOp, midOp, sub], { orphans: ['Queue'] })).toBeUndefined();
       expect(hit(world, [], [topicOp, queueOp, midOp, sub])).toBeUndefined();
     });
 
