@@ -96,6 +96,28 @@ export const NOT_A_TRIGGER: ReadonlyMap<string, TriggerExemption> = new Map<stri
         'when AWS no longer has the rule or the recorded description is redacted',
     },
   ],
+  ...[
+    'AliasTarget',
+    'AZAffinity',
+    'CidrRoutingConfig',
+    'Failover',
+    'GeoLocation',
+    'HealthCheckId',
+    'MultiValueAnswer',
+    'Region',
+    'ResourceRecords',
+    'TTL',
+    'Weight',
+  ].map((property): [string, TriggerExemption] => [
+    `AWS::Route53::RecordSet#${property}`,
+    {
+      kind: 'not-a-trigger',
+      at: 'src/provisioning/providers/route53/record-set.ts:updateRecordSet',
+      rationale:
+        'a value change updates the record in place; the value is read only to compare it with the ' +
+        "live record (this resource's own unfinished rename) or with a record a rollback keeps",
+    },
+  ]),
   [
     'AWS::Route53::RecordSet#SetIdentifier',
     {

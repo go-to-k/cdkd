@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/provisioning/surviving-holders.ts#slotAmong#holdsMaskLeaf(record.properties)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9723: asks whether the values can be compared, and two masks cannot; a hit only turns "equal" into a warning that leaves the resource, and it prints no value',
+  },
   "src/deployment/secret-redaction/redact-state/unheld-secrets.ts#replaceUnheldBaselineSecrets#mentionsMask(valueAtCoordinate(observed, path))": {
     count: 1,
     why: "go-to-k/cdkd#9626: keeps a place in the list of masked ones only while it still holds a mask; it never unmasks or prints a value",

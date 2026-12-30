@@ -618,7 +618,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::Route53::RecordSet ChangeResourceRecordSets.ChangeBatch',
-    { kind: 'derived', evidence: 'Action: \'CREATE\'', note: 'built from the CFn-required Name and Type' },
+    { kind: 'derived', evidence: 'Action: takenOver ? \'UPSERT\' : \'CREATE\'', note: 'built from the CFn-required Name and Type' },
   ],
   [
     'AWS::Route53::RecordSet ChangeResourceRecordSets.HostedZoneId',
@@ -626,7 +626,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::Route53::RecordSetGroup ChangeResourceRecordSets.ChangeBatch',
-    { kind: 'derived', evidence: 'Action: \'CREATE\'', note: 'built from each RecordSets entry' },
+    { kind: 'derived', evidence: 'Action: takenOver ? \'UPSERT\' : \'CREATE\'', note: 'built from each RecordSets entry' },
   ],
   [
     'AWS::Route53::RecordSetGroup ChangeResourceRecordSets.HostedZoneId',
