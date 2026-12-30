@@ -32,6 +32,9 @@ describe('nested-removal ledger keys (go-to-k/cdkd#9760)', () => {
     // A recursive WAF statement the schema stops typing still names its members, and so do map entries.
     ['AWS::WAFv2::WebACL', ['Rules', 0, 'Statement', 'AndStatement', 'Statements', 0, 'GeoMatchStatement', 'CountryCodes'], 'Rules.*.Statement.AndStatement.Statements.*.GeoMatchStatement.CountryCodes'],
     ['AWS::ApiGatewayV2::Stage', ['RouteSettings', 'GET /a', 'LoggingLevel'], 'RouteSettings.{key}.LoggingLevel'],
+    // Keys AWS defines inside an untyped map are members.
+    ['AWS::LakeFormation::DataLakeSettings', ['Parameters', 'SET_CONTEXT'], 'Parameters.SET_CONTEXT'],
+    ['AWS::Glue::Connection', ['ConnectionInput', 'ConnectionProperties', 'USERNAME'], 'ConnectionInput.ConnectionProperties.USERNAME'],
     // The same name declared by the schema is a struct.
     ['AWS::DLM::LifecyclePolicy', ['PolicyDetails', 'EventSource', 'Parameters', 'EventType'], 'PolicyDetails.EventSource.Parameters.EventType'],
     ['AWS::ECS::Service', ['DesiredCount'], undefined],

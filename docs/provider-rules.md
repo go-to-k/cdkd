@@ -1754,7 +1754,8 @@ was never declared (the wire does not change).
 struct differ: CloudFormation keeps a removed ECS `MaximumPercent` and resets
 a removed `Strategy`. `sdk-wire-nested-removals.ts` therefore holds
 `'<Struct>.<Member>'` for each nested member whose removal reaches
-`update()`, and a member with no row fails the wire suite. Measure that
+`update()`, except one CloudFormation requires, and a member with no row
+fails the wire suite. Measure that
 member itself, never cite a sibling, and send a reset only where
 CloudFormation resets it, on the update call already sent.
 
