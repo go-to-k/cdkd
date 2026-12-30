@@ -457,6 +457,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   ],
   ['AWS::ServiceCatalog::Portfolio', { AcceptLanguage: MEASURED }],
   ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
+  ['AWS::Lex::Bot', { TestBotAliasTags: { ...LIST_ENTRY_STEP, evidence: '#9774' } }],
   ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
   [
     'AWS::Cassandra::Table',
