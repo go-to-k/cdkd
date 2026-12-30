@@ -89,6 +89,7 @@ import {
   withoutUnchangedClusterKeys,
 } from './cluster-managed-member-keys.js';
 import { deferReadiness } from '../../deferred-readiness.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateDBInstance(
   this: RDSProvider,
@@ -774,6 +775,7 @@ export async function updateDBInstance(
     return {
       physicalId,
       wasReplaced: false,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
       attributes: withoutUnappliedMovedAttributes(
         dbInstanceAttributes(described, { settled: !noWait }),
         unapplied

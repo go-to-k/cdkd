@@ -260,6 +260,19 @@ describe('RDSDBProxyProvider', () => {
       expect(mockSend).not.toHaveBeenCalled();
     });
 
+    it('reports the Auth description it leaves alone (#9794)', async () => {
+      const auth = { AuthScheme: 'SECRETS', SecretArn: 'arn:aws:secretsmanager:us-east-1:123:secret:db' };
+      mockSend.mockResolvedValueOnce({}).mockResolvedValue(AVAILABLE_AFTER_MODIFY);
+      const result = await provider.update(
+        'Proxy',
+        PROXY_NAME,
+        RESOURCE_TYPE,
+        { Auth: [auth] },
+        { Auth: [{ ...auth, Description: 'd' }] }
+      );
+      expect(result.keptMembers).toEqual([{ path: ['Auth', 0, 'Description'] }]);
+    });
+
     it('rejects when EngineFamily differs (immutable)', async () => {
       await expect(
         provider.update(

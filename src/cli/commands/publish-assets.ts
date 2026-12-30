@@ -412,7 +412,7 @@ async function publishAssetsCommand(
 export function createPublishAssetsCommand(): Command {
   const cmd = new Command('publish-assets')
     .description(
-      'Synthesize the CDK app and publish assets to S3/ECR for the selected stack(s) without deploying'
+      'Experimental. Synthesize the CDK app and publish assets to S3/ECR for the selected stack(s) without deploying'
     )
     .argument(
       '[stacks...]',

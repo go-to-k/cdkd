@@ -198,8 +198,9 @@ release notes call that out. These are marked experimental:
 | `cdkd orphan` | [Orphan Instead of Destroy](orphan-vs-destroy.md) |
 | `cdkd publish-assets` | [`cdkd publish-assets`](cli-publish-assets.md) |
 
-`cdkd refactor`, `cdkd orphan` and `cdkd publish-assets` follow AWS CDK CLI
-commands that the CDK CLI still marks unstable, so cdkd changes with them.
+`cdkd diagnose`, `cdkd validate`, `cdkd refactor`, `cdkd orphan` and
+`cdkd publish-assets` follow AWS CDK CLI commands that the CDK CLI still marks
+unstable, so cdkd changes with them.
 
 ## Deprecation
 

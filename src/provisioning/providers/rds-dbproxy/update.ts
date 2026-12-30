@@ -39,6 +39,7 @@ import {
   authRemovalRefused,
   leavesProxyWithoutAuth,
 } from './shared.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function update(
   this: RDSDBProxyProvider,
@@ -170,7 +171,7 @@ export async function update(
 
   this.warnOnRetainedRemovals(logicalId, resourceType, properties, previousProperties, context);
 
-  return { physicalId, wasReplaced: false };
+  return { physicalId, wasReplaced: false, ...keptFields(resourceType, properties) };
 }
 
 export async function waitForAvailableAfterModify(

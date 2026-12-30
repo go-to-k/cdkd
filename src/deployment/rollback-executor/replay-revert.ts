@@ -1,3 +1,4 @@
+import { keptForRevert } from '../kept-members.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { markRevertedOutputs } from './reverted-outputs.js';
 import { readoptVerdict } from './plan/new-copy-readers.js';
@@ -802,6 +803,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
       restoredObserved: restored.observedProperties,
+      keptMembers: keptForRevert(revertResult?.keptMembers, desiredProps, op.previousState),
       baseline: restoredBaseline(op.previousState!, desiredProps),
       heldNames: revertResult?.heldNames,
       forwardProperties: current.properties,

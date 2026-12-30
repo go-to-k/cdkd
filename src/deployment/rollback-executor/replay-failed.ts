@@ -1,3 +1,4 @@
+import { keptForRevert } from '../kept-members.js';
 import { failedCreateNoEchoValues } from './failed-create-noecho.js';
 import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
 import { markRevertedOutputs } from './reverted-outputs.js';
@@ -31,7 +32,6 @@ import {
   withKeysFrom,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
 import { confirmGone, gatedDeleteSend, settleRevertedAttempt } from './delete-gate.js';
@@ -111,10 +111,6 @@ import {
   itemsNotReported,
   owedMarks,
   unsettledContextOf,
-  unsettledItemsOf,
-  unsettledPropertiesOf,
-  withUnsettledItems,
-  withUnsettledProperties,
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { namesToConfirm } from '../confirmed-lists.js';
@@ -132,7 +128,12 @@ import {
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
-import { classicElbForwardValues, classicElbPreWrite, revertUnsettledValues } from './replay-failed-classic-elb.js'; // prettier-ignore
+import {
+  classicElbForwardValues,
+  classicElbPreWrite,
+  revertUnsettledValues,
+  withEarlierUnsettled,
+} from './replay-failed-classic-elb.js';
 
 export async function replayFailedOperationsUnbound(
   journaled: FailedOperation[],
@@ -893,6 +894,11 @@ export async function replayFailedOperationsUnbound(
               restoredObserved: prev.observedProperties,
               baseline: restoredBaseline(op.previousState!, desiredProps),
               heldNames: revertFailedResult?.heldNames,
+              keptMembers: keptForRevert(
+                revertFailedResult?.keptMembers,
+                desiredProps,
+                op.previousState
+              ),
               forwardProperties: attemptedBag ?? current.properties,
             },
             (message) => logger.warn(mask(message))
@@ -901,15 +907,8 @@ export async function replayFailedOperationsUnbound(
           // Names an earlier failed deploy left unsettled were not converged here, so they stay,
           // even ones this run shares.
           if (fromRecord || asSent) {
-            stateResources[op.logicalId] = withUnsettledItems(
-              withUnsettledProperties(stateResources[op.logicalId]!, unsettledPropertiesOf(prev)),
-              withoutCreatedHeldBefore(
-                op.resourceType,
-                unsettledItemsOf(prev),
-                op.attemptedProperties,
-                preWrite
-              )
-            );
+            const settled = stateResources[op.logicalId]!;
+            stateResources[op.logicalId] = withEarlierUnsettled(settled, op, prev, preWrite);
           }
           getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
           if (updatePartialReason(revertFailedResult) === undefined) {

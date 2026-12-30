@@ -64,6 +64,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
   },
+  'src/deployment/kept-members.ts#isSameContent#mentionsMask(b)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9794: a hit makes two values count as different, so the property stays unsettled; never a redaction decision',
+  },
+  'src/deployment/kept-members.ts#isSameContent#valueMentionsDynamicReference(b)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9794: a hit makes two values count as different, so the property stays unsettled; never a redaction decision',
+  },
   'src/deployment/unsent-members.ts#entryNames#all.some(mentionsMask)': {
     count: 1,
     why: 'a masked text names no entry; a wrong yes leaves the list as the baseline had it (go-to-k/cdkd#9714)',

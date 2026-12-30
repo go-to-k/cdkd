@@ -457,7 +457,7 @@ export class ObservedCapture {
             prior,
             observed,
             () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
-            sent && { noted: mark?.tagsNotSent, sends: sent.tagSends }
+            sent && { noted: mark?.tagsNotSent, sends: sent.tagSends, own: sent }
           );
           const later = older?.later ?? [];
           Object.assign(target, withChosenNoted(target, later, observed, since, prior));

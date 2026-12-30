@@ -25,8 +25,9 @@ export interface ResourceState {
   unsettledProperties?: string[];
 
   /**
-   * Per unsettled collection path, identity names an accepted add call sent. Names only, redacted
-   * like `properties`.
+   * Per unsettled collection path, identity names an accepted add call sent; under
+   * `<name>.dropped`, the members an unsettled update dropped. Names only, redacted like
+   * `properties`.
    */
   unsettledItems?: Record<string, string[]>;
 

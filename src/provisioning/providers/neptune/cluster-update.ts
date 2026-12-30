@@ -51,6 +51,7 @@ import {
   serverlessScalingToSend,
   stringList,
 } from './shared.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateDBCluster(
   this: NeptuneProvider,
@@ -271,6 +272,7 @@ export async function updateDBCluster(
       physicalId,
       wasReplaced: false,
       attributes: clusterAttributes(described),
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
     };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;

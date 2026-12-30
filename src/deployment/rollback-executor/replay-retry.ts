@@ -119,6 +119,7 @@ export async function updateWithRollbackRetry(
     previous: recordedPrevious,
     desired,
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
+    observed: context?.restoredObservedProperties,
     warn: (message) => logger.warn(mask(message)),
   });
   const keeping = updateLeavingSharedIds(provider);
