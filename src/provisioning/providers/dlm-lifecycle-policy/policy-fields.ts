@@ -29,6 +29,23 @@ export const DLM_FILLED_DEFAULTS = filledDefaultsFrom({
   ExcludeBootVolumes: [false],
 });
 
+const ENTRY_DEFAULTS = { CopyTags: false, Location: 'CLOUD', Interval: 0 } as const;
+
+/**
+ * Every object inside a list entry with AWS's defaults for what it omits, on the sent side and the
+ * read alike: entries are compared whole. Leaving the defaults out instead would hide a declared
+ * `false` AWS does not hold.
+ */
+export function withEntryDefaults(value: unknown, inEntry = false): unknown {
+  if (Array.isArray(value)) return value.map((entry) => withEntryDefaults(entry, true));
+  if (typeof value !== 'object' || value === null) return value;
+  const own = Object.fromEntries(
+    Object.entries(value).map(([key, member]) => [key, withEntryDefaults(member, inEntry)])
+  );
+  // A tag keeps its shape, by which tag lists are compared in any order.
+  return inEntry && !Object.hasOwn(own, 'Key') ? { ...ENTRY_DEFAULTS, ...own } : own;
+}
+
 export const DLM_CONFIGURATION_KEYS: readonly string[] = [
   'PolicyDetails',
   ...DEFAULT_POLICY_SHORTHAND_KEYS,

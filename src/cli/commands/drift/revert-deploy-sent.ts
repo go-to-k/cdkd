@@ -14,6 +14,7 @@ import {
   elbv2AttributeKeys,
   elbv2AttributeValues,
 } from '../../../provisioning/elbv2-attributes-patch.js';
+import { repickedPaths, withoutRepicked } from '../../../provisioning/repicked-members.js';
 import { sentUnshownKeysOf } from '../../../state/sent-unshown-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { collectDynamicReferencePaths, collectSecretMaskPaths } from './secret-resolution.js';
@@ -90,6 +91,30 @@ function sentAttributeHeld(record: ResourceState, key: string, aws: unknown): bo
   return [...sent].some(
     ([name, value]) => live.get(name) === value && baseline?.get(name) !== value
   );
+}
+
+/**
+ * Whether a change is only in what AWS chose for a member the template omits. The comparison with
+ * the template passes any value there, so AWS agreeing with it says nothing about what was sent.
+ */
+async function onlyInChosenMembers(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  provider: ResourceProvider
+): Promise<(change: PropertyDrift) => boolean> {
+  const { resourceType, observedProperties } = record;
+  const declared = record.properties ?? {};
+  if (repickedPaths(resourceType, declared).length === 0) return () => false;
+  const comparisonBaseline = withoutRepicked(resourceType, observedProperties ?? {}, declared);
+  const others = await computeDriftChanges({
+    resource: { ...record, observedProperties: comparisonBaseline },
+    logicalId: outcome.logicalId,
+    provider,
+    comparisonBaseline,
+    aws: withoutRepicked(resourceType, outcome.awsProperties, declared),
+    resolvePrincipalUniqueId: async () => undefined,
+  });
+  return (change) => !others.some((other) => overlaps(other.path, change.path));
 }
 
 async function compareAgainstTemplate(
@@ -193,8 +218,9 @@ export async function deploySentKeys(
       return [...new Set(removed)];
     }
   }
+  const isChosen = await onlyInChosenMembers(record, outcome, provider).catch(() => () => false);
   const held = candidates
-    .filter((change) => !differing.some((d) => overlaps(d.path, change.path)))
+    .filter((change) => !differing.some((d) => overlaps(d.path, change.path)) && !isChosen(change))
     .map(topLevelKey);
   return [...new Set([...removed, ...held])];
 }

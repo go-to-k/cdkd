@@ -22,6 +22,11 @@ the SDK provider.
 - `AWS::IAM::Role` — the DLM execution role (`cdkd-integ-dlm-role`,
   deterministic name so cleanup can delete it directly).
 
+## Region
+
+Run it in `us-east-1`. The policies copy snapshots to `us-east-2` and
+`us-west-2`, and AWS refuses a copy to the policy's own Region.
+
 ## Phases (verify.sh)
 
 1. **Deploy** the baseline policy (ENABLED, 3 tags) and assert via

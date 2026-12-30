@@ -7,6 +7,11 @@ import { buildReadCurrentStateContext } from '../../../src/deployment/read-curre
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { DLMLifecyclePolicyProvider } from '../../../src/provisioning/providers/dlm-lifecycle-policy-provider.js';
 import { REPICKED_MEMBERS } from '../../../src/provisioning/repicked-members.js';
+import {
+  sentDesiredOf,
+  sentValueComparator,
+  sentValueUnheld,
+} from '../../../src/deployment/unsettled-convergence.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -54,9 +59,10 @@ class Dlm {
   constructor(private readonly route: Route) {}
   private pick = (one: Bag): Bag => {
     const { Times, ...rule } = one['CreateRule'];
-    if (rule['CronExpression'] !== undefined) return { ...one, CreateRule: { Interval: 0, ...rule } };
+    const filled = { CopyTags: false, ...one, RetainRule: { Interval: 0, ...one['RetainRule'] } };
+    if (rule['CronExpression'] !== undefined) return { ...filled, CreateRule: { Interval: 0, ...rule } };
     const chosen = Times?.length > 0 ? Times : [`0${++this.picks % 10}:${10 + this.picks}`];
-    return { ...one, CreateRule: { Location: 'CLOUD', ...rule, Times: chosen } };
+    return { ...filled, CreateRule: { Location: 'CLOUD', ...rule, Times: chosen } };
   };
   write(properties: Bag, from?: Bag): void {
     const sent =
@@ -291,13 +297,20 @@ describe.each(['sdk', 'cc-api'] as const)('through %s', (route) => {
     const [from] = CHANGES['the description']!;
     const { aws, before } = start(from, route);
     before.unsettledProperties = [route === 'sdk' ? 'Description' : 'PolicyDetails'];
+    const late = structuredClone(aws.live);
     aws.write(from, route === 'sdk' ? from : {});
-    const provider = providerOf(aws.live, route);
-    const capture = captureOf(provider, route);
-    const now: Records = { [ID]: recordOf(from, route) };
-    kickOff(capture, provider, from);
-    await capture.drainObservedCaptures(now, structuredClone({ [ID]: before }));
-    expect(await drift(now[ID]!, aws.live, route)).toEqual([]);
+    const again = async (live: Bag): Promise<ResourceState> => {
+      const provider = providerOf(live, route);
+      const capture = captureOf(provider, route);
+      const now: Records = { [ID]: recordOf(from, route) };
+      kickOff(capture, provider, from);
+      await capture.drainObservedCaptures(now, structuredClone({ [ID]: before }));
+      return now[ID]!;
+    };
+    const fresh = await again(aws.live);
+    expect(await drift(fresh, aws.live, route)).toEqual([]);
+    expect(fresh.sentUnshownKeys).toBeUndefined();
+    expect((await again(late)).sentUnshownKeys).toEqual(['PolicyDetails']);
   });
 
   it('an empty list of times leaves the choice to AWS too', async () => {
@@ -341,6 +354,65 @@ describe.each(['sdk', 'cc-api'] as const)('through %s', (route) => {
     expect(aws.live).toEqual(chosen);
     expect(await drift(after, aws.live, route)).toEqual([]);
     expect(await drift({ ...after, observedProperties: live }, live, route)).toEqual([]);
+  });
+
+  it('a read that still shows the time from before the write is noted, so a revert leaves it alone', async () => {
+    for (const [name, [from, to]] of Object.entries(CHANGES)) {
+      const { aws, before } = start(from, route);
+      const earlier = structuredClone(aws.live);
+      const fresh = await deploy({ before, to, aws, route });
+      // Only the SDK provider knows AWS's defaults.
+      if (route === 'sdk') expect({ name, keys: fresh.sentUnshownKeys }).toEqual({ name, keys: undefined });
+      const lagging = { live: earlier, write: () => undefined } as unknown as Dlm;
+      const { sentUnshownKeys = [] } = await deploy({ before, to, aws: lagging, route });
+      const chosen = to['PolicyDetails'].Schedules.some(
+        (one: Bag) =>
+          !one['CreateRule'].Times &&
+          !one['CreateRule'].CronExpression &&
+          earlier['PolicyDetails'].Schedules.some((was: Bag) => was['Name'] === one['Name'] && was['CreateRule'].Times)
+      );
+      if (chosen && sendsDetails(route, [from, to])) expect({ name, sentUnshownKeys }).toEqual({ name, sentUnshownKeys: ['PolicyDetails'] });
+    }
+  });
+
+  it('a rollback whose read still shows the time of the failed deploy is noted', async () => {
+    for (const forward of [policy([fixed, b]), policy([schedule('a', {}, 2), b])]) {
+      const plain = policy([a, b]);
+      const { aws, before } = start(plain, route);
+      aws.write(forward, plain);
+      const held = structuredClone(aws.live);
+      // Only the start times are late.
+      const lagging = {
+        write: () => undefined,
+        live: edited(held, (one) => void (one['RetainRule'].Count = 1)),
+      } as unknown as Dlm;
+      expect((await rollBack(before, forward, lagging, route, held)).sentUnshownKeys).toEqual(['PolicyDetails']);
+      expect((await rollBack(before, forward, aws, route, held)).sentUnshownKeys).toBeUndefined();
+    }
+  });
+
+  it('a sent value AWS does not show is noted beside its defaults', async () => {
+    const [from, to] = [policy([a, b]), policy([schedule('a', {}, 2), b])];
+    const { aws, before } = start(from, route);
+    const write = aws.write.bind(aws);
+    aws.write = (...args) => {
+      write(...args);
+      aws.live = edited(aws.live, (one) => void (one['RetainRule'].Count = 1));
+    };
+    expect((await deploy({ before, to, aws, route })).sentUnshownKeys).toEqual(['PolicyDetails']);
+  });
+
+  it('a rollback after the time was accepted takes the time DLM then chose, and says nothing of it', async () => {
+    const plain = policy([a, b]);
+    const { aws, before } = start(plain, route);
+    const accepted = { ...before, observedProperties: edited(aws.live, EDITS['its start time']!) };
+    aws.live = structuredClone(accepted.observedProperties);
+    const forward = policy([fixed, b]);
+    aws.write(forward, plain);
+    const after = await rollBack(accepted, forward, aws, route, aws.live);
+    expect(await drift(after, aws.live, route)).toEqual([]);
+    const said = [logger.info, logger.warn].flatMap((log) => log.mock.calls.flat()).join('\n');
+    expect(said).not.toContain('CreateRule.Times');
   });
 
   it('a declared member changed right after the write is reported', async () => {
@@ -391,4 +463,17 @@ it('every member AWS decides for a list element says whether an update chooses i
   expect(decided.filter(({ path }) => !again.has(path)).map(({ name }) => name).sort()).toEqual(
     Object.keys(NOT_CHOSEN_AGAIN).sort()
   );
+});
+
+it.each([
+  ['only one declares it, and AWS holds the default', { CopyTags: false }, {}, false, false],
+  ['only one declares it, and AWS holds the other value', { CopyTags: false }, {}, true, true],
+  ['none declares it, and AWS holds the default', {}, {}, false, false],
+])('of two copy rules %s', async (_what, one, two, live, unheld) => {
+  const of = (rules: Bag[]): Bag =>
+    policy([{ ...a, CrossRegionCopyRules: rules.map((rule, i) => ({ TargetRegion: `r${i}`, Encrypted: false, ...rule })) }]);
+  const sent = of([one, two]);
+  const cmp = await sentValueComparator(new DLMLifecyclePolicyProvider() as ResourceProvider, TYPE, NAME, sent);
+  const read = of([{ CopyTags: live }, { CopyTags: live }]);
+  expect(sentValueUnheld(cmp, 'PolicyDetails', sent, sentDesiredOf(cmp, sent), read)).toBe(unheld);
 });

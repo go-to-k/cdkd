@@ -78,6 +78,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'cc-create-budget/CdkdCcCreateBudget.tla',
       'cc-delete-settle/CdkdCcDeleteSettle.tla',
       'cc-update-settle/CdkdCcUpdateSettle.tla',
+      'chosen-revert/CdkdChosenRevert.tla',
       'cognito-removals/CdkdCognitoRemovals.tla',
       'create-intent/CdkdCreateIntent.tla',
       'create-interval/CdkdCreateInterval.tla',

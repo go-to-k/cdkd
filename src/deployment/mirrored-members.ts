@@ -6,6 +6,8 @@
  */
 import { MIRRORED_TOP_LEVEL_VALUES } from '../provisioning/mirrored-values.js';
 import { repickedPaths } from '../provisioning/repicked-members.js';
+import { sentUnshownKeysOf, setSentUnshownKeys } from '../state/sent-unshown-keys.js';
+import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
 import type { MirroredMember } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
@@ -100,6 +102,35 @@ export function repickedMembers(
       )
     )
     .map(({ path }) => ({ path, holdsDeclared: () => true }));
+}
+
+/**
+ * Names a property whose read right after the write still shows the value an earlier one had where
+ * AWS chooses again: AWS may not have applied the write yet, and nothing else of it can tell.
+ */
+export function noteChosenStillShown(
+  record: ResourceState,
+  sentFrom: readonly Bag[],
+  read: Readonly<Bag>,
+  replaced: ResourceState | undefined
+): void {
+  // An unsettled key was sent again, whatever it holds.
+  const resent = unsettledPropertiesOf(replaced);
+  const known = Object.entries(replaced?.properties ?? {}).filter(([key]) => !resent.has(key));
+  const writes = resent.size > 0 ? [...sentFrom, Object.fromEntries(known)] : sentFrom;
+  const keys = repickedMembers(record, writes)
+    .filter(({ path }) => {
+      const at = (bag: unknown): unknown => path.reduce<unknown>(child, bag);
+      const shown = at(read);
+      return (
+        shown !== undefined &&
+        [...sentFrom, replaced?.observedProperties].some(
+          (bag) => keyOrderFreeJson(at(bag)) === keyOrderFreeJson(shown)
+        )
+      );
+    })
+    .map(({ path: [key] }) => key as string);
+  if (keys.length > 0) setSentUnshownKeys(record, [...sentUnshownKeysOf(record), ...keys]);
 }
 
 export function withMirroredMembers(
