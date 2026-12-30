@@ -21,18 +21,29 @@ export const ALLOWLIST_PATH = join(SCRIPT_DIR, 'non-english-allowlist.txt');
 export const NON_ENGLISH_RE =
   /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/u;
 
+/** Characters that render as nothing, as blank space, or (private use) only with a special font. */
+const INVISIBLE =
+  '\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Co}\\x80-\\x9F\\xA0\\u1680\\u2000-\\u200A' +
+  '\\u2028\\u2029\\u202F\\u205F\\u2800\\u3000';
+const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, 'gu');
+
 /**
- * One is enough: these render as nothing yet encode bytes (variation selectors, tags) or form a
- * valid identifier (Hangul fillers). U+FE0F is absent because emoji use it.
+ * Refused where even one is harmful: byte-encoding selectors and tags, Hangul fillers (valid
+ * identifiers), a run, or a mark that makes a second identifier look like the first.
  */
-const HIDDEN_SINGLE_RE = /[\u115F\u1160\u3164\uFFA0\uFE00-\uFE0E\u{E0000}-\u{E0FFF}]/u;
+const HIDDEN_RE = new RegExp(
+  '[\\u115F\\u1160\\u3164\\uFFA0\\uFE00-\\uFE0D\\u{E0000}-\\u{E0FFF}]' +
+    `|[${INVISIBLE}]{2,}` +
+    '|(?<=[\\p{ID_Continue}$])[\\u034F\\u17B4\\u17B5\\u180B-\\u180D\\u180F\\u200C\\u200D\\uFE0E\\uFE0F]',
+  'u',
+);
 
-/** Legitimate alone (emoji, a BOM, a sanitizer test's probe); a run of them can hold a payload. */
-const HIDDEN_RUN_RE =
-  /[\u00AD\u034F\u061C\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uE000-\uF8FF\uFE0F\uFEFF\uFFF0-\uFFFB\u{F0000}-\u{10FFFF}]{2,}/gu;
+/** The selectors and joiners emoji need, removed before the checks above. */
+const EMOJI_GLUE_RE =
+  /(?<=\p{Extended_Pictographic}\p{Emoji_Modifier}?)(?:[\uFE0E\uFE0F]?\u200D(?=\p{Extended_Pictographic})|[\uFE0E\uFE0F])|(?<=[0-9#*])\uFE0F(?=\u20E3)/gu;
 
-/** The one run emoji need: a presentation selector followed by a joiner. */
-const EMOJI_JOIN = '\uFE0F\u200D';
+/** Per file: separated by visible characters, scattered invisible ones still encode a payload. */
+export const MAX_INVISIBLE_PER_FILE = 16;
 
 export const MAX_REPORT = 20;
 
@@ -133,17 +144,31 @@ export function shouldScanForHidden(file: string): boolean {
   );
 }
 
+function describeHidden(hit: string): string {
+  const code = hit.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+  return `invisible Unicode characters, first U+${code}`;
+}
+
 export function findHiddenLines(content: string): Offender[] {
+  if (!/[^\x00-\x7F]/.test(content)) return [];
   const out: Offender[] = [];
   const lines = content.split('\n');
+  let seen = 0;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? '';
-    const hit =
-      HIDDEN_SINGLE_RE.exec(line)?.[0] ??
-      line.match(HIDDEN_RUN_RE)?.find((run) => run !== EMOJI_JOIN);
-    if (hit === undefined) continue;
-    const code = hit.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
-    out.push({ line: i + 1, text: `invisible Unicode characters, first U+${code}` });
+    const line = (lines[i] ?? '').replace(EMOJI_GLUE_RE, '');
+    const invisible = line.match(INVISIBLE_RE);
+    if (invisible === null) continue;
+    const before = seen;
+    seen += invisible.length;
+    const hit = HIDDEN_RE.exec(line)?.[0];
+    if (hit !== undefined) {
+      out.push({ line: i + 1, text: describeHidden(hit) });
+    } else if (before <= MAX_INVISIBLE_PER_FILE && seen > MAX_INVISIBLE_PER_FILE) {
+      out.push({
+        line: i + 1,
+        text: `${describeHidden(invisible[0]!)} (more than ${MAX_INVISIBLE_PER_FILE} in this file)`,
+      });
+    }
   }
   return out;
 }
@@ -152,7 +177,21 @@ export function scanFilesForHidden(
   files: readonly string[],
   readFile: (file: string) => string | null,
 ): FileOffender[] {
-  return collectOffenders(files.filter(shouldScanForHidden), readFile, findHiddenLines);
+  const badNames = files.flatMap((file) => {
+    const hit = file.match(INVISIBLE_RE)?.[0];
+    return hit === undefined
+      ? []
+      : [{ file, line: 1, text: `in the file NAME: ${describeHidden(hit)}` }];
+  });
+  const named = new Set(badNames.map((o) => o.file));
+  return [
+    ...badNames,
+    ...collectOffenders(
+      files.filter((file) => !named.has(file) && shouldScanForHidden(file)),
+      readFile,
+      findHiddenLines,
+    ),
+  ].slice(0, MAX_REPORT);
 }
 
 export function scanChangedFiles(
@@ -235,6 +274,7 @@ export function selfProbe(): string[] {
     ['supplementary variation selector U+E0100', cp(0xe0100)],
     ['Hangul filler U+3164', cp(0x3164)],
     ['zero-width run', cp(0x200b, 0x200c)],
+    ['scattered zero-width characters', `${cp(0x200b)} `.repeat(MAX_INVISIBLE_PER_FILE + 1)],
   ];
   for (const [label, sample] of mustHide) {
     if (findHiddenLines(`prefix ${sample} suffix`).length !== 1) {
@@ -297,19 +337,20 @@ export function resolveDiffScope(baseSha: string, headSha: string): DiffScope {
         'sides of the PR are present.',
     );
   }
-  const split = (out: string | null) =>
-    (out ?? '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l !== '');
+  // `-z` and no trim: a trimmed or quoted name would make the scan read a different file.
+  const changed = (...flags: string[]): string[] => {
+    const out = gitOrNull(['diff', '--name-only', '-z', ...flags, mergeBase, headSha]);
+    if (out === null) throw new Error(`git diff ${mergeBase} ${headSha} failed; nothing was scanned.`);
+    return out.split('\0').filter((f) => f !== '');
+  };
 
   return {
     baseSha,
     headSha,
     mergeBase,
-    allChanged: split(gitOrNull(['diff', '--name-only', mergeBase, headSha])),
+    allChanged: changed(),
     // R and T too: a rename or a symlink-to-file change brings in content with no plain "A" or "M".
-    scannable: split(gitOrNull(['diff', '--name-only', '--diff-filter=AMRT', mergeBase, headSha])),
+    scannable: changed('--diff-filter=AMRT'),
   };
 }
 

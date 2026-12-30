@@ -1,6 +1,14 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -9,6 +17,7 @@ vi.setConfig({ testTimeout: 60_000 });
 
 import {
   ALLOWLIST_PATH,
+  MAX_INVISIBLE_PER_FILE,
   MAX_REPORT,
   findHiddenLines,
   findNonEnglishLines,
@@ -88,7 +97,8 @@ describe('findNonEnglishLines -- the Unicode class, character for character', ()
 describe('findHiddenLines', () => {
   it.each([
     ['one variation selector', cp(0xfe00)],
-    ['the last non-emoji variation selector', cp(0xfe0e)],
+    ['the last non-emoji variation selector', cp(0xfe0d)],
+    ['a run of text and emoji selectors', cp(0xfe0e, 0xfe0f)],
     ['one supplementary variation selector', cp(0xe0100)],
     ['the supplementary ceiling', cp(0xe01ef)],
     ['one tag character', cp(0xe0041)],
@@ -97,6 +107,14 @@ describe('findHiddenLines', () => {
     ['a zero-width run', cp(0x200b, 0x200c)],
     ['a run of emoji selectors', cp(0xfe0f, 0xfe0f)],
     ['an emoji join extended by one more', cp(0xfe0f, 0x200d, 0xfe0f)],
+    ['a joiner that forks an identifier', `isOk${cp(0x200d)}`],
+    ['a selector that forks an identifier', `isOk${cp(0xfe0f)}`],
+    ['a musical format-control run', cp(0x1d173, 0x1d174)],
+    ['a shorthand format-control run', cp(0x1bca0, 0x1bca1)],
+    ['a run of special spaces', cp(0xa0, 0x2003)],
+    ['a braille-blank run', cp(0x2800, 0xa0)],
+    ['a C1 control run', cp(0x80, 0x81)],
+    ['a line-separator run', cp(0x2028, 0x2029)],
     ['a private-use run', cp(0xe000, 0xe001)],
     ['a supplementary private-use run', cp(0xf0000, 0x10fffd)],
   ])('flags %s', (_label, sample) => {
@@ -105,7 +123,11 @@ describe('findHiddenLines', () => {
 
   it.each([
     ['an emoji with a selector', cp(0x26a0, 0xfe0f)],
+    ['a symbol with a text selector', cp(0x2764, 0xfe0e)],
     ['a joined emoji with a selector', cp(0x2764, 0xfe0f, 0x200d, 0x1f525)],
+    ['a joined emoji with a skin tone', cp(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)],
+    ['a keycap', `1${cp(0xfe0f, 0x20e3)}`],
+    ['a lone no-break space', `10${cp(0xa0)}MB`],
     ['a lone BOM', cp(0xfeff)],
     ['a lone bidi override', cp(0x202e)],
     ['ordinary typography', 'naïve — “quoted” → done'],
@@ -115,7 +137,29 @@ describe('findHiddenLines', () => {
 
   it('finds a payload that follows a legitimate emoji join on the same line', () => {
     const line = `${cp(0x2764, 0xfe0f, 0x200d, 0x1f525)} ${cp(0x200b, 0x200b)}`;
-    expect(findHiddenLines(line)).toHaveLength(1);
+    expect(findHiddenLines(line)[0]?.text).toContain('U+200B');
+  });
+
+  it.each([
+    ['spaces', (bit: string) => `${bit} `, cp(0x200b), cp(0x200c)],
+    ['newlines', (bit: string) => `${bit}\n`, cp(0x200b), cp(0x200c)],
+    ['symbols', (bit: string) => `+${bit}`, cp(0xfe0f), ''],
+  ])('flags a payload whose bits are separated by %s', (_label, wrap, one, zero) => {
+    const bits = [...'eval(1)'].map((c) => c.charCodeAt(0).toString(2).padStart(8, '0')).join('');
+    const payload = [...bits].map((b) => wrap(b === '1' ? one : zero)).join('');
+    expect(findHiddenLines(payload)).toHaveLength(1);
+  });
+
+  it('allows scattered characters up to the cap and no further', () => {
+    const scattered = (n: number) => `${cp(0x200b)} `.repeat(n);
+    expect(findHiddenLines(scattered(MAX_INVISIBLE_PER_FILE))).toEqual([]);
+    expect(findHiddenLines(scattered(MAX_INVISIBLE_PER_FILE + 1))).toHaveLength(1);
+  });
+
+  it('flags an invisible character in a file name, even of a skipped type', () => {
+    for (const f of [`src/a${cp(0x3164)}.ts`, `docs/a${cp(0x200b)}.png`, `${cp(0xa0)}src/a.ts`]) {
+      expect(scanFilesForHidden([f], () => 'clean')[0]?.text, f).toContain('file NAME');
+    }
   });
 
   it('names the code point and never echoes the characters', () => {
@@ -423,6 +467,36 @@ describe('end-to-end against a real repository', () => {
     expect(output).toContain(`file=${listed},line=2::hidden characters`);
     expect(output).toContain('U+E0101');
     expect(output).not.toContain(payload);
+  });
+
+  it('scans a symlink that became a regular file', () => {
+    const repo = build({ 'src/foo.ts': 'export const foo = 2;\n' });
+    const link = join(repo.dir, 'src/link.ts');
+    symlinkSync('foo.ts', link);
+    git(repo.dir, ['add', '-A']);
+    git(repo.dir, ['commit', '-q', '-m', 'link']);
+    const base = git(repo.dir, ['rev-parse', 'HEAD']).trim();
+    rmSync(link);
+    writeFileSync(link, `const a = '${cp(0xe0101)}';\n`);
+    git(repo.dir, ['add', '-A']);
+    git(repo.dir, ['commit', '-q', '-m', 'file']);
+    const { status, output } = runCheck({
+      ...repo,
+      base,
+      head: git(repo.dir, ['rev-parse', 'HEAD']).trim(),
+    });
+    cleanup();
+    expect(status).toBe(1);
+    expect(output).toContain('src/link.ts');
+  });
+
+  it('scans the file a PR names, not the one its trimmed name spells', () => {
+    const name = `${cp(0xa0)}README.md`;
+    const repo = build({ [name]: 'clean\n' });
+    const { status, output } = runCheck(repo);
+    cleanup();
+    expect(status).toBe(1);
+    expect(output).toContain('file NAME');
   });
 
   it('skips a binary asset carrying the characters', () => {
