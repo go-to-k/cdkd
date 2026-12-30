@@ -631,16 +631,17 @@ describe('review findings (#9723)', () => {
 
 describe('a record that moved to another stack of the nested tree', () => {
   it.each([
-    ['a surviving record', { Moved: true }, NAME],
-    ['no record', {}, undefined],
-  ])('is held by %s of the nested stack', async (_what, holds, expected) => {
+    ['a record with the same value', 'v', 'v', []],
+    ['a record with another value', 'w', 'w', ['UPSERT']],
+    ['no record', undefined, undefined, ['DELETE']],
+  ])('is held by %s of the nested stack', async (_what, held, expected, changes) => {
     const shape: Shape = { type: RECORD };
     const old = state('Moved', shape, member('v'));
     put(member('v'));
     const nested = { physicalId: 'P~C', resourceType: 'AWS::CloudFormation::Stack', properties: {} };
     const records = { C: nested as unknown as ResourceState };
     const view = deployStackRecordsView(records, { ...records, Moved: old }, new Set(['Moved']));
-    const saved = { state: { resources: 'Moved' in holds ? { Moved: old } : {} }, etag: 'e' };
+    const saved = { state: { resources: held === undefined ? {} : { Moved: state('Moved', shape, member(held)) } }, etag: 'e' };
     const context = {
       parentStackName: 'P',
       parentRegion: 'us-east-1',
@@ -655,7 +656,7 @@ describe('a record that moved to another stack of the nested tree', () => {
         )
       )
     );
-    expect(live() !== undefined).toBe(expected !== undefined);
-    expect(aws.changes).toEqual(expected === undefined ? ['DELETE'] : []);
+    expect(live()).toBe(expected);
+    expect(aws.changes).toEqual(changes);
   });
 });
