@@ -5,9 +5,11 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 import {
   PLAIN_READER_TYPE,
+  READER_TYPE,
   namedMovedOff,
   planText,
   reader,
@@ -1001,6 +1003,90 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(lines.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
     });
 
+    it("a proof a removed segment's rollback saved, which a move may void, still decides the check", async () => {
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+      } as unknown as FailedOperation;
+      const k = { ...reader('k-1', 'x-old-1', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const journal: Journal = {
+        segments: [
+          {
+            ops: [inPlaceA],
+            extra: { supersededLogicalIds: ['K'], restoredRecords: { K: restoredFingerprint(k) } },
+          },
+          { ops: [], failed: [failedX] },
+        ],
+        state: { X: upstream('x-old-1', 'old'), A: a('new'), K: k },
+        revertFailed: true,
+      };
+      const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+      expect(older).toMatch(/^ {4}May be REFUSED at run time/m);
+      expect(older).not.toMatch(/^ {4}REFUSED:/m);
+    });
+
+    it("a nested child's proof a replayed segment saved, which a move may void, still decides the check", async () => {
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+      } as unknown as FailedOperation;
+      const k = { ...reader('k-1', 'x-old-1', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const seg = (timestamp: number, extra: Record<string, unknown>) => ({
+        timestamp,
+        runId: 'r1',
+        reason: 'nested-pending-parent',
+        initialDeploy: false,
+        operations: [],
+        ...extra,
+      });
+      const lines = await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~C',
+              region: 'us-east-1',
+              outputs: {},
+              lastModified: 0,
+              resources: { X: upstream('x-old-1', 'old'), A: a('new'), K: k },
+            },
+          })),
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn().mockResolvedValue({
+              segments: [
+                seg(1, { operations: [inPlaceA] }),
+                seg(2, {
+                  operations: [unchangedReader('K', k)],
+                  ownRestoredRecords: { K: restoredFingerprint(k) },
+                  failedOperations: [failedX],
+                  reason: 'no-rollback-failure',
+                }),
+              ],
+            }),
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      );
+      const shown = lines.join('\n');
+      expect(shown).toMatch(/^ {4}May be REFUSED at run time/m);
+      expect(shown).not.toMatch(/^ {4}REFUSED:/m);
+    });
+
     it('a sure refusal a move may still change shows as possible, with the rows past it', async () => {
       // T is never proven (a dynamic reference), so main stops; a dependency a nested revert puts
       // back is one the plan cannot pin, so the run decides the check.
@@ -1019,6 +1105,152 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
       expect(older).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
       expect(older).toMatch(/A \(AWS::SNS::Topic\)/);
+    });
+  });
+
+  describe("deletes the run's delete registry may hold (its own seeds, every gate)", () => {
+    const topic = (physicalId: string, dependencies: string[] = []): ResourceState => ({
+      ...upstream(physicalId, 'new'),
+      dependencies,
+    });
+    const create = (logicalId: string, record: ResourceState): CompletedOperation =>
+      ({
+        logicalId,
+        changeType: 'CREATE',
+        resourceType: record.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: record.physicalId,
+        properties: record.properties,
+      }) as unknown as CompletedOperation;
+
+    it("a completed create whose record never landed holds what it reads, as the run's completed seed", async () => {
+      const y = topic('y-1');
+      const x = topic('x-1', ['Y']);
+      const journal: Journal = {
+        segments: [{ ops: [create('Y', y)] }, { ops: [create('X', x)] }],
+        state: { Y: y },
+      };
+      expect(await planText(journal)).toMatch(/\(decided at run time\) Y \(/);
+    });
+
+    it("a revert a failed attempt's sent id may hold shows as the run's (the in-update gate)", async () => {
+      const r = topic('r-1');
+      const revertR = {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: r.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: 'r-1',
+        properties: { Tag: 'new' },
+        previousState: { ...r, properties: { Tag: 'old' } },
+      } as unknown as CompletedOperation;
+      const failedF = {
+        logicalId: 'F',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::Lambda::Function',
+        provisionedBy: 'sdk',
+        physicalId: 'f-1',
+        previousState: { ...topic('f-1'), resourceType: 'AWS::Lambda::Function' },
+        attemptedProperties: { Role: 'r-1' },
+        acceptedWrite: true,
+      } as unknown as FailedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [revertR], failed: [failedF] }],
+        state: { R: r, F: { ...topic('f-1'), resourceType: 'AWS::Lambda::Function' } },
+      };
+      expect(await planText(journal)).toMatch(/\(decided at run time\) R \(/);
+    });
+
+    const customRecord = (physicalId: string, dependencies: string[]): ResourceState =>
+      ({
+        physicalId,
+        resourceType: READER_TYPE,
+        properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Name: physicalId },
+        attributes: {},
+        dependencies,
+      }) as ResourceState;
+
+    it("a custom resource's revert may queue the id it moves off, which holds a created delete it reads in the same pass", async () => {
+      const y = topic('y-1');
+      const c = customRecord('c-1', ['Y']);
+      const revertC = {
+        logicalId: 'C',
+        changeType: 'UPDATE',
+        resourceType: READER_TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'c-1',
+        properties: c.properties,
+        previousState: customRecord('c-1', []),
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [create('Y', y), revertC] }],
+        state: { Y: y, C: c },
+      };
+      expect(await planText(journal)).toMatch(/\(decided at run time\) Y \([^)]*\) — may delete it/);
+    });
+
+    it("a copy a newer revert may keep under UpdateReplacePolicy: Retain and reading a custom resource holds its older moved-off delete", async () => {
+      const r: ResourceState = { ...topic('r-1', ['C']), updateReplacePolicy: 'Retain' } as ResourceState;
+      const revertR = {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: r.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: 'r-1',
+        properties: { Tag: 'new' },
+        previousState: { ...r, properties: { Tag: 'old' } },
+      } as unknown as CompletedOperation;
+      const c = customRecord('c-1', []);
+      const revertC = {
+        logicalId: 'C',
+        changeType: 'UPDATE',
+        resourceType: READER_TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'c-1',
+        properties: c.properties,
+        previousState: { ...customRecord('c-1', []), properties: { ...c.properties, Name: 'c-old' } },
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [revertC] }, { ops: [revertR] }],
+        state: { R: r, C: c },
+      };
+      const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+      expect(older).toMatch(/\(decided at run time\) C \([^)]*\) — may revert it/);
+    });
+
+    it('a failed custom resource whose revert may move off its id holds, in the same pass, the failed create it reads', async () => {
+      const old: ResourceState = {
+        physicalId: 'f-1',
+        resourceType: READER_TYPE,
+        properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Name: 'f-1' },
+        attributes: {},
+        dependencies: ['R'],
+      } as ResourceState;
+      const f = {
+        logicalId: 'F',
+        changeType: 'UPDATE',
+        resourceType: READER_TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'f-1',
+        previousState: old,
+        attemptedProperties: { ...old.properties, Target: 'n-new' },
+        acceptedWrite: true,
+      } as unknown as FailedOperation;
+      const r = {
+        logicalId: 'R',
+        changeType: 'CREATE',
+        resourceType: PLAIN_READER_TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'n-new',
+        physicalIdRecoveredFromError: true,
+        attemptedProperties: { Type: 'String', Value: 'v' },
+      } as unknown as FailedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [], failed: [f, r] }],
+        state: { F: structuredClone(old) },
+        revertFailed: true,
+      };
+      expect(await planText(journal)).toMatch(/\(decided at run time\) R \(/);
     });
   });
 });

@@ -80,6 +80,8 @@ export interface Journal {
     ops: CompletedOperation[];
     failed?: FailedOperation[];
     previousDependencies?: Record<string, string[]>;
+    /** Any other journal-segment field, as a removed segment's rollback leaves it. */
+    extra?: Record<string, unknown>;
   }>;
   state: Record<string, ResourceState>;
   /** `cdkd rollback --revert-failed`. */
@@ -95,7 +97,8 @@ export async function planText(journal: Journal): Promise<string> {
       journalVersion: 1,
       stackName: 'S',
       region: 'us-east-1',
-      segments: journal.segments.map(({ ops, failed, previousDependencies }, i) => ({
+      segments: journal.segments.map(({ ops, failed, previousDependencies, extra }, i) => ({
+        ...extra,
         timestamp: i + 1,
         operations: ops,
         ...(failed !== undefined && { failedOperations: failed }),

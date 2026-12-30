@@ -14,6 +14,12 @@ import {
 } from './preview-holds.js';
 import { safe } from './render.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import {
+  leftNewCopies,
+  noteLeftCopies,
+  takeLeftCopies,
+  type RevisionMoves,
+} from '../../../deployment/rollback-executor/revision-readers.js';
 
 /**
  * An op after a row the run decides at run time: what it meets depends on that row, so the plan
@@ -151,4 +157,38 @@ export function childDoubts(
     ...(planned.has(n.timestamp) ? [] : n.operations.map((op) => op.logicalId)),
     ...(n.failedOperations ?? []).map((op) => op.logicalId),
   ]);
+}
+
+/** The plan actions the run counts as a skip or a failure: the op leaves the record's copy. */
+const NOT_UNDONE: ReadonlySet<string> = new Set([
+  'unrecoverable-delete',
+  'skip-mismatch',
+  'skip-absent',
+  'refuse-stale-update',
+  'refuse-replacement-routing',
+]);
+
+/** As the run's pop: what this segment leaves in the record is no older op's copy (#9446). */
+export function markPlannedLeft(
+  moves: RevisionMoves,
+  plan: readonly RollbackPlanItem[],
+  held: ReadonlyMap<RollbackPlanItem, PlannedHold>,
+  view: Record<string, ResourceState>,
+  segment: Parameters<typeof takeLeftCopies>[1]
+): void {
+  const notUndone = new Set(
+    plan
+      .filter((item) => keeps(held.get(item)) || NOT_UNDONE.has(item.action))
+      .map((item) => item.op)
+  );
+  noteLeftCopies(
+    moves,
+    leftNewCopies(
+      plan.map((item) => item.op),
+      view,
+      (op) => notUndone.has(op as RollbackPlanItem['op'])
+    )
+  );
+  // Binds the older segments as the pop's carry does; a failed op not replayed leaves its copy.
+  takeLeftCopies(moves, segment, view);
 }

@@ -29,7 +29,6 @@ import {
   predictHolds,
   repointReplacesLabel,
   writesUnknownIds,
-  type PlannedHold,
 } from './preview-holds.js';
 import {
   planRollback,
@@ -71,6 +70,7 @@ import {
   holdLabel,
   keeps,
   keptOps,
+  markPlannedLeft,
   MOVED_REFUSAL,
   readersByUpstream,
   relabels,
@@ -83,9 +83,6 @@ import {
   newerReaderRefusal,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
-  leftNewCopies,
-  noteLeftCopies,
-  takeLeftCopies,
   revertMayMoveRevision,
   loadNewerSegmentMoves,
   loadSegmentMoves,
@@ -189,7 +186,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     const moveDecides = repoints.mayDecideNewerCheck(
       new Set([
         ...newerIds,
-        ...popped.ids,
         ...Object.keys(popped.restored),
         ...(segment.supersededLogicalIds ?? []),
       ]),
@@ -253,9 +249,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           new Set(),
           true
         );
+        const failedHeld = leftLive.held(failedPlan, planStateView);
         for (const item of failedPlan) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
-          if (tail) {
+          if (tail || failedHeld.has(item)) {
             logger.info(undecidedLabel(item.op));
             // What the plan knows of the row stays shown, bar a skip a move makes false.
             if (reader === undefined || !repointReplacesLabel(item.action)) {
@@ -286,7 +283,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         for (const reader of repoints.readers(failedReached, startView, segmentIds)) {
           logger.info(repointLabel(reader, reader.upstreams));
         }
-        if (failedReached.size > 0 || repoints.selfMoved.size > 0) failedMoved = true;
+        if (failedReached.size > 0 || repoints.selfMoved.size > 0 || failedHeld.size > 0) {
+          failedMoved = true;
+        }
+        leftLive.mayKeepByPolicy(failedPlan, planStateView);
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
         if (writesUnknownIds(failedPlan)) wrote.value = true;
         failedPlanFails = failedPlan.some((item) =>
@@ -312,6 +312,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds,
       replayMovesOf(moves)
     );
+    leftLive.seedCompleted(planStateView, completedOps.replay, segment.failedOperations);
     const held = predictHolds({
       plan,
       view: planStateView,
@@ -338,7 +339,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     // A move the plan cannot pin decides what every later op meets, here and in older segments
     // and their nested children: from it on, each shows its worst case (fail-closed).
     const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
-    const gateHeld = leftLive.held(plan.filter((item) => !keeps(held.get(item))));
+    const gateHeld = leftLive.held(
+      plan.filter((item) => !keeps(held.get(item))),
+      planStateView
+    );
     if (reached.size > 0 || failedMoved || movers.size > 0 || gateHeld.size > 0) undecided = true;
     // Within the segment too: what follows a row decided at run time meets what it leaves.
     let itemTail = tail || failedMoved;
@@ -407,6 +411,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         }
       }
     }
+    leftLive.mayKeepByPolicy(plan, planStateView);
     applyPlanToPreview(
       plan.filter((item) => !keeps(held.get(item))),
       planStateView,
@@ -446,40 +451,6 @@ function plannedFailure(
         properties
       ))
   );
-}
-
-/** The plan actions the run counts as a skip or a failure: the op leaves the record's copy. */
-const NOT_UNDONE: ReadonlySet<string> = new Set([
-  'unrecoverable-delete',
-  'skip-mismatch',
-  'skip-absent',
-  'refuse-stale-update',
-  'refuse-replacement-routing',
-]);
-
-/** As the run's pop: what this segment leaves in the record is no older op's copy (#9446). */
-function markPlannedLeft(
-  moves: RevisionMoves,
-  plan: readonly RollbackPlanItem[],
-  held: ReadonlyMap<RollbackPlanItem, PlannedHold>,
-  view: Record<string, ResourceState>,
-  segment: Parameters<typeof takeLeftCopies>[1]
-): void {
-  const notUndone = new Set(
-    plan
-      .filter((item) => keeps(held.get(item)) || NOT_UNDONE.has(item.action))
-      .map((item) => item.op)
-  );
-  noteLeftCopies(
-    moves,
-    leftNewCopies(
-      plan.map((item) => item.op),
-      view,
-      (op) => notUndone.has(op as RollbackPlanItem['op'])
-    )
-  );
-  // Binds the older segments as the pop's carry does; a failed op not replayed leaves its copy.
-  takeLeftCopies(moves, segment, view);
 }
 
 /** The children whose plan met a row decided at run time. */
@@ -692,8 +663,11 @@ export async function previewNestedChildRevert(
         undecided = true;
         CHILD_UNDECIDED.add(revisionMoves);
       }
-      const childLeftLive = CHILD_LEFT_LIVE.get(revisionMoves) ?? new PlannedLeftLive();
-      CHILD_LEFT_LIVE.set(revisionMoves, childLeftLive);
+      let childLeftLive = CHILD_LEFT_LIVE.get(revisionMoves);
+      if (childLeftLive === undefined) {
+        CHILD_LEFT_LIVE.set(revisionMoves, (childLeftLive = new PlannedLeftLive()));
+        childLeftLive.startChild(journal?.segments ?? []);
+      }
       childLeftLive.noteSegment(segments[s]!, journal?.segments ?? []);
       childLeftLive.seedFailed(view, failed.replay.get(segments[s]!) ?? []);
       const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view, revisionMoves);
@@ -703,10 +677,13 @@ export async function previewNestedChildRevert(
         new Set(),
         true
       );
+      const failedHeld = childLeftLive.held(failedPlan, view);
+      if (failedHeld.size > 0) CHILD_UNDECIDED.add(revisionMoves);
       for (const item of failedPlan) {
         const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
-        if (undecided || reader === undefined || !repointReplacesLabel(item.action)) {
-          if (undecided) lines.push(`    ${undecidedLabel(item.op)}`);
+        const rowTail = undecided || failedHeld.has(item);
+        if (rowTail || reader === undefined || !repointReplacesLabel(item.action)) {
+          if (rowTail) lines.push(`    ${undecidedLabel(item.op)}`);
           if (reader === undefined || !repointReplacesLabel(item.action)) {
             lines.push(`    ${failedActionLabel(item, skipFinalSnapshot, failedPlan)}`);
           }
@@ -737,6 +714,7 @@ export async function previewNestedChildRevert(
       for (const reader of repoints.readers(failedReached, startView, segmentIds)) {
         lines.push(`    ${repointLabel(reader, reader.upstreams)}`);
       }
+      childLeftLive.mayKeepByPolicy(failedPlan, view);
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
       const childWrote = CHILD_WROTE.get(revisionMoves) ?? { value: false };
       CHILD_WROTE.set(revisionMoves, childWrote);
@@ -748,6 +726,7 @@ export async function previewNestedChildRevert(
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
+      childLeftLive.seedCompleted(view, childOps.replay, segments[s]!.failedOperations);
       const held = predictHolds({
         plan: childPlan,
         view,
@@ -776,11 +755,21 @@ export async function previewNestedChildRevert(
       );
       // As the top-level plan: from a move the plan cannot pin, every later op shows its worst case.
       const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
-      const gateHeld = childLeftLive.held(childPlan.filter((item) => !keeps(held.get(item))));
-      if (reached.size > 0 || failedReached.size > 0 || movers.size > 0 || gateHeld.size > 0) {
+      const gateHeld = childLeftLive.held(
+        childPlan.filter((item) => !keeps(held.get(item))),
+        view
+      );
+      if (
+        reached.size > 0 ||
+        failedReached.size > 0 ||
+        failedHeld.size > 0 ||
+        movers.size > 0 ||
+        gateHeld.size > 0
+      ) {
         CHILD_UNDECIDED.add(revisionMoves);
       }
-      let itemTail = undecided || failedReached.size > 0 || repoints.selfMoved.size > 0;
+      let itemTail =
+        undecided || failedReached.size > 0 || failedHeld.size > 0 || repoints.selfMoved.size > 0;
       // Only a runtime row makes a hold uncertain: a move's tail keeps a held row held.
       let runtimeTail = undecided;
       for (const item of childPlan) {
@@ -858,6 +847,7 @@ export async function previewNestedChildRevert(
           );
         }
       }
+      childLeftLive.mayKeepByPolicy(childPlan, view);
       applyPlanToPreview(
         childPlan.filter((item) => !keeps(held.get(item))),
         view,

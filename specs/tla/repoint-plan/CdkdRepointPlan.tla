@@ -63,11 +63,14 @@
    unproven answer is what the run reuses (PlanAsksAsMain).
 
    Refusals no move decides (`origin = "none"`: no step may move a value).
-   The run's delete registry (delete-gate.ts) keeps Z while a copy its
-   failed-op pass leaves live, or a failed update AWS may hold and the run
-   never reverts, may read it (`gate`), so the older segment's check refuses:
-   the plan shows those deletes as decided at run time and the refusal as
-   possible (PlanRegistryHolds, preview-left-live.ts).  A nested child's
+   The run's delete registry (delete-gate.ts) keeps Z while a copy it holds
+   as live may read it (`gate`), so the older segment's check refuses.  The
+   journal seeds some copies (a failed op's attempt or copy, a completed op's
+   whose save never landed, a saved read); the run adds others only from
+   AWS's answers (a held or kept copy, a moved-off id).  The plan builds the
+   registry with the run's own seeding code and adds every copy a row may
+   leave, so it shows every delete any gate may hold as decided at run time
+   and the refusal as possible (PlanRegistryHolds, preview-left-live.ts).  A nested child's
    newer segment its parent never replays still binds once the run pops the
    planned segment below it, whose proofs the plan folds in (`unplanned`):
    the plan holds what that segment wrote in doubt (PlanUnplannedBinds).

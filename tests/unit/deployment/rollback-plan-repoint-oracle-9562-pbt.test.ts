@@ -234,7 +234,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
@@ -245,6 +245,13 @@ async function findings(s: Scenario): Promise<string[]> {
   if (printed.refused.length > 0) stats.refusing++;
   if (printed.deleted.some((d) => d.startsWith('K'))) stats.nestedDeletes++;
   const found: string[] = [];
+  // A delete the run's registry holds is never shown as one the plan will send.
+  const kept = [...printed.errors.join('\n').matchAll(/keeping created (\S+) /g)].map((m) => m[1]!);
+  if (kept.length > 0) stats.kept++;
+  for (const id of kept) {
+    const shown = new RegExp(`(\\(decided at run time\\)|- keep +) ${id} \\(`);
+    if (!shown.test(printed.plan.join('\n'))) found.push(`undecided-hold ${id}`);
+  }
   for (const d of printed.deleted) {
     const id = d.slice(0, d.indexOf(':'));
     if (!planNamesDelete(printed.plan, id)) found.push(`unplanned-delete ${d}`);
@@ -318,7 +325,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -327,11 +334,13 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         }),
         { seed: SEED, numRuns: RUNS }
       );
-      // Not vacuous: about half the rates a survey at seed 9562 saw (883, 112, 517 of 1000).
+      // Not vacuous: below the lowest rates seen across seeds (deleting, refusing, nested deletes,
+      // and runs where the run kept a created resource).
       expect(stats.runs).toBe(RUNS);
-      expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.44));
+      expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.38));
       expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.056));
-      if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.25));
+      if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.09));
+      expect(stats.kept).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.37));
     },
     600_000
   );
@@ -419,6 +428,16 @@ const HELD: Array<[string, string, string]> = [
     "a nested child's copy left live",
     'KB',
     '{"stack":{"nSeg":3,"held":false,"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":0,"mode":"create-first","recreateOld":false},"b":{"seg":1,"dep":"X"},"held":false,"own":true,"f":{"seg":2},"rows":[null,null,null]}},"revertFailed":false}',
+  ],
+  [
+    'a copy a stopped pass saved',
+    'B',
+    '{"stack":{"nSeg":2,"b":{"seg":0},"saved":{"seg":1},"held":false,"rows":[null,null]},"revertFailed":false}',
+  ],
+  [
+    "a nested child's copy a stopped pass saved on an older segment",
+    'KB',
+    '{"stack":{"nSeg":2,"held":false,"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":2,"b":{"seg":1},"saved":{"seg":0},"held":false,"rows":[null,null]}},"revertFailed":false}',
   ],
 ];
 

@@ -48,6 +48,8 @@ export interface StackSpec {
    */
   own?: boolean;
   f?: { seg: number };
+  /** A segment's `leftLiveReads`: a stopped pass saved a copy it left live that reads B. */
+  saved?: { seg: number };
   prevDeps?: { seg: number; reader: 'B' | 'R'; to: 'restore' | 'remove' };
   /** Per segment: the nested Child row it journals, if any. */
   rows: Array<RowSpec | null>;
@@ -97,6 +99,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
     held: fc.boolean(),
     own: depth > 0 ? fc.boolean() : fc.constant(undefined),
     f: opt(fc.record({ seg: seg(nSeg) })),
+    saved: fc.option(fc.record({ seg: seg(nSeg) }), { nil: undefined, freq: 8 }),
     prevDeps: opt(
       fc.record({
         seg: seg(nSeg),
@@ -315,6 +318,11 @@ function buildStack(
       physicalId: `${lower('B')}-created-1`,
       properties: resources[B]!.properties,
     } as never);
+    if (spec.saved) {
+      const physicalId = `${lower('B')}-created-1`;
+      const leftBy = [{ logicalId: id('Saved'), physicalId: `${lower('Saved')}-1`, resourceType: T, reads: [B] }];
+      segments[spec.saved.seg]!.leftLiveReads = [{ logicalId: B, physicalId, readers: [], leftBy }];
+    }
   }
   const readerRecord = (name: string, target: Target, custom: boolean): ResourceState | undefined => {
     if (oldIdOf[target] === undefined) return undefined;
