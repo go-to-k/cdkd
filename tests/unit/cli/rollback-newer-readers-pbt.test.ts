@@ -425,21 +425,6 @@ function harm(exempt: Passed, liveAfter: Map<string, Record<string, unknown>>): 
   return undefined;
 }
 
-/** The segment the pre-flight checks. */
-function segmentOf(w: ReturnType<typeof build>, args: PreflightArgs): RollbackJournalSegment {
-  const key = (kind: string) => (op: { logicalId: string; changeType: string; physicalId?: string | undefined }) =>
-    `${kind} ${op.logicalId} ${op.changeType} ${op.physicalId}`;
-  const ops = [...args.operations.map(key('done')), ...args.failedOperations.map(key('failed'))];
-  const own = (seg: RollbackJournalSegment) =>
-    new Set([...seg.operations.map(key('done')), ...(seg.failedOperations ?? []).map(key('failed'))]);
-  const segment = [...w.segments].reverse().find((seg) => {
-    const mine = own(seg);
-    return ops.every((op) => mine.has(op)) && (ops.length > 0 || mine.size === 0);
-  });
-  if (segment === undefined) throw new Error('test: no segment matches the pre-flight');
-  return segment;
-}
-
 async function check(s: Spec): Promise<void> {
   vi.clearAllMocks();
   const w = build(s);
@@ -450,7 +435,7 @@ async function check(s: Spec): Promise<void> {
   const refusedUpdates = new Set(
     s.refuseUpdate.flatMap((r, i) => (r ? [urlOf(`${name(i)}-0`), urlOf(`${name(i)}-1`), urlOf(`${name(i)}-2`)] : []))
   );
-  install(w, refused, refusedUpdates);
+  const { journal } = install(w, refused, refusedUpdates);
   reach.worlds++;
   const findings: string[] = [];
   let pending: Passed | undefined;
@@ -461,6 +446,14 @@ async function check(s: Spec): Promise<void> {
     pending = undefined;
   };
   calls.on = (args: PreflightArgs, hit, replay) => {
+    try {
+      observe(args, hit, replay);
+    } catch (error) {
+      // The run catches what the hook throws: report it.
+      findings.push(`the oracle failed: ${String(error)}`);
+    }
+  };
+  const observe = (args: PreflightArgs, hit: unknown, replay: boolean) => {
     if (!replay) return;
     settle();
     reach.calls++;
@@ -471,7 +464,8 @@ async function check(s: Spec): Promise<void> {
       pending = {
         args,
         liveBefore: structuredClone(w.live),
-        revision: Number(String(segmentOf(w, args).runId).slice('run-'.length)),
+        // The replay checks the newest segment the journal still holds.
+        revision: Number(String(journal.segments.at(-1)?.runId).slice('run-'.length)),
         unsettledIds: w.unsettledIds,
         refusedCalls: w.refusedCalls,
       };
