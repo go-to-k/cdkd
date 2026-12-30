@@ -130,10 +130,26 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
       ['EvaluatorConfig.CodeBased.LambdaConfig', ['LambdaArn']],
       ['EvaluatorConfig.Derived', ['BaseEvaluatorId', 'ModelConfig']],
       ['EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.LlmAsAJudge', ['Instructions', 'ModelConfig', 'RatingScale']],
       ['EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig', ['ModelId']],
+      [
+        'EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig',
+        ['Mode'],
+      ],
       ['EvaluatorConfig.LlmAsAJudge.RatingScale.Categorical', ['Definition', 'Label']],
       [
         'EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional',

@@ -24884,6 +24884,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'SecurityGroupIds',
       'Tags',
       'TargetNameServerMetricsEnabled',
+      'UpdateIpAddresses',
     ],
   ],
   [

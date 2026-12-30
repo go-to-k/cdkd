@@ -3051,7 +3051,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Route53Resolver::OutpostResolver', []],
   ['AWS::Route53Resolver::ResolverConfig', []],
   ['AWS::Route53Resolver::ResolverDNSSECConfig', []],
-  ['AWS::Route53Resolver::ResolverEndpoint', []],
+  ['AWS::Route53Resolver::ResolverEndpoint', [['UpdateIpAddresses']]],
   ['AWS::Route53Resolver::ResolverQueryLoggingConfig', []],
   ['AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation', []],
   ['AWS::Route53Resolver::ResolverRule', []],
