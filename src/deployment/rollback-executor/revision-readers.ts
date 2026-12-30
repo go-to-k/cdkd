@@ -682,7 +682,8 @@ export function recreatedCopiesSaver(
     moves: RevisionMoves,
     segment: LoadedSegment,
     records: Record<string, ResourceState>,
-    writtenByNewer?: ReadonlySet<string>
+    /** The walk whose `written` names every id a newer deploy wrote (`writtenByNewer`). */
+    newer?: { written(segment: LoadedSegment): ReadonlySet<string> }
   ): Promise<void>;
 } {
   let at:
@@ -733,8 +734,9 @@ export function recreatedCopiesSaver(
         return false;
       }
     },
-    pop: async (popper, moves, segment, records, writtenByNewer) => {
+    pop: async (popper, moves, segment, records, newer) => {
       const left = takeLeftCopies(moves, segment, records);
+      const writtenByNewer = newer?.written(segment);
       await popper.popRollbackJournalSegment(
         stackName,
         region,

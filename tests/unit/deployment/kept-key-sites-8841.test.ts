@@ -69,6 +69,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/plan/classify.ts': 4,
   'src/deployment/rollback-executor/plan/failed-ops.ts': 4,
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts': 1,
+  'src/deployment/rollback-executor/restored-records.ts': 1,
   'src/deployment/rollback-executor/replay-failed-skips.ts': 1,
   'src/deployment/rollback-executor/replay-failed.ts': 1,
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
@@ -154,6 +155,7 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/rollback-executor/plan/failed-ops.ts': 'planning only',
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':
     'hands the policy to deleteMarkedRecreate, which keeps the made key',
+  'src/deployment/rollback-executor/restored-records.ts': 'a plan-time proof; records nothing',
   'src/deployment/rollback-executor/replay-failed-skips.ts':
     'message wording for an EIP / KMS alias record; decides no keep or drop',
   'src/deployment/rollback-executor/replay-moved-id-readopt.ts':
