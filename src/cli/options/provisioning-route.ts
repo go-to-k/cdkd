@@ -182,7 +182,7 @@ export const recreateViaSdkProviderOption = new Option(
     'provisionedBy: cc-api flips back to provisionedBy: sdk. Used after a ' +
     'release adds SDK coverage for a type the user originally needed CC ' +
     'for (e.g. Lambda LoggingConfig). Repeatable — pass the flag once per resource. ' +
-    'Per-resource opt-in. Resource types that may hold what the template does not refuse unless ' +
+    'Per-resource opt-in. A resource type that may hold what the template does not is refused unless ' +
     '--force-stateful-recreation is ALSO passed.'
 ).argParser(cliArgParser(parseRecreateViaSdkProviderToken));
 
@@ -208,7 +208,7 @@ export const replaceResourceOption = new Option(
     'its readers updated or replaced, created first where its name changes. For a ' +
     'property AWS refuses to update in place that cdkd does not yet know replaces ' +
     '(Cloud Control NotUpdatable). Repeatable — pass the flag once per resource. ' +
-    'Applies only to a resource this deploy updates. Resource types that may hold what the template does not refuse ' +
+    'Applies only to a resource this deploy updates. A resource type that may hold what the template does not is refused ' +
     'unless --force-stateful-recreation is ALSO passed.'
 ).argParser(cliArgParser(parseReplaceResourceToken));
 
