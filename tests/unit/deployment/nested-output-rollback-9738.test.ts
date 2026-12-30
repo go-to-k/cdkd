@@ -4,19 +4,22 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
 
 const SECRET = 'QZXWfirst9738';
-const service = (name: string, text: unknown, more: Json = {}): Json => ({
+const service = (name: string, text: unknown, more: Json = {}, beside: unknown = 'b'): Json => ({
   Type: SERVICE,
   Properties: {
     ServiceName: name,
     Password: text,
-    SourceConfiguration: { Variables: [{ Name: 'a', Value: 'b' }] },
+    SourceConfiguration: { Variables: [{ Name: 'a', Value: beside }] },
   },
   ...more,
 });
 const producer: Json = {
   Parameters: { Secret: { Type: 'String', NoEcho: true, Default: SECRET } },
   Resources: { Beside: service('beside', 'public') },
-  Outputs: { Key: { Value: { Ref: 'Secret' }, Export: { Name: 'mask-key' } } },
+  Outputs: {
+    Key: { Value: { Ref: 'Secret' }, Export: { Name: 'mask-key' } },
+    Public: { Value: 'elsewhere', Export: { Name: 'public-key' } },
+  },
 };
 const { Export: _export, ...key } = (producer['Outputs'] as Record<string, Json>)['Key']!;
 const nestedProducer: Json = { ...producer, Outputs: { Key: key } };
@@ -25,7 +28,11 @@ interface Case {
   read: unknown;
   /** The stacks and the parameters of the nested stack that reads the value. */
   given?: Json;
+  /** What another property of the reader holds. */
+  beside?: unknown;
   putBack: boolean;
+  /** The reader is planned already, so a deploy without the other stack is refused. */
+  refused?: true;
 }
 const CASES: Record<string, Case> = {
   'Fn::ImportValue': { read: { 'Fn::ImportValue': 'mask-key' }, putBack: false },
@@ -38,12 +45,30 @@ const CASES: Record<string, Case> = {
     given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
     putBack: true,
   },
+  'a parameter in the branch taken, another stack in the other': {
+    read: { 'Fn::If': ['Always', { Ref: 'Given' }, { 'Fn::ImportValue': 'mask-key' }] },
+    given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
+    putBack: true,
+  },
+  'a parameter, beside a public value of another stack': {
+    read: { Ref: 'Given' },
+    given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
+    beside: { 'Fn::ImportValue': 'public-key' },
+    putBack: true,
+  },
+  'a parameter, beside a masked value of another stack': {
+    read: { Ref: 'Given' },
+    given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
+    beside: { 'Fn::ImportValue': 'mask-key' },
+    putBack: true,
+    refused: true,
+  },
 };
 
 let world: TwinWorld;
 afterEach(() => world.dispose());
 
-function publish({ read, given }: Case, text: unknown, attempt: number): void {
+function publish({ read, given, beside }: Case, text: unknown, attempt: number): void {
   const files: Record<string, Json> = {};
   const nested = (template: Json, Parameters: Json = {}): Json => {
     const file = `${createHash('sha256').update(JSON.stringify(template)).digest('hex')}.json`;
@@ -57,7 +82,8 @@ function publish({ read, given }: Case, text: unknown, attempt: number): void {
   const value = text === 'public' ? text : { 'Fn::Join': ['', [text, read]] };
   const reader = {
     ...(given && { Parameters: { Given: { Type: 'String', NoEcho: true } } }),
-    Resources: { L: service('inner', value) },
+    Conditions: { Always: { 'Fn::Equals': ['a', 'a'] } },
+    Resources: { L: service('inner', value, {}, beside) },
   };
   const R = {
     Resources: {
@@ -94,6 +120,15 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
     expect(inner()).toBe(left);
 
     publish(given, 'one-', 0);
+    if (given.refused) {
+      const alone = await deploy('R', '--exclusively');
+      expect(alone.exitCode).toBe(1);
+      expect(alone.lines.join('\n')).toMatch(/Failed to update L: .*'mask-key' \(producer P/);
+      expect(alone.lines.join('\n')).not.toContain('may still hold the value');
+      expect(inner()).toBe(left);
+      expect((await deploy('--all')).exitCode).toBe(0);
+      expect(inner()).toBe(`one-${SECRET}`);
+    }
     const warned: number[] = [];
     const sent: number[] = [];
     for (const _ of [1, 2, 3]) {
@@ -105,7 +140,7 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
       sent.push(world.sent.filter((model) => (model as Json)['ServiceName'] === 'inner').length);
       warned.push(lines.filter((line) => line.includes('L: Password may still hold')).length);
     }
-    expect(sent).toEqual([given.putBack ? 1 : 0, 0, 0]);
+    expect(sent).toEqual([given.putBack && !given.refused ? 1 : 0, 0, 0]);
     expect(warned).toEqual([given.putBack ? 0 : 1, 0, 0]);
   });
 });

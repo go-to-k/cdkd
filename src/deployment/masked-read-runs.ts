@@ -194,20 +194,33 @@ async function sendReverted(
   const record = scope.resources[logicalId];
   const declared = scope.template.Resources?.[logicalId]?.Properties;
   if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return;
-  for (const path of revertedPropertiesOf(record)) {
-    // Whether the run holds another stack's value is not known here; without it the send fails.
-    if (readsAcrossStacks(declared[path])) {
-      onUnsendable?.(logicalId, path, unsendableAcrossStacksNote(logicalId, path));
+  const reverted = revertedPropertiesOf(record);
+  if (reverted.length === 0) return;
+  // The send resolves every property, so one value it cannot have refuses the deploy.
+  const taken = Object.fromEntries(
+    Object.entries(declared).map(([key, value]) => [key, withoutOtherBranches(value, conditions)])
+  );
+  const maskedElsewhere = Object.entries(taken).some(
+    ([key, value]) => readsAcrossStacks(value) && holdsMaskLeaf(record?.properties[key])
+  );
+  const reads = maskedReads(taken, scope.resources, conditions);
+  let given = true;
+  for (const [row, attribute] of maskedElsewhere ? [] : reads) {
+    given &&= await runGives(row, attribute, { ...scope, everyBranch: true }, conditions);
+  }
+  // A producer that this deploy changes can still give it.
+  const settled = reads.every(([row]) => changes.get(row)?.changeType === 'NO_CHANGE');
+  for (const path of reverted) {
+    // A property that the template no longer declares is the diff's own to remove.
+    if (declared[path] === undefined) continue;
+    if (maskedElsewhere) {
+      // A planned update is sent where the run holds that value, and else says what it lacks.
+      if (changeType === 'NO_CHANGE') {
+        onUnsendable?.(logicalId, path, unsendableAcrossStacksNote(logicalId, path));
+      }
       continue;
     }
-    const reads = maskedReads(declared[path], scope.resources, conditions);
-    let given = true;
-    for (const [row, attribute] of reads) {
-      given &&= await runGives(row, attribute, { ...scope, everyBranch: true }, conditions);
-    }
     if (!given) {
-      // A producer that this deploy changes can still give it.
-      const settled = reads.every(([row]) => changes.get(row)?.changeType === 'NO_CHANGE');
       if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path));
       continue;
     }
@@ -300,6 +313,18 @@ function unknownBranches(node: unknown, known: Conditions): [unknown, unknown] |
   return undefined;
 }
 
+/** `node` with only the branch taken of each `Fn::If` over a known condition. */
+function withoutOtherBranches(node: unknown, known: Conditions): unknown {
+  if (node === null || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((item) => withoutOtherBranches(item, known));
+  const operand = (node as Record<string, unknown>)['Fn::If'];
+  const taken = Array.isArray(operand) ? takenBranch(operand, known) : undefined;
+  if (taken !== undefined) return withoutOtherBranches(taken[0], known);
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, withoutOtherBranches(value, known)])
+  );
+}
+
 /** Each resource and attribute that `node` reads and state holds as `***`. */
 function maskedReads(
   node: unknown,
@@ -319,7 +344,7 @@ export function unsendableNote(logicalId: string, path: string): string {
 }
 
 function unsendableAcrossStacksNote(logicalId: string, path: string): string {
-  return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. It reads a value of another stack, so it is not sent again by itself. To send it, change the property and deploy both stacks together.`;
+  return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. ${logicalId} reads a masked value of another stack, so it is not sent again by itself. To send it, change the property and deploy that stack with this one; a secret that AWS shows only once, such as an access key's, must also be created again.`;
 }
 
 export function maskedReadRunNote(logicalId: string): string {
