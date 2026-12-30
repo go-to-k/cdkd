@@ -8,12 +8,16 @@ import {
   attachedOnlyPorts,
   ownedForwardSide,
 } from '../../provisioning/cloud-control/elb-classic-ownership.js';
+import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import type { ResourceState } from '../../types/state.js';
 import type { FailedOperation } from './types.js';
 import {
   forwardUnsettledValuesFor,
   recordedUnsettledValues,
+  unsettledItemsOf,
   unsettledPropertiesOf,
+  withUnsettledItems,
+  withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
 
 /** Ownership needs ELB's read just before the update wrote: a saved observation can be stale. */
@@ -93,4 +97,22 @@ export function revertUnsettledValues(revert: {
         unsettledForwardValues: op.attemptedProperties,
       }),
   };
+}
+
+/** Puts back the marks an earlier failed deploy left on `prev`: this revert did not converge them. */
+export function withEarlierUnsettled(
+  reverted: ResourceState,
+  op: FailedOperation,
+  prev: ResourceState,
+  preWrite: ClassicElbAttachments | undefined
+): ResourceState {
+  return withUnsettledItems(
+    withUnsettledProperties(reverted, unsettledPropertiesOf(prev)),
+    withoutCreatedHeldBefore(
+      op.resourceType,
+      unsettledItemsOf(prev),
+      op.attemptedProperties,
+      preWrite
+    )
+  );
 }

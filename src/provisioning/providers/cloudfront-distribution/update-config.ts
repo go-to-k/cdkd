@@ -7,6 +7,7 @@ import {
 } from './shared.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import type { KeptMember } from '../../../deployment/kept-members.js';
 
 /** They name origins, which come from the template, so an earlier value can name a missing one. */
 const NAMES_ORIGINS: ReadonlySet<string> = new Set(['CacheBehaviors', 'OriginGroups']);
@@ -18,7 +19,8 @@ export function mergeUpdateConfig(
   previousDistributionConfig: Record<string, unknown>,
   logicalId: string,
   replayingState?: boolean,
-  restoredObserved?: Readonly<Record<string, unknown>>
+  restoredObserved?: Readonly<Record<string, unknown>>,
+  kept: KeptMember[] = []
 ): Record<string, unknown> {
   const templateSdk = this.convertToSdkFormat(newDistributionConfig);
   const previousSdk = this.convertToSdkFormat(previousDistributionConfig);
@@ -72,7 +74,10 @@ export function mergeUpdateConfig(
   }
   const restoredProtocols =
     replayingState === true ? snapshotOriginSslProtocols(restoredObserved) : () => undefined;
-  fillOriginSslProtocols(merged, currentConfig, previousSdk, restoredProtocols, (originId) =>
+  const keep = (path: KeptMember['path'], value: unknown): void => {
+    kept.push({ path: templatePath(newDistributionConfig, path), value });
+  };
+  fillOriginSslProtocols(merged, currentConfig, previousSdk, restoredProtocols, keep, (originId) =>
     this.logger.warn(
       replayingState
         ? safeMsg`CloudFront Distribution ${logicalId}: the rollback restores a template without OriginSSLProtocols on origin '${String(originId)}', so the value the failed deploy applied stays; revert it by declaring OriginSSLProtocols.`
@@ -84,6 +89,7 @@ export function mergeUpdateConfig(
     currentConfig,
     previousSdk,
     replayingState === true ? { config: restoredObserved?.['DistributionConfig'] } : undefined,
+    keep,
     (pathPattern, eventType) =>
       this.logger.warn(
         safeMsg`CloudFront Distribution ${logicalId}: the rollback restores a template without IncludeBody on the ${String(eventType)} Lambda@Edge association of cache behavior '${pathPattern ?? 'default'}', so the value the failed deploy applied stays; revert it by declaring IncludeBody.`
@@ -91,6 +97,21 @@ export function mergeUpdateConfig(
   );
   this.completeRequiredUpdateFields(merged, currentConfig);
   return merged;
+}
+
+/** A template may give a list as it is or as CloudFront's `{ Quantity, Items }`. */
+function templatePath(config: unknown, path: KeptMember['path']): KeptMember['path'] {
+  const out: (string | number)[] = ['DistributionConfig'];
+  let node = config;
+  for (const step of path) {
+    if (typeof step === 'number' && isRecord(node)) {
+      out.push('Items');
+      node = node['Items'];
+    }
+    out.push(step);
+    node = (node as Record<string | number, unknown> | undefined)?.[step];
+  }
+  return out;
 }
 
 interface LiveShape {
@@ -176,13 +197,14 @@ function fillLambdaIncludeBody(
   currentConfig: Record<string, unknown>,
   previousConfig: Record<string, unknown>,
   restored: { config: unknown } | undefined,
+  onKept: (path: KeptMember['path'], value: unknown) => void,
   onReplayKept: (pathPattern: string | null, eventType: unknown) => void
 ): void {
-  const fill = (behavior: unknown, pathPattern: string | null): unknown => {
+  const fill = (behavior: unknown, pathPattern: string | null, at: KeptMember['path']): unknown => {
     if (!isRecord(behavior)) return behavior;
     const wrapper = behavior['LambdaFunctionAssociations'];
     if (!isRecord(wrapper) || !Array.isArray(wrapper['Items'])) return behavior;
-    const items = (wrapper['Items'] as unknown[]).map((association) => {
+    const items = (wrapper['Items'] as unknown[]).map((association, i) => {
       if (!isRecord(association) || association['IncludeBody'] !== undefined) return association;
       const eventType = association['EventType'];
       const liveBody = lambdaAssociationAt(currentConfig, pathPattern, eventType)?.['IncludeBody'];
@@ -197,20 +219,26 @@ function fillLambdaIncludeBody(
         if (typeof snapshot === 'boolean') value = snapshot;
         else if (declared && live !== undefined) onReplayKept(pathPattern, eventType);
       }
-      return value === undefined ? association : { ...association, IncludeBody: value };
+      if (value === undefined) return association;
+      onKept([...at, 'LambdaFunctionAssociations', i, 'IncludeBody'], value);
+      return { ...association, IncludeBody: value };
     });
     return { ...behavior, LambdaFunctionAssociations: { ...wrapper, Items: items } };
   };
 
   if (config['DefaultCacheBehavior'] !== undefined) {
-    config['DefaultCacheBehavior'] = fill(config['DefaultCacheBehavior'], null);
+    config['DefaultCacheBehavior'] = fill(config['DefaultCacheBehavior'], null, [
+      'DefaultCacheBehavior',
+    ]);
   }
   const cacheBehaviors = config['CacheBehaviors'];
   if (isRecord(cacheBehaviors) && Array.isArray(cacheBehaviors['Items'])) {
     config['CacheBehaviors'] = {
       ...cacheBehaviors,
-      Items: (cacheBehaviors['Items'] as unknown[]).map((cb) =>
-        isRecord(cb) && typeof cb['PathPattern'] === 'string' ? fill(cb, cb['PathPattern']) : cb
+      Items: (cacheBehaviors['Items'] as unknown[]).map((cb, i) =>
+        isRecord(cb) && typeof cb['PathPattern'] === 'string'
+          ? fill(cb, cb['PathPattern'], ['CacheBehaviors', i])
+          : cb
       ),
     };
   }
@@ -262,6 +290,7 @@ function fillOriginSslProtocols(
   currentConfig: Record<string, unknown>,
   previousConfig: Record<string, unknown>,
   restored: (originId: unknown) => unknown,
+  onKept: (path: KeptMember['path'], value: unknown) => void,
   onRemovedKept: (originId: unknown) => void
 ): void {
   const origins = config['Origins'] as Record<string, unknown> | undefined;
@@ -285,7 +314,7 @@ function fillOriginSslProtocols(
           'OriginSslProtocols'
         ] !== undefined
     );
-  origins['Items'] = (origins['Items'] as Record<string, unknown>[]).map((origin) => {
+  origins['Items'] = (origins['Items'] as Record<string, unknown>[]).map((origin, i) => {
     const custom = origin?.['CustomOriginConfig'];
     if (!custom || typeof custom !== 'object') return origin;
     if ((custom as Record<string, unknown>)['OriginSslProtocols'] !== undefined) return origin;
@@ -293,13 +322,16 @@ function fillOriginSslProtocols(
     const declared = previouslyDeclared(origin['Id']);
     const snapshot = declared || live === undefined ? restored(origin['Id']) : undefined;
     if (snapshot === undefined && live !== undefined && declared) onRemovedKept(origin['Id']);
+    const sent = structuredClone(snapshot ?? live ?? CREATE_DEFAULT_ORIGIN_SSL_PROTOCOLS);
+    onKept(
+      ['Origins', i, 'CustomOriginConfig', 'OriginSSLProtocols'],
+      (sent as { Items?: unknown }).Items
+    );
     return {
       ...origin,
       CustomOriginConfig: {
         ...(custom as Record<string, unknown>),
-        OriginSslProtocols: structuredClone(
-          snapshot ?? live ?? CREATE_DEFAULT_ORIGIN_SSL_PROTOCOLS
-        ),
+        OriginSslProtocols: sent,
       },
     };
   });

@@ -55,6 +55,7 @@ import {
   restoredClusterSettings,
   restoredServiceConnectDefaults,
 } from './cluster-rollback-restore.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export function clusterCreatePreflight(
   logicalId: string,
@@ -314,6 +315,10 @@ export async function updateCluster(
       attributes: {
         Arn: cluster?.clusterArn,
       },
+      // A rollback restores the settings it saved, so those are what AWS has to show.
+      ...(settingsInput === undefined
+        ? keptFields(resourceType, properties, desiredFromAwsReadback)
+        : {}),
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
