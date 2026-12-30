@@ -132,6 +132,7 @@ cc-write-only-kept-beside	2026-12-26T05:47:04Z	PASS	471	verify.sh	us-east-1, PR 
 cc-write-only-list-removals	2026-12-30T06:54:37Z	PASS	294	verify.sh	PR 9771 at 10050695d0: rc ok, orph clean
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
 cc-write-only-secret-version	2026-12-28T13:29:12Z	PASS	4691	verify.sh	PR #9597: rc ok, orph clean
+cc-write-only-unread-removals	2026-12-30T16:58:54Z	PASS	616	verify.sh	at 4bd1de051e: rc ok, orph clean (#9856)
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
