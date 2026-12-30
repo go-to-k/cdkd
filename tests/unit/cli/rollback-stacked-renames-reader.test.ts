@@ -425,12 +425,16 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect(managedWarnings()).toEqual([]);
   });
 
-  it('keeps the older segment, in the plan and the run, while state lists an orphan of the subscription', async () => {
+  it.each([['an orphan', 'orphans'] as const, ['a superseded row', 'supersededResources'] as const])(
+    'keeps the older segment, in the plan and the run, while state lists %s of the subscription',
+    async (_label, field) => {
     const w = world({});
-    w.state.orphans = [
+    (w.state as unknown as Record<string, unknown[]>)[field] = [
+      ...((w.state as unknown as Record<string, unknown[] | undefined>)[field] ?? []),
       {
         logicalId: 'Sub',
         orphanedAt: 1,
+        supersededAt: 1,
         state: {
           physicalId: `arn:aws:sns:${REGION}:123456789012:hub:orphaned`,
           resourceType: SUB,
@@ -446,7 +450,8 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect(lines('error')).toContainEqual(expect.stringContaining(REFUSED));
     expect(lines('info')).toContainEqual(expect.stringContaining('Not rolling back this journal segment'));
     expect(journal.segments.map((s) => s.timestamp)).toContain(1);
-  });
+    }
+  );
 
   it.each<[string, Options, string | undefined]>([
     ['when the second deploy replaced only the subscription', { subOnlySecond: true }, undefined],

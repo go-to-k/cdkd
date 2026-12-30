@@ -193,7 +193,7 @@ export function newerReaderHit(args: {
         deepEqual(record.properties, op.properties)
     );
     const run = operations.filter((op) => op.logicalId === id);
-    if (ours.length === 0 || run.length === 0 || !run.every(undoes)) {
+    if (ours.length === 0 || !run.every(undoes)) {
       return false;
     }
     // The old copy the reversal takes back, never a held one.

@@ -16,7 +16,10 @@ import {
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import { leftLiveReadersOf } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import {
+  leftLiveReadersOf,
+  runStartOf,
+} from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 
 const TOPIC = 'AWS::SNS::Topic';
 const SUB = 'AWS::SNS::Subscription';
@@ -169,6 +172,11 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     expect(hit(forward(), [{ logicalId: 'Sub', state: {} }], created)).toEqual({ reader: 'Sub', target: 'Topic' });
   });
 
+  it('is no newer reader where this segment created it and its rollback deletes it', () => {
+    const created = [ops[0]!, { ...ops[1]!, changeType: 'CREATE', previousState: undefined } as CompletedOperation];
+    expect(hit(forward(), [], created)).toBeUndefined();
+  });
+
   it('is a newer reader where this segment has no op on its id', () => {
     expect(hit(forward(), [], [ops[0]!])).toEqual({ reader: 'Sub', target: 'Topic' });
   });
@@ -229,7 +237,10 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     const left = {};
     leftLiveReadersOf(left).push({ logicalId: 'Sub', record: subRec('s-2', 't-1') } as never);
     expect(of(copiesBeside(left, { segments: [] }, at))).toBeDefined();
-    expect(of(copiesBeside({}, { segments: [] }, at))).toBeUndefined();
+    const fresh = {};
+    expect(of(copiesBeside(fresh, { segments: [] }, at))).toBeUndefined();
+    // Read without starting the run's registry, whose start dates the rows listed before it.
+    expect(runStartOf(fresh)).toBeUndefined();
     expect(of(copiesBeside(undefined, { segments: [] }, at))).toBeUndefined();
   });
 });

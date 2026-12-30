@@ -183,11 +183,13 @@ grep -qF -- "${HELD}" "${LOG}" || fail_log "cdkd rollback: expected the line: ${
 expect_no_log "Not rolling back this journal segment"
 [ "$(superseded_logical_ids)" = "Queue" ] \
   || { echo "FAIL: state does not keep only the held queue: $(superseded_logical_ids)" >&2; exit 1; }
+aws sqs get-queue-attributes --region "${REGION}" --queue-url "$(queue_url c)" --attribute-names QueueArn >/dev/null \
+  || { echo "FAIL: the held queue c is not in AWS after the rollback" >&2; exit 1; }
 CDKD_TEST_SUFFIX=a run_cdkd deploy "${STACK}" --yes
 expect_rc 0 "deploy deleting the held queue"
-assert_copies_live a "after the rollback"
-assert_copies_gone b "after the rollback"
-assert_copies_gone c "after the rollback"
+assert_copies_live a "after the rollback and the deploy"
+assert_copies_gone b "after the rollback and the deploy"
+assert_copies_gone c "after the rollback and the deploy"
 RESTORED_SUBSCRIPTION="$(recorded_id Subscription)"
 [ "${RESTORED_SUBSCRIPTION}" != "${FIRST_SUBSCRIPTION}" ] \
   || { echo "FAIL: premise: the subscription deleted by hand was not re-created" >&2; exit 1; }
