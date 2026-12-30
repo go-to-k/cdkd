@@ -1,5 +1,5 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { heldByAnother, type ReplayMoves } from './plan/classify.js';
+import { carriedCopyVouched, heldByAnother, type ReplayMoves } from './plan/classify.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { linkFroms, noteLinkSkip } from './recreated-copy-vouch.js';
@@ -317,6 +317,14 @@ function recreatedSkipCause(
   current: ResourceState,
   stateResources: Record<string, ResourceState>
 ): string | undefined {
+  if (moves?.carriedCopy?.(op.logicalId, current.physicalId) === true) {
+    if (heldByAnother(stateResources, op.logicalId, current)) {
+      return 'another resource of the stack records the same id';
+    }
+    return carriedCopyVouched(op, current, moves)
+      ? 'only a delete would compare its identity with AWS across runs, and this step sends none (ids are reused)'
+      : 'the record does not carry the identity that copy was created with (ids are reused)';
+  }
   const froms = linkFroms(op).filter((from) => from !== current.physicalId);
   if (!froms.some((from) => moves?.linkNames?.(op.logicalId, from, current.physicalId) === true)) {
     return undefined;

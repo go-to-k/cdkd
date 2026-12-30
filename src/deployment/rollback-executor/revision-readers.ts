@@ -32,6 +32,7 @@ import {
   noteRunLink,
   runLinksRecord,
   vouches,
+  carriedCopyAt,
 } from './recreated-copy-vouch.js';
 
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
@@ -798,6 +799,7 @@ export function replayMovesOf(
       recreatedVerdict(moves, logicalId, fromId, record),
     linkNames: (logicalId, fromId, copyId) => linkNamesCopy(moves, logicalId, fromId, copyId),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
+    carriedCopy: (logicalId, physicalId) => carriedCopyAt(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),
     noteOwned: (logicalId, from, to) => {

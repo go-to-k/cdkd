@@ -31,6 +31,7 @@ vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (import
     ...actual,
     SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
     DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
+    CREATE_RESPONSE_IDENTITY: { ...actual.CREATE_RESPONSE_IDENTITY, 'AWS::SNS::Topic': 'test' },
   };
 });
 
@@ -501,7 +502,8 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
     const plan = async (carried: Record<string, unknown>) =>
       (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
     const restoredMoves = { X: { 'x-old': 'x-moved' } };
-    expect(await plan({ restoredMoves, ...LINKED_T })).not.toContain('REFUSED');
+    // #9741: a copy only an earlier run re-created is never taken as already reverted.
+    expect(await plan({ restoredMoves, ...LINKED_T })).toContain('REFUSED');
     // An older cdkd's link has no identity: the run skips it, and so does the plan (#9741).
     expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).toContain('REFUSED');
     // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
@@ -696,9 +698,10 @@ describe("a nested child's plan shares its moves across parent segments, as its 
       previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r1', false, new Map(), moves);
     const shared = new Map<string, RevisionMoves>();
     await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, new Map(), shared);
-    expect((await plan(shared)).join('\n')).not.toContain('REFUSED');
+    // #9741: the carried copy only an earlier run re-created is left, as the run leaves it.
+    expect((await plan(shared)).join('\n')).toContain('REFUSED');
     // A newer parent run's child segment loads on its own too, as the revert's does (#9446).
-    expect((await plan()).join('\n')).not.toContain('REFUSED');
+    expect((await plan()).join('\n')).toContain('REFUSED');
   });
 });
 
@@ -794,7 +797,8 @@ describe("the parent's plan hands each child's moves from one parent segment to 
       orphanLogicalIds: new Set(),
     } as never);
     expect(info.filter((line) => line.includes('replays its own journal'))).toHaveLength(2);
-    expect(info.join('\n')).not.toContain('REFUSED');
+    // #9741: the carried copy only an earlier run re-created is left, as the run leaves it.
+    expect(info.join('\n')).toContain('REFUSED');
   });
 });
 

@@ -117,17 +117,16 @@ reverts them once the failure is fixed, and `--orphan` for the replacement
 leaves both. Otherwise the rollback names `cdkd deploy`.
 
 A rollback re-run that finds a resource on a copy an earlier, interrupted run
-re-created acts on that copy only when its record carries the identity AWS gave
-that copy (a RoleId, a creation time). Names are reused: a fixed-name resource
-deleted and created again between the two runs gets the same id. The delete
-then compares that identity with the live resource and sends nothing when
-another resource holds the name; a reversal that re-creates the old copy first
-reads the identity before it creates anything. This holds for an IAM role,
-user, group, instance profile or managed policy, a DynamoDB table or global
-table, an RDS instance or cluster, a DocumentDB or Neptune cluster and an ECR
-repository, deployed through the SDK (on Cloud Control, only for the types
-whose Cloud Control model returns the identity). A copy of any other type, a
-record without the identity, or a link an older cdkd wrote is left as it is,
+re-created acts on that copy only by a delete, and only when the record carries
+the identity the re-create's create call returned (a RoleId, a creation time).
+Names are reused: a fixed-name resource deleted and created again between the
+two runs gets the same id. The delete compares that identity with the live
+resource and sends nothing when another resource holds the name; a reversal
+that re-creates the old copy first reads the identity before it creates
+anything. This holds for an IAM role, user, group, instance profile or managed
+policy and an ECR repository deployed through the SDK. Any other step on such a
+copy (one that would take it as already reverted, or a copy of another type, a
+record without the identity, or a link an older cdkd wrote) leaves it as it is,
 with a warning naming it and `cdkd deploy` or `cdkd destroy` to finish; the run
 exits 2 and the journal is kept. An id AWS generates itself (a secret's ARN)
 needs no identity. The plan shown before the prompt shows the same skips. A

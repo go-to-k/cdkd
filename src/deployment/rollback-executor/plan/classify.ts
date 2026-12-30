@@ -1,3 +1,4 @@
+import { linkFroms } from '../recreated-copy-vouch.js';
 import { maskedValueMoved } from './masked-value-moved.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
@@ -159,6 +160,8 @@ export interface ReplayMoves {
   recreatedFrom?: (logicalId: string, fromId: string, record: ResourceState) => boolean;
   /** Whether any link of `logicalId`, chaining or not, names `copyId` (the skip's warning). */
   linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
+  /** A copy only an earlier run's re-create made: no re-create of this run made it. */
+  carriedCopy?: (logicalId: string, physicalId: string) => boolean;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
@@ -241,8 +244,13 @@ export function withRecreatedId(
   ) {
     return op;
   }
-  return { ...op, physicalId: current.physicalId, properties: current.properties };
+  const rewritten = { ...op, physicalId: current.physicalId, properties: current.properties };
+  VOUCHED_REWRITES.add(rewritten);
+  return rewritten;
 }
+
+/** A CREATE re-pointed at a copy `recreatedNewCopy` vouched for. */
+const VOUCHED_REWRITES = new WeakSet<CompletedOperation>();
 
 /**
  * A Type change can keep the physical id (e.g. log group, Lambda names) and is still a
@@ -384,11 +392,63 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
+/** Arms whose only send to the record's copy is a delete the provider guards. */
+const GUARDED_ACTS: ReadonlySet<RollbackActionKind> = new Set([
+  'delete',
+  'delete-with-final-snapshot',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+]);
+/** Arms that send nothing to the record's copy, and never keep it as the op's. */
+const LEAVES_COPY: ReadonlySet<RollbackActionKind> = new Set([
+  'skip-mismatch',
+  'skip-absent',
+  'orphan-flag',
+  'orphan-retain',
+  'refuse-replacement-routing',
+  'refuse-stale-update',
+  'unrecoverable-delete',
+]);
+
 export function classifyRollbackOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
   moves: ReplayMoves = NO_MOVES
+): RollbackActionKind {
+  const action = classifyOnce(op, stateResources, orphanLogicalIds, moves);
+  const current = stateResources[op.logicalId];
+  if (
+    current === undefined ||
+    LEAVES_COPY.has(action) ||
+    !hasAddressablePhysicalId(current) ||
+    moves.carriedCopy?.(op.logicalId, current.physicalId) !== true
+  ) {
+    return action;
+  }
+  // Only an earlier run's re-create made the record's copy (#9741): act on it only by a delete
+  // the provider guards, on a vouched link; an in-place revert is #9445's.
+  if (action === 'revert' || action === 'restore-policies') return action;
+  return GUARDED_ACTS.has(action) && carriedCopyVouched(op, current, moves)
+    ? action
+    : 'skip-mismatch';
+}
+
+/** Whether a link from one of the op's own ids vouches for the record's copy. */
+export function carriedCopyVouched(
+  op: CompletedOperation,
+  current: ResourceState,
+  moves: ReplayMoves
+): boolean {
+  if (VOUCHED_REWRITES.has(op)) return true;
+  return linkFroms(op).some((from) => moves.recreatedFrom?.(op.logicalId, from, current) === true);
+}
+
+function classifyOnce(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: Set<string>,
+  moves: ReplayMoves
 ): RollbackActionKind {
   const replacement = isReplacementOp(op);
 

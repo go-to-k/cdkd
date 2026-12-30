@@ -1,5 +1,8 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
-import { takeLinkSkips } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
+import {
+  clearCrossRunVouches,
+  takeLinkSkips,
+} from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
@@ -203,6 +206,7 @@ export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
 }
 
 async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void> {
+  clearCrossRunVouches();
   const {
     providerClasses,
     setup,

@@ -18,6 +18,7 @@ vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (import
     ...actual,
     SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
     DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
+    CREATE_RESPONSE_IDENTITY: { ...actual.CREATE_RESPONSE_IDENTITY, 'AWS::SNS::Topic': 'test' },
   };
 });
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {

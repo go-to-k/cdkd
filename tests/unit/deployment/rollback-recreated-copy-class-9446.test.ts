@@ -309,10 +309,12 @@ describe('a CREATE or replacement takes another copy for its own only on re-crea
           count((c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'reverse-replacement'),
           `${mode} ${shape} reverse`
         ).toBeGreaterThanOrEqual(1);
-        expect(
-          count((c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'skip-already-done'),
-          `${mode} ${shape} done`
-        ).toBeGreaterThanOrEqual(1);
+        // An earlier run's copy is never taken as already done: nothing would check AWS (#9741).
+        const done = count(
+          (c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'skip-already-done'
+        );
+        if (mode === 'owned') expect(done, `${mode} ${shape} done`).toBeGreaterThanOrEqual(1);
+        else expect(done, `${mode} ${shape} done`).toBe(0);
       }
     }
     for (const mode of [

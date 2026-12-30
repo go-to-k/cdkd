@@ -10,10 +10,10 @@ import {
   isSameIdentityValue,
   physicalIdIsIdentity,
   SURVIVOR_IDENTITY_ATTRIBUTES,
+  CREATE_RESPONSE_IDENTITY,
 } from '../recorded-identity-attributes.js';
 import type { CompletedOperation } from './types.js';
 import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
-import { CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES } from '../../provisioning/cloud-control/delete-guards.js';
 import type { DeleteContext } from '../../provisioning/region-check.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { markNotGone } from '../../provisioning/not-gone.js';
@@ -56,8 +56,16 @@ function addLink(moves: Moves, logicalId: string, link: VouchLink): void {
   links.set(logicalId, list);
 }
 
+/** Whether an earlier run's re-create made the copy at `physicalId` and no re-create of this run did. */
+export function carriedCopyAt(moves: Moves, logicalId: string, physicalId: string): boolean {
+  const to = (linksOf(moves).get(logicalId) ?? []).filter((link) => link.to === physicalId);
+  return to.length > 0 && !to.some((link) => link.inRun);
+}
+
 /** A re-create of this run, with what its create returned and the copy it re-created. */
 export function noteRunLink(moves: Moves, logicalId: string, link: RecreatedLink): void {
+  // This run's create made `to`: no earlier run's vouch speaks for it any more.
+  CROSS_RUN.delete(crossRunKey(logicalId, link.to));
   addLink(moves, logicalId, { ...withoutUndefined(link), inRun: true });
 }
 
@@ -183,42 +191,32 @@ export function linkNamesCopy(
   return false;
 }
 
-/** Creates that can hand back a resource they did not make: their identity names no copy of ours. */
-export const ADOPTING_CREATE_TYPES: ReadonlySet<string> = new Set([
-  'AWS::StepFunctions::StateMachine',
-  'AWS::ECS::Service',
-]);
-
 /**
- * Deletes that skip the comparison when a read does not list the resource, and still delete by
- * name: a log group another owner just created may not be listed yet.
- */
-export const UNCOMPARED_DELETE_TYPES: ReadonlySet<string> = new Set(['AWS::Logs::LogGroup']);
-
-/**
- * Whether an earlier run's link can vouch for `record`: its type's create never adopts a taken
- * name, and the delete route it took always compares the recorded identity with the live one.
+ * Whether an earlier run's link can vouch for `record`: an SDK record of a type whose recorded
+ * identity is the create's own answer and whose delete compares it with the live one. A Cloud
+ * Control create reads the identity after the create, so it never vouches.
  */
 export function crossRunVouchable(
   record: Pick<ResourceState, 'resourceType' | 'provisionedBy'>
 ): boolean {
   const type = record.resourceType;
-  if (
-    !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, type) ||
-    ADOPTING_CREATE_TYPES.has(type) ||
-    UNCOMPARED_DELETE_TYPES.has(type)
-  ) {
-    return false;
-  }
-  return record.provisionedBy === 'cc-api'
-    ? CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(type)
-    : Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, type);
+  return (
+    record.provisionedBy !== 'cc-api' &&
+    Object.hasOwn(CREATE_RESPONSE_IDENTITY, type) &&
+    Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, type) &&
+    Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, type)
+  );
 }
 
-/** By logical id and physical id, the identities an earlier run's link vouched for. */
+/** By logical id and physical id, the identities an earlier run's link vouched for this run. */
 const CROSS_RUN = new Map<string, Set<string>>();
 const crossRunKey = (logicalId: string, physicalId: string): string =>
   `${logicalId}\u0000${physicalId}`;
+
+/** At the start of each `cdkd rollback` run: what an earlier run, or the plan, vouched for goes. */
+export function clearCrossRunVouches(): void {
+  CROSS_RUN.clear();
+}
 
 /**
  * Whether a chain of re-create links proves `record`'s copy descends from `fromId`. A chain ending

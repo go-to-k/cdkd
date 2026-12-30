@@ -9,7 +9,6 @@
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
-  ADOPTING_CREATE_TYPES,
   addCarriedLinks,
   assertCrossRunIdentitySent,
   crossRunVouchable,
@@ -18,14 +17,15 @@ import {
   vouches,
 } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { EMPTY_DELETE_REGISTRY, sendGatedDelete } from '../../../src/deployment/rollback-executor/delete-gate.js';
+import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import {
+  CREATE_RESPONSE_IDENTITY,
   DELETE_IDENTITY_ATTRIBUTES,
   SURVIVOR_IDENTITY_ATTRIBUTES,
 } from '../../../src/deployment/recorded-identity-attributes.js';
-import { CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES } from '../../../src/provisioning/cloud-control/delete-guards.js';
 import { nameAdoptingSdkCreateTypes } from '../../../src/deployment/replacement-name-holder/deploy-name.js';
 
 const ROLE = 'AWS::IAM::Role';
@@ -87,31 +87,17 @@ describe('the admitted types (#9741)', () => {
       crossRunVouchable({ resourceType: type, provisionedBy })
     );
 
-  it('are the recorded-identity types whose create never adopts', () => {
-    expect(admitted('sdk').sort()).toEqual(
-      Object.keys(SURVIVOR_IDENTITY_ATTRIBUTES)
-        .filter((type) => type !== 'AWS::StepFunctions::StateMachine' && type !== 'AWS::Logs::LogGroup')
-        .sort()
-    );
+  it('are the SDK types whose recorded identity is the create call\'s own answer', () => {
+    expect(admitted('sdk').sort()).toEqual(Object.keys(CREATE_RESPONSE_IDENTITY).sort());
+    expect(admitted('sdk').length).toBeGreaterThan(0);
+    // A Cloud Control create reads the identity after the create.
+    expect(admitted('cc-api')).toEqual([]);
   });
 
-  it('never include an adopting create (ratchet)', () => {
-    const adopting = new Set([...ADOPTING_CREATE_TYPES, ...nameAdoptingSdkCreateTypes()]);
-    for (const route of ['sdk', 'cc-api'] as const) {
-      expect(admitted(route).filter((type) => adopting.has(type))).toEqual([]);
-    }
-  });
-
-  it('on each route, only where that route compares the recorded identity (ratchet)', () => {
-    for (const type of admitted('sdk')) expect(Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, type)).toBe(true);
-    expect(admitted('cc-api').sort()).toEqual(
-      admitted('sdk')
-        .filter((type) => CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(type))
-        .sort()
-    );
-    // Cloud Control's model omits these identities: a CC record of them never vouches.
-    for (const type of ['AWS::DynamoDB::Table', 'AWS::IAM::User', 'AWS::IAM::Group', 'AWS::IAM::InstanceProfile', 'AWS::ECR::Repository', 'AWS::Logs::LogGroup']) {
-      expect(crossRunVouchable({ resourceType: type, provisionedBy: 'cc-api' })).toBe(false);
+  it('never include an adopting create, and each has a delete guard (ratchet)', () => {
+    for (const type of admitted('sdk')) {
+      expect(nameAdoptingSdkCreateTypes().includes(type), type).toBe(false);
+      expect(Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, type), type).toBe(true);
     }
   });
 });
@@ -244,5 +230,54 @@ describe('NoStaleAct, as a property (#9741)', () => {
       ),
       { numRuns: 500 }
     );
+  });
+});
+
+describe('a copy only an earlier run re-created, under any op (#9741)', () => {
+  const createOp = (resourceType: string): CompletedOperation =>
+    ({
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType,
+      provisionedBy: 'sdk',
+      physicalId: 'd',
+      properties: {},
+    }) as CompletedOperation;
+  const classified = (resourceType: string, roleId: string | undefined) => {
+    const moves = carried([{ from: 'd', to: 'd', identity: 'AROA1' }]);
+    const state = { T: record('d', roleId, resourceType) };
+    return classifyRollbackOp(createOp(resourceType), state, new Set(), replayMovesOf(moves));
+  };
+
+  it('deletes a same-id copy whose record carries the link identity, behind the guard', () => {
+    expect(classified(ROLE, 'AROA1')).toBe('delete');
+  });
+
+  it('leaves a same-id copy it cannot vouch for: another identity, none, or another type', () => {
+    expect(classified(ROLE, 'AROA2')).toBe('skip-mismatch');
+    expect(classified(ROLE, undefined)).toBe('skip-mismatch');
+    expect(classified(TOPIC, 'AROA1')).toBe('skip-mismatch');
+  });
+
+  it("never takes it as already reverted: nothing would ask AWS", () => {
+    const prev = { ...record('z', undefined), properties: { P: 1 } };
+    const op = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: ROLE,
+      provisionedBy: 'sdk',
+      physicalId: 'd',
+      previousState: prev,
+      previousResourceType: ROLE,
+      wasReplaced: true,
+      oldResourceRetained: false,
+      properties: { P: 2 },
+    } as CompletedOperation;
+    const moves = carried([{ from: 'z', to: 'r', identity: 'AROA1' }]);
+    const current = { ...record('r', 'AROA1'), properties: { P: 1 } };
+    expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(moves))).toBe('skip-mismatch');
+    const inRun = new Map();
+    noteRunLink(inRun, 'T', { from: 'z', to: 'r' });
+    expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(inRun))).toBe('skip-already-done');
   });
 });

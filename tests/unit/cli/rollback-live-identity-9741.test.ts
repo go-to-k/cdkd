@@ -298,10 +298,12 @@ describe('what a re-create journals (#9741)', () => {
 });
 
 describe("a reversal that creates before it deletes an earlier run's copy (#9741)", () => {
-  // S2 replaced D with E, S3 replaced E with F, both deleting first. The first run reverses S3,
-  // re-creating E as R, and dies after the pop; the re-run reverses S2 on R.
+  // S2 replaced D with E creating first (D deleted after), S3 replaced E with F deleting first.
+  // The first run reverses S3, re-creating E as R, and dies after the pop; the re-run reverses S2
+  // on R: it creates D's copy before it deletes R.
+  const createFirstDE = { ...replace(D, E, 'v1', 'v2'), oldDeletedBeforeCreate: false } as CompletedOperation;
   const world = (): World => ({
-    segments: [segment(2, [replace(D, E, 'v1', 'v2')]), segment(3, [replace(E, 'role-f', 'v2', 'v3')])],
+    segments: [segment(2, [createFirstDE]), segment(3, [replace(E, 'role-f', 'v2', 'v3')])],
     resources: { T: rec('role-f', 'v3') },
     live: [['role-f', { DisplayName: 'v3' }]],
   });
@@ -310,9 +312,12 @@ describe("a reversal that creates before it deletes an earlier run's copy (#9741
     const h = harness({ world: world(), killAfterPop: 1 });
     await h.run();
     expect(h.saved().resources['T']?.physicalId).toBe(R);
+    const madeBefore = [...h.live.keys()];
     const rerun = await h.run();
     expect(rerun.failed).toBe(false);
     expect(h.deletes).toContain(R);
+    // The create came first: a copy of D's that the first run's world did not hold is live.
+    expect([...h.live.keys()].filter((id) => !madeBefore.includes(id))).toHaveLength(1);
   }, 60_000);
 
   it('creates nothing when the copy was taken again, and keeps the step', async () => {
