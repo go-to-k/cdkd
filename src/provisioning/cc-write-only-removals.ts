@@ -477,6 +477,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   ['AWS::Cognito::ManagedLoginBranding', { ReturnMergedResources: MEASURED_IN_9856 }],
   ['AWS::Location::APIKey', { ForceUpdate: MEASURED_IN_9856, NoExpiry: KEPT_IN_9856 }],
   ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
+  ['AWS::Lex::Bot', { TestBotAliasTags: { ...LIST_ENTRY_STEP, evidence: '#9774' } }],
   ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
   [
     'AWS::Cassandra::Table',

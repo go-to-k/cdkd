@@ -22,12 +22,16 @@ const { types: schemas } = JSON.parse(
 ) as { types: Record<string, { properties?: Record<string, { type?: string }> }> };
 const isTagWrite = (name: string): boolean => /Tag\w*Command$/i.test(name) && !/^(List|Get|Describe)/.test(name);
 
+/** Takes dropped tags out after Cloud Control sent every kept one, so it leaves no changed tag alone. */
+const ONLY_REMOVES = 'tag-entry-removals.ts';
+
 /** `file client` of each import of a tag write, and the tag writes no such import explains. */
 function tagClients(): { found: string[]; unexplained: string[] } {
   const [found, unexplained]: [string[], string[]] = [[], []];
   for (const entry of readdirSync(DIR, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
     const file = relative(DIR, join(entry.parentPath, entry.name));
+    if (file === ONLY_REMOVES) continue;
     const text = readFileSync(join(DIR, file), 'utf8');
     const imported = new Set<string>();
     for (const [, dynamic, fixed] of text.matchAll(

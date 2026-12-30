@@ -19,7 +19,7 @@ interface Refused {
 }
 
 /** For services whose own client is too large to ship for two calls. */
-async function openTaggingApi(region: string, arn: string): Promise<ServiceTagClient> {
+export async function openTaggingApi(region: string, arn: string): Promise<ServiceTagClient> {
   const { ResourceGroupsTaggingAPIClient, TagResourcesCommand, UntagResourcesCommand } =
     await import('@aws-sdk/client-resource-groups-tagging-api');
   const client = new ResourceGroupsTaggingAPIClient({ ...ambientClientDefaults(), region });

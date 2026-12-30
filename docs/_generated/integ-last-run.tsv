@@ -108,6 +108,7 @@ cc-required-write-only-create-only	2026-12-22T05:46:07Z	PASS	110	verify.sh	#8844
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-service-tags	2026-12-24T10:23:29Z	PASS	755	verify.sh	#9081: rc ok, orph clean
 cc-slow-create-default-timeout	2026-12-22T12:14:44Z	PASS	2418	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, polled 1819s; run1 FAIL was a host network outage
+cc-tag-entry-removals	2026-12-30T14:45:15Z	PASS	340	verify.sh	PR 9819: rc ok, orph clean
 cc-to-sdk-reroute	2026-12-15T16:52:45Z	PASS	171	verify.sh	rc ok, AWS pending confirmation metadata awaiting automatic expiry, us-west-2
 cc-to-sdk-reroute-cloudfront-distribution	2026-12-25T04:34:59Z	PASS	551	verify.sh	#9260; rc ok, orph clean
 cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -129,7 +130,7 @@ cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, or
 cc-update-read-back-defaults	2026-12-20T06:46:17Z	PASS	1888	verify.sh	rc ok, orph clean; #8696 ASG singular NotificationConfiguration arms
 cc-write-only-create-only	2026-12-15T13:42:43Z	PASS	175	verify.sh	862a2ecf9 rc ok, orph clean
 cc-write-only-kept-beside	2026-12-26T05:47:04Z	PASS	471	verify.sh	us-east-1, PR #9376; rc ok, orph clean
-cc-write-only-list-removals	2026-12-30T06:54:37Z	PASS	294	verify.sh	PR 9771 at 10050695d0: rc ok, orph clean
+cc-write-only-list-removals	2026-12-30T13:31:49Z	PASS	316	verify.sh	PR 9819 at 0d8ea7bdb4: rc ok, orph clean
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
 cc-write-only-secret-version	2026-12-28T13:29:12Z	PASS	4691	verify.sh	PR #9597: rc ok, orph clean
 cc-write-only-unread-removals	2026-12-30T18:13:09Z	PASS	621	verify.sh	at 74acab0312: rc ok, orph clean (#9856)
