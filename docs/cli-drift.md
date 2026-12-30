@@ -230,6 +230,9 @@ drift either, with or without a snapshot:
   Scaling override leaves out. With a snapshot, a later change of it is reported,
   except where the change is a deploy's or a rollback's own: DLM picks the start
   time again on every update that leaves it out
+- a member AWS fills in with its default only on the first update of a resource,
+  so a snapshot taken after the create lacks it: `PropagateTags: NONE` on a
+  capacity provider for ECS Managed Instances
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type

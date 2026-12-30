@@ -1653,6 +1653,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-managed-instances-provider",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-mirrored-values",
       "annotated": false,
       "scenarios": []
@@ -5893,6 +5898,7 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-managed-instances-provider",
     "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
