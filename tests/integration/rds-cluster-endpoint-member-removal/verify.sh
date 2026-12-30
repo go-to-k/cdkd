@@ -119,8 +119,8 @@ must_refuse_removal() { # usage: must_refuse_removal <the list the endpoint hold
     echo "FAIL: the $1 removal deployed under the same identifier" >&2
     exit 1
   fi
-  if ! grep -qF "requires replacement, but the create-first attempt collided with the existing resource" "${DEPLOY_LOG}" ||
-    ! grep -qF "DBClusterEndpointIdentifier" "${DEPLOY_LOG}"; then
+  if ! grep -qF "requires replacement, but the create-first attempt collided" "${DEPLOY_LOG}" ||
+    ! grep -qF "change DBClusterEndpointIdentifier as well" "${DEPLOY_LOG}"; then
     echo "FAIL: the failure is not the name collision naming DBClusterEndpointIdentifier (pre-fix: NotUpdatable in place)" >&2
     tail -30 "${DEPLOY_LOG}" >&2
     exit 1

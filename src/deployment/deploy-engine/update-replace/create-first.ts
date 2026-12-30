@@ -55,6 +55,7 @@ import {
   type ReplacementBags,
 } from '../../delete-first-replacement-types.js';
 import type { ReplacementArmInput } from './arm-input.js';
+import { keptDeclaredName, nameChangeAdvice } from './declared-name.js';
 import { ownNameHolderAdvice } from '../../own-name-holder.js';
 import { refusedBeforeApplyingUnlessReplayed } from '../../own-name-holder.js';
 import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
@@ -312,6 +313,18 @@ export async function replaceCreateFirst(
               resourceType,
               resolvedProps
             );
+      const keptName = keptDeclaredName(
+        {
+          desiredProperties: resolvedProps,
+          propertyChanges: Object.keys(resolvedProps).map((path) => ({
+            path,
+            oldValue: currentResource.properties?.[path],
+            newValue: resolvedProps[path],
+          })),
+        },
+        oldResourceType,
+        resourceType
+      );
       const flagClause =
         engine.options.replace === true
           ? ` --replace was NOT applied and nothing was deleted.`
@@ -341,7 +354,13 @@ export async function replaceCreateFirst(
                   flagClause +
                   (ownCopyAdvice !== undefined
                     ? ` ${ownCopyAdvice}`
-                    : ` Remove or rename whatever holds that name if it is yours — if ` +
+                    : (keptName !== undefined
+                        ? safeMsg` The template keeps ${keptName}, so the replacement asks for the ` +
+                          safeMsg`name the old resource was created with: ` +
+                          safeMsg`${nameChangeAdvice(resourceType, keptName)} ${keptName} as well, ` +
+                          `as CloudFormation requires for a custom-named resource.`
+                        : '') +
+                      ` Remove or rename whatever holds that name if it is yours — if ` +
                       `that is the resource being replaced itself, delete it by hand — ` +
                       `then re-run the deploy.`)) +
               generatedReplacementHolderAdvice({
