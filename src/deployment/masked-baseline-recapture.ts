@@ -11,7 +11,6 @@ import {
   readbackPathOf,
   secretReferenceLeaves,
   secretReferenceTest,
-  type SecretReferenceTest,
 } from './secret-redaction/off-template-echo/pairing.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
 import {
@@ -50,9 +49,9 @@ export function isMaskedBaselineRecaptureCandidate(record: ResourceState): boole
   const observed = record.observedProperties;
   const properties = record.properties;
   if (observed === undefined) return false;
-  const isSecretReference = secretReferenceTest();
+  const mayStandAtReference = referencePlaceTest(observed, properties);
   const elsewhere = (observedMaskedLeavesOf(record) ?? []).filter(
-    (coordinate) => !mayStandAtReference(observed, properties, coordinate, isSecretReference)
+    (coordinate) => !mayStandAtReference(coordinate)
   );
   if (!holdsMaskLeaf(withoutObservedMaskedLeaves(observed, { observedMaskedLeaves: elsewhere }))) {
     return false;
@@ -61,22 +60,35 @@ export function isMaskedBaselineRecaptureCandidate(record: ResourceState): boole
   return secretReferenceTokensOf(properties).length > 0;
 }
 
-/** Whether `coordinate` can name a declared reference: AWS may reorder each list on the way. */
-function mayStandAtReference(
+/** Whether a coordinate can name a declared reference: AWS may reorder each list on the way. */
+function referencePlaceTest(
   observed: unknown,
-  properties: unknown,
-  coordinate: NoEchoCoordinate,
-  isSecretReference: SecretReferenceTest
-): boolean {
-  const list = coordinate.findIndex((segment) => typeof segment === 'number');
-  const declared = valueAtCoordinate(properties, list < 0 ? coordinate : coordinate.slice(0, list));
-  if (secretReferenceTokensOf(declared).length === 0) return false;
-  const live = valueAtCoordinate(observed, coordinate.slice(0, Math.max(list, 0)));
-  const isPaired =
-    Array.isArray(live) &&
-    Array.isArray(declared) &&
-    listPairing(live, declared, isSecretReference) !== undefined;
-  return !isPaired || !isOffTemplate(observed, properties, coordinate, isSecretReference);
+  properties: unknown
+): (coordinate: NoEchoCoordinate) => boolean {
+  const isSecretReference = secretReferenceTest();
+  // Every masked leaf of a list asks about the whole list.
+  const known = new Map<unknown, boolean>();
+  const holdsReference = (declared: unknown): boolean => {
+    let holds = known.get(declared);
+    if (holds === undefined) {
+      known.set(declared, (holds = secretReferenceTokensOf(declared).length > 0));
+    }
+    return holds;
+  };
+  return (coordinate) => {
+    const list = coordinate.findIndex((segment) => typeof segment === 'number');
+    const declared = valueAtCoordinate(
+      properties,
+      list < 0 ? coordinate : coordinate.slice(0, list)
+    );
+    if (!holdsReference(declared)) return false;
+    const live = valueAtCoordinate(observed, coordinate.slice(0, Math.max(list, 0)));
+    const isPaired =
+      Array.isArray(live) &&
+      Array.isArray(declared) &&
+      listPairing(live, declared, isSecretReference) !== undefined;
+    return !isPaired || !isOffTemplate(observed, properties, coordinate, isSecretReference);
+  };
 }
 
 /**
