@@ -153,6 +153,12 @@ export const SITES: Site[] = [
   },
   {
     role: 'signal',
+    files: ['src/deployment/deploy-engine/reverted-nested-runs.ts'],
+    anchor: 'export async function nestedStacksToLeave(',
+    why: 'an unfinished child that only a rollback left so, where the deploy would refuse its run',
+  },
+  {
+    role: 'signal',
     files: ['src/deployment/masked-read-runs.ts'],
     anchor: 'export async function runStacksForMaskedReads(',
     why: 'a run of the child gives again an output state holds masked, for a planned reader',

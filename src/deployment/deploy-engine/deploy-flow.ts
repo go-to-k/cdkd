@@ -80,7 +80,7 @@ import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
-import { nestedStacksToLeave, noteUnfinishedNestedStacks } from '../reverted-nested-runs.js';
+import { nestedStacksToLeave, noteUnfinishedNestedStacks } from './reverted-nested-runs.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';

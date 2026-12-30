@@ -1,7 +1,7 @@
 /** Text around a masked value inside a nested stack, after a rollback that could not put it back. */
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { noteUnfinishedNestedStacks } from '../../../src/deployment/reverted-nested-runs.js';
+import { noteUnfinishedNestedStacks } from '../../../src/deployment/deploy-engine/reverted-nested-runs.js';
 import { HANDLER, SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
 
 const SECRET = 'QZXWfirst9738';

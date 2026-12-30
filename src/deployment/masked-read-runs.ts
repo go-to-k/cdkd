@@ -5,6 +5,7 @@ import { TemplateParser } from '../analyzer/template-parser.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { injectiveKey } from '../state/record-keys.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { revertedPropertiesOf } from './masked-property-fingerprints/spelled-references.js';
 import { nestedChildStackName } from './nested-child-journal.js';
@@ -259,7 +260,7 @@ async function sendReverted(
   const lacking = new Map<string, string>();
   for (const [row, attribute] of maskedElsewhere ? [] : reads) {
     if (!(await runGives(row, attribute, { ...scope, everyBranch: true }, conditions))) {
-      lacking.set(`${row}.${attribute}`, row);
+      lacking.set(injectiveKey(row, attribute), row);
     }
   }
   // A producer that this deploy changes, or that a later one still runs, can give it.
@@ -278,7 +279,7 @@ async function sendReverted(
     }
     if (lacking.size > 0) {
       const own = maskedReads(taken[path], scope.resources, conditions);
-      const other = own.some((read) => lacking.has(read.join('.')))
+      const other = own.some((read) => lacking.has(injectiveKey(...read)))
         ? undefined
         : [...lacking.values()][0];
       if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path, other));

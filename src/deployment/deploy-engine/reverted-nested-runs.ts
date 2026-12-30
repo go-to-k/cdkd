@@ -2,27 +2,27 @@ import {
   CHILD_RECORD_CHANGED_KEY,
   isMarkedChildRow,
   withoutChildRecordMark,
-} from '../state/nested-child-record.js';
-import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
-import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
-import { safeMsg } from '../utils/display-safe.js';
-import { AccountIdUnavailableError, CdkdError, StateError } from '../utils/error-handler.js';
-import { withLogMuted } from '../utils/log-mute.js';
-import type { DeployEngine } from './deploy-engine.js';
-import { calculateDeployDiff, maskedReadScopeOf } from './deploy-engine/deploy-flow/diff.js';
-import { refuseUnsafePlan } from './deploy-engine/deploy-flow/plan-checks.js';
-import { silent } from './deploy-engine/untrimmed-run.js';
-import { collecting } from './earlier-comparison.js';
-import { nestedChildStackName } from './nested-child-journal.js';
-import { recreateTargetIdsFor } from './recreate-target-promotion.js';
-import { replaceResourceIdsFor } from './replace-resource-targets.js';
-import { lacksMaskedRead } from './masked-read-runs.js';
+} from '../../state/nested-child-record.js';
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import type { CloudFormationTemplate } from '../../types/resource.js';
+import type { ResourceChange, ResourceState, StackState } from '../../types/state.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { AccountIdUnavailableError, CdkdError, StateError } from '../../utils/error-handler.js';
+import { withLogMuted } from '../../utils/log-mute.js';
+import type { DeployEngine } from '../deploy-engine.js';
+import { calculateDeployDiff, maskedReadScopeOf } from './deploy-flow/diff.js';
+import { refuseUnsafePlan } from './deploy-flow/plan-checks.js';
+import { silent } from './untrimmed-run.js';
+import { collecting } from '../earlier-comparison.js';
+import { nestedChildStackName } from '../nested-child-journal.js';
+import { recreateTargetIdsFor } from '../recreate-target-promotion.js';
+import { replaceResourceIdsFor } from '../replace-resource-targets.js';
+import { lacksMaskedRead } from '../masked-read-runs.js';
 import {
   unfinishedChildNote,
   unfinishedNestedChildrenInBackend,
   type JournalReader,
-} from './unfinished-nested-children.js';
+} from '../unfinished-nested-children.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const MAX_DEPTH = 32;
