@@ -49,6 +49,7 @@ import {
 import {
   newerIdsWalk,
   restoredByReplay,
+  writtenByNewer,
 } from '../../../src/deployment/rollback-executor/restored-records.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -593,6 +594,19 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     }
     expect([...walk.written(replaced)].sort()).toEqual(['B', 'Q']);
     expect([...walk.of(oldest)]).toContain('Q');
+  });
+
+  it('counts as written by newer its own carried ids, and the ops, failed ops and carried ids of newer segments', () => {
+    const at = (logicalId: string) => ({ logicalId }) as CompletedOperation;
+    expect(
+      [
+        ...writtenByNewer({ supersededLogicalIds: ['Own'] }, [
+          { operations: [at('Op')], failedOperations: [at('Failed') as never], supersededLogicalIds: ['Carried'] },
+          { operations: [at('Later')] },
+        ]),
+      ].sort()
+    ).toEqual(['Carried', 'Failed', 'Later', 'Op', 'Own']);
+    expect([...writtenByNewer({}, [])]).toEqual([]);
   });
 
   it('proves nothing when the same segment also failed on it', () => {

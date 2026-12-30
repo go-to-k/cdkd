@@ -716,7 +716,11 @@ export async function previewNestedChildRevert(
       if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
       if (!parentUndecided && !CHILD_UNDECIDED.has(revisionMoves)) {
         const all = journal?.segments ?? [];
-        const written = writtenByNewer(segments[s]!, all.slice(all.indexOf(segments[s]!) + 1));
+        const at = all.indexOf(segments[s]!);
+        const written = writtenByNewer(segments[s]!, [
+          ...segments.slice(s + 1),
+          ...(at < 0 ? [] : all.slice(at + 1)),
+        ]);
         planned.set(
           segments[s]!.timestamp,
           restoredByReplay(segments[s]!, view, view, { writtenByNewer: written })

@@ -88,7 +88,7 @@ export function restoredByReplay(
 
 /**
  * Every id a deploy newer than `segment` wrote, proven put back or not: what the pops carried onto
- * it, and the ops of `newer`, the segments above it not removed yet.
+ * it and onto each of `newer` (the segments above it not removed yet), and the ops of `newer`.
  */
 export function writtenByNewer(
   segment: Pick<RollbackJournalSegment, 'supersededLogicalIds'>,
