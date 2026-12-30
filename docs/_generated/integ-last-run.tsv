@@ -564,7 +564,7 @@ no-wait-agentcore-runtime-v2	2026-12-19T11:28:49Z	PASS	957	verify.sh	rc ok, orph
 no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean; #7208 full sweep
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
-noecho-named-producer	2026-12-30T07:13:36Z	PASS	431	verify.sh	PR 9755 at 64a43c22c3: rc ok, orph clean
+noecho-named-producer	2026-12-30T09:28:01Z	PASS	456	verify.sh	PR 9791 at 6dd1b0b161: rc ok, orph clean
 noecho-parameter-masking	2026-12-30T07:04:33Z	PASS	2496	verify.sh	PR 9755 at 6b63a983e3: rc ok, orph clean
 noecho-restapi-body-mac	2026-12-30T05:46:26Z	PASS	140	verify.sh	PR 9755 at 3cd700183c: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
