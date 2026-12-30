@@ -383,6 +383,8 @@ gates:
       - "src/cli/commands/rollback/preview-holds.ts"
       - "src/deployment/rollback-executor/plan/new-copy-readers.ts"
       - "src/types/rollback-journal.ts"
+      - "src/deployment/rollback-executor/named-before.ts"
+      - "src/state/reused-copy-ids.ts"
       - "src/types/rollback-journal-left-live-reads.ts"
       - "src/deployment/rollback-executor/replay-completed.ts"
       - "src/deployment/rollback-executor/replay-completed-settle.ts"

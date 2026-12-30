@@ -1,4 +1,4 @@
-import type { HeldCopies, RestoredRecords } from '../../types/rollback-journal.js';
+import type { HeldCopies, RestoredRecords, RunEvidence } from '../../types/rollback-journal.js';
 
 export interface RollbackEvidenceWriter {
   addRollbackJournalEvidence(
@@ -11,7 +11,7 @@ export interface RollbackEvidenceWriter {
       restored?: RestoredRecords;
     },
     segment?: JournalSegmentKey
-  ): Promise<void>;
+  ): Promise<readonly string[] | void>;
 }
 
 /** A journal segment by its timestamp, and its run where it has one. */
@@ -27,6 +27,7 @@ export interface JournalPopper {
     moves?: Record<string, Record<string, string>>,
     regeneratedSecrets?: Iterable<string>,
     heldCopies?: HeldCopies,
-    restored?: RestoredRecords
+    restored?: RestoredRecords,
+    run?: RunEvidence
   ): Promise<number>;
 }

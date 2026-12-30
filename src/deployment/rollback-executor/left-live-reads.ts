@@ -20,7 +20,7 @@ interface EvidenceBackend {
     region: string,
     evidence: JournalEvidence,
     segment?: JournalSegmentKey
-  ): Promise<void>;
+  ): Promise<unknown>;
 }
 
 /** How `cdkd rollback` stops (a declined rewrite) when the reads did not save: `[true, reason, remedy]`. */

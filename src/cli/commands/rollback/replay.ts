@@ -925,6 +925,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           settled: nestedRun?.settled ?? new Map(),
           runId: segment.runId,
           logger,
+          childMoves: nestedChildMoves,
         });
       }
       const heldAhead = keyHolds.pending(stateResources).length > 0;

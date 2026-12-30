@@ -1,7 +1,12 @@
-import { leftArguments } from '../../rollback-executor/restored-records.js';
+import { poppedArguments } from '../../rollback-executor/restored-records.js';
 import { recordStackAccessKeys, withStackAccessKeys } from '../../stack-access-keys.js';
 import { keptAccessKeyWriter } from '../../retained-readoption.js';
-import { movesRecord, takeLeftCopies } from '../../rollback-executor/revision-readers.js';
+import {
+  movesRecord,
+  type RevisionMoves,
+  runEvidenceOf,
+  takeLeftCopies,
+} from '../../rollback-executor/revision-readers.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { withoutPendingRequest } from '../../cc-pending-requests.js';
 import { CcCreateKeys } from '../../cc-create-keys.js';
@@ -295,7 +300,7 @@ export async function settleJournalAfterCleanRollback(
   const popAttempt = async (): Promise<void> => {
     const pop = deps.stateBackend.popRollbackJournalSegment.bind(deps.stateBackend);
     const moves = movesRecord(revisionMoves ?? new Map());
-    const last = leftArguments(left, restored);
+    const last = poppedArguments(left, restored, runEvidenceOf(revisionMoves ?? new Map()));
     if (last.length > 0) {
       await pop(stackName, deps.stackRegion, moves, regeneratedSecrets, ...last);
     } else if (revisionMoves !== undefined || regeneratedSecrets !== undefined) {
@@ -371,7 +376,8 @@ export async function settleNestedChildrenAfterCleanRollback(
   deps: RollbackDeps,
   stackName: string,
   settledNested: SettledNestedRows,
-  settled: boolean
+  settled: boolean,
+  childMoves?: ReadonlyMap<string, RevisionMoves>
 ): Promise<void> {
   if (!settled) return;
   await dropSettledNestedJournals({
@@ -380,6 +386,7 @@ export async function settleNestedChildrenAfterCleanRollback(
     parentStackName: stackName,
     region: deps.stackRegion,
     settled: settledNested,
+    ...(childMoves !== undefined && { childMoves }),
     runId: deps.options.eventRecorder?.runId,
     logger: deps.logger,
   });

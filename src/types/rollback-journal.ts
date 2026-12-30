@@ -18,7 +18,12 @@ import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
 import { getLogger } from '../utils/logger.js';
 
-export const ROLLBACK_JOURNAL_VERSION = 1;
+/**
+ * The newest journal version this cdkd reads. A journal is written as 2 only while it holds
+ * tombstones (#9741): a cdkd that reads only 1 refuses it instead of dropping them.
+ */
+export const ROLLBACK_JOURNAL_VERSION = 2;
+export const TOMBSTONED_JOURNAL_VERSION = 2;
 
 export type RollbackSegmentReason =
   | 'no-rollback-failure'
@@ -43,6 +48,15 @@ export interface JournalEvidence {
   restored?: RestoredRecords;
   /** Unioned with the segment's own: only the segment's removal drops one. */
   leftLiveReads?: LeftLiveRead[];
+}
+
+/**
+ * What a run carries into the write that removes a segment (#9445): its own re-create links, which
+ * a failed separate save may have lost, and the record ids it met that no evidence explains.
+ */
+export interface RunEvidence {
+  recreated?: Record<string, Record<string, string>>;
+  unexplained?: Iterable<string>;
 }
 
 export interface RollbackJournalSegment {
@@ -123,6 +137,8 @@ export interface RollbackJournal {
   stackName: string;
   region: string;
   segments: RollbackJournalSegment[];
+  /** Copy id -> the logical id whose own links to it stay (`''`: none); grow-only (#9741). */
+  voidedCopies?: Record<string, string>;
 }
 
 /**
@@ -912,11 +928,24 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       }
     }
   });
+  const voided: unknown = j.voidedCopies;
+  if (
+    voided !== undefined &&
+    (typeof voided !== 'object' ||
+      voided === null ||
+      Array.isArray(voided) ||
+      Object.entries(voided).some(([id, owner]) => !safeMoveKey(id) || typeof owner !== 'string'))
+  ) {
+    refuseMalformed(shownStack, `voidedCopies must map copy ids to logical ids when present.`);
+  }
   return {
     journalVersion: j.journalVersion,
     stackName: j.stackName ?? stackName,
     region: j.region ?? '',
     segments: j.segments,
+    ...(voided !== undefined && {
+      voidedCopies: { ...(voided as Record<string, string>) },
+    }),
   };
 }
 

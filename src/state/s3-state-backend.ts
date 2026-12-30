@@ -8,6 +8,7 @@ import type {
   RestoredMoves,
   HeldCopies,
   RestoredRecords,
+  RunEvidence,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
@@ -837,7 +838,7 @@ export class S3StateBackend {
     region: string,
     evidence: Parameters<typeof addRollbackJournalEvidence>[2],
     at?: { timestamp: number; runId?: string }
-  ): Promise<void> {
+  ): Promise<readonly string[] | void> {
     return addRollbackJournalEvidence.call(this, stack, region, evidence, at);
   }
 
@@ -847,9 +848,10 @@ export class S3StateBackend {
     moves?: RestoredMoves,
     secrets?: Iterable<string>,
     held?: HeldCopies,
-    restored?: RestoredRecords
+    restored?: RestoredRecords,
+    run?: RunEvidence
   ): Promise<number> {
-    return popRollbackJournalSegment.call(this, stack, region, moves, secrets, held, restored);
+    return popRollbackJournalSegment.call(this, stack, region, moves, secrets, held, restored, run);
   }
 
   markRollbackJournalSuperseded(
@@ -872,9 +874,10 @@ export class S3StateBackend {
   dropRollbackJournalSegments(
     stackName: string,
     region: string,
-    drop: (segment: RollbackJournalSegment) => boolean
+    drop: (segment: RollbackJournalSegment) => boolean,
+    run?: RunEvidence
   ): Promise<number> {
-    return dropRollbackJournalSegments.call(this, stackName, region, drop);
+    return dropRollbackJournalSegments.call(this, stackName, region, drop, run);
   }
 
   deleteRollbackJournal(

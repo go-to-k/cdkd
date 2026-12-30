@@ -1,4 +1,11 @@
 import {
+  addTombstones,
+  applyTombstones,
+  evidenceBefore,
+  tombstonesOf,
+  voidReusedEvidence,
+} from '../../../state/reused-copy-ids.js';
+import {
   isSegmentSupersededBySuccess,
   journalSegmentIdentity,
   supersededJournalSegmentsOf,
@@ -100,10 +107,11 @@ export function setAsideSupersededSegments(
 export function withoutPendingParentSegments(
   segments: readonly RollbackJournalSegment[]
 ): RollbackJournalSegment[] {
+  const before = evidenceBefore(segments);
   const kept: RollbackJournalSegment[] = [];
   for (const segment of segments) {
     if (segment.reason !== NESTED_PENDING_PARENT_REASON) {
-      kept.push(segment);
+      kept.push({ ...segment });
       continue;
     }
     const older = kept.at(-1);
@@ -113,6 +121,9 @@ export function withoutPendingParentSegments(
     carryEvidence(segment, copy);
     kept[kept.length - 1] = copy;
   }
+  const tombstones = { ...tombstonesOf(segments[0] ?? {}) };
+  addTombstones(tombstones, voidReusedEvidence(before, kept));
+  applyTombstones(kept, tombstones);
   return kept;
 }
 

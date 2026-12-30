@@ -90,11 +90,11 @@ const JOURNAL_ARITY: { [K in RollbackJournalMethod]: Parameters<S3StateBackend[K
   rewriteRollbackJournalFailedOperations: 3,
   rewriteRollbackJournalOperations: 3,
   reduceRollbackJournalToFailedOperations: 5,
-  popRollbackJournalSegment: 6,
+  popRollbackJournalSegment: 7,
   addRollbackJournalEvidence: 4,
   markRollbackJournalSuperseded: 3,
   markRollbackJournalImported: 4,
-  dropRollbackJournalSegments: 3,
+  dropRollbackJournalSegments: 4,
   deleteRollbackJournal: 3,
 };
 

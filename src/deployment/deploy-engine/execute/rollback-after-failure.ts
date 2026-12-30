@@ -1,5 +1,6 @@
 import type { RestoredRecords } from '../../../types/rollback-journal.js';
 import { restoredByReplay } from '../../rollback-executor/restored-records.js';
+import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   performRollback,
@@ -129,6 +130,7 @@ export async function rollbackFailedDeploy(
   let rollbackCreates: RolledBackCreate[] = [];
   let rollbackSuperseded: SupersededResourceRecord[] = [];
   let rollbackSettledNested: SettledNestedRows = new Map();
+  let rollbackChildMoves: ReadonlyMap<string, RevisionMoves> | undefined;
   let rollbackRemainingFailedOps: FailedOperation[] = failedOperations;
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   let rollbackRegeneratedSecrets: ReadonlySet<string> | undefined;
@@ -376,6 +378,7 @@ export async function rollbackFailedDeploy(
     rollbackCreates = rollbackResult.rolledBackCreates;
     rollbackSuperseded = rollbackResult.superseded;
     rollbackSettledNested = rollbackResult.settledNested;
+    rollbackChildMoves = rollbackResult.childMoves;
     rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;
     rollbackRevisionMoves = rollbackResult.revisionMoves;
     rollbackRegeneratedSecrets = rollbackResult.regeneratedSecrets;
@@ -430,7 +433,8 @@ export async function rollbackFailedDeploy(
           rollbackRegeneratedSecrets,
           rollbackSteps?.savedReads?.(),
           restoredRecords()
-        )
+        ),
+        rollbackChildMoves
       );
     }
     await keepFirstDeployProof();
@@ -463,7 +467,8 @@ export async function rollbackFailedDeploy(
             rollbackRegeneratedSecrets,
             rollbackSteps?.savedReads?.(),
             restoredRecords()
-          )
+          ),
+          rollbackChildMoves
         );
       }
       await keepFirstDeployProof();

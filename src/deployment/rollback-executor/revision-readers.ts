@@ -1,11 +1,21 @@
+import {
+  carriedDistrusted,
+  claimRecreatedCopy,
+  distrustCarried,
+  loadSegmentNames,
+  noteUnexplained,
+  sharedCopy,
+  unexplainedIds,
+} from './named-before.js';
 import type { JournalPopper, JournalSegmentKey, RollbackEvidenceWriter } from './evidence-types.js';
-import { leftArguments, restoredByReplay } from './restored-records.js';
+import { poppedArguments, restoredByReplay } from './restored-records.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import {
   safeMoveKey,
   type HeldCopies,
   sameHeldCopies,
   type RollbackJournalSegment,
+  type RunEvidence,
 } from '../../types/rollback-journal.js';
 import { type CompletedOperation, type FailedOperation } from './types.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../provisioning/create-only-snapshot.generated.js';
@@ -408,7 +418,7 @@ export function noteRecreatedCopy(
   const recorded = Object.entries(stateResources).some(
     ([id, other]) => id !== logicalId && other?.physicalId === createdId
   );
-  if (recorded) return;
+  if (recorded || !linksAnew(moves, logicalId, fromId, createdId)) return;
   const owned = ownedMovesOf(moves);
   owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [fromId, createdId]]));
 }
@@ -567,7 +577,7 @@ export function heldCopiesUnsavedLine(errorText: string): string {
 /** What a newer segment's replay carried onto this one, or saved on it before an interrupt. */
 export function loadSegmentMoves(moves: RevisionMoves, segment: LoadedSegment): void {
   addRestoredMoves(moves, segment.restoredMoves);
-  addRecreatedCopies(moves, segment.recreatedCopies);
+  addRecreatedCopies(moves, loadSegmentNames(moves, segment));
   addHeld(moves, segment.heldCopies ?? {});
 }
 
@@ -626,6 +636,7 @@ export function saveRecreatedCopies(
       await save(owned);
       FLUSHED.set(moves, text);
     } catch (error) {
+      distrustCarried(moves);
       onError(error);
     }
   });
@@ -698,8 +709,15 @@ export function recreatedCopiesSaver(
       const { moves, key } = at;
       await saveRecreatedCopies(
         moves,
-        (recreatedCopies) =>
-          backend.addRollbackJournalEvidence(stackName, region, { recreatedCopies }, key),
+        async (recreatedCopies) => {
+          const voided = await backend.addRollbackJournalEvidence(
+            stackName,
+            region,
+            { recreatedCopies },
+            key
+          );
+          for (const id of voided ?? []) noteUnexplained(moves, id);
+        },
         (error) =>
           logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
       );
@@ -726,6 +744,7 @@ export function recreatedCopiesSaver(
         );
         return true;
       } catch (error) {
+        distrustCarried(moves);
         logger.warn(heldCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)));
         return false;
       }
@@ -737,9 +756,19 @@ export function recreatedCopiesSaver(
         region,
         movesRecord(moves),
         regeneratedSecretsSoFar(),
-        ...leftArguments(left, restoredByReplay(segment, records))
+        ...poppedArguments(left, restoredByReplay(segment, records), runEvidenceOf(moves))
       );
     },
+  };
+}
+
+/** What the pop's own write carries of this run (#9445). */
+export function runEvidenceOf(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): RunEvidence {
+  return {
+    recreated: savableMoves(movesRecord(ownedMovesOf(moves))),
+    unexplained: unexplainedIds(moves),
   };
 }
 
@@ -758,6 +787,22 @@ function savableMoves(
   return out;
 }
 
+/**
+ * Whether to note a new link: one the lineage already holds (a revert along A -> D -> C) adds
+ * nothing, and a shortcut saved beside it would be a second source; any other claims its copy.
+ */
+function linksAnew(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  logicalId: string,
+  from: string,
+  to: string
+): boolean {
+  return (
+    !recreatedLineageHas(moves, logicalId, from, to) &&
+    claimRecreatedCopy(moves, logicalId, from, to)
+  );
+}
+
 /** Each link is one reversal that ran, so a chain of them stays this logical id's lineage. */
 function recreatedLineageHas(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
@@ -767,13 +812,13 @@ function recreatedLineageHas(
 ): boolean {
   if (HELD.get(moves)?.get(logicalId)?.has(copyId) === true) return false;
   const owned = ownedMovesOf(moves).get(logicalId);
-  const carried = carriedMovesOf(moves).get(logicalId);
+  const carried = carriedDistrusted(moves) ? undefined : carriedMovesOf(moves).get(logicalId);
   const seen = new Set<string>([fromId]);
   const frontier = [fromId];
   while (frontier.length > 0) {
     const id = frontier.pop()!;
     for (const next of [owned?.get(id), carried?.get(id)]) {
-      if (next === undefined || seen.has(next)) continue;
+      if (next === undefined || seen.has(next) || sharedCopy(moves, next)) continue;
       if (next === copyId) return true;
       seen.add(next);
       frontier.push(next);
@@ -794,6 +839,7 @@ export function replayMovesOf(
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),
     noteOwned: (logicalId, from, to) => {
+      if (!linksAnew(moves, logicalId, from, to)) return;
       const owned = ownedMovesOf(moves);
       owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [from, to]]));
     },

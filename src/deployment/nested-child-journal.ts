@@ -7,7 +7,11 @@ import {
   segmentsBefore,
 } from './rollback-executor/replay-moved-id-readopt.js';
 import type { RestoredRecords } from '../types/rollback-journal.js';
-import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import {
+  recreatedCopiesSaver,
+  runEvidenceOf,
+  type RevisionMoves,
+} from './rollback-executor/revision-readers.js';
 import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
 import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER, stillRestored } from '../state/newer-ids.js';
 import { restoredByReplay } from './rollback-executor/restored-records.js';
@@ -373,6 +377,8 @@ export async function dropSettledNestedJournals(args: {
   runId: string | undefined;
   logger: Pick<Logger, 'debug' | 'warn'>;
   depth?: number;
+  /** By child stack: the run's moves, whose links and refused ids the drop carries (#9445). */
+  childMoves?: ReadonlyMap<string, RevisionMoves>;
 }): Promise<void> {
   const { stateBackend, parentStackName, region, runId, logger } = args;
   const depth = args.depth ?? 0;
@@ -392,7 +398,12 @@ export async function dropSettledNestedJournals(args: {
     }
     try {
       const removed = await withChildLock(args.lockManager, child, region, logger, () =>
-        stateBackend.dropRollbackJournalSegments(child, region, isSettled)
+        stateBackend.dropRollbackJournalSegments(
+          child,
+          region,
+          isSettled,
+          runEvidenceOf(args.childMoves?.get(child) ?? new Map())
+        )
       );
       if (removed > 0) {
         logger.debug(

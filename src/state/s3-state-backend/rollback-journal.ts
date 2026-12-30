@@ -1,6 +1,6 @@
 import type { ResourceState } from '../../types/state.js';
 import { dropVoidProofs } from '../newer-ids.js';
-import type { RestoredRecords } from '../../types/rollback-journal.js';
+import type { RestoredRecords, RunEvidence } from '../../types/rollback-journal.js';
 import { withSnapshotUnderDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import {
@@ -10,6 +10,7 @@ import {
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
+  TOMBSTONED_JOURNAL_VERSION,
   parseRollbackJournal,
   mergedLeftLiveReads,
   safeMoveKey,
@@ -39,6 +40,16 @@ import {
 import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
 import type { StackState } from '../../types/state.js';
 import { journalKeyRows } from '../kept-access-keys.js';
+import {
+  addTombstones,
+  applyTombstones,
+  evidenceBefore,
+  sharedIds,
+  unexplainedNames,
+  voidReusedEvidence,
+  voidsOnRemoval,
+  withoutReusedCopies,
+} from '../reused-copy-ids.js';
 
 /** The access keys a journal keeps (its `Retain` failed creates), by key id. */
 export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry> {
@@ -54,11 +65,14 @@ export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry>
 interface KeysBefore {
   retained: ReadonlyMap<string, KeptKeyEntry>;
   rotations?: Pick<RollbackJournal, 'segments'>;
+  /** Every write passes through `keepLeavingKeys`, so it also voids evidence an op's removal makes stale. */
+  evidence: ReturnType<typeof evidenceBefore>;
 }
 
 function keysBefore(journal: RollbackJournal | null): KeysBefore {
   return {
     retained: journalRetainedKeys(journal),
+    evidence: evidenceBefore(journal?.segments ?? []),
     ...(journal !== null &&
       namesStartedRotation(journal) && {
         rotations: { segments: journal.segments.map((segment) => ({ ...segment })) },
@@ -74,10 +88,11 @@ async function keepLeavingKeys(
   backend: S3StateBackend,
   stackName: string,
   region: string,
-  { retained, rotations }: KeysBefore,
+  { retained, rotations, evidence }: KeysBefore,
   after: RollbackJournal,
   outputsPublished?: boolean
 ): Promise<void> {
+  addTombstones((after.voidedCopies ??= {}), voidReusedEvidence(evidence, after.segments));
   const now = journalRetainedKeys(after);
   const leaving = [...retained.values()].filter((e) => !now.has(e.physicalId));
   if (rotations !== undefined) {
@@ -99,6 +114,26 @@ async function keepLeavingKeys(
   await keepKeyEntries(backend, stackName, region, leaving);
 }
 
+/**
+ * Every PUT of the journal key goes through here (#9741): it keeps the tombstones, strips every
+ * link they void, and writes version 2 while any exist, so a cdkd that cannot read them refuses.
+ */
+async function putJournal(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  journal: RollbackJournal
+): Promise<void> {
+  applyTombstones(journal.segments, journal.voidedCopies);
+  const voided = Object.keys(journal.voidedCopies ?? {}).length > 0;
+  if (!voided) delete journal.voidedCopies;
+  journal.journalVersion = voided ? TOMBSTONED_JOURNAL_VERSION : 1;
+  await backend.putRawObject(
+    backend.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+}
+
 export async function loadRollbackJournal(
   this: S3StateBackend,
   stackName: string,
@@ -113,6 +148,13 @@ export async function loadRollbackJournal(
     return null;
   }
   const journal = parseRollbackJournal(body, stackName);
+  // A copy id two sources link to anywhere vouches through neither, whatever a replay reads first.
+  addTombstones(
+    (journal.voidedCopies ??= {}),
+    unexplainedNames(sharedIds(journal.segments.map((segment) => segment.recreatedCopies)))
+  );
+  applyTombstones(journal.segments, journal.voidedCopies);
+  if (Object.keys(journal.voidedCopies).length === 0) delete journal.voidedCopies;
   if (mayCarryCreateOnlyCredentialText(body)) noteCreateOnlyCredentials(journal);
   for (const segment of journal.segments) {
     for (const op of [...segment.operations, ...(segment.failedOperations ?? [])]) {
@@ -144,10 +186,7 @@ export async function appendRollbackJournalSegment(
   dropVoidProofs(journal.segments, segment, saved);
   journal.segments.push(segment);
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 /**
@@ -175,10 +214,7 @@ export async function setRollbackJournalFailedOperations(
   const regenerated = new Set([...(newest.regeneratedSecrets ?? []), ...regeneratedSecrets]);
   if (regenerated.size > 0) newest.regeneratedSecrets = [...regenerated];
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 function dropFailedOperations(
@@ -217,10 +253,7 @@ export async function dropRollbackJournalFailedOperations(
     ];
   });
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return removed;
 }
 
@@ -247,10 +280,7 @@ export async function rewriteRollbackJournalFailedOperations(
   }
   if (changed === 0) return 0;
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return changed;
 }
 
@@ -274,10 +304,7 @@ export async function rewriteRollbackJournalOperations(
   }
   if (changed === 0) return 0;
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return changed;
 }
 
@@ -337,10 +364,7 @@ export async function reduceRollbackJournalToFailedOperations(
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return count;
 }
 
@@ -421,7 +445,7 @@ export async function addRollbackJournalEvidence(
   evidence: JournalEvidence,
   /** The segment by timestamp, and by run where it has one: another run may share a timestamp. */
   at?: { timestamp: number; runId?: string }
-): Promise<void> {
+): Promise<string[]> {
   const journal = await this.loadRollbackJournal(stackName, region);
   const segment =
     at === undefined
@@ -441,9 +465,10 @@ export async function addRollbackJournalEvidence(
   }
   setLeftLiveReads(segment, segment.leftLiveReads, evidence.leftLiveReads);
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
+  await putJournal(this, stackName, region, journal);
+  // The ids no link vouches for any more: the caller's run must not carry its own link back.
+  return Object.entries(journal.voidedCopies ?? {}).flatMap(([id, owner]) =>
+    owner === '' ? [id] : []
   );
 }
 
@@ -458,7 +483,9 @@ export async function popRollbackJournalSegment(
   /** The copies the popped segment's ops left in the record, marked on the older segment. */
   heldCopies?: HeldCopies,
   /** The ids of the popped segment's ops whose record its rollback put back. */
-  restored: RestoredRecords = {}
+  restored: RestoredRecords = {},
+  /** Carried in the pop's own write: no older link to an unexplained id vouches. */
+  run: RunEvidence = {}
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -466,7 +493,16 @@ export async function popRollbackJournalSegment(
     return 0;
   }
   const held = keysBefore(journal);
+  voidsOnRemoval(held.evidence, [journal.segments.length - 1], run.unexplained ?? []);
   const popped = journal.segments.pop()!;
+  const runLinks = withoutReusedCopies(
+    run.recreated === undefined
+      ? popped.recreatedCopies
+      : mergedMoves(popped.recreatedCopies, run.recreated),
+    unexplainedNames(run.unexplained)
+  );
+  if (runLinks === undefined) delete popped.recreatedCopies;
+  else popped.recreatedCopies = runLinks;
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1], restored);
   const older = journal.segments[journal.segments.length - 1];
   if (older !== undefined) {
@@ -491,10 +527,7 @@ export async function popRollbackJournalSegment(
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return journal.segments.length;
 }
 
@@ -509,10 +542,7 @@ export async function markRollbackJournalSuperseded(
   const newest = journal?.segments[journal.segments.length - 1];
   if (!journal || !newest) return;
   addSupersededIds(newest, logicalIds);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 /**
@@ -548,10 +578,7 @@ export async function markRollbackJournalImported(
   }
   if (marked.size === 0) return [];
   addSupersededIds(journal.segments[journal.segments.length - 1]!, [...marked]);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return [...marked];
 }
 
@@ -559,15 +586,27 @@ export async function dropRollbackJournalSegments(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  drop: (segment: RollbackJournalSegment) => boolean
+  drop: (segment: RollbackJournalSegment) => boolean,
+  /** As the pop's, carried in the drop's own write. */
+  run: RunEvidence = {}
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
   const held = keysBefore(journal);
+  const dropped = journal.segments.flatMap((segment, i) => (drop(segment) ? [i] : []));
+  voidsOnRemoval(held.evidence, dropped, run.unexplained ?? []);
+  const newest = journal.segments[dropped.at(-1) ?? -1];
+  if (newest !== undefined && run.recreated !== undefined) {
+    newest.recreatedCopies = mergedMoves(newest.recreatedCopies, run.recreated);
+  }
   const kept: RollbackJournalSegment[] = [];
+  const voided = unexplainedNames(run.unexplained);
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
     else {
+      const links = withoutReusedCopies(segment.recreatedCopies, voided);
+      if (links === undefined) delete segment.recreatedCopies;
+      else segment.recreatedCopies = links;
       carrySupersededIds(segment, kept[kept.length - 1]);
       carryEvidence(segment, kept[kept.length - 1]);
     }
@@ -580,10 +619,7 @@ export async function dropRollbackJournalSegments(
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return removed;
   }
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return removed;
 }
 

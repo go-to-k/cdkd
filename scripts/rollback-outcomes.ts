@@ -38,6 +38,7 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
   superseded:
     "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`",
   settledNested: "the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's",
+  childMoves: "each nested child's re-create links and refused ids: the child journal's drop carries them",
 };
 
 
@@ -180,7 +181,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   'refuse-stale-update': {
     pipeline: 'completed',
     forward:
-      'in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert of this run made from the op\'s copy and no newer segment marked as left; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435)',
+      'in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert (of this run, or saved in the journal, under an id no later deploy put another resource under) made from the op\'s copy and no newer segment marked as left; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435)',
     replay:
       'refuses (counted as a failure) before any policy restore or revert; leaves the record; no older segment is replayed (go-to-k/cdkd#9435)',
     callers: {

@@ -83,6 +83,8 @@ export interface PerformRollbackResult {
   rolledBackCreates: RolledBackCreate[];
   superseded: SupersededResourceRecord[];
   settledNested: SettledNestedRows;
+  /** Each nested child's moves, which its settled drop carries (#9445). */
+  childMoves?: ReadonlyMap<string, RevisionMoves>;
   remainingFailedOps: FailedOperation[];
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   regeneratedSecrets?: ReadonlySet<string>;
@@ -557,6 +559,7 @@ async function performRollbackBody(
     rolledBackCreates: [...(failed?.rolledBackCreates ?? []), ...result.rolledBackCreates],
     superseded: supersededHost.supersededResources ?? [],
     settledNested: run.settled,
+    ...(run.childMoves !== undefined && { childMoves: run.childMoves }),
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
     // Carried even with no move: the copies the replay left ride the same map.
     ...((revisionMoves.size > 0 || hasLeftCopies(revisionMoves)) && { revisionMoves }),

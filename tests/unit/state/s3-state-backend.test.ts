@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test';
-import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import {
+  parseRollbackJournal,
+  ROLLBACK_JOURNAL_VERSION,
+  TOMBSTONED_JOURNAL_VERSION,
+  UnknownRollbackJournalVersionError,
+} from '../../../src/types/rollback-journal.js';
 import {
   S3Client,
   HeadBucketCommand,
@@ -2724,6 +2729,117 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     s3Client.send.mockRejectedValueOnce(new NoSuchKey({ message: 'nope', $metadata: {} }));
     const journal = await backend.loadRollbackJournal('S', 'us-east-1');
     expect(journal).toBeNull();
+  });
+
+  it('loadRollbackJournal voids every link to a copy id two sources name anywhere in the journal (#9445)', async () => {
+    s3Client.send.mockResolvedValueOnce({
+      Body: rawBody({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          { ...segment('no-rollback-failure'), recreatedCopies: { T: { 'topic-d': 'topic-c' } } },
+          { ...segment('no-rollback-failure'), timestamp: 2, recreatedCopies: { T: { 'topic-a': 'topic-c', 'topic-g': 'topic-h' } } },
+        ],
+      }),
+    });
+    const journal = await backend.loadRollbackJournal('S', 'us-east-1');
+    expect(journal?.segments.map((s) => s.recreatedCopies)).toEqual([undefined, { T: { 'topic-g': 'topic-h' } }]);
+  });
+
+  describe('tombstones (#9741)', () => {
+    const lastPut = () =>
+      JSON.parse(
+        (
+          s3Client.send.mock.calls
+            .map((c: unknown[]) => c[0])
+            .filter((cmd: unknown) => cmd instanceof PutObjectCommand)
+            .at(-1) as PutObjectCommand
+        ).input.Body as string
+      );
+    const shared = () => ({
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('no-rollback-failure'), recreatedCopies: { T: { 'topic-d': 'topic-c' }, K: { g: 'h' } } },
+        { ...segment('no-rollback-failure'), timestamp: 2, recreatedCopies: { U: { 'topic-a': 'topic-c' } } },
+      ],
+    });
+
+    it('the first write after a collision keeps it as a tombstone and writes version 2', async () => {
+      s3Client.send.mockResolvedValueOnce({ Body: rawBody(shared()) });
+      s3Client.send.mockResolvedValue({});
+      await backend.markRollbackJournalSuperseded('S', 'us-east-1', ['T']);
+      const body = lastPut();
+      expect(body.journalVersion).toBe(2);
+      expect(body.voidedCopies).toEqual({ 'topic-c': '' });
+      expect(body.segments.map((s: { recreatedCopies?: unknown }) => s.recreatedCopies)).toEqual([{ K: { g: 'h' } }, undefined]);
+    });
+
+    it('a later write keeps the tombstone and strips a link to it that a caller sends again', async () => {
+      const journal = { ...shared(), journalVersion: 2, voidedCopies: { 'topic-c': '' } };
+      journal.segments = journal.segments.map(({ recreatedCopies: _, ...rest }) => rest) as never;
+      s3Client.send.mockResolvedValueOnce({ Body: rawBody(journal) });
+      s3Client.send.mockResolvedValue({});
+      const voided = await backend.addRollbackJournalEvidence('S', 'us-east-1', { recreatedCopies: { T: { 'topic-d': 'topic-c' } } });
+      const body = lastPut();
+      expect(body.voidedCopies).toEqual({ 'topic-c': '' });
+      expect(body.segments.map((s: { recreatedCopies?: unknown }) => s.recreatedCopies)).toEqual([undefined, undefined]);
+      expect(voided).toEqual(['topic-c']);
+    });
+
+    it("a pop that removes another logical id's op naming the copy tombstones it in the same PUT", async () => {
+      s3Client.send.mockResolvedValueOnce({
+        Body: rawBody({
+          journalVersion: 1,
+          stackName: 'S',
+          region: 'us-east-1',
+          segments: [
+            { ...segment('no-rollback-failure'), recreatedCopies: { T: { 'topic-a': 'topic-c' } } },
+            { ...segment('no-rollback-failure', [{ logicalId: 'X', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', physicalId: 'topic-c' }]), timestamp: 2 },
+          ],
+        }),
+      });
+      s3Client.send.mockResolvedValue({});
+      await backend.popRollbackJournalSegment('S', 'us-east-1');
+      const body = lastPut();
+      expect(body.voidedCopies).toEqual({ 'topic-c': '' });
+      expect(body.segments).toHaveLength(1);
+      expect(body.segments[0].recreatedCopies).toBeUndefined();
+    });
+
+    it('a journal with no tombstone stays version 1, which a cdkd before them reads', async () => {
+      s3Client.send.mockRejectedValueOnce(new NoSuchKey({ message: 'nope', $metadata: {} }));
+      s3Client.send.mockResolvedValueOnce({});
+      await backend.appendRollbackJournalSegment('S', 'us-east-1', segment('interrupted') as never);
+      expect(lastPut().journalVersion).toBe(1);
+      expect(lastPut()).not.toHaveProperty('voidedCopies');
+    });
+
+    it('a cdkd that reads only an older version refuses a tombstoned journal instead of dropping the set', () => {
+      const body = JSON.stringify({ ...shared(), journalVersion: TOMBSTONED_JOURNAL_VERSION, voidedCopies: { 'topic-c': '' } });
+      expect(TOMBSTONED_JOURNAL_VERSION).toBeGreaterThan(1);
+      expect(() => parseRollbackJournal(body.replace(`"journalVersion":${TOMBSTONED_JOURNAL_VERSION}`, `"journalVersion":${ROLLBACK_JOURNAL_VERSION + 1}`), 'S')).toThrow(UnknownRollbackJournalVersionError);
+      expect(parseRollbackJournal(body, 'S').voidedCopies).toEqual({ 'topic-c': '' });
+      expect(() => parseRollbackJournal(JSON.stringify({ ...shared(), voidedCopies: ['topic-c'] }), 'S')).toThrow(/voidedCopies/);
+    });
+
+    it('the journal key is PUT only through the one choke-point that keeps the tombstones', async () => {
+      const { readFileSync, readdirSync } = await import('node:fs');
+      const { join } = await import('node:path');
+      const files = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+          e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []
+        );
+      const writers = files('src').filter((f) =>
+        /putRawObject\(\s*[^,]*[Rr]ollbackJournalKey\(/.test(readFileSync(f, 'utf8'))
+      );
+      expect(writers).toEqual([join('src', 'state', 's3-state-backend', 'rollback-journal.ts')]);
+      const text = readFileSync(writers[0]!, 'utf8');
+      expect(text.match(/putRawObject\(/g)).toHaveLength(1);
+      expect(text.slice(text.indexOf('async function putJournal('))).toMatch(/^async function putJournal\([\s\S]*?putRawObject\(/);
+    });
   });
 
   it('appendRollbackJournalSegment creates a new journal when absent', async () => {

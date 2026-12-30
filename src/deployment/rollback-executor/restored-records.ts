@@ -8,6 +8,7 @@ import type {
   HeldCopies,
   RestoredRecords,
   RollbackJournalSegment,
+  RunEvidence,
 } from '../../types/rollback-journal.js';
 import type { ResourceState } from '../../types/state.js';
 import { deepEqual, isReplacementOp } from './plan/classify.js';
@@ -60,6 +61,18 @@ export function newerIdsWalk(records: Readonly<Record<string, ResourceState>>): 
       left = newerIdsLeftBy(segment, newerIds, left, restoredByReplay(segment, records));
     },
   };
+}
+
+/** The pop's last arguments, left out where they say nothing. */
+export function poppedArguments(
+  left: HeldCopies,
+  restored: RestoredRecords,
+  run: RunEvidence
+): [HeldCopies?, RestoredRecords?, RunEvidence?] {
+  if (Object.keys(run.recreated ?? {}).length > 0 || [...(run.unexplained ?? [])].length > 0) {
+    return [left, restored, run];
+  }
+  return leftArguments(left, restored);
 }
 
 /** The pop's last two arguments, left out where they say nothing. */
