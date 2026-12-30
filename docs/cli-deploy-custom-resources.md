@@ -165,6 +165,33 @@ where CloudFormation sends the old one.
 - **Another resource of the stack records the same physical id.** No `Delete`
   is sent; cdkd never deletes an id one of its records names.
 
+## When a create fails
+
+A handler can make something and then answer `FAILED`, throw, or never answer.
+cdkd therefore sends it a `Delete`, as CloudFormation does. The request carries
+the `PhysicalResourceId` the handler answered, or a generated one
+(`<stack>-<logical id>-<random>`) when it answered none, so a handler must
+accept a `Delete` for an id it does not know.
+
+The `Delete` is sent:
+
+- by the rollback of the failed deploy, before the handler itself is deleted;
+- after `--no-rollback`, by `cdkd rollback --revert-failed`, by `cdkd destroy`,
+  or by the next `cdkd deploy`, which sends it before the new `Create`, or
+  before it deletes the handler if the resource left the template.
+
+It repeats the `StackId` and properties of the `Create`. A property that reads a
+`NoEcho` value is masked in the rollback journal. The next `cdkd deploy` and
+`cdkd destroy` find the value again while the template still reads it from the
+same input. Otherwise the `Delete` is skipped with a warning: under
+`cdkd rollback`, which does not read the app, or once the resource left the
+template.
+
+No `Delete` is sent when AWS refused to deliver the `Create` (HTTP 4xx, for
+example a missing `lambda:InvokeFunction` permission), because the handler never
+ran, or when the resource's `DeletionPolicy` is `Retain`. If the `Delete` before a
+new `Create` fails, the deploy goes on, names the old id and exits `2`.
+
 ## A skipped custom-resource delete
 
 A deploy deletes a custom resource when the resource leaves the template, is

@@ -458,7 +458,8 @@ export class CustomResourceProvider implements ResourceProvider {
     operation: string,
     mask: MaskerFn | undefined,
     resourceType?: string,
-    renewal?: ResponseUrlRenewal
+    renewal?: ResponseUrlRenewal,
+    properties?: unknown
   ): Promise<CfnCustomResourceResponse> {
     return getCustomResourceResponse.call(
       this,
@@ -468,7 +469,8 @@ export class CustomResourceProvider implements ResourceProvider {
       operation,
       mask,
       resourceType,
-      renewal
+      renewal,
+      properties
     );
   }
 

@@ -1328,7 +1328,7 @@ report it" row above:
 | request | what the handler receives |
 | --- | --- |
 | `Update` | sent on every deploy: `ResourceProperties` holds the real value, `OldResourceProperties` holds `***` at that position. A `ServiceToken` fed this way is not compared with the record, so a changed value is not refused ([a changed custom-resource ServiceToken](cli-deploy-custom-resources.md#a-changed-custom-resource-servicetoken)) |
-| `Delete` | `cdkd destroy` with the app: `ResourceProperties` holds the real value, re-resolved from today's template and parameters. `cdkd deploy --recreate-via-cc-api <logicalId>` re-resolves it the same way: it is the one deploy route that replaces a custom resource still in the template (deleting through its recorded handler and creating through the template's, on the custom-resource provider, so the record stays `provisionedBy: sdk`). No other deploy does (a changed `ServiceToken` is refused, and a `Type` change keeps the skip). Otherwise not sent: the delete is skipped, as for any resource whose DELETE needs a `NoEcho`-filled property (below) |
+| `Delete` | `cdkd destroy` with the app: `ResourceProperties` holds the real value, re-resolved from today's template and parameters. `cdkd deploy --recreate-via-cc-api <logicalId>` re-resolves it the same way: it is the one deploy route that replaces a custom resource still in the template (deleting through its recorded handler and creating through the template's, on the custom-resource provider, so the record stays `provisionedBy: sdk`). So does the deploy after a failed `Create`, for the `Delete` it sends before the new `Create`, while the `ServiceToken` is the same. No other deploy does (a changed `ServiceToken` is refused, and a `Type` change keeps the skip). Otherwise not sent: the delete is skipped, as for any resource whose DELETE needs a `NoEcho`-filled property (below) |
 
 On a `Delete`, cdkd re-resolves a position only while today's template still
 reads a `NoEcho` parameter there, for a resource of the same type, and, where
@@ -1972,12 +1972,13 @@ A v15 document is read unchanged.
 
 `sdkRemovalShownKeys` and `sentUnshownKeys` (issue
 [#9108](https://github.com/go-to-k/cdkd/issues/9108)) need no bump. Each only
-makes `drift --revert` refuse a key, never send one. An older binary ignores
+makes `drift --revert` refuse a key, or, for `sdkRemovalShownKeys`, remove it
+again; neither makes it send a recorded value. An older binary ignores
 them: its revert behaves as it did before. An older binary's deploy rebuilds the
 record of a resource it updates, so the field is dropped there; on a record it
 does not rewrite, the field stays as the last capture by a newer binary left it,
 and a stale entry can only refuse a revert (marking the key for the next deploy
-to send the template's value again). The next capture by a newer binary rewrites
+to send the template's value again) or repeat the template's removal. The next capture by a newer binary rewrites
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 

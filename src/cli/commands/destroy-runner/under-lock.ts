@@ -375,6 +375,10 @@ export async function destroyStackUnderLock({
           importedProducerRegions: producerRegionsFromState(state),
           ...(state.parentStack !== undefined && { producerRegionsIncomplete: true }),
           maskStackSecretNames: printingBagOf.stackMaskerFor,
+          ...(ctx.noEchoReresolver !== undefined && {
+            noEchoDeleteValuesFor: (logicalId, attempted) =>
+              ctx.noEchoReresolver!.valuesFor(logicalId, attempted),
+          }),
         },
         {
           isInterrupted: () => lock.interrupted,

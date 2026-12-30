@@ -4,6 +4,7 @@ import {
 } from '../../../deployment/journaled-baseline-scope.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
+import { templateHeldMemberPaths } from '../../../provisioning/cloud-control/send-only-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { withDefinitionsMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
@@ -277,7 +278,7 @@ async function runRevert(
           resourceType: o.resourceType,
           provisionedBy: report.state.resources[o.logicalId]?.provisionedBy,
         }).provisionedBy === 'cc-api',
-        [...getSettledWriteOnlyPropertyPaths(o.resourceType), ...maskedMemberPaths(o.resourceType)]
+        templateHeldMemberPaths(o.resourceType)
       ),
     (o) => writeOnlyUnknown.has(o) || siblingRefusals.has(o) || maskedRefusals.has(o)
   );
@@ -787,6 +788,7 @@ async function runRevert(
   let totalWithheld = 0;
   let totalUnverified = 0;
   let totalIntroduced = 0;
+  let totalRemovalLeft = 0;
   for (const report of reports) {
     const reverted = tally.reverted.filter(
       (r) => r.stackName === report.stackName && r.region === report.region
@@ -803,11 +805,12 @@ async function runRevert(
     totalWithheld += verified.withheld;
     totalUnverified += verified.unverified;
     totalIntroduced += verified.introduced;
+    totalRemovalLeft += verified.removalLeft ?? 0;
   }
 
   finishRevertRun(
     tally,
-    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced },
+    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced, totalRemovalLeft },
     writeAheadFailedStacks,
     logger
   );

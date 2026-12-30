@@ -7,6 +7,33 @@ import type { Construct } from 'constructs';
 /** verify.sh reads and sweeps this log group by name, so keep the name in sync there. */
 const SESSION_LOG_GROUP_NAME = '/cdkd-integ/emr-cluster/session';
 
+const NEVER_SCALES: emr.CfnCluster.AutoScalingPolicyProperty = {
+  constraints: { minCapacity: 2, maxCapacity: 3 },
+  rules: [
+    {
+      name: 'cdkd-integ-never',
+      action: {
+        simpleScalingPolicyConfiguration: {
+          adjustmentType: 'EXACT_CAPACITY',
+          scalingAdjustment: 2,
+          coolDown: 300,
+        },
+      },
+      trigger: {
+        cloudWatchAlarmDefinition: {
+          comparisonOperator: 'LESS_THAN',
+          metricName: 'YARNMemoryAvailablePercentage',
+          namespace: 'AWS/ElasticMapReduce',
+          period: 300,
+          evaluationPeriods: 1,
+          threshold: 1,
+          dimensions: [{ key: 'JobFlowId', value: '${emr.clusterId}' }],
+        },
+      },
+    },
+  ],
+};
+
 /**
  * VisibleToAllUsers is deliberately not asserted: AWS deprecated it, so setting false is a no-op.
  * covers: AWS::EMR::Cluster
@@ -27,6 +54,7 @@ export class EmrClusterStack extends cdk.Stack {
       isInstancesReplace && process.env.CDKD_TEST_INSTANCES_IN_PLACE === 'true';
     const isInstancesRemoval =
       isInstancesInPlace && process.env.CDKD_TEST_INSTANCES_REMOVAL === 'true';
+    const isAutoScaling = isInstancesInPlace && process.env.CDKD_TEST_AUTO_SCALING === 'true';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,
@@ -53,6 +81,19 @@ export class EmrClusterStack extends cdk.Stack {
       roles: [ec2Role.roleName],
     });
 
+    // Create-only on the cluster, so every phase declares it; only the auto scaling phase uses it.
+    const autoScalingRole = new iam.Role(this, 'EmrAutoScalingRole', {
+      assumedBy: new iam.CompositePrincipal(
+        new iam.ServicePrincipal('elasticmapreduce.amazonaws.com'),
+        new iam.ServicePrincipal('application-autoscaling.amazonaws.com')
+      ),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName(
+          'service-role/AmazonElasticMapReduceforAutoScalingRole'
+        ),
+      ],
+    });
+
     // Share one SG for master and slave: EMR's own groups are outside the template, and two
     // distinct groups cross-reference each other; either blocks VPC teardown.
     const emrSg = new ec2.SecurityGroup(this, 'EmrSg', {
@@ -74,6 +115,7 @@ export class EmrClusterStack extends cdk.Stack {
       releaseLabel: 'emr-7.9.0',
       serviceRole: serviceRole.roleArn,
       jobFlowRole: instanceProfile.ref,
+      autoScalingRole: autoScalingRole.roleName,
       ...(isRemoval ? {} : { stepConcurrencyLevel: isUpdate ? 5 : 1 }),
       autoTerminationPolicy: { idleTimeout: isUpdate ? 7200 : 3600 },
       // Keep two nesting levels: the ConfigurationProperties -> Properties rename must apply at
@@ -121,6 +163,7 @@ export class EmrClusterStack extends cdk.Stack {
             instanceType: 'm5.xlarge',
             market: 'ON_DEMAND',
             name: 'Core',
+            ...(isAutoScaling && { autoScalingPolicy: NEVER_SCALES }),
           },
         }),
         masterInstanceGroup: {
@@ -148,7 +191,7 @@ export class EmrClusterStack extends cdk.Stack {
     }
 
     // IAM must exist before RunJobFlow references the roles / instance profile.
-    cluster.node.addDependency(serviceRole, ec2Role, instanceProfile);
+    cluster.node.addDependency(serviceRole, ec2Role, instanceProfile, autoScalingRole);
 
     // Keep the same name and fixture tag as `Cluster` so every cluster sweep covers this one.
     if (process.env.INJECT_CLUSTER_ORPHAN === 'true') {

@@ -705,6 +705,36 @@ describe('under UpdateReplacePolicy: Retain, an unproven holder is refused on it
   });
 });
 
+describe('a replacement that keeps its declared name (#9802)', () => {
+  const ENDPOINT = 'AWS::RDS::DBClusterEndpoint';
+  const props = { DBClusterEndpointIdentifier: 'ep', DBClusterIdentifier: 'c', CustomEndpointType: 'ANY' };
+  const run = (newProps: Record<string, unknown>) =>
+    replaceOnce({
+      provider: recordingProvider(awsSdkError('ep already exists.', 'AlreadyExistsException'), 'x').provider,
+      logicalId: 'Endpoint',
+      type: ENDPOINT,
+      physicalId: 'arn:aws:rds:us-east-1:123456789012:cluster-endpoint:ep',
+      oldProps: { ...props, StaticMembers: ['i-1'] },
+      newProps,
+      changedPath: 'StaticMembers',
+      replace: false,
+    });
+
+  it('is told which property to change, where cdkd cannot prove who holds the name', async () => {
+    const err = await run(props);
+    expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
+    expect(err!.message).toContain('The template keeps DBClusterEndpointIdentifier');
+    expect(err!.message).toContain('change DBClusterEndpointIdentifier as well');
+    expect(err!.message).not.toContain('change or remove');
+  });
+
+  it('is not told so when the name did change: another resource holds the new one', async () => {
+    const err = await run({ ...props, DBClusterEndpointIdentifier: 'ep2' });
+    expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
+    expect(err!.message).not.toContain('The template keeps');
+  });
+});
+
 describe('a holder that may be the old copy this stack keeps (#9511)', () => {
   const KEPT = "This stack's state keeps an old copy of";
 

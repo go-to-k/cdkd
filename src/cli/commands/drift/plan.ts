@@ -1,3 +1,4 @@
+import { resentRemovalPlanLine, resentRemovalsOf } from './revert-resend-removal.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import { accountArgs, withheldAccountClause } from '../../../state/malformed-resources-bag.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
@@ -33,6 +34,7 @@ import {
   reportPath,
   displayDriftPath,
   reportPlanChangeLine,
+  reportPlanRemovalLine,
   reportPlanValue,
   displayDriftValue,
   reportHeading,
@@ -304,15 +306,20 @@ export function printRevertPlan(
       out.write(
         `  → provider.update on ${reportResource(o)}: revert ${o.changes.length} ${word}\n`
       );
+      const removedAgain = resentRemovalsOf(o);
       for (const change of o.changes) {
+        const path = displayDriftPath(o, change.path);
+        const live = displayDriftValue(o, change.awsValue);
         out.write(
-          reportPlanChangeLine(
-            displayDriftPath(o, change.path),
-            displayDriftValue(o, change.awsValue),
-            displayDriftValue(o, change.stateValue)
-          )
+          removedAgain.includes(change.path.split('.', 1)[0] ?? '')
+            ? reportPlanRemovalLine(path, live)
+            : reportPlanChangeLine(path, live, displayDriftValue(o, change.stateValue))
         );
       }
+      if (removedAgain.length > 0)
+        out.write(
+          safeMsg`${maskSecretsInText(resentRemovalPlanLine(removedAgain), o.secrets)}` + '\n'
+        );
       printRemovedGrantMembers(o, report.state.resources[o.logicalId]?.properties, out);
       const resent = writeOnlyResend?.get(o) ?? [];
       if (resent.length > 0) {

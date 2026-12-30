@@ -20,7 +20,7 @@ import {
   setOwn,
 } from './expected-baseline.js';
 import { type GrantMembers, grantMembersOf, grantsOthersWrite } from './outside-members.js';
-import { withMirroredMembers } from './mirrored-members.js';
+import { repickedMembers, withMirroredMembers } from './mirrored-members.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -500,8 +500,11 @@ export async function withUnsentMembers(
   const keys = args.keys.filter((key) => hasOwnKey(baseline, key));
   if (keys.length === 0 || provider === undefined) return { baseline: given, kept: [] };
   const schema = await scalarTypeTreeFor(record.resourceType);
-  const mirrored =
-    (await provider.getMirroredMembers?.(record.resourceType, after ?? {}, before, read)) ?? [];
+  const mirrored = [
+    ...((await provider.getMirroredMembers?.(record.resourceType, after ?? {}, before, read)) ??
+      []),
+    ...repickedMembers(record, before),
+  ];
   const settled = (rule: Rule, of: readonly string[]): Map<string, unknown> => {
     const out = new Map<string, unknown>();
     for (const key of of) {

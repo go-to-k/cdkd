@@ -1,6 +1,6 @@
 import { maskHandlerText } from '../../../deployment/resource-secrets-scope.js';
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
-import { resolvedResourceTimeoutMs, sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { responseWait } from './response-wait.js';
 import type { InvocationResponse } from '@aws-sdk/client-lambda';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -51,16 +51,10 @@ export async function getCustomResourceResponse(
   operation: string,
   mask: MaskerFn | undefined,
   resourceType?: string,
-  renewal?: ResponseUrlRenewal
+  renewal?: ResponseUrlRenewal,
+  properties?: unknown
 ): Promise<CfnCustomResourceResponse> {
-  const asyncResponseTimeoutMs =
-    resourceType === undefined
-      ? this.asyncResponseTimeoutMs
-      : sdkWaitCapMs(resourceType, this.asyncResponseTimeoutMs);
-  const cutShort =
-    resourceType !== undefined &&
-    asyncResponseTimeoutMs <
-      Math.max(this.asyncResponseTimeoutMs, resolvedResourceTimeoutMs(resourceType) ?? 0);
+  const wait = responseWait(resourceType, properties, this.asyncResponseTimeoutMs);
   if (lambdaResponse.FunctionError) {
     const errorPayload = lambdaResponse.Payload
       ? Buffer.from(lambdaResponse.Payload).toString()
@@ -84,7 +78,6 @@ export async function getCustomResourceResponse(
     );
   }
 
-  let hasDirectPayload = false;
   try {
     const payload = parseLambdaPayload(lambdaResponse.Payload, mask);
 
@@ -116,8 +109,6 @@ export async function getCustomResourceResponse(
       }
       return result;
     }
-
-    hasDirectPayload = Object.keys(payload).length > 0;
   } catch {
     // Never log this error: its message can quote unmasked payload values.
     this.logger.debug(`Lambda payload parse failed for ${logicalId}, checking S3 response`);
@@ -141,21 +132,19 @@ export async function getCustomResourceResponse(
     decodeInvokeLogTail(lambdaResponse.LogResult),
     renewal?.expired
   );
-  const isAsyncPattern = !hasDirectPayload && !uploadRefused;
+  const isAsyncPattern = !uploadRefused;
   if (uploadRefused) {
     this.logger.debug(
       safeMsg`Custom resource ${logicalId}: the handler's log shows its response upload was refused`
     );
-  } else if (isAsyncPattern) {
-    this.logger.debug(
-      `Custom resource ${logicalId} uses async Provider framework. ` +
-        `Waiting up to ${Math.round(asyncResponseTimeoutMs / 60_000)} minutes.`
-    );
   } else {
-    this.logger.debug(`Waiting for S3 response from Lambda for ${logicalId} (${operation})`);
+    this.logger.debug(
+      `Custom resource ${logicalId} has no answer yet. ` +
+        `Waiting up to ${Math.round(wait.timeoutMs / 1000)}s.`
+    );
   }
 
-  const timeoutMs = isAsyncPattern ? asyncResponseTimeoutMs : this.SYNC_RESPONSE_TIMEOUT_MS;
+  const timeoutMs = isAsyncPattern ? wait.timeoutMs : this.SYNC_RESPONSE_TIMEOUT_MS;
   return await this.pollS3Response(
     responseKey,
     logicalId,
@@ -163,7 +152,7 @@ export async function getCustomResourceResponse(
     timeoutMs,
     isAsyncPattern,
     uploadRefused,
-    isAsyncPattern && cutShort,
+    isAsyncPattern && wait.cutShort,
     mask,
     ...(isAsyncPattern && renewal !== undefined ? [renewal] : [])
   );
@@ -214,7 +203,7 @@ export async function pollS3Response(
   process.on('SIGINT', sigintHandler);
 
   try {
-    while (Date.now() - startTime < timeoutMs) {
+    for (;;) {
       if (interrupted) {
         await this.cleanupResponseObject(responseKey);
         process.removeListener('SIGINT', sigintHandler);
@@ -257,7 +246,10 @@ export async function pollS3Response(
       }
 
       await renewal?.renewIfDue(() => interrupted || Date.now() - startTime >= timeoutMs);
-      await this.sleep(currentInterval);
+      const remainingMs = timeoutMs - (Date.now() - startTime);
+      // Only after a read: an answer that came during the last sleep is in time.
+      if (remainingMs <= 0) break;
+      await this.sleep(Math.min(currentInterval, remainingMs));
 
       if (useBackoff) {
         currentInterval = Math.min(currentInterval * 1.5, this.MAX_POLL_INTERVAL_MS);
@@ -274,13 +266,13 @@ export async function pollS3Response(
 
     await this.cleanupResponseObject(responseKey);
 
-    const elapsedMin = Math.round((Date.now() - startTime) / 60_000);
+    const elapsedSec = Math.round((Date.now() - startTime) / 1000);
     throw new (cutShort ? ResponseWaitCutShortError : Error)(
       `Timeout waiting for custom resource response for ${logicalId} (${operation}) ` +
-        `after ${elapsedMin} minutes. ` +
+        `after ${elapsedSec} seconds. ` +
         (useBackoff
-          ? `The async custom resource handler (Provider framework with isCompleteHandler) did not complete within the timeout. ` +
-            `Check the Step Functions execution and isCompleteHandler Lambda logs for errors.`
+          ? `The handler sent no answer within the timeout. Check its logs for errors, and the Step Functions ` +
+            `execution of a CDK provider with an isCompleteHandler.`
           : `The Lambda handler may not be sending a response to ResponseURL.`) +
         `\n${uploadRefused ? RESPONSE_UPLOAD_REFUSAL_HINT : RESPONSE_UPLOAD_TIMEOUT_POINTER}`
     );

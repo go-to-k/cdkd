@@ -4,6 +4,7 @@ import {
   revertRegeneratesSecret,
 } from '../regenerated-secrets.js';
 import { idHidesMintedId } from '../../physical-id-classes.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { ResourceState } from '../../../types/state.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import {
@@ -88,7 +89,11 @@ export function classifyFailedOp(
           return 'skip-failed-mismatch';
         }
       }
-      if (stateHoldsPhysicalId(stateResources, op.resourceType, op.physicalId)) {
+      // Another custom resource's id names nothing of this one's: its handler gets its own Delete.
+      if (
+        !isCustomResourceType(op.resourceType) &&
+        stateHoldsPhysicalId(stateResources, op.resourceType, op.physicalId)
+      ) {
         return 'skip-failed-noop';
       }
       const orphanPolicy = effectiveDeletionPolicy(
@@ -349,6 +354,7 @@ export function demoteSupersededOrphans(
           (o) =>
             o?.logicalId === op.logicalId ||
             (o?.state?.resourceType === op.resourceType &&
+              !isCustomResourceType(op.resourceType) &&
               mayHoldSameId(op.resourceType, o.state?.physicalId, op.physicalId))
         );
       if (superseded) {
@@ -372,6 +378,7 @@ type SupersedeCandidate = {
 
 function mayOwn(o: SupersedeCandidate, orphan: FailedOperation, completed: boolean): boolean {
   if (o?.resourceType !== orphan.resourceType) return false;
+  if (isCustomResourceType(orphan.resourceType) && o.logicalId !== orphan.logicalId) return false;
   if (completed && o.changeType === 'CREATE') return true;
   if (mayHoldSameId(orphan.resourceType, o.physicalId, orphan.physicalId)) return true;
   return mayHoldSameId(orphan.resourceType, o.previousState?.physicalId, orphan.physicalId);

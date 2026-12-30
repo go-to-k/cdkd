@@ -49,6 +49,7 @@ import {
   maskedMemberPaths,
   maskedPlaceholderPaths,
 } from '../../../provisioning/cloud-control/read-masked-members.js';
+import { templateHeldMemberPaths } from '../../../provisioning/cloud-control/send-only-members.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
 import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
@@ -69,6 +70,7 @@ import {
   withUndeclaredGrantBaseline,
   withoutUndeclaredNoBoundary,
 } from '../../../analyzer/drift-undeclared-grants.js';
+import { resentRemovalsOf } from './revert-resend-removal.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { type NestedUnsetRevert, withNestedUnsetCleared } from './revert-nested-unset.js';
@@ -448,6 +450,15 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       nestedWithheld = nested.withheld;
     }
     nestedWithheld = [...nestedWithheld, ...unrecorded.withheld];
+    const resentRemovals = resentRemovalsOf(outcome);
+    if (resentRemovals.length > 0) {
+      desiredProperties = Object.fromEntries(
+        Object.entries(desiredProperties).filter(([key]) => !resentRemovals.includes(key))
+      );
+      nestedWithheld = nestedWithheld.filter(
+        ({ path }) => !resentRemovals.includes(path.split('.', 1)[0] ?? '')
+      );
+    }
     // Strip only undeclared-only echoes here: the overlay can hold a restored member beside a live
     // one, which a pair rule would drop.
     let overlaid = stripDerivedEchoMembers(
@@ -476,6 +487,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
                 ),
                 ...noBoundary.absent,
                 ...(args.unsetKeys?.reset ?? []),
+                ...resentRemovals,
               ],
             }
       ),
@@ -575,7 +587,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       maskPreserved.properties,
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
-      [...getSettledWriteOnlyPropertyPaths(outcome.resourceType), ...masked],
+      templateHeldMemberPaths(outcome.resourceType),
       await scalarTypeTreeFor(outcome.resourceType),
       outcome.resourceType
     );

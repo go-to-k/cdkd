@@ -1,3 +1,4 @@
+import { failedCreateNoEchoValues } from './failed-create-noecho.js';
 import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
@@ -489,6 +490,8 @@ export async function replayFailedOperationsUnbound(
             [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
             failedCreateRecord
           );
+          const maskedLeaves = maskedLeafCoordinatesOf(op.attemptedProperties ?? {});
+          const noEchoValues = await failedCreateNoEchoValues(ctx, op, maskedLeaves);
           const sendFailedCreateDelete = gatedDeleteSend({
             target: {
               kind: 'failed-create',
@@ -512,15 +515,20 @@ export async function replayFailedOperationsUnbound(
               ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
               deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
               ...(failedCreateRecord === undefined &&
-                stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
+                (stateResources[op.logicalId] !== undefined || ctx.recordNamesAnother === true) && {
+                  recordNamesAnother: true,
+                }),
               recordedAttributes: failedCreateRecord?.attributes,
               recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
               recordedNoEchoLeaves: nonEmptyOrUndefined([
-                ...maskedLeafCoordinatesOf(op.attemptedProperties ?? {}),
+                ...maskedLeaves,
                 ...(failedCreateRecord?.noEchoLeaves ?? []),
               ]),
-              recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
-              recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
+              recordedTypedPayloadLeaves:
+                failedCreateRecord?.typedPayloadLeaves ?? op.typedPayloadLeaves,
+              recordedCustomResourceStackId:
+                failedCreateRecord?.customResourceStackId ?? op.customResourceStackId,
+              ...(noEchoValues && { noEchoDeleteValues: noEchoValues }),
               ...owedDeleteContext(failedCreateRecord),
               ...(op.physicalIdRecoveredFromError === true && {
                 failedCreateOrphan: true,

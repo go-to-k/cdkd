@@ -174,7 +174,7 @@ it is.
 A custom resource whose handler answered its `Update` with a new physical ID goes
 back to its old one, and the handler is not called: the old object is still
 there, since cdkd deletes it only once a deploy succeeds. The new object gets
-its `Delete` once the rollback completes. CloudFormation does the same. After
+its `Delete` by the end of the rollback, as soon as nothing left to roll back reads it. CloudFormation does the same. After
 several failed deploys, an ID that an older one goes back to is kept until that
 one is rolled back too. The few cases where the handler does get an `Update` are
 listed under [Reversing a replacement](cli-rollback-internals.md#reversing-a-replacement).
