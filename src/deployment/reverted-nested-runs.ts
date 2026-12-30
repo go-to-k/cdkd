@@ -1,21 +1,20 @@
 import {
-  getAttRefsForPromotion,
-  readsMovingAttribute,
-} from '../analyzer/diff-calculator/in-place-promotion.js';
-import {
   CHILD_RECORD_CHANGED_KEY,
   isMarkedChildRow,
   withoutChildRecordMark,
 } from '../state/nested-child-record.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceState, StackState } from '../types/state.js';
+import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { findMaskedCrossStackReads } from './create-only-credential-reads.js';
+import { withLogMuted } from '../utils/log-mute.js';
 import type { DeployEngine } from './deploy-engine.js';
+import { calculateDeployDiff, maskedReadScopeOf } from './deploy-engine/deploy-flow/diff.js';
+import { refuseUnsafePlan } from './deploy-engine/deploy-flow/plan-checks.js';
+import { silent } from './deploy-engine/untrimmed-run.js';
+import { collecting } from './earlier-comparison.js';
 import { nestedChildStackName } from './nested-child-journal.js';
-import type { ResolverContext } from './intrinsic-function-resolver.js';
-import { lacksMaskedValue, type MaskedReadScope } from './masked-read-runs.js';
+import { lacksMaskedRead } from './masked-read-runs.js';
 import {
   unfinishedChildNote,
   unfinishedNestedChildrenInBackend,
@@ -76,136 +75,179 @@ async function holdsOnlyReverted(
   return true;
 }
 
-/** A nested stack and each resource that a run of it can have updated, by the plan's own rule. */
-function withReaders(logicalId: string, template: CloudFormationTemplate): string[] {
-  const resources = Object.entries(template.Resources ?? {});
-  const moved = new Map([[logicalId, new Set<string>()]]);
-  for (let again = true; again;) {
-    again = false;
-    for (const [id, { Properties }] of resources) {
-      for (const [property, value] of Object.entries(Properties ?? {})) {
-        if (id === logicalId || moved.get(id)?.has(property) === true) continue;
-        const reads = [...getAttRefsForPromotion(value)].some(([from, attributes]) => {
-          const type = template.Resources?.[from]?.Type;
-          return (
-            moved.has(from) &&
-            readsMovingAttribute(type, attributes, moved.get(from), () => undefined)
-          );
-        });
-        if (!reads) continue;
-        moved.set(id, (moved.get(id) ?? new Set()).add(property));
-        again = true;
-      }
-    }
-  }
-  return [...moved.keys()];
+type Plan = Parameters<typeof calculateDeployDiff>[1];
+type PlanChecks = Pick<
+  Parameters<typeof refuseUnsafePlan>[1],
+  'ssmNameHeals' | 'legacyMaskedReads'
+>;
+
+const copied = <T>(value: T): T =>
+  (value instanceof Map
+    ? new Map([...value].map(([key, held]) => [key, copied(held)]))
+    : value instanceof Set
+      ? new Set(value)
+      : value) as T;
+
+/** `run` with collections of its own: what a trial records must not reach the deploy. */
+function withOwnRecords<T extends object>(run: T): T {
+  const own = Object.create(Object.getPrototypeOf(run) as object) as T;
+  return Object.assign(
+    own,
+    Object.fromEntries(Object.entries(run).map(([key, value]) => [key, copied(value)]))
+  );
 }
 
-/** Whether a resource reads a masked value of another stack that this run does not hold. */
-export function lacksElsewhereIn(
+interface Trial {
+  refused?: string;
+  changes?: ReadonlyMap<string, ResourceChange>;
+}
+
+/** The plan of this deploy, and what refuses it, where all unfinished nested stacks but `left` run. */
+async function trialWithout(
   engine: DeployEngine,
-  { template, conditions, context }: Pick<Plan, 'template' | 'conditions' | 'context'>
-): (logicalId: string) => Promise<boolean> {
-  const answers = new Map<string, Promise<boolean>>();
-  const ask = async (logicalId: string): Promise<boolean> => {
-    const resourceType = template.Resources?.[logicalId]?.Type ?? '';
-    const found = await findMaskedCrossStackReads({
-      changes: new Map([[logicalId, { logicalId, changeType: 'UPDATE', resourceType }]]),
-      template,
-      conditions,
-      resolve: (node, reads, servesHeld) =>
-        engine.resolver.resolve(node, {
-          ...context,
-          redactedAttributeReads: reads,
-          ...(servesHeld === true && { servesHeldOutputs: true as const }),
-          recordedSecretValues: new Map(),
-          // Its own: the plan compares by what the reads of the deploy recorded.
-          recordedImports: [],
-          recordedOutputReads: [],
-          crossStackReads: new Map(),
-          subFloorNoEchoReads: new Set(context.subFloorNoEchoReads),
-        }),
-    });
-    return found.some(({ identity }) => identity !== true);
+  plan: Plan,
+  checks: PlanChecks,
+  reverted: ReadonlySet<string>,
+  left: ReadonlySet<string>,
+  /** The plan where none of `reverted` runs. */
+  without?: Trial['changes']
+): Promise<Trial> {
+  const { stackName, effectiveTemplate, conditions, parameterValues, unfinishedChildren } = plan;
+  const currentState = {
+    ...plan.currentState,
+    resources: structuredClone(plan.currentState.resources),
   };
-  return (logicalId) => {
-    const answer = answers.get(logicalId) ?? ask(logicalId);
-    answers.set(logicalId, answer);
-    return answer;
-  };
+  const run = Object.create(engine) as DeployEngine;
+  Object.assign(run, {
+    options: {
+      ...engine.options,
+      onNestedStackLeftBehind: undefined,
+      ...(engine.options.onOutputsPlanned && { onOutputsPlanned: () => undefined }),
+    },
+    logger: silent,
+    resolver: Object.create(engine.resolver) as DeployEngine['resolver'],
+    diffCalculator: collecting(engine.diffCalculator, []),
+    earlier: engine.earlier && { ...engine.earlier },
+    secretsRun: withOwnRecords(engine.secretsRun),
+    noEchoRun: withOwnRecords(engine.noEchoRun),
+    replacementRun: withOwnRecords(engine.replacementRun),
+    recordedImports: [...engine.recordedImports],
+    recordedOutputReads: [...engine.recordedOutputReads],
+  });
+  return withLogMuted(async () => {
+    try {
+      const { changes, diffResolverContext } = await calculateDeployDiff(run, {
+        ...plan,
+        currentState,
+        clock: { lap: () => undefined },
+        unfinishedChildren: withoutRows(unfinishedChildren, left),
+        notRun: left,
+      });
+      await refuseUnsafePlan(run, {
+        ...checks,
+        stackName,
+        currentState,
+        effectiveTemplate,
+        parameterValues,
+        conditions,
+        changes,
+        diffResolverContext,
+      });
+      // The checks take a nested stack that runs as one that gives each of its outputs.
+      const ran = withoutRows(reverted, left);
+      const scope = {
+        ...maskedReadScopeOf(run, { stackName, currentState, effectiveTemplate }),
+        unfinished: unfinishedChildren,
+        notRun: left,
+      };
+      for (const { logicalId, changeType } of changes.values()) {
+        const added =
+          changeType === 'UPDATE' && without?.get(logicalId)?.changeType === 'NO_CHANGE';
+        if ((changeType !== 'CREATE' && !added) || ran.has(logicalId)) continue;
+        if (await lacksMaskedRead(logicalId, changes, ran, scope, conditions)) {
+          return {
+            changes,
+            refused: safeMsg`${logicalId} reads a value that cdkd stores masked and that no resource of this deploy gives again.`,
+          };
+        }
+      }
+      return { changes };
+    } catch (error) {
+      return { refused: error instanceof Error ? error.message : String(error) };
+    }
+  });
 }
 
-interface Plan {
-  state: StackState;
-  template: CloudFormationTemplate;
-  conditions: Record<string, boolean>;
-  stackName: string;
-  context: ResolverContext;
-}
+const withoutRows = (
+  rows: ReadonlySet<string> | undefined,
+  left: ReadonlySet<string>
+): ReadonlySet<string> => new Set([...(rows ?? [])].filter((id) => !left.has(id)));
 
 /**
  * The unfinished nested stacks this deploy leaves as they are: only a rollback left them so, and
- * a run would make the deploy refuse a resource for a masked value that this deploy does not have.
+ * a trial of the plan and its checks shows that a run of them would have the deploy refused.
  */
 export async function nestedStacksToLeave(
   engine: DeployEngine,
-  unfinished: ReadonlySet<string>,
   plan: Plan,
-  scope: MaskedReadScope
+  checks: PlanChecks
 ): Promise<ReadonlySet<string>> {
-  const { state, template, conditions, stackName } = plan;
+  const { currentState: state, effectiveTemplate: template, stackName } = plan;
   const { stackRegion: region, stateBackend } = engine;
+  const unfinished = plan.unfinishedChildren ?? new Set<string>();
+  const reverted = new Set<string>();
+  for (const logicalId of unfinished) {
+    if (!isUnsettledRow(state.resources[logicalId])) continue;
+    const only = await runsOnlyForReverted({
+      logicalId,
+      state,
+      template,
+      stackName,
+      region,
+      stateOf: async (name) =>
+        (await stateBackend.getState(name, region, { readOnly: true }))?.state,
+      loadJournal: (name, at) => stateBackend.loadRollbackJournal(name, at),
+    });
+    if (only) reverted.add(logicalId);
+  }
   const left = new Map<string, string>();
-  // A dry run that resolves no outputs cannot tell whether the deploy produces the value.
-  const decides = !engine.options.dryRun || engine.options.onOutputsPlanned !== undefined;
-  const lackingReaderOf = async (logicalId: string): Promise<string | undefined> => {
-    const notRun = new Set(left.keys());
-    for (const id of withReaders(logicalId, template)) {
-      if (await lacksMaskedValue(id, { ...scope, notRun }, conditions)) return id;
-    }
-    return undefined;
-  };
-  const marked = [...unfinished].filter((id) => isUnsettledRow(state.resources[id]));
-  // One left as it is gives no output, which another can need.
-  for (let again = decides; again;) {
+  const without =
+    reverted.size === 0
+      ? undefined
+      : (await trialWithout(engine, plan, checks, reverted, reverted)).changes;
+  const refusal = async (leaves: ReadonlySet<string>): Promise<string | undefined> =>
+    (await trialWithout(engine, plan, checks, reverted, leaves, without)).refused;
+  const all = reverted.size === 0 ? undefined : await refusal(new Set());
+  if (all !== undefined) for (const logicalId of reverted) left.set(logicalId, all);
+  // One that runs can give what another needs, so each addition asks for the others again.
+  for (let again = left.size > 1; again;) {
     again = false;
-    for (const logicalId of marked) {
-      const reader = left.has(logicalId) ? undefined : await lackingReaderOf(logicalId);
-      if (reader === undefined) continue;
-      const only = await runsOnlyForReverted({
-        logicalId,
-        state,
-        template,
-        stackName,
-        region,
-        stateOf: scope.stateOf,
-        loadJournal: (name, at) => stateBackend.loadRollbackJournal(name, at),
-      });
-      if (!only) continue;
-      left.set(logicalId, reader);
+    for (const logicalId of [...left.keys()]) {
+      const why = await refusal(withoutRows(new Set(left.keys()), new Set([logicalId])));
+      if (why !== undefined) {
+        left.set(logicalId, why);
+        continue;
+      }
+      left.delete(logicalId);
       again = true;
     }
   }
   for (const logicalId of unfinished) {
-    const reader = left.get(logicalId);
-    if (reader === undefined) {
+    const why = left.get(logicalId);
+    if (why === undefined) {
       engine.logger.info(unfinishedChildNote(logicalId));
       continue;
     }
-    engine.logger.warn(leftBehindWarning(logicalId, reader));
+    engine.logger.warn(leftBehindWarning(logicalId, why));
     engine.options.onNestedStackLeftBehind?.();
   }
   return new Set(left.keys());
 }
 
-function leftBehindWarning(logicalId: string, reader: string): string {
-  const why =
-    reader === logicalId
-      ? 'its Parameters read a value that cdkd stores masked'
-      : safeMsg`${reader}, which reads from it, also reads a value that cdkd stores masked`;
+function leftBehindWarning(logicalId: string, why: string): string {
   return (
     safeMsg`${logicalId}: its resources may still hold a value that a deploy sent before it was rolled back. ` +
-    `This deploy does not run the nested stack again to put it back, because ${why} and this deploy does not have. ` +
-    `To put it back, deploy this stack together with the stack that value comes from, or change the resource that gives it.`
+    'This deploy does not run the nested stack again to put it back, because cdkd would refuse a ' +
+    `deploy that does:\n${why}`
   );
 }

@@ -33,20 +33,24 @@ export interface MaskedReadScope {
   notRun?: ReadonlySet<string> | undefined;
   /** Unfinished nested stacks: each runs whatever its inputs are, unless it is in `notRun`. */
   unfinished?: ReadonlySet<string> | undefined;
-  /** Whether a resource reads a masked value of another stack that this run does not hold. */
-  lacksElsewhere?: ((logicalId: string) => Promise<boolean>) | undefined;
+  /** Whether an output that reads another stack by itself counts as one a run cannot give. */
+  givesNoImports?: true;
 }
 
-/** Whether a send of a resource would lack a masked value: no run of this deploy gives it. */
-export async function lacksMaskedValue(
+/** Whether a planned resource reads a masked attribute that nothing the plan sends gives again. */
+export async function lacksMaskedRead(
   logicalId: string,
+  changes: ReadonlyMap<string, ResourceChange>,
+  /** Rows that run for what a rollback left: these can lack an output of their own. */
+  reverted: ReadonlySet<string>,
   scope: MaskedReadScope,
   conditions: Conditions
 ): Promise<boolean> {
-  if ((await scope.lacksElsewhere?.(logicalId)) === true) return true;
+  const at: MaskedReadScope = { ...scope, everyBranch: true, givesNoImports: true };
   const properties = scope.template.Resources?.[logicalId]?.Properties;
   for (const [row, attribute] of maskedReads(properties, scope.resources, conditions)) {
-    if (!(await runGives(row, attribute, { ...scope, everyBranch: true }, conditions))) return true;
+    if (changes.get(row)?.changeType !== 'NO_CHANGE' && !reverted.has(row)) continue;
+    if (!(await runGives(row, attribute, at, conditions))) return true;
   }
   return false;
 }
@@ -284,7 +288,6 @@ async function runGives(
     return false;
   }
   if (scope.notRun?.has(row) === true) return false;
-  if ((await scope.lacksElsewhere?.(row)) === true) return false;
   const given = async (node: unknown, at: MaskedReadScope, known: Conditions): Promise<boolean> => {
     const branches = unknownBranches(node, known);
     // Which branch the output takes is not known here. A run without its value sends nothing, but
@@ -311,6 +314,7 @@ async function runGives(
   const childName = nestedChildStackName(stackName, row);
   const state = await scope.stateOf(childName);
   if (state === undefined) return false;
+  if (scope.givesNoImports === true && readsAcrossStacks(outputs[name]?.Value)) return false;
   return given(
     outputs[name]?.Value,
     {
@@ -321,7 +325,6 @@ async function runGives(
       childTemplate: child.childTemplate,
       notRun: undefined,
       unfinished: undefined,
-      lacksElsewhere: undefined,
     },
     undefined
   );

@@ -40,7 +40,7 @@ export interface UntrimmedRun {
   template: CloudFormationTemplate;
 }
 
-const silent = new Proxy(
+export const silent = new Proxy(
   {},
   { get: (_, name) => (name === 'child' ? () => silent : () => undefined) }
 ) as DeployEngine['logger'];

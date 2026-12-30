@@ -1,7 +1,11 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { isMarkedChildRow } from '../../../state/nested-child-record.js';
 import { withoutRevertedMark } from '../../masked-property-fingerprints/spelled-references.js';
-import { maskedReadRunNote, runStacksForMaskedReads } from '../../masked-read-runs.js';
+import {
+  maskedReadRunNote,
+  runStacksForMaskedReads,
+  type MaskedReadScope,
+} from '../../masked-read-runs.js';
 import { noEchoParametersSettled } from '../update/noecho-macs.js';
 import { unknownConditionNames } from '../../unknown-conditions.js';
 import { planResentUpdates } from '../../resent-updates.js';
@@ -63,8 +67,25 @@ import {
   numberSpellingsOf,
 } from '../../number-spelling-refusal.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
-import { lacksElsewhereIn, nestedStacksToLeave } from '../../reverted-nested-runs.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
+
+export function maskedReadScopeOf(
+  engine: DeployEngine,
+  {
+    stackName,
+    currentState,
+    effectiveTemplate,
+  }: { stackName: string; currentState: StackState; effectiveTemplate: CloudFormationTemplate }
+): MaskedReadScope {
+  return {
+    stackName,
+    template: effectiveTemplate,
+    resources: currentState.resources,
+    childTemplate: engine.secretsRun.fingerprintChildTemplates,
+    stateOf: async (child) =>
+      (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
+  };
+}
 
 export async function calculateDeployDiff(
   engine: DeployEngine,
@@ -78,7 +99,8 @@ export async function calculateDeployDiff(
     forcedNestedChildRuns,
     ssmKeyChildRuns,
     outsideReadChildRuns,
-    unfinishedChildren: unfinished,
+    unfinishedChildren,
+    notRun,
     healed,
   }: {
     stackName: string;
@@ -91,6 +113,8 @@ export async function calculateDeployDiff(
     ssmKeyChildRuns?: ReadonlySet<string> | undefined;
     outsideReadChildRuns?: ReadonlySet<string> | undefined;
     unfinishedChildren?: ReadonlySet<string> | undefined;
+    /** Unfinished nested stacks that this deploy leaves as they are. */
+    notRun?: ReadonlySet<string> | undefined;
     /** For a run that only compares: what this deploy's heal of the records found. */
     healed?: Awaited<ReturnType<typeof healUnsentReferences>> | undefined;
   }
@@ -193,28 +217,6 @@ export async function calculateDeployDiff(
         engine.options.inheritedSecrets,
       ]),
     };
-  const plan = {
-    state: currentState,
-    template: effectiveTemplate,
-    conditions,
-    stackName,
-    context: diffResolverContext,
-  };
-  const maskedReadScope = {
-    stackName,
-    template: effectiveTemplate,
-    resources: currentState.resources,
-    childTemplate: engine.secretsRun.fingerprintChildTemplates,
-    unfinished,
-    lacksElsewhere: lacksElsewhereIn(engine, plan),
-    stateOf: async (child: string) =>
-      (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
-  };
-  const notRun =
-    engine.asEarlier || engine.comparesOnly || unfinished === undefined
-      ? new Set<string>()
-      : await nestedStacksToLeave(engine, unfinished, plan, maskedReadScope);
-  const unfinishedChildren = unfinished && new Set([...unfinished].filter((id) => !notRun.has(id)));
   let maskedInputs: ReturnType<typeof maskedInputsFor>;
   clock.lap('journal, parameters, conditions, DAG build');
   const subFloorTainted = subFloorDisplayTainted(
@@ -455,7 +457,11 @@ export async function calculateDeployDiff(
     const hidden = unknownConditionNames(effectiveTemplate, sources?.parameters ?? new Set());
     const runs = await runStacksForMaskedReads(
       changes,
-      { ...maskedReadScope, resources: currentState.resources, notRun },
+      {
+        ...maskedReadScopeOf(engine, { stackName, currentState, effectiveTemplate }),
+        unfinished: unfinishedChildren,
+        notRun,
+      },
       {
         conditions,
         nestedChild: engine.options.parentStackInfo !== undefined,

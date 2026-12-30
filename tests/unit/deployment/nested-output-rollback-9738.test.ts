@@ -275,8 +275,9 @@ it.each<Reader>([
       expect(passwordOf('source')).toBe(`two-${SECRET}`);
       expect(world.sent.filter((model) => !['last', 'tagged'].includes((model as Json)['ServiceName'] as string))).toEqual([]);
       const by = reader === 'a nested stack' ? 'N' : 'L';
-      const why = `because ${by}, which reads from it, also reads a value that cdkd stores masked`;
-      expect(lines.filter((line) => /C: its resources may still hold/.test(line) && line.includes(why))).toHaveLength(1);
+      const why = lines.join('\n').split('C: its resources may still hold')[1] ?? '';
+      expect(why).toContain('cdkd would refuse a deploy that does');
+      expect(why).toMatch(new RegExp(`\\b${by} (→|->|reads|:)`));
       expect(lines.some((line) => line.includes('N: its resources may still hold'))).toBe(by === 'N');
       expect(lines.join('\n')).not.toContain('it is deployed again even if');
     }
@@ -338,7 +339,12 @@ it('a nested stack that a failed deploy left unfinished still refuses the deploy
 });
 
 /** Masked values that no run gives again, though no other stack holds them: a handler answered them once. */
-type Lacking = 'an attribute' | 'an attribute, beside the Ref' | 'a nested stack given another value' | 'an output, read by a new resource';
+type Lacking =
+  | 'an import, beside a resource it would replace'
+  | 'an attribute that this deploy gives again'
+  | 'an attribute'
+  | 'an attribute, beside the Ref'
+  | 'a nested stack given another value' | 'an output, read by a new resource';
 function publishLacking(lacking: Lacking, text: string, attempt: number): void {
   const files: Record<string, Json> = {};
   const nested = (template: Json, Parameters: Json = {}): Json => {
@@ -352,7 +358,11 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
   };
   const secret = { Type: 'String', NoEcho: true };
   const output = (id: string, name = 'Key'): Json => ({ 'Fn::GetAtt': [id, `Outputs.${name}`] });
-  const Source = { Type: 'Custom::Source', Properties: { ServiceToken: HANDLER } };
+  const again = lacking === 'an attribute that this deploy gives again';
+  const Source = {
+    Type: 'Custom::Source',
+    Properties: { ServiceToken: HANDLER, ...(again && { Ask: `ask-${attempt}` }) },
+  };
   const answered = { 'Fn::GetAtt': ['Source', 'Secret'] };
   const inside = lacking === 'an output, read by a new resource';
   const C = {
@@ -361,11 +371,16 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
       T: service('source', { 'Fn::Join': ['', [text, { Ref: 'Secret' }]] }),
       ...(inside && { Source }),
     },
-    Outputs: { Key: key, ...(inside && { Answer: { Value: answered } }) },
+    Outputs: { Key: key, Pub: { Value: 'published' },
+      ...(inside && { Answer: { Value: answered } }),
+    },
   };
   const Resources: Json = { C: nested(C) };
-  if (lacking.startsWith('an attribute')) {
-    const read = lacking === 'an attribute' ? output('C') : { Ref: 'C' };
+  if (lacking === 'an import, beside a resource it would replace') {
+    Resources['Named'] = service(output('C', 'Pub') as never, 'x');
+    Resources['L'] = service('inner', 'x', {}, [{ Ref: 'Named' }, { 'Fn::ImportValue': 'mask-key' }]);
+  } else if (lacking.startsWith('an attribute')) {
+    const read = lacking === 'an attribute, beside the Ref' ? { Ref: 'C' } : output('C');
     Resources['Source'] = Source;
     Resources['L'] = service('inner', 'x', {}, [read, answered]);
   } else if (lacking === 'a nested stack given another value') {
@@ -387,7 +402,12 @@ function publishLacking(lacking: Lacking, text: string, attempt: number): void {
   world.writeApp({ P: producer, R: { Resources } } as never, files as never, ['P', 'R'] as never);
 }
 
-it.each<Lacking>(['an attribute', 'a nested stack given another value', 'an output, read by a new resource'])(
+it.each<Lacking>([
+  'an attribute',
+  'a nested stack given another value',
+  'an output, read by a new resource',
+  'an import, beside a resource it would replace',
+])(
   'a nested stack is not run to put a value back where the deploy lacks %s',
   { timeout: 60_000 },
   async (lacking) => {
@@ -419,20 +439,24 @@ it.each<Lacking>(['an attribute', 'a nested stack given another value', 'an outp
   }
 );
 
-it('a nested stack is run where a resource that lacks a value reads only its Ref', { timeout: 60_000 }, async () => {
+it.each<Lacking>(['an attribute, beside the Ref', 'an attribute that this deploy gives again'])(
+  'a nested stack is run where a resource reads %s',
+  { timeout: 60_000 },
+  async (lacking) => {
   world = new TwinWorld();
   world.answer = () => ({ NoEcho: true, Data: { Secret: 'ANSWERED-once-9738' } });
   const deploy = (...args: string[]) => world.run('deploy', [...args, '--yes']);
-  publishLacking('an attribute, beside the Ref', 'one-', 0);
+  publishLacking(lacking, 'one-', 0);
   expect((await deploy('--all')).exitCode).toBe(0);
-  publishLacking('an attribute, beside the Ref', 'two-', 1);
+  publishLacking(lacking, 'two-', 1);
   world.refused.add('last');
   expect((await deploy('--all')).exitCode).toBe(1);
   world.refused.clear();
   world.sent.splice(0);
-  publishLacking('an attribute, beside the Ref', 'one-', 2);
+  publishLacking(lacking, 'one-', 2);
   const { exitCode, lines } = await deploy('R', '--exclusively');
   expect(exitCode).toBe(0);
   expect(lines.join('\n')).not.toContain('may still hold');
   expect(passwordOf('source')).toBe(`one-${SECRET}`);
-});
+}
+);

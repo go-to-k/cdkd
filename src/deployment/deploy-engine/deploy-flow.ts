@@ -80,6 +80,7 @@ import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
+import { nestedStacksToLeave } from '../reverted-nested-runs.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
@@ -483,18 +484,24 @@ export async function doDeployWithPrefetch(
         (r) => r.resourceType === 'AWS::CloudFormation::Stack'
       );
     await ensureSignalReceiver(engine, stackName, effectiveTemplate, currentState);
+    const plan = {
+      stackName,
+      currentState,
+      effectiveTemplate,
+      parameterValues,
+      conditions,
+      clock,
+      forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
+      ssmKeyChildRuns: ssmKeyRows.forcedRows,
+      outsideReadChildRuns: outsideReads.forcedRows,
+      unfinishedChildren,
+    };
+    const notRun = await nestedStacksToLeave(engine, plan, { ssmNameHeals, legacyMaskedReads });
     const { diffResolverContext, maskedInputs, changes, expectedChildTags } =
       await calculateDeployDiff(engine, {
-        stackName,
-        currentState,
-        effectiveTemplate,
-        parameterValues,
-        conditions,
-        clock,
-        forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
-        ssmKeyChildRuns: ssmKeyRows.forcedRows,
-        outsideReadChildRuns: outsideReads.forcedRows,
-        unfinishedChildren,
+        ...plan,
+        unfinishedChildren: new Set([...unfinishedChildren].filter((id) => !notRun.has(id))),
+        notRun,
       });
     noteNestedRowsLeftBehind(engine, outsideReads.deferredRows, changes);
     clock.lap('diff');
