@@ -101,13 +101,13 @@ function writesOf(stack: string, view: StackRecordsView): Array<readonly [string
   });
 }
 
-function createdBy(stack: string, view: StackRecordsView): Array<readonly [string, ResourceState]> {
+function undoneBy(stack: string, view: StackRecordsView): Array<readonly [string, ResourceState]> {
   const before = new Set([...(view.previous?.() ?? [])].map(([logicalId]) => logicalId));
   return [...(view.recorded?.() ?? [])]
     .filter(
       ([logicalId, { deletionPolicy }]) =>
         // A rollback deletes what `RetainExceptOnCreate` created.
-        !before.has(logicalId) && deletionPolicy !== 'Retain'
+        before.has(logicalId) || deletionPolicy !== 'Retain'
     )
     .map(([logicalId, record]) => [`${stack}/${logicalId}`, record] as const);
 }
@@ -139,7 +139,7 @@ export async function treeRecordsFor(
       undoneElsewhere: () =>
         [...(views ?? [])]
           .filter(([stack]) => stack !== self)
-          .flatMap(([stack, view]) => createdBy(stack, view)),
+          .flatMap(([stack, view]) => undoneBy(stack, view)),
     }),
     ...(own.replaying !== true && {
       writing: () =>

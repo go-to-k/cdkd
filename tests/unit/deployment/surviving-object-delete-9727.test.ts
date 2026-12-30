@@ -945,8 +945,10 @@ describe('a replacement inside update()', () => {
     expect(await removals(row, {})).toHaveLength(SAME_OBJECT.test(row.name) ? 0 : 1);
   });
 
-  it('asks the other stacks for every type that deletes first, but a subscription', () => {
-    expect([...REPLACED_IN_UPDATE_TYPES, 'AWS::SNS::Subscription'].sort()).toEqual([...new Set(cases.map(({ type }) => type))].sort());
+  it('asks the other stacks for every type that deletes first, but a subscription, and for record groups', () => {
+    const asked = [...REPLACED_IN_UPDATE_TYPES].filter((type) => type !== 'AWS::Route53::RecordSetGroup');
+    expect(asked).toHaveLength(REPLACED_IN_UPDATE_TYPES.size - 1);
+    expect([...asked, 'AWS::SNS::Subscription'].sort()).toEqual([...new Set(cases.map(({ type }) => type))].sort());
   });
 
   it('is sent by a deploy and by a rollback through that check', () => {
@@ -974,12 +976,17 @@ describe('a rolled back rename of a record whose old name another stack took', (
   const row = (name: string, value: string): ResourceState => record(TYPE, `Z1|${name}.example.com|TXT`, txt(name, value));
   const provider = (): ResourceProvider => registry.getProvider(TYPE);
 
-  it.each([
-    ['the rename first', 'one', ['rename', 'create']],
-    ['the create first', 'one', ['create', 'rename']],
-    ['the rename first, another value', 'two', ['rename', 'create']],
-    ['the create first, another value', 'two', ['create', 'rename']],
-  ] as const)('%s', async (_name, taken, order) => {
+  type Step = 'rename' | 'create';
+  it.each<[string, string, readonly Step[], 'rename' | 'group' | undefined]>([
+    ['the rename first', 'one', ['rename', 'create'], undefined],
+    ['the create first', 'one', ['create', 'rename'], undefined],
+    ['the rename first, another value', 'two', ['rename', 'create'], undefined],
+    ['the create first, another value', 'two', ['create', 'rename'], undefined],
+    ['the rename first, taken by a rename', 'two', ['rename', 'create'], 'rename'],
+    ['the other rename first', 'two', ['create', 'rename'], 'rename'],
+    ['the rename first, taken by a group', 'two', ['rename', 'create'], 'group'],
+    ['the group first', 'two', ['create', 'rename'], 'group'],
+  ])('%s', async (_name, taken, order, how) => {
     type Change = { Action: string; ResourceRecordSet: { Name: string; ResourceRecords: { Value: string }[] } };
     const zone = new Map<string, Change['ResourceRecordSet']>();
     const key = (name: string): string => name.replace(/\.$/, '');
@@ -1003,10 +1010,27 @@ describe('a rolled back rename of a record whose old name another stack took', (
     }
     const nested = { C: record(ROW, 'arn:cdkd:P~C') };
     const parentNow: Records = { ...nested, Own: row('renamed', 'one') };
-    const childNow: Records = { Taken: row('own', taken) };
+    const GROUP = 'AWS::Route53::RecordSetGroup';
+    const groupOf = (...members: Bag[]): Bag => ({
+      HostedZoneId: 'Z1',
+      RecordSets: members.map(({ HostedZoneId: _zone, ...member }) => member),
+    });
+    const keep = txt('keep', 'k');
+    const child = {
+      rename: { before: row('child', 'c'), now: row('own', taken) },
+      group: {
+        before: record(GROUP, 'Z1|Taken', groupOf(keep)),
+        now: record(GROUP, 'Z1|Taken', groupOf(keep, txt('own', taken))),
+      },
+    };
+    if (how === 'group') {
+      zone.set('keep.example.com', { Name: 'keep.example.com.', Type: 'TXT', TTL: 60, ResourceRecords: [{ Value: '"k"' }] } as never);
+    }
+    const before = how === undefined ? undefined : child[how].before;
+    const childNow: Records = { Taken: how === undefined ? row('own', taken) : child[how].now };
     const queue = new NestedCleanupQueue();
     queue.tree.views.set('P', deploying(parentNow, { ...nested, Own: row('own', 'one') }));
-    queue.tree.views.set('P~C', deploying(childNow, {}));
+    queue.tree.views.set('P~C', deploying(childNow, before ? { Taken: before } : {}));
     const undo = {
       rename: () =>
         withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1' } as never, () =>
@@ -1018,17 +1042,30 @@ describe('a rolled back rename of a record whose old name another stack took', (
         ),
       create: async () => {
         await withNestedStackContext({ parentStackName: 'P~C', parentRegion: 'us-east-1' } as never, () =>
-          withStackRecords(replayStackRecordsView(childNow), () =>
-            leavingSharedIds(provider(), childNow['Taken']!).delete('Taken', childNow['Taken']!.physicalId, TYPE, childNow['Taken']!.properties)
-          )
+          withStackRecords(replayStackRecordsView(childNow), async () => {
+            const { physicalId, resourceType, properties } = childNow['Taken']!;
+            const acting = registry.getProvider(resourceType);
+            if (before === undefined) {
+              await leavingSharedIds(acting, childNow['Taken']!).delete('Taken', physicalId, resourceType, properties);
+              return;
+            }
+            await updateLeavingSharedIds(acting).update(
+              'Taken', physicalId, resourceType, before.properties, properties, { replayingState: true } as never
+            );
+          })
         );
-        delete childNow['Taken'];
+        if (before) childNow['Taken'] = before;
+        else delete childNow['Taken'];
       },
     };
     await withNestedCleanupQueue(queue, async () => {
       for (const step of order) await undo[step]();
     });
-    expect([...zone].map(([name, set]) => [name, set.ResourceRecords[0]!.Value])).toEqual([['own.example.com', '"one"']]);
+    expect([...zone].map(([name, set]) => [name, set.ResourceRecords[0]!.Value])).toEqual(
+      expect.arrayContaining([['own.example.com', '"one"']])
+    );
+    const others = how === undefined ? [] : [how === 'group' ? 'keep.example.com' : 'child.example.com'];
+    expect([...zone.keys()].sort()).toEqual([...others, 'own.example.com'].sort());
   });
 
   it.each(['a nested tree', 'no tree'])('never writes over an equal record that nothing in the deploy left (%s)', async (scope) => {

@@ -28,7 +28,7 @@ export interface StackRecordsView {
   readonly inFlight?: () => Iterable<InFlightWrite>;
   /** What the other stacks of the nested tree are writing, as their records will be. */
   readonly writing?: () => Iterable<readonly [string, StackWrite]>;
-  /** In a rollback, what the other stacks of the nested tree created and do not go back to. */
+  /** In a rollback, the other stacks' records that the rollback deletes or reverts. */
   readonly undoneElsewhere?: () => Iterable<readonly [string, ResourceState]>;
   /** In a rollback, the objects whose delete left them to another record of the nested tree. */
   readonly leftByRollback?: Set<string>;

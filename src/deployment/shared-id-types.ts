@@ -60,6 +60,7 @@ export const REPLACED_IN_UPDATE_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::Route',
   'AWS::EC2::SecurityGroupIngress',
   'AWS::Route53::RecordSet',
+  'AWS::Route53::RecordSetGroup',
 ]);
 
 /** Types whose object another stack of the nested tree can name as well. */
