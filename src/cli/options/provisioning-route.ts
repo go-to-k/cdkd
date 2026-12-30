@@ -131,7 +131,7 @@ export const recreateViaCcApiOption = new Option(
     'provider does not write reaches AWS via CC. Repeatable — pass the flag once ' +
     'per resource. Per-resource opt-in (no bulk / no per-stack shortcut) so the ' +
     'destroy-and-recreate cost is acknowledged for each target. Stateful resource ' +
-    'types (RDS, DynamoDB, S3, EFS, ...) and unreviewed types refuse unless --force-stateful-recreation ' +
+    'types (RDS, DynamoDB, S3, EFS, ...) and types that may hold what the template does not refuse unless --force-stateful-recreation ' +
     'is ALSO passed (two-flag protection). Cannot be combined with ' +
     '--prefer-sdk-route on the same resource type and property. Refused, with ' +
     'no bypass, for a type Cloud Control cannot create (NON_PROVISIONABLE).'

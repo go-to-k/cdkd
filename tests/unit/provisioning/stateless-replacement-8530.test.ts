@@ -5,27 +5,27 @@
  * in the unreviewed baseline, so a stream view type change (a new
  * `EventSourceArn`, create-only) refused the mapping's replacement.
  *
- * Generated over the whole verdict population: every `NOT_GUARDED` type
- * through the real property-replacement guard, on one of its own registry
- * create-only paths, against every baselined type on the same guard.
+ * Generated over the whole registry (go-to-k/cdkd#9802): every type with a
+ * create-only path, through the real property-replacement guard on one of its
+ * own paths, is replaced or refused by a reviewed verdict, never by default.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
-import { NOT_GUARDED } from '../../../scripts/audit-stateful-candidates.ts';
+import { KEPT_GUARDED, NOT_GUARDED } from '../../../scripts/audit-stateful-candidates.ts';
 import { refuseStatefulPropertyReplacement } from '../../../src/deployment/deploy-engine/update-replace/preflight.js';
 import {
   isStatefulRecreateTargetForReplace,
   isStatefulRecreateTargetSync,
   STATEFUL_TYPES,
 } from '../../../src/provisioning/stateful-types.js';
-import { UNREVIEWED_STATEFUL_TYPES } from '../../../src/provisioning/unreviewed-safety.generated.js';
+import { POSSIBLY_STATEFUL_TYPES } from '../../../src/provisioning/unreviewed-safety.generated.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const { types: CREATE_ONLY } = JSON.parse(
   readFileSync(new URL('../../fixtures/cfn-registry-create-only-paths.json', import.meta.url), 'utf8')
 ) as { types: Record<string, string[][]> };
 
-/** Verdicts #8530, #9080, #9334 and #9537 moved out of the baseline. */
+/** Types users hit, by #8530, #9080, #9334, #9537 and #9802. */
 const RECLASSIFIED = [
   'AWS::Lambda::EventSourceMapping',
   'AWS::AutoScaling::WarmPool',
@@ -59,6 +59,7 @@ const RECLASSIFIED = [
   'AWS::SSM::Document',
   'AWS::IoT::RoleAlias',
   'AWS::Glue::Classifier',
+  'AWS::Transfer::User',
 ];
 
 /** Does the property-replacement guard refuse replacing `type` on `path`? */
@@ -122,7 +123,8 @@ describe('a reviewed stateless type is replaced without the flag (go-to-k/cdkd#8
     ['AWS::ElastiCache::ParameterGroup', 'CacheParameterGroupFamily'],
     ['AWS::Cognito::UserPoolClient', 'GenerateSecret'],
     ['AWS::Bedrock::GuardrailVersion', 'Description'],
-  ])('replaces %s whose %s changed (go-to-k/cdkd#9537)', (type, path) => {
+    ['AWS::Transfer::User', 'UserName'],
+  ])('replaces %s whose %s changed (go-to-k/cdkd#9537, #9802)', (type, path) => {
     expect(refuses(type, path)).toBe(false);
   });
 
@@ -145,17 +147,24 @@ describe('a reviewed stateless type is replaced without the flag (go-to-k/cdkd#8
     expect(NOT_GUARDED.size).toBeGreaterThanOrEqual(311);
     for (const type of NOT_GUARDED.keys()) {
       expect(STATEFUL_TYPES.has(type), type).toBe(false);
-      expect(UNREVIEWED_STATEFUL_TYPES.has(type), type).toBe(false);
+      expect(POSSIBLY_STATEFUL_TYPES.has(type), type).toBe(false);
       expect(isStatefulRecreateTargetSync(type, {}, {}), type).toBeNull();
       expect(isStatefulRecreateTargetForReplace(type, {}, {}), type).toBeNull();
       expect(refuses(type, createOnlyPath(type)), type).toBe(false);
     }
   });
 
-  it('still refuses every baselined type on the same guard', () => {
-    expect(UNREVIEWED_STATEFUL_TYPES.size).toBeGreaterThanOrEqual(1000);
-    for (const type of UNREVIEWED_STATEFUL_TYPES) {
-      expect(refuses(type, createOnlyPath(type)), type).toBe(true);
+  it('decides every registry type with a create-only path by a reviewed verdict (go-to-k/cdkd#9802)', () => {
+    const types = Object.keys(CREATE_ONLY).filter((type) => CREATE_ONLY[type]!.length > 0);
+    expect(types.length).toBeGreaterThanOrEqual(1700);
+    for (const type of types) {
+      const free = NOT_GUARDED.has(type);
+      const guarded = STATEFUL_TYPES.has(type) || KEPT_GUARDED.has(type);
+      expect([free, guarded].filter(Boolean).length, type).toBe(1);
+      expect(refuses(type, createOnlyPath(type)), type).toBe(guarded);
     }
+    // Neither side may take the whole population.
+    expect(KEPT_GUARDED.size).toBeGreaterThanOrEqual(100);
+    expect(POSSIBLY_STATEFUL_TYPES).toEqual(new Set(KEPT_GUARDED.keys()));
   });
 });

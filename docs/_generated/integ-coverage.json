@@ -10536,6 +10536,7 @@
         "sgw-file-share-encryption-removal",
         "sns-sqs-event",
         "ssm-generated-name-grant",
+        "stateless-replacements",
         "stepfunctions-logging",
         "stepfunctions-s3-definition",
         "stream-delete-redeploy",
@@ -11247,6 +11248,9 @@
         ],
         "ssm-generated-name-grant": [
           "literal"
+        ],
+        "stateless-replacements": [
+          "l2"
         ],
         "stepfunctions-logging": [
           "l2"
@@ -14877,6 +14881,7 @@
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "state-destroy-consumer-order",
+        "stateless-replacements",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -15202,6 +15207,9 @@
         ],
         "state-destroy-consumer-order": [
           "l2"
+        ],
+        "stateless-replacements": [
+          "l1"
         ],
         "superseded-sg-destroy-order": [
           "l2",

@@ -68,7 +68,7 @@ export async function promptRecreateConfirm(input: {
     const unresolved = !stateful && t.probeUnresolved === true;
     const stateNote = stateful
       ? ` — stateful (${
-          rederived && reason !== 'unreviewed'
+          rederived && reason !== 'possible'
             ? 'emptiness not established — --force-stateful-recreation skips the probe'
             : renderStatefulReason(reason)
         }); --force-stateful-recreation acknowledged`
@@ -82,7 +82,7 @@ export async function promptRecreateConfirm(input: {
       'a resource type that is not a plain identifier'
     );
     logger.warn(`  - ${dataLossPrefix}${t.logicalId} (${shownType})${directionTag}${stateNote}`);
-    if (reason === 'unreviewed') {
+    if (reason === 'possible') {
       logger.warn(
         safeMsg`    DATA: recreating ${t.logicalId} may lose data (no automatic data migration)`
       );
@@ -114,7 +114,7 @@ export async function promptRecreateConfirm(input: {
             }`
           : safeMsg`  - ${row}`
       );
-      if (r.statefulReason === 'unreviewed') {
+      if (r.statefulReason === 'possible') {
         logger.warn(
           safeMsg`    DATA: replacing ${r.logicalId} may lose data (no automatic data migration)`
         );

@@ -139,11 +139,11 @@ recreate() { # usage: recreate <phase> <flag> <expected provisionedBy> <previous
   local out
   if out=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     "$2" "${TOPIC_LOGICAL_ID}" --yes 2>&1); then
-    echo "FAIL: $1: recreated an unreviewed topic without consent" >&2
+    echo "FAIL: $1: recreated a guarded topic without consent" >&2
     exit 1
   fi
   if ! grep -Fq -- '--force-stateful-recreation' <<<"${out}" || ! grep -Fq 'NamedTopic (AWS::SNS::Topic) — replacing this type may lose data' <<<"${out}"; then
-    printf 'FAIL: %s: expected the unreviewed topic refusal, got %s\n' "$1" "${out}" >&2
+    printf 'FAIL: %s: expected the guarded topic refusal, got %s\n' "$1" "${out}" >&2
     exit 1
   fi
   shown=$(topic_display_name) || { echo "FAIL: $1: cannot read refused topic" >&2; exit 1; }

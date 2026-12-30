@@ -169,9 +169,37 @@ export function classifyCandidate(
   };
 }
 
+export const VERDICTS_FILE = resolve(REPO_ROOT, 'scripts/stateful-replacement-verdicts.tsv');
+
+export interface VerdictRow {
+  readonly typeName: string;
+  readonly verdict: 'FREE' | 'GUARD';
+  readonly reason: string;
+}
+
+export function parseVerdicts(text: string): VerdictRow[] {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '' && !line.startsWith('#'))
+    .map((line) => {
+      const [typeName, verdict, reason, extra] = line.split('\t');
+      if (!typeName || (verdict !== 'FREE' && verdict !== 'GUARD') || !reason || extra !== undefined) {
+        throw new Error(`not a TYPE<TAB>FREE|GUARD<TAB>reason row: ${line}`);
+      }
+      return { typeName, verdict, reason };
+    });
+}
+
+const VERDICTS: readonly VerdictRow[] = parseVerdicts(readFileSync(VERDICTS_FILE, 'utf8'));
+
+/** Types whose delete can lose what the template does not hold, or for which that is unsettled. */
+export const KEPT_GUARDED: ReadonlyMap<string, string> = new Map(
+  VERDICTS.filter((row) => row.verdict === 'GUARD').map((row) => [row.typeName, row.reason])
+);
+
 export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   // Leave a type unguarded only if delete loses nothing (content in template, pointer, or empty);
-  // if unprovable, guard it.
+  // if unprovable, guard it. New verdicts go in VERDICTS_FILE.
   [
     'AWS::EC2::DHCPOptions',
     '(a) DomainName, DNS, NetBIOS, NTP and lease settings define the options. The association and VPC are separate.',
@@ -1957,6 +1985,10 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     'AWS::ECS::PrimaryTaskSet',
     '(b) Selects TaskSetId as the primary of a separate service.',
   ],
+  ...VERDICTS.filter((row) => row.verdict === 'FREE').map((row): [string, string] => [
+    row.typeName,
+    row.reason,
+  ]),
 ]);
 
 export const FLOORS = {
@@ -2325,10 +2357,14 @@ export function deriveReport(
 export function undispositioned(
   report: StatefulCandidateReport,
   guardList: ReadonlySet<string> = STATEFUL_TYPES,
-  notGuarded: ReadonlyMap<string, string> = NOT_GUARDED
+  notGuarded: ReadonlyMap<string, string> = NOT_GUARDED,
+  keptGuarded: ReadonlyMap<string, string> = KEPT_GUARDED
 ): string[] {
   return report.candidates
-    .filter((c) => !guardList.has(c.typeName) && !notGuarded.has(c.typeName))
+    .filter(
+      (c) =>
+        !guardList.has(c.typeName) && !notGuarded.has(c.typeName) && !keptGuarded.has(c.typeName)
+    )
     .map((c) => c.typeName)
     .sort();
 }
@@ -2344,11 +2380,6 @@ export function staleNotGuardedEntries(
 
 const CREATE_ONLY_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json');
 const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-level-properties.json');
-export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
-
-/** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1173;
-
 export const MIN_REGISTRY_POPULATION = 1700;
 
 function captureTypes(json: string, label: string): Record<string, string[][]> {
@@ -2399,66 +2430,54 @@ export function loadRegistryPopulation(): Map<string, string[]> {
   );
 }
 
-export function parseUnreviewedBaseline(text: string): string[] {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '' && !l.startsWith('#'));
-}
-
 export function populationViolations(
   population: ReadonlyMap<string, readonly string[]>,
-  baseline: readonly string[],
   guardList: ReadonlySet<string> = STATEFUL_TYPES,
   notGuarded: ReadonlyMap<string, string> = NOT_GUARDED,
-  maxBaseline: number = MAX_UNREVIEWED_BASELINE
+  rows: readonly VerdictRow[] = VERDICTS
 ): string[] {
   const out: string[] = [];
-  const inBaseline = new Set(baseline);
+  const kept = new Map(rows.filter((r) => r.verdict === 'GUARD').map((r) => [r.typeName, r.reason]));
   if (population.size < MIN_REGISTRY_POPULATION) {
     out.push(`registry population ${population.size} is below the floor ${MIN_REGISTRY_POPULATION}`);
   }
   const undecided = [...population.keys()].filter(
-    (t) => !guardList.has(t) && !notGuarded.has(t) && !inBaseline.has(t)
+    (t) => !guardList.has(t) && !notGuarded.has(t) && !kept.has(t)
   );
   if (undecided.length > 0) {
     out.push(
-      `${undecided.length} type(s) with a create-only property have no verdict — add each to ` +
-        `STATEFUL_TYPES or NOT_GUARDED with its reason, never to the baseline: ${undecided.join(', ')}`
+      `${undecided.length} type(s) with a create-only property have no verdict — review each and add ` +
+        `it to scripts/stateful-replacement-verdicts.tsv, or to STATEFUL_TYPES when it is a data ` +
+        `store: ${undecided.join(', ')}`
     );
   }
-  const signalled = baseline.filter((t) => (population.get(t) ?? []).length > 0);
-  if (signalled.length > 0) {
-    out.push(
-      `${signalled.length} baselined type(s) fire a data-bearing signal and must be reviewed: ` +
-        signalled.map((t) => `${t} [${(population.get(t) ?? []).join(', ')}]`).join(', ')
-    );
-  }
-  const stale = baseline.filter((t) => !population.has(t) || guardList.has(t) || notGuarded.has(t));
+  const names = rows.map((r) => r.typeName);
+  const repeated = names.filter((t, i) => names.indexOf(t) !== i);
+  if (repeated.length > 0) out.push(`the verdict file repeats: ${repeated.join(', ')}`);
+  const stale = names.filter((t) => !population.has(t));
   if (stale.length > 0) {
-    out.push(
-      `${stale.length} baseline line(s) are decided or outside the population; remove them: ` +
-        stale.join(', ')
-    );
+    out.push(`verdict row(s) outside the population; remove them: ${stale.join(', ')}`);
   }
-  if (inBaseline.size !== baseline.length) {
-    out.push('the baseline repeats a type');
-  }
-  if (baseline.length > maxBaseline) {
-    out.push(`the baseline holds ${baseline.length} types, over its ceiling ${maxBaseline}`);
-  }
-  const unargued = [...notGuarded].filter(
-    ([, reason]) => reason.length <= 40 || !/^\((a|b|c)\)/.test(reason)
-  );
+  const unargued = [...notGuarded]
+    .filter(([, reason]) => reason.length <= 40 || !/^\((a|b|c)\)/.test(reason))
+    .map(([t]) => t);
   if (unargued.length > 0) {
     out.push(
       `NOT_GUARDED reason(s) name no (a)/(b)/(c) write-off arm or are too short: ` +
-        unargued.map(([t]) => t).join(', ')
+        unargued.join(', ')
     );
+  }
+  const unexplained = [...kept].filter(([, reason]) => reason.length <= 40).map(([t]) => t);
+  if (unexplained.length > 0) {
+    out.push(`GUARD row(s) do not say what a delete can lose: ${unexplained.join(', ')}`);
   }
   const both = [...notGuarded.keys()].filter((t) => guardList.has(t));
   if (both.length > 0) {
     out.push(`in both STATEFUL_TYPES and NOT_GUARDED: ${both.join(', ')}`);
+  }
+  const twice = [...kept.keys()].filter((t) => guardList.has(t) || notGuarded.has(t));
+  if (twice.length > 0) {
+    out.push(`a GUARD row repeats a verdict given elsewhere: ${twice.join(', ')}`);
   }
   return out;
 }
@@ -2550,9 +2569,9 @@ export function renderMarkdown(report: StatefulCandidateReport): string {
       'declares at least one `createOnlyProperties` entry (so a rename is a ' +
       'property-driven replacement a plain `cdkd deploy` reaches with no flag) AND on ' +
       'which at least one data-bearing signal fires. Candidacy is a proposal for ' +
-      'review, not a verdict: each one must end up either in `STATEFUL_TYPES` or in ' +
-      "the script's `NOT_GUARDED` map with a reason, and " +
-      '`tests/unit/scripts/stateful-candidates.test.ts` fails on any that is in neither.'
+      'review, not a verdict: each one must end up in `STATEFUL_TYPES`, in ' +
+      "the script's `NOT_GUARDED` map or in `scripts/stateful-replacement-verdicts.tsv`, and " +
+      '`tests/unit/scripts/stateful-candidates.test.ts` fails on any that is in none.'
   );
   lines.push('');
   lines.push(`- Generated: \`${report.generatedAt}\``);
@@ -2811,7 +2830,7 @@ function rederive(): void {
 
 export function check(
   jsonPath: string = OUTPUT_JSON,
-  baselinePath: string = UNREVIEWED_BASELINE
+  verdictsPath: string = VERDICTS_FILE
 ): void {
   let report: StatefulCandidateReport;
   try {
@@ -2847,7 +2866,9 @@ export function check(
     floors.push(
       ...populationViolations(
         population,
-        parseUnreviewedBaseline(readFileSync(baselinePath, 'utf8'))
+        STATEFUL_TYPES,
+        NOT_GUARDED,
+        parseVerdicts(readFileSync(verdictsPath, 'utf8'))
       )
     );
   } catch (err) {
@@ -2861,8 +2882,8 @@ export function check(
   const stale = staleNotGuardedEntries(report, NOT_GUARDED, population);
   if (missing.length > 0) {
     console.error(
-      `[stateful-candidates] ${missing.length} candidate(s) are neither in STATEFUL_TYPES ` +
-        `nor in NOT_GUARDED:`
+      `[stateful-candidates] ${missing.length} candidate(s) have no verdict in STATEFUL_TYPES, ` +
+        `NOT_GUARDED or the verdict file:`
     );
     for (const t of missing) {
       console.error(`  ${t}`);

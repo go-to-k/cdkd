@@ -1,0 +1,1182 @@
+# go-to-k/cdkd#8241, #9802: does replacing a resource of this type lose anything? One row per
+# registry type with a create-only property that STATEFUL_TYPES (src/provisioning/stateful-types.ts)
+# and the NOT_GUARDED map (scripts/audit-stateful-candidates.ts) do not already decide.
+#   FREE   the delete loses nothing: (a) the template holds the whole content, (b) it only points at
+#          resources that outlive it, (c) what it holds is transient, derived or stored elsewhere.
+#          Replaced without a flag, as CloudFormation replaces it.
+#   GUARD  the delete can lose what the template does not hold, or that is unsettled. Replaced only
+#          with --force-stateful-recreation.
+# Tab-separated: type, verdict, reason. After an edit run `vp run gen:unreviewed-safety`.
+AWS::ACMPCA::Certificate	FREE	(a) CSR, TemplateArn and Validity are all declared and the private key stays with the requester; deleting the resource does not revoke the issued certificate.
+AWS::ACMPCA::CertificateAuthority	GUARD	The CA private key is generated and kept by AWS, so a new CA cannot continue the old trust chain or revoke certificates the old one issued.
+AWS::ACMPCA::CertificateAuthorityActivation	FREE	(b) It installs the declared Certificate and CertificateChain on a separate CA, and that CA with its key survives the delete.
+AWS::APIPortal::DiscoveryEnablement	FREE	(c) It is an on/off switch for a separate discovery configuration; the inventory is derived by scanning APIs and is rebuilt by discovery.
+AWS::APIPortal::ManagedApi	FREE	(b) It only promotes an API identified by ApiSignature into the managed list; the discovered API itself lives elsewhere and survives.
+AWS::APIPortal::PortalPublication	GUARD	Publishing captures the portal and product content of that moment, so republishing takes the current content rather than what was live before.
+AWS::APIPortal::ProductApiPage	FREE	(a) The page is DisplayContent and TryItState from the template; the rest of the body is read from the separate managed API.
+AWS::APIPortal::ProductDisplayOrder	FREE	(a) It holds only the ordering in OverviewPageArn, ProductPageArns and Contents, and the pages it orders are separate resources.
+AWS::APIPortal::ProductManagedApiAssociation	FREE	(b) It links the ManagedApiIds list to a product, and both the managed APIs and the product survive the delete.
+AWS::APIPortal::ProductPage	FREE	(a) The documentation text of the page is its DisplayContent property, so a deploy recreates the full page.
+AWS::APIPortal::ProductSharingPolicy	FREE	(a) The whole resource is the PolicyDocument that shares the product; the product itself is a separate resource.
+AWS::APS::AnomalyDetector	GUARD	The learned model state is deleted with the detector, and a new one gives no reliable scores until it has trained again.
+AWS::APS::ResourcePolicy	FREE	(a) It is only the PolicyDocument attached to a Prometheus workspace; the workspace and its metrics are not touched.
+AWS::APS::RuleGroupsNamespace	FREE	(a) The rules file is carried in full by the Data property, and recorded series are stored in the workspace.
+AWS::APS::Scraper	FREE	(c) Collected metrics are written to the Destination workspace; the scraper itself has only ScrapeConfiguration and the Source cluster.
+AWS::ARCRegionSwitch::Plan	GUARD	Past plan executions with their step results are listed under the plan, and that recovery and drill history is not in the template.
+AWS::ARCZonalShift::AutoshiftObserverNotificationStatus	FREE	(a) It is a single account setting whose only content is the Status value, enabled or disabled.
+AWS::ARCZonalShift::ZonalAutoshiftConfiguration	FREE	(a) PracticeRunConfiguration and ZonalAutoshiftStatus are all it holds; the load balancer or group it applies to is separate.
+AWS::AWSExternalAnthropic::Workspace	GUARD	API keys, uploaded files and message batches are created inside the workspace at run time and do not move to a new workspace.
+AWS::AccessAnalyzer::Analyzer	GUARD	The analyzer owns its findings, including those archived by hand, and deleting it removes all of them.
+AWS::AccessAnalyzer::ArchiveRule	FREE	(a) The rule is just RuleName and Filter; the findings it archived belong to the analyzer and stay there.
+AWS::AccountAccess::Application	GUARD	Entitlements are created under the application, often outside the template, and it has a service-assigned TenantId that is lost.
+AWS::AccountAccess::Entitlement	FREE	(b) It only grants a declared principal and role through an ApplicationArn; the role and the application survive.
+AWS::AgentRegistry::Publisher	GUARD	It holds a verified proof of domain ownership; a new publisher needs a new DNS challenge that the template cannot answer.
+AWS::AgentRegistry::RegistryRecord	GUARD	The record carries curator state such as approval Status and synchronized Artifact content, which a new record does not inherit.
+AWS::AmazonMQ::Configuration	FREE	(a) The broker configuration XML or cuttlefish text is the Data property, and brokers that use it are separate resources.
+AWS::Amplify::Branch	GUARD	Deployed site builds live in the branch, and manually uploaded deployments have no source in the template or in a repository.
+AWS::Amplify::Webhook	GUARD	WebhookUrl contains a service-generated token that external build triggers are configured with, and it cannot be issued again.
+AWS::AmplifyGen3::App	GUARD	The app contains environments with their deployments and database backends, including ones created outside the template.
+AWS::AmplifyGen3::DomainAssociation	FREE	(b) It maps DomainName to app environments through Routing; the domain and the app are separate and survive.
+AWS::AmplifyGen3::Environment	GUARD	The environment runs a Backend with its own database and holds deployed builds, none of which a new environment receives.
+AWS::AmplifyGen3::IntegrationConfiguration	FREE	(b) It describes an S3 bucket, DSQL cluster or Bedrock model through ResourceConfiguration, and that resource survives the delete.
+AWS::AmplifyGen3::IntegrationConnection	FREE	(b) It is only the link between an IntegrationArn and an EnvironmentArn, both of which are separate resources.
+AWS::AmplifyGen3::NetworkConnector	FREE	(b) It attaches Amplify environments to declared SubnetIds and SecurityGroupIds; the VPC resources survive and no data is kept.
+AWS::AmplifyUIBuilder::Component	FREE	(a) The UI element is fully described by Properties, Children, Variants and BindingProperties in the template.
+AWS::AmplifyUIBuilder::Form	FREE	(a) Fields, Style, Cta and DataType define the whole form; submitted form data goes to the app backend, not here.
+AWS::AmplifyUIBuilder::Theme	FREE	(a) The theme is only the style settings in Values and Overrides, all of which the template declares.
+AWS::ApiGateway::ApiKey	GUARD	When Value is omitted the service generates the key that clients hold, and a new resource gets a different key.
+AWS::ApiGateway::DocumentationVersion	GUARD	It is a snapshot of the API documentation parts at creation time; a new one captures the current parts instead of the old.
+AWS::ApiGatewayV2::ApiGatewayManagedOverrides	FREE	(a) It only overrides declared Integration, Route and Stage settings on a quick-create API that is a separate resource.
+AWS::AppConfig::ExperimentDefinition	GUARD	Experiment runs are started under the definition through the API, and their history is not described by the template.
+AWS::AppConfig::ExperimentRun	GUARD	A run records its own StartedAt, status and measured experiment outcome; a new run starts again with no collected data.
+AWS::AppConfig::Extension	FREE	(a) Actions and Parameters are the whole extension; the Lambda, SNS or SQS targets it calls are separate resources.
+AWS::AppFabric::AppAuthorization	GUARD	OAuth authorizations need a person to approve access in the SaaS application, and the resulting tokens are kept only here.
+AWS::AppFabric::AppBundle	FREE	(b) The bundle itself only has a KMS key setting, and AppFabric refuses to delete it while app authorizations still exist in it.
+AWS::AppFabric::Ingestion	FREE	(c) It only streams audit logs of an App and TenantId on to ingestion destinations and stores no log data itself.
+AWS::AppFabric::IngestionDestination	FREE	(b) It points at the S3 bucket or Firehose stream in DestinationConfiguration, where the delivered logs remain.
+AWS::AppFlow::Connector	FREE	(b) It registers a custom connector Lambda through ConnectorProvisioningConfig, and that function is a separate resource.
+AWS::AppFlow::ConnectorProfile	GUARD	It keeps live OAuth tokens in a managed secret; one-time auth codes or old tokens in the template cannot recreate them.
+AWS::AppFlow::Flow	FREE	(c) Transferred records are written to the declared destinations; the flow keeps only task settings and run counters.
+AWS::AppIntegrations::DataIntegration	FREE	(b) It describes an external source through SourceURI and ScheduleConfig, and the source content stays where it is.
+AWS::AppIntegrations::EventIntegration	FREE	(b) It is only metadata that references an EventBridgeBus and an EventFilter; the bus and event source survive.
+AWS::AppStream::AppBlock	FREE	(b) It points at the virtual hard disk in SourceS3Location and at setup scripts in S3, which all survive the delete.
+AWS::AppStream::AppBlockBuilder	FREE	(c) It is a temporary packaging instance; finished packages are uploaded to the S3 location of the app block.
+AWS::AppStream::Application	FREE	(a) LaunchPath, LaunchParameters and IconS3Location describe how to start the program, whose files are in the app block.
+AWS::AppStream::DirectoryConfig	FREE	(a) DirectoryName, organizational units and ServiceAccountCredentials are all declared; the Active Directory is separate.
+AWS::AppStream::Entitlement	FREE	(b) It maps user Attributes to applications visible in a stack; the stack and the applications are separate resources.
+AWS::AppStream::Fleet	FREE	(c) Streaming instances are reset after each session, and home folders and saved settings are stored in S3.
+AWS::AppStream::ImageBuilder	GUARD	Administrators install and configure software on the builder disk by hand, and work not yet saved as an image is lost.
+AWS::AppStream::Stack	GUARD	User assignments and entitlements are commonly added to a stack in the console, and deleting the stack drops them.
+AWS::AppStream::StackUserAssociation	FREE	(b) It only links UserName to StackName, and both the user pool user and the stack survive the delete.
+AWS::AppStream::User	GUARD	The password the user has set and any stack assignments made in the console are lost, and a new invitation is needed.
+AWS::AppSync::ApiKey	GUARD	The service generates the ApiKey value that clients embed, and a replacement always issues a different value.
+AWS::AppSync::Type	FREE	(a) The GraphQL type is entirely its Definition text and Format; resolver data lives in the data sources.
+AWS::AppTest::TestCase	FREE	(a) The Steps property is the full test case; results are recorded in separate test runs and their output bucket.
+AWS::ApplicationInsights::Application	GUARD	Detected problems and their observations are recorded under the application and are removed when it is deleted.
+AWS::ApplicationSignals::InstrumentationConfig	FREE	(a) Location, CaptureConfiguration and AttributeFilters define it fully; captured signals are sent to separate telemetry stores.
+AWS::ApplicationSignals::ServiceLevelObjective	FREE	(c) Attainment and error budget are calculated from the SLI metrics, which stay in CloudWatch along with the published results.
+AWS::Assurance::Environment	GUARD	Projects, assessments and collected compliance evidence live inside the environment and are not part of the template.
+AWS::Athena::CapacityReservation	FREE	(a) It is only a TargetDpus amount and a workgroup assignment; it reserves compute and stores no query data.
+AWS::Athena::DataCatalog	FREE	(b) It registers a Lambda, Glue or Hive catalog through Parameters, and the underlying metadata store survives.
+AWS::Athena::SystemTables	GUARD	It is the account-wide switch for system tables; the recorded history may be lost when it is off, and the docs do not say it is kept.
+AWS::Athena::WorkGroup	GUARD	Saved queries, prepared statements, notebooks and query history belong to the workgroup and are deleted with it.
+AWS::AuditManager::Assessment	GUARD	The assessment collects evidence and reviewer comments over time, and deleting it removes that audit record.
+AWS::B2BI::Capability	FREE	(a) Configuration names the EDI type, transformer and S3 locations; the documents and the transformer are separate.
+AWS::B2BI::Partnership	FREE	(b) It ties a ProfileId to Capabilities with declared contact details, and exchanged documents stay in S3.
+AWS::B2BI::Profile	FREE	(a) BusinessName, Email, Phone and Logging are its whole content; processed documents and transformers are held elsewhere.
+AWS::BCMDataExports::Export	FREE	(b) The export query and destination are declared, and files already delivered stay in the S3 bucket.
+AWS::Backup::BackupAccessPoint	FREE	(b) It is a read-only view of the recovery point in RecoveryPointArn, and that backup survives the delete.
+AWS::Backup::Framework	FREE	(c) FrameworkControls are declared, and compliance status is derived again by evaluating the current backup resources.
+AWS::Backup::LegalHold	GUARD	Deleting the hold releases the recovery points it protects, so backups past their retention can be removed for good.
+AWS::Backup::ReportPlan	FREE	(b) Finished reports are delivered to the S3 bucket in ReportDeliveryChannel and stay there after the delete.
+AWS::Backup::RestoreTestingPlan	FREE	(a) Schedule and RecoveryPointSelection are declared; it cannot be deleted while selections exist, and recovery points are separate.
+AWS::Backup::RestoreTestingSelection	FREE	(a) It declares which protected resources to test and with what overrides; restored test copies are temporary.
+AWS::Backup::TieringConfiguration	FREE	(a) ResourceSelection sets when backups move to a cheaper tier; the recovery points stay in the vault.
+AWS::BackupExternal::Appliance	GUARD	Registered nodes, resource providers and discovered targets live under the appliance and must be set up again.
+AWS::BackupExternal::ApplianceNode	GUARD	Removing a node takes its local storage out of the appliance cluster, and it is not documented that nothing is lost.
+AWS::BackupExternal::ResourceProvider	GUARD	Discovered targets live under the provider with settings and tags made outside the template, and they go with it.
+AWS::BackupExternal::ResourceTarget	FREE	(b) It adopts a target that the provider already discovered; the VM, database or file system survives the delete.
+AWS::BackupGateway::Hypervisor	FREE	(b) It stores the declared Host, Username and Password of a hypervisor; the VMs and their backups are separate.
+AWS::Batch::ConsumableResource	FREE	(c) TotalQuantity is declared, and the in-use and available quantities are only counters for running jobs.
+AWS::Batch::QuotaShare	FREE	(c) CapacityLimits and sharing settings are declared, and it otherwise holds only jobs waiting in the queue.
+AWS::Batch::ServiceEnvironment	FREE	(a) It is only CapacityLimits and State for service jobs; the training jobs and their output live in SageMaker.
+AWS::BcmPricingCalculator::BillEstimate	GUARD	It is a stored calculation result from the scenario and prices of that time, and a new estimate gives other figures.
+AWS::BcmPricingCalculator::WorkloadEstimate	GUARD	Usage lines are added to the estimate through the console or API, and the template has no property for them.
+AWS::Bedrock::AgentAlias	GUARD	Long-term memory of user sessions is kept per alias, and a new alias without routing takes a new snapshot of the agent draft.
+AWS::Bedrock::AutomatedReasoningPolicy	GUARD	Test cases, build workflows and rules extracted from uploaded documents live inside the policy.
+AWS::Bedrock::AutomatedReasoningPolicyVersion	GUARD	It is an immutable copy of the policy draft at publish time; a new version copies the draft as it is today.
+AWS::Bedrock::Blueprint	GUARD	Published blueprint versions are created only through the API or console and are deleted together with the blueprint.
+AWS::Bedrock::DataAutomationProject	FREE	(a) Standard and custom output settings are all declared, and extraction results are written to the S3 output location.
+AWS::Bedrock::DataSource	GUARD	Custom data sources receive documents directly through the API, and the delete can remove their vectors from the store.
+AWS::Bedrock::FlowVersion	GUARD	It is an immutable copy of the flow draft at creation, so a new version captures the current draft instead.
+AWS::Bedrock::IntelligentPromptRouter	FREE	(a) Models, FallbackModel and RoutingCriteria are the whole router, and it keeps no prompts or responses.
+AWS::Bedrock::KnowledgeBasePolicy	FREE	(a) It is only the PolicyDocument on a knowledge base; the knowledge base and its content are not touched.
+AWS::Bedrock::ResourcePolicy	FREE	(a) It is only the PolicyDocument attached to ResourceArn, and the Bedrock resource itself survives.
+AWS::Bedrock::RetrievalInstruction	FREE	(a) The content is the Instruction text, which the template declares along with Name and Description.
+AWS::Bedrock::Session	GUARD	Applications write conversation history and invocation steps into the session, and deleting it removes them.
+AWS::BedrockAgentCore::ApiKeyCredentialProvider	FREE	(a) The key comes from ApiKey in the template or from a user-owned secret in ApiKeySecretConfig; AWS does not generate it.
+AWS::BedrockAgentCore::BrowserCustom	FREE	(c) Browser sessions are temporary, recordings go to the S3 location in RecordingConfig, and saved profiles are separate.
+AWS::BedrockAgentCore::BrowserProfile	GUARD	It stores cookies and local storage saved from browser sessions, and a new profile starts empty.
+AWS::BedrockAgentCore::CapacityProvider	FREE	(c) ComputeConfiguration is declared, and the EC2 capacity it manages only runs temporary agent workloads.
+AWS::BedrockAgentCore::CodeInterpreterCustom	FREE	(c) Files and state exist only inside short-lived sandbox sessions; network and role settings are declared.
+AWS::BedrockAgentCore::ConfigurationBundle	GUARD	The bundle keeps versions and branches committed through the API, and the template has only the latest Components.
+AWS::BedrockAgentCore::ConsentPortal	GUARD	End users record their consents through PortalUrl, and it is not documented that these survive the portal.
+AWS::BedrockAgentCore::Dataset	GUARD	Examples are added and edited through the API after creation, and the template has only the initial Source.
+AWS::BedrockAgentCore::GatewayRateLimit	FREE	(a) DimensionKeys and Entries are the full limit definition, and the only run-time state is usage counters.
+AWS::BedrockAgentCore::GatewayRule	FREE	(a) The rule is only Conditions, Actions and Priority on a gateway, and the gateway is a separate resource.
+AWS::BedrockAgentCore::GatewayTarget	FREE	(b) TargetConfiguration points at a Lambda, API or MCP server that survives, and the tool list is synchronized from it.
+AWS::BedrockAgentCore::Harness	GUARD	A harness can own a managed memory with stored agent conversations, and that memory is tied to the harness.
+AWS::BedrockAgentCore::HarnessEndpoint	FREE	(b) It is a named pointer to TargetVersion of a harness, and the harness with its versions survives the delete.
+AWS::BedrockAgentCore::OAuth2CredentialProvider	GUARD	User tokens obtained through consent are tied to the provider, and its CallbackUrl is registered with the identity provider.
+AWS::BedrockAgentCore::OnlineEvaluationConfig	FREE	(c) Evaluators, Rule and data source are declared, and scores are written to CloudWatch through OutputConfig.
+AWS::BedrockAgentCore::PaymentConnector	GUARD	A person approves the connector at AuthorizationUrl, and that authorization is not part of the template.
+AWS::BedrockAgentCore::PaymentCredentialProvider	GUARD	Payment vendor authorization such as the Amazon Pay token may be obtained outside the template and is stored here.
+AWS::BedrockAgentCore::PaymentManager	GUARD	Connectors, payment instruments and payment sessions are created under the manager at run time.
+AWS::BedrockAgentCore::PolicyEngine	GUARD	Policies, including ones generated or added through the API, live inside the engine and are not in its template.
+AWS::BedrockAgentCore::ResourcePolicy	FREE	(a) It is only the Policy document attached to ResourceArn, and the AgentCore resource itself survives.
+AWS::BedrockAgentCore::Runtime	GUARD	Managed session storage from FilesystemConfigurations keeps files that agents write, and it belongs to the runtime.
+AWS::BedrockAgentCore::WorkloadIdentity	GUARD	OAuth tokens that users granted are held in the token vault for this identity, so a new identity needs new consent.
+AWS::Billing::BillingView	FREE	(a) DataFilterExpression and SourceViews define a filtered view, and the cost data stays in the source views.
+AWS::BillingConductor::BillingGroup	GUARD	Custom line items are commonly added to the group in the console, and its pro forma billing data is kept per group.
+AWS::BillingConductor::CustomLineItem	FREE	(a) The charge is fully declared by CustomLineItemChargeDetails and BillingPeriodRange, with no run-time content.
+AWS::BillingConductor::PricingRule	FREE	(a) Type, Scope, ModifierPercentage and Tiering are the full rule; pricing plans only refer to it.
+AWS::Braket::SpendingLimit	FREE	(c) The limit and TimePeriod are declared, while TotalSpend and QueuedSpend are only usage counters.
+AWS::Budgets::Budget	FREE	(a) Limit, filters and subscribers are declared, and actual and forecast spend are derived from billing data.
+AWS::Budgets::BudgetsAction	FREE	(a) ActionThreshold, Definition and Subscribers describe the action; the policy or instances it targets are separate.
+AWS::CE::AnomalyMonitor	GUARD	Detected anomalies and the feedback given on them belong to the monitor, and a new one has to learn from the start.
+AWS::CE::AnomalySubscription	FREE	(b) It sends alerts from the monitors in MonitorArnList to Subscribers; the anomalies are stored in the monitors.
+AWS::CE::CostCategory	GUARD	Costs of earlier months are categorized from its EffectiveStart, which the template cannot set, so a new one may not cover them.
+AWS::CUR::ReportDefinition	FREE	(b) Report files already delivered stay in S3Bucket under S3Prefix, and the definition itself is all declared.
+AWS::Cases::Case	GUARD	Agents add comments, contacts, files and field values to the case at run time, and a new case starts without them.
+AWS::Cases::CaseRule	FREE	(a) The Rule property is the whole field condition; case data is stored in the cases, not in the rule.
+AWS::Cases::Field	GUARD	Agents store values for this field on every case, and a new field with a new FieldId does not get those values.
+AWS::Cases::Layout	FREE	(a) Content only lists which fields to show and in what order; the fields and case data are separate.
+AWS::Cases::RelatedItem	FREE	(a) The comment text is the Content property, which cannot change after creation, so the template has all of it.
+AWS::Cases::Template	FREE	(a) RequiredFields, Rules and LayoutConfiguration define the case form; existing cases and their data are separate.
+AWS::Cassandra::Keyspace	GUARD	Tables made outside the template live in the keyspace, and deleting it removes them with all their rows.
+AWS::Cassandra::Type	FREE	(a) A UDT is only a schema definition: TypeName and Fields are all declared. Column values that use it live in the Keyspaces tables.
+AWS::CertificateManager::AcmeDomainValidation	FREE	(a) DomainName and PrevalidationOptions declare which domain the ACME endpoint may issue for; no certificate is stored in it.
+AWS::CertificateManager::AcmeEndpoint	GUARD	ACME clients register accounts at the endpoint and external account bindings are created under it at run time; a new endpoint has none of them.
+AWS::CertificateManager::AcmeExternalAccountBinding	GUARD	The service generates the binding credential (key ID and MAC key) that ACME clients were given; the template has only RoleArn and Expiration.
+AWS::CertificateManager::Certificate	FREE	(a) DomainName, SubjectAlternativeNames and the validation settings declare the request; the new certificate is issued and in use before the old one is deleted.
+AWS::Chatbot::CustomAction	FREE	(a) ActionName, AliasName, Attachments and Definition are the whole chat command or button; it stores no results.
+AWS::Chatbot::MicrosoftTeamsChannelConfiguration	FREE	(a) It maps a Teams channel to SnsTopicArns, IamRoleArn and GuardrailPolicies; chat messages stay in Microsoft Teams.
+AWS::Chime::AppInstanceBot	GUARD	Applications add the bot to channels at run time, and those channel memberships are tied to the old bot ARN and are not in the template.
+AWS::Chime::AppInstanceUser	GUARD	Channel memberships, moderator roles and registered device endpoints of the user are created at run time and go with the user.
+AWS::Chime::Channel	GUARD	Channel members write messages into the channel, and later memberships and bans live there too; deleting it destroys that history.
+AWS::Chime::ChannelFlow	FREE	(a) Name and Processors (Lambda references) are the whole flow; messages stay in the channels, and it cannot be deleted while a channel uses it.
+AWS::Chime::MediaInsightsPipelineConfiguration	FREE	(a) Elements and RealTimeAlertConfiguration declare the processing; insights are written to sinks such as Kinesis, S3 or Lambda.
+AWS::Chime::MediaPipelineKinesisVideoStreamPool	GUARD	The pool owns the Kinesis video streams that hold recorded call media; a new pool starts with none of that footage.
+AWS::Chime::SipMediaApplication	FREE	(a) It holds only Name, AwsRegion and the Lambda Endpoints that handle calls; SIP rules and phone numbers are separate resources.
+AWS::Chime::VoiceConnector	GUARD	SIP termination credentials, origination routes and phone number associations are set on the connector through other APIs, not in these properties.
+AWS::CleanRooms::AnalysisTemplate	FREE	(a) Source, Schema, Format and AnalysisParameters declare the whole template; query results are delivered to a separate S3 location.
+AWS::CleanRooms::Collaboration	GUARD	Other accounts join it with their own memberships and tables; deleting it ends their participation, and each must join the new one again.
+AWS::CleanRooms::ConfiguredTableAssociation	FREE	(b) It links a configured table to a membership; the table and its Glue data survive, and the analysis rules are declared with it.
+AWS::CleanRooms::IdNamespaceAssociation	FREE	(b) It links an Entity Resolution ID namespace (InputReferenceConfig) to a membership; the namespace itself survives the delete.
+AWS::CleanRooms::Membership	GUARD	Table associations, analysis templates and protected query history live inside the membership and are lost with it.
+AWS::CleanRooms::PrivacyBudgetTemplate	GUARD	The privacy budget already spent by queries is tracked against it; a new template starts with a full budget, losing that record.
+AWS::CleanRoomsML::ConfiguredModelAlgorithm	FREE	(a) TrainingContainerConfig, InferenceContainerConfig and RoleArn are all declared; images are in ECR and trained models are separate resources.
+AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation	FREE	(b) It links a configured model algorithm to a membership with a PrivacyConfiguration; the algorithm and trained models are separate resources.
+AWS::CleanRoomsML::TrainingDataset	FREE	(b) It is metadata that points to a Glue table through TrainingData; the rows stay in the table and audience models are separate.
+AWS::CloudExtensions::ProfileEntry	GUARD	The service assigns an ExtensionKey credential to its HTTP interface and records an approval; a new entry may not give either back.
+AWS::CloudFormation::ChangeSet	FREE	(c) It is a computed preview of changes to a stack, made from the declared template and parameters; the stack itself is a separate resource.
+AWS::CloudFormation::CustomResource	GUARD	The delete runs user code behind ServiceToken, which may destroy any data or external object; cdkd cannot know what it holds.
+AWS::CloudFormation::GeneratedTemplate	GUARD	Its template body is generated from live resources at that moment and can be refined later; a new run captures the state of today.
+AWS::CloudFormation::GuardHook	FREE	(a) RuleLocation, TargetOperations, filters and FailureMode configure the hook; rules are in S3 and output goes to LogBucket.
+AWS::CloudFormation::HookTypeConfig	FREE	(a) Configuration is a declared JSON document applied to a hook type; the activated hook itself is a separate resource.
+AWS::CloudFormation::HookVersion	FREE	(a) The version is built only from the declared SchemaHandlerPackage in S3 and its role and logging; the hook stores no run data.
+AWS::CloudFormation::LambdaHook	FREE	(a) LambdaFunction, TargetOperations, filters and FailureMode are the whole hook; the evaluating function is a separate resource.
+AWS::CloudFormation::Macro	FREE	(b) It registers a Name that points at a Lambda function through FunctionName; the function and its log group survive.
+AWS::CloudFormation::ModuleDefaultVersion	FREE	(b) It only marks which registered module version is the default; the module versions themselves survive its delete.
+AWS::CloudFormation::ModuleVersion	FREE	(a) The registered version is built only from the declared ModulePackage in S3 and ModuleName; nothing is written to it later.
+AWS::CloudFormation::PublicTypeVersion	GUARD	It publishes the registered private extension as it is today under a public version that other accounts activate; the old build is not rebuilt.
+AWS::CloudFormation::Publisher	GUARD	The service-assigned PublisherId identifies the account to outside users of its public extensions, and it is the point of the resource.
+AWS::CloudFormation::ResourceVersion	FREE	(a) The registered version is built only from the declared SchemaHandlerPackage in S3; resources made with the type are separate.
+AWS::CloudFormation::StackSet	GUARD	Stack instances are commonly added through the StackSets API or by AutoDeployment; deleting the set drops them and its operation history.
+AWS::CloudFormation::TypeActivation	GUARD	Extension settings such as vendor API keys are commonly set with SetTypeConfiguration outside the template and may be lost on deactivation.
+AWS::CloudFormation::TypePolicy	FREE	(a) PolicyDocument is the whole content of the sharing policy; the private resource type named by TypeArn survives.
+AWS::CloudFront::AnycastIpList	GUARD	CloudFront allocates static anycast IPs that partners and networks allowlist; released addresses cannot be requested again.
+AWS::CloudFront::ConnectionFunction	FREE	(a) ConnectionFunctionCode, ConnectionFunctionConfig and AutoPublish are declared; the function code runs without storing state.
+AWS::CloudFront::ConnectionGroup	FREE	(a) Only routing settings are held: Ipv6Enabled, AnycastIpListId and Enabled. Distribution tenants and the IP list are separate resources.
+AWS::CloudFront::DistributionTenant	FREE	(a) Domains, Parameters, Customizations and ConnectionGroupId are declared; content comes from the origins and the edge cache is transient.
+AWS::CloudFront::FieldLevelEncryptionConfig	FREE	(a) QueryArgProfileConfig and ContentTypeProfileConfig are the full mapping of requests to encryption profiles, which are separate.
+AWS::CloudFront::FieldLevelEncryptionProfile	FREE	(a) The declared config maps field patterns to public keys; the CloudFront public keys are separate and private keys stay with the user.
+AWS::CloudFront::TrustStore	FREE	(a) It holds only CA certificates loaded from the declared CaCertificatesBundleSource in S3; no private key is generated or kept.
+AWS::CloudTrail::Channel	FREE	(b) It routes partner events from Source to the event data stores in Destinations; the stored events survive in those stores.
+AWS::CloudTrail::ResourcePolicy	FREE	(a) ResourcePolicy is the whole content; the event data store, dashboard or channel it is attached to survives.
+AWS::CloudWatch::AccessGrant	FREE	(a) Principal, Permission and ScopedActions are the whole grant on a space; the space and its contents are not touched.
+AWS::CloudWatch::AccessProfile	GUARD	Only Name and Description are declared, so what the profile grants and who may assume it is likely set outside the template.
+AWS::CloudWatch::Alert	GUARD	The alert tracks state changes and requested investigations at run time; no sign that this history outlives the alert.
+AWS::CloudWatch::AnomalyDetector	GUARD	The trained model is deleted with the detector, and a new one gives no reliable band until it has trained again.
+AWS::CloudWatch::DomainAccessGrantForOrganization	FREE	(a) DomainId, Principal and Permission are the whole organization grant; the domain survives and nothing is stored in the grant.
+AWS::CloudWatch::DomainForOrganization	GUARD	Access grants and spaces are made under the domain by its users, and its sign-in URL and identity setup are lost with it.
+AWS::CloudWatch::Experiment	GUARD	Runs and evaluator scores collect inside the experiment over time; deleting it loses results the template does not have.
+AWS::CloudWatch::InsightRule	GUARD	Contributor data collected while the rule ran is kept per rule; AWS warns it may not be available after a delete and re-create.
+AWS::CloudWatch::Integration	FREE	(a) IntegrationType, RoleArn, IntegrationAttributes and Credential are all declared inputs; the resource is only the connection settings.
+AWS::CloudWatch::LogAlarm	FREE	(a) Threshold, ScheduledQueryConfiguration and actions are declared; state is computed again from logs that stay in their log groups.
+AWS::CloudWatch::OmniDashboard	FREE	(a) Body declares every panel and query; the telemetry shown is stored in the space, not in the dashboard.
+AWS::CloudWatch::ResourceMetricsConfiguration	FREE	(a) MetricSelections on a ResourceArn is a monitoring switch; metrics already published stay in CloudWatch.
+AWS::CloudWatch::View	FREE	(a) Definition is the saved SQL text and the view stores no rows; the telemetry it reads is held elsewhere.
+AWS::CodeArtifact::PackageGroup	FREE	(b) Pattern and OriginConfiguration set rules for matching packages; the packages stay in their CodeArtifact repositories.
+AWS::CodeBuild::ReportGroup	GUARD	Builds write test and coverage reports into the group; raw export to S3 is optional, and the reports go when the group is deleted.
+AWS::CodeBuild::SourceCredential	FREE	(a) Token, Username, AuthType and ServerType are all supplied by the template; CodeBuild generates no credential here.
+AWS::CodeConnections::Connection	GUARD	A new connection is PENDING until someone completes the provider handshake in the console; the old authorization is not carried over.
+AWS::CodeConnections::Host	GUARD	Setting up a host registers an app with the installed provider by hand in the console; a new host is PENDING without that setup.
+AWS::CodeDeploy::Application	GUARD	Deployment groups, registered revisions and deployment history live in the application and are deleted with it.
+AWS::CodeGuruProfiler::ProfilingGroup	GUARD	Agents post profiles into the group and CodeGuru keeps recommendations there; deleting the group deletes that profiling data.
+AWS::CodeGuruReviewer::RepositoryAssociation	GUARD	Code reviews and their recommendations are produced under the association at run time; a new association starts without them.
+AWS::CodeStarConnections::Connection	GUARD	A new connection is PENDING until the provider handshake is done by hand in the console; the old authorization is lost.
+AWS::CodeStarConnections::RepositoryLink	FREE	(b) It links a connection to an external Git repository by OwnerId and RepositoryName; both survive its delete.
+AWS::CodeStarConnections::SyncConfiguration	FREE	(b) It ties a stack to a Branch and ConfigFile through a repository link; the stack and the repository survive.
+AWS::Cognito::CIMDPolicy	FREE	(a) URLPatterns, CacheDuration and PolicyName are the whole policy for client metadata documents; fetched documents are only cached.
+AWS::Cognito::ManagedLoginBranding	GUARD	The style is commonly edited in the console branding designer, and those edits are deleted with the old branding.
+AWS::Cognito::Terms	FREE	(a) TermsName, Enforcement and Links are the whole resource; the terms documents themselves are hosted at the declared URLs.
+AWS::Cognito::UserPoolClientSessionConfigurationAttachment	FREE	(a) SSOSession is a setting on an existing app client; the client survives, and sign-in sessions are transient.
+AWS::Cognito::UserPoolGroup	GUARD	Users are added to groups at run time through AdminAddUserToGroup; deleting the group drops every membership.
+AWS::Cognito::UserPoolIdentityProvider	FREE	(b) ProviderDetails and AttributeMapping link the pool to an external IdP; federated user profiles remain in the user pool.
+AWS::Cognito::UserPoolRegionalConfigurationAttachment	FREE	(a) EmailConfiguration, LambdaConfig and SmsConfiguration are regional settings on a user pool that survives the delete.
+AWS::Cognito::UserPoolReplica	GUARD	The replica is a regional copy of the pool that can serve sign-ins; settings made in that region, or a failover to it, are not in the template.
+AWS::Cognito::UserPoolSessionConfigurationAttachment	FREE	(a) UserSessionTracking and TokenSession are settings on the user pool; the pool and its users survive the delete.
+AWS::Cognito::UserPoolUICustomizationAttachment	GUARD	The hosted UI logo is uploaded through SetUICustomization and has no property here, so only the CSS would come back.
+AWS::Cognito::UserPoolUser	GUARD	The password, MFA setup, linked logins, group memberships and the sub identifier of the user are not in the template.
+AWS::Comprehend::DocumentClassifier	GUARD	It is a trained model; training again uses whatever documents are in S3 now and gives a different model from the deleted one.
+AWS::Comprehend::DocumentClassifierEndpoint	FREE	(b) It serves the classifier named by ModelArn with DesiredInferenceUnits; the trained model survives its delete.
+AWS::Comprehend::EntityRecognizer	GUARD	It is a trained model; training again uses whatever annotations are in S3 now and gives a different model from the deleted one.
+AWS::Comprehend::EntityRecognizerEndpoint	FREE	(b) It serves the recognizer named by ModelArn or a flywheel; the trained model survives when the endpoint is deleted.
+AWS::Comprehend::Flywheel	GUARD	Datasets registered in it and its iteration history with evaluation metrics are created at run time and are not in the template.
+AWS::Config::AggregationAuthorization	FREE	(a) AuthorizedAccountId and AuthorizedAwsRegion are the whole permission; collected Config data is held elsewhere.
+AWS::Config::ConfigurationAggregator	FREE	(c) It shows data copied from source accounts and regions, which keep the originals; a new aggregator collects it again.
+AWS::Config::ConfigurationRecorder	GUARD	Deleting the recorder turns AWS Config recording off for the region; changes made during the gap never enter the history.
+AWS::Config::ConformancePack	FREE	(a) The template body and input parameters define every rule and remediation; compliance results are evaluated again by the new pack.
+AWS::Config::Connector	GUARD	Little is documented about this connector; the external account link behind ConnectorConfiguration may need consent that is not in the template.
+AWS::Config::DeliveryChannel	FREE	(b) It points AWS Config at S3BucketName and SnsTopicARN; delivered snapshots and history files stay in the bucket.
+AWS::Config::OrganizationConfigRule	FREE	(a) The managed, custom or policy rule metadata and ExcludedAccounts are declared; member account compliance is evaluated again.
+AWS::Config::OrganizationConformancePack	FREE	(a) Template, parameters and ExcludedAccounts define the packs in member accounts; compliance is evaluated again after deployment.
+AWS::Config::RemediationConfiguration	FREE	(a) TargetId, Parameters, Automatic and retry settings are all declared; the Config rule and SSM document are separate.
+AWS::Config::StoredQuery	FREE	(a) QueryExpression, QueryName and QueryDescription are the whole saved query; it does not store query results.
+AWS::Connect::ApprovedOrigin	FREE	(a) Origin is a single allowlisted URL on the Connect instance; nothing else is stored in the entry.
+AWS::Connect::ContactFlow	GUARD	Saved flow versions and aliases live under the flow and are made from the console or API; deleting the flow removes them.
+AWS::Connect::ContactFlowModuleAlias	FREE	(b) It is a Name that points at a ContactFlowModuleVersion; the module and its versions survive the delete.
+AWS::Connect::ContactFlowModuleVersion	GUARD	It is an immutable snapshot of the module content at publish time; a redeploy publishes the current module, not the old content.
+AWS::Connect::ContactFlowVersion	GUARD	It is an immutable snapshot of the flow content at publish time; a redeploy publishes the current flow, not the old content.
+AWS::Connect::DataLakeAssociation	FREE	(b) It shares DataSetId of an instance with TargetAccountId; the analytics data set itself survives the delete.
+AWS::Connect::DataTableAttribute	GUARD	It is a column of a data table; values that users and flows stored under the attribute are lost when it is deleted.
+AWS::Connect::DataTableRecord	GUARD	It is a data table row whose values are commonly edited by users and flows at run time; a new row has only the template values.
+AWS::Connect::EmailAddress	FREE	(a) EmailAddress, DisplayName and AliasConfigurations are chosen in the template; received emails are kept as contacts, not in the address.
+AWS::Connect::IntegrationAssociation	FREE	(b) It links an instance to the bot, Lambda function or application in IntegrationArn, which survives the delete.
+AWS::Connect::Metric	FREE	(a) MetricCalculation, Unit and PositiveTrendIndicator define a formula; the contact data it is computed from is in the instance.
+AWS::Connect::Notification	FREE	(a) Content, Recipients, Priority and ExpiresAt are the whole message to agents, and it is short-lived by design.
+AWS::Connect::PredefinedAttribute	FREE	(a) Name, Values and Purposes are the whole attribute definition; attribute values on contacts are stored with the contacts.
+AWS::Connect::Rule	FREE	(a) Function, TriggerEventSource and Actions are the whole rule; tasks or cases that it created are stored separately.
+AWS::Connect::SecurityKey	FREE	(a) Key is a public key supplied by the template; the matching private key is held by the user, not by Connect.
+AWS::Connect::SecurityProfile	FREE	(a) Permissions, Applications and tag restrictions are all declared; users are separate and a profile in use cannot be deleted.
+AWS::Connect::TrafficDistributionGroup	GUARD	Traffic and agent split percentages and phone numbers are assigned to the group through other APIs and have no property here.
+AWS::Connect::UseCase	FREE	(b) It only enables a UseCaseType on an existing integration association; the association and the instance survive.
+AWS::Connect::UserHierarchyGroup	FREE	(a) Name and ParentGroupArn are the whole group; a group with agents or child groups assigned cannot be deleted.
+AWS::Connect::UserHierarchyStructure	FREE	(a) It holds only the names of the hierarchy levels, all declared in UserHierarchyStructure; users and groups are separate.
+AWS::Connect::ViewVersion	GUARD	It is an immutable snapshot of the view content; ViewContentSha256 only checks the hash, so old content cannot be rebuilt.
+AWS::Connect::Vocabulary	FREE	(a) Content carries the full custom vocabulary table with LanguageCode; Connect adds only a processing State.
+AWS::Connect::Workspace	FREE	(a) Pages, Theme, Media and Associations declare the whole layout; the views and users it refers to are separate.
+AWS::ConnectCampaigns::Campaign	GUARD	Contacts to call are pushed in at run time with PutDialRequestBatch, and dialing progress and state are not in the template.
+AWS::ConnectCampaignsV2::Campaign	GUARD	The campaign tracks which profiles were already contacted; a new one loses that progress and may contact people again.
+AWS::ConnectCampaignsV2::InstanceIntegration	FREE	(b) It links the instance to the Customer Profiles domain, assistant or Lambda in IntegrationArn, which survives.
+AWS::ConnectCampaignsV2::InstanceOnboarding	GUARD	Offboarding an instance from Outbound Campaigns can delete the campaigns it hosts, which are often made in the console.
+AWS::ControlTower::EnabledBaseline	GUARD	Disabling the baseline ends Control Tower governance of the target OU; the enrolment of its accounts and their setup is undone.
+AWS::ControlTower::EnabledControl	FREE	(a) ControlIdentifier, TargetIdentifier and Parameters are the whole guardrail; the target OU and its accounts survive.
+AWS::CredentialBroker::CredentialProvider	GUARD	It brokers credentials for outside providers; tokens or service-made provider configuration held there may not come back.
+AWS::CustomerProfiles::CalculatedAttributeDefinition	GUARD	Values accumulate per profile while it exists; unless UseHistoricalData is set, a new definition ignores data ingested earlier.
+AWS::CustomerProfiles::DomainObjectType	GUARD	Applications ingest objects such as catalogue items under this type in the domain; deleting the type removes those objects.
+AWS::CustomerProfiles::EventStream	FREE	(c) It forwards profile changes to the Kinesis stream in Uri; profiles stay in the domain and sent events in Kinesis.
+AWS::CustomerProfiles::EventTrigger	FREE	(a) EventTriggerConditions, EventTriggerLimits and SegmentFilter are the whole rule; ingested profile data stays in the domain.
+AWS::CustomerProfiles::Integration	FREE	(b) It connects a source in Uri to a domain through FlowDefinition; profiles already ingested stay in the domain.
+AWS::CustomerProfiles::IntentDefinition	FREE	(a) IntentDomain and Intents declare the whole list of intents; customer profiles are stored in the domain.
+AWS::CustomerProfiles::ObjectType	GUARD	Deleting an object type removes all profile objects ingested under it from the domain, and those are not in the template.
+AWS::CustomerProfiles::Recommender	GUARD	It is a model trained on customer data in the domain; the trained version and its TrainingMetrics are lost with it.
+AWS::CustomerProfiles::RecommenderFilter	FREE	(a) RecommenderFilterExpression is the whole filter; it stores no recommendations and recommenders are separate.
+AWS::CustomerProfiles::RecommenderSchema	FREE	(a) Fields lists the data columns available for training; the customer data and trained recommenders are stored elsewhere.
+AWS::CustomerProfiles::SegmentDefinition	FREE	(c) SegmentGroups or SegmentSqlQuery define it; membership is computed from profiles and snapshots are exported to S3.
+AWS::DMS::Certificate	FREE	(a) CertificatePem or CertificateWallet carries the entire imported certificate; DMS does not generate any key for it.
+AWS::DMS::Endpoint	FREE	(a) ServerName, Username, Password and engine settings are connection details; the data stays in the database it points to.
+AWS::DMS::ReplicationConfig	GUARD	The serverless replication keeps its CDC position, table load state and statistics; a new one must start the migration over.
+AWS::DMS::ReplicationTask	GUARD	The task keeps its CDC checkpoint and per-table progress; a new task may reload everything or miss changes made in between.
+AWS::DRS::LaunchConfigurationTemplate	GUARD	Custom post-launch actions are attached to the template through PutLaunchAction and have no property here.
+AWS::DRS::SourceNetwork	GUARD	DRS stores replicated VPC configuration snapshots and recovery state for the network; a new source network starts without them.
+AWS::DSQL::Stream	FREE	(c) CDC records are delivered to the Kinesis target in TargetDefinition; the stream keeps only in-flight changes, and the DSQL cluster is untouched.
+AWS::DataBrew::Dataset	FREE	(a) Input, FormatOptions and PathOptions only describe where the source data is; the data stays in S3, Glue or the database.
+AWS::DataBrew::Job	FREE	(c) Job runs write their results and profile reports to the S3, catalog or database outputs; only run status records go with the job.
+AWS::DataBrew::Project	FREE	(b) Links a RecipeName and a DatasetName for interactive sessions; the recipe steps live in the separate Recipe, which survives.
+AWS::DataBrew::Recipe	GUARD	Recipe steps are edited in DataBrew project sessions and published as numbered versions, none of which the template Steps carry.
+AWS::DataBrew::Ruleset	FREE	(a) The Rules expressions and TargetArn are the whole ruleset; validation results are written to the profile job output in S3.
+AWS::DataBrew::Schedule	FREE	(a) A cron expression and a list of JobNames are the entire schedule; the DataBrew jobs it starts are separate resources.
+AWS::DataExchange::DataSet	GUARD	Revisions and their imported assets are added through the API or console after creation, and subscribers rely on the data set.
+AWS::DataExchange::EventAction	FREE	(a) Event and Action fully declare the auto-export rule; exported revisions are already in the destination S3 bucket.
+AWS::DataPipeline::Pipeline	FREE	(a) PipelineObjects, ParameterObjects and ParameterValues are the full definition; run outputs and logs go to the declared data nodes and S3.
+AWS::DataSync::Agent	GUARD	ActivationKey is single use and tied to one deployed agent VM, so a deleted agent cannot be activated again from the same template.
+AWS::DataSync::LocationAzureBlob	FREE	(b) Points at an Azure Blob container by URL with SAS or secret settings from the template; the blobs are not touched on delete.
+AWS::DataSync::LocationEFS	FREE	(b) Points at an EFS file system and mount settings in Ec2Config; deleting the location leaves the file system and its files.
+AWS::DataSync::LocationFSxLustre	FREE	(b) Points at an FSx for Lustre file system through FsxFilesystemArn; the file system and its files survive the delete.
+AWS::DataSync::LocationFSxONTAP	FREE	(b) Points at an ONTAP storage virtual machine with a declared Protocol; volumes and files stay in the FSx file system.
+AWS::DataSync::LocationFSxOpenZFS	FREE	(b) Points at an OpenZFS file system by FsxFilesystemArn and Subdirectory; the volumes and files are not removed.
+AWS::DataSync::LocationFSxWindows	FREE	(b) Points at an FSx for Windows share with User, Domain and password settings from the template; the share data survives.
+AWS::DataSync::LocationObjectStorage	FREE	(b) Points at a bucket on ServerHostname with declared access keys; objects stay in the self-managed object store.
+AWS::DataSync::Task	FREE	(b) Links a source and a destination location with Options and Schedule; copied files stay there and logs and reports go to CloudWatch and S3.
+AWS::DataZone::Connection	FREE	(b) Links a project or environment to an external service through Props and AwsLocation; the connected data stores survive.
+AWS::DataZone::DataSource	GUARD	Import runs, their history and the link to catalog assets they created belong to the data source, and asset retention on delete is not certain.
+AWS::DataZone::DomainUnit	GUARD	Projects, child units, owners and authorization policies are added under the unit in the portal and are not in the template.
+AWS::DataZone::Environment	GUARD	Provisions databases, workgroups and roles that project users fill with tables and subscriptions; the delete tears them down.
+AWS::DataZone::EnvironmentActions	FREE	(a) Name, Description and Parameters declare a console link shown for an environment; it stores no user content.
+AWS::DataZone::EnvironmentBlueprintConfiguration	FREE	(a) EnabledRegions, RegionalParameters and role ARNs are the whole enablement of a blueprint in one domain.
+AWS::DataZone::EnvironmentProfile	FREE	(a) A preset of blueprint, account, region and UserParameters; environments built from the profile are separate resources.
+AWS::DataZone::FormType	FREE	(a) The metadata schema is fully declared in Model; the values filled in for the form are stored on the assets, not on the type.
+AWS::DataZone::GroupProfile	FREE	(b) Registers an existing Identity Center group or IAM role in the domain; the group and its members live outside DataZone.
+AWS::DataZone::Owner	FREE	(b) Links an owner user or group to a domain entity; both the entity and the user or group profile survive the removal.
+AWS::DataZone::PolicyGrant	FREE	(a) PolicyType, Principal and Detail are the complete authorization grant on the entity, and all are in the template.
+AWS::DataZone::Project	GUARD	Members publish assets, glossaries, subscriptions and notebooks in the project through the portal, and the delete removes them.
+AWS::DataZone::ProjectMembership	FREE	(b) Links a Member to a project with a Designation; the user profile and all assets of the project remain after removal.
+AWS::DataZone::ProjectProfile	FREE	(a) EnvironmentConfigurations and Status declare a blueprint set for new projects; projects already created are separate.
+AWS::DataZone::SubscriptionTarget	GUARD	Subscription grants approved by users in the portal are fulfilled against this target and are not carried by the template.
+AWS::DataZone::UserProfile	FREE	(b) Registers an existing IAM or Identity Center user in the domain; the identity itself is held in IAM or Identity Center.
+AWS::Deadline::Budget	FREE	(a) ApproximateDollarLimit, Schedule and Actions are the whole budget; usage is computed from the jobs of the tracked queue.
+AWS::Deadline::Farm	GUARD	Holds queues, jobs, fleets, budgets and member access that artists and admins create in the monitor outside the template.
+AWS::Deadline::Fleet	FREE	(c) Workers are render capacity launched on demand from Configuration; jobs live in the queue and worker logs in CloudWatch.
+AWS::Deadline::LicenseEndpoint	FREE	(c) A VPC endpoint that proxies license checkouts and keeps only active connections; metered products are selections attached to it.
+AWS::Deadline::Limit	FREE	(c) MaxCount and AmountRequirementName are declared, and CurrentCount is a live usage counter rebuilt from running tasks.
+AWS::Deadline::MeteredProduct	FREE	(b) Attaches a ProductId from the AWS license catalog to a license endpoint; both the product and the endpoint survive.
+AWS::Deadline::Monitor	GUARD	User and group assignments made in the console sit on the service-created Identity Center application, which goes with the monitor.
+AWS::Deadline::Queue	GUARD	Artists submit render jobs into the queue at run time; job, step and task records are deleted with it and are not in the template.
+AWS::Deadline::QueueEnvironment	FREE	(a) The Open Job Description Template and Priority are the whole environment definition; job sessions only read it.
+AWS::Deadline::QueueFleetAssociation	FREE	(b) Links a QueueId to a FleetId so workers can take jobs; the queue with its jobs and the fleet both survive.
+AWS::Deadline::QueueLimitAssociation	FREE	(b) Links a LimitId to a QueueId; the limit, the queue and the submitted jobs all remain after the link is removed.
+AWS::Deadline::StorageProfile	FREE	(a) OsFamily and FileSystemLocations declare path mappings for workstations and workers; no files are stored in it.
+AWS::Deadline::Worker	FREE	(c) A registration of a render host with its HostProperties and live status; jobs belong to the queue and logs to CloudWatch.
+AWS::Detective::MemberInvitation	GUARD	Deleting it removes the member account from the behavior graph, ending its accepted enrolment and data contribution.
+AWS::Detective::OrganizationAdmin	GUARD	The delegated admin owns the behavior graph with up to a year of history and member enrolment, which removal can destroy.
+AWS::DevOpsAgent::AgentSpace	GUARD	Investigations, chats, recommendations and assets that operators and the agent create accumulate inside the space at run time.
+AWS::DevOpsAgent::Asset	FREE	(a) The skill or attachment body is supplied in Files or Zip with Metadata, so the template carries the whole asset content.
+AWS::DevOpsAgent::Association	GUARD	Associating an event source can return a service-generated webhook URL and secret that outside tools use and the template lacks.
+AWS::DevOpsAgent::PrivateConnection	FREE	(a) ConnectionConfiguration and Certificate declare a private network path to a service; it only carries live traffic.
+AWS::DevOpsAgent::Service	GUARD	Registration can hold OAuth authorization or tokens completed by a person with GitHub or another provider, not in the template.
+AWS::DevOpsAgent::Trigger	FREE	(a) Condition, Action and Status are the complete schedule rule; investigations it starts are kept by the Agent Space.
+AWS::DevOpsGuru::NotificationChannel	FREE	(b) Config points DevOps Guru at an SNS topic with message filters; the topic, its subscribers and the insights survive.
+AWS::DeviceFarm::DevicePool	FREE	(a) Rules and MaxDevices select devices from the AWS device fleet; test runs and their reports belong to the project.
+AWS::DeviceFarm::NetworkProfile	FREE	(a) Bandwidth, delay, jitter and loss numbers for uplink and downlink are the whole profile, all declared in the template.
+AWS::DeviceFarm::Upload	GUARD	The app or test package is sent to a presigned URL after creation; the template holds only Name and Type, not the file.
+AWS::DirectConnect::Connection	GUARD	Represents a physical port with a cross connect ordered from the LOA-CFA at Location; a deleted port cannot be got back by deploying.
+AWS::DirectConnect::DirectConnectGateway	FREE	(b) A routing hub defined by AmazonSideAsn; virtual interfaces and gateway associations are separate and block its delete while attached.
+AWS::DirectConnect::DirectConnectGatewayAssociation	FREE	(b) Links a Direct Connect gateway to a virtual private or transit gateway with declared allowed prefixes; both gateways survive.
+AWS::DirectConnect::Lag	GUARD	Bundles physical ports whose cross connects were ordered at Location; the ports cannot be got back by redeploying the template.
+AWS::DirectConnect::PrivateVirtualInterface	GUARD	AWS can generate the BGP auth key and peer addresses when BgpPeers omits them, and the customer router is configured with those values.
+AWS::DirectConnect::PublicVirtualInterface	GUARD	Holds AWS approval of the RouteFilterPrefixes and a BGP auth key that may be service generated and set on the customer router.
+AWS::DirectConnect::ResiliencyGroup	FREE	(b) Groups existing connections by ConnectionArns under an IntendedResiliencyModel; the physical connections survive.
+AWS::DirectConnect::TransitVirtualInterface	GUARD	AWS can generate the BGP auth key and peer addresses for the transit session, and the on-premises router is configured with them.
+AWS::DirectoryService::SimpleAD	GUARD	Users, groups, computers and passwords are created in the directory at run time and are destroyed with the directory.
+AWS::EC2::ApplicationStatusCheck	FREE	(a) Protocol, Port, Path, Interval and thresholds define the check; health results are live status of the instances.
+AWS::EC2::CapacityManagerDataExport	FREE	(c) Capacity usage files already exported stay in S3BucketName; the resource is only the Schedule and OutputFormat setting.
+AWS::EC2::CapacityReservation	FREE	(a) InstanceType, AvailabilityZone and InstanceCount declare the reserved capacity; running instances keep running on release.
+AWS::EC2::CapacityReservationFleet	FREE	(a) InstanceTypeSpecifications and TotalTargetCapacity declare the reservations it makes; instances using them are separate.
+AWS::EC2::CarrierGateway	FREE	(a) A Wavelength Zone routing gateway defined by VpcId alone; carrier IP addresses are allocated to interfaces, not to it.
+AWS::EC2::EC2Fleet	GUARD	Deleting the fleet can terminate the instances it launched, with any data on their instance store or delete-on-termination EBS volumes.
+AWS::EC2::EIP	GUARD	The allocated PublicIp is given to partners and put in allow lists, and a released address usually cannot be recovered.
+AWS::EC2::EnclaveCertificateIamRoleAssociation	FREE	(b) Links an IAM role to an ACM certificate for Nitro Enclaves; the encrypted S3 copy is derived from the surviving certificate.
+AWS::EC2::FcaPolicy	FREE	(a) The NAT, instance or peering policy documents are the full cost allocation rules; cost data is stored by AWS billing.
+AWS::EC2::FcaPolicyAssociation	FREE	(b) Links a cost allocation policy to a NAT gateway, instance or peering connection; both sides remain after the delete.
+AWS::EC2::FpgaImage	GUARD	The AFI is an immutable build of the design checkpoint found at InputStorageLocation at creation; that S3 object may have changed since.
+AWS::EC2::Host	GUARD	Releases a specific physical server whose sockets, cores and host ID bind server-bound software licenses; the same host is not regained.
+AWS::EC2::IPAMAllocation	GUARD	Reserves an address range from the pool, often picked by the service from NetmaskLength; once released, others can take that CIDR.
+AWS::EC2::IPAMPool	GUARD	Allocations and provisioned CIDRs are added to the pool at run time by VPC creation and the API, outside the template.
+AWS::EC2::IPAMPoolCidr	GUARD	Holds a provisioned address range, possibly an AWS-picked public block from NetmaskLength, that cannot be requested back.
+AWS::EC2::IPAMPrefixListResolver	FREE	(c) CIDR versions are computed from the declared Rules against IPAM data, so a new resolver derives the current list again.
+AWS::EC2::IPAMPrefixListResolverTarget	FREE	(b) Links a resolver to a managed prefix list with version tracking settings; the prefix list and its entries survive.
+AWS::EC2::IPAMResourceDiscoveryAssociation	FREE	(b) Links a resource discovery to an IPAM; the discovery, its discovered CIDRs and the IPAM are separate resources.
+AWS::EC2::IPAMScope	GUARD	Pools with their CIDRs and allocations are created inside the scope by network admins and are not carried by the template.
+AWS::EC2::IpPoolRouteTableAssociation	FREE	(b) Links a public IPv4 pool to a route table for ingress routing; the pool addresses and the route table both survive.
+AWS::EC2::IpamExternalResourceVerificationToken	GUARD	TokenName and TokenValue are generated by AWS and published in external DNS to prove IP range ownership; a new token differs.
+AWS::EC2::IpamInternetRegistryAssociation	GUARD	ChildRequestXml carries a generated RPKI identity that is registered with the internet registry by hand and cannot be recreated.
+AWS::EC2::KeyPair	GUARD	Without PublicKeyMaterial AWS generates the private key and keeps it in an SSM parameter that is deleted with the key pair.
+AWS::EC2::LocalGatewayRoute	FREE	(a) A static route made only of DestinationCidrBlock and one target ID on an Outposts local gateway route table.
+AWS::EC2::LocalGatewayRouteTableVPCAssociation	FREE	(b) Links a VPC to an Outposts local gateway route table; the VPC, the table and its routes all survive the delete.
+AWS::EC2::LocalGatewayRouteTableVirtualInterfaceGroupAssociation	FREE	(b) Links a virtual interface group to a local gateway route table; both the group and the table stay in place.
+AWS::EC2::LocalGatewayVirtualInterface	FREE	(a) Vlan, LocalAddress, PeerAddress and PeerBgpAsn fully declare the Outposts interface, and none is chosen by AWS.
+AWS::EC2::LocalGatewayVirtualInterfaceGroup	FREE	(a) LocalGatewayId and the local BGP ASN are its whole configuration; member interfaces are separately declared resources.
+AWS::EC2::NetworkInsightsAccessScope	GUARD	Analyses started on the scope over time keep findings about past network states that a new scope cannot reproduce.
+AWS::EC2::NetworkInsightsAccessScopeAnalysis	GUARD	Holds the findings of one point-in-time access analysis; running it again reports the network of today, not the old result.
+AWS::EC2::NetworkInsightsAnalysis	GUARD	Holds Explanations and path components computed for one moment; a rerun describes the current network, not the recorded one.
+AWS::EC2::NetworkInterface	FREE	(a) Subnet, security groups and address settings are declared; instances and Elastic IPs it is attached to are separate resources.
+AWS::EC2::NetworkInterfacePermission	FREE	(a) AwsAccountId, NetworkInterfaceId and Permission are the entire grant; the network interface itself is not removed.
+AWS::EC2::NetworkPerformanceMetricSubscription	FREE	(c) Turns on latency metrics for a Source and Destination pair; the data points are published to and kept in CloudWatch.
+AWS::EC2::RouteServer	FREE	(c) Holds only routes learned live over BGP from its peers, which advertise them again; ASN and persistence are declared.
+AWS::EC2::RouteServerAssociation	FREE	(b) Links a route server to a VPC; the VPC, its route tables and the route server remain after disassociation.
+AWS::EC2::RouteServerEndpoint	FREE	(c) A managed interface in SubnetId that carries BGP sessions; it keeps only live connections, and peers are declared apart.
+AWS::EC2::RouteServerPeer	FREE	(a) PeerAddress and BgpOptions fully declare the BGP session; routes learned through it are advertised again by the device.
+AWS::EC2::RouteServerPropagation	FREE	(b) Links a route server to a route table; propagated routes are derived from BGP, and static routes in the table stay.
+AWS::EC2::SecondaryNetwork	FREE	(a) NetworkType and Ipv4CidrBlock are the whole RDMA network definition; subnets and interfaces in it are separate resources.
+AWS::EC2::SpotFleet	GUARD	Cancelling the request can terminate the instances it launched, with any data on instance store or delete-on-termination EBS volumes.
+AWS::EC2::SqlHaStandbyDetectedInstance	FREE	(b) Enrols an existing InstanceId for SQL Server standby license detection; HaStatus is derived from the surviving instance.
+AWS::EC2::SubnetCidrBlock	FREE	(b) Associates an IPv6 block with a subnet; the range belongs to the VPC or IPAM pool, and the subnet survives the change.
+AWS::EC2::TrafficMirrorFilter	FREE	(a) NetworkServices plus filter rules, which have their own template type, are pure match settings; no traffic is stored.
+AWS::EC2::TrafficMirrorFilterRule	FREE	(a) RuleNumber, RuleAction, protocol, ports and CIDR blocks are the whole match rule, and all of them are in the template.
+AWS::EC2::TrafficMirrorTarget	FREE	(b) Points at a network interface, Network Load Balancer or Gateway Load Balancer endpoint that survives the delete.
+AWS::EC2::TransitGateway	GUARD	Its route tables hold static routes and attachments that network teams and other accounts commonly add outside the template.
+AWS::EC2::TransitGatewayAttachmentNatConfiguration	FREE	(a) NatGatewayRules with source and NAT CIDRs plus two support switches are the full NAT setup of the attachment.
+AWS::EC2::TransitGatewayConnect	FREE	(b) Attaches a GRE Connect link over an existing transport attachment; the transit gateway and transport attachment survive.
+AWS::EC2::TransitGatewayConnectPeer	FREE	(a) ConnectPeerConfiguration declares the GRE peer address, inside CIDRs and ASN; the tunnel holds only live BGP state.
+AWS::EC2::TransitGatewayMulticastDomainAssociation	FREE	(b) Links a SubnetId and an attachment to a multicast domain; the subnet, the attachment and the domain all survive.
+AWS::EC2::TransitGatewayMulticastGroupMember	FREE	(b) Registers a NetworkInterfaceId as receiver of a GroupIpAddress; the interface and the multicast domain survive.
+AWS::EC2::TransitGatewayMulticastGroupSource	FREE	(b) Registers a NetworkInterfaceId as sender for a GroupIpAddress; the interface and the multicast domain survive.
+AWS::EC2::TransitGatewayNetworkFunctionAttachment	FREE	(b) Attaches a network function named by ServiceName to a transit gateway; the function and the gateway are separate.
+AWS::EC2::TransitGatewayPeeringAttachment	FREE	(b) Links two transit gateways, PeerTransitGatewayId being the accepter; both gateways and their route tables survive.
+AWS::EC2::TransitGatewayPolicyTableAssociation	FREE	(b) Links an attachment to a transit gateway policy table; the policy table entries and the attachment both survive.
+AWS::EC2::TransitGatewayPolicyTableEntry	FREE	(a) PolicyRuleNumber, PolicyRule and TargetRouteTableId are the whole policy routing rule, all declared in the template.
+AWS::EC2::VPCBlockPublicAccessExclusion	FREE	(a) InternetGatewayExclusionMode for one VPC or subnet is the whole exclusion; the VPC or subnet itself is not touched.
+AWS::EC2::VPCEncryptionControl	FREE	(a) Mode and the per-service exclusion inputs are the full setting for a VPC; encryption evidence is kept in flow logs.
+AWS::EC2::VPNConcentrator	FREE	(b) Attaches a concentrator of a given Type to a transit gateway; VPN connections that use it are separate resources.
+AWS::EC2::VPNConnection	GUARD	AWS generates tunnel outside IPs and pre-shared keys that are configured on the customer gateway device and cannot be got back.
+AWS::EC2::VerifiedAccessEndpoint	FREE	(a) ApplicationDomain, target options and PolicyDocument fully define the access path; the application behind it survives.
+AWS::EC2::VerifiedAccessTrustProvider	FREE	(a) OidcOptions or DeviceOptions come from the template and point at an outside identity provider that keeps the users.
+AWS::EC2::VolumeAttachment	GUARD	Replacing it detaches an EBS volume from a running instance, which can break mounted file systems and lose unflushed writes.
+AWS::ECR::PullThroughCacheRule	FREE	(b) Maps EcrRepositoryPrefix to an upstream registry; repositories and images already cached stay in ECR after the delete.
+AWS::ECR::PullTimeUpdateExclusion	FREE	(a) PrincipalArn is the only content: one IAM principal whose pulls do not update the last pull time of images.
+AWS::ECS::Daemon	FREE	(c) Runs one task per container instance from DaemonTaskDefinitionArn; tasks are transient and started again by the new daemon.
+AWS::ECS::DaemonTaskDefinition	FREE	(a) The revision is immutable, but every input, including ContainerDefinitions, Volumes and roles, is in the template.
+AWS::ECS::ExpressGatewayService	FREE	(c) Runs stateless tasks from PrimaryContainer behind a load balancer it creates again; only live requests are held.
+AWS::ECS::GatewayClusterAssociations	FREE	(b) Links an ECS Gateway to an ECS Cluster; the gateway, the cluster and its services all survive the delete.
+AWS::ECS::TaskSet	FREE	(c) Runs a scaled set of tasks from TaskDefinition within a service; the tasks are transient and the service survives.
+AWS::EKS::Addon	GUARD	Removing an add-on without PreserveOnDelete can delete its CRDs and namespace objects, and with them custom resources users created.
+AWS::EKS::Capability	FREE	(b) DeletePropagationPolicy RETAIN keeps the Kubernetes objects and AWS resources it manages; the rest is declared configuration.
+AWS::EKS::CertificateAuthority	GUARD	A service-generated cluster CA whose certificate Data is trusted by kubeconfigs and nodes; a deleted signing key is not regained.
+AWS::EKS::IdentityProviderConfig	FREE	(a) Oidc issuer, client ID and claim settings are the whole configuration; users stay in the provider and RBAC in the cluster.
+AWS::EMR::InstanceFleetConfig	FREE	(c) Adds a task fleet, whose nodes run in-flight work and store no HDFS blocks; capacities and types are declared.
+AWS::EMR::InstanceGroupConfig	FREE	(c) Only task groups can be added this way; task nodes run in-flight work and hold no HDFS data, so new nodes replace them.
+AWS::EMR::Step	FREE	(c) HadoopJarStep is one submitted job; its output goes to the storage the job names and its logs to LogUri in S3.
+AWS::EMR::Studio	GUARD	Users create Workspaces (notebook environments) inside the studio at run time; the template does not list them and they are tied to the StudioId.
+AWS::EMR::StudioSessionMapping	FREE	(b) Only maps an identity (IdentityName) to a studio with SessionPolicyArn; the studio, user and policy are separate and survive.
+AWS::EMR::WALWorkspace	GUARD	Holds HBase write-ahead logs written by EMR clusters at run time; unflushed table edits exist only there.
+AWS::EMRContainers::Endpoint	FREE	(c) A managed gateway for interactive kernels; it holds only live sessions, and notebooks are stored in EMR Studio or S3.
+AWS::EMRContainers::JobTemplate	FREE	(a) JobTemplateData is the full StartJobRun request it stores; job runs belong to the virtual cluster, not to the template.
+AWS::EMRContainers::SecurityConfiguration	FREE	(a) SecurityConfigurationData and ContainerProvider are its whole content; it only holds encryption and authorization settings.
+AWS::EMRServerless::Application	GUARD	Job runs submitted at run time, with their history and AWS-managed logs, are reachable only through the application that is deleted.
+AWS::EVS::Environment	GUARD	Runs a VMware VCF deployment: VMs, vSAN data, NSX and vCenter configuration and generated credentials are created outside the template.
+AWS::ElasticBeanstalk::Application	GUARD	Contains application versions, saved configurations and environments, often made by the EB CLI or a pipeline; delete removes them.
+AWS::ElasticBeanstalk::ConfigurationTemplate	GUARD	EnvironmentId or SourceConfiguration snapshots settings of a mutable environment or template, so a redeploy can copy different values.
+AWS::ElasticBeanstalk::Environment	GUARD	OptionSettings can create an RDS database inside the environment, and its instances hold local files; termination can delete both.
+AWS::ElasticLoadBalancingProxy::CertificateAssociation	FREE	(b) Only links CertificateArn to ProxyArn; the ACM certificate and the Envoy proxy are separate resources that survive.
+AWS::ElasticLoadBalancingProxy::Proxy	FREE	(a) A stateless Envoy fleet defined by ConfigurationFile or ConfigurationArchive, Subnets and Attributes; it stores no traffic data.
+AWS::EntityResolution::IdMappingWorkflow	GUARD	Keeps ID mapping job runs with their metrics and, with IdMappingIncrementalRunConfig, state of already processed records.
+AWS::EntityResolution::IdNamespace	FREE	(a) Metadata about a dataset: InputSourceConfig, IdMappingWorkflowProperties and Type; the records stay in the source tables.
+AWS::EntityResolution::MatchingWorkflow	GUARD	Keeps match IDs of processed records for GetMatchId, real-time and incremental matching; a new workflow starts without them.
+AWS::EntityResolution::PolicyStatement	FREE	(a) One resource policy statement, fully given by Effect, Action, Principal and Condition on the target Arn.
+AWS::EntityResolution::SchemaMapping	FREE	(a) MappedInputFields declares the column types and match keys; customer records stay in the Glue table it describes.
+AWS::EventSchemas::Discoverer	FREE	(b) Only watches the bus in SourceArn; schemas it generates are stored in the discovered-schemas registry and survive its delete.
+AWS::EventSchemas::Registry	GUARD	A container for schemas that applications and developers add through the API or console; those schemas are not in the template.
+AWS::EventSchemas::Schema	GUARD	Accumulates schema versions through UpdateSchema and the console; delete removes every version, and only the current Content is declared.
+AWS::EventsV2::EventSource	GUARD	Webhook sources get a service-assigned WebhookUrl and a generated secret (SecretArn) that outside providers are configured with.
+AWS::EventsV2::ResourcePolicy	FREE	(a) PolicyDocument is the whole default resource policy of the event bus; the bus itself is a separate resource.
+AWS::EventsV2::Subscriber	GUARD	Keeps the delivery position in the bus (StartingPosition, ResumePosition); a recreated one may skip or replay undelivered events.
+AWS::Evidently::Experiment	GUARD	Holds collected experiment data and the statistical results per variation, which only running it over real traffic can produce.
+AWS::Evidently::Feature	FREE	(a) Variations, DefaultVariation, EntityOverrides and EvaluationStrategy define it fully; evaluation events go to other stores.
+AWS::Evidently::Launch	FREE	(c) Groups and ScheduledSplitsConfig are declared, and what remains is rollout progress; launch metrics are kept in CloudWatch.
+AWS::Evidently::Project	GUARD	A container for features, launches, experiments and their results, which teams commonly create in the console outside the template.
+AWS::FIS::TargetAccountConfiguration	FREE	(b) Only adds AccountId with RoleArn to an experiment template; the template, the role and past experiments are separate.
+AWS::FMS::NotificationChannel	FREE	(b) Only points Firewall Manager at SnsTopicArn and SnsRoleName; the topic and role are separate and survive the delete.
+AWS::FSx::ClusterPeer	FREE	(b) A link between two ONTAP clusters; volumes stay on each file system and the passphrase stays in the PassphraseSecretArn secret.
+AWS::FSx::DataRepositoryAssociation	FREE	(b) Links FileSystemPath to DataRepositoryPath; files stay on the Lustre file system and objects stay in the S3 bucket.
+AWS::FSx::S3AccessPointAttachment	FREE	(b) Attaches an S3 access point to an FSx volume; files stay on the volume, and the access point policy is a declared property.
+AWS::FSx::SnapmirrorPolicy	FREE	(a) RetentionRules, SnapshotCopyMode, TransferSchedule and the throttle are its whole content; snapshots live on the volumes.
+AWS::FSx::SnapmirrorRelationship	FREE	(b) Links Source and Destination volumes for replication; both volumes and the data already copied survive the delete.
+AWS::FSx::SnapshotPolicy	FREE	(a) Schedules is the whole policy; snapshots it already created belong to the volumes and are not deleted with it.
+AWS::FSx::StorageVirtualMachine	GUARD	Contains volumes, shares, exports and local users created through the ONTAP CLI or API that the template does not carry.
+AWS::FSx::StorageVirtualMachinePeer	FREE	(b) A peering link between two SVMs with an Applications list; both SVMs and their volumes are separate and survive.
+AWS::FinSpace::Environment	GUARD	Contains datasets, users, permission groups and notebooks that analysts create in the environment; delete destroys them.
+AWS::Forecast::Dataset	GUARD	Holds training data loaded at run time by dataset import jobs; only the Schema is in the template, not the imported records.
+AWS::Forecast::DatasetGroup	FREE	(b) Only groups the datasets listed in DatasetArns; DeleteDatasetGroup removes the group and leaves the datasets.
+AWS::FraudDetector::EntityType	FREE	(a) A named classification with a Description; events that refer to the entity type are stored under the event type.
+AWS::FraudDetector::EventType	GUARD	Stores event records sent by SendEvent or batch import for model training; those ingested events are not in the template.
+AWS::FraudDetector::Label	FREE	(a) A label name and Description used to classify events; labelled events and trained models are held elsewhere.
+AWS::FraudDetector::List	GUARD	Elements are commonly added and removed through UpdateList by fraud teams or automation, so the live list differs from the template.
+AWS::FraudDetector::Outcome	FREE	(a) A named rule result with a Description; past predictions are stored separately and not in the outcome.
+AWS::FraudDetector::Variable	FREE	(a) DataType, DataSource, DefaultValue and VariableType define the variable fully; values arrive with each event.
+AWS::GameLift::Build	GUARD	An immutable copy of game server files taken from the mutable S3 object in StorageLocation; a redeploy may fetch different files.
+AWS::GameLift::ContainerFleet	FREE	(c) Runs game server containers from a container group definition; it holds only live game sessions, and settings are declared.
+AWS::GameLift::ContainerGroupDefinition	GUARD	Its versions pin container images resolved from mutable image tags at creation; delete removes all versions with those snapshots.
+AWS::GameLift::Fleet	FREE	(c) Compute that runs BuildId or ScriptId; it holds only live game sessions and short-lived logs, while the build is separate.
+AWS::GameLift::GameSessionQueue	FREE	(c) Destinations, latency policies and priorities are declared; the queue itself holds only pending placement requests.
+AWS::GameLift::Location	FREE	(a) Only a custom location name (LocationName) for Anywhere fleets; the hosts and fleets using it are separate.
+AWS::GameLift::MatchmakingConfiguration	FREE	(a) RuleSetName, timeouts, queue ARNs and game properties are all declared; only open matchmaking tickets are in flight.
+AWS::GameLift::MatchmakingRuleSet	FREE	(a) RuleSetBody is the entire rule set as JSON in the template; nothing is written to it at run time.
+AWS::GameLift::Script	FREE	(b) A record of the Realtime script at StorageLocation; the source zip stays in the S3 bucket and settings are declared.
+AWS::GameLiftStreams::Application	GUARD	An immutable copy of game files taken from the mutable S3 prefix in ApplicationSourceUri; a redeploy may copy different files.
+AWS::GameLiftStreams::StreamGroup	GUARD	Further applications are linked with AssociateApplications outside the template, which carries only DefaultApplication.
+AWS::Glue::Blueprint	GUARD	Registers a copy of the script at the mutable BlueprintLocation and keeps its blueprint runs with their parameters.
+AWS::Glue::Catalog	GUARD	Contains databases and tables that crawlers, jobs and users create at run time; the delete destroys that catalog content.
+AWS::Glue::Connection	FREE	(a) ConnectionInput carries all connection settings; the data store is separate and credentials are declared or in Secrets Manager.
+AWS::Glue::ConnectionType	FREE	(a) RestConfiguration, ConnectionProperties and ConnectorAuthenticationConfiguration define the connector type completely.
+AWS::Glue::Crawler	FREE	(b) Writes tables to the Data Catalog, which survive its delete; Targets, Schedule and Classifiers are declared.
+AWS::Glue::CustomEntityType	FREE	(a) RegexString and ContextWords are the whole detection pattern; no matched data is stored in it.
+AWS::Glue::IdentityCenterConfiguration	GUARD	Creates an IAM Identity Center application (ApplicationArn); assignments and user sessions tied to it are not in the template.
+AWS::Glue::Integration	FREE	(b) Replicates SourceArn to TargetArn; source data and replicated target tables are separate, and a new integration syncs again.
+AWS::Glue::IntegrationResourceProperty	FREE	(a) SourceProcessingProperties and TargetProcessingProperties (role, KMS key, event bus) are all it stores for ResourceArn.
+AWS::Glue::Job	GUARD	Job bookmarks and run history live with the job; losing the bookmark makes the next run process already handled data again.
+AWS::Glue::MLTransform	GUARD	A FindMatches transform is taught with uploaded labels and evaluated by task runs; labels and training are not in the template.
+AWS::Glue::Partition	FREE	(a) PartitionInput declares the values, location and format; the partition data itself is in S3 and is not deleted.
+AWS::Glue::Registry	GUARD	Producers auto-register schemas and versions in the registry at run time; the delete removes all of them.
+AWS::Glue::Schema	GUARD	Producers register new schema versions at run time, and records refer to their version IDs; only the first definition is declared.
+AWS::Glue::SchemaVersion	GUARD	Serialized records embed the service-assigned VersionId; once it is deleted, consumers cannot decode records already written.
+AWS::Glue::SchemaVersionMetadata	FREE	(a) One Key and Value pair attached to SchemaVersionId, all declared; the schema version itself is separate.
+AWS::Glue::Session	FREE	(c) A temporary Spark runtime that ends at Timeout or IdleTimeout; it holds only in-memory state and statement output.
+AWS::Glue::TableOptimizer	FREE	(a) TableOptimizerConfiguration and Type turn on compaction or retention for a table; the table and its data are separate.
+AWS::Glue::UserDefinedFunction	FREE	(a) ClassName, FunctionType and ResourceUris are the whole function definition; the code files stay in their own location.
+AWS::Greengrass::ConnectorDefinition	GUARD	A container for connector definition versions that the console or API adds later; only InitialVersion is declared here.
+AWS::Greengrass::ConnectorDefinitionVersion	FREE	(a) An immutable list fully declared in Connectors with their parameters; the parent connector definition is separate.
+AWS::Greengrass::CoreDefinition	GUARD	A container for core definition versions that the console or API adds later; only InitialVersion is declared here.
+AWS::Greengrass::CoreDefinitionVersion	FREE	(a) An immutable entry fully declared in Cores; the IoT thing and certificate it names are separate resources.
+AWS::Greengrass::DeviceDefinition	GUARD	A container for device definition versions, often extended by the console or API as devices join; only InitialVersion is declared.
+AWS::Greengrass::DeviceDefinitionVersion	FREE	(a) An immutable list fully declared in Devices; the IoT things and certificates it names are separate resources.
+AWS::Greengrass::FunctionDefinition	GUARD	A container for function definition versions that the console or API adds later; only InitialVersion is declared here.
+AWS::Greengrass::FunctionDefinitionVersion	FREE	(a) Functions and DefaultConfig declare the full immutable list; the Lambda functions they refer to are separate.
+AWS::Greengrass::Group	GUARD	Holds the group certificate authority, group versions and deployment history, all made by the service or API outside the template.
+AWS::Greengrass::GroupVersion	FREE	(b) Only a set of ARNs that point at core, device, function and other definition versions, which are separate resources.
+AWS::Greengrass::LoggerDefinition	GUARD	A container for logger definition versions that the console or API adds later; only InitialVersion is declared here.
+AWS::Greengrass::LoggerDefinitionVersion	FREE	(a) Loggers declares component, level, space and type in full; log data goes to CloudWatch or the core device disk.
+AWS::Greengrass::ResourceDefinition	GUARD	A container for resource definition versions that the console or API adds later; only InitialVersion is declared here.
+AWS::Greengrass::ResourceDefinitionVersion	FREE	(a) Resources declares the full immutable list; ML models, secrets and local devices it refers to are held elsewhere.
+AWS::Greengrass::SubscriptionDefinition	GUARD	A container for subscription definition versions that the console or API adds later; only InitialVersion is declared here.
+AWS::Greengrass::SubscriptionDefinitionVersion	FREE	(a) Subscriptions declares each source, subject and target in full; it is message routing only and stores no messages.
+AWS::GreengrassV2::ComponentVersion	GUARD	A published immutable version; a LambdaFunction import copies code, and recipe artifacts are digested from S3 objects that can change.
+AWS::GreengrassV2::Deployment	FREE	(a) Components, DeploymentPolicies and IotJobConfiguration declare the full rollout for TargetArn; components are separate.
+AWS::GroundStation::DataflowEndpointGroup	FREE	(a) EndpointDetails and the contact pass durations are its whole content; contact data flows to the endpoints themselves.
+AWS::GroundStation::DataflowEndpointGroupV2	FREE	(a) Endpoints declares the agent addresses and names, with pass durations; downlinked data goes to those endpoints.
+AWS::GuardDuty::CustomDetectionRuleAssociation	FREE	(b) Only turns on RuleId for the account in a given Mode; the rule and the findings in the detector are separate.
+AWS::GuardDuty::Filter	FREE	(a) FindingCriteria, Action and Rank are the whole filter; findings it matched or archived stay in the detector.
+AWS::GuardDuty::IPSet	FREE	(b) Points at a trusted IP list file through Location; the list is edited in that S3 object, which survives the delete.
+AWS::GuardDuty::Master	GUARD	Accepts an invitation sent by another account; the delete ends the enrolment, and a new invitation is needed to restore it.
+AWS::GuardDuty::Member	GUARD	Holds the enrolment of a member account; the delete ends it, and the member may have to accept a new invitation.
+AWS::GuardDuty::PublishingDestination	FREE	(b) Only points finding export at DestinationProperties; exported findings stay in the S3 bucket and originals in the detector.
+AWS::GuardDuty::ThreatEntitySet	FREE	(b) Points at a threat list file through Location; the IPs and domains are kept in that S3 object, which survives.
+AWS::GuardDuty::ThreatIntelSet	FREE	(b) Points at a malicious IP list file through Location; the addresses are kept in that S3 object, which survives.
+AWS::GuardDuty::TrustedEntitySet	FREE	(b) Points at a trusted IP and domain file through Location; the entries are kept in that S3 object, which survives.
+AWS::HealthLake::DataTransformationProfile	GUARD	An immutable published profile whose template content is read from Source at creation; it is unclear that a redeploy reads the same.
+AWS::IAM::SAMLProvider	FREE	(a) SamlMetadataDocument, encryption mode and private keys are all supplied by the user; federated users live in the IdP.
+AWS::IAM::ServerCertificate	FREE	(a) CertificateBody, PrivateKey and CertificateChain are all supplied in the template, so the same certificate can be uploaded again.
+AWS::IAM::ServiceLinkedRole	FREE	(a) AWSServiceName, CustomSuffix and Description define it; the service owns its policies and applies the same ones again.
+AWS::IAM::User	GUARD	Access keys, SSH keys, MFA devices and passwords are made outside the template; the secrets of issued keys cannot be recovered.
+AWS::IAM::VirtualMFADevice	GUARD	The seed is generated by IAM at creation and enrolled in a user authenticator app; a new device has a different seed.
+AWS::IVS::EncoderConfiguration	FREE	(a) Video bitrate, framerate, height and width are the whole configuration; it stores no stream or recording.
+AWS::IVS::IngestConfiguration	GUARD	The service generates its StreamKey and ParticipantId, which broadcasters enter in their encoders; they cannot be restored.
+AWS::IVS::PlaybackKeyPair	FREE	(a) Stores only the public key in PublicKeyMaterial; the private key that signs playback tokens stays with the user.
+AWS::IVS::PublicKey	FREE	(a) Stores only PublicKeyMaterial to verify stage participant tokens; the matching private key stays with the user.
+AWS::IVS::RecordingConfiguration	FREE	(b) Tells channels where and how to record; the recordings and thumbnails are in the S3 bucket of DestinationConfiguration.
+AWS::IVS::StorageConfiguration	FREE	(b) Only names the bucket in S3.BucketName; recorded compositions are objects in that bucket and survive the delete.
+AWS::IVS::StreamKey	GUARD	The secret Value is generated by the service and entered in broadcaster encoders; a new key has a different value.
+AWS::IdentityStore::Group	GUARD	Group memberships and account assignments are commonly managed in the console or by SCIM, and are lost with the GroupId.
+AWS::IdentityStore::User	GUARD	The password, MFA devices, group memberships and account assignments are set outside the template and are lost with the UserId.
+AWS::ImageBuilder::Image	GUARD	A build result made from mutable package sources at build time; a new build differs, and DeletionSettings can delete the AMIs.
+AWS::ImageBuilder::ImagePipeline	FREE	(b) Build automation that points at a recipe, infrastructure and distribution settings; images it built are separate resources.
+AWS::ImageBuilder::LifecyclePolicy	FREE	(a) PolicyDetails, ResourceSelection and ExecutionRole are the whole policy; the images it manages are separate.
+AWS::Inspector::AssessmentTarget	GUARD	Assessment templates, runs and findings hang off the target, are made by users at run time, and are removed with it.
+AWS::Inspector::AssessmentTemplate	GUARD	Assessment runs and their findings belong to the template and are deleted with it; they are produced only at run time.
+AWS::Inspector::ResourceGroup	FREE	(a) ResourceGroupTags is the whole content: a tag query that selects EC2 instances, which are separate resources.
+AWS::InspectorV2::CodeSecurityIntegration	GUARD	Holds the authorization a user grants by hand through AuthorizationUrl, plus discovered projects; a new one must be authorized again.
+AWS::InspectorV2::CodeSecurityScanConfiguration	GUARD	Code projects are associated through BatchAssociateCodeSecurityScanConfiguration, and the template does not list those links.
+AWS::InspectorV2::Connector	GUARD	Enrols Azure or GCP resources in vulnerability scanning; the delete ends that enrolment and may drop its findings.
+AWS::Interconnect::Connection	GUARD	A link agreed with a partner cloud through ActivationKey and SharedId; the partner must activate a new one after the delete.
+AWS::InternetMonitor::Monitor	GUARD	Health events and the learned traffic profile are kept in the monitor and are not in the template; a new one starts empty.
+AWS::Invoicing::InvoiceUnit	FREE	(a) InvoiceReceiver, Rule and TaxInheritanceDisabled are the whole unit; issued invoices stay in the billing records.
+AWS::Invoicing::ProcurementPortalPreference	GUARD	The portal is set up with the service-assigned PurchaseOrderRetrievalEndpoint and verified; a new one may need that repeated.
+AWS::IoT::AccountAuditConfiguration	FREE	(a) AuditCheckConfigurations, notification targets and RoleArn are all it stores; the delete resets settings, not audit results.
+AWS::IoT::BillingGroup	GUARD	Things are added with AddThingToBillingGroup or by provisioning at run time; that membership is not in the template.
+AWS::IoT::CACertificate	FREE	(a) CACertificatePem, mode and RegistrationConfig are supplied by the user; device certificates it signed are separate.
+AWS::IoT::Certificate	GUARD	With CertificateSigningRequest, AWS IoT issues the certificate that devices use; a new one differs and API-made attachments are lost.
+AWS::IoT::CertificateProvider	FREE	(b) Only points CSR signing at LambdaFunctionArn for AccountDefaultForOperations; issued certificates are separate.
+AWS::IoT::Command	GUARD	Command executions and their results are created at run time against this command; it is unclear that they survive its delete.
+AWS::IoT::DomainConfiguration	FREE	(a) TlsConfig, AuthorizerConfig and protocol settings are declared; the ACM certificates and the authorizer are separate.
+AWS::IoT::Job	GUARD	Holds the execution status and details of each target device, written by devices at run time; the delete removes them.
+AWS::IoT::Logging	FREE	(a) RoleArn, DefaultLogLevel and EventConfigurations are the whole setting; the logs themselves are in CloudWatch Logs.
+AWS::IoT::OTAUpdate	GUARD	Owns the IoT job, the stream and per-device update results produced at run time; the delete can remove these records.
+AWS::IoT::ProvisioningTemplate	FREE	(a) TemplateBody, ProvisioningRoleArn and PreProvisioningHook define it; things and certificates it provisioned are separate.
+AWS::IoT::ResourceSpecificLogging	FREE	(a) LogLevel for one TargetType and TargetName is the whole content; log events are kept in CloudWatch Logs.
+AWS::IoT::SecurityProfile	GUARD	Device Defender keeps violations and trained ML Detect models for the profile; both come from device traffic over time.
+AWS::IoT::SoftwarePackage	GUARD	Package versions are commonly published into the package through CreatePackageVersion outside the template, and a new PackageName starts with none.
+AWS::IoT::SoftwarePackageVersion	FREE	(a) Attributes, Artifact, Recipe and Sbom are declared, and the artifact and SBOM files themselves live in S3.
+AWS::IoT::Stream	FREE	(b) Files only lists S3 objects or signing jobs to transfer to devices; those objects survive the delete of the stream.
+AWS::IoT::Thing	GUARD	Device shadows, attached certificates, group membership and job executions are tied to the ThingName at run time and are not carried to a new thing.
+AWS::IoT::ThingGroup	GUARD	Static membership is filled by AddThingToThingGroup and fleet provisioning, and policies are attached by API; a new group starts empty.
+AWS::IoT::TopicRuleDestination	FREE	(a) The HTTP URL, VPC or InfluxDB connection settings are the whole destination; a new HTTP destination only has to be confirmed again.
+AWS::IoTAnalytics::Pipeline	FREE	(a) PipelineActivities is the whole pipeline; raw and processed messages are kept in the separate channel and datastore.
+AWS::IoTFleetWise::Campaign	GUARD	DataPartitions make vehicles store collected signals on the edge under the campaign for later upload; data not yet uploaded can go with the old campaign.
+AWS::IoTFleetWise::DecoderManifest	FREE	(a) SignalDecoders and NetworkInterfaces are declared in full; vehicles only reference the manifest and hold no data in it.
+AWS::IoTFleetWise::Fleet	GUARD	Vehicles are put into a fleet with the AssociateVehicleFleet API, which the template does not carry, so a new fleet starts without members.
+AWS::IoTFleetWise::ModelManifest	FREE	(a) The vehicle model is only the Nodes list picked from SignalCatalogArn plus its Status, all declared in the template.
+AWS::IoTFleetWise::SignalCatalog	FREE	(a) Nodes declares every branch, sensor, actuator and attribute; the catalog holds definitions and never collected signal values.
+AWS::IoTFleetWise::StateTemplate	FREE	(a) StateTemplateProperties and the extra dimensions are the whole template; vehicle state updates are published out over MQTT.
+AWS::IoTFleetWise::Vehicle	GUARD	Fleet membership is set through AssociateVehicleFleet outside the template and is lost when the vehicle is deleted and made under a new Name.
+AWS::IoTManagedIntegrations::AccountAssociation	GUARD	Holds the OAuth authorization an end user granted to the third-party cloud; the new association must be authorized by that user again.
+AWS::IoTManagedIntegrations::CloudConnector	GUARD	Connector destinations with their OAuth settings are created under the connector by a separate API and are not carried by the template.
+AWS::IoTManagedIntegrations::CredentialLocker	GUARD	The locker stores Wi-Fi and device credentials collected during device setup at run time; none of them are in the template.
+AWS::IoTManagedIntegrations::ManagedThing	GUARD	Holds device onboarding state such as CertificatePem, DeviceSpecificKey, activation and reported device state, which a new managed thing lacks.
+AWS::IoTManagedIntegrations::OtaTask	GUARD	Per-device execution results and TaskProcessingDetails are kept only in the task, and a new task would run the update again.
+AWS::IoTManagedIntegrations::ProvisioningProfile	GUARD	For fleet provisioning the service issues a claim certificate and private key that are installed on devices and cannot be fetched again.
+AWS::IoTSecureTunneling::Tunnel	FREE	(c) A tunnel is a short-lived proxy connection that expires within hours by TimeoutConfig; its access tokens serve only that session.
+AWS::IoTSiteWise::Application	GUARD	User and group assignments on the generated IAM Identity Center application (IdcApplicationArn) are made outside the template and go with it.
+AWS::IoTSiteWise::AssetModel	FREE	(a) Properties, hierarchies and composite models are declared; measurements live in assets, and a model that still has assets cannot be deleted.
+AWS::IoTSiteWise::Dashboard	FREE	(a) DashboardDefinition holds every widget and its query; the plotted measurements stay in the SiteWise assets.
+AWS::IoTSiteWise::Dataset	GUARD	DatasetConfig and WorkspaceName suggest datasets beyond an external source; it is not clear that no ingested data is stored in the dataset.
+AWS::IoTSiteWise::Gateway	GUARD	Edge devices are bound to the GatewayId, and a Siemens gateway gets a one-time configuration file that a new gateway does not reproduce.
+AWS::IoTSiteWise::Pipeline	GUARD	Pipeline runs are started at run time, and it is not clear that their execution history and results survive outside the pipeline.
+AWS::IoTSiteWise::Portal	GUARD	Users build projects, dashboards and access policies inside the portal, and a new portal starts without any of them.
+AWS::IoTSiteWise::Project	GUARD	Project owners create dashboards and access policies in the project from the portal; the template does not carry them.
+AWS::IoTSiteWise::Task	FREE	(a) TaskConfiguration is the whole reusable container workload definition; pipelines reference the task and run it.
+AWS::IoTTwinMaker::ComponentType	FREE	(a) PropertyDefinitions, Functions and ExtendsFrom define the type completely; property values belong to entities, not to it.
+AWS::IoTTwinMaker::Entity	GUARD	Child entities and component property values are commonly added through the TwinMaker API or console and go with a recursive delete.
+AWS::IoTTwinMaker::Scene	FREE	(b) ContentLocation points at the scene file in S3, which holds the composed scene and survives the delete of the resource.
+AWS::IoTTwinMaker::SyncJob	GUARD	Entities the job created go with it, and it is not clear that components users later added to those synced entities are kept.
+AWS::IoTTwinMaker::Workspace	GUARD	The workspace contains entities, scenes and component types, commonly made in the console or by API, and a new one starts empty.
+AWS::IoTWireless::Destination	FREE	(a) Expression, ExpressionType and RoleArn are the whole routing rule that maps device messages to an IoT rule or topic.
+AWS::IoTWireless::DeviceProfile	FREE	(a) The declared LoRaWAN radio parameters are the entire profile; device sessions and keys belong to the wireless devices.
+AWS::IoTWireless::NetworkAnalyzerConfiguration	FREE	(a) Only TraceContent and the device and gateway lists; trace messages are streamed to a client and never stored in it.
+AWS::IoTWireless::PartnerAccount	FREE	(b) Only links the Sidewalk account given by its declared Amazon ID and private key; the partner account itself survives.
+AWS::IoTWireless::ServiceProfile	FREE	(a) The LoRaWAN service flags are declared, and the read-only rate values are service defaults rather than stored data.
+AWS::KafkaConnect::Connector	FREE	(c) A connector only moves records between systems; its offsets and status are kept in topics of the separate Kafka cluster.
+AWS::KafkaConnect::CustomPlugin	FREE	(b) Location names the plugin JAR or ZIP in S3, which survives and can be registered again under a new plugin name.
+AWS::KafkaConnect::WorkerConfiguration	FREE	(a) PropertiesFileContent is the complete worker properties file, and an existing configuration cannot be edited in place.
+AWS::Kendra::DataSource	GUARD	Documents indexed under the data source id, including those pushed by BatchPutDocument to a CUSTOM source, are removed along with it.
+AWS::Kendra::Faq	FREE	(b) The questions and answers are read from the file at S3Path; that S3 object survives and is ingested again.
+AWS::Kendra::FeaturedResultsSet	FREE	(a) QueryTexts and FeaturedDocuments ids are the whole set; the featured documents themselves stay in the Kendra index.
+AWS::Kendra::QuerySuggestionsBlockList	FREE	(b) The blocked phrases come from the text file at SourceS3Path, which stays in S3 and is loaded again by the new list.
+AWS::Kendra::Thesaurus	FREE	(b) The synonyms come from the Solr file at SourceS3Path; Kendra has no API to edit them apart from that S3 file.
+AWS::Kinesis::Queue	GUARD	Producers write messages to the queue at run time, and unread messages or consumer positions are not handed to a queue with a new name.
+AWS::KinesisAnalytics::Application	FREE	(c) The SQL in ApplicationCode and Inputs are declared; in-application streams and windows are only in-flight working state.
+AWS::KinesisAnalytics::ApplicationOutput	FREE	(b) Links an in-application stream to an existing Kinesis stream, Firehose stream or Lambda function that outlives the link.
+AWS::KinesisAnalytics::ApplicationReferenceDataSource	FREE	(b) The in-application reference table is loaded from a declared S3 object, which remains and is loaded again.
+AWS::KinesisAnalyticsV2::Application	GUARD	Flink snapshots with job state, and notes written in a Studio notebook, are kept in the application and deleted together with it.
+AWS::KinesisAnalyticsV2::ApplicationOutput	FREE	(b) Only connects a SQL application stream to a separate Kinesis, Firehose or Lambda destination that keeps the delivered data.
+AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource	FREE	(b) Maps an S3 object to an in-application SQL table; the reference data stays in the S3 bucket.
+AWS::KinesisVideo::SignalingChannel	FREE	(c) Relays WebRTC signaling messages that expire after MessageTtlSeconds, at most two minutes; media is not kept in it.
+AWS::LakeFormation::Permissions	GUARD	Deleting the old grant revokes permissions on the principal and resource, which can take away an equal grant made elsewhere.
+AWS::LakeFormation::PrincipalPermissions	GUARD	Deleting the old grant revokes permissions on the principal and resource, which can take away an equal grant made elsewhere.
+AWS::LakeFormation::Resource	FREE	(b) Only registers an S3 location with Lake Formation; deregistering leaves the bucket, its objects and the role in place.
+AWS::LakeFormation::Tag	GUARD	Deleting an LF-tag strips it from databases, tables and columns that were tagged by API or console, and tag-based grants stop matching.
+AWS::LakeFormation::TagAssociation	FREE	(b) Only assigns the listed LFTags to one catalog database, table or column; both the tags and the table survive.
+AWS::Lambda::Layer	GUARD	The layer groups published layer versions, commonly added by PublishLayerVersion from pipelines, and a new LayerName has none of them.
+AWS::Lambda::MicrovmImage	GUARD	Image versions built from CodeArtifact accumulate in the image, and a rebuild does not reproduce the older published versions.
+AWS::Lambda::NetworkConnector	FREE	(a) Configuration and OperatorRole describe the network path completely; the subnets and security groups are separate resources.
+AWS::Lambda::Runtime	GUARD	The runtime is the container for its published RuntimeVersion and alias children, which may be added by a pipeline outside the template.
+AWS::Lambda::RuntimeAlias	FREE	(b) A named pointer to RuntimeVersion of an existing runtime; the version it points at survives when the alias is deleted.
+AWS::Lambda::RuntimeVersion	GUARD	An immutable published version whose digest (ResolvedUri) is taken from ImageUri at publish time; a mutable tag gives other content later.
+AWS::Lambda::Version	GUARD	A snapshot of function code and configuration at publish time; publishing again captures the current code of the function, not the old one.
+AWS::Lambda::WebFunction	GUARD	Only FunctionName and Tags are declared, so the code, versions or deployments put into this container are not in the template.
+AWS::LaunchWizard::Deployment	GUARD	Provisions a whole workload such as SAP or SQL Server; deleting the deployment removes servers and the data written on them.
+AWS::Lex::Bot	GUARD	Bot versions, aliases and utterance history are kept in the bot, and intents are commonly edited in the console; delete removes them all.
+AWS::Lex::BotAlias	GUARD	Channel integrations such as Slack or Facebook, with their tokens, are attached to the alias in the console and have no template property.
+AWS::Lex::BotVersion	GUARD	An immutable snapshot of the DRAFT bot; creating it again captures the DRAFT of today rather than the previously published content.
+AWS::LicenseManager::LicenseAssetGroup	FREE	(c) Group settings and ruleset ARNs are declared; the matching license assets are discovered again from the account inventory.
+AWS::LicenseManager::LicenseConfiguration	GUARD	AMIs, instances and hosts are associated with the configuration by API to track consumption, and a new configuration has no associations.
+AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider	FREE	(b) Registers the provider with an access token held in Secrets Manager at SecretArn; subscription details are fetched again.
+AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint	FREE	(b) Links a registered identity provider to managed RDS license servers; the directory and its credentials secret survive.
+AWS::Lightsail::Alarm	FREE	(a) Threshold, MetricName, evaluation and notification settings are the whole alarm; the metric data belongs to the monitored resource.
+AWS::Lightsail::Certificate	FREE	(a) DomainName and SubjectAlternativeNames define the request; an equal certificate is issued after DNS validation and no key is exported.
+AWS::Lightsail::ContactMethod	FREE	(a) Only Protocol and ContactEndpoint, an email address or phone number the user owns; a new one just needs verification again.
+AWS::Lightsail::Container	GUARD	Images pushed with push-container-image are stored inside the container service and are deleted with it, along with deployment versions.
+AWS::Lightsail::Distribution	FREE	(c) Holds only cached copies of content from the declared Origin; cache behaviors and certificate name are in the template.
+AWS::Lightsail::Instance	GUARD	The system disk holds everything written on the server since launch, and deleting the instance destroys that disk.
+AWS::Lightsail::KeyPair	GUARD	The service generates the private key and returns it only at creation; a new key pair cannot open instances that use the old one.
+AWS::Lightsail::LoadBalancer	FREE	(b) Routes traffic to the instances in AttachedInstances, which survive; listener, health check and stickiness settings are declared.
+AWS::Lightsail::LoadBalancerTlsCertificate	FREE	(a) CertificateDomainName and alternative names define it; an equal certificate can be issued and validated for the same names.
+AWS::Lightsail::StaticIp	GUARD	The allocated public IpAddress is the resource itself; once released it returns to the pool and DNS records or partners still use it.
+AWS::Location::APIKey	GUARD	The service generates the secret key value that client apps embed; deleting it breaks them and a new key has a different value.
+AWS::Location::Map	FREE	(a) Configuration selects the map style and provider; tiles are served from the provider and nothing is stored in the map.
+AWS::Location::RouteCalculator	FREE	(a) Only DataSource and descriptive settings; each route is calculated per request and no result is kept in the calculator.
+AWS::Location::TrackerConsumer	FREE	(b) Associates a tracker with a geofence collection; positions and geofences stay in those two separate resources.
+AWS::Logs::Integration	GUARD	Dashboards created through the OpenSearch integration live in resources it manages, and deleting the integration removes them.
+AWS::Logs::LogStream	GUARD	Applications write log events into the stream, and deleting it permanently deletes all of its archived log events.
+AWS::Logs::ScheduledQuery	FREE	(c) The query, schedule and role are declared; results go to the configured S3 destination and are computed from the log groups.
+AWS::LookoutEquipment::InferenceScheduler	FREE	(c) Runs a separate model on a schedule and writes inference results to the S3 location in DataOutputConfiguration.
+AWS::M2::Application	GUARD	Application versions, imported data sets and batch job history belong to the application and are deleted with it.
+AWS::M2::Deployment	FREE	(b) Associates an ApplicationId and version with an EnvironmentId; the application and the environment both survive the delete.
+AWS::M2::Environment	FREE	(b) Compute for the runtime engine; data sits in the EFS or FSx file systems named in StorageConfigurations or external databases.
+AWS::MGN::Connector	FREE	(b) Registers an SSM managed instance (SsmInstanceID) as a connector; that instance and the MGN source servers survive.
+AWS::MGN::LaunchConfigurationTemplate	GUARD	Custom post-launch actions are added to the template by the PutTemplateAction API and are deleted with it.
+AWS::MPA::ApprovalTeam	GUARD	Approver enrolment (accepted invitations) and approval sessions belong to the team, and each approver must accept again for a new one.
+AWS::MPA::IdentitySource	FREE	(b) Points at an existing IAM Identity Center instance by InstanceArn and Region; the users stay in Identity Center.
+AWS::MSK::Configuration	FREE	(a) ServerProperties and KafkaVersionsList are the whole content; clusters keep running and only reference a revision of it.
+AWS::MSK::Replicator	FREE	(c) Copies records between two Kafka clusters; topics, replicated data and consumer offsets are all kept in those clusters.
+AWS::MSK::VpcConnection	FREE	(b) A private network connection from client subnets to TargetClusterArn; the cluster and all its topics survive the delete.
+AWS::MWAA::Environment	GUARD	The managed Airflow metadata database holds DAG run history, variables, connections and users, and is deleted with the environment.
+AWS::Macie::CustomDataIdentifier	FREE	(a) Regex, Keywords, IgnoreWords and MaximumMatchDistance are the whole detection rule; findings are stored by Macie apart from it.
+AWS::Macie::Member	GUARD	The member enrolment under the administrator account, with access to its findings, is lost and may need a new accepted invitation.
+AWS::ManagedBlockchain::Accessor	GUARD	The service generates the BillingToken that clients use to call the blockchain node; a new accessor gets a different token.
+AWS::MediaConnect::BridgeOutput	FREE	(a) NetworkOutput declares the address, port, protocol and network of one bridge output; the live video only passes through.
+AWS::MediaConnect::BridgeSource	FREE	(b) Attaches an existing flow or a declared multicast network source to a bridge; the flow and the bridge survive.
+AWS::MediaConnect::DestinationEndpoint	FREE	(c) Configuration declares where a router output delivers; only live media passes through the endpoint and nothing is stored.
+AWS::MediaConnect::Flow	GUARD	Outputs, extra sources and entitlements are commonly added to a live flow by API and die with it, as does the ingest IP given to senders.
+AWS::MediaConnect::FlowEntitlement	FREE	(a) Subscribers, Encryption and the fee percent are the whole grant; the subscriber only has to use the new entitlement ARN.
+AWS::MediaConnect::FlowMediaStream	FREE	(a) MediaStreamType, ClockRate, VideoFormat and Attributes only describe one track of the flow; no media is stored in it.
+AWS::MediaConnect::FlowOutput	FREE	(a) Destination, Port, Protocol and Encryption describe where the flow sends video; the output keeps nothing of the stream.
+AWS::MediaConnect::FlowSource	FREE	(a) Protocol, IngestPort, WhitelistCidr and Decryption are the declared source settings, and received video is only passed on.
+AWS::MediaConnect::FlowVpcInterface	FREE	(b) Connects the flow to an existing subnet and security groups; its network interfaces hold no data and are made again.
+AWS::MediaConnect::Gateway	GUARD	On-premises instances are registered to the gateway and bridges are created in it outside the template; a new gateway has neither.
+AWS::MediaConnect::RouterInput	GUARD	Routes from this input to router outputs are made at run time with the TakeRouterInput API and are absent from the template.
+AWS::MediaConnect::RouterNetworkInterface	FREE	(a) Configuration declares the public allow rules or the VPC subnet and security groups that make up the network boundary.
+AWS::MediaConnect::RouterOutput	GUARD	The input currently routed to it is chosen at run time with TakeRouterInput and has no template property, so a new output is unrouted.
+AWS::MediaConnect::SourceEndpoint	FREE	(c) Configuration declares how a source connects to a router input; live media only flows through it and is never retained.
+AWS::MediaConvert::CertificateAssociation	FREE	(b) Links an ACM certificate Arn to MediaConvert; the certificate stays in ACM when the association is removed.
+AWS::MediaConvert::JobTemplate	FREE	(a) SettingsJson with Queue, Priority and acceleration settings is the whole template; finished jobs do not live in it.
+AWS::MediaConvert::Preset	FREE	(a) SettingsJson carries all encoding settings of the preset, and jobs that used it are kept separately by the service.
+AWS::MediaConvert::Queue	FREE	(c) Holds only waiting and running transcoding jobs, and their output is written to S3; pricing and concurrency are declared.
+AWS::MediaLive::Channel	GUARD	Schedule actions such as input switches and ad markers are written with BatchUpdateSchedule and are deleted with the channel.
+AWS::MediaLive::ChannelPlacementGroup	FREE	(b) Associates existing Nodes of a cluster for channel placement; the nodes and the channels are separate resources.
+AWS::MediaLive::CloudWatchAlarmTemplate	FREE	(a) MetricName, Threshold, Period and the other alarm fields are the whole template; it stores no alarm history.
+AWS::MediaLive::CloudWatchAlarmTemplateGroup	FREE	(b) A named grouping only; alarm templates are separate and must be moved or deleted before the group can be deleted.
+AWS::MediaLive::EventBridgeRuleTemplate	FREE	(a) EventType and EventTargets define the rule template completely, and the target topics or log groups are separate.
+AWS::MediaLive::EventBridgeRuleTemplateGroup	FREE	(b) Only groups rule templates by Name; the templates are separate and must be moved or deleted before the group goes.
+AWS::MediaLive::Input	FREE	(a) Type, Sources, Destinations and Vpc describe how a source connects; live video passes through and only the endpoint changes.
+AWS::MediaLive::Multiplex	FREE	(a) MultiplexSettings and AvailabilityZones configure the live transport stream, and programs must be removed before a delete.
+AWS::MediaLive::Multiplexprogram	FREE	(a) MultiplexProgramSettings with bitrate and service descriptor is the whole program; its video comes live from a channel.
+AWS::MediaLive::Node	GUARD	On-premises hardware is enrolled to the node with a generated registration script, and it must be registered again for a new node.
+AWS::MediaLive::SignalMap	FREE	(c) MediaResourceMap is discovered again from DiscoveryEntryPointArn, and monitors are deployed again from the template groups.
+AWS::MediaPackage::Asset	FREE	(b) The VOD content is ingested from the S3 manifest at SourceArn, which survives; a new asset ingests the same source again.
+AWS::MediaPackage::Channel	GUARD	The service generates the ingest URLs with Username and Password for upstream encoders, and a new channel gets other credentials.
+AWS::MediaPackage::OriginEndpoint	GUARD	With StartoverWindowSeconds it keeps up to 14 days of recorded live content for catch-up viewing, which a new endpoint does not have.
+AWS::MediaPackage::PackagingConfiguration	FREE	(a) The HLS, DASH, CMAF or MSS package settings are the whole configuration; VOD assets belong to the packaging group.
+AWS::MediaPackage::PackagingGroup	GUARD	VOD assets are commonly ingested into the group through CreateAsset by a workflow, and a new group starts without them.
+AWS::MediaPackageV2::Channel	GUARD	Origin endpoints and harvest jobs are commonly made under the channel by API, and its retained live content is gone after a delete.
+AWS::MediaPackageV2::ChannelGroup	GUARD	Channels and origin endpoints live inside the group and are commonly created by API or console; a new group starts empty.
+AWS::MediaPackageV2::ChannelPolicy	FREE	(a) Policy is the complete resource policy document attached to one channel, and the channel is untouched by its delete.
+AWS::MediaPackageV2::OriginEndpoint	GUARD	StartoverWindowSeconds keeps recorded live content for time-shifted viewing in the endpoint, and it cannot be ingested again.
+AWS::MediaPackageV2::OriginEndpointPolicy	FREE	(a) Policy and CdnAuthConfiguration are the whole resource; the endpoint and its CDN secrets live elsewhere.
+AWS::MediaStore::Container	GUARD	The container stores objects uploaded at run time, and a replacement container starts empty.
+AWS::MediaTailor::Channel	GUARD	The channel holds its program schedule, and programs are routinely added through the API by scheduling automation.
+AWS::MediaTailor::ChannelPolicy	FREE	(a) The IAM Policy document on ChannelName is all this resource contains.
+AWS::MediaTailor::Function	FREE	(a) The function is only its declared request, output and executor configurations; it stores no results.
+AWS::MediaTailor::LiveSource	FREE	(b) HttpPackageConfigurations only point at live packages hosted on the origin behind the source location.
+AWS::MediaTailor::PlaybackConfiguration	FREE	(a) Ad server URL, content source and manifest settings are all declared; playback sessions are transient.
+AWS::MediaTailor::PrefetchSchedule	FREE	(a) Retrieval, Consumption and RecurringPrefetchConfiguration are fully declared; prefetched ads are only a cache.
+AWS::MediaTailor::Program	FREE	(a) ScheduleConfiguration, AdBreaks and AudienceMedia are declared, and the VOD or live source is a separate resource.
+AWS::MediaTailor::SourceLocation	GUARD	VOD and live sources live inside the source location and are commonly registered through the API as content is added.
+AWS::MediaTailor::VodSource	FREE	(b) HttpPackageConfigurations only point at packaged video on the origin, which survives the delete.
+AWS::NeptuneGraph::PrivateGraphEndpoint	FREE	(b) It is a VPC endpoint to the graph in GraphIdentifier; the graph data survives its delete.
+AWS::NetworkFirewall::ContainerAssociation	FREE	(c) The resolved container addresses are derived from the ECS or EKS clusters it monitors and are resolved again.
+AWS::NetworkFirewall::Firewall	GUARD	With EnabledAnalysisTypes it keeps traffic analysis data and reports, and NatGatewayCreateMappings may own NAT gateways whose public IPs are lost.
+AWS::NetworkFirewall::TLSInspectionConfiguration	FREE	(a) The inspection scopes and certificate ARNs are declared; the certificates themselves stay in ACM.
+AWS::NetworkFirewall::VpcEndpointAssociation	FREE	(b) It adds one firewall endpoint in SubnetMapping for FirewallArn; the firewall and VPC survive.
+AWS::NetworkFlowMonitor::Monitor	FREE	(c) It selects LocalResources and RemoteResources to watch; its measurements are published as CloudWatch metrics.
+AWS::NetworkFlowMonitor::PerformanceMonitor	FREE	(a) MonitorName, ScopeArn and Targets are the whole definition; measurements are derived from the traffic of those targets.
+AWS::NetworkFlowMonitor::Scope	GUARD	The scope is the container for flow data, workload insights and monitors, which can be created outside the template.
+AWS::NetworkManager::ConnectAttachment	FREE	(b) It attaches a GRE or tunnel-less Connect layer over TransportAttachmentId to the core network; both survive.
+AWS::NetworkManager::ConnectPeer	FREE	(a) PeerAddress, BgpOptions and InsideCidrBlocks define the peer; BGP sessions and learned routes are transient.
+AWS::NetworkManager::Connection	FREE	(b) It only links DeviceId to ConnectedDeviceId in the global network, and both devices survive.
+AWS::NetworkManager::ContextStore	GUARD	It stores network context shared with firewall vendors, and the template carries only the global network and description.
+AWS::NetworkManager::ContextStoreAssociation	FREE	(b) It only associates a transit gateway with a context store, and both survive the delete.
+AWS::NetworkManager::CoreNetwork	GUARD	Attachments and peerings from other stacks or accounts live in the core network, along with its policy version history.
+AWS::NetworkManager::CoreNetworkPrefixListAssociation	FREE	(b) It only gives a prefix list an alias in the core network; the prefix list entries stay in EC2.
+AWS::NetworkManager::CustomerGatewayAssociation	FREE	(b) It only ties a customer gateway to a device and optional link, all of which survive.
+AWS::NetworkManager::Device	FREE	(a) A device is an inventory record made of Location, Model, Vendor, SerialNumber and SiteId from the template.
+AWS::NetworkManager::DirectConnectGatewayAttachment	FREE	(b) It attaches an existing Direct Connect gateway to the core network; the gateway and its virtual interfaces survive.
+AWS::NetworkManager::Link	FREE	(a) A link is a record of Bandwidth, Provider and Type for a site, all declared in the template.
+AWS::NetworkManager::LinkAssociation	FREE	(b) It only pairs DeviceId with LinkId, and both the device and the link survive.
+AWS::NetworkManager::Site	FREE	(a) A site is a record of Location and Description; devices and links are separate objects that only refer to it.
+AWS::NetworkManager::SiteToSiteVpnAttachment	FREE	(b) It attaches the VPN in VpnConnectionArn to the core network; the VPN tunnels and keys stay in EC2.
+AWS::NetworkManager::SseConnect	GUARD	PartnerLinkStatus reflects onboarding done with the SSE vendor outside the template, which a new connect may have to repeat.
+AWS::NetworkManager::SseConnectTransitGatewayAttachment	FREE	(b) It only attaches TransitGatewayArn to an SSE connect, and both survive the delete.
+AWS::NetworkManager::TransitGatewayPeering	FREE	(b) It peers an existing transit gateway with the core network; route tables stay on the transit gateway.
+AWS::NetworkManager::TransitGatewayRegistration	FREE	(b) It only registers a transit gateway in a global network; deregistering leaves the gateway untouched.
+AWS::NetworkManager::TransitGatewayRouteTableAttachment	FREE	(b) It attaches an existing transit gateway route table through PeeringId; the table and its routes survive.
+AWS::NetworkManager::VpcAttachment	FREE	(b) It attaches the VPC in VpcArn through SubnetArns to the core network; the VPC survives.
+AWS::NetworkMonitor::Monitor	GUARD	Probes live inside the monitor and can be added by console or API; deleting the monitor removes them.
+AWS::NetworkMonitor::Probe	FREE	(c) SourceArn, Destination and Protocol are declared, and latency and packet loss are written to CloudWatch metrics.
+AWS::NetworkSecurityManager::Deployment	FREE	(b) It only connects the policies in AssociatedPolicyList with the scopes in AssociatedScopeList, which survive.
+AWS::NetworkSecurityManager::Policy	FREE	(a) PolicyConfiguration, Priority and the associated template and rule list are the whole policy.
+AWS::NetworkSecurityManager::Rule	FREE	(a) The rule is its RuleType and Configuration, both declared in the template.
+AWS::NetworkSecurityManager::Scope	FREE	(a) ScopeConfiguration is the declared selection of what policies apply to; it holds no resources itself.
+AWS::NetworkSecurityManager::Template	FREE	(a) It is a named grouping of rules through AssociatedRuleList; the rules are separate resources.
+AWS::NimbleStudio::Studio	GUARD	Launch profiles, streaming sessions, studio components and members live in the studio and are managed by its users.
+AWS::Notifications::ChannelAssociation	FREE	(b) It only links a channel Arn to a notification configuration, and both survive the delete.
+AWS::Notifications::EventRule	FREE	(a) EventPattern, EventType, Source and Regions are the whole rule; the managed EventBridge rules are regenerated.
+AWS::Notifications::ManagedNotificationAccountContactAssociation	FREE	(b) It only subscribes an account contact to a managed notification configuration; the contact survives.
+AWS::Notifications::ManagedNotificationAdditionalChannelAssociation	FREE	(b) It only links ChannelArn to a managed notification configuration, and both survive.
+AWS::Notifications::NotificationConfiguration	GUARD	Past notification events belong to the configuration, and it is not established that they stay readable after its delete.
+AWS::Notifications::NotificationHub	GUARD	The hub Region is where notification history is stored, and deregistering it may lose that history.
+AWS::Notifications::OrganizationalUnitAssociation	FREE	(b) It only applies a notification configuration to an organizational unit, and both survive.
+AWS::NotificationsContacts::EmailContact	GUARD	The mailbox owner activates the contact by a code sent by email; a new contact starts inactive until that is repeated.
+AWS::NovaAct::WorkflowDefinition	GUARD	Workflow runs, sessions and acts are recorded under the definition at run time and are not in the template.
+AWS::ODB::CloudExadataInfrastructure	GUARD	Exadata VM clusters and their Oracle databases live on this infrastructure and are commonly created outside the template.
+AWS::ODB::OdbNetwork	GUARD	VM clusters live in the network and its OCI VCN can be configured in OCI; DeleteAssociatedResources can remove those objects.
+AWS::ODB::OdbPeeringConnection	FREE	(b) It only peers OdbNetworkId with the VPC in PeerNetworkId, and both networks survive.
+AWS::OSIS::PipelineEndpoint	FREE	(b) It is a VPC endpoint to the pipeline in PipelineArn; the pipeline and its buffer survive.
+AWS::Oam::Link	FREE	(b) It only links the source account to SinkIdentifier; the telemetry stays in the source account.
+AWS::Oam::Sink	FREE	(b) It is an attachment point with a declared Policy; telemetry and links belong to source accounts, and links block the delete.
+AWS::ObservabilityAdmin::Connector	FREE	(c) It collects telemetry from another cloud and writes it to CloudWatch, which keeps the collected data.
+AWS::ObservabilityAdmin::OrganizationCentralizationRule	FREE	(a) Rule declares sources and destination; log copies already centralized stay in the destination log groups.
+AWS::ObservabilityAdmin::OrganizationTelemetryRule	FREE	(a) Rule declares which telemetry to enable across the organization; the logs go to their own destinations.
+AWS::ObservabilityAdmin::S3TableIntegration	GUARD	Deleting the integration may also remove its associated telemetry data in S3 Tables, which the template cannot restore.
+AWS::ObservabilityAdmin::TelemetryEnrichment	FREE	(a) It is an account switch with only Scope; it adds resource tags to metrics and stores nothing.
+AWS::ObservabilityAdmin::TelemetryPipelines	FREE	(c) Configuration defines sources, processors and sinks; telemetry only passes through to the declared destination.
+AWS::ObservabilityAdmin::TelemetryRule	FREE	(a) Rule declares resource type, telemetry type and criteria; collected logs live in their own log groups.
+AWS::Omics::Configuration	FREE	(a) RunConfigurations holds the declared networking settings for runs, and the runs are separate objects.
+AWS::Omics::RunCache	FREE	(c) It holds only reusable cached task outputs, kept in CacheS3Location; a new cache is refilled by later runs.
+AWS::OpenSearch::DataSource	FREE	(b) It only connects the domain to the source in DataSourceType, such as S3 through Glue; that data survives.
+AWS::OpenSearchServerless::CollectionGroup	FREE	(b) It groups separate collections under shared CapacityLimits; the documents belong to the collections.
+AWS::OpenSearchServerless::SecurityConfig	FREE	(a) SamlOptions, IamFederationOptions and IamIdentityCenterOptions are the whole sign-in configuration.
+AWS::OpenSearchServerless::VpcEndpoint	FREE	(b) It is an interface endpoint in VpcId to OpenSearch Serverless; the collections survive its delete.
+AWS::OpenSearchService::Application	GUARD	Users create workspaces, dashboards and saved queries in the OpenSearch UI application, and these are not in the template.
+AWS::OpenSearchService::ReplicationPeer	GUARD	Switchover and failover change the roles outside CloudFormation; recreating it makes DomainName primary again.
+AWS::Organizations::OrganizationalUnit	GUARD	Member accounts and child OUs are commonly moved into the OU outside the template and are not carried to a new OU.
+AWS::Organizations::Policy	FREE	(a) Content and TargetIds declare the policy document and its attachments; it holds nothing else.
+AWS::Outposts::Outpost	GUARD	The Outpost represents ordered physical hardware with its capacity and workloads, which a new Outpost does not receive.
+AWS::Outposts::Site	FREE	(a) A site is a record of OperatingAddress, ShippingAddress, Notes and RackPhysicalProperties from the template.
+AWS::PCAConnectorAD::Connector	GUARD	Certificate templates and their access entries live in the connector and are commonly created in the console.
+AWS::PCAConnectorAD::DirectoryRegistration	FREE	(b) It only authorizes Private CA to talk to the directory in DirectoryId, which survives.
+AWS::PCAConnectorAD::ServicePrincipalName	FREE	(b) It ties ConnectorArn to a directory registration by an SPN that the service writes again.
+AWS::PCAConnectorAD::Template	FREE	(a) Definition is the whole certificate template; certificates already issued come from the CA and remain with their holders.
+AWS::PCAConnectorAD::TemplateGroupAccessControlEntry	FREE	(a) AccessRights for one GroupSecurityIdentifier on a template are the whole entry.
+AWS::PCAConnectorSCEP::Challenge	GUARD	The service generates the challenge password that SCEP clients use; a new challenge has a different one.
+AWS::PCAConnectorSCEP::Connector	GUARD	Challenge passwords generated for the connector live in it and can be made by API; enrolled device profiles depend on them.
+AWS::PCS::ComputeNodeGroup	FREE	(c) Its EC2 nodes are launched from the declared AmiId, launch template and scaling settings; running jobs are in-flight work.
+AWS::PCS::Queue	FREE	(c) The queue maps to compute node groups and holds only pending and running Slurm jobs, which are in-flight work.
+AWS::PI::PerfReports	GUARD	The generated analysis report is the content, and its source metrics may have passed retention when it is run again.
+AWS::Panorama::ApplicationInstance	FREE	(a) ManifestPayload and ManifestOverridesPayload define what is deployed to the device; packages are separate resources.
+AWS::Panorama::Package	GUARD	Package versions are registered into the package by the Panorama tooling, outside the template.
+AWS::Panorama::PackageVersion	GUARD	It registers an immutable version from assets uploaded to the package storage, which may have changed since.
+AWS::PaymentCryptography::Alias	FREE	(b) AliasName only points at KeyArn; the payment key and its material survive the delete.
+AWS::Personalize::Campaign	FREE	(b) It serves the trained model in SolutionVersionArn, which is a separate object and survives.
+AWS::Personalize::Dataset	GUARD	The dataset holds imported training data and records streamed in at run time, which a new dataset does not have.
+AWS::Personalize::DatasetGroup	GUARD	The group contains datasets, solutions, filters and trackers that are commonly created by API outside the template.
+AWS::Personalize::EventTracker	FREE	(b) It is an ingestion point for DatasetGroupArn; recorded events stay in the interactions dataset after its delete.
+AWS::Personalize::Filter	FREE	(a) FilterExpression on DatasetGroupArn is the whole filter; it stores no items or users itself.
+AWS::Personalize::MetricAttribution	FREE	(c) Metrics declares the calculations, and results are written to CloudWatch and the S3 path in MetricsOutputConfig.
+AWS::Personalize::Recommender	GUARD	It holds the model trained for the use case recipe; a new recommender trains again on the current data.
+AWS::Personalize::Schema	FREE	(a) The Avro JSON in the Schema property is all the resource contains; datasets only refer to it.
+AWS::Personalize::Solution	GUARD	Trained solution versions live in the solution, made by automatic or API training, and go away with it.
+AWS::Pinpoint::ADMChannel	FREE	(a) ClientId and ClientSecret for Amazon Device Messaging are supplied by the template.
+AWS::Pinpoint::APNSChannel	FREE	(a) The APNs Certificate and PrivateKey or TokenKey are supplied by the template, not generated by Pinpoint.
+AWS::Pinpoint::APNSSandboxChannel	FREE	(a) The sandbox credentials, BundleId and TeamId are all template inputs; device endpoints belong to the app.
+AWS::Pinpoint::APNSVoipChannel	FREE	(a) The VoIP push Certificate or TokenKey and its ids are template inputs, and the channel stores no messages.
+AWS::Pinpoint::APNSVoipSandboxChannel	FREE	(a) It holds only the VoIP sandbox authentication settings that the template declares for ApplicationId.
+AWS::Pinpoint::App	GUARD	Endpoints, imported segments, campaigns, journeys and analytics live in the app, and most are created at run time.
+AWS::Pinpoint::ApplicationSettings	FREE	(a) QuietTime, Limits and CampaignHook are the default settings of the app and are all declared.
+AWS::Pinpoint::BaiduChannel	FREE	(a) ApiKey and SecretKey for Baidu Cloud Push come from the template and are the whole channel.
+AWS::Pinpoint::Campaign	GUARD	Campaign activities, delivery results and earlier campaign versions are kept under the campaign.
+AWS::Pinpoint::EmailChannel	FREE	(a) FromAddress, Identity and ConfigurationSet are declared; the verified identity is a separate SES resource.
+AWS::Pinpoint::EmailTemplate	FREE	(a) Subject, HtmlPart, TextPart and DefaultSubstitutions are the full content of the email template.
+AWS::Pinpoint::EventStream	FREE	(b) It only points app events at DestinationStreamArn; the Kinesis stream keeps the delivered events.
+AWS::Pinpoint::GCMChannel	FREE	(a) ApiKey or ServiceJson for Firebase Cloud Messaging is supplied by the template.
+AWS::Pinpoint::InAppTemplate	FREE	(a) Content, Layout and CustomConfig are the full content of the in-app message template.
+AWS::Pinpoint::PushTemplate	FREE	(a) The Default, APNS, GCM, ADM and Baidu message bodies are all declared in the template.
+AWS::Pinpoint::SMSChannel	FREE	(a) SenderId, ShortCode and Enabled are settings; the short code itself belongs to the account.
+AWS::Pinpoint::Segment	FREE	(a) Dimensions and SegmentGroups declare the selection criteria; matching endpoints are stored in the app.
+AWS::Pinpoint::SmsTemplate	FREE	(a) Body and DefaultSubstitutions are the full content of the SMS message template.
+AWS::Pinpoint::VoiceChannel	FREE	(a) Enabled is its only setting for ApplicationId; it is a switch and stores nothing.
+AWS::PinpointEmail::ConfigurationSet	FREE	(a) Sending, tracking, reputation and delivery options are all declared; sending metrics go to CloudWatch.
+AWS::PinpointEmail::ConfigurationSetEventDestination	FREE	(b) It only routes email events to SNS, Firehose, CloudWatch or Pinpoint targets, which keep what they received.
+AWS::PinpointEmail::DedicatedIpPool	GUARD	Dedicated IPs are assigned to the pool by API or console, and the template does not carry those assignments.
+AWS::PinpointEmail::Identity	GUARD	Verification and the service-issued DKIM tokens are not in the template, and a new identity must be verified again.
+AWS::Polly::Lexicon	FREE	(a) The PLS document in Content is the whole lexicon, and the counts are derived from it.
+AWS::PricingPlanManager::Subscription	GUARD	Activation can need an approval outside the template, and a deleted subscription is only cancelled at the period end.
+AWS::Proton::EnvironmentTemplate	GUARD	Template versions are registered into it from S3 bundles by API or repository sync, outside the template.
+AWS::Proton::ServiceTemplate	GUARD	Service template versions are registered and published by API or repository sync and live only in this resource.
+AWS::QBusiness::DataAccessor	FREE	(a) Principal and ActionConfigurations are the access grant for the ISV; the indexed data stays in the application.
+AWS::QBusiness::DataSource	FREE	(c) Documents it adds to the index are copies crawled from the external source, and a new sync loads them again.
+AWS::QBusiness::Permission	FREE	(a) StatementId, Actions, Principal and Conditions are the whole policy statement on the application.
+AWS::QBusiness::Plugin	FREE	(a) ServerUrl, AuthConfiguration and CustomPluginConfiguration define it; its credentials are in Secrets Manager.
+AWS::QBusiness::Retriever	FREE	(b) Configuration only points at a native index or a Kendra index, and the index documents survive.
+AWS::QBusiness::WebExperience	FREE	(a) Title, WelcomeMessage, Origins and customization are declared; user conversations belong to the application.
+AWS::QLDB::Stream	FREE	(c) It delivers journal revisions to the stream in KinesisConfiguration; the ledger keeps the journal.
+AWS::QuickSight::Account	GUARD	Unsubscribing deletes all users, datasets, analyses and dashboards in the QuickSight account.
+AWS::QuickSight::ActionConnector	FREE	(a) Type, AuthenticationConfig and VpcConnectionArn define the connection to an external service that keeps its own data.
+AWS::QuickSight::Agent	GUARD	Users chat with the agent at run time, and it is not established that their conversations survive its delete.
+AWS::QuickSight::Analysis	GUARD	Authors edit sheets and visuals of the analysis in the QuickSight console, and the template does not have that work.
+AWS::QuickSight::ApprovalPolicy	FREE	(a) Actions, AssetTypes, ApplicableTo and ApprovalGroups are the whole policy; open requests are in-flight work.
+AWS::QuickSight::Assignment	FREE	(b) It only attaches PolicyArn to the users and groups in Identities, which all survive.
+AWS::QuickSight::Brand	FREE	(a) BrandDefinition declares the colors and logo sources, so every brand version comes from the template.
+AWS::QuickSight::CustomPermissions	FREE	(a) Capabilities is the whole permissions profile; the users it applies to are separate objects.
+AWS::QuickSight::Customization	FREE	(a) DefaultTheme for a Namespace is its only setting, and the theme is a separate resource.
+AWS::QuickSight::DLPSetting	FREE	(a) Name, Enabled, ProviderConfig and ProviderOutageAction are the whole DLP setting; it stores no scanned content.
+AWS::QuickSight::Dashboard	GUARD	Readers keep bookmarks, threshold alerts and email report schedules on the dashboard, and SourceEntity copies a template that can change.
+AWS::QuickSight::DataSet	GUARD	Incremental refresh can leave SPICE rows that the source no longer has, and refresh schedules are often added in the console.
+AWS::QuickSight::DataSource	FREE	(b) It only holds the connection parameters and declared Credentials for an external database; the data stays in that database.
+AWS::QuickSight::Flow	GUARD	Users publish, share and run the flow in the console; its publish state and run history are not in FlowDefinition.
+AWS::QuickSight::Folder	GUARD	Users place dashboards, analyses and subfolders in the shared folder in the console, and that arrangement is not in the template.
+AWS::QuickSight::Group	GUARD	User memberships are added through CreateGroupMembership or identity sync; the type has no member property, so a new group is empty.
+AWS::QuickSight::KnowledgeBase	GUARD	It holds an index of ingested documents (DocumentCount, KnowledgeBaseSizeBytes); it is not clear that all of it can be rebuilt from DataSourceArn.
+AWS::QuickSight::LimitsProfile	GUARD	The users or groups given this profile are not in its properties, so their assignments may be lost with the old ProfileId.
+AWS::QuickSight::OAuthClientApplication	FREE	(a) ClientId, ClientSecret, scopes and endpoint URLs are all supplied by the template; the identity provider keeps the real client.
+AWS::QuickSight::RefreshSchedule	FREE	(a) The Schedule property is the full timing and refresh type; the ingested rows live in the dataset, not in the schedule.
+AWS::QuickSight::Space	GUARD	Users upload files and add resources to the space at run time, and those uploads are not listed in the template Resources.
+AWS::QuickSight::Template	GUARD	SourceEntity snapshots an analysis at creation time; recreating it captures the current analysis, not the content of the old versions.
+AWS::QuickSight::Theme	FREE	(a) Configuration and BaseThemeId fully describe the colors and layout; dashboards only refer to the theme.
+AWS::QuickSight::Topic	GUARD	Authors add reviewed answers and tune the topic from user questions in the console; those answers are not in the DataSets property.
+AWS::QuickSight::TopicV2	GUARD	Authors refine the topic in the console and may store verified answers in it, which the declared DataSets and relations do not carry.
+AWS::QuickSight::VPCConnection	FREE	(a) Subnets, security groups, DNS resolvers and role are all declared; the network interfaces it makes carry no data.
+AWS::RAM::Permission	FREE	(a) PolicyTemplate and ResourceType are the entire permission, and any change to either is declared in the template.
+AWS::RAM::PermissionAssociation	FREE	(b) It only links a RAM permission to a resource share; both the permission and the share survive its delete.
+AWS::RAM::PrincipalAssociation	FREE	(b) It only links a principal to a resource share; the account and the share both survive, and a new link sends a new invitation.
+AWS::RAM::ResourceAssociation	FREE	(b) It only links ResourceArn to a resource share; the shared resource itself is not touched by the delete.
+AWS::RAM::ResourceShare	GUARD	Principals and resources are often associated through the RAM API, and external accounts must accept the invitation to a new share by hand.
+AWS::RAM::SourceAssociation	FREE	(b) It only links a source account (SourceId) to a resource share; the account and the share survive its delete.
+AWS::RDS::CustomDBEngineVersion	GUARD	It is an immutable engine build taken from S3 installation files and an AMI that may have changed or been removed since it was built.
+AWS::RDS::DBClusterEndpoint	FREE	(b) It is a DNS endpoint that routes to StaticMembers or ExcludedMembers; the Aurora cluster and its data survive.
+AWS::RDS::DBSecurityGroup	FREE	(a) DBSecurityGroupIngress and GroupDescription are the full access rule set of this retired EC2-Classic group.
+AWS::RDS::DBShardGroup	GUARD	Aurora Limitless sharded table rows live in the shard group, so deleting it destroys database data.
+AWS::RDS::Deployment	GUARD	The green environment can hold schema changes and validation work done before switchover, and the switchover record is also lost.
+AWS::RDS::Integration	FREE	(b) It only replicates from SourceArn to TargetArn; rows already copied stay in the target warehouse and the source is untouched.
+AWS::RUM::AppMonitor	GUARD	It collects page load, error and session events from real users, and that telemetry cannot be collected again after a delete.
+AWS::Redshift::ClusterSecurityGroup	FREE	(a) It has only a Description, and its rules are declared as separate ClusterSecurityGroupIngress resources for non-VPC clusters.
+AWS::Redshift::ClusterSecurityGroupIngress	FREE	(a) One inbound rule fully described by CIDRIP or the EC2 security group name and owner.
+AWS::Redshift::EndpointAccess	FREE	(b) It is a managed VPC endpoint that points at ClusterIdentifier; the cluster and its data survive the delete.
+AWS::Redshift::EndpointAuthorization	FREE	(a) Account, VpcIds and ClusterIdentifier are the whole grant; the cluster is not changed when the grant is revoked.
+AWS::Redshift::Integration	FREE	(b) It only feeds data from SourceArn to TargetArn; replicated rows already in the warehouse remain after the delete.
+AWS::Redshift::QEV2IdcApplication	GUARD	Users and groups are assigned to its managed Identity Center application outside the template, and those assignments go with it.
+AWS::Redshift::RedshiftIdcApplication	GUARD	Users and groups are assigned to the managed Identity Center application outside the template, and those assignments go with it.
+AWS::Redshift::SnapshotCopyGrant	FREE	(b) It only lets Redshift use the key in KmsKeyId for copied snapshots; the KMS key and the snapshots are separate.
+AWS::Redshift::SnapshotSchedule	FREE	(a) ScheduleDefinitions is the whole schedule; the snapshots it triggered belong to the cluster and are kept.
+AWS::Redshift::UsageLimit	FREE	(a) FeatureType, LimitType, Amount, Period and BreachAction are the whole limit; usage is measured on the cluster.
+AWS::RefactorSpaces::Application	FREE	(b) It is a proxy that routes to services; AWS refuses the delete while services or routes exist, and the backends are separate.
+AWS::RefactorSpaces::Environment	FREE	(b) It is a network fabric around applications; AWS refuses the delete until its applications are gone, so none are destroyed.
+AWS::RefactorSpaces::Route	FREE	(a) UriPathRoute, RouteType and ServiceIdentifier are the full routing rule; the target service survives.
+AWS::RefactorSpaces::Service	FREE	(b) It only points at a LambdaEndpoint or UrlEndpoint; the function or server behind it survives.
+AWS::Rekognition::Dataset	GUARD	Training images are added and labeled through UpdateDatasetEntries or the console; the template has only DatasetType and ProjectArn.
+AWS::Rekognition::Project	GUARD	The project holds datasets and trained model versions that are made by the API and are not in the template.
+AWS::Rekognition::StreamProcessor	FREE	(a) Settings, input stream and role are all declared; results go to the Kinesis data stream or the S3 destination.
+AWS::ResilienceHub::App	GUARD	Resiliency assessments, scores and recommendations accumulate in the app and are deleted together with it.
+AWS::ResilienceHubV2::Policy	FREE	(a) AvailabilitySlo, MultiAz, MultiRegion and DataRecovery are the whole policy; services only refer to it.
+AWS::ResilienceHubV2::Service	GUARD	Assessment results, reports and discovered dependencies build up in the service at run time and are not in the template.
+AWS::ResilienceHubV2::ServiceFunction	GUARD	Resources mapped to the function (ResourceCount) have no template property, so the mapping would be lost.
+AWS::ResilienceHubV2::System	GUARD	User journeys and service memberships can be added to the system in the console and are not in its properties.
+AWS::ResilienceHubV2::UserJourney	FREE	(a) Name, Description, PolicyArn and SystemIdentifier are the entire user journey record.
+AWS::ResourceExplorer2::View	FREE	(a) Filters, IncludedProperties and Scope define the saved view; the searchable resource data lives in the index.
+AWS::ResourceGroups::Group	GUARD	Members can be added with the GroupResources API, for example to capacity reservation groups, and a new group would not have them.
+AWS::ResourceGroups::TagSyncTask	FREE	(a) Group, TagKey, TagValue and RoleArn are the full task; the tagged resources and the group are separate.
+AWS::RoboMaker::Fleet	FREE	(b) It is a named grouping with only Name and Tags; robots are separate resources that survive the delete.
+AWS::RoboMaker::Robot	FREE	(a) Architecture, Fleet and GreengrassGroupId are the whole registration; the device and Greengrass group are separate.
+AWS::RoboMaker::RobotApplication	GUARD	Published application versions hang off the application and can be made through the API; deleting it removes them.
+AWS::RoboMaker::RobotApplicationVersion	GUARD	It is an immutable snapshot of the application at publish time; a new version captures the current sources instead.
+AWS::RoboMaker::SimulationApplication	GUARD	Published simulation application versions belong to it and can be made through the API; deleting it removes them.
+AWS::RoboMaker::SimulationApplicationVersion	GUARD	It freezes the simulation application sources at publish time; a new version captures what the parent holds today.
+AWS::RolesAnywhere::Profile	FREE	(a) RoleArns, SessionPolicy, ManagedPolicyArns and AttributeMappings are the whole profile; sessions are temporary.
+AWS::Route53::HealthCheckSource	FREE	(a) HealthCheckSourceConfig lists the VPC, subnets and security groups used for probes, and nothing else is stored.
+AWS::Route53::HostedZone	GUARD	DNS records are often written by other tools such as external-dns, and the assigned name servers are delegated at the registrar.
+AWS::Route53::RecordSetProtection	FREE	(a) HostedZoneId, RecordName and RecordType are the whole lock; the protected record set survives its delete.
+AWS::Route53::TrafficPolicy	FREE	(a) Document is the complete immutable policy content and is written in the template.
+AWS::Route53::TrafficPolicyInstance	FREE	(c) The record sets it owns are derived from the traffic policy version, Name and TTL that the template declares.
+AWS::Route53GlobalResolver::AccessSource	FREE	(a) Cidr, Protocol, Segment and DnsViewId are the whole rule for which clients may query the DNS view.
+AWS::Route53GlobalResolver::AccessToken	GUARD	The service generates the token Value that clients are configured with, and a new token has a different secret.
+AWS::Route53GlobalResolver::CoreNetworkEndpoint	FREE	(b) It only connects the resolver to a Cloud WAN core network; both survive, and IpAddresses can be declared.
+AWS::Route53GlobalResolver::DnsView	GUARD	Access tokens, access sources and firewall rules live in the view and may be made outside the template; tokens cannot be recovered.
+AWS::Route53GlobalResolver::FirewallDomainList	GUARD	Threat feeds and automation commonly add domains to the list through its API, so the template Domains can be out of date.
+AWS::Route53GlobalResolver::FirewallRule	FREE	(a) Action, Priority, QType, block override and the domain list reference are the entire rule.
+AWS::Route53GlobalResolver::GlobalResolver	GUARD	Its assigned anycast IPv4Addresses and IPv6Addresses are configured in client networks and cannot be got back after a delete.
+AWS::Route53GlobalResolver::HostedZoneAssociation	FREE	(b) It only links HostedZoneId to a resolver resource; the private zone and its records survive.
+AWS::Route53Profiles::Profile	GUARD	Only Name is declared; resource associations and shares with other accounts can be added outside the template and are lost.
+AWS::Route53RecoveryControl::ControlPanel	GUARD	Routing controls and safety rules live in the panel and may be made outside the template, along with their live states.
+AWS::Route53RecoveryControl::RoutingControl	GUARD	Its On or Off state is set by operators on the cluster data plane during failover; a new control starts as Off.
+AWS::Route53RecoveryReadiness::Cell	FREE	(b) It only groups other cells by ARN and gives a readiness scope; the grouped resources survive.
+AWS::Route53RecoveryReadiness::ReadinessCheck	FREE	(c) Readiness status is recomputed about every minute from ResourceSetName, so a new check derives it again.
+AWS::Route53RecoveryReadiness::RecoveryGroup	FREE	(b) It only lists the ARNs of Cells that make up an application; the cells are separate resources.
+AWS::Route53RecoveryReadiness::ResourceSet	FREE	(b) Resources and ResourceSetType only list the ARNs to audit; the load balancers or databases survive.
+AWS::Route53Resolver::FirewallDomainList	GUARD	Automation commonly adds blocked domains through UpdateFirewallDomains, so the live list can differ from Domains.
+AWS::Route53Resolver::FirewallRuleGroup	GUARD	Rules can carry an automatic allowlist whose domain list the service fills at run time; it is unclear that a new group keeps it.
+AWS::Route53Resolver::OutpostResolver	FREE	(a) InstanceCount, PreferredInstanceType and OutpostArn are the whole setup; it only caches DNS answers.
+AWS::Route53Resolver::ResolverEndpoint	GUARD	On-premises DNS servers forward to the inbound endpoint IP addresses, which AWS picks when IpAddresses gives only subnets.
+AWS::S3::AccessGrantsInstance	GUARD	Access grants and locations are often made at run time, and its cross-account resource policy is set by API; none are in its properties.
+AWS::S3::StorageLens	GUARD	The dashboard keeps up to 15 months of metric history per configuration, and a new configuration starts with none.
+AWS::S3::StorageLensGroup	FREE	(a) Filter is the entire definition of the object grouping; the metrics belong to the Storage Lens dashboards.
+AWS::S3Files::AccessPoint	FREE	(b) It is an entry path with PosixUser and RootDirectory settings; the files stay in the file system.
+AWS::S3Files::MountTarget	FREE	(b) It is a network interface that exposes FileSystemId in one subnet; the file system and its files survive.
+AWS::S3ObjectLambda::AccessPoint	FREE	(b) It only points at a supporting access point and a Lambda function; the objects stay in the bucket.
+AWS::S3Outposts::Endpoint	FREE	(b) It is a network path from a subnet to S3 on the Outpost; buckets and objects are not part of it.
+AWS::S3Tables::StorageLens	GUARD	Collected metric history for table buckets is tied to the configuration, and a new configuration starts with none.
+AWS::SCN::DataIntegrationFlow	FREE	(a) Sources, Transformation and Target define the flow; the records it moves are stored in datasets or S3.
+AWS::SCN::Dataset	GUARD	It is a data lake table filled by integration flows and API events; deleting it destroys the stored records.
+AWS::SCN::Instance	GUARD	The instance holds the supply chain data lake, users, connections and planning data, all destroyed with it.
+AWS::SCN::Namespace	GUARD	Datasets with ingested records live in the namespace and can be made outside the template.
+AWS::SES::ConfigurationSet	GUARD	Event destinations and identity defaults set outside the template hang on the configuration set, and the delete drops them.
+AWS::SES::ContactList	GUARD	Contacts and their topic subscription or opt-out choices are written at run time and are deleted with the list.
+AWS::SES::DedicatedIpPool	GUARD	Dedicated IPs, with their warm-up and sending reputation, are assigned to the pool outside the template.
+AWS::SES::EmailIdentity	GUARD	Verified status and the Easy DKIM key made by SES are lost; a new identity must be verified again by DNS or email.
+AWS::SES::EmailIdentityCertificate	FREE	(b) It only links an ACM certificate to a sender address; the certificate and the identity both survive.
+AWS::SES::MailManagerAddonInstance	FREE	(b) It is an ARN handle for AddonSubscriptionId used in rule conditions; the subscription survives.
+AWS::SES::MailManagerAddonSubscription	FREE	(a) AddonName is the whole subscription, and creating it again accepts the same terms.
+AWS::SES::MailManagerAddressList	GUARD	Addresses are added through RegisterMemberToAddressList or import jobs; the template has only the list name.
+AWS::SES::MailManagerIngressPoint	FREE	(a) Traffic policy, rule set, network and auth settings are declared; accepted mail is passed on and not stored here.
+AWS::SES::MultiRegionEndpoint	FREE	(a) Details names the secondary region and is the whole routing setup; no messages are stored in the endpoint.
+AWS::SES::Tenant	GUARD	The tenant accumulates reputation findings, sending status and suppressed addresses at run time that a new one does not have.
+AWS::SMSVOICE::ConfigurationSet	FREE	(a) Default sender, protect configuration and EventDestinations are all declared; events go to separate destinations.
+AWS::SMSVOICE::OptOutList	GUARD	Phone numbers are added when recipients reply STOP; losing them means texting people who opted out.
+AWS::SMSVOICE::Registration	GUARD	Submitted form fields, versions and carrier approval status are held in the registration and not in the template.
+AWS::SMSVOICE::RegistrationAttachment	GUARD	It is a copy of a file taken from AttachmentUrl at creation time, and submitted registrations refer to its ID.
+AWS::SMSVOICE::ResourcePolicy	FREE	(a) PolicyDocument is the whole resource; the phone number, pool or opt-out list it covers survives.
+AWS::SMSVOICE::VerifiedDestinationNumber	GUARD	VERIFIED status needs a one-time code from the recipient, so a new resource goes back to PENDING.
+AWS::SNS::Topic	GUARD	Subscriptions are commonly made and confirmed outside the template, and a FIFO topic with ArchivePolicy stores messages.
+AWS::SSM::Association	FREE	(a) Document name, Targets, Parameters and schedule are the whole association; output goes to OutputLocation.
+AWS::SSM::CloudConnector	FREE	(b) It only points at an Azure tenant or GCP organization with a role; the external resources survive.
+AWS::SSM::OpsItem	GUARD	Operators add status changes, related items, runbook links and notes to the OpsItem while they work on it.
+AWS::SSM::ServiceSetting	FREE	(a) SettingId and SettingValue are the full setting; a delete only resets the value to the AWS default.
+AWS::SSMContacts::Contact	GUARD	Contact channels belong to the contact and need a code from the person to activate; deleting it also ends its engagements.
+AWS::SSMContacts::ContactChannel	GUARD	The channel is activated with a code sent to the person, so a new one must be activated again by hand.
+AWS::SSMContacts::Plan	FREE	(a) Stages and RotationIds are the whole escalation order; the contacts and rotations it names are separate.
+AWS::SSMIncidents::ResponsePlan	FREE	(a) IncidentTemplate, Actions and Engagements are declared; incidents and their timelines are separate records.
+AWS::SSMQuickSetup::ConfigurationManager	FREE	(a) ConfigurationDefinitions holds every type and parameter; StatusSummaries are derived from its deployments.
+AWS::SSMQuickSetup::LifecycleAutomation	GUARD	It runs a user-written Automation document on stack events, so a delete run may remove things the template does not show.
+AWS::SSO::Application	GUARD	Assignments, grants, access scopes and authentication methods are added through other APIs and are lost with the application.
+AWS::SSO::ApplicationAssignment	FREE	(b) It only links a user or group to ApplicationArn; the principal and the application both survive.
+AWS::SSO::InstanceAccessControlAttributeConfiguration	FREE	(a) AccessControlAttributes is the full ABAC mapping; user attributes stay in the identity store.
+AWS::SSO::PermissionSet	FREE	(a) Policies, boundary and session settings are all declared; AWS refuses the delete while account assignments remain.
+AWS::SageMaker::AIWorkloadConfig	FREE	(a) DatasetConfig and AIWorkloadConfigs are the whole benchmark setup; datasets and job results are stored elsewhere.
+AWS::SageMaker::Action	GUARD	Lineage associations to artifacts and contexts are added by jobs at run time and are not in the template.
+AWS::SageMaker::Algorithm	FREE	(a) TrainingSpecification and InferenceSpecification are the entire immutable record; the images stay in ECR.
+AWS::SageMaker::App	FREE	(c) It is a running compute session; notebooks and files are on the EFS or EBS storage of the domain or space.
+AWS::SageMaker::Artifact	GUARD	Lineage associations that link the artifact to jobs and models are recorded at run time and are not in the template.
+AWS::SageMaker::ClusterSchedulerConfig	FREE	(a) SchedulerConfig holds the priority classes and fair-share setting; the cluster and its tasks are separate.
+AWS::SageMaker::ComputeQuota	FREE	(a) ComputeQuotaConfig, ComputeQuotaTarget and ActivationState are the whole allocation rule for the cluster.
+AWS::SageMaker::Context	GUARD	Associations that group actions, artifacts and trials under the context are added at run time and are not in the template.
+AWS::SageMaker::DataQualityJobDefinition	FREE	(a) All job inputs, resources and baseline settings are declared and immutable; reports are written to S3.
+AWS::SageMaker::Device	FREE	(a) Device name, description and IoT thing name are the whole registration; the physical device is separate.
+AWS::SageMaker::DeviceFleet	GUARD	Devices are commonly registered to the fleet through RegisterDevices, and their registration is tied to the old fleet.
+AWS::SageMaker::Endpoint	FREE	(c) It is running compute built from EndpointConfigName; model artifacts and captured data are stored in S3.
+AWS::SageMaker::EndpointPolicy	FREE	(a) PolicyDocument is the whole resource; the endpoint named in EndpointArn survives its delete.
+AWS::SageMaker::Experiment	GUARD	Trials and runs recorded by training code belong to the experiment and are not in the template.
+AWS::SageMaker::ExperimentTrialComponent	GUARD	Parameters, metrics and artifacts logged by jobs are kept in the trial component and have no template property.
+AWS::SageMaker::Extension	FREE	(a) ExtensionName, ExtensionVersion and ConfigurationValues define the installed package; the cluster survives.
+AWS::SageMaker::FeatureGroup	GUARD	Applications write feature records into the online store at run time, and deleting the group destroys the online store.
+AWS::SageMaker::Hub	GUARD	A private hub holds models, notebooks and model references that users import through the API; none of them are in the template.
+AWS::SageMaker::HumanTaskUi	FREE	(a) The whole resource is the worker page in UiTemplate; labeling answers are written to S3 by the flow or job that uses it.
+AWS::SageMaker::Image	GUARD	The image holds numbered image versions, often added by a build pipeline or the console, and deleting it removes all of them.
+AWS::SageMaker::ImageVersion	GUARD	A published version pins the container digest that BaseImage had at creation; a mutable ECR tag gives different content on redeploy.
+AWS::SageMaker::InferenceExperiment	FREE	(c) Captured shadow traffic goes to S3 through DataStorageConfig and metrics go to CloudWatch; the endpoint and models are separate.
+AWS::SageMaker::InferenceRouter	FREE	(a) RoutingTargets is the whole router; the destination endpoints and inference components are separate resources that stay.
+AWS::SageMaker::MlflowApp	GUARD	Users log experiments, runs, metrics and registered models into the app at run time; only artifact files live in ArtifactStoreUri.
+AWS::SageMaker::MlflowTrackingServer	GUARD	The tracking server keeps experiments, runs, params and metrics in its own backend store, which is deleted with the server.
+AWS::SageMaker::ModelBiasJobDefinition	FREE	(a) A job definition holds only inputs, baseline, resources and schedule limits; bias reports go to S3 via ModelBiasJobOutputConfig.
+AWS::SageMaker::ModelCard	GUARD	Users edit Content and status in the console and each edit is kept as a card version; deleting the card drops that version history.
+AWS::SageMaker::ModelExplainabilityJobDefinition	FREE	(a) It is only the job setup; explainability reports are written to S3 through ModelExplainabilityJobOutputConfig.
+AWS::SageMaker::ModelPackage	GUARD	A registered model version carries approval status, metrics and a version number set by pipelines or reviewers after creation.
+AWS::SageMaker::ModelPackageGroup	GUARD	Training pipelines register model versions into the group at run time; the template only has its name, description and policy.
+AWS::SageMaker::ModelQualityJobDefinition	FREE	(a) It only declares the quality job inputs, baseline and resources; the reports land in S3 through ModelQualityJobOutputConfig.
+AWS::SageMaker::MonitoringSchedule	FREE	(c) MonitoringScheduleConfig is the schedule itself; each execution is a processing job that writes its violation report to S3.
+AWS::SageMaker::PartnerApp	GUARD	The partner application (Comet, Fiddler and similar) stores user projects, experiments and dashboards inside the app instance.
+AWS::SageMaker::Pipeline	GUARD	Pipeline executions, their step history and earlier pipeline versions belong to the pipeline and are deleted with it.
+AWS::SageMaker::ProcessingJob	FREE	(c) One-off compute: results go to S3 or Feature Store through ProcessingOutputConfig and logs go to CloudWatch Logs.
+AWS::SageMaker::Project	GUARD	The project provisions repositories and pipelines from its template provider, and users commit code and run builds in them.
+AWS::SageMaker::TrialComponent	GUARD	Training code logs parameters, metrics and artifacts to the trial component at run time, and those are deleted with it.
+AWS::SageMaker::UserProfile	GUARD	The profile owns a Studio user home, apps and private spaces; a new profile gets a new home directory with none of the user files.
+AWS::SageMaker::Workforce	FREE	(b) It links to CognitoConfig or OidcConfig; workers live in that identity provider, and delete is refused while work teams exist.
+AWS::SageMaker::Workteam	FREE	(b) MemberDefinitions only points at Cognito or OIDC groups; the workers and the labeling output in S3 are kept elsewhere.
+AWS::Scheduler::ScheduleGroup	GUARD	Deleting a group deletes every schedule in it, and applications commonly create schedules there through the API at run time.
+AWS::SecretsManager::SecretTargetAttachment	FREE	(b) It only adds connection details of TargetId to the secret; the secret with its password and the database both survive.
+AWS::SecurityAgent::AgentSpace	GUARD	The space contains pentests, code reviews, findings and uploaded artifacts that users create in it outside the template.
+AWS::SecurityAgent::Application	GUARD	User and group assignments sit on the IAM Identity Center application it creates, which is removed and made anew without them.
+AWS::SecurityAgent::Artifact	FREE	(a) The uploaded file is fully declared by ArtifactContent, ArtifactType and FileName, so a redeploy uploads the same file.
+AWS::SecurityAgent::Integration	GUARD	The provider installation comes from a one-time authorization in ProviderInput; the tokens the service holds cannot be replayed.
+AWS::SecurityAgent::Pentest	GUARD	Pentest job runs and their security findings accumulate under the pentest and are not in the template.
+AWS::SecurityAgent::PrivateConnection	FREE	(a) Mode and Certificate define a network path over VPC Lattice; it stores no data and the target system is separate.
+AWS::SecurityAgent::SecurityRequirementPack	FREE	(a) The pack is just the list declared in SecurityRequirements plus its name and status; findings are kept in the agent space.
+AWS::SecurityHub::ActionTarget	FREE	(a) A custom action is only Id, Name and Description; findings already sent to EventBridge with it are not affected.
+AWS::SecurityHub::Connector	FREE	(b) It links Security Hub to a cloud provider via AWSConfigConnectorArn; ingested findings are stored in Security Hub itself.
+AWS::SecurityHub::ConnectorV2	GUARD	Jira or ServiceNow connectors hold an authorization completed by hand after creation; a new connector must be authorized again.
+AWS::SecurityHub::DelegatedAdmin	GUARD	Removing the administrator disassociates the organization member accounts and drops central configuration enrolment.
+AWS::SecurityHub::PolicyAssociation	FREE	(b) It only attaches ConfigurationPolicyId to an account, OU or root; the policy and the target both survive its delete.
+AWS::SecurityHub::ProductSubscription	FREE	(b) It only lets the partner product in ProductArn send findings; findings already received stay in Security Hub.
+AWS::SecurityHub::SecurityControl	FREE	(a) It only sets custom Parameters for an AWS-defined control; delete puts the default values back and holds no findings.
+AWS::SecurityHub::Standard	GUARD	Disabling a standard archives its control findings and drops control enablement choices made in the console or API.
+AWS::SecurityLake::AwsLogSource	FREE	(c) It turns on collection for one source; logs already collected stay in the S3 buckets of the data lake.
+AWS::SecurityLake::Subscriber	FREE	(a) AccessTypes, Sources and SubscriberIdentity are the whole access grant; the log data stays in the data lake buckets.
+AWS::SecurityLake::SubscriberNotification	FREE	(c) It only sends new-object notices to an SQS queue or HTTPS endpoint; undelivered notices are transient and data stays in S3.
+AWS::ServerlessRepo::Application	GUARD	The application holds every published semantic version, and delete removes them all along with the sharing policy.
+AWS::ServiceCatalog::AcceptedPortfolioShare	FREE	(b) It is only the acceptance of the share for PortfolioId; the portfolio and its products stay in the owner account.
+AWS::ServiceCatalog::CloudFormationProvisionedProduct	GUARD	Terminating the provisioned product deletes its CloudFormation stack, including any databases or buckets launched by it.
+AWS::ServiceDiscovery::PrivateDnsNamespace	GUARD	Services and instances are registered in the namespace at run time, and its hosted zone can hold records made outside the template.
+AWS::ServiceDiscovery::PublicDnsNamespace	GUARD	The public hosted zone gets service-assigned name servers that the parent domain delegates to by hand; they cannot be got back.
+AWS::ServiceDiscovery::Service	GUARD	Instances and their custom attributes are registered at run time through RegisterInstance and are not in the template.
+AWS::Shield::Protection	FREE	(b) It attaches Shield Advanced to ResourceArn; the protected resource stays and attack history is kept at account level.
+AWS::Shield::ProtectionGroup	FREE	(b) It only groups existing protections by Pattern or Members; the protections and protected resources survive.
+AWS::Signer::ProfilePermission	FREE	(a) One policy statement made of Action, Principal and ProfileName; it stores nothing beyond those properties.
+AWS::Signer::SigningProfile	GUARD	Trust policies and code signing configs outside the stack trust its profile version ARN; a cancelled profile cannot be restored.
+AWS::SimSpaceWeaver::Simulation	GUARD	The running simulation holds live world state that is lost on delete unless someone took a snapshot to S3 first.
+AWS::StorageGateway::NFSFileShare	FREE	(b) Files are objects in the S3 bucket at LocationARN; a normal delete waits until cached writes have been uploaded.
+AWS::StorageGateway::SMBFileShare	FREE	(b) It exposes the S3 bucket at LocationARN over SMB; objects stay there and a normal delete waits for pending uploads.
+AWS::StorageGateway::Tape	GUARD	Backup software writes backup data to the virtual tape, and deleting the tape deletes that data.
+AWS::StorageGateway::TapePool	FREE	(a) It is a storage class and retention lock setting; the service refuses to delete a pool that still contains tapes.
+AWS::SupportApp::SlackChannelConfiguration	FREE	(a) Only notification choices and ChannelRoleArn for a Slack channel; cases stay in AWS Support and messages stay in Slack.
+AWS::SupportApp::SlackWorkspaceConfiguration	GUARD	It depends on a Slack workspace authorization made by hand in the console, which a redeploy of TeamId does not recreate.
+AWS::SupportAuthZ::SupportPermit	FREE	(a) Permit, SigningKeyInfo and SupportCaseDisplayId are the whole time-bounded grant; it stores no content of its own.
+AWS::SystemsManagerSAP::Application	FREE	(b) It registers an existing SAP system by Instances and Sid; the HANA database, its hosts and its backups survive.
+AWS::Textract::Adapter	GUARD	Adapter versions are trained outside the template from user documents and live in the adapter; delete destroys them.
+AWS::Timestream::ScheduledQuery	FREE	(c) Query results go to the table in TargetConfiguration and error reports to S3; only the schedule itself is deleted.
+AWS::Transcribe::CallAnalyticsCategory	FREE	(a) CategoryName, Rules and InputType are the whole category; analytics results are stored with the jobs or in S3.
+AWS::Transcribe::MedicalVocabulary	FREE	(b) It is built from the S3 table named by VocabularyFileUri, and that file survives and is read again on redeploy.
+AWS::Transcribe::Vocabulary	FREE	(a) Its terms come from Phrases or the S3 file in VocabularyFileUri; transcripts made with it are stored elsewhere.
+AWS::Transcribe::VocabularyFilter	FREE	(a) The word list is declared by Words or by the S3 file in VocabularyFilterFileUri; transcripts are stored elsewhere.
+AWS::Transfer::Agreement	FREE	(b) It ties a ServerId to a local and a partner profile with BaseDirectory; exchanged AS2 files stay in S3 or EFS.
+AWS::Transfer::Certificate	FREE	(a) An imported certificate: Certificate, CertificateChain and PrivateKey are all supplied by the template, none generated.
+AWS::Transfer::Profile	FREE	(b) It pairs As2Id with CertificateIds; the certificates are separate resources and the AS2 name is declared by the template.
+AWS::Transfer::Server	GUARD	It holds generated SSH host keys that clients pin, plus users and keys added through the API, and all go with the server.
+AWS::Transfer::User	FREE	(b) Files stay in the S3 bucket or EFS file system behind HomeDirectory, and SSH keys are declared in SshPublicKeys.
+AWS::Transfer::WebApp	GUARD	Users and groups are assigned in IAM Identity Center to the application it creates, and a new web app starts without them.
+AWS::Transfer::Workflow	FREE	(a) Steps and OnExceptionSteps are the whole workflow; it is immutable, and processed files and logs are stored elsewhere.
+AWS::Translate::ParallelData	FREE	(b) The example translations are imported from the S3 file in ParallelDataConfig, which survives and is imported again.
+AWS::Translate::Terminology	FREE	(a) The term file is supplied in full by TerminologyData in the template; translated output is stored elsewhere.
+AWS::VerifiedPermissions::IdentitySource	FREE	(b) Configuration only points at a Cognito user pool or OIDC issuer; users stay there and policies stay in the policy store.
+AWS::VerifiedPermissions::PolicyStoreAlias	FREE	(b) It is a name that points at PolicyStoreId; the policy store and its policies survive the alias delete.
+AWS::VerifiedPermissions::PolicyTemplate	GUARD	Applications create template-linked policies at run time, and deleting the template deletes all policies linked to it.
+AWS::VpcLattice::DomainVerification	FREE	(c) It holds only a derived check of DomainName ownership; the proof is a DNS TXT record that can be published again.
+AWS::VpcLattice::Listener	FREE	(a) Port, Protocol and DefaultAction plus routing rules are pure routing setup; target groups are separate and survive.
+AWS::VpcLattice::ResourceConfiguration	FREE	(b) ResourceConfigurationDefinition points at a database, IP or DNS name through a gateway; that target is not deleted.
+AWS::VpcLattice::ResourceGateway	FREE	(a) It is a network entry point set by SubnetIds and SecurityGroupIds; it carries traffic and stores no data.
+AWS::VpcLattice::Service	FREE	(a) Name, AuthType, CustomDomainName and CertificateArn define a routing front end; backends in target groups survive.
+AWS::VpcLattice::ServiceNetwork	FREE	(b) It only groups separate services and VPCs; the delete is refused while associations exist and the members survive.
+AWS::VpcLattice::TargetGroup	FREE	(b) Targets are only references to instances, IPs, functions or load balancers, all of which survive the group delete.
+AWS::WAF::ByteMatchSet	FREE	(a) ByteMatchTuples is the whole match condition; the set only stores search strings and which request part to inspect.
+AWS::WAF::IPSet	GUARD	IP addresses are commonly added to the classic set by automation through UpdateIPSet, so the live list differs from the template.
+AWS::WAF::Rule	FREE	(a) Predicates is the whole rule and only refers to separate match sets, which survive when the rule is deleted.
+AWS::WAF::SizeConstraintSet	FREE	(a) SizeConstraints is the whole condition: a request part, a comparison operator and a byte size.
+AWS::WAF::SqlInjectionMatchSet	FREE	(a) SqlInjectionMatchTuples only names request parts to inspect for SQL injection; nothing is written into it.
+AWS::WAF::WebACL	GUARD	Rules are commonly attached to a classic web ACL through the API with a change token, and the delete drops those activations.
+AWS::WAF::XssMatchSet	FREE	(a) XssMatchTuples only names request parts to inspect for cross-site scripting; nothing is written into it.
+AWS::WAFRegional::ByteMatchSet	FREE	(a) The regional match condition is fully given by ByteMatchTuples: target strings, position and request field.
+AWS::WAFRegional::GeoMatchSet	FREE	(a) GeoMatchConstraints is a declared list of country codes and is the whole content of the condition.
+AWS::WAFRegional::IPSet	GUARD	Block-list automation commonly inserts addresses into the regional set with UpdateIPSet; IPSetDescriptors would not have them.
+AWS::WAFRegional::RateBasedRule	FREE	(c) RateLimit, RateKey and MatchPredicates are declared; the currently blocked IPs are counters that build up again.
+AWS::WAFRegional::RegexPatternSet	FREE	(a) RegexPatternStrings is the whole set, a short hand-written pattern list; match sets that use it are separate.
+AWS::WAFRegional::Rule	FREE	(a) The regional rule is just its Predicates, which refer to separate match sets that survive the delete.
+AWS::WAFRegional::SizeConstraintSet	FREE	(a) The regional size condition is fully given by SizeConstraints: field to match, operator and size.
+AWS::WAFRegional::SqlInjectionMatchSet	FREE	(a) The regional condition is just SqlInjectionMatchTuples, a list of request fields and text transformations.
+AWS::WAFRegional::WebACL	GUARD	Rules are commonly attached to a classic web ACL through the API with a change token, and the delete drops those activations.
+AWS::WAFRegional::XssMatchSet	FREE	(a) The regional condition is just XssMatchTuples, a list of request fields and text transformations.
+AWS::WAFv2::IPSet	GUARD	Addresses are commonly added through UpdateIPSet by block-list automation and are not in the template.
+AWS::WAFv2::WebACL	GUARD	Firewall Manager and automation add rules to a web ACL outside the template, and the delete drops them with the protection they give.
+AWS::WellArchitected::AgentContext	FREE	(a) Title, ContextType and Content carry the full text of the context, so a redeploy writes the same text again.
+AWS::WellArchitected::AgentGoal	FREE	(a) The goal is only Title, Description and Pillars; recommendations belong to the agent profile, not to the goal.
+AWS::WellArchitected::AgentProfilePolicy	FREE	(b) It attaches the declared Policy document to ProfileArn; the profile and its recommendations survive.
+AWS::WellArchitected::Lens	FREE	(a) JSONString holds every pillar, question and choice of the lens; answers given with it are stored in workloads.
+AWS::WellArchitected::Profile	FREE	(a) ProfileQuestions carries all the profile answers in the template; workloads that use the profile are separate.
+AWS::WellArchitected::ReviewTemplate	GUARD	Users prefill lens answers and notes in the review template through the console or API; the template has no property for them.
+AWS::WellArchitected::Workload	GUARD	The workload holds review answers, notes, milestones and improvement plans entered by users, all deleted with it.
+AWS::Wickr::Network	GUARD	Users, security groups, bots and settings are added to the network in the admin console and are deleted with it.
+AWS::Wisdom::AIAgent	GUARD	Versions published from the console belong to the agent and go with it; the template only has the current Configuration.
+AWS::Wisdom::AIAgentVersion	GUARD	An immutable snapshot of the agent at publish time; a redeploy publishes the current agent configuration instead.
+AWS::Wisdom::AIGuardrail	GUARD	Guardrail versions published from the console belong to the guardrail and are deleted with it; only the draft is declared.
+AWS::Wisdom::AIGuardrailVersion	GUARD	An immutable snapshot of guardrail policies at publish time; a new version takes the policies the guardrail has today.
+AWS::Wisdom::AIPrompt	GUARD	Prompt versions published from the console belong to the prompt and are deleted with it; only the current text is declared.
+AWS::Wisdom::AIPromptVersion	GUARD	An immutable snapshot of the prompt text at publish time; a new version takes the text the prompt has today.
+AWS::Wisdom::Assistant	GUARD	The assistant contains sessions, AI agents, prompts and guardrails that admins and contacts create in it at run time.
+AWS::Wisdom::AssistantAssociation	FREE	(b) It only links AssistantId to a knowledge base; the assistant and the knowledge base content both survive.
+AWS::Wisdom::Content	GUARD	The document body comes from a one-time upload named by UploadId that expires, so the template cannot recreate the content.
+AWS::Wisdom::ContentAssociation	FREE	(b) It only links ContentId to an Amazon Connect step-by-step guide; the content and the guide both survive.
+AWS::Wisdom::KnowledgeBase	GUARD	Documents, quick responses and message templates are added to the knowledge base by users or sync and go with it.
+AWS::Wisdom::MessageTemplate	GUARD	Published versions and attachments added in the console belong to the message template and are deleted with it.
+AWS::Wisdom::MessageTemplateVersion	GUARD	An immutable snapshot of the message template at publish time; a redeploy publishes the current text, not the old one.
+AWS::Wisdom::QuickResponse	FREE	(a) Content, Channels, ShortcutKey and GroupingConfiguration declare the full reply text and who can see it.
+AWS::WorkSpaces::ConnectionAlias	GUARD	Its directory association and connection identifier for DNS failover are made outside the template and are not recreated.
+AWS::WorkSpaces::Directory	GUARD	Users WorkSpaces are launched in the registered directory outside the stack, and its registration code is handed to users.
+AWS::WorkSpaces::WorkspaceIpGroup	GUARD	IP rules are commonly added through AuthorizeIpRules or the console, so UserRules may miss live entries.
+AWS::WorkSpaces::WorkspacesPool	FREE	(c) Pool WorkSpaces are non-persistent and reset after each session; saved application settings are kept in S3.
+AWS::WorkSpacesThinClient::Environment	GUARD	Physical devices register to it with a service-generated ActivationCode; the new environment has a new code and no devices.
+AWS::WorkSpacesWeb::BrowserSettings	FREE	(a) BrowserPolicy and WebContentFilteringPolicy are the whole resource; it is only a policy associated with portals.
+AWS::WorkSpacesWeb::DataProtectionSettings	FREE	(a) InlineRedactionConfiguration is the whole content: redaction patterns that portals apply to sessions.
+AWS::WorkSpacesWeb::IdentityProvider	FREE	(b) IdentityProviderDetails points PortalArn at an external SAML or OIDC provider, where the users are kept.
+AWS::WorkSpacesWeb::IpAccessSettings	FREE	(a) IpRules is a declared portal access setting changed only as a whole; the portals that use it are separate.
+AWS::WorkSpacesWeb::Portal	GUARD	Users and groups are assigned to an IAM Identity Center portal by hand, and a new portal starts with no assignments.
+AWS::WorkSpacesWeb::SessionLogger	FREE	(c) EventFilter picks the session events and LogConfiguration sends them to an S3 bucket, where they stay.
+AWS::WorkspacesInstances::VolumeAssociation	GUARD	It attaches a storage volume to a running instance; replacing it detaches the volume while applications may be writing.
+AWS::WorkspacesInstances::WorkspaceInstance	GUARD	The managed EC2 instance has a root disk with user files and installed software that is deleted with it.
+AWS::XRay::TransactionSearchConfig	FREE	(c) It sets span indexing and routing for the account; spans already received stay in the CloudWatch Logs group.
+Alexa::ASK::Skill	GUARD	The skill ID ties to live store certification, user enablements, reviews and analytics that a new skill does not get.

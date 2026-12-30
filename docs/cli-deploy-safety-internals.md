@@ -457,13 +457,14 @@ immutable properties that make each one reachable — in
 [`docs/_generated/stateful-candidates.md`](_generated/stateful-candidates.md).
 Its `--check` also asks every registry type with a create-only property, in
 any tier and whether or not a signal fires, for a verdict: guarded, written
-off, or a line of `scripts/stateful-unreviewed-baseline.txt`, a list that only
-shrinks and may not hold a type a signal fires on (issue
-[#8241](https://github.com/go-to-k/cdkd/issues/8241)).
-The CLI checks the remaining types in a generated set. They require the
-same consent as a known stateful type, but the warning describes a possible
-loss. After classifying a type, run `vp run gen:unreviewed-safety` to remove
-it from that set.
+off, or a row of `scripts/stateful-replacement-verdicts.tsv` (issues
+[#8241](https://github.com/go-to-k/cdkd/issues/8241) and
+[#9802](https://github.com/go-to-k/cdkd/issues/9802)). A `FREE` row is
+replaced without a flag. A `GUARD` row requires the same consent as a known
+stateful type, but the warning describes a possible loss. No type is left
+undecided: a type AWS adds fails the check until it has a verdict. After
+editing the file, run `vp run gen:unreviewed-safety` to update the set the CLI
+reads.
 
 The rest are hand-curated, because no lower bound can see a delete that
 destroys data with **no opt-in at all**: `AWS::S3Tables::TableBucket` and
