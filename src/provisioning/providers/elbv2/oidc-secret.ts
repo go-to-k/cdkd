@@ -29,6 +29,20 @@ export function withoutOidcSecretMembers<T>(action: T): T {
   return { ...action, AuthenticateOidcConfig: rest };
 }
 
+/**
+ * AWS refuses an update whose OIDC action names neither secret member. CloudFormation keeps the
+ * stored secret there, and AWS refuses the flag where it stores none.
+ */
+export function keepingStoredOidcSecret<T>(action: T): T {
+  if (!isBag(action)) return action;
+  const oidc = action['AuthenticateOidcConfig'];
+  if (!isBag(oidc)) return action;
+  if (oidc['ClientSecret'] !== undefined || oidc['UseExistingClientSecret'] !== undefined) {
+    return action;
+  }
+  return { ...action, AuthenticateOidcConfig: { ...oidc, UseExistingClientSecret: true } };
+}
+
 export function oidcWithoutSecret(action: unknown): boolean {
   if (!isBag(action)) return false;
   const oidc = action['AuthenticateOidcConfig'];

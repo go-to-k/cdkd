@@ -136,7 +136,7 @@ import {
 } from './cloud-control/codedeploy-alias-update.js';
 import { importImpl, maskUncertifiedModelValues } from './cloud-control/import.js';
 import { readParentSlot } from './cloud-control/parent-slot.js';
-import { maskedMemberPaths } from './cloud-control/read-masked-members.js';
+import { misreadMemberPaths } from './cloud-control/send-only-members.js';
 
 export {
   s3RedirectRegion,
@@ -819,7 +819,7 @@ export class CloudControlProvider implements ResourceProvider {
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {
-    return maskedMemberPaths(resourceType).map((path) => path.join('.'));
+    return misreadMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
   /** Canonicalize the AWS side to the baseline's spelling; the baseline changes only at a late service default or a sibling-derived member. */
