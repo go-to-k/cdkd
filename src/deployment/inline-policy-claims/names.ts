@@ -5,6 +5,27 @@ export function sameIamName(a: unknown, b: string): boolean {
   return typeof a === 'string' && IAM_NAME.test(a) && a.toLowerCase() === b.toLowerCase();
 }
 
+/** An older record's id is `<policy>:<principal>`; an IAM name holds no colon. */
+export function policyNameOfId(physicalId: unknown): unknown {
+  return typeof physicalId === 'string' ? physicalId.split(':')[0] : physicalId;
+}
+
+/** The principals of one kind that an `AWS::IAM::Policy` record lists, or an older id names. */
+export function policyPrincipalsOf(
+  record: { readonly physicalId?: unknown; readonly properties?: Record<string, unknown> },
+  kind: InlinePolicyPrincipalKind
+): unknown[] {
+  const props = record.properties ?? {};
+  const listed = props[POLICY_LIST_FIELDS[kind]];
+  if (Array.isArray(listed)) return listed as unknown[];
+  const { physicalId } = record;
+  if (kind !== 'role' || typeof physicalId !== 'string' || !physicalId.includes(':')) return [];
+  const listless = Object.values(POLICY_LIST_FIELDS).every(
+    (key) => (props[key] ?? undefined) === undefined
+  );
+  return listless ? [physicalId.split(':')[1]] : [];
+}
+
 export function removalKey(
   kind: InlinePolicyPrincipalKind,
   principal: string,

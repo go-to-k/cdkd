@@ -228,15 +228,14 @@ export async function update(
     const renamedAway = oldPolicyNames.filter(
       (name) => name.toLowerCase() !== newPolicyName.toLowerCase()
     );
-    const claimAnswers = new Map<string, boolean>();
+    // Only a yes is final: another stack may take the policy over until its removal is sent.
+    const claims = new Set<string>();
     const isClaimed = (kind: (typeof kinds)[number]['kind'], name: string, policyName: string) => {
       const key = injectiveKey(kind, name, policyName);
-      let answer = claimAnswers.get(key);
-      if (answer === undefined) {
-        answer = context?.inlinePolicyClaimed?.(kind, name, policyName) === true;
-        claimAnswers.set(key, answer);
+      if (!claims.has(key) && context?.inlinePolicyClaimed?.(kind, name, policyName) === true) {
+        claims.add(key);
       }
-      return answer;
+      return claims.has(key);
     };
     const leaving = kinds.flatMap(({ kind, desired, recorded }) => {
       const stays = new Set([...desired].map((name) => name.toLowerCase()));

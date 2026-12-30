@@ -274,7 +274,7 @@ export async function updateSecurityGroupIngress(
       comparableIngressIdentity(previousProperties['GroupId'], previousProperties)
   ) {
     this.logger.info(
-      safeMsg`SecurityGroupIngress ${logicalId}: its rule is also held by ${keptFor} of this stack, so the update left it in place (AWS keeps one description for both)`
+      safeMsg`SecurityGroupIngress ${logicalId}: its rule is also held by ${holderShown(keptFor)}, so the update left it in place (AWS keeps one description for both)`
     );
     return {
       physicalId,
@@ -367,7 +367,7 @@ export async function updateSecurityGroupIngress(
   try {
     if (keptFor !== undefined) {
       this.logger.info(
-        safeMsg`SecurityGroupIngress ${logicalId}: its previous rule is also held by ${keptFor} of this stack, so the update left it in place`
+        safeMsg`SecurityGroupIngress ${logicalId}: its previous rule is also held by ${holderShown(keptFor)}, so the update left it in place`
       );
     }
     const revoked =
