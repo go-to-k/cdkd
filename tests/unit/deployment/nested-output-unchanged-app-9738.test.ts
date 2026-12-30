@@ -34,8 +34,11 @@ const database = (properties: Bag): Bag => ({ Type: 'AWS::RDS::DBInstance', Prop
 
 const PARAMETER_BESIDE = { S: { Ref: 'S' } };
 
-/** `unreported`: its value is one that AWS does not report, so without a key it is sent again. */
-const READERS: Record<string, { unreported?: true; of: (w: World, own: string) => Bag }> = {
+/**
+ * `runs`: the plan cannot tell it is unchanged, so its nested stack runs.
+ * `unreported`: its value is one that AWS does not report, so without a key it is sent again.
+ */
+const READERS: Record<string, { unreported?: true; runs?: true; of: (w: World, own: string) => Bag }> = {
   'a function': { of: (_w, own) => lambda({ B: OUT, OWN: own }) },
   'text around it': { of: (_w, own) => lambda({ B: { 'Fn::Sub': 'x-${C.Outputs.Out}-y' }, OWN: own }) },
   'a join with a parameter': {
@@ -53,6 +56,11 @@ const READERS: Record<string, { unreported?: true; of: (w: World, own: string) =
   },
   'a function with a secret of its own beside it': {
     of: (_w, own) => lambda({ B: OUT, A: { 'Fn::Sub': 'a-${T}' }, ...PARAMETER_BESIDE, OWN: own }),
+  },
+  'text around it with a secret of its own beside it': {
+    runs: true,
+    of: (_w, own) =>
+      lambda({ B: { 'Fn::Sub': 'x-${C.Outputs.Out}-y' }, A: { 'Fn::Sub': 'a-${T}' }, OWN: own }),
   },
   'a function with a secret of its own in the same text': {
     of: (_w, own) => lambda({ B: { 'Fn::Sub': '${T}+${C.Outputs.Out}' }, OWN: own }),
@@ -95,7 +103,7 @@ const cases = Object.keys(READERS).flatMap((reader) =>
 );
 
 describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reader, from, levels, usable) => {
-  const { unreported, of } = READERS[reader]!;
+  const { unreported, runs, of } = READERS[reader]!;
   const ran: string[] = [];
   beforeEach(() => {
     resetDoubles();
@@ -138,7 +146,7 @@ describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reade
     for (let i = 0; i < 2; i++) {
       await deploy(w, template, T);
       if (usable || !unreported) expect(w.sent).toEqual([]);
-      if (usable) expect(ran).toEqual(['R']);
+      if (usable && !runs) expect(ran).toEqual(['R']);
     }
   };
   const holds = (w: World, scheme: string, T: string): void => {
@@ -171,7 +179,10 @@ describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reade
 });
 
 describe('beside an edit or a hidden condition', () => {
-  beforeEach(() => resetDoubles());
+  beforeEach(() => {
+    resetDoubles();
+    kms.usable = true;
+  });
   const stack = (w: World, scheme: string): Bag =>
     w.nested(
       {
@@ -210,10 +221,10 @@ describe('beside an edit or a hidden condition', () => {
       Resources: {
         C: stack(w, 'db'),
         D: stack(w, 'pg'),
-        K: lambda({
-          A: { 'Fn::Sub': 'a-${T}' },
-          B: { 'Fn::Sub': '${C.Outputs.Out}/${D.Outputs.Out}' },
-        }),
+        K: lambda(
+          { B: { 'Fn::Sub': '${C.Outputs.Out}/${D.Outputs.Out}' } },
+          { Description: { Ref: 'T' } }
+        ),
         X: lambda({ B: OUT, OWN: own }),
       },
     });
