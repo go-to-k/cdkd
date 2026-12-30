@@ -50,10 +50,13 @@
    not touch keeps its value, as on CloudFormation; a failed reader the first run
    reverted is still known to the re-run (in the code its journal entry is gone,
    so an interrupt before its nested secret leaves it unnamed); the re-run
-   after an interrupt starts after the read lag ends. *)
+   after an interrupt starts after the read lag ends; a write whose version
+   cdkd cannot learn (Cloud Control, a rotation, a custom resource) forgets it,
+   and is not modelled; `LagForward = FALSE` keeps the forward deploy's reads
+   current, so a violation there is the rollback's own. *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS Shared, Carry, Tell, ById
+CONSTANTS Shared, Carry, Tell, ById, LagForward
 
 \* `everRegen`: a ghost, whether this rollback regenerated the secret in any run.
 VARIABLES ver, reader, journal, phase, noted, everRegen, sentOld, nested, served, written
@@ -82,12 +85,15 @@ Forward ==
        /\ s \/ r
        /\ ver' = IF s THEN ver + 1 ELSE ver
        /\ written' = (written \/ s)
-       /\ \E got \in IF ById \/ ~s THEN {IF ById /\ written' THEN ver' ELSE served} ELSE {served, ver'} :
+       /\ served' = IF LagForward THEN served ELSE ver'
+       /\ \E got \in IF ~LagForward THEN {ver'}
+                     ELSE IF ById \/ ~s THEN {IF ById /\ written' THEN ver' ELSE served}
+                     ELSE {served, ver'} :
             /\ reader' = IF r THEN got ELSE reader
             /\ sentOld' = (sentOld \/ (r /\ got # ver'))
        /\ journal' = Append(journal, [secret |-> s, reader |-> r, pin |-> reader,
                                       done |-> FALSE, rdone |-> FALSE, regen |-> FALSE])
-  /\ UNCHANGED <<phase, noted, everRegen, nested, served>>
+  /\ UNCHANGED <<phase, noted, everRegen, nested>>
 
 Start ==
   /\ phase = "deploy" /\ Len(journal) > 0

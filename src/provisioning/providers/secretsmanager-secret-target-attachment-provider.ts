@@ -56,6 +56,7 @@ import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
 import {
+  forgetWrittenSecretVersion,
   noteWrittenSecretVersion,
   readWrittenVersion,
   writtenSecretVersion,
@@ -334,6 +335,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     const before = parsed ?? parseSecretObject(current.SecretString, logicalId);
     const after = change({ ...before });
     if (JSON.stringify(after) !== JSON.stringify(before)) {
+      forgetWrittenSecretVersion([arn, secretId]);
       const put = await sm.send(
         new PutSecretValueCommand({ SecretId: arn, SecretString: JSON.stringify(after) })
       );
@@ -342,18 +344,21 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return arn;
   }
 
-  private readCurrentValue(secretId: string): Promise<GetSecretValueCommandOutput> {
+  private async readCurrentValue(secretId: string): Promise<GetSecretValueCommandOutput> {
+    const sm = this.getClients().sm;
     const version = writtenSecretVersion(secretId);
-    return readWrittenVersion(
-      () =>
-        this.getClients().sm.send(
-          new GetSecretValueCommand({
-            SecretId: secretId,
-            ...(version !== undefined && { VersionId: version }),
-          })
-        ),
-      version !== undefined
-    );
+    const current = () => sm.send(new GetSecretValueCommand({ SecretId: secretId }));
+    if (version === undefined) return current();
+    try {
+      return await readWrittenVersion(
+        () => sm.send(new GetSecretValueCommand({ SecretId: secretId, VersionId: version })),
+        true
+      );
+    } catch (error) {
+      // An unreadable version is not a deleted secret: ask the secret itself.
+      if (errorNamed(error, 'ResourceNotFoundException')) return current();
+      throw error;
+    }
   }
 
   async create(

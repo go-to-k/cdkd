@@ -13,12 +13,12 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 ## Summary
 
 - Provider classes with `update()`: **114**
-- Wrapped: **104**
+- Wrapped: **105**
 - No AWS call in update(): **9**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
 - Allow-listed known gaps (does NOT block CI): **0**
-- **Unresolved callees (verdict not trustworthy, blocks CI): 1**
+- **Unresolved callees (verdict not trustworthy, blocks CI): 0**
 
 ## Gaps
 
@@ -49,7 +49,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `CodeCommitRepositoryProvider` | `codecommit-repository-provider.ts` | wrapped |
 | `CognitoUserPoolProvider` | `cognito-provider.ts` | wrapped |
 | `ConnectInstanceProvider` | `connect-instance-provider.ts` | wrapped |
-| `CustomResourceProvider` | `custom-resource-provider.ts` | unresolved-callee |
+| `CustomResourceProvider` | `custom-resource-provider.ts` | wrapped |
 | `DLMLifecyclePolicyProvider` | `dlm-lifecycle-policy-provider.ts` | wrapped |
 | `DocDBProvider` | `docdb-provider.ts` | wrapped |
 | `DocDBSubnetGroupProvider` | `docdb-subnet-group-provider.ts` | wrapped |

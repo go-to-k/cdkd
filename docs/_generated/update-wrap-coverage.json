@@ -1,12 +1,12 @@
 {
   "summary": {
     "classifiedCount": 114,
-    "wrapped": 104,
+    "wrapped": 105,
     "noAws": 9,
     "gap": 0,
     "unguardedWrap": 0,
     "allowListed": 0,
-    "unresolvedCallee": 1
+    "unresolvedCallee": 0
   },
   "classes": [
     {
@@ -180,12 +180,10 @@
     {
       "file": "custom-resource-provider.ts",
       "className": "CustomResourceProvider",
-      "bucket": "unresolved-callee",
+      "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],
-      "unresolvedCallees": [
-        "update"
-      ]
+      "unresolvedCallees": []
     },
     {
       "file": "dlm-lifecycle-policy-provider.ts",

@@ -28,6 +28,7 @@ import {
   ResourceDeadlineStoppedError,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { beginUnknownSecretWriter } from '../../secret-written-versions.js';
 
 /** Async CRs poll up to 1h, past the 30m global timeout; reporting this stops a mid-poll abort. */
 export function getMinResourceTimeoutMs(this: CustomResourceProvider): number {
@@ -246,6 +247,31 @@ export async function create(
 }
 
 export async function update(
+  this: CustomResourceProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context?: UpdateContext
+): Promise<ResourceUpdateResult> {
+  const end = beginUnknownSecretWriter();
+  try {
+    return await updateHandled.call(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      previousProperties,
+      context
+    );
+  } finally {
+    end();
+  }
+}
+
+async function updateHandled(
   this: CustomResourceProvider,
   logicalId: string,
   physicalId: string,

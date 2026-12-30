@@ -379,6 +379,7 @@ the model changed so that an invariant that held on main no longer does.
 | `regenerated-secret/RS-nocarry` | the set is shared but not journaled | NoOldPassword | **violated**: a re-run after an interrupt forgets it |
 | `regenerated-secret/RS-nested` | `Tell = FALSE` (main before #9124: a failed reader reverted before its nested secret was not named) | NoOldPassword | **violated: #9124**, pre-fix witness |
 | `regenerated-secret/RS-lag-prefix` | `ById = FALSE` (main before #9805: a reader read AWSCURRENT right after the write) | NoOldPassword | **violated: #9805**, pre-fix witness |
+| `regenerated-secret/RS-lag-rollback-prefix` | `ById = LagForward = FALSE`: the forward deploy reads current, so the witness is the rollback's reader | NoOldPassword | **violated: #9805**, the rollback's own witness |
 | `band-recreate/B` | `Order = TRUE` (main: a band alarm is deleted before each detector deleted with it) | NoRegrownDetector | holds (CI) — #8608 fixed |
 | `band-recreate/B-prefix` | as B with `Order = FALSE` (main before #8608: the two deletes ran in parallel) | NoRegrownDetector | **violated: #8608**, pre-fix witness |
 | `gc-scan/S` | `ReadJournals = TRUE`, `Settle = TRUE` (main) | NoLiveAssetDeleted | holds (CI) — #8864 fixed |

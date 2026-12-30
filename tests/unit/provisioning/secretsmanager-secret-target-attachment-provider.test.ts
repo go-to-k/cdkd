@@ -28,6 +28,7 @@ import {
   forgetAllWrittenSecretVersions,
   noteWrittenSecretVersion,
   writtenSecretVersion,
+  writtenVersionReadDelays,
 } from '../../../src/provisioning/secret-written-versions.js';
 
 /** Every call as [command, the client package that sent it]. */
@@ -587,6 +588,36 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       secret = JSON.stringify(value);
       const read = await provider().readCurrentState(ARN, 'Attachment', TYPE, props(CLUSTER.targetType));
       expect(read).toEqual({ SecretId: 'db' });
+    });
+
+    it('reads the version this process just wrote; one never readable by id falls back to the secret (#9805)', async () => {
+      writtenVersionReadDelays.sleep = async () => {};
+      noteWrittenSecretVersion([ARN], 'v-new');
+      const asked: Array<string | undefined> = [];
+      let byIdReadable = true;
+      responses['GetSecretValueCommand'] = () => {
+        const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+        const id = get.at(-1)![0].input.VersionId as string | undefined;
+        asked.push(id);
+        if (id !== undefined && !byIdReadable) throw awsError('ResourceNotFoundException', 'no version');
+        return { ARN, SecretString: JSON.stringify(id === 'v-new' ? { password: PASSWORD, ...CLUSTER.adds } : { password: PASSWORD }) };
+      };
+      try {
+        expect(await provider().readCurrentState(ARN, 'Attachment', TYPE, props(CLUSTER.targetType))).toEqual(
+          props(CLUSTER.targetType)
+        );
+        expect(asked).toEqual(['v-new']);
+        asked.length = 0;
+        byIdReadable = false;
+        expect(await provider().readCurrentState(ARN, 'Attachment', TYPE, props(CLUSTER.targetType))).toEqual({
+          SecretId: 'db',
+        });
+        expect(asked.filter((a) => a === 'v-new').length).toBeGreaterThan(1);
+        expect(asked.at(-1)).toBeUndefined();
+      } finally {
+        forgetAllWrittenSecretVersions();
+        delete writtenVersionReadDelays.sleep;
+      }
     });
 
     it('reads a deleted secret as not found', async () => {

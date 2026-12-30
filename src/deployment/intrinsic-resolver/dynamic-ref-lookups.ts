@@ -152,6 +152,17 @@ export async function resolveSecretsManagerReference(
     if (!isMissingAnswer(error)) throw error;
     const answer = error instanceof Error ? error.message : '';
     // Mark: a delete path would read a user-chosen name such as `not found` as already deleted.
+    if (written !== undefined) {
+      throw markNonRetryable(
+        new Error(
+          `Dynamic reference: the version of secret ${quotedRender(loggedSecretId, "'")} that ` +
+            `cdkd just wrote is still not readable${missingWhere(resolver)}, so cdkd did not ` +
+            `send an older value. Run the command again: it then reads the secret's current ` +
+            `version. AWS answered: ${answer}`,
+          { cause: error }
+        )
+      );
+    }
     throw markNonRetryable(
       new Error(
         `Dynamic reference: secret ${quotedRender(loggedSecretId, "'")}, or the version the ` +

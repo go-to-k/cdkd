@@ -12,6 +12,8 @@ const secret = vi.hoisted(() => ({
   // A version becomes readable by id only after this many reads of it.
   hiddenFor: {} as Record<string, number>,
   lookups: [] as string[],
+  // AWS refuses a request naming a version and a stage the version lost.
+  bothNamed: [] as string[],
 }));
 const answer = vi.hoisted(() => async (command?: unknown): Promise<unknown> => {
   const input = (
@@ -20,6 +22,9 @@ const answer = vi.hoisted(() => async (command?: unknown): Promise<unknown> => {
       | undefined
   )?.input;
   secret.lookups.push(`${String(input?.SecretId)}@${input?.VersionId ?? input?.VersionStage ?? ''}`);
+  if (input?.VersionId !== undefined && input.VersionStage !== undefined) {
+    secret.bothNamed.push(input.VersionId);
+  }
   if (input?.VersionId !== undefined) {
     const hidden = secret.hiddenFor[input.VersionId] ?? 0;
     if (hidden > 0) secret.hiddenFor[input.VersionId] = hidden - 1;
@@ -75,6 +80,7 @@ import {
   writtenVersionReadDelays,
 } from '../../../src/provisioning/secret-written-versions.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { redactForState } from '../../../src/deployment/secret-redaction.js';
 
 const SECRET = 'AWS::SecretsManager::Secret';
 const FN = 'AWS::Lambda::Function';
@@ -153,6 +159,7 @@ beforeEach(() => {
   secret.current = FWD;
   secret.hiddenFor = {};
   secret.lookups = [];
+  secret.bothNamed = [];
   const provider = {
     create: vi.fn(),
     update: vi.fn(
@@ -209,6 +216,7 @@ describe('a reader resolved right after a rollback regenerates its secret (#9805
     expect(fnPw()).toBe('rollback-pw');
     expect(secret.lookups).toContain(`${ARN}@${RB}`);
     expect(currentReads()).toEqual([]);
+    expect(secret.bothNamed).toEqual([]);
     expect(s['Fn']!.referenceProvenance).toEqual({ [REF]: { region: 'us-east-1', versions: [RB] } });
     expect(JSON.stringify(s)).not.toContain('rollback-pw');
   });
@@ -279,6 +287,7 @@ describe('a forward deploy reader resolved right after its secret changed (#9805
     secret.lookups = [];
     expect(await resolveDynamicReferences(resolver, REF, context())).toBe('rollback-pw');
     expect(secret.lookups).toEqual([`${ARN}@${RB}`]);
+    expect(secret.bothNamed).toEqual([]);
     // Cached at that version now: no further call.
     expect(await resolveDynamicReferences(resolver, REF, context())).toBe('rollback-pw');
     expect(secret.lookups).toEqual([`${ARN}@${RB}`]);
@@ -314,6 +323,33 @@ describe('a forward deploy reader resolved right after its secret changed (#9805
     );
   });
 
+  it('a sub-floor value read before and after a write in one pass stays out of state', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const secrets = new Map<string, string>();
+    const context = { template: { Resources: {} }, resources: {}, recordedSecretValues: secrets };
+    secret.history = { [FWD]: pw('x9') };
+    secret.current = FWD;
+    expect(await resolveDynamicReferences(resolver, REF, context)).toBe('x9');
+    secret.history[RB] = pw('y8');
+    noteWrittenSecretVersion([ARN], RB);
+    expect(await resolveDynamicReferences(resolver, REF, context)).toBe('y8');
+    for (const value of ['x9', 'y8']) {
+      const persisted = JSON.stringify([
+        redactForState(
+          { PW: value },
+          {
+            provenance: 'template-derived',
+            secrets,
+            source: { PW: REF },
+            generation: 'same-generation',
+          }
+        ),
+        redactForState({ PW: value }, { provenance: 'value-scan', secrets }),
+      ]);
+      expect(persisted).not.toContain(value);
+    }
+  });
+
   it('leaves a reference naming its own stage or version alone', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     noteWrittenSecretVersion([ARN], RB);
@@ -329,15 +365,41 @@ describe('a forward deploy reader resolved right after its secret changed (#9805
     expect(secret.lookups).toEqual([`${ARN}@${PRE}`]);
   });
 
-  it('a custom resource, whose handler may write the secret, drops every written version', async () => {
-    noteWrittenSecretVersion([ARN], RB);
-    forgetAllWrittenSecretVersions();
+  it('pins an explicit AWSCURRENT stage, never another stage', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
-    await resolveDynamicReferences(resolver, REF, {
-      template: { Resources: {} },
-      resources: {},
-      recordedSecretValues: new Map(),
-    });
-    expect(secret.lookups).toEqual([`${ARN}@AWSCURRENT`]);
+    noteWrittenSecretVersion([ARN], RB);
+    secret.history[RB] = pw('rollback-pw');
+    const read = (token: string) =>
+      resolveDynamicReferences(resolver, token, {
+        template: { Resources: {} },
+        resources: {},
+        recordedSecretValues: new Map(),
+      });
+    expect(await read(`{{resolve:secretsmanager:${ARN}:SecretString:password:AWSCURRENT:}}`)).toBe(
+      'rollback-pw'
+    );
+    expect(await read(`{{resolve:secretsmanager:${ARN}:SecretString:password:AWSPREVIOUS:}}`)).toBe(
+      'forward-pw-24ch'
+    );
+    expect(secret.lookups).toEqual([`${ARN}@${RB}`, `${ARN}@AWSPREVIOUS`]);
+    expect(secret.bothNamed).toEqual([]);
+  });
+
+  it('a written version expires once the read lag is surely over', async () => {
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(1_000_000);
+      noteWrittenSecretVersion([ARN], RB);
+      secret.history[RB] = pw('rollback-pw');
+      now.mockReturnValue(1_000_000 + 61_000);
+      await resolveDynamicReferences(new IntrinsicFunctionResolver('us-east-1'), REF, {
+        template: { Resources: {} },
+        resources: {},
+        recordedSecretValues: new Map(),
+      });
+      expect(secret.lookups).toEqual([`${ARN}@AWSCURRENT`]);
+    } finally {
+      now.mockRestore();
+    }
   });
 });

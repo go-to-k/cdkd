@@ -31,6 +31,7 @@ import { SecretsManagerSecretProvider } from '../../../src/provisioning/provider
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { CustomResourceProvider } from '../../../src/provisioning/providers/custom-resource-provider.js';
 import {
+  beginUnknownSecretWriter,
   forgetAllWrittenSecretVersions,
   noteWrittenSecretVersion,
   readWrittenVersion,
@@ -93,6 +94,15 @@ describe('the secret provider records the version it writes', () => {
     expect(writtenSecretVersion(ARN)).toBeUndefined();
   });
 
+  it('an update that throws after AWS may have applied it forgets the recorded version', async () => {
+    noteWrittenSecretVersion([ARN], OLD);
+    mockSend.mockRejectedValue(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }));
+    await new SecretsManagerSecretProvider()
+      .update('S', ARN, TYPE, generated(24), generated(20))
+      .catch(() => {});
+    expect(writtenSecretVersion(ARN)).toBeUndefined();
+  });
+
   it('a create records its first version', async () => {
     const result = await new SecretsManagerSecretProvider().create('S', TYPE, generated(20));
     expect(result.physicalId).toBe(ARN);
@@ -143,6 +153,17 @@ describe('writers that cannot learn the version forget it', () => {
     await Promise.resolve(run).catch(() => {});
     expect(writtenSecretVersion(ARN)).toBeUndefined();
   });
+});
+
+it('no written version is read while a custom resource runs, nor kept after it', async () => {
+  const end = beginUnknownSecretWriter();
+  noteWrittenSecretVersion([ARN], NEW);
+  expect(writtenSecretVersion(ARN)).toBeUndefined();
+  end();
+  end();
+  expect(writtenSecretVersion(ARN)).toBeUndefined();
+  noteWrittenSecretVersion([ARN], NEW);
+  expect(writtenSecretVersion(ARN)).toBe(NEW);
 });
 
 describe('readWrittenVersion', () => {
