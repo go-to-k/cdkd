@@ -51,7 +51,7 @@ live() {
 const text = require("fs").readFileSync(0, "utf8").trim();
 console.log(text === "None" ? "none" : JSON.parse(text).Statement.map((s) => s.Sid).join(" "));')"
   echo "record: $(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE}" --output text \
-    --query "ResourceRecordSets[?Type=='TXT'].ResourceRecords[0].Value" | tr -d '"')"
+    --query "ResourceRecordSets[?Type=='TXT' && Name=='moved.${ZONE_NAME}'].ResourceRecords[0].Value" | tr -d '"')"
   echo "gateway response: $(aws apigateway get-gateway-response "${Q[@]}" --rest-api-id "${API}" \
     --response-type DEFAULT_4XX --query statusCode)"
   echo "egress ports: $(aws ec2 describe-security-group-rules "${Q[@]}" --filters "Name=group-id,Values=${GROUP}" \
