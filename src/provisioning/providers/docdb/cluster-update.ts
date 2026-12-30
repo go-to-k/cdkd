@@ -587,7 +587,11 @@ export async function planMasterCredentials(
     origin
   );
   const changedPassword = masterUserPasswordToSend(properties, previousProperties, context);
-  const recordedFlag = coerceCfnBoolean(previousProperties['ManageMasterUserPassword']);
+  // A failed update may not have switched the mode it attempted: read it, as for no record.
+  const recordedFlag =
+    context?.previousIsAttempted === undefined
+      ? coerceCfnBoolean(previousProperties['ManageMasterUserPassword'])
+      : undefined;
   const key = properties['MasterUserSecretKmsKeyId'] as string | undefined;
   const recordedKey = previousProperties['MasterUserSecretKmsKeyId'] as string | undefined;
   let managedSide = recordedFlag ?? false;
@@ -608,7 +612,10 @@ export async function planMasterCredentials(
     typeof declared === 'string' &&
     declared !== SECRET_MASK &&
     dynamicReferenceTokens(declared).length === 0;
-  const password = leaving ? (declaredUsable ? declared : undefined) : changedPassword;
+  const passwordToSend = leaving ? declared : changedPassword;
+  const mustBeUsable = leaving || context?.previousIsAttempted !== undefined;
+  const password =
+    mustBeUsable && !declaredUsable ? undefined : (passwordToSend as string | undefined);
   const modeChange = managed !== undefined && managed !== managedSide;
   if (context?.desiredFromAwsReadback === true && modeChange) {
     return {

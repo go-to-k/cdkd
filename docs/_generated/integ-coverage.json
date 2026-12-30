@@ -10358,6 +10358,7 @@
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
         "cc-service-tags",
+        "cc-tag-entry-removals",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -10650,6 +10651,9 @@
         ],
         "cc-service-tags": [
           "l1"
+        ],
+        "cc-tag-entry-removals": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -14088,6 +14092,7 @@
         "cc-read-back-resends",
         "cc-removal-cfn-completes",
         "cc-removal-lifted-refusals",
+        "cc-tag-entry-removals",
         "cc-to-sdk-reroute-common-types-4",
         "ci-cd",
         "cloudtrail-trail",
@@ -14224,6 +14229,9 @@
         ],
         "cc-removal-lifted-refusals": [
           "l1"
+        ],
+        "cc-tag-entry-removals": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types-4": [
           "l1"
@@ -18051,6 +18059,7 @@
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
+    "AWS::Synthetics::Canary",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::VpcLattice::AuthPolicy",
     "AWS::VpcLattice::Listener",

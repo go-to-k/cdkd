@@ -49,6 +49,20 @@ export class S3ObjectLockStack extends cdk.Stack {
         status: process.env.CDKD_TEST_SUSPEND === 'true' ? 'Suspended' : 'Enabled',
       },
       ...(isUpdate ? { objectLockEnabled: true } : {}),
+      // S3 refuses a notification to a queue that does not exist, before cdkd sends the lock.
+      ...(process.env.CDKD_TEST_REFUSED === 'true'
+        ? {
+            objectLockConfiguration: { objectLockEnabled: 'Enabled' },
+            notificationConfiguration: {
+              queueConfigurations: [
+                {
+                  event: 's3:ObjectCreated:*',
+                  queue: `arn:aws:sqs:${this.region}:${this.account}:cdkd-objectlock-no-such-queue`,
+                },
+              ],
+            },
+          }
+        : {}),
     });
     lateFlagBucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
   }
