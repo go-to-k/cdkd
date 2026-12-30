@@ -325,6 +325,7 @@ const REVIEWED_READS = new Set<string>([
   'unchanged',
   'unchangedBehindSecretReference',
   'view.update',
+  'liveControllerIsCodeDeploy',
 ]);
 
 const UNSENT: Array<[string, Case]> = [
