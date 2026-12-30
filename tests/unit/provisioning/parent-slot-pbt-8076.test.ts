@@ -125,6 +125,7 @@ vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
+  getCurrentNestedStackContext: () => undefined,
 }));
 vi.mock('../../../src/provisioning/resource-name.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/provisioning/resource-name.js')>()),

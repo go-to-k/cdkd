@@ -915,7 +915,11 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
 
     it("deletes in the child's own name scope and nested-stack context, not the root's", async () => {
       const queue = new NestedCleanupQueue();
-      const childCtx = { parentStackName: 'Root~Child' } as unknown as NestedStackProviderContext;
+      const childCtx = {
+        parentStackName: 'Root~Child',
+        parentRegion: 'us-east-1',
+        stateBackend: { getState: async () => null },
+      } as unknown as NestedStackProviderContext;
       const engine = makeEngine({ nested: true });
       const result = await withStackScope(
         { stackName: 'Root~Child', stackInstanceId: undefined, nameGenerations: undefined },

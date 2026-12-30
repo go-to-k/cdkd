@@ -151,7 +151,7 @@ cognito-custom-attribute-add	2026-12-25T07:33:30Z	PASS	361	verify.sh	PR 9292 at 
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-lambda-triggers	2026-12-12T02:52:30Z	PASS	85	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
-cognito-remove-protection-temp-password	2026-12-28T08:35:24Z	PASS	200	verify.sh	PR #9577; rc ok, orph clean
+cognito-remove-protection-temp-password	2026-12-30T00:14:03Z	PASS	195	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-schema-rollback	2026-12-24T07:40:33Z	PASS	75	verify.sh	PR #9120; rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -280,7 +280,7 @@ ec2-eip-instance-association	2026-12-26T04:23:33Z	PASS	205	verify.sh	PR for #936
 ec2-instance	2026-12-24T11:32:31Z	PASS	1202	verify.sh	PR #9136; rc ok, orph clean
 ec2-instance-fanout	2026-12-22T20:49:15Z	PASS	85	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 ec2-instance-volume-attachment-drift	2026-12-20T09:57:31Z	PASS	2119	verify.sh	rc ok, orph clean (#8714 844be5463)
-ec2-route-targets	2026-12-27T04:44:55Z	PASS	873	verify.sh	PR 9453 at 3d977038a
+ec2-route-targets	2026-12-29T19:38:53Z	PASS	937	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
 ec2-sg-ipv6-default-egress	2026-12-28T00:50:42Z	PASS	356	verify.sh	PR 9510 at 0825166b0: rc ok, orph clean
 ec2-sg-max-rules	2026-12-23T14:14:07Z	PASS	531	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 ec2-sg-separate-egress	2026-12-24T03:41:42Z	PASS	371	verify.sh	PR #9087 (#9076) at dfe0ca6fd5 us-east-1; rc ok, orph clean
@@ -372,12 +372,12 @@ globaltable-replicas-sent-shown	2026-12-29T07:34:01Z	PASS	366	verify.sh	PR #9666
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
 globaltable-template-baseline-drift	2026-12-25T06:54:01Z	PASS	964	verify.sh	PR 9281: rc ok, orph clean
 glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c780251; rc ok, orph clean
-glue-update-hardening	2026-12-29T07:34:01Z	PASS	531	verify.sh	PR #9666 sha 964cd4a03 (#9665); rc=0, orph clean
+glue-update-hardening	2026-12-29T19:33:32Z	PASS	616	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-25T02:33:27Z	PASS	321	verify.sh	#9231 at 467719491a; rc ok, orph clean
 healthlake-datastore-create-rate	2026-12-23T20:37:00Z	PASS	477	verify.sh	PR 9054
-held-key-rename	2026-12-23T16:03:16Z	PASS	165	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
+held-key-rename	2026-12-29T19:29:03Z	PASS	195	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
 iam-access-key	2026-12-28T07:40:01Z	PASS	917	verify.sh	#9556; rc ok, orph clean
 iam-managed-policy	2026-12-26T14:57:10Z	PASS	250	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
 iam-managed-policy-outside-principal	2026-12-23T16:19:48Z	PASS	125	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -392,6 +392,7 @@ iam-role-prefixed-name-update	2026-12-26T14:57:10Z	PASS	471	verify.sh	PR 9409 at
 iam-secret-derived-principals	2026-12-24T03:55:18Z	PASS	200	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
+identical-create-rename	2026-12-30T00:17:29Z	PASS	406	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
 immutable-type-planned-replacement	2026-12-25T02:50:46Z	PASS	120	verify.sh	#9231 at cc034be30d plus this fixture edit; rc ok, orph clean
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -469,7 +470,7 @@ legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; 
 legacy-synthesizer-assets	2026-12-24T02:04:00Z	PASS	85	verify.sh	#9072 us-east-1; rc 0, orph clean
 lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 list-parameters	2026-12-26T18:27:06Z	PASS	130	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
-listener-cert-vgw-propagation	2026-12-25T05:01:59Z	PASS	601	verify.sh	PR 9281: rc ok, orph clean
+listener-cert-vgw-propagation	2026-12-29T20:35:38Z	PASS	481	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
@@ -517,7 +518,7 @@ log-pipeline	2026-11-29T11:42:17Z	PASS	132	standard	rc ok, orph clean; #7208 ful
 loggroup-class-guard	2026-12-22T05:46:07Z	PASS	146	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 loggroup-kms-associate	2026-12-25T21:36:42Z	PASS	65	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean
 loggroup-never-expire-guard	2026-12-09T00:57:14Z	PASS	141	verify.sh	rc ok, orph clean; #7896 string retention recorded as number
-logs-delivery	2026-12-15T09:15:18Z	PASS	110	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
+logs-delivery	2026-12-29T19:33:19Z	PASS	165	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
 logs-integration-companions	2026-12-25T04:11:47Z	PASS	897	verify.sh	PR 9272: rc ok, orph clean
 logs-loggroup-fix-forward-orphan	2026-12-10T06:11:16Z	PASS	150	verify.sh	rc ok, orph clean, SNS arm #7977
 logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 sha ab2096ecc; 7/9 policy and 6/9 log group reads reordered, all clean; rc ok, orph clean (verify.sh asserts)
@@ -535,16 +536,17 @@ neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph 
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-approval-order	2026-12-28T06:35:27Z	PASS	155	verify.sh	PR 9546: rc ok, orph clean
 nested-child-first-deploy-failure	2026-12-28T18:17:21Z	PASS	659	verify.sh	PR 9644: rc ok, orph clean
-nested-cleanup-at-root	2026-12-28T17:41:04Z	PASS	358	verify.sh	PR 9644: rc ok, orph clean
+nested-cleanup-at-root	2026-12-29T21:22:20Z	PASS	316	verify.sh	#9720: rc ok, 0 orphans
 nested-old-copy-retry	2026-12-28T18:09:30Z	PASS	188	verify.sh	PR 9644: rc ok, orph clean
 nested-padded-secret	2026-12-29T23:06:32Z	PASS	609	verify.sh	PR 9735 at 2d83be651: rc ok, orph clean
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
-nested-retained-child	2026-12-28T18:00:42Z	PASS	219	verify.sh	PR 9644: rc ok, orph clean
-nested-stack	2026-12-29T16:43:13Z	PASS	76	verify.sh	PR 9699 at b54647b20d: us-west-2, rc ok, orph clean
+nested-retained-child	2026-12-29T22:01:38Z	PASS	216	verify.sh	#9720: rc ok, 0 orphans
+nested-stack	2026-12-29T21:29:01Z	PASS	145	verify.sh	#9720: rc ok, 0 orphans
 nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e3: us-west-2, rc ok, orph clean
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
+nested-stack-move-holder	2026-12-30T01:35:33Z	PASS	677	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-29T19:48:18Z	PASS	827	verify.sh	PR 9729: rc ok, orph clean
+nested-stack-rollback	2026-12-29T21:57:52Z	PASS	712	verify.sh	#9720: rc ok, 0 orphans
 nested-stack-secret	2026-12-29T16:24:13Z	PASS	239	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
 nested-stack-transform	2026-12-28T07:20:58Z	PASS	170	verify.sh	#9574 rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -605,7 +607,7 @@ recreate-mixed-direction	2026-12-28T18:46:18Z	PASS	159	verify.sh	#9643: rc ok, o
 recreate-multi-stack	2026-12-28T18:46:18Z	PASS	178	verify.sh	#9643: rc ok, orph clean
 recreate-nested-logical-id-collision	2026-12-28T18:46:18Z	PASS	152	verify.sh	#9643: rc ok, orph clean
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
+recreate-renamed-logs-delivery	2026-12-29T19:34:12Z	PASS	155	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
 recreate-sdk-generated-name-readers	2026-12-24T12:09:00Z	PASS	150	verify.sh	rc ok, orph clean
 recreate-sns-topic-subscriptions	2026-12-22T20:45:40Z	PASS	182	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 recreate-target-readers	2026-12-28T18:46:18Z	PASS	100	verify.sh	#9643: rc ok, orph clean
@@ -681,7 +683,7 @@ rollback-type-change-listed-reader	2026-12-28T13:15:50Z	PASS	190	verify.sh	rc ok
 rollback-type-change-same-id	2026-12-23T20:42:20Z	PASS	106	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 route53	2026-12-30T00:25:14Z	PASS	1132	verify.sh	rc ok, orph clean (us-east-1)
 route53-drift-import	2026-12-30T00:08:57Z	PASS	155	verify.sh	rc ok, orph clean (us-east-1)
-route53-record-takeover	2026-12-30T00:10:27Z	PASS	245	verify.sh	rc ok, orph clean (us-east-1)
+route53-record-takeover	2026-12-30T01:29:30Z	PASS	311	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-acl-cc-move-diff	2026-12-25T14:50:06Z	PASS	206	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
@@ -742,7 +744,7 @@ ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 fu
 ses-receipt-rule-head	2026-12-23T14:13:57Z	PASS	341	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 sg-circular-dependency	2026-12-27T17:29:23Z	PASS	534	verify.sh	PR 9521 at 31da87d3b: rc ok, orph clean
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
-sg-ingress-source-replacement	2026-12-27T04:44:55Z	PASS	129	verify.sh	PR 9453 at 3d977038a
+sg-ingress-source-replacement	2026-12-29T20:30:08Z	PASS	151	verify.sh	#9709/#9710: rc ok, destroy 0 errors, 0 orphans
 sg-rule-description-update	2026-12-27T04:44:55Z	PASS	191	verify.sh	PR 9453 at 3d977038a
 sgw-file-share-encryption-removal	2026-12-21T17:20:19Z	PASS	2069	verify.sh	rc ok, orph clean; #8818 final head, all phases
 shared-stackname-multi-region	2026-12-26T09:30:10Z	PASS	146	verify.sh	rc ok, orph clean; #9249 run at 9833b57fd, us-east-2/us-west-1 own bucket
@@ -750,7 +752,7 @@ sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208
 sns-inline-subscription	2026-12-22T20:42:38Z	PASS	63	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-pending-subscription	2026-12-05T02:07:13Z	PASS	75	verify.sh	rc ok, orph clean; Phase 1b pending subscription attributes updated in place (#7715); pre-fix probe RED at Phase 1b
 sns-sqs-event	2026-12-25T21:18:58Z	PASS	361	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
-sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
+sns-sqs-policy-rename	2026-12-29T21:04:23Z	PASS	145	verify.sh	#9710: rc ok, destroy 0 errors, 0 orphans (final build)
 sns-subscription-filter	2026-12-22T21:30:34Z	PASS	331	verify.sh	us-east-1, own bucket; 1d(a)/(b) premises updated for #7383; orph clean
 sns-subscription-replay-policy	2026-12-22T20:41:35Z	PASS	77	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-subscription-update	2026-12-28T09:34:33Z	PASS	240	verify.sh	PR 9567 at 91e942c9a7 (us-west-2): rc ok, orph clean

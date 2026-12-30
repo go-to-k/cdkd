@@ -159,6 +159,9 @@ const EC2_INGRESS = {
   CidrIp: '0.0.0.0/0',
 };
 const EC2_ROUTE = { RouteTableId: 'rtb-1', DestinationCidrBlock: '0.0.0.0/0', GatewayId: 'igw-1' };
+/** The read of the existing routes answers; the writes fail. */
+const routeWritesFail = (rejection: unknown): void =>
+  answer({}, { CreateRouteCommand: rejection, DeleteRouteCommand: rejection });
 const EC2_NACL_ENTRY = {
   NetworkAclId: 'acl-1',
   RuleNumber: 100,
@@ -271,7 +274,7 @@ const ec2Cases: Case[] = [
     run: ec2Create('AWS::EC2::RouteTable', { VpcId: 'vpc-1' }),
   },
   { wrap: 'Failed to delete RouteTable Res', run: ec2Delete('AWS::EC2::RouteTable', 'rtb-1') },
-  { wrap: 'Failed to create Route Res', run: ec2Create('AWS::EC2::Route', EC2_ROUTE) },
+  { wrap: 'Failed to create Route Res', run: ec2Create('AWS::EC2::Route', EC2_ROUTE), prime: routeWritesFail },
   {
     wrap: 'Failed to update Route Res',
     run: ec2Update('AWS::EC2::Route', 'rtb-1|0.0.0.0/0', { ...EC2_ROUTE, GatewayId: 'igw-2' }, EC2_ROUTE),
@@ -287,6 +290,7 @@ const ec2Cases: Case[] = [
       { ...EC2_ROUTE, DestinationCidrBlock: '10.0.0.0/8' },
       EC2_ROUTE
     ),
+    prime: routeWritesFail,
   },
   {
     wrap: 'Failed to create SubnetRouteTableAssociation Res',

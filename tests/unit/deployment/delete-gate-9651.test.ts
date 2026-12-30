@@ -5,6 +5,7 @@
  *
  * NoDeleteUnderReader, RegistryRead, QueuedRead (CdkdMovedIdCleanup.tla) -> every row.
  */
+import { withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   confirmGone,
@@ -317,4 +318,31 @@ describe('only a confirmed removal lets a copy go (#9651)', () => {
       expect(registry.leftLiveReaders).toHaveLength(gone ? 0 : 1);
     });
   }
+
+  it.each([
+    ['another record names the object: retired', 't-id', 0, 0],
+    ['no other record names it: deleted and retired', 'other', 1, 0],
+  ])('%s', async (_name, held, sends, left) => {
+    const type = 'AWS::Glue::Trigger';
+    const holder = { ...rec(held, {}), resourceType: type };
+    const registry: DeleteRegistry = {
+      leftLiveReaders: [{ logicalId: 'T', seeded: true, record: { ...rec('t-id', {}), resourceType: type } }],
+      pending: [],
+    };
+    const remove = vi.fn(async () => undefined);
+    const send = gatedDeleteSend({
+      target: { kind: 'created', logicalId: 'T', physicalId: 't-id', resourceType: type },
+      registry,
+      provider: { delete: remove } as unknown as ResourceProvider,
+      resourceType: type,
+      properties: {},
+      context: {},
+      printing: { ctx: {}, op: { logicalId: 'T' }, secrets: new Map() } as never,
+      retry: { logger: { debug: vi.fn(), warn: vi.fn() } as never, isInterrupted: undefined, mask: (t: string) => t },
+    });
+    const view = { live: () => [], survivors: () => [['Old', holder] as const] };
+    await withStackRecords(view, send);
+    expect(remove).toHaveBeenCalledTimes(sends);
+    expect(registry.leftLiveReaders).toHaveLength(left);
+  });
 });

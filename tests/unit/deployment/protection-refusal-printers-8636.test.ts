@@ -182,6 +182,8 @@ const RENDERERS = new Set([
  * mark the error (`markRethrownDeleteFailure`), which those printers read.
  */
 const GATE = 'src/deployment/rollback-executor/delete-gate.ts';
+/** Sends for the delete sites that wrap their provider in it, which this scan sees themselves. */
+const HOLD = 'src/deployment/same-id-holder.ts';
 const GATED = new Set(['sendGatedDelete', 'gatedDeleteSend']);
 
 const HANDED_OFF: Record<string, { printers: string[]; marks?: true; why: string }> = {
@@ -246,7 +248,7 @@ function scan(file: string): Scanned {
       const supersededDelete = ts.isIdentifier(callee) && callee.text === 'deleteSupersededEntry';
       // The rollback's delete gate sends the provider delete for its caller, which prints it.
       const gatedDelete = ts.isIdentifier(callee) && GATED.has(callee.text);
-      if (((providerDelete || gatedDelete) && file !== GATE) || supersededDelete) {
+      if (((providerDelete || gatedDelete) && file !== GATE && file !== HOLD) || supersededDelete) {
         deleteCalls.push(sf.getLineAndCharacterOfPosition(node.getStart()).line + 1);
       }
     }

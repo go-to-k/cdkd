@@ -1,10 +1,29 @@
 import { isDeepStrictEqual } from 'node:util';
+import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import { holdsMaskLeaf } from '../deployment/secret-redaction/recorded-secrecy.js';
-import { getStackRecords } from '../deployment/stack-records-scope.js';
+import {
+  awaitInFlightSibling,
+  getStackRecords,
+  type InFlightWrite,
+} from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { holdsUnresolvedValue, policyContentKey } from './policy-document-content.js';
 import { comparableBag, scalarText } from './comparable-scalars.js';
+import { inMemberTurn, memberWrittenBy } from './member-turn.js';
+import { sgCidrKey } from './sg-rule-identity.js';
+
+/** Another stack of the nested tree is named in the id itself (`P~C/X`). */
+export function holderShown(holder: string): string {
+  return holder.includes('/') ? holder : `${holder} of this stack`;
+}
+
+/** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
+export function comparableId(resourceType: string, physicalId: string): string {
+  if (resourceType !== 'AWS::EC2::Route') return physicalId;
+  const [table, ...destination] = physicalId.split('|');
+  return `${table}|${String(sgCidrKey(destination.join('|')))}`;
+}
 
 export function otherSurvivingRecordsOfType(
   resourceType: string,
@@ -23,8 +42,9 @@ export function survivingHolderOfPhysicalId(
   physicalId: string,
   accept: (record: ResourceState) => boolean = () => true
 ): readonly [string, ResourceState] | undefined {
+  const id = comparableId(resourceType, physicalId);
   return otherSurvivingRecordsOfType(resourceType, logicalId).find(
-    ([, record]) => record.physicalId === physicalId && accept(record)
+    ([, record]) => comparableId(resourceType, record.physicalId) === id && accept(record)
   );
 }
 
@@ -42,6 +62,95 @@ export function membersHeldBySurvivors(
     for (const key of members(asText)) if (!held.has(key)) held.set(key, holder);
   }
   return held;
+}
+
+/**
+ * Runs a removal in its member's turn, once no record that may keep the member is being written
+ * without having sent its write: that write may never come. It waits outside the turn, which such
+ * a write needs, and looks again inside: one may have started since.
+ */
+export async function inRemovalTurn(
+  resourceType: string,
+  logicalId: string,
+  member: string,
+  members: (properties: Record<string, unknown>) => readonly string[],
+  remove: () => Promise<void>
+): Promise<void> {
+  const view = getStackRecords();
+  const waitedFor = new Set<string>();
+  // The list readers leave masked entries out, so ask the bag.
+  const mayName = (bag: Record<string, unknown> | undefined): boolean =>
+    holdsUnresolvedValue(bag) ||
+    members(scalarText(bag ?? {}) as Record<string, unknown>).includes(member);
+  const unsentHolder = (): InFlightWrite | undefined => {
+    const recorded = new Map(view?.recorded?.() ?? []);
+    return [...(view?.inFlight?.() ?? [])].find((sibling) => {
+      const old = recorded.get(sibling.logicalId);
+      return (
+        sibling.logicalId !== logicalId &&
+        sibling.resourceType === resourceType &&
+        !waitedFor.has(sibling.logicalId) &&
+        old?.resourceType === resourceType &&
+        mayName(old.properties) &&
+        (sibling.properties() === undefined || mayName(sibling.properties())) &&
+        !memberWrittenBy(resourceType, member, sibling.logicalId)
+      );
+    });
+  };
+  for (let removed = false; !removed;) {
+    const holder = unsentHolder();
+    if (view !== undefined && holder !== undefined) {
+      waitedFor.add(holder.logicalId);
+      await awaitInFlightSibling(view, logicalId, holder);
+      throwIfDeadlineExpired();
+      continue;
+    }
+    removed = await inMemberTurn(resourceType, member, async () => {
+      if (unsentHolder() !== undefined) return false;
+      await remove();
+      return true;
+    });
+  }
+}
+
+/** The record being written right now that already sent its write to `member`; ask in its turn. */
+export function memberWriterInFlight(
+  resourceType: string,
+  logicalId: string,
+  member: string
+): string | undefined {
+  for (const { logicalId: sibling } of getStackRecords()?.inFlight?.() ?? []) {
+    if (sibling !== logicalId && memberWrittenBy(resourceType, member, sibling)) return sibling;
+  }
+  return undefined;
+}
+
+/**
+ * For an update that sends only what its record lacks and itself removes what it drops: a record
+ * being written also holds what it recorded, unless it is known to drop it.
+ */
+export function memberHeldElsewhere(
+  resourceType: string,
+  logicalId: string,
+  member: string,
+  members: (properties: Record<string, unknown>) => readonly string[]
+): string | undefined {
+  const names = (bag: Record<string, unknown> | undefined): boolean =>
+    bag !== undefined && members(scalarText(bag) as Record<string, unknown>).includes(member);
+  const writer = memberWriterInFlight(resourceType, logicalId, member);
+  if (writer !== undefined) return writer;
+  const view = getStackRecords();
+  const recorded = new Map(view?.recorded?.() ?? []);
+  for (const sibling of view?.inFlight?.() ?? []) {
+    if (sibling.logicalId === logicalId || sibling.resourceType !== resourceType) continue;
+    const old = recorded.get(sibling.logicalId);
+    if (old?.resourceType !== resourceType || !names(old.properties)) continue;
+    const wanted = sibling.properties();
+    if (wanted === undefined || names(wanted)) return sibling.logicalId;
+  }
+  return membersHeldBySurvivors(resourceType, logicalId, (record) =>
+    members(record.properties ?? {})
+  ).get(member);
 }
 
 export function recordSurvivorMovedId(
@@ -126,18 +235,18 @@ export async function settleSharedSlot(input: {
       return 'delete';
     case 'leave':
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, so it was left in place`
+        safeMsg`${label} ${logicalId}: ${holderShown(slot.holder)} names the same ${label}, so it was left in place`
       );
       return 'left';
     case 'restore':
       await input.putBack(slot.properties);
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, so it was put back to what ${slot.holder} declares`
+        safeMsg`${label} ${logicalId}: ${holderShown(slot.holder)} names the same ${label}, so it was put back to what ${slot.holder} declares`
       );
       return 'restored';
     case 'conflict':
       input.logger.warn(
-        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
+        safeMsg`${label} ${logicalId}: ${holderShown(slot.holder)} names the same ${label}, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
       );
       return 'conflict';
   }
@@ -217,18 +326,19 @@ export async function settleSharedPolicyTarget(input: {
       return 'clear';
     case 'leave':
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was left in place`
+        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${holderShown(shared.holder)}, so its policy was left in place`
       );
       return 'left';
     case 'restore':
+      throwIfDeadlineExpired();
       await input.putBack(shared.document, shared.holder);
       input.logger.info(
-        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
+        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${holderShown(shared.holder)}, so its policy was put back to the one ${shared.holder} declares`
       );
       return 'restored';
     case 'conflict':
       input.logger.warn(
-        safeMsg`${label} ${logicalId}: ${noun} ${target} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the ${noun} was left as it is: set it to what this stack declares by hand` +
+        safeMsg`${label} ${logicalId}: ${noun} ${target} was also written by ${holderShown(shared.holder)}, whose recorded document is redacted or differs from another holder's, so the ${noun} was left as it is: set it to what this stack declares by hand` +
           (input.remedy === undefined
             ? ''
             : safeMsg`, then drop this record with ${input.remedy}`) +

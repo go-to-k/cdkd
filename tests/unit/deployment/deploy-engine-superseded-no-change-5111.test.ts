@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { getStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
@@ -292,6 +293,26 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
       expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
       expect(outcome.deleteSkipped).toBe(1);
     });
+
+    it.each([[false], [true]])(
+      "retries it from the root queue under the child's own stack name (changed: %s)",
+      async (changed) => {
+        const seen: unknown[] = [];
+        del.mockImplementation(async () => {
+          seen.push(getStackRecords()?.stackName);
+        });
+        const queue = new NestedCleanupQueue();
+        await withNestedCleanupQueue(queue, () =>
+          makeEngine(false, nested, changed).deploy(STACK_NAME, template)
+        );
+        await queue.runAll({ interrupted: () => false }, {
+          debug: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        } as never);
+        expect(seen).toEqual([STACK_NAME]);
+      }
+    );
 
     it('reports the one its own retry kept, and none once it deleted it', async () => {
       del.mockRejectedValueOnce(

@@ -56,7 +56,11 @@ export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::EC2::Route': ['CreateRouteCommand'],
   'AWS::EC2::RouteTable': ['CreateRouteTableCommand'],
   'AWS::EC2::SecurityGroup': ['AuthorizeSecurityGroupEgressCommand', 'AuthorizeSecurityGroupIngressCommand', 'CreateSecurityGroupCommand', 'DeleteSecurityGroupCommand', 'RevokeSecurityGroupEgressCommand'],
-  'AWS::EC2::SecurityGroupIngress': ['AuthorizeSecurityGroupIngressCommand'],
+  'AWS::EC2::SecurityGroupIngress': [
+    'AuthorizeSecurityGroupIngressCommand',
+    'UpdateSecurityGroupRuleDescriptionsEgressCommand',
+    'UpdateSecurityGroupRuleDescriptionsIngressCommand',
+  ],
   'AWS::EC2::Subnet': ['CreateSubnetCommand', 'DeleteSubnetCommand', 'ModifySubnetAttributeCommand'],
   'AWS::EC2::SubnetNetworkAclAssociation': ['ReplaceNetworkAclAssociationCommand'],
   'AWS::EC2::SubnetRouteTableAssociation': ['AssociateRouteTableCommand'],

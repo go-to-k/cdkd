@@ -142,6 +142,9 @@ async function ec2(
 ): Promise<ResourceProvider> {
   const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
   const provider = new EC2Provider();
+  (provider as unknown as { ec2Client: unknown }).ec2Client = {
+    send: vi.fn(async () => ({ RouteTables: [{ Routes: [] }] })),
+  };
   spyWrites(provider, order, create, del, made, fails);
   return provider;
 }

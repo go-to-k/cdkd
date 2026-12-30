@@ -5,6 +5,7 @@ import {
   DeleteRouteCommand,
   ReplaceRouteCommand,
   AssociateRouteTableCommand,
+  DescribeRouteTablesCommand,
   DisassociateRouteTableCommand,
 } from '@aws-sdk/client-ec2';
 import {
@@ -32,7 +33,10 @@ import {
   routeTargetParams,
 } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { sameCidrSpelling } from './cidr-spelling.js';
+import { findResourceRoute, sameCidrSpelling } from './cidr-spelling.js';
+import { notePossiblyLandedOn, refuseExistingOutsideStack } from '../../foreign-create-holder.js';
+import { getStackRecords } from '../../../deployment/stack-records-scope.js';
+import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
 import { answeredOnFirstAttempt, deleteOldFirst } from '../../old-delete-first.js';
 import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../../types/resource.js';
@@ -241,6 +245,45 @@ export function createRoutePreflight(
   };
 }
 
+/** AWS answers an identical CreateRoute with success, whoever made the route. */
+export async function refuseForeignRoute(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context: Pick<CreateContext, 'replayingState' | 'maskSecrets'> | undefined
+): Promise<void> {
+  const routeTableId = properties['RouteTableId'];
+  const { declared } = narrowRouteDestinations(properties);
+  // The create's own pre-flight answers for any other count, and for a separator in the id.
+  const destination = declared.length === 1 ? properties[declared[0]!] : undefined;
+  if (typeof routeTableId !== 'string' || typeof destination !== 'string') return;
+  if (routeTableId.includes('|') || destination.includes('|')) return;
+  const view = getStackRecords();
+  // Nothing outside this deploy can have put a route in a table it has just made.
+  for (const [id, record] of view?.live() ?? []) {
+    if (record.physicalId === routeTableId && view?.writtenFreshThisRun?.(id) === true) return;
+  }
+  const physicalId = `${routeTableId}|${destination}`;
+  await refuseExistingOutsideStack({
+    logger: this.logger,
+    logicalId,
+    resourceType,
+    physicalId,
+    what: `a route to ${destination} in route table ${routeTableId}`,
+    readAction: 'ec2:DescribeRouteTables',
+    replayingState: context?.replayingState === true,
+    maskSecrets: context?.maskSecrets,
+    namesIt: (id) => routeIdNames(id, routeTableId, destination),
+    find: async () => {
+      const response = await this.ec2Client.send(
+        new DescribeRouteTablesCommand({ RouteTableIds: [routeTableId] })
+      );
+      return findResourceRoute(response.RouteTables?.[0]?.Routes, destination) && physicalId;
+    },
+  });
+}
+
 export async function createRoute(
   this: EC2Provider,
   logicalId: string,
@@ -287,6 +330,7 @@ export async function createRoute(
       ...(effectiveProperties && { effectiveProperties }),
     };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       maskerOrIdentity(maskSecrets),
@@ -399,11 +443,12 @@ export async function updateRoute(
   const retain = context?.retainOldOnReplace === true;
   const keepOld =
     retain && ROUTE_CREATE_ONLY_KEYS.some((key) => previousProperties[key] !== properties[key]);
+  await this.refuseForeignRoute(logicalId, resourceType, properties, context);
   if (!retain) await context?.beforeReplace?.('delete-first');
   else if (!keepOld) await context?.beforeReplace?.('delete-first', CFN_UPDATES_IN_PLACE);
   else await context?.beforeReplace?.('create-first');
   try {
-    if (!keepOld) {
+    if (!keepOld && !survivingHolderOfPhysicalId(resourceType, logicalId, physicalId)) {
       await deleteOldFirst(context, (reporting) =>
         this.deleteRoute(logicalId, physicalId, resourceType, {
           ...reporting,
@@ -637,6 +682,7 @@ export const routeMethods = {
   createRouteTable,
   deleteRouteTable,
   createRoute,
+  refuseForeignRoute,
   updateRoute,
   deleteRoute,
   createSubnetRouteTableAssociation,

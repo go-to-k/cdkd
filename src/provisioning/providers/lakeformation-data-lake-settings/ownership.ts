@@ -1,4 +1,6 @@
 import type { DataLakeSettings } from '@aws-sdk/client-lakeformation';
+import { getLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -276,7 +278,7 @@ export function handOver(
     const record = holders(logicalId, superseded).find(([name]) => name === holder)?.[1];
     if (record === undefined) continue;
     const theirs = readOwnership(record.attributes);
-    recordSurvivorMovedId(
+    const written = recordSurvivorMovedId(
       holder,
       record.physicalId,
       ownershipAttributes({
@@ -288,6 +290,11 @@ export function handOver(
         },
       })
     );
+    if (!written && holder.includes('/')) {
+      getLogger().warn(
+        safeMsg`DataLakeSettings ${logicalId}: ${holder} declares settings ${logicalId} had added, so they were left in place, but its record could not take them over: a later destroy will not remove them. Remove them by hand once no stack needs them.`
+      );
+    }
   }
 }
 

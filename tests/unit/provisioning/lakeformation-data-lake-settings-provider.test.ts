@@ -1215,6 +1215,15 @@ describe('two resources of one stack', () => {
     expect(admins()).toEqual(['human']);
   });
 
+  it("says so when another stack's record cannot take the administrator over", async () => {
+    const old = await created({ Admins: who('a') }, 'Old');
+    const fresh = await created({ Admins: who('a') }, 'New');
+    const view = deployStackRecordsView({ Old: old }, { Old: old }, new Set(['Old']));
+    await withStackRecords({ ...view, survivors: () => [['P~C/New', fresh]] }, () => destroyed(old, 'Old'));
+    expect(admins()).toEqual(['human', 'a']);
+    expect(warned()).toMatch(/P~C\/New declares settings Old had added.*Remove them by hand/s);
+  });
+
   it('a rollback leaves what another resource declares and hands it over', async () => {
     const one = await created({ Admins: who('a') });
     const two = await updated(one, { Admins: who('a', 'b') });

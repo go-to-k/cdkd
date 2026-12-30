@@ -252,6 +252,26 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the deletion-protection restore, called only under keep-going from delete-replicas.ts',
   },
+  'src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/providers/elbv2-listener-certificate-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/providers/sns-topic-policy-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/providers/sqs-queue-policy-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/surviving-holders.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
 };
 
 const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> = {

@@ -26,14 +26,17 @@ import {
   SG_RULE_PAGE_SIZE,
   authorizeDefinitelyNotApplied,
   comparableIngressIdentity,
+  descriptionKey,
   ingressRuleIdentity,
   isConnectTimeout,
   isResendableSocketFailure,
   narrowIngressIpProtocol,
+  recordedSgRuleId,
   refuseIngressWithoutProtocol,
   singleSecurityGroupRuleId,
   stackIngressRuleHolder,
 } from './sg-support.js';
+import { updateSgRuleDescription } from './sg-rule-description.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import {
   throwIfDeadlineExpired,
@@ -94,7 +97,8 @@ export async function createSecurityGroupIngress(
   maskSecrets?: MaskerFn,
   replayingState = false,
   revokedRule?: string,
-  onIdLookedUp?: () => void
+  onIdLookedUp?: () => void,
+  afterSibling = false
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating SecurityGroupIngress ${logicalId}`);
 
@@ -139,18 +143,36 @@ export async function createSecurityGroupIngress(
       const desired = { ...properties, IpProtocol: ipProtocol };
       const existingRuleId = await this.lookupIngressRuleId(logicalId, groupId, desired);
       onIdLookedUp?.();
-      await this.resolveDuplicateIngress({
-        logicalId,
-        resourceType,
-        groupId,
-        desired,
-        existingRuleId,
-        replayingState,
-        ownAttemptMayHaveLanded:
-          earlierSendAmbiguous || getPriorAttempts(logicalId)?.possiblyLanded() === true,
-        ...(maskSecrets && { maskSecrets }),
-        ...(revokedRule !== undefined && { revokedRule }),
-      });
+      const moved = replayingState
+        ? undefined
+        : await this.ruleOfMovingRecord(logicalId, groupId, desired, existingRuleId, afterSibling);
+      if (moved === 'released') {
+        return this.createSecurityGroupIngress(
+          logicalId,
+          resourceType,
+          properties,
+          onUnusableProtocol,
+          maskSecrets,
+          replayingState,
+          revokedRule,
+          onIdLookedUp,
+          true
+        );
+      }
+      if (moved === undefined) {
+        await this.resolveDuplicateIngress({
+          logicalId,
+          resourceType,
+          groupId,
+          desired,
+          existingRuleId,
+          replayingState,
+          ownAttemptMayHaveLanded:
+            earlierSendAmbiguous || getPriorAttempts(logicalId)?.possiblyLanded() === true,
+          ...(maskSecrets && { maskSecrets }),
+          ...(revokedRule !== undefined && { revokedRule }),
+        });
+      }
       return {
         physicalId,
         attributes: existingRuleId ? { Id: existingRuleId } : {},
@@ -220,6 +242,60 @@ export async function sendAuthorizeIngress(
       );
     }
   }
+}
+
+/**
+ * A record this deploy moves off the rule: `released` once it has settled and may have revoked it;
+ * `taken` when the live rule is still the one it recorded, so this write's record keeps it.
+ */
+export async function ruleOfMovingRecord(
+  this: EC2Provider,
+  logicalId: string,
+  groupId: string,
+  desired: Record<string, unknown>,
+  existingRuleId: string | undefined,
+  lookedUpAfterSettled: boolean
+): Promise<'released' | 'taken' | undefined> {
+  const view = getStackRecords();
+  if (view?.previous === undefined) return undefined;
+  const idCheck = existingRuleId === undefined ? undefined : { live: existingRuleId };
+  const holders = [...view.previous()].filter(
+    (entry) => stackIngressRuleHolder([entry], logicalId, groupId, desired, idCheck) !== undefined
+  );
+  const holder = holders[0]?.[0];
+  if (holder === undefined) return undefined;
+  const settledHolder = stackIngressRuleHolder(view.live(), logicalId, groupId, desired, idCheck);
+  if (settledHolder !== undefined) return undefined;
+  const held = new Set(holders.map(([lid]) => lid));
+  const moving = [...(view.inFlight?.() ?? [])].filter(({ logicalId: lid }) => held.has(lid));
+  // Any of them may revoke the rule when it moves off it; one that has moved may have done so
+  // after AWS read the rule. Later passes end: each needs another one to settle.
+  let released =
+    !lookedUpAfterSettled && (existingRuleId === undefined || moving.length < held.size);
+  for (const sibling of moving) {
+    const settled = await awaitInFlightSibling(view, logicalId, sibling);
+    if (settled === false) return undefined;
+    if (settled === true) released = true;
+  }
+  if (released) return 'released';
+  // The rule may be another owner's by now: only the recorded id tells.
+  if (
+    existingRuleId === undefined ||
+    !holders.some(([, { attributes }]) => recordedSgRuleId(attributes) === existingRuleId)
+  ) {
+    return undefined;
+  }
+  const wanted = descriptionKey(desired['Description']);
+  if (holders.some(([, record]) => descriptionKey(record.properties?.['Description']) !== wanted)) {
+    await updateSgRuleDescription(this.ec2Client, groupId, 'ingress', {
+      ...this.buildIpPermission(desired),
+      IpProtocol: String(desired['IpProtocol']),
+    });
+  }
+  this.logger.info(
+    safeMsg`SecurityGroupIngress ${logicalId}: took over the identical rule ${existingRuleId} on ${groupId} from ${holder} of this stack, which this deploy moves to another rule`
+  );
+  return 'taken';
 }
 
 /**
@@ -398,6 +474,7 @@ export const sgIngressCreateMethods = {
   createSecurityGroupIngress,
   sendAuthorizeIngress,
   resolveDuplicateIngress,
+  ruleOfMovingRecord,
   settledInFlightIngressHolder,
   listGroupRules,
 };

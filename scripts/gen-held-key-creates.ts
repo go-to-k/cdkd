@@ -3,6 +3,10 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { escapeCell } from './markdown-table.ts';
+import {
+  ID_NOT_WHOLE_TYPES,
+  PROVIDER_SETTLED_SHARED_TYPES,
+} from '../src/deployment/shared-id-types.ts';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../src/provisioning/property-coverage.generated.ts';
 import { NEVER_PROVISIONED, readCcRoutedTypes } from './cc-update-population.ts';
 import { CREATE_SENDS } from './held-key-create-sends.ts';
@@ -38,6 +42,7 @@ export const DELETE_ACTIONS_FILE = 'tests/fixtures/cfn-delete-handler-actions.js
 export const UNREVIEWED_BASELINE_FILE = 'scripts/held-key-creates-unreviewed-baseline.txt';
 export const UNMEASURED_REFUSALS_FILE = 'scripts/held-key-unmeasured-refusals-baseline.txt';
 export const PARENT_SLOT_FILE = 'src/provisioning/cloud-control/parent-slot.ts';
+export const ENGINE_GUARD_FILE = 'src/deployment/same-id-holder.ts';
 export const HOLDER_HELPERS = [
   'otherSurvivingRecordsOfType',
   'survivingHolderOfPhysicalId',
@@ -234,7 +239,7 @@ function refusalProblems(
     if (verdict !== 'refuses' || MEASURED_TAG.test(evidence)) continue;
     unmeasured.add(type);
     if (!listed.has(type)) {
-      out.push(`${type}: a refuses row rests on a measurement (the same key created twice through Cloud Control), and its evidence does not end in "(measured, #<n>)"`);
+      out.push(`${type}: a refuses row rests on a measurement (the same create sent twice), and its evidence does not end in "(measured, #<n>)"`);
     } else if (!NOT_MEASURABLE_TAG.test(evidence)) {
       out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not end in "(not measurable: <reason>)"`);
     }
@@ -244,6 +249,16 @@ function refusalProblems(
     else if (!unmeasured.has(type)) out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`);
   }
   return out;
+}
+
+function sdkRefusals(
+  rows: Readonly<Record<string, HeldKeyRow>>
+): Record<string, readonly [ParentSlotVerdict, string]> {
+  return Object.fromEntries(
+    Object.entries(rows)
+      .filter(([, row]) => row.verdict === 'refuses')
+      .map(([type, row]) => [type, ['refuses', row.create] as const])
+  );
 }
 
 function sendsProblems(
@@ -326,6 +341,10 @@ function guardProblem(type: string, guard: HeldKeyGuard, host: SourceHost, adopt
   switch (guard.kind) {
     case 'name-refusal':
       return adopting.has(type) ? undefined : `${type}: not in NAME_ADOPTING_SDK_CREATE_TYPES (${NAME_ADOPTING_FILE})`;
+    case 'engine':
+      return PROVIDER_SETTLED_SHARED_TYPES.has(type) || ID_NOT_WHOLE_TYPES.has(type)
+        ? `${type}: ${ENGINE_GUARD_FILE} leaves this type to its provider, so its row needs a holder check`
+        : undefined;
     case 'holder-check': {
       let text: string;
       try {
@@ -410,7 +429,7 @@ export function analyze(
     outside: outsideProblems(rows, foreign, host),
     slots: [
       ...slotProblems(slotPopulation, slots, parentSlotTypes(host(PARENT_SLOT_FILE)), writeRows),
-      ...refusalProblems([slots, writeRows], baselineTypes(host(UNMEASURED_REFUSALS_FILE))),
+      ...refusalProblems([slots, writeRows, sdkRefusals(rows)], baselineTypes(host(UNMEASURED_REFUSALS_FILE))),
     ],
     writes: writeProblems(
       createWritePopulation(
@@ -458,6 +477,8 @@ function guardText(guard: HeldKeyGuard | undefined): string {
   switch (guard.kind) {
     case 'holder-check':
       return `delete asks the surviving records (${guard.file})`;
+    case 'engine':
+      return `every engine delete leaves an id a surviving record names (${ENGINE_GUARD_FILE})`;
     case 'name-refusal':
       return 'an explicit name any resource holds is refused before the create (#4180)';
     case 'recorded':

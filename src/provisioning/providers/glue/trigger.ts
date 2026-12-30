@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
+import { notePossiblyLandedOn } from '../../foreign-create-holder.js';
 import {
   GlueClient,
   CreateTriggerCommand,
@@ -58,7 +59,7 @@ import {
   runSwap,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
-import { triggerReadResourceAbsence } from './absence.js';
+import { refuseGlueNameOutsideStack, triggerReadResourceAbsence } from './absence.js';
 import { TRIGGER_KEYS } from './readback-keys.js';
 
 /** Must match the keys UpdateTrigger's TriggerUpdate carries. */
@@ -153,6 +154,15 @@ export async function triggerCreate(
     properties,
     context
   );
+  if (properties['Name'] !== undefined) {
+    await refuseGlueNameOutsideStack(this, {
+      logicalId,
+      resourceType: 'AWS::Glue::Trigger',
+      name,
+      replayingState: context?.replayingState === true,
+      maskSecrets: log.mask,
+    });
+  }
   try {
     await this.getCreateClient().send(
       new CreateTriggerCommand({
@@ -183,6 +193,7 @@ export async function triggerCreate(
     log.debug(`Successfully created Glue Trigger ${logicalId}: ${v(name)}`);
     return { physicalId: name, attributes: {} };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
       log.mask,
