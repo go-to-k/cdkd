@@ -33,7 +33,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LB_ARN=""
 VPC_ID=""
 CLEANED_UP=0
-OIDC_CERT_ARN=""
+OIDC_CERT_PREFIX="cdkd-integ-alb-lr-oidc-"
+OIDC_CERT=""
 OIDC_TMP=""
 HEADER_SECRET="cdkd-integ-alb-listener-rule-update-$$-${RANDOM}"
 HEADER_SECRET_ARN=""
@@ -67,13 +68,13 @@ delete_oidc_certificate() {
   (
     set +eu
     [ -n "${OIDC_TMP}" ] && rm -rf "${OIDC_TMP}"
-    [ -n "${OIDC_CERT_ARN}" ] || exit 0
+    [ -n "${OIDC_CERT}" ] || exit 0
     for _ in $(seq 1 30); do
-      aws acm delete-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}" >/dev/null 2>&1 && exit 0
-      gone_probe aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}" && exit 0
+      aws iam delete-server-certificate --server-certificate-name "${OIDC_CERT}" >/dev/null 2>&1 && exit 0
+      gone_probe aws iam get-server-certificate --server-certificate-name "${OIDC_CERT}" && exit 0
       sleep 10
     done
-    echo "WARN: could not delete the imported certificate ${OIDC_CERT_ARN}; delete it by hand" >&2
+    echo "WARN: could not delete the server certificate ${OIDC_CERT}; delete it by hand" >&2
   )
 }
 trap cleanup EXIT
@@ -136,27 +137,34 @@ drifted_ids() {
 cleanup
 CLEANED_UP=0
 
-sweep_tagged_certificates() {
+# Only runs started over 2 hours ago (names carry the start time), never a live peer run's.
+sweep_stale_certificates() {
   (
     set +eu
-    for arn in $(aws acm list-certificates --region "${REGION}" \
-      --query 'CertificateSummaryList[].CertificateArn' --output text); do
-      [ "$(aws acm list-tags-for-certificate --region "${REGION}" --certificate-arn "${arn}" \
-        --query "Tags[?Key=='cdkd-integ'].Value | [0]" --output text 2>/dev/null)" = alb-listener-rule-update ] || continue
-      aws acm delete-certificate --region "${REGION}" --certificate-arn "${arn}" >/dev/null 2>&1 \
-        || echo "WARN: could not delete the earlier run's certificate ${arn}" >&2
+    local cutoff=$(( $(date +%s) - 7200 )) name started
+    for name in $(aws iam list-server-certificates \
+      --query "ServerCertificateMetadataList[?starts_with(ServerCertificateName, '${OIDC_CERT_PREFIX}')].ServerCertificateName" \
+      --output text); do
+      started="${name#"${OIDC_CERT_PREFIX}"}"; started="${started%%-*}"
+      case "${started}" in ''|*[!0-9]*) continue ;; esac
+      [ "${started}" -lt "${cutoff}" ] || continue
+      aws iam delete-server-certificate --server-certificate-name "${name}" >/dev/null 2>&1 \
+        || echo "WARN: could not delete the earlier run's certificate ${name}" >&2
     done
   )
 }
-sweep_tagged_certificates
+sweep_stale_certificates
 OIDC_TMP=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_TMP}/key.pem" -out "${OIDC_TMP}/cert.pem" \
   -days 2 -subj /CN=cdkd-integ-oidc.example.com 2>/dev/null
-OIDC_CERT_ARN=$(aws acm import-certificate --region "${REGION}" --certificate "fileb://${OIDC_TMP}/cert.pem" \
-  --private-key "fileb://${OIDC_TMP}/key.pem" --tags Key=cdkd-integ,Value=alb-listener-rule-update \
-  --query CertificateArn --output text)
-case "${OIDC_CERT_ARN}" in arn:aws*:acm:*:certificate/?*) ;; *) echo "FAIL: no imported certificate ARN: '${OIDC_CERT_ARN}'" >&2; exit 1 ;; esac
-export CDKD_TEST_OIDC_CERT_ARN="${OIDC_CERT_ARN}"
+OIDC_CERT="${OIDC_CERT_PREFIX}$(date +%s)-$$-${RANDOM}"
+CDKD_TEST_OIDC_CERT_ARN=$(aws iam upload-server-certificate --server-certificate-name "${OIDC_CERT}" \
+  --certificate-body "file://${OIDC_TMP}/cert.pem" --private-key "file://${OIDC_TMP}/key.pem" \
+  --query ServerCertificateMetadata.Arn --output text)
+case "${CDKD_TEST_OIDC_CERT_ARN}" in arn:aws*:iam::*:server-certificate/?*) ;; *) echo "FAIL: no server certificate ARN: '${CDKD_TEST_OIDC_CERT_ARN}'" >&2; exit 1 ;; esac
+export CDKD_TEST_OIDC_CERT_ARN
+# ELBv2 answers CertificateNotFound for a few seconds after an upload.
+sleep 30
 
 HEADER_SECRET_ARN=$(aws secretsmanager create-secret --region "${REGION}" --name "${HEADER_SECRET}" \
   --tags Key=cdkd-integ,Value=alb-listener-rule-update \
@@ -451,6 +459,43 @@ REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket
 [ "$(live_oidc)" = "8443 cdkd-integ" ] || { echo "FAIL: after the template-baseline revert the OIDC listener reads '$(live_oidc)'" >&2; exit 1; }
 echo "    OK: drift --revert restored the template-baseline OIDC listener's port"
 
+echo "==> A deploy that names the OIDC secret no more keeps the stored one (#9822), and is settled (#9823)"
+OIDC_RULE_ARN=$(state_json | jq -r '.outputs.OidcRuleArn') || exit 1
+OIDC_RULE_ID=$(state_json | jq -r --arg arn "${OIDC_RULE_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
+[ -n "${OIDC_RULE_ID}" ] || { echo "FAIL: no OIDC rule record in state" >&2; exit 1; }
+[ "$(state_json | jq -r --arg id "${OIDC_RULE_ID}" '.resources[$id].provisionedBy')" = cc-api ] \
+  || { echo "FAIL: premise (#9823): the OIDC rule is not Cloud Control routed" >&2; exit 1; }
+export CDKD_TEST_OIDC_KEEP=true
+deploy_phase true || { echo "FAIL: the deploy without a client secret failed (#9822)" >&2; exit 1; }
+[ "$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${OIDC_ARN}" \
+  --query 'Listeners[0].DefaultActions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.Scope' --output text)" = "openid email" ] \
+  || { echo "FAIL: the OIDC listener's scope did not change (#9822)" >&2; exit 1; }
+UNSETTLED=$(state_json | jq -c --arg l "${OIDC_ID}" --arg r "${OIDC_RULE_ID}" '[.resources[$l, $r].unsettledProperties // [] | .[]]') || exit 1
+[ "${UNSETTLED}" = "[]" ] || { echo "FAIL: the deploy left OIDC actions unsettled (#9823): ${UNSETTLED}" >&2; exit 1; }
+KEEP_DRIFT_RC=0
+KEEP_DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || KEEP_DRIFT_RC=$?
+[ "${KEEP_DRIFT_RC}" = 0 ] || { echo "FAIL: drift nobody made after the secret was kept (#9823): ${KEEP_DRIFT}" >&2; exit 1; }
+jq -e --arg stack "${STACK}" --arg l "${OIDC_ID}" --arg r "${OIDC_RULE_ID}" '
+  [.[] | select(.stack == $stack)] | length == 1 and ([.[0].clean[].logicalId] | index($l) != null and index($r) != null)
+' <<<"${KEEP_DRIFT}" >/dev/null || { echo "FAIL: drift did not compare both OIDC actions clean: ${KEEP_DRIFT}" >&2; exit 1; }
+KEEP_LOG=$(deploy_phase true 2>&1) || { echo "FAIL: the unchanged deploy failed: ${KEEP_LOG}" >&2; exit 1; }
+grep -qF "No changes detected" <<<"${KEEP_LOG}" || { echo "FAIL: an unchanged deploy sent an update again (#9823): ${KEEP_LOG}" >&2; exit 1; }
+echo "    OK: both kept the stored secret; drift is clean, and an unchanged deploy sends nothing"
+
+echo "==> An out-of-band change of the OIDC rule is reported, and --revert keeps the secret"
+OIDC_RULE_ACTIONS=$(aws elbv2 describe-rules --region "${REGION}" --rule-arns "${OIDC_RULE_ARN}" \
+  --query 'Rules[0].Actions' --output json) || exit 1
+aws elbv2 modify-rule --region "${REGION}" --rule-arn "${OIDC_RULE_ARN}" --actions \
+  "$(jq -c 'map(if .Type == "authenticate-oidc" then .AuthenticateOidcConfig += {ClientId: "oob", UseExistingClientSecret: true} else . end)' <<<"${OIDC_RULE_ACTIONS}")" >/dev/null
+[ "$(drifted_ids)" = "${OIDC_RULE_ID}|0" ] || { echo "FAIL: drift did not report exactly the OIDC rule: $(drifted_ids)" >&2; exit 1; }
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  || { echo "FAIL: drift --revert of the OIDC rule failed (#9823)" >&2; exit 1; }
+[ "$(aws elbv2 describe-rules --region "${REGION}" --rule-arns "${OIDC_RULE_ARN}" \
+  --query 'Rules[0].Actions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.ClientId' --output text)" = "cdkd-integ" ] \
+  || { echo "FAIL: --revert did not restore the OIDC rule's client id" >&2; exit 1; }
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the OIDC rule's revert: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: --revert restored the OIDC rule"
+
 echo "==> Cloud Control-routed template-baseline listeners whose lists AWS reads in its own order (#8442)"
 WGT_ARN=$(state_json | jq -r '.outputs.WeightedListenerArn') || exit 1
 WGT_ID=$(state_json | jq -r --arg arn "${WGT_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
@@ -461,9 +506,10 @@ cc_read() {
 }
 LIVE_TYPES=$(cc_read "${OIDC_ARN}" | jq -c '[.DefaultActions[].Type]') || exit 1
 LIVE_TGS=$(cc_read "${WGT_ARN}" | jq -c '[.DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn]') || exit 1
-rewrite_state --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
+rewrite_state --arg id "${OIDC_ID}" --arg s "${OIDC_SECRET}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
   del(.resources[$id].observedProperties) | del(.resources[$wgt].observedProperties)
   | .resources[$id].provisionedBy = "cc-api" | .resources[$wgt].provisionedBy = "cc-api"
+  | (.resources[$id].properties.DefaultActions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig.ClientSecret) = $s
   | .resources[$id].properties.DefaultActions |= (sort_by(.Type as $t | $types | index($t)) | reverse)
   | .resources[$wgt].properties.DefaultActions[0].ForwardConfig.TargetGroups |=
       (sort_by(.TargetGroupArn as $a | $tgs | index($a)) | reverse)' || exit 1
@@ -505,8 +551,8 @@ for _ in 1 2 3 4 5 6; do
 done
 delete_oidc_certificate
 assert_gone "header secret still exists" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${HEADER_SECRET_ARN}"
-assert_gone "imported OIDC certificate still exists" aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}"
+assert_gone "OIDC server certificate still exists" aws iam get-server-certificate --server-certificate-name "${OIDC_CERT}"
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "stack state teardown"
-echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428) beside the members AWS fills, as does a forward listener's (#8430), a secret header's baseline stays comparable (#9730), clean destroy (#6663)"
+echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427), a deploy that names it no more keeps it (#9822, #9823), and its template baseline compares clean (#8428) beside the members AWS fills, as does a forward listener's (#8430), a secret header's baseline stays comparable (#9730), clean destroy (#6663)"

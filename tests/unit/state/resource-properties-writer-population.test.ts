@@ -166,6 +166,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'readback',
     why: 'The restored record without the values sent beside its template.',
   },
+  'src/deployment/rollback-executor/failed-create-noecho.ts#failedCreateNoEchoValues': {
+    sites: 1,
+    kind: 'copy',
+    why: 'The journaled properties, read once to find the NoEcho values; never saved.',
+  },
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts#recreateFailedReplacedDeleted': {
     sites: 1,
     kind: 'sent',

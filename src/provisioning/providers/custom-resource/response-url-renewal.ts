@@ -174,6 +174,9 @@ export class ResponseUrlRenewal {
   }
 
   private async readStateMachineArn(): Promise<string> {
+    if (this.provider.isSnsServiceToken(this.lease.serviceToken)) {
+      throw new NotAWaitingProviderError('its handler is behind an SNS topic.');
+    }
     const config = await this.provider.lambdaClient.send(
       new GetFunctionConfigurationCommand({ FunctionName: this.lease.serviceToken })
     );

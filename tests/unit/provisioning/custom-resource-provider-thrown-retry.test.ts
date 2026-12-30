@@ -11,7 +11,12 @@ const mockStsSend = vi.fn(() => Promise.resolve({ Account: '123456789012' }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     lambda: { send: mockLambdaSend },
-    sns: { send: mockSnsSend },
+    sns: {
+      send: (command: { constructor: { name: string } }) =>
+        command.constructor.name === 'ListSubscriptionsByTopicCommand'
+          ? Promise.resolve({ Subscriptions: [] })
+          : mockSnsSend(command),
+    },
     s3: { send: mockS3Send },
     sts: { send: mockStsSend },
   }),

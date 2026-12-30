@@ -210,6 +210,7 @@ export function replacementOrphanOpFor(
     ...(!refused && {
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),
+    ...engine.replacementRun.sentCustomRequests.get(logicalId),
   };
 }
 

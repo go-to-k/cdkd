@@ -25,6 +25,10 @@ import {
 } from '../../secret-redaction.js';
 import { withDefinitionsMasked } from '../../secret-redaction/off-template-echo.js';
 import {
+  markWrittenFromDeployedTemplate,
+  withMaskedPropertyFingerprints,
+} from '../../masked-property-fingerprints.js';
+import {
   collectTrimmedAt,
   type TrimmedAtByToken,
   withTrimmedAt,
@@ -85,6 +89,19 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
       collectTrimmedAt(next.attemptedProperties, attempted, '/properties', [ownSecrets], trims);
       const provenance = withTrimmedAt(undefined, trims);
       if (provenance !== undefined) next.attemptedReferenceProvenance = provenance;
+      if (next.customResourceStackId !== undefined) {
+        const run = deps.secretsRun();
+        const stamped = withMaskedPropertyFingerprints(
+          { properties: next.attemptedProperties } as ResourceState,
+          markWrittenFromDeployedTemplate({}),
+          templateProps,
+          secrets,
+          run.fingerprintNoEchoValues,
+          run.perResourceInputFingerprints.get(op.logicalId)
+        );
+        next.maskedPropertyFingerprints = stamped.maskedPropertyFingerprints;
+        next.maskedPropertyInputFingerprints = stamped.maskedPropertyInputFingerprints;
+      }
     }
     if (next.forwardUnsettledValues) {
       const forward = next.forwardUnsettledValues;
