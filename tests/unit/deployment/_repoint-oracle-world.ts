@@ -45,7 +45,7 @@ export function deleteKinds(log: string[]): Map<string, 'created' | 'moved-off' 
 
 /** Whether the plan names a delete of `logicalId` of the kind the run sent. */
 export function planNamesDeleteOfKind(plan: string[], logicalId: string, kind: 'created' | 'moved-off' | 'other'): boolean {
-  if (kind !== 'created') return planNamesDelete(plan, logicalId);
+  if (kind !== 'created' || planLeavesStackToRun(plan, logicalId)) return planNamesDelete(plan, logicalId);
   const id = escape(logicalId);
   const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?delete\\s+${id} \\(`);
   const worst = new RegExp(`^\\s*- \\(decided at run time\\) ${id} \\(.*may delete it`);
@@ -194,8 +194,24 @@ export const refusalsIn = (lines: string[]): string[] =>
 const DELETE_WORDS = /\bdelete new\b|delete the new one|the one it moves off is deleted|may delete it/;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Whether the plan names a delete of `logicalId` in any segment. */
+/**
+ * Whether the plan leaves `logicalId`'s stack, or a stack above it, to the run without previewing
+ * it. A nested id carries one `K` per level (`KB` is in `S~Child`), and no base id starts with one.
+ */
+export function planLeavesStackToRun(plan: string[], logicalId: string): boolean {
+  const depth = /^K*/.exec(logicalId)![0].length;
+  let stack = 'S';
+  for (let level = 0; level < depth; level++) {
+    stack = `${stack}~${'K'.repeat(level)}Child`;
+    const line = `(nested stack ${stack}: its revert is decided at run time, so the plan does not preview it)`;
+    if (plan.some((l) => l.trim() === line)) return true;
+  }
+  return false;
+}
+
+/** Whether the plan names a delete of `logicalId` in any segment, or leaves its stack to the run. */
 export function planNamesDelete(plan: string[], logicalId: string): boolean {
+  if (planLeavesStackToRun(plan, logicalId)) return true;
   const id = escape(logicalId);
   const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:delete|reverse-replace)\\s+${id} \\(`);
   const named = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`);

@@ -1,144 +1,109 @@
-import type { ResourceState, StackState } from '../../../types/state.js';
+import type { ResourceState } from '../../../types/state.js';
 import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../deployment/rollback-executor/types.js';
 import { seedMayBeLive } from '../../../deployment/rollback-executor/left-live-seed.js';
-import {
-  registryHolders,
-  type DeleteRegistry,
-  type GatedDeleteKind,
-} from '../../../deployment/rollback-executor/delete-gate.js';
-import {
-  leftLiveReadersOf,
-  noteLeftLiveCopy,
-  noteSavedReads,
-  segmentCleanupOptions,
-} from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
-import { journaledCopiesOf } from '../../../deployment/rollback-executor/attempt-reads.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
-import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
+import { isPasteableIdent } from '../../../utils/display-safe.js';
 
 /** A completed or failed plan row: what the gate asks of its step. */
 interface GateItem {
   readonly action: string;
-  readonly op: {
-    readonly logicalId: string;
-    readonly resourceType: string;
-    readonly physicalId?: string | undefined;
-    readonly provisionedBy?: 'sdk' | 'cc-api' | undefined;
-    readonly previousState?: ResourceState | undefined;
-  };
+  readonly op: { readonly logicalId: string };
 }
 
-const EVERY_KIND: Record<GatedDeleteKind, true> = {
-  'new-copy': true,
-  readopt: true,
-  created: true,
-  'moved-off': true,
-  'in-update-old': true,
-  'recreate-leftover': true,
-  'failed-create': true,
-};
+/** A row that sends nothing, so it neither sends a delete the gate asks nor leaves a copy live. */
+const inert = (item: GateItem): boolean =>
+  item.action.startsWith('skip') ||
+  item.action.startsWith('refuse-') ||
+  item.action === 'restore-policies';
 
-function opProperties(op: GateItem['op']): Record<string, unknown> | undefined {
-  const bag = (op as { properties?: unknown }).properties;
-  return typeof bag === 'object' && bag !== null ? (bag as Record<string, unknown>) : undefined;
-}
+/** A plain delete notes no copy: a delete that fails keeps its record. */
+const PLAIN_DELETES: ReadonlySet<string> = new Set([
+  'delete',
+  'delete-with-final-snapshot',
+  'delete-failed-create',
+  'delete-failed-create-with-final-snapshot',
+]);
 
 /**
- * The run's delete registry, built by the run's own code (`segmentCleanupOptions`,
- * `noteSavedReads`, `seedMayBeLive`) from the journal. A delete the registry may hold, under any
- * of the run's gates, is the run's to decide.
+ * Whether the run's delete registry (delete-gate.ts) may hold a delete. Its seeds are a failed op's
+ * attempt, a saved read, a copy a completed op made, a listed copy, and any copy a row other than a
+ * plain delete leaves live (a kept new copy, a Retain or orphaned record, a partial replacement). Once one may
+ * be there, every later row that may send a delete is the run's to decide: the plan does not guess
+ * which copy reads what. A copy never holds its own logical id's delete (`movedIdReaders`).
  */
-export class PlannedLeftLive {
-  private readonly host: Pick<StackState, 'supersededResources'> = {};
-  /** Rows whose copy the plan noted live: the run's record of them may name another copy by then. */
-  private readonly left = new Set<string>();
+export class PlannedGate {
+  /** The logical ids whose copies the registry may hold. */
+  private readonly seeds = new Set<string>();
+  /** Those a confirmed delete never retires: an attempt, a saved read, a listed copy. */
+  private readonly fixed = new Set<string>();
 
-  private registry(view: Record<string, ResourceState>): DeleteRegistry {
-    const records = Object.fromEntries(Object.entries(view).filter(([id]) => !this.left.has(id)));
-    return { leftLiveReaders: leftLiveReadersOf(this.host), pending: [], records };
+  private note(ids: Iterable<string>, fixed = true): void {
+    for (const id of ids) {
+      this.seeds.add(id);
+      if (fixed) this.fixed.add(id);
+    }
+  }
+
+  /** The listed copies the run starts with: one naming an id a replacement moves off holds it. */
+  startWith(listed: readonly { readonly logicalId: string }[]): void {
+    this.note(listed.map((row) => row.logicalId));
   }
 
   /** A nested child's run notes every segment's saved reads before it replays one. */
   startChild(journal: readonly RollbackJournalSegment[]): void {
-    noteSavedReads(this.host, journal);
+    for (const segment of journal) this.noteSavedReads(segment);
   }
 
-  /** As the run, before a segment replays. `journal`: every segment of the stack's journal. */
-  noteSegment(segment: RollbackJournalSegment, journal: readonly RollbackJournalSegment[]): void {
-    segmentCleanupOptions(false, this.host, undefined, {
-      ...segment,
-      journaled: journaledCopiesOf(journal),
-    });
+  /** As `segmentCleanupOptions`: a segment's failed ops' attempts and its saved reads. */
+  noteSegment(segment: RollbackJournalSegment): void {
+    this.note((segment.failedOperations ?? []).map((op) => op.logicalId));
+    this.noteSavedReads(segment);
   }
 
-  /** As the run's failed-op pass, before it acts. */
-  seedFailed(view: Record<string, ResourceState>, failed: readonly FailedOperation[]): void {
-    if (failed.length === 0) return;
-    seedMayBeLive(this.registry(view), view, { failed });
+  private noteSavedReads(segment: RollbackJournalSegment): void {
+    for (const read of segment.leftLiveReads ?? []) {
+      this.note([...read.readers, ...(read.leftBy ?? []).map((copy) => copy.logicalId)]);
+    }
   }
 
-  /** As the run's completed-op pass, before it acts. */
-  seedCompleted(
+  /** As the run's completed-op pass, before it acts: the copies `seedMayBeLive` seeds. */
+  noteCompleted(
     view: Record<string, ResourceState>,
     completed: readonly CompletedOperation[],
     alongside: readonly FailedOperation[] | undefined
   ): void {
-    seedMayBeLive(this.registry(view), view, { completed, alongside });
+    const queue: { leftLiveReaders: { logicalId: string }[] } = { leftLiveReaders: [] };
+    seedMayBeLive(queue as never, view, { completed, alongside });
+    this.note(
+      queue.leftLiveReaders.map((seed) => seed.logicalId),
+      false
+    );
   }
 
-  /** The rows past a skip whose step a seeded copy may hold, under any of the run's gates. */
-  held<T extends GateItem>(plan: readonly T[], view: Record<string, ResourceState>): Set<T> {
+  /**
+   * In run order, the rows that may send a delete while the registry may hold one. A row the plan
+   * keeps sends none, but what it keeps may be left live.
+   */
+  held<T extends GateItem>(plan: readonly T[], kept: (item: T) => boolean = () => false): Set<T> {
     const out = new Set<T>();
-    const registry = this.registry(view);
-    if (registry.leftLiveReaders.length === 0) return out;
     for (const item of plan) {
-      if (item.action.startsWith('skip')) continue;
-      const { op } = item;
-      const record = view[op.logicalId];
-      const ids = new Set([record?.physicalId, op.physicalId]);
-      for (const physicalId of ids) {
-        if (typeof physicalId !== 'string' || physicalId === '') continue;
-        // Only a custom resource's handler moves its id off: no other delete is a moved-off one.
-        const kinds = Object.keys(EVERY_KIND).filter(
-          (kind) =>
-            kind !== 'moved-off' || isCustomResourceType(record?.resourceType ?? op.resourceType)
-        );
-        const by = kinds.flatMap((kind) => {
-          const holders = registryHolders(
-            {
-              kind: kind as GatedDeleteKind,
-              logicalId: op.logicalId,
-              physicalId,
-              resourceType: record?.resourceType ?? op.resourceType,
-              properties: record?.properties ?? opProperties(op),
-              provisionedBy: op.provisionedBy,
-              ...(record !== undefined && { record }),
-            },
-            registry
-          );
-          return [...holders.leftLive, ...holders.queued, ...holders.attempting];
-        });
-        if (by.some((id) => id !== op.logicalId)) out.add(item);
+      if (inert(item)) continue;
+      const { logicalId } = item.op;
+      if (!kept(item) && [...this.seeds].some((id) => id !== logicalId)) out.add(item);
+      if (!PLAIN_DELETES.has(item.action)) this.seeds.add(logicalId);
+      // The delete the plan is sure of lands, and retires the copy its own pass seeded.
+      else if (item.action === 'delete' && !out.has(item) && !this.fixed.has(logicalId)) {
+        this.seeds.delete(logicalId);
       }
     }
     return out;
   }
-
-  /**
-   * A copy an in-update replacement keeps under `UpdateReplacePolicy: Retain`, which the run notes
-   * once AWS answers (in-update-repoint.ts). A held row's copy, and a moved-off id, need no note:
-   * every row after one the gate may hold or one that may move is shown at its worst case.
-   */
-  mayKeepByPolicy(plan: readonly GateItem[], view: Record<string, ResourceState>): void {
-    const registry = this.registry(view);
-    for (const item of plan) {
-      const record = view[item.op.logicalId] ?? item.op.previousState;
-      if (record?.updateReplacePolicy !== 'Retain' || item.action.startsWith('skip')) continue;
-      noteLeftLiveCopy(registry, item.op.logicalId, record, 'policy');
-      this.left.add(item.op.logicalId);
-    }
-  }
 }
+
+/** A row decided at run time whose child main's plan never reads: the plan reads none either. */
+export const childNotPreviewed = (indent: string, childStackName: string): string =>
+  `${indent}(${isPasteableIdent(childStackName) ? `nested stack ${childStackName}` : 'its nested stack'}: ` +
+  'its revert is decided at run time, so the plan does not preview it)';

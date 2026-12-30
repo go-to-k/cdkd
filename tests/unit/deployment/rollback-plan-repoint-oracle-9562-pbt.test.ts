@@ -163,6 +163,7 @@ import {
   planDeleteCount,
   planNamesDeleteOfKind,
   planNamesDelete,
+  planLeavesStackToRun,
   planNamesRefusal,
   planNamesRefusalReader,
   type Outcome,
@@ -245,12 +246,26 @@ async function findings(s: Scenario): Promise<string[]> {
   if (printed.refused.length > 0) stats.refusing++;
   if (printed.deleted.some((d) => d.startsWith('K'))) stats.nestedDeletes++;
   const found: string[] = [];
-  // A delete the run's registry holds is never shown as one the plan will send.
-  const kept = [...printed.errors.join('\n').matchAll(/keeping created (\S+) /g)].map((m) => m[1]!);
+  // A delete the run's registry holds, of any kind, is never shown as one the plan will send: every
+  // delete row of its id carries its worst case.
+  const errors = printed.errors.join('\n');
+  const kept = [
+    ...new Set(
+      [
+        ...errors.matchAll(/keeping created (\S+) /g),
+        ...errors.matchAll(/did not send the Delete of (\S+?):/g),
+      ].map((m) => m[1]!)
+    ),
+  ];
   if (kept.length > 0) stats.kept++;
   for (const id of kept) {
-    const shown = new RegExp(`(\\(decided at run time\\)|- keep +) ${id} \\(`);
-    if (!shown.test(printed.plan.join('\n'))) found.push(`undecided-hold ${id}`);
+    const lines = printed.plan;
+    if (planLeavesStackToRun(lines, id)) continue;
+    const worst = new RegExp(`(\\(decided at run time\\)|- keep +) ${id} \\(`);
+    // The run does not say which segment held it: no delete row of its id may stand bare.
+    const acts = new RegExp(`^ +- (delete\\S*|reverse-replace) +${id} \\(`);
+    const bare = lines.some((l, i) => acts.test(l) && !worst.test(lines[i - 1] ?? ''));
+    if (!lines.some((l) => worst.test(l)) || bare) found.push(`undecided-hold ${id}`);
   }
   for (const d of printed.deleted) {
     const id = d.slice(0, d.indexOf(':'));
@@ -277,6 +292,8 @@ async function findings(s: Scenario): Promise<string[]> {
     const [stack, runId, code, detail] = r.split('|') as [string, string, string, string];
     const [reader, target = ''] = detail.split('->') as [string, string?];
     const refusal = { stack, runId, code, reader, target };
+    // A stack the plan leaves to the run is one whose refusals it does not preview either.
+    if (planLeavesStackToRun(printed.plan, reader)) continue;
     if (!planNamesRefusal(printed.plan, refusal)) {
       found.push(`unplanned-refusal ${detail} at ${stack}/${runId} ${code}`);
     } else if (
@@ -330,17 +347,17 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
           const found = (await findings(s)).filter((f) => CLASS.test(classOf(f)));
-          expect(found, JSON.stringify(spec)).toEqual([]);
+          expect(found.join(" | "), JSON.stringify(spec)).toBe("");
         }),
         { seed: SEED, numRuns: RUNS }
       );
       // Not vacuous: below the lowest rates seen across seeds (deleting, refusing, nested deletes,
       // and runs where the run kept a created resource).
       expect(stats.runs).toBe(RUNS);
-      expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.38));
-      expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.056));
-      if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.09));
-      expect(stats.kept).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.37));
+      expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.32));
+      expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.1));
+      if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.17));
+      expect(stats.kept).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.26));
     },
     600_000
   );

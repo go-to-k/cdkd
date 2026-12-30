@@ -99,7 +99,11 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
     held: fc.boolean(),
     own: depth > 0 ? fc.boolean() : fc.constant(undefined),
     f: opt(fc.record({ seg: seg(nSeg) })),
-    saved: fc.option(fc.record({ seg: seg(nSeg) }), { nil: undefined, freq: 8 }),
+    // Rare, as a stopped pass is: present one time in eight.
+    saved: fc.oneof(
+      { arbitrary: fc.constant(undefined), weight: 7 },
+      { arbitrary: fc.record({ seg: seg(nSeg) }), weight: 1 }
+    ),
     prevDeps: opt(
       fc.record({
         seg: seg(nSeg),

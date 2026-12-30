@@ -5,6 +5,7 @@
  */
 import { expect, vi } from 'vite-plus/test';
 import { PlannedRepoints } from '../../../src/cli/commands/rollback/preview-holds.js';
+import { PlannedGate } from '../../../src/cli/commands/rollback/preview-left-live.js';
 import { mayMoveReaders } from '../../../src/deployment/rollback-executor/plan/reader-repoints.js';
 import { printRollbackPlanSegments } from '../../../src/cli/commands/rollback/preview.js';
 import { failedOpsToReplay } from '../../../src/cli/commands/rollback/render.js';
@@ -90,7 +91,11 @@ export interface Journal {
   listed?: SupersededResourceRecord[];
 }
 
-export async function planText(journal: Journal): Promise<string> {
+export async function planText(
+  journal: Journal,
+  /** The state backend nested rows read their child through. */
+  stateBackend: object = {}
+): Promise<string> {
   const info: string[] = [];
   await printRollbackPlanSegments({
     journal: {
@@ -114,7 +119,7 @@ export async function planText(journal: Journal): Promise<string> {
     listedCopies: structuredClone(journal.listed ?? []),
     providerRegistry: { getProviderFor: () => ({ provider: {}, provisionedBy: 'sdk' }) },
     region: 'us-east-1',
-    setup: { stateBackend: {} },
+    setup: { stateBackend },
     stackName: 'S',
     orphanLogicalIds: new Set(),
   } as never);
@@ -219,6 +224,7 @@ async function plainPlanText(journal: Journal): Promise<string> {
     vi.spyOn(PlannedRepoints.prototype, 'note').mockReturnValue(new Map()),
     vi.spyOn(PlannedRepoints.prototype, 'readers').mockReturnValue([]),
     vi.spyOn(PlannedRepoints.prototype, 'reaches').mockReturnValue(undefined),
+    vi.spyOn(PlannedGate.prototype, 'held').mockReturnValue(new Set()),
   ];
   try {
     return await planText(journal);
@@ -281,7 +287,8 @@ export async function expectOnlyAdded(journal: Journal): Promise<void> {
     for (const l of past) {
       if (/^ {2}Segment \d+\/\d+/.test(l)) flush();
       else if (/^ {2}- \(decided at run time/.test(l) && !isRepoint(l)) worst.add(rowId(l));
-      else if (/^ {2}- /.test(l) && !/^ {2}- \(decided at run time/.test(l)) rows.push(l);
+      // A row left as-is sends nothing.
+      else if (/^ {2}- /.test(l) && !/^ {2}- \((decided at run time|left as-is)/.test(l)) rows.push(l);
     }
     flush();
   }

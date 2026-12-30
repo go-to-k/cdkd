@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import { PlannedGate } from '../../../src/cli/commands/rollback/preview-left-live.js';
 import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 import {
@@ -760,7 +761,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(namedMovedOff(shown, 'Reader')).toBe(true);
     });
 
-    it("a nested stack row a move reaches previews its child's worst case", async () => {
+    it("a nested stack row a move reaches leaves its child to the run, reading nothing main's plan does not", async () => {
       const row = {
         logicalId: 'Child',
         changeType: 'UPDATE',
@@ -781,8 +782,12 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), row] }],
         state: { X: upstream('x-new-2', 'new'), Child: structuredClone(row.previousState!) },
       };
-      // The test backend holds no child, so the preview reports it could not read one: it ran.
-      expect(await planText(journal)).toMatch(/nested stack S~Child/);
+      // Main's plan skips the row and reads no child; this plan names the child as the run's.
+      const shown = await planText(journal);
+      expect(shown).not.toMatch(/nested stack S~Child replays/);
+      expect(shown).toContain(
+        '(nested stack S~Child: its revert is decided at run time, so the plan does not preview it)'
+      );
     });
 
     describe('a resource whose only op in the segment failed is swept like any reader', () => {
@@ -1087,6 +1092,63 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(shown).not.toMatch(/^ {4}REFUSED:/m);
     });
 
+    it("a nested child's older segment whose own move may rewrite a newer proven record leaves the check to the run", async () => {
+      // Every newer write is proven; only X's reversal, between K's proof and the checked segment,
+      // may rewrite K's record, so the check is the run's.
+      const k = { ...reader('k-1', 'x-new-2', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const x = upstream('x-new-2', 'new');
+      const seg = (timestamp: number, extra: Record<string, unknown>) => ({
+        timestamp,
+        runId: 'r1',
+        reason: 'nested-pending-parent',
+        initialDeploy: false,
+        operations: [],
+        ...extra,
+      });
+      const lines = await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~C',
+              region: 'us-east-1',
+              outputs: {},
+              lastModified: 0,
+              resources: { A: a('new'), X: x, K: k },
+            },
+          })),
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn().mockResolvedValue({
+              segments: [
+                // Its only row is a skip: only a check the run decides shows it at its worst case.
+                seg(1, {
+                  operations: [
+                    { logicalId: 'Z', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', physicalId: 'z-1' },
+                  ],
+                }),
+                // The mover sits below the newer proof, and what its rollback puts back is proven too.
+                seg(2, {
+                  operations: [replacedX('x-old-1', 'x-new-2')],
+                  ownRestoredRecords: { X: restoredFingerprint(upstream('x-old-1', 'old')) },
+                }),
+                seg(3, {
+                  operations: [unchangedReader('K', k)],
+                  ownRestoredRecords: { K: restoredFingerprint(k) },
+                }),
+              ],
+            }),
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      );
+      const shown = lines.join('\n');
+      expect(shown).toMatch(/^ {4}May be REFUSED at run time: a resource this rollback may move/m);
+      expect(shown).toMatch(/\(decided at run time\) Z \(/);
+    });
+
     it('a sure refusal a move may still change shows as possible, with the rows past it', async () => {
       // T is never proven (a dynamic reference), so main stops; a dependency a nested revert puts
       // back is one the plan cannot pin, so the run decides the check.
@@ -1180,7 +1242,8 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         provisionedBy: 'sdk',
         physicalId: 'c-1',
         properties: c.properties,
-        previousState: customRecord('c-1', []),
+        // Another bag than the record's, so the revert sends an update rather than skipping.
+        previousState: { ...customRecord('c-1', []), properties: { ...c.properties, Name: 'c-old' } },
       } as unknown as CompletedOperation;
       const journal: Journal = {
         segments: [{ ops: [create('Y', y), revertC] }],
@@ -1250,7 +1313,559 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         state: { F: structuredClone(old) },
         revertFailed: true,
       };
-      expect(await planText(journal)).toMatch(/\(decided at run time\) R \(/);
+      const shown = await planText(journal);
+      // The run replays the failed pass in reverse: each failed row is another's to hold.
+      expect(shown).toMatch(/\(decided at run time\) R \(/);
+      expect(shown).toMatch(/\(decided at run time\) F \(/);
+    });
+  });
+
+  describe('once anything can seed the delete registry, every delete after it is the run\'s', () => {
+    const T = PLAIN_READER_TYPE;
+    const rec = (physicalId: string, dependencies: string[] = [], value = 'v'): ResourceState =>
+      ({
+        physicalId,
+        resourceType: T,
+        properties: { Type: 'String', Value: value },
+        attributes: {},
+        dependencies,
+        provisionedBy: 'sdk',
+      }) as ResourceState;
+    const createOp = (logicalId: string, record: ResourceState): CompletedOperation =>
+      ({
+        logicalId,
+        changeType: 'CREATE',
+        resourceType: record.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: record.physicalId,
+        properties: record.properties,
+      }) as unknown as CompletedOperation;
+    const updateOp = (logicalId: string, now: ResourceState, before: ResourceState) =>
+      ({
+        logicalId,
+        changeType: 'UPDATE',
+        resourceType: now.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: now.physicalId,
+        properties: now.properties,
+        previousState: before,
+      }) as unknown as CompletedOperation;
+    const failedUpdate = (logicalId: string, record: ResourceState): FailedOperation =>
+      ({
+        logicalId,
+        changeType: 'UPDATE',
+        resourceType: record.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: record.physicalId,
+        previousState: record,
+        attemptedProperties: { ...record.properties, Value: 'attempted' },
+      }) as unknown as FailedOperation;
+    const decided = (shown: string, id: string): boolean =>
+      new RegExp(`\\(decided at run time\\) ${id} \\(`).test(shown);
+
+    it('a journal nothing seeds plans as with the gate off', async () => {
+      const journal: Journal = {
+        segments: [{ ops: [createOp('Y', rec('y-1'))] }, { ops: [createOp('X', rec('x-1', ['Y']))] }],
+        state: { Y: rec('y-1'), X: rec('x-1', ['Y']) },
+      };
+      const shown = await planText(journal);
+      expect(shown).not.toMatch(/decided at run time/);
+      expect(shown).toMatch(/- delete +X \(/);
+      expect(shown).toMatch(/- delete +Y \(/);
+    });
+
+    it("an in-place revert's partial replacement may leave its old copy, which holds an older delete it reads", async () => {
+      const now = rec('f-1', ['X'], 'new');
+      const journal: Journal = {
+        segments: [{ ops: [createOp('X', rec('x-1'))] }, { ops: [updateOp('F', now, rec('f-1', ['X'], 'old'))] }],
+        state: { X: rec('x-1'), F: now },
+      };
+      const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+      expect(decided(older, 'X')).toBe(true);
+    });
+
+    it("a listed copy holds an in-place revert's delete of the id it may move off", async () => {
+      const now = rec('r-1', [], 'new');
+      const journal: Journal = {
+        segments: [{ ops: [updateOp('R', now, rec('r-1', [], 'old'))] }],
+        state: { R: now },
+        listed: [{ logicalId: 'Q', supersededAt: 0, state: rec('q-old', ['R']) }],
+      };
+      expect(decided(await planText(journal), 'R')).toBe(true);
+    });
+
+    it("a saved read naming no id still holds an in-place revert's old id", async () => {
+      const now = rec('r-1', [], 'new');
+      const journal: Journal = {
+        segments: [
+          {
+            ops: [updateOp('R', now, rec('r-1', [], 'old'))],
+            extra: {
+              leftLiveReads: [
+                {
+                  logicalId: 'B',
+                  physicalId: 'b-1',
+                  readers: [],
+                  leftBy: [{ logicalId: 'Saved', physicalId: 's-1', resourceType: T, reads: [] }],
+                },
+              ],
+            },
+          },
+        ],
+        state: { R: now },
+      };
+      expect(decided(await planText(journal), 'R')).toBe(true);
+    });
+
+    it("a failed op the run does not replay still seeds its attempt, so the segment's deletes are the run's", async () => {
+      const journal: Journal = {
+        segments: [{ ops: [createOp('Y', rec('y-1'))], failed: [failedUpdate('F', rec('f-1', ['Y']))] }],
+        state: { Y: rec('y-1'), F: rec('f-1', ['Y']) },
+      };
+      const shown = await planText(journal);
+      expect(shown).toMatch(/\(left as-is\) F /);
+      expect(decided(shown, 'Y')).toBe(true);
+    });
+
+    it('a copy a DeletionPolicy: Retain create leaves holds an older custom resource\'s moved-off delete', async () => {
+      const kept = { ...rec('d-1', ['C']), deletionPolicy: 'Retain' } as ResourceState;
+      const c: ResourceState = {
+        physicalId: 'c-1',
+        resourceType: READER_TYPE,
+        properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Name: 'c-1' },
+        attributes: {},
+        dependencies: [],
+      } as ResourceState;
+      const journal: Journal = {
+        segments: [
+          { ops: [updateOp('C', c, { ...c, properties: { ...c.properties, Name: 'c-old' } })] },
+          { ops: [createOp('D', kept)] },
+        ],
+        state: { C: c, D: kept },
+      };
+      const shown = await planText(journal);
+      expect(shown).toMatch(/orphan|retain/i);
+      expect(decided(shown.split('Segment 1/2')[1] ?? '', 'C')).toBe(true);
+    });
+
+    it("a nested child's failed ops hold each other's deletes", async () => {
+      const lines = await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~C',
+              region: 'us-east-1',
+              outputs: {},
+              lastModified: 0,
+              resources: { F: rec('f-1', ['G']), G: rec('g-1', ['F']) },
+            },
+          })),
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn().mockResolvedValue({
+              segments: [
+                {
+                  timestamp: 1,
+                  runId: 'r1',
+                  reason: 'no-rollback-failure',
+                  initialDeploy: false,
+                  operations: [],
+                  failedOperations: [failedUpdate('F', rec('f-1', ['G'])), failedUpdate('G', rec('g-1', ['F']))],
+                },
+              ],
+            }),
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      );
+      const shown = lines.join('\n');
+      expect(decided(shown, 'F')).toBe(true);
+      expect(decided(shown, 'G')).toBe(true);
+    });
+
+    describe("the plan reads no child main's plan does not", () => {
+      const stackRow = (logicalId: string, now: string, before: string): CompletedOperation =>
+        ({
+          logicalId,
+          changeType: 'UPDATE',
+          resourceType: 'AWS::CloudFormation::Stack',
+          provisionedBy: 'sdk',
+          physicalId: `${logicalId}-arn`,
+          properties: { Parameters: { P: now } },
+          previousState: {
+            physicalId: `${logicalId}-arn`,
+            resourceType: 'AWS::CloudFormation::Stack',
+            provisionedBy: 'sdk',
+            properties: { Parameters: { P: before } },
+            attributes: {},
+            dependencies: [],
+          },
+        }) as unknown as CompletedOperation;
+      const journal = (): Journal => {
+        const rev = stackRow('Rev', 'new', 'old');
+        // Already put back: main's plan skips it and reads no child.
+        const done = stackRow('Done', 'old', 'old');
+        return {
+          segments: [
+            { ops: [rev, done], extra: { runId: 'r1' } },
+            {
+              ops: [createOp('G', rec('g-1'))],
+              failed: [failedUpdate('F', rec('f-1'))],
+              extra: { runId: 'r2' },
+            },
+          ],
+          state: {
+            Rev: { ...structuredClone(rev.previousState!), properties: { Parameters: { P: 'new' } } },
+            Done: structuredClone(done.previousState!),
+            G: rec('g-1'),
+            F: rec('f-1'),
+          },
+        };
+      };
+      const backend = () => ({
+        getState: vi.fn(async () => null),
+        loadRollbackJournal: vi.fn(async () => null),
+      });
+      const reads = (b: ReturnType<typeof backend>): string[] =>
+        [...b.getState.mock.calls, ...b.loadRollbackJournal.mock.calls].map((c) => String(c[0])).sort();
+
+      it('a skip past the gate shows its child as the run\'s and reads it not', async () => {
+        const b = backend();
+        const shown = await planText(journal(), b);
+        expect(decided(shown, 'G')).toBe(true);
+        expect(decided(shown, 'Done')).toBe(true);
+        expect(shown).toContain(
+          '(nested stack S~Done: its revert is decided at run time, so the plan does not preview it)'
+        );
+        expect(reads(b)).toEqual(['S~Rev', 'S~Rev']);
+      });
+
+      it("a nested child's failed skip past a tail main's plan lacks reads no grandchild", async () => {
+        const n = {
+          logicalId: 'N',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::CloudFormation::Stack',
+          provisionedBy: 'sdk',
+          physicalId: 'n-arn',
+          previousState: {
+            physicalId: 'n-arn',
+            resourceType: 'AWS::CloudFormation::Stack',
+            properties: { Parameters: { P: 'same' } },
+            attributes: {},
+            dependencies: [],
+          },
+          // It sent what it had: nothing to revert.
+          attemptedProperties: { Parameters: { P: 'same' } },
+        } as unknown as FailedOperation;
+        const getState = vi.fn(async (name: string) =>
+          name === 'P~C'
+            ? {
+                state: {
+                  version: 10,
+                  stackName: 'P~C',
+                  region: 'us-east-1',
+                  outputs: {},
+                  lastModified: 0,
+                  // N's record is gone: its failed update is a skip.
+                  resources: { F: rec('f-1') },
+                },
+              }
+            : null
+        );
+        const lines = await previewNestedChildRevert(
+          {
+            getState,
+            ...rollbackJournalFake({
+              loadRollbackJournal: vi.fn(async (name: string) =>
+                name === 'P~C'
+                  ? {
+                      segments: [
+                        {
+                          timestamp: 1,
+                          runId: 'r1',
+                          reason: 'no-rollback-failure',
+                          initialDeploy: false,
+                          operations: [],
+                          failedOperations: [failedUpdate('F', rec('f-1')), n],
+                        },
+                      ],
+                    }
+                  : null
+              ),
+            }),
+          } as never,
+          'P~C',
+          'us-east-1',
+          'r1',
+          false,
+          new Map(),
+          new Map(),
+          // A tail only this plan has: main's plan reads no child of a skipped row here.
+          true,
+          false
+        );
+        expect(lines.join('\n')).toContain(
+          '(nested stack P~C~N: its revert is decided at run time, so the plan does not preview it)'
+        );
+        expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
+      });
+
+      it("a nested child's completed skip past the gate reads no grandchild", async () => {
+        const done = stackRow('Done', 'old', 'old');
+        const getState = vi.fn(async (name: string) =>
+          name === 'P~C'
+            ? {
+                state: {
+                  version: 10,
+                  stackName: 'P~C',
+                  region: 'us-east-1',
+                  outputs: {},
+                  lastModified: 0,
+                  resources: { F: rec('f-1'), G: rec('g-1'), Done: structuredClone(done.previousState!) },
+                },
+              }
+            : null
+        );
+        const lines = await previewNestedChildRevert(
+          {
+            getState,
+            ...rollbackJournalFake({
+              loadRollbackJournal: vi.fn(async (name: string) =>
+                name === 'P~C'
+                  ? {
+                      segments: [
+                        {
+                          timestamp: 1,
+                          runId: 'r1',
+                          reason: 'no-rollback-failure',
+                          initialDeploy: false,
+                          operations: [done],
+                          // Each failed op's attempt may hold the other's revert: the pass is the run's.
+                          failedOperations: [failedUpdate('F', rec('f-1')), failedUpdate('G', rec('g-1'))],
+                        },
+                      ],
+                    }
+                  : null
+              ),
+            }),
+          } as never,
+          'P~C',
+          'us-east-1',
+          'r1',
+          false
+        );
+        const shown = lines.join('\n');
+        expect(decided(shown, 'Done')).toBe(true);
+        expect(shown).toContain(
+          '(nested stack P~C~Done: its revert is decided at run time, so the plan does not preview it)'
+        );
+        expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
+      });
+
+      it("past where main's plan stops a nested child, it reads no grandchild", async () => {
+        const n = stackRow('N', 'new', 'old');
+        const k = { ...reader('k-1', 'a-1', PLAIN_READER_TYPE), dependencies: ['A'] };
+        const getState = vi.fn(async (name: string) =>
+          name === 'P~C'
+            ? {
+                state: {
+                  version: 10,
+                  stackName: 'P~C',
+                  region: 'us-east-1',
+                  outputs: {},
+                  lastModified: 0,
+                  resources: {
+                    A: rec('a-1', [], 'new'),
+                    K: k,
+                    N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } },
+                  },
+                },
+              }
+            : null
+        );
+        const seg = (timestamp: number, operations: CompletedOperation[]) => ({
+          timestamp,
+          runId: 'r1',
+          reason: 'nested-pending-parent',
+          initialDeploy: false,
+          operations,
+        });
+        const lines = await previewNestedChildRevert(
+          {
+            getState,
+            ...rollbackJournalFake({
+              loadRollbackJournal: vi.fn(async (name: string) =>
+                name === 'P~C'
+                  ? {
+                      segments: [
+                        seg(1, [updateOp('A', rec('a-1', [], 'new'), rec('a-1', [], 'old')), n]),
+                        seg(2, [unchangedReader('K', k)]),
+                      ],
+                    }
+                  : null
+              ),
+            }),
+          } as never,
+          'P~C',
+          'us-east-1',
+          'r1',
+          false,
+          new Map(),
+          new Map(),
+          // Only this plan walks on: main's stops at the older segment's refusal.
+          true,
+          false
+        );
+        expect(lines.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
+        expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
+      });
+
+      it("a nested child's saved read from a segment its parent does not replay still seeds", async () => {
+        const now = rec('r-1', [], 'new');
+        const lines = await previewNestedChildRevert(
+          {
+            getState: vi.fn(async () => ({
+              state: {
+                version: 10,
+                stackName: 'P~C',
+                region: 'us-east-1',
+                outputs: {},
+                lastModified: 0,
+                resources: { R: now },
+              },
+            })),
+            ...rollbackJournalFake({
+              loadRollbackJournal: vi.fn().mockResolvedValue({
+                segments: [
+                  {
+                    timestamp: 1,
+                    runId: 'r0',
+                    reason: 'nested-pending-parent',
+                    initialDeploy: false,
+                    operations: [],
+                    leftLiveReads: [
+                      {
+                        logicalId: 'B',
+                        physicalId: 'b-1',
+                        readers: [],
+                        leftBy: [{ logicalId: 'Saved', physicalId: 's-1', resourceType: T, reads: [] }],
+                      },
+                    ],
+                  },
+                  {
+                    timestamp: 2,
+                    runId: 'r1',
+                    reason: 'nested-pending-parent',
+                    initialDeploy: false,
+                    operations: [updateOp('R', now, rec('r-1', [], 'old'))],
+                  },
+                ],
+              }),
+            }),
+          } as never,
+          'P~C',
+          'us-east-1',
+          'r1',
+          false
+        );
+        expect(decided(lines.join('\n'), 'R')).toBe(true);
+      });
+
+      it("past where main's plan stops, it reads no child", async () => {
+        const rev = stackRow('Rev', 'new', 'old');
+        const k = { ...reader('k-1', 'a-1', PLAIN_READER_TYPE), dependencies: ['A'] };
+        const b = backend();
+        const shown = await planText(
+          {
+            segments: [
+              {
+                ops: [updateOp('A', rec('a-1', [], 'new'), rec('a-1', [], 'old')), rev],
+                extra: { runId: 'r1' },
+              },
+              {
+                // K's newer op carries no previous record: a skip that leaves K reading A.
+                ops: [
+                  createOp('G', rec('g-1')),
+                  { logicalId: 'K', changeType: 'UPDATE', resourceType: k.resourceType, provisionedBy: 'sdk', physicalId: 'k-1' } as CompletedOperation,
+                ],
+                failed: [failedUpdate('F', rec('f-1'))],
+                extra: { runId: 'r2' },
+              },
+            ],
+            state: {
+              A: rec('a-1', [], 'new'),
+              K: k,
+              G: rec('g-1'),
+              F: rec('f-1'),
+              Rev: { ...structuredClone(rev.previousState!), properties: { Parameters: { P: 'new' } } },
+            },
+          },
+          b
+        );
+        // Main's plan stops at this refusal; this one shows it as possible and walks on.
+        expect(shown).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
+        expect(shown).toContain(
+          '(nested stack S~Rev: its revert is decided at run time, so the plan does not preview it)'
+        );
+        expect(reads(b)).toEqual([]);
+      });
+
+      it("past where main's plan stops, its failed pass reads no child either", async () => {
+        const k = { ...reader('k-1', 'a-1', PLAIN_READER_TYPE), dependencies: ['A'] };
+        const nRecord = { ...structuredClone(stackRow('N', 'old', 'old').previousState!) };
+        const failedN = {
+          logicalId: 'N',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::CloudFormation::Stack',
+          provisionedBy: 'sdk',
+          physicalId: 'N-arn',
+          previousState: nRecord,
+          attemptedProperties: { Parameters: { P: 'new' } },
+        } as unknown as FailedOperation;
+        const b = backend();
+        const shown = await planText(
+          {
+            segments: [
+              {
+                ops: [updateOp('A', rec('a-1', [], 'new'), rec('a-1', [], 'old'))],
+                failed: [failedN],
+                extra: { runId: 'r1' },
+              },
+              {
+                ops: [
+                  createOp('G', rec('g-1')),
+                  { logicalId: 'K', changeType: 'UPDATE', resourceType: k.resourceType, provisionedBy: 'sdk', physicalId: 'k-1' } as CompletedOperation,
+                ],
+                failed: [failedUpdate('F', rec('f-1'))],
+                extra: { runId: 'r2' },
+              },
+            ],
+            state: { A: rec('a-1', [], 'new'), K: k, G: rec('g-1'), F: rec('f-1'), N: nRecord },
+            revertFailed: true,
+          },
+          b
+        );
+        expect(shown).toMatch(/^ {4}May be REFUSED at run time/m);
+        expect(shown).toMatch(/\(decided at run time\) N \(/);
+        expect(reads(b)).toEqual([]);
+      });
+
+      it("makes the S3 reads the plan with the gate off makes, which are main's", async () => {
+        const gated = backend();
+        await planText(journal(), gated);
+        const off = backend();
+        const spy = vi.spyOn(PlannedGate.prototype, 'held').mockReturnValue(new Set());
+        try {
+          const shown = await planText(journal(), off);
+          expect(shown).not.toMatch(/decided at run time/);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(reads(gated)).toEqual(reads(off));
+      });
     });
   });
 });

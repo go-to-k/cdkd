@@ -63,7 +63,7 @@ import {
   repointLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
-import { PlannedLeftLive } from './preview-left-live.js';
+import { PlannedGate, childNotPreviewed } from './preview-left-live.js';
 import {
   childDoubts,
   heldLabel,
@@ -121,7 +121,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   } = ctx;
   const moves: RevisionMoves = new Map();
   const repoints = new PlannedRepoints(journal.segments, moves);
-  const leftLive = new PlannedLeftLive();
   const childViews = new Map<string, Record<string, ResourceState>>();
   const childMoves = new Map<string, RevisionMoves>();
   // The op ids each pop carries onto the next older segment.
@@ -131,6 +130,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   // The run's listed copies, which a reversal that keeps its new copy adds to.
   // As `recordsToReplay` before the run's first step: a copy a record holds is no longer listed.
   const listedRows = rowsAtStart(ctx.listedCopies, planStateView);
+  const gate = new PlannedGate();
+  gate.startWith(listedRows);
   // Set once a row the run decides at run time is planned: older segments then show every delete.
   let undecided = false;
   // Set once a move decides a segment's newer-reader check: the plan then walks what main never
@@ -143,6 +144,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     const segment = journal.segments[s]!;
     // A newer row decided at run time decides what this segment's ops meet: show their worst case.
     let tail = undecided;
+    // Main's tail: only where it reads a nested child does the plan read one.
+    const mainTail = mainUndecided;
     logger.info(
       `\n  Segment ${s + 1}/${journal.segments.length} (${safe(segment.reason)}${segment.runId ? `, run ${safe(segment.runId)}` : ''}):`
     );
@@ -150,7 +153,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
     loadSegmentMoves(moves, segment);
     repoints.nextSegment();
-    leftLive.noteSegment(segment, journal.segments);
+    gate.noteSegment(segment);
     const startView = { ...planStateView };
     // As the run's pending set: only a completed op replays its moved record itself. A failed,
     // left or displaced op's resource is swept like any other reader.
@@ -226,7 +229,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     let failedMoved = false;
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
-        leftLive.seedFailed(startView, failedToReplay);
         // Past a verdict only the run decides, the plan asks AWS nothing: the re-check notes what
         // it proves on the op, which the run reads, and main never asks it here.
         const failedPlan = await inSegmentScope(segment, async () =>
@@ -249,7 +251,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           new Set(),
           true
         );
-        const failedHeld = leftLive.held(failedPlan, planStateView);
+        const failedHeld = gate.held(failedPlan);
         for (const item of failedPlan) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
           if (tail || failedHeld.has(item)) {
@@ -262,10 +264,13 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
             logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
           }
           if (reader !== undefined) logger.info(repointLabel(reader, reader.upstreams));
-          if (
-            (tail || !item.action.startsWith('skip-')) &&
-            revertedNestedRowIds([item.op]).length > 0
-          ) {
+          if (revertedNestedRowIds([item.op]).length === 0) continue;
+          if (guessed || (!mainTail && item.action.startsWith('skip-'))) {
+            if (tail || failedHeld.has(item))
+              logger.info(
+                childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
+              );
+          } else {
             for (const line of await previewNestedChildRevert(
               setup.stateBackend,
               nestedChildStackName(stackName, item.op.logicalId),
@@ -274,7 +279,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
               options.skipFinalSnapshot === true,
               childViews,
               childMoves,
-              undecided
+              undecided,
+              mainTail
             )) {
               logger.info(line);
             }
@@ -286,7 +292,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         if (failedReached.size > 0 || repoints.selfMoved.size > 0 || failedHeld.size > 0) {
           failedMoved = true;
         }
-        leftLive.mayKeepByPolicy(failedPlan, planStateView);
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
         if (writesUnknownIds(failedPlan)) wrote.value = true;
         failedPlanFails = failedPlan.some((item) =>
@@ -312,7 +317,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds,
       replayMovesOf(moves)
     );
-    leftLive.seedCompleted(planStateView, completedOps.replay, segment.failedOperations);
+    gate.noteCompleted(planStateView, completedOps.replay, segment.failedOperations);
     const held = predictHolds({
       plan,
       view: planStateView,
@@ -339,15 +344,24 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     // A move the plan cannot pin decides what every later op meets, here and in older segments
     // and their nested children: from it on, each shows its worst case (fail-closed).
     const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
-    const gateHeld = leftLive.held(
-      plan.filter((item) => !keeps(held.get(item))),
-      planStateView
+    const gateHeld = gate.held(
+      plan,
+      (item) => keeps(held.get(item)) || held.get(item) === 'kept-listed'
     );
     if (reached.size > 0 || failedMoved || movers.size > 0 || gateHeld.size > 0) undecided = true;
     // Within the segment too: what follows a row decided at run time meets what it leaves.
     let itemTail = tail || failedMoved;
+    let mainItemTail = mainTail;
     for (const item of plan) {
       const hold = held.get(item);
+      const mainThisTail = mainItemTail;
+      if (hold === 'runtime') mainItemTail = true;
+      // As main's plan: a held row it shows outside its tail replays no child.
+      const mainReads =
+        !guessed &&
+        (mainThisTail ||
+          (item.action === 'revert' &&
+            (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
       const moved = rowRepoints(startView, item, readersAfter, repoints);
       const after = moved.map((r) => repointLabel(r, r.upstreams));
       if (itemTail || gateHeld.has(item)) {
@@ -371,47 +385,30 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       if (hold === 'runtime' || movers.has(item.op.logicalId) || gateHeld.has(item))
         itemTail = true;
       // Only a reverted row replays its child; any other leaves the child's journal as it is. A
-      // moved row may revert after all, so its child's worst case shows.
+      // moved row may revert after all: its child is the run's to decide.
       const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
-      if (
-        movedRow &&
-        !thisTail &&
-        item.action !== 'revert' &&
-        revertedNestedRowIds([item.op]).length > 0
-      ) {
-        // Its child's worst case, previewed apart: the run may skip the row, so nothing the preview
-        // reads or restores may bind the child's later segments.
-        for (const line of await previewNestedChildRevert(
-          setup.stateBackend,
-          nestedChildStackName(stackName, item.op.logicalId),
-          region,
-          segment.runId,
-          options.skipFinalSnapshot === true,
-          new Map(),
-          new Map(),
-          true
-        )) {
-          logger.info(line);
-        }
-      } else if (
-        (thisTail || item.action === 'revert') &&
-        revertedNestedRowIds([item.op]).length > 0
-      ) {
-        for (const line of await previewNestedChildRevert(
-          setup.stateBackend,
-          nestedChildStackName(stackName, item.op.logicalId),
-          region,
-          segment.runId,
-          options.skipFinalSnapshot === true,
-          childViews,
-          childMoves,
-          undecided
-        )) {
-          logger.info(line);
-        }
+      if (revertedNestedRowIds([item.op]).length === 0) continue;
+      if (!mainReads) {
+        if (thisTail || movedRow || gateHeld.has(item))
+          logger.info(
+            childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
+          );
+        continue;
+      }
+      for (const line of await previewNestedChildRevert(
+        setup.stateBackend,
+        nestedChildStackName(stackName, item.op.logicalId),
+        region,
+        segment.runId,
+        options.skipFinalSnapshot === true,
+        childViews,
+        childMoves,
+        undecided,
+        mainUndecided
+      )) {
+        logger.info(line);
       }
     }
-    leftLive.mayKeepByPolicy(plan, planStateView);
     applyPlanToPreview(
       plan.filter((item) => !keeps(held.get(item))),
       planStateView,
@@ -457,8 +454,10 @@ function plannedFailure(
 const CHILD_UNDECIDED = new WeakSet<RevisionMoves>();
 /** By child, the re-points its revert may send, carried across parent segments as its moves are. */
 const CHILD_REPOINTS = new WeakMap<RevisionMoves, PlannedRepoints>();
-/** By child, the copies its revert's failed-op passes leave live, carried across parent segments. */
-const CHILD_LEFT_LIVE = new WeakMap<RevisionMoves, PlannedLeftLive>();
+/** By child, whether its run's delete registry may hold a delete, carried across parent segments. */
+const CHILD_GATE = new WeakMap<RevisionMoves, PlannedGate>();
+/** The children whose plan met a row main's plan decides at run time. */
+const CHILD_MAIN_UNDECIDED = new WeakSet<RevisionMoves>();
 /** By child, whether its revert has written yet (preview-holds.ts `wrote`). */
 const CHILD_WROTE = new WeakMap<RevisionMoves, { value: boolean }>();
 
@@ -550,7 +549,9 @@ export async function previewNestedChildRevert(
   childViews: Map<string, Record<string, ResourceState>> = new Map(),
   childMoves: Map<string, RevisionMoves> = new Map(),
   /** A newer row of the plan is decided at run time: no refusal hides what follows. */
-  parentUndecided = false
+  parentUndecided = false,
+  /** Main's `parentUndecided`: only where main's plan reads a grandchild does this one. */
+  mainParentUndecided = parentUndecided
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -597,6 +598,14 @@ export async function previewNestedChildRevert(
       planned.has(segment.timestamp)
     );
     for (const segment of segments) planned.set(segment.timestamp, {});
+    let childGate = CHILD_GATE.get(revisionMoves);
+    if (childGate === undefined) {
+      CHILD_GATE.set(revisionMoves, (childGate = new PlannedGate()));
+      childGate.startChild(journal?.segments ?? []);
+      childGate.startWith(childState.state.supersededResources ?? []);
+    }
+    // Past where main's plan stops, it reads no grandchild.
+    let mainStopped = false;
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       repoints.nextSegment();
@@ -634,6 +643,7 @@ export async function previewNestedChildRevert(
       const doubted = childDoubts(journal?.segments ?? [], segments[s]!, planned);
       const newerHit = sureHit ?? hitBy(new Set([...newerIds, ...unsure, ...doubted]));
       let undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
+      const mainU = mainParentUndecided || CHILD_MAIN_UNDECIDED.has(revisionMoves);
       const revertedNow = (journal?.segments ?? [])
         .filter((segment) => planned.has(segment.timestamp))
         .flatMap((segment) => (segment.failedOperations ?? []).map((op) => op.logicalId));
@@ -656,6 +666,9 @@ export async function previewNestedChildRevert(
           lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;
         }
+        if (!mainU && sureHit !== undefined && !mayYetSettle(view, sureHit.reader, revertedNow)) {
+          mainStopped = true;
+        }
         lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       } else if (moveDecides) lines.push(MOVED_REFUSAL);
       else if (undecided && newerIds.size > 0) lines.push(UNDECIDED_REFUSAL);
@@ -663,13 +676,7 @@ export async function previewNestedChildRevert(
         undecided = true;
         CHILD_UNDECIDED.add(revisionMoves);
       }
-      let childLeftLive = CHILD_LEFT_LIVE.get(revisionMoves);
-      if (childLeftLive === undefined) {
-        CHILD_LEFT_LIVE.set(revisionMoves, (childLeftLive = new PlannedLeftLive()));
-        childLeftLive.startChild(journal?.segments ?? []);
-      }
-      childLeftLive.noteSegment(segments[s]!, journal?.segments ?? []);
-      childLeftLive.seedFailed(view, failed.replay.get(segments[s]!) ?? []);
+      childGate.noteSegment(segments[s]!);
       const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view, revisionMoves);
       const failedReached = repoints.note(
         failedPlan.map((item) => item.op),
@@ -677,7 +684,7 @@ export async function previewNestedChildRevert(
         new Set(),
         true
       );
-      const failedHeld = childLeftLive.held(failedPlan, view);
+      const failedHeld = childGate.held(failedPlan);
       if (failedHeld.size > 0) CHILD_UNDECIDED.add(revisionMoves);
       for (const item of failedPlan) {
         const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
@@ -689,10 +696,12 @@ export async function previewNestedChildRevert(
           }
         }
         if (reader !== undefined) lines.push(`    ${repointLabel(reader, reader.upstreams)}`);
-        if (
-          (!undecided && item.action.startsWith('skip-')) ||
-          revertedNestedRowIds([item.op]).length === 0
-        ) {
+        if (revertedNestedRowIds([item.op]).length === 0) continue;
+        if (mainStopped || (!mainU && item.action.startsWith('skip-'))) {
+          if (rowTail)
+            lines.push(
+              childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
+            );
           continue;
         }
         const below = nestedChildStackName(childStackName, item.op.logicalId);
@@ -706,7 +715,8 @@ export async function previewNestedChildRevert(
               skipFinalSnapshot,
               childViews,
               childMoves,
-              undecided
+              undecided,
+              mainU
             )
           ).map((line) => `    ${line}`)
         );
@@ -714,7 +724,6 @@ export async function previewNestedChildRevert(
       for (const reader of repoints.readers(failedReached, startView, segmentIds)) {
         lines.push(`    ${repointLabel(reader, reader.upstreams)}`);
       }
-      childLeftLive.mayKeepByPolicy(failedPlan, view);
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
       const childWrote = CHILD_WROTE.get(revisionMoves) ?? { value: false };
       CHILD_WROTE.set(revisionMoves, childWrote);
@@ -726,7 +735,7 @@ export async function previewNestedChildRevert(
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
-      childLeftLive.seedCompleted(view, childOps.replay, segments[s]!.failedOperations);
+      childGate.noteCompleted(view, childOps.replay, segments[s]!.failedOperations);
       const held = predictHolds({
         plan: childPlan,
         view,
@@ -743,7 +752,10 @@ export async function previewNestedChildRevert(
         nested: true,
         wrote: childWrote,
       });
-      if ([...held.values()].includes('runtime')) CHILD_UNDECIDED.add(revisionMoves);
+      if ([...held.values()].includes('runtime')) {
+        CHILD_UNDECIDED.add(revisionMoves);
+        CHILD_MAIN_UNDECIDED.add(revisionMoves);
+      }
       const reached = repoints.note(
         childPlan.map((item) => item.op),
         startView,
@@ -755,9 +767,9 @@ export async function previewNestedChildRevert(
       );
       // As the top-level plan: from a move the plan cannot pin, every later op shows its worst case.
       const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
-      const gateHeld = childLeftLive.held(
-        childPlan.filter((item) => !keeps(held.get(item))),
-        view
+      const gateHeld = childGate.held(
+        childPlan,
+        (item) => keeps(held.get(item)) || held.get(item) === 'kept-listed'
       );
       if (
         reached.size > 0 ||
@@ -772,8 +784,11 @@ export async function previewNestedChildRevert(
         undecided || failedReached.size > 0 || failedHeld.size > 0 || repoints.selfMoved.size > 0;
       // Only a runtime row makes a hold uncertain: a move's tail keeps a held row held.
       let runtimeTail = undecided;
+      let mainItemTail = mainU;
       for (const item of childPlan) {
         const hold = held.get(item);
+        const mainThisTail = mainItemTail;
+        if (hold === 'runtime') mainItemTail = true;
         const thisTail = itemTail || gateHeld.has(item);
         const thisRuntimeTail = runtimeTail;
         if (hold === 'runtime') runtimeTail = true;
@@ -803,51 +818,36 @@ export async function previewNestedChildRevert(
         }
         for (const r of moved) lines.push(`    ${repointLabel(r, r.upstreams)}`);
         // A reverted row replays its own child, as the top-level plan shows.
-        const kept = !thisRuntimeTail && keeps(hold);
         const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
-        if (
-          movedRow &&
-          !kept &&
-          !thisTail &&
-          item.action !== 'revert' &&
-          revertedNestedRowIds([item.op]).length > 0
-        ) {
-          lines.push(
-            ...(
-              await previewNestedChildRevert(
-                backend,
-                nestedChildStackName(childStackName, item.op.logicalId),
-                region,
-                runId,
-                skipFinalSnapshot,
-                new Map(),
-                new Map(),
-                true
-              )
-            ).map((line) => `    ${line}`)
-          );
-        } else if (
-          !kept &&
-          (thisTail || item.action === 'revert') &&
-          revertedNestedRowIds([item.op]).length > 0
-        ) {
-          lines.push(
-            ...(
-              await previewNestedChildRevert(
-                backend,
-                nestedChildStackName(childStackName, item.op.logicalId),
-                region,
-                runId,
-                skipFinalSnapshot,
-                childViews,
-                childMoves,
-                undecided || itemTail
-              )
-            ).map((line) => `    ${line}`)
-          );
+        if (revertedNestedRowIds([item.op]).length === 0) continue;
+        const mainReads =
+          !mainStopped &&
+          !(!mainThisTail && keeps(hold)) &&
+          (mainThisTail || item.action === 'revert');
+        if (!mainReads) {
+          if (!(!thisRuntimeTail && keeps(hold)) && (thisTail || movedRow)) {
+            lines.push(
+              childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
+            );
+          }
+          continue;
         }
+        lines.push(
+          ...(
+            await previewNestedChildRevert(
+              backend,
+              nestedChildStackName(childStackName, item.op.logicalId),
+              region,
+              runId,
+              skipFinalSnapshot,
+              childViews,
+              childMoves,
+              undecided || itemTail,
+              mainU || mainItemTail
+            )
+          ).map((line) => `    ${line}`)
+        );
       }
-      childLeftLive.mayKeepByPolicy(childPlan, view);
       applyPlanToPreview(
         childPlan.filter((item) => !keeps(held.get(item))),
         view,
