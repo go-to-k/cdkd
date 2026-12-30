@@ -84,7 +84,7 @@ import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { changedTagKeys, withNewerUnsentTags, withStaleTagsMasked } from '../unsent-tags.js';
-import { noteChosenStillShown } from '../mirrored-members.js';
+import { withChosenNoted } from '../mirrored-members.js';
 import { withNewerUnsentMembers } from '../unsent-members.js';
 import {
   createSecretMasker,
@@ -463,8 +463,8 @@ export async function withRefreshedObservedBaseline(
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
-  if (inPlace) noteChosenStillShown(stamped, revertedBags(refresh), held, forward, record);
-  return stamped;
+  if (!inPlace) return stamped;
+  return withChosenNoted(stamped, revertedBags(refresh), held, forward, record);
 }
 
 /** The earlier record as evidence only, never stored. */
@@ -956,7 +956,7 @@ function unread(
     forwardGenerationsOf(record, refresh)
   );
   if (kept.observedProperties === undefined) return kept;
-  return noteChosenStillShown({ ...kept }, revertedBags(refresh), undefined);
+  return withChosenNoted(kept, revertedBags(refresh), undefined);
 }
 
 function withoutReplacedBaseline(record: ResourceState): ResourceState {

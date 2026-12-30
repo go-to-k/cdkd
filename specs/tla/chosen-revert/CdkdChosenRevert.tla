@@ -31,7 +31,7 @@
 
    Cited files:
      src/cli/commands/drift/revert-deploy-sent.ts   Refused
-     src/deployment/mirrored-members.ts             the note (noteChosenStillShown)
+     src/deployment/mirrored-members.ts             the note (withChosenNoted)
      src/provisioning/repicked-members.ts           which members are chosen *)
 EXTENDS Naturals
 

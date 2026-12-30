@@ -60,7 +60,7 @@ import {
 import type { DroppedRecords, OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
-import { noteChosenStillShown } from '../mirrored-members.js';
+import { withChosenNoted } from '../mirrored-members.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import {
@@ -459,7 +459,8 @@ export class ObservedCapture {
             () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
             sent && { noted: mark?.tagsNotSent, sends: sent.tagSends }
           );
-          noteChosenStillShown(target, older?.later ?? [], observed, since, prior);
+          const later = older?.later ?? [];
+          Object.assign(target, withChosenNoted(target, later, observed, since, prior));
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
             this.deps.fingerprintNoEchoValues(),

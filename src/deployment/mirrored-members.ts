@@ -105,11 +105,11 @@ export function repickedMembers(
 }
 
 /**
- * Names a property whose read right after the write still shows the value an earlier one had where
- * AWS chooses again: AWS may not have applied the write yet, and nothing else of it can tell. So
- * does a write no read followed.
+ * `record` with a note of each property whose read right after the write still shows an earlier
+ * value where AWS chooses again: AWS may not have applied the write yet, and nothing else of it can
+ * tell. Without a read after the write, each such property is noted.
  */
-export function noteChosenStillShown(
+export function withChosenNoted(
   record: ResourceState,
   sentFrom: readonly Bag[],
   read: Readonly<Bag> | undefined,
@@ -136,8 +136,10 @@ export function noteChosenStillShown(
       );
     })
     .map(({ path: [key] }) => key as string);
-  if (keys.length > 0) setSentUnshownKeys(record, [...sentUnshownKeysOf(record), ...keys]);
-  return record;
+  if (keys.length === 0) return record;
+  const noted = { ...record };
+  setSentUnshownKeys(noted, [...sentUnshownKeysOf(record), ...keys]);
+  return noted;
 }
 
 export function withMirroredMembers(
