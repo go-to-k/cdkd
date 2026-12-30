@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1720;
+export const MAX_NESTED_UNMEASURED = 1724;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -59,7 +59,7 @@ const KEY_MAPS = new Set([
   'CostFilters', 'CustomAuthenticationCredentials',
   'CustomResponseBodies', 'DefaultArguments', 'DefaultRunProperties', 'DefinitionSubstitutions',
   'DeliverySourceConfiguration', 'EnvironmentVariables', 'HeaderParameters', 'HookDetails',
-  'InputPathsMap', 'Metadata', 'NonOverridableArguments', 'Options', 'Parameters',
+  'InputPathsMap', 'Metadata', 'NonOverridableArguments', 'Parameters',
   'PlannedBudgetLimits', 'PythonProperties', 'QueryStringParameters', 'RequestModels',
   'RequestParameters', 'RequestTemplates', 'ResponseModels', 'ResponseParameters',
   'ResponseTemplates', 'RouteSettings', 'ServiceAttributes', 'SkewedColumnValueLocationMaps',
@@ -67,8 +67,11 @@ const KEY_MAPS = new Set([
   'TokenUrlParametersMap', 'Variables',
 ]);
 
-/** Keys AWS defines inside a property named like a map above; each has its own row. */
-const FIXED_KEYS = new Set(['CROSS_ACCOUNT_VERSION', 'SET_CONTEXT']);
+/** Keys AWS defines inside a map above, as `<Map>.<key>`; each has its own row. */
+const FIXED_KEYS = new Set([
+  'Parameters.SET_CONTEXT', 'RequestParameters.Detail', 'RequestParameters.DetailType',
+  'RequestParameters.Source',
+]);
 
 /** JSON documents sent whole: one row per struct inside, whatever its members. */
 const DOCUMENTS = new Set([
@@ -100,7 +103,7 @@ export function nestedRemovalMember(path: MemberPath, schema: MemberSchema): str
         inMap = false;
         return '*';
       }
-      const named = (inMap && !FIXED_KEYS.has(seg)) || (inDocument && i === last) ? '{key}' : seg;
+      const named = (inMap && !FIXED_KEYS.has(`${path[i - 1]}.${seg}`)) || (inDocument && i === last) ? '{key}' : seg;
       at += i === 0 ? seg : `.${seg}`;
       const undeclared = !typed.some((key) => key.startsWith(`${at}.`));
       inDocument ||= DOCUMENTS.has(seg) && undeclared;
@@ -214,6 +217,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'JwtConfiguration.Issuer': UNMEASURED_NESTED,
   },
   'AWS::ApiGatewayV2::Integration': {
+    'RequestParameters.Detail': UNMEASURED_NESTED,
+    'RequestParameters.DetailType': UNMEASURED_NESTED,
+    'RequestParameters.Source': UNMEASURED_NESTED,
     'RequestParameters.{key}': '#7683',
     'RequestTemplates.{key}': '#7683',
     'ResponseParameters.{key}': '#7683',
@@ -1203,7 +1209,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ServiceConnectConfiguration.LogConfiguration': UNMEASURED_NESTED,
     'ServiceConnectConfiguration.LogConfiguration.LogDriver': '#7683',
     'ServiceConnectConfiguration.LogConfiguration.Options': UNMEASURED_NESTED,
-    'ServiceConnectConfiguration.LogConfiguration.Options.{key}': '#7683',
+    'ServiceConnectConfiguration.LogConfiguration.Options.awslogs-group': UNMEASURED_NESTED,
     'ServiceConnectConfiguration.LogConfiguration.SecretOptions': UNMEASURED_NESTED,
     'ServiceConnectConfiguration.Namespace': UNMEASURED_NESTED,
     'ServiceConnectConfiguration.Services': UNMEASURED_NESTED,
@@ -2325,7 +2331,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'EnrichmentParameters.HttpParameters.PathParameterValues': UNMEASURED_NESTED,
     'EnrichmentParameters.HttpParameters.QueryStringParameters': UNMEASURED_NESTED,
     'EnrichmentParameters.HttpParameters.QueryStringParameters.{key}': UNMEASURED_NESTED,
-    'EnrichmentParameters.InputTemplate': '#7683',
+    'EnrichmentParameters.InputTemplate': '#9760',
     'LogConfiguration.CloudwatchLogsLogDestination': UNMEASURED_NESTED,
     'LogConfiguration.CloudwatchLogsLogDestination.LogGroupArn': '#7683',
     'LogConfiguration.FirehoseLogDestination': UNMEASURED_NESTED,
@@ -2456,7 +2462,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'TargetParameters.HttpParameters.PathParameterValues': UNMEASURED_NESTED,
     'TargetParameters.HttpParameters.QueryStringParameters': UNMEASURED_NESTED,
     'TargetParameters.HttpParameters.QueryStringParameters.{key}': UNMEASURED_NESTED,
-    'TargetParameters.InputTemplate': '#7683',
+    'TargetParameters.InputTemplate': '#9760',
     'TargetParameters.KinesisStreamParameters': UNMEASURED_NESTED,
     'TargetParameters.LambdaFunctionParameters': UNMEASURED_NESTED,
     'TargetParameters.LambdaFunctionParameters.InvocationType': '#7683',

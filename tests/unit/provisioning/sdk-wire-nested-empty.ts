@@ -53,8 +53,8 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
   },
   'AWS::Pipes::Pipe': {
     'EnrichmentParameters.InputTemplate UpdatePipeCommand EnrichmentParameters.InputTemplate':
-      '#7683',
-    'TargetParameters.InputTemplate UpdatePipeCommand TargetParameters.InputTemplate': '#7683',
+      '#9760',
+    'TargetParameters.InputTemplate UpdatePipeCommand TargetParameters.InputTemplate': '#9760',
   },
   'AWS::S3::Bucket': {
     // `Filter: {Prefix: ''}` is S3's every-key scope; S3 holds it and reads it back.

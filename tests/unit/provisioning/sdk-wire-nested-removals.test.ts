@@ -35,6 +35,8 @@ describe('nested-removal ledger keys (go-to-k/cdkd#9760)', () => {
     // Keys AWS defines inside an untyped map are members.
     ['AWS::LakeFormation::DataLakeSettings', ['Parameters', 'SET_CONTEXT'], 'Parameters.SET_CONTEXT'],
     ['AWS::Glue::Connection', ['ConnectionInput', 'ConnectionProperties', 'USERNAME'], 'ConnectionInput.ConnectionProperties.USERNAME'],
+    ['AWS::ApiGatewayV2::Integration', ['RequestParameters', 'Source'], 'RequestParameters.Source'],
+    ['AWS::ApiGatewayV2::Integration', ['RequestParameters', 'append:header.a'], 'RequestParameters.{key}'],
     // The same name declared by the schema is a struct.
     ['AWS::DLM::LifecyclePolicy', ['PolicyDetails', 'EventSource', 'Parameters', 'EventType'], 'PolicyDetails.EventSource.Parameters.EventType'],
     ['AWS::ECS::Service', ['DesiredCount'], undefined],
