@@ -13,8 +13,13 @@ import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import { nestedRunSentNothing } from '../../secret-redaction/fresh-noecho.js';
 import { noEchoParametersReadBy } from '../../secret-redaction/noecho-leaves.js';
 
+const readsCondition = (node: unknown): boolean =>
+  node !== null &&
+  typeof node === 'object' &&
+  (Object.hasOwn(node, 'Fn::If') || Object.values(node).some(readsCondition));
+
 /**
- * Whether the secrets a property reads come from nested stacks that ran and changed no resource,
+ * Whether the secrets a property reads come from nested stacks that ran and changed no resource, now or in an unfinished run before,
  * and the record proves the property was sent what they are built from. A run that did change one
  * can have given a secret another value under the same reference.
  */
@@ -37,6 +42,8 @@ export function readsOnlyUnmovedOutputs(
   if (!provesSameReferences(read.record, read.key, spelled) || readsAcrossStacks(expression)) {
     return false;
   }
+  // The record does not tell which branch it was sent.
+  if (readsCondition(expression)) return false;
   const parameters = new Set([
     ...(read.noEchoParameters ?? []),
     ...engine.noEchoRun.passedSecretParameters,
@@ -53,6 +60,7 @@ export function readsOnlyUnmovedOutputs(
       }
       const child = nestedChildStackName(stackName, id);
       return (
+        !engine.replacementRun.unfinishedChildren.has(id) &&
         nestedRunSentNothing(ownIdentity(), child, engine.stackRegion) &&
         comparesOutput(
           engine.secretsRun.outputDigestsBefore.get(id)?.[attribute],

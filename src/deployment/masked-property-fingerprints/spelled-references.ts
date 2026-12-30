@@ -4,10 +4,12 @@
  */
 import type { ResourceState } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   boundSpelledFingerprints,
   SPELLED_FINGERPRINT_PREFIX,
   splitInputFingerprint,
+  TEXT_HALF_SEPARATOR,
 } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import { isUnnamed, outputKeyOf, type SpelledTexts } from './nested-outputs.js';
@@ -102,6 +104,8 @@ export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): bo
   const outputMoved = mine.some((digest) => {
     const output = outputKeyOf(digest);
     if (output === undefined || theirs.includes(digest)) return false;
+    // Only the next deploy counts it: a resumed rollback would replay it every time.
+    if ([digest, ...theirs].includes(`${output}${REVERTED}`)) return false;
     return theirs.some((their) => their.startsWith(output));
   });
   const texts = (digests: string[], unnamed: boolean): string =>
@@ -118,6 +122,40 @@ export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): bo
     outputMoved ||
     (texts(mine, true) === texts(theirs, true) && texts(mine, false) !== texts(theirs, false))
   );
+}
+
+const REVERTED = 'reverted';
+
+/**
+ * `restored` for a resource whose rollback could not put back a property held as `***`: the next
+ * deploy finds the output the property reads moved, and sends it.
+ */
+export function withRevertedOutputs(
+  restored: ResourceState,
+  current: ResourceState
+): ResourceState {
+  const entries = Object.entries(restored.properties ?? {}).flatMap(([key, value]) => {
+    if (!mentionsMask(value)) return [];
+    const before = maskedPropertySpelledFingerprintsOf(restored).get(key);
+    const sent = maskedPropertySpelledFingerprintsOf(current).get(key);
+    const input = maskedPropertyInputFingerprintsOf(restored).get(key);
+    // A row this run updated has no entry yet: nothing proves that the value stayed.
+    if (input === undefined || (sent !== undefined && sent === before)) return [];
+    const digests = digestsOf(before ?? sent).map((digest) => {
+      const output = outputKeyOf(digest);
+      return output === undefined ? digest : `${output}${REVERTED}`;
+    });
+    if (!digests.some((digest) => digest.endsWith(REVERTED))) return [];
+    return [
+      [
+        key,
+        `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}${TEXT_HALF_SEPARATOR}${input}`,
+      ] as const,
+    ];
+  });
+  return entries.length === 0
+    ? restored
+    : withSpelledBackfill(restored, Object.fromEntries(entries));
 }
 
 /** Whether the record names every reference the property reads now, and no other input moved. */

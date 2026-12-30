@@ -405,6 +405,7 @@ export async function calculateDeployDiff(
   );
   if (respelled !== undefined) throw respelled;
   planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
+  engine.replacementRun.unfinishedChildren = unfinishedChildren ?? new Set();
   markUnfinishedChildRuns(changes, unfinishedChildren);
   const otherwiseForced = unionOfRows(forcedNestedChildRuns, unfinishedChildren);
   markSsmKeyChildRuns(changes, ssmKeyChildRuns, otherwiseForced);

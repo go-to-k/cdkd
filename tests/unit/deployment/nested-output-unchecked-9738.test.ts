@@ -33,6 +33,9 @@ import {
   recordNestedOutputDigests,
 } from '../../../src/deployment/secret-redaction/fresh-noecho.js';
 import { World } from './_held-reference-world.js';
+import { withRevertedOutputs } from '../../../src/deployment/masked-property-fingerprints/spelled-references.js';
+import { maskedValueMoved } from '../../../src/deployment/rollback-executor/plan/masked-value-moved.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
 const PLAIN = 'plain-secret-value';
@@ -143,11 +146,25 @@ describe.each([1, 2])('an edit of another output, %i nested', (levels) => {
       };
     };
     expect(await w.deploy(templateOf('one'))).toBeUndefined();
-    const before = w.sent.length;
     expect(await w.deploy(templateOf('two'))).toBeUndefined();
-    expect(w.sent.slice(before)).toEqual([]);
+    expect(w.sent).toEqual([]);
   });
 });
+
+/** `Source` answers what the template does not say. */
+function answering(w: World, answer: string | number): void {
+  const registry = w.providerRegistry.bind(w);
+  w.providerRegistry = () => {
+    const made = registry();
+    const provider = made.getProvider('Custom::Source');
+    const create = provider.create.bind(provider);
+    provider.create = async (id: string, type: string, props: Bag) => {
+      const made = await create(id, type, props);
+      return id === 'Source' ? { ...made, attributes: { Secret: answer } } : made;
+    };
+    return made;
+  };
+}
 
 describe.each([true, false])('KMS usable: %s', (usable) => {
   const reader = (type: string, name: string): Bag => ({
@@ -158,6 +175,212 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
 
   beforeEach(() => {
     kms.usable = usable;
+  });
+
+  const sentIds = (w: World): string[] => w.sent.map(({ id }) => id);
+
+  it('a rotated secret reaches the reader when a resource of the nested stack changes', async () => {
+    const w = new World();
+    const templateOf = (inside: string): Bag => {
+      const child = {
+        Parameters: { P: { Type: 'String' } },
+        Resources: { F: holding({ A: inside }) },
+        Outputs: { Out: { Value: { 'Fn::Base64': { Ref: 'P' } } } },
+      };
+      return { Resources: { C: w.nested(child, { P: TOKEN }), K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) } };
+    };
+    expect(await w.deploy(templateOf('x'))).toBeUndefined();
+    aws.secret = { ...aws.secret, long: 'rotated-secret-value' };
+    expect(await w.deploy(templateOf('y'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: base64('rotated-secret-value') } } });
+  });
+
+  it('a change that was rolled back is taken back by the next deploy', async () => {
+    const w = new World();
+    const templateOf = (scheme: string, broken = false): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text(scheme) } },
+      };
+      const sibling = { Parameters: { Q: { Type: 'String' } }, Resources: { L: holding({ B: { Ref: 'Q' } }) } };
+      return {
+        Resources: {
+          C: w.nested(child, { P: 'literal-secret' }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          N: w.nested(sibling, { Q: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K', 'N'] } }),
+        },
+      };
+    };
+    const live = (): unknown[] => ['K', 'L'].map((id) => (w.live.get(id)!['Environment'] as Bag)['Variables']);
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf('pg', true))).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    expect(live()).toEqual([{ A: 'db://literal-secret@h' }, { B: 'db://literal-secret@h' }]);
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    expect(w.sent).toEqual([]);
+  });
+
+  it('a resumed rollback does not count a property it could not put back as moved', async () => {
+    const w = new World();
+    const templateOf = (scheme: string): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text(scheme) } },
+      };
+      return { Resources: { C: w.nested(child, { P: 'literal-secret' }), K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) } };
+    };
+    const rowOf = async (scheme: string): Promise<ResourceState> => {
+      expect(await w.deploy(templateOf(scheme))).toBeUndefined();
+      return structuredClone((w.states.get('R') as StackState).resources['K']!);
+    };
+    const before = await rowOf('db');
+    const after = await rowOf('pg');
+    expect(maskedValueMoved(after, before)).toBe(true);
+    const reverted = withRevertedOutputs(before, after);
+    expect(reverted).not.toEqual(before);
+    expect(maskedValueMoved(reverted, before)).toBe(false);
+    expect(withRevertedOutputs(before, before)).toEqual(before);
+  });
+
+  it('a flipped hidden condition is sent when another output changes', async () => {
+    const w = new World();
+    const templateOf = (hidden: string, other: string): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text('a') }, Out2: { Value: text('b') }, Other: { Value: other } },
+      };
+      return {
+        Parameters: { H: secret(hidden) },
+        Conditions: { Hid: { 'Fn::Equals': [{ Ref: 'H' }, 'yes-secret'] } },
+        Resources: {
+          C: w.nested(child, { P: 'literal-secret' }),
+          K: holding({
+            A: { 'Fn::If': ['Hid', { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, { 'Fn::GetAtt': ['C', 'Outputs.Out2'] }] },
+          }),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf('yes-secret', 'o'))).toBeUndefined();
+    expect(await w.deploy(templateOf('no-secret', 'p'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'b://literal-secret@h' } } });
+  });
+
+  it.each([1, 2])('a secret that an unfinished run changed reaches the reader, %i nested', async (levels) => {
+    const w = new World();
+    const templateOf = (inside: string, failing: string): Bag => {
+      const P = { P: { Type: 'String' } };
+      const child = {
+        Parameters: P,
+        Resources: { F: holding({ A: inside }), G: { ...holding({ A: failing }), DependsOn: 'F' } },
+        Outputs: { Out: { Value: { 'Fn::Base64': { Ref: 'P' } } } },
+      };
+      const middle = {
+        Parameters: P,
+        Resources: { M: w.nested(child, { P: { Ref: 'P' } }) },
+        Outputs: { Out: { Value: { 'Fn::GetAtt': ['M', 'Outputs.Out'] } } },
+      };
+      return {
+        Resources: {
+          C: w.nested(levels === 2 ? middle : child, { P: TOKEN }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf('x', 'x'))).toBeUndefined();
+    aws.secret = { ...aws.secret, long: 'changed-by-F' };
+    w.failing.add('G');
+    expect(await w.deploy(templateOf('y', 'y'), { noRollback: true })).toBeInstanceOf(Error);
+    expect(sentIds(w)).toEqual(['F']);
+    expect(await w.deploy(templateOf('y', 'x'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: base64('changed-by-F') } } });
+  });
+
+  it('a new answer read beside an output that did not move is sent', async () => {
+    const w = new World();
+    const templateOf = (answer: string, other: string): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': 'x-${P}' } }, Other: { Value: other } },
+      };
+      return {
+        Resources: {
+          C: w.nested(child, { P: 'literal-secret' }),
+          Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Secret: answer } },
+          K: holding({ A: { 'Fn::Sub': '${C.Outputs.Out}/${Source.Secret}' } }),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf('answer-one', 'o'))).toBeUndefined();
+    expect(await w.deploy(templateOf('answer-two', 'p'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'x-literal-secret/answer-two' } } });
+  });
+
+  it('a nested stack fed by the masked output of another runs both for an edited reader', async () => {
+    const w = new World();
+    const templateOf = (own: string): Bag => {
+      const stack = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': 'x-${P}' } } },
+      };
+      return {
+        Resources: {
+          B: w.nested(stack, { P: 'literal-secret' }),
+          C: w.nested(stack, { P: { 'Fn::GetAtt': ['B', 'Outputs.Out'] } }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, OWN: own }),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    expect(await w.deploy(templateOf('two'))).toBeUndefined();
+    expect(sentIds(w)).toEqual(['K']);
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'x-x-literal-secret', OWN: 'two' } } });
+  });
+
+  it('a nested stack fed by an answer no run gives again is not run', async () => {
+    const w = new World();
+    answering(w, 'answer-one');
+    const templateOf = (own: string): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': 'x-${P}' } } },
+      };
+      return {
+        Resources: {
+          Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn' } },
+          C: w.nested(child, { P: { 'Fn::GetAtt': ['Source', 'Secret'] } }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, OWN: own }),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    expect(await w.deploy(templateOf('two'))).toBeInstanceOf(Error);
+    expect(sentIds(w)).toEqual([]);
+    expect(logged.all.join()).not.toContain('runs the nested stack to have its value');
+  });
+
+  it.runIf(!usable)('the text around a reference that a NoEcho parameter hides is in no hash', async () => {
+    const digests = async (around: string): Promise<unknown> => {
+      const w = new World();
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': 'x-${P}' } } },
+      };
+      const K = holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } });
+      expect(await w.deploy({ Resources: { C: w.nested(child, { P: `${around}-${TOKEN}` }), K } })).toBeUndefined();
+      const row = (w.states.get('R') as unknown as { resources: Record<string, Bag> }).resources['C']!;
+      expect(row['nestedOutputDigests']).toBeDefined();
+      return row['nestedOutputDigests'];
+    };
+    expect(await digests('one')).toEqual(await digests('two'));
   });
 
   it.runIf(usable)('a secret in an item the output does not select moves no reader', async () => {
@@ -401,7 +624,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
     expect(ids(w)).toEqual([]);
   });
 
-  it('an edit elsewhere in the nested stack changes no reader and warns of none', async () => {
+  it('an edit elsewhere in the nested stack leaves the readers their value and warns of none', async () => {
     const w = await deployed();
     expect(await w.deploy(templateOf(w, { inside: 'y' }))).toBeUndefined();
     expect(ids(w)).toContain('F');
@@ -605,17 +828,7 @@ it.each(
     resetDoubles();
     kms.usable = false;
     const w = new World();
-    const registry = w.providerRegistry.bind(w);
-    w.providerRegistry = () => {
-      const made = registry();
-      const provider = made.getProvider('Custom::Source');
-      const create = provider.create.bind(provider);
-      provider.create = async (id: string, type: string, props: Bag) => {
-        const made = await create(id, type, props);
-        return id === 'Source' ? { ...made, attributes: { Secret: answer } } : made;
-      };
-      return made;
-    };
+    answering(w, answer);
     const child = {
       Parameters: { P: { Type: 'String' } },
       Resources: { F: holding({ A: { Ref: 'P' } }) },
