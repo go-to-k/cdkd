@@ -246,6 +246,7 @@ export const REQUEST_ONLY_LISTS: ReadonlySet<string> = new Set([
   'AWS::InternetMonitor::Monitor ResourcesToAdd',
   'AWS::InternetMonitor::Monitor ResourcesToRemove',
   'AWS::OpenSearchService::Domain AcceptedWarnings',
+  'AWS::Route53Resolver::ResolverEndpoint UpdateIpAddresses',
   'AWS::SageMaker::ModelPackage AdditionalInferenceSpecificationsToAdd',
   'AWS::SageMaker::Endpoint ExcludeRetainedVariantProperties',
   'AWS::CloudFormation::StackSet OperationPreferences.RegionOrder',

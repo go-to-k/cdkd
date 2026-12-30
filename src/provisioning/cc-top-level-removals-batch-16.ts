@@ -217,20 +217,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       ),
     },
   ],
-  [
-    'AWS::Connect::ContactFlowAlias',
-    {
-      ContactFlowVersion: refused9153(
-        'Connect requires ContactFlowVersion on every contact flow alias',
-        'keep ContactFlowVersion in the template'
-      ),
-      Description: KEPT_9153,
-      Name: refused9153(
-        'Connect requires Name on every contact flow alias',
-        'keep Name in the template'
-      ),
-    },
-  ],
+  ['AWS::Connect::ContactFlowAlias', { Description: KEPT_9153 }],
   [
     'AWS::CustomerProfiles::IntentDefinition',
     {
