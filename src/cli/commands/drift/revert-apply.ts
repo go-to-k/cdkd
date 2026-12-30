@@ -85,6 +85,7 @@ import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-ca
 import { resentRemovalsOf, resentRemovalUpdate } from './revert-resend-removal.js';
 import { keptPositions } from '../../../provisioning/kept-list-members.js';
 import { withoutInjectedRemovals } from '../../../provisioning/update-removal.js';
+import { maskedMarksNextDeploySends } from '../../../deployment/rollback-executor/masked-values-left.js';
 import { refusedChangePaths, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -121,6 +122,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ...(await unappliedMarkKeys(stateResource, provider)),
       // A revert cannot see an entry a failed deploy added there, so the next deploy removes it.
       ...entryLists.filter((name) => unsettledPropertiesOf(stateResource).has(name)),
+      ...maskedMarksNextDeploySends(stateResource, report.state.resources),
     ]),
   ];
   const convergeNames = new Set(

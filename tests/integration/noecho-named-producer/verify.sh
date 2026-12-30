@@ -55,6 +55,7 @@ READER_NAME="${PARAM_NAME}/name"
 URL_READER_NAME="${PARAM_NAME}/url"
 BOTH_READER_NAME="${PARAM_NAME}/both"
 ENCODED_READER_NAME="${PARAM_NAME}/encoded"
+LEAD_READER_NAME="${PARAM_NAME}/lead"
 if [ "${#RUN_HEX}" -ne 16 ]; then
   echo "FAIL: premise: could not generate the per-run value" >&2
   exit 1
@@ -100,6 +101,7 @@ cleanup() {
   aws ssm delete-parameter --name "${URL_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${BOTH_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${ENCODED_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${LEAD_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   local queue_url
   queue_url=$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" \
@@ -318,6 +320,37 @@ if [ "${DIFF_RC}" -ne 0 ]; then
 fi
 echo "    OK: the added and the edited reader got the value; the unchanged ones were not sent"
 
+assert_lead() { # assert_lead <label> <value>
+  local live
+  live=$(aws ssm get-parameter --name "${LEAD_READER_NAME}" --region "${REGION}" \
+    --query Parameter.Value --output text) || return 1
+  if [ "${live}" != "$2" ]; then
+    echo "FAIL: after the $1, the lead reader does not hold the value with the text '${2%%=*}=' (go-to-k/cdkd#9784)" >&2
+    exit 1
+  fi
+}
+echo "==> Phase 3c: a rollback that cannot put back the text around the value says so, and the next deploy sends it"
+assert_lead "deploys above" "old=${TOKEN}"
+set +e
+DEPLOY_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER=two CDKD_TEST_NOECHO_LEAD='new=' CDKD_TEST_NOECHO_FAIL=true \
+  node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
+DEPLOY_RC=$?
+set -e
+assert_value_only_in_arn "the failing deploy output" "${DEPLOY_OUT}"
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: premise: the deploy with the refused queue succeeded" >&2
+  exit 1
+fi
+assert_lead "rollback" "new=${TOKEN}"
+if ! grep -q 'LeadReader keeps what the failed deploy sent for Value' <<< "${DEPLOY_OUT}"; then
+  echo "FAIL: the rollback did not say that LeadReader keeps the failed deploy's value (go-to-k/cdkd#9784)" >&2
+  printf '%s\n' "${DEPLOY_OUT}" >&2
+  exit 1
+fi
+reader_deploy "deploy of the old app after the rollback" two 2
+assert_lead "deploy of the old app after the rollback" "old=${TOKEN}"
+echo "    OK: the rollback named the reader; the old app put the old text back"
+
 echo "==> Phase 4: no object version carries the value outside the ARN"
 VERSIONS_SCANNED=0
 INDEX_VERSIONS_SCANNED=0
@@ -363,6 +396,8 @@ assert_gone "${BOTH_READER_NAME} exists after destroy" \
   aws ssm get-parameter --name "${BOTH_READER_NAME}" --region "${REGION}"
 assert_gone "${ENCODED_READER_NAME} exists after destroy" \
   aws ssm get-parameter --name "${ENCODED_READER_NAME}" --region "${REGION}"
+assert_gone "${LEAD_READER_NAME} exists after destroy" \
+  aws ssm get-parameter --name "${LEAD_READER_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_ARN} exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "subscription ${SUB_ARN_P3} exists after destroy" \

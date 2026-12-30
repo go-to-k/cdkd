@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/masked-values-left.ts#replacedByPlainValue#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'the leaf a deploy sent where the record before it held a NoEcho mask: a literal *** only loses the mark that sends it again',
+  },
   'src/deployment/rollback-executor/replay-props.ts#withUnsentReferences#valueMentionsDynamicReference(value)': {
     count: 1,
     why: 'the restored template value: a hit only picks which version the previous side of a revert is compared at, never a redaction decision (go-to-k/cdkd#9674)',

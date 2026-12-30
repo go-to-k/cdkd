@@ -314,7 +314,21 @@ nested stack whose own `NoEcho` default holds a reference runs on every deploy.
   neither the stored nor the live value. The position does not affect the exit
   code, and `--accept` and `--revert` leave it alone.
 - **`cdkd rollback`** reads a masked position back from AWS and sends that
-  value. It refuses when it cannot read the position.
+  value. It refuses when it cannot read the position. So it cannot put back a
+  value the failed deploy replaced:
+  - The rollback names a resource when its record shows that it keeps, or may
+    keep, what the failed deploy sent.
+  - If cdkd can tell that the value came from another stack or a parameter and
+    was replaced, the next `cdkd deploy` sends what your app then gives.
+  - If the value comes from a nested stack or a custom resource, it is sent
+    again by a deploy that updates that source. The rollback names it.
+  - If a public part of the same property changed too, or the update itself
+    failed, cdkd cannot tell whether the value moved. Check it in AWS.
+  - The record does not show that another stack now hands over another value.
+    The rollback names the resource only if nothing else explains the update.
+    It does not when another property or `DeletionPolicy` changed too, or when
+    the same property also reads this stack's own `NoEcho` parameter. The
+    resource then keeps the value that stack gives now.
 - **`cdkd import` and `cdkd scrub`** store `***` at every position that
   today's template fills from a `NoEcho` parameter.
 - **`cdkd export`** exports the record. The exported template reads the

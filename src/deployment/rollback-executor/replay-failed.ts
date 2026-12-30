@@ -102,6 +102,7 @@ import {
   queueMovedIdCleanup,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
+import { revertedHow, withMaskedAttemptLeft } from './masked-values-left.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
@@ -910,6 +911,8 @@ export async function replayFailedOperationsUnbound(
             const settled = stateResources[op.logicalId]!;
             stateResources[op.logicalId] = withEarlierUnsettled(settled, op, prev, preWrite);
           }
+          const left = { op, noEcho, stateResources, stackName, ctx };
+          stateResources[op.logicalId] = withMaskedAttemptLeft(stateResources[op.logicalId]!, left);
           getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
           if (updatePartialReason(revertFailedResult) === undefined) {
             inlinePolicyWriters.record(
@@ -931,7 +934,7 @@ export async function replayFailedOperationsUnbound(
               )
             );
           } else {
-            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
+            logger.info(`  Rollback: ${safe(op.logicalId)} reverted ${revertedHow(op)}`);
             landed = provenWhole;
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));

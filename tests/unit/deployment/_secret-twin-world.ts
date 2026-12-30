@@ -107,6 +107,8 @@ export class TwinWorld {
   readonly handled: Json[] = [];
   /** Services whose write Cloud Control refuses, quoting the model it was given. */
   readonly refused = new Set<string>();
+  /** Services whose next write lands and is reported as failed. */
+  readonly failedAfterWrite = new Set<string>();
   /** Whether the caller lacks `cloudformation:DescribeType`. */
   schemaDenied = false;
   answer: Answer = () => ({});
@@ -308,6 +310,9 @@ export class TwinWorld {
       ServiceUrl: `${String(model['ServiceName'])}.example.com`,
       Status: 'RUNNING',
     });
+    if (this.failedAfterWrite.delete(String(model['ServiceName']))) {
+      return this.progress(operation, type, id, 'Service did not stabilize');
+    }
     return this.progress(operation, type, id);
   }
 

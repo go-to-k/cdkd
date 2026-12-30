@@ -207,26 +207,28 @@ export async function provisionUpdate(
   ) {
     await readOnce();
   }
-  const unchangedApartFromHeal =
+  const nothingElseToSend =
     !typeChanged &&
     lostChild === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
-    recordMatchesDesired &&
     unsettledNames.size === 0 &&
     !engine.replacementRun.resentUpdates.has(logicalId);
+  const unchangedApartFromHeal = nothingElseToSend && recordMatchesDesired;
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
-  // Sending a redacted read would be refused; skip instead, leaving the parent unmarked so the
-  // next deploy rechecks.
+  // Sending a redacted read is refused: skip, with the parent unmarked so the next deploy rechecks.
   const healRowReadsRedacted =
     change.nestedChildHeal === true &&
-    unchangedApartFromHeal &&
+    nothingElseToSend &&
+    // Text around a mask never equals the recorded mask; the diff compares it by fingerprint.
+    (recordMatchesDesired || change.propertyChanges?.length === 0) &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
   if (healRowReadsRedacted) {
+    if (await heldOutputs.needed()) return updateWithHeldOutputs();
     engine.logger.warn(healRowSkippedWarning(change, stackName));
     engine.options.onNestedStackLeftBehind?.();
   }

@@ -41,6 +41,7 @@ import {
   type FailedOperation,
 } from './types.js';
 import { ReplayResolvers } from './replay-secrets.js';
+import { maskedUpdatesOf, warnOfMaskedValuesLeft } from './masked-values-left.js';
 import { warnIfReaderBehind } from './readers-behind.js';
 import {
   heldBehind,
@@ -247,6 +248,7 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
+  const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
   const startedReaders = new Map<CompletedOperation, string[]>();
   const startedOf = (target: CompletedOperation): string[] => {
     let readers = startedReaders.get(target);
@@ -930,6 +932,8 @@ export async function replayRollbackUnbound(
   const keptHere = [...reversedAs].filter(([, ran]) => newCopyKept(ran)).map(([id]) => id);
   for (const id of keptHere) newCopies.delete(id);
   warnListedReaders(operations, newCopies, options.listedCopies?.() ?? [], cleanupScope);
+
+  warnOfMaskedValuesLeft(operations, masked, stateResources, ctx);
 
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);

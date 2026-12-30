@@ -220,6 +220,8 @@ export interface RollbackExecutorContext {
   captureObservedState?: boolean | undefined;
   otherStacks?: OtherStackMembers | undefined;
   liveRecordsInMemory?: true | undefined;
+  /** What the deploy wrote, as state saves it: its records in memory hold no mask or fingerprint. */
+  forwardRecords?: Readonly<Record<string, ResourceState>> | undefined;
   /**
    * Whether this run made every attempt on the resource that is not settled yet. Set only by a
    * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.

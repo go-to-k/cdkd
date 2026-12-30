@@ -1,0 +1,282 @@
+import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { maskedUpdatesOf, withMaskedAttemptLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
+import { app, SOURCES, type SourceName } from './_mask-write-app-9778.js';
+import { TwinWorld } from './_secret-twin-world.js';
+
+const FIRST = {
+  secret: 'QZXWfirst9784',
+  lead: 'db://app:',
+  revision: 'r1',
+  sourceRevision: 's1',
+  name: 'web',
+  added: false,
+  attempt: 0,
+};
+type Release = typeof FIRST;
+type Json = Record<string, unknown>;
+const OLD = 'db://app:QZXWfirst9784@host';
+const NEW = 'db://new:QZXWfirst9784@host';
+const ALL = ['--all', '--yes', '--concurrency', '50'];
+
+/** One app's life: `Web1` reads the value inside a text, `Last` can fail a deploy. */
+class Story {
+  readonly world = new TwinWorld();
+  private release: Release = FIRST;
+  /** Whether the custom resource says its answer is a secret. */
+  noEcho = true;
+
+  constructor(private readonly source: SourceName) {
+    this.world.answer = () => ({ Data: { Token: this.release.secret }, NoEcho: this.noEcho });
+  }
+
+  publish(change: Partial<Release>, edit?: (properties: Json, web1: Json) => void): void {
+    this.release = { ...FIRST, ...change };
+    const { stacks, files, order } = app(SOURCES[this.source], this.release);
+    if (edit) {
+      const web1 = (stacks['R'] as { Resources: Record<string, { Properties: Json }> }).Resources['Web1']!;
+      edit(web1.Properties, web1);
+    }
+    this.world.writeApp(stacks, files, order as never);
+  }
+
+  async run(command: 'deploy' | 'rollback' | 'drift', args: string[], refused: string[] = []) {
+    refused.forEach((name) => this.world.refused.add(name));
+    const { exitCode, lines } = await this.world.run(command, args);
+    this.world.refused.clear();
+    const told = lines.filter((line) => /Rollback: Web1 (?:keeps what|may keep)/.test(line));
+    return { exitCode, told, output: lines.join('\n') };
+  }
+
+  get web1(): { Password: string; SourceConfiguration: { Variables: Array<{ Value: string }> } } {
+    return [...this.world.live.values()].find((m) => m['ServiceName'] === 'web-1') as never;
+  }
+
+  state(): { resources: Record<string, { unsettledProperties?: string[] }>; nestedStackTags?: Json } {
+    return JSON.parse(this.world.s3.body('cdkd/R/us-east-1/state.json')!) as never;
+  }
+}
+
+let story: Story;
+async function begin(source: SourceName): Promise<Story> {
+  story = new Story(source);
+  story.publish({});
+  expect((await story.run('deploy', ALL)).exitCode).toBe(0);
+  return story;
+}
+afterEach(() => story?.world.dispose());
+
+const TIMEOUT = { timeout: 120_000 };
+
+describe('a rollback marks only what it left in AWS (go-to-k/cdkd#9784)', () => {
+  it.each(['nested stack output', 'resource attribute'] as const)(
+    'a public member beside the value moved: %s',
+    TIMEOUT,
+    async (source) => {
+      const s = await begin(source);
+      s.publish({ revision: 'r2', sourceRevision: 's2', attempt: 1 });
+      expect((await s.run('deploy', ALL, ['last'])).exitCode).toBe(1);
+      expect(s.state().resources['Web1']!.unsettledProperties).toBeUndefined();
+      s.publish({ sourceRevision: 's1' });
+      expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+      expect(s.web1).toMatchObject({ Password: OLD, SourceConfiguration: { Variables: [{ Value: OLD }, { Value: 'r1' }] } });
+    }
+  );
+
+  it("a public member moved, then the reader's stack alone", TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ revision: 'r2', attempt: 1 });
+    const failed = await s.run('deploy', ALL, ['last']);
+    expect(failed.told.join()).toMatch(/Web1 may keep .* SourceConfiguration: .*Check it in AWS/);
+    s.publish({});
+    expect((await s.run('deploy', ['R', '--exclusively', '--yes'])).exitCode).toBe(0);
+    expect(s.web1.Password).toBe(OLD);
+  });
+
+  type Entries = { Variables: Array<{ Name: string; Value: unknown }> };
+  const alone = ['R', '--exclusively', '--yes'];
+
+  it.each([
+    ['an entry before it', (list: Entries['Variables']) => [{ Name: 'added', Value: 'pub' }, ...list]],
+    ['another order', (list: Entries['Variables']) => [...list].reverse()],
+  ])('the list that holds the value got %s', TIMEOUT, async (_, edit) => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ attempt: 1 }, (web1) => {
+      const source = web1['SourceConfiguration'] as Entries;
+      source.Variables = edit(source.Variables);
+    });
+    expect((await s.run('deploy', ALL, ['last'])).exitCode).toBe(1);
+    expect(s.state().resources['Web1']!.unsettledProperties).toBeUndefined();
+    s.publish({});
+    expect((await s.run('deploy', alone)).exitCode).toBe(0);
+    expect(s.web1.SourceConfiguration.Variables).toMatchObject([{ Value: OLD }, { Value: 'r1' }]);
+  });
+
+  it.each([true, false])(
+    'a failed update of a public member landed, rolled back at once: %s',
+    TIMEOUT,
+    async (atOnce) => {
+      const s = await begin('Fn::ImportValue');
+      s.publish({ revision: 'r2', attempt: 1 });
+      s.world.failedAfterWrite.add('web-1');
+      const { exitCode, told: first } = await s.run('deploy', atOnce ? ALL : [...ALL, '--no-rollback']);
+      expect(exitCode).toBe(1);
+      const { told } = atOnce ? { told: first } : await s.run('rollback', ['R', '--revert-failed', '--yes']);
+      expect(told.join()).toMatch(/Web1 may keep .* Password, SourceConfiguration: .*Check it in AWS/);
+      s.publish({});
+      expect((await s.run('deploy', alone)).exitCode).toBe(0);
+      expect(s.web1).toMatchObject({ Password: OLD, SourceConfiguration: { Variables: [{ Value: OLD }, { Value: 'r1' }] } });
+    }
+  );
+
+  it('a source whose answer was no secret in the failed deploy', TIMEOUT, async () => {
+    const s = await begin('resource attribute');
+    s.noEcho = false;
+    s.publish({ lead: 'db://new:', sourceRevision: 's2', attempt: 1 });
+    expect((await s.run('deploy', ALL, ['last'])).told.join()).toMatch(/may keep .*updates Issuer/);
+    s.noEcho = true;
+    s.publish({});
+    expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+  });
+
+  it.each(['a public member', 'only DeletionPolicy'])('nothing of a value moved: %s', TIMEOUT, async (what) => {
+    const own = what === 'a public member';
+    const s = await begin(own ? 'NoEcho parameter' : 'Fn::ImportValue');
+    if (own) s.publish({ revision: 'r2', attempt: 1 });
+    else s.publish({ attempt: 1 }, (_, web1) => (web1['DeletionPolicy'] = 'Retain'));
+    const { told, output } = await s.run('deploy', ALL, ['last']);
+    expect(output).toMatch(/Rollback: Last|Rollback failed|Rolling back|Rollback: Web1/);
+    expect(told).toEqual([]);
+  });
+
+  it("only another stack's value moved", TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ secret: 'QZXWsecond9784', sourceRevision: 's2', attempt: 1 });
+    const { told, output } = await s.run('deploy', ALL, ['last']);
+    expect(told.join()).toMatch(/Web1 may keep .* Password, SourceConfiguration: .*Check it in AWS/);
+    expect(output).not.toContain('QZXWsecond9784');
+    s.publish({ sourceRevision: 's3' });
+    expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+    expect(s.web1.Password).toBe(OLD);
+  });
+
+  it('the text and the value of a source in the same stack moved', TIMEOUT, async () => {
+    const s = await begin('resource attribute');
+    s.publish({ lead: 'db://new:', secret: 'QZXWsecond9784', sourceRevision: 's2', attempt: 1 });
+    const { told } = await s.run('deploy', ALL, ['last']);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/may keep .* Password, SourceConfiguration: .*A deploy that updates Issuer sends/);
+    s.publish({});
+    expect((await s.run('deploy', [...ALL, '--tags', 'team=a'])).exitCode).toBe(0);
+    // `Web10` was not sent, so its new tag was not either.
+    expect(Object.keys(s.state().nestedStackTags ?? {})).not.toContain('Web10');
+  });
+});
+
+describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
+  const redeploys = async (s: Story): Promise<void> => {
+    expect(s.web1.Password).not.toBe(OLD);
+    s.publish({});
+    expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+    expect(s.web1.Password).toBe(OLD);
+    expect(s.state().resources['Web1']!.unsettledProperties).toBeUndefined();
+  };
+
+  it('after a rollback that ran twice', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 1 });
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    expect((await s.run('rollback', ['R', '--yes'], ['author'])).exitCode).toBe(2);
+    expect((await s.run('rollback', ['R', '--yes'])).exitCode).toBe(0);
+    expect(s.web1.Password).toBe(NEW);
+    await redeploys(s);
+  });
+
+  it('after a rollback of two failed deploys', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ revision: 'r2', attempt: 1 });
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 });
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    expect((await s.run('rollback', ['R', '--yes'])).exitCode).toBe(0);
+    await redeploys(s);
+  });
+
+  it('after the failed deploy put a plain value there', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ attempt: 1 }, (web1) => (web1['Password'] = 'maintenance'));
+    const { told, output } = await s.run('deploy', ALL, ['last']);
+    expect(told.join()).toMatch(/Web1 keeps .* Password:/);
+    expect(output).toMatch(/Rollback: Web1 restored successfully, except what the warning above names/);
+    expect(s.web1.Password).toBe('maintenance');
+    await redeploys(s);
+  });
+
+  it('after a drift --revert of another member', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ lead: 'db://new:', attempt: 1 });
+    await s.run('deploy', ALL, ['last']);
+    s.web1.SourceConfiguration.Variables[1]!.Value = 'by hand';
+    expect((await s.run('drift', ['--all', '--revert', '--yes'])).exitCode).toBe(0);
+    await redeploys(s);
+  });
+});
+
+it("another stack's value moved, and so did an attribute AWS answers", () => {
+  const record = (Status: string) =>
+    ({ resourceType: 'T', properties: { Value: '***' }, attributes: { Status } }) as never;
+  const op = { logicalId: 'Reader', changeType: 'UPDATE', previousState: record('OLD') } as never;
+  const { unexplained } = maskedUpdatesOf([op], { Reader: record('NEW') });
+  expect([...unexplained]).toEqual([['Reader', ['Value']]]);
+});
+
+describe('a reverted failed update (go-to-k/cdkd#9784)', () => {
+  const attempt = (
+    sentAsChanged: string[] | undefined,
+    unsettledProperties?: string[],
+    sent: Json = { attemptedProperties: { Value: 'plain in memory' } }
+  ) => {
+    const warnings: string[] = [];
+    const record = {
+      physicalId: 'p',
+      resourceType: 'AWS::SSM::Parameter',
+      properties: { Value: '***' },
+      ...(unsettledProperties && { unsettledProperties }),
+    } as never;
+    const out = withMaskedAttemptLeft({ ...(record as object), unsettledProperties: undefined } as never, {
+      op: {
+        logicalId: 'Reader',
+        changeType: 'UPDATE',
+        previousState: record,
+        ...sent,
+        sentAsChanged,
+      },
+      noEcho: { substituted: [{ coordinate: ['Value'], value: 'live' }] },
+      stateResources: {},
+      stackName: 'R',
+      ctx: { logger: { warn: (text: string) => warnings.push(text) } },
+    } as never);
+    return { marks: out.unsettledProperties, warnings: warnings.join('\n') };
+  };
+
+  it('keeps a mark from before the update', () => {
+    const { marks, warnings } = attempt(['Value'], ['Value']);
+    expect(marks).toEqual(['Value']);
+    expect(warnings).toContain('Reader may keep what a failed deploy sent for Value');
+    expect(warnings).toContain('The next `cdkd deploy R` sends');
+  });
+
+  it.each([[['Value']], [undefined]])('only warns without one: %j', (sent) => {
+    const { marks, warnings } = attempt(sent);
+    expect(marks).toBeUndefined();
+    expect(warnings).toContain('Reader may keep what the failed deploy sent for Value');
+    expect(warnings).not.toContain('plain in memory');
+  });
+
+  it('says nothing of an update refused before it sent anything', () => {
+    expect(attempt(undefined, undefined, {})).toEqual({ marks: undefined, warnings: '' });
+  });
+
+  it('says nothing of a property the update did not send', () => {
+    expect(attempt(['Tags'])).toEqual({ marks: undefined, warnings: '' });
+  });
+});
