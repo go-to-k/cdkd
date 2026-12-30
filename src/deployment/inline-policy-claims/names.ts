@@ -20,7 +20,9 @@ export function policyPrincipalsOf(
   if (Array.isArray(listed)) return listed as unknown[];
   const { physicalId } = record;
   if (kind !== 'role' || typeof physicalId !== 'string' || !physicalId.includes(':')) return [];
-  const listless = Object.values(POLICY_LIST_FIELDS).every((key) => props[key] === undefined);
+  const listless = Object.values(POLICY_LIST_FIELDS).every(
+    (key) => (props[key] ?? undefined) === undefined
+  );
   return listless ? [physicalId.split(':')[1]] : [];
 }
 

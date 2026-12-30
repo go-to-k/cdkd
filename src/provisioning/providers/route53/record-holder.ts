@@ -153,8 +153,19 @@ async function nameInRollback(
   record: Record<string, unknown>
 ): Promise<'free' | 'taken' | 'kept'> {
   const holders = await recordSetHolders(provider, logicalId, resourceType, hostedZoneId, record);
-  if (holders.length === 0) return 'free';
-  const kept = getStackRecords()?.keptByReplay;
+  const view = getStackRecords();
+  if (holders.length === 0) {
+    const key = recordSetKey(record);
+    const zone = bareHostedZoneId(hostedZoneId);
+    for (const entry of view?.undoneElsewhere?.() ?? []) {
+      if (key === undefined || !RECORD_TYPES.has(entry[1].resourceType)) continue;
+      const held = await heldMember(provider, entry, zone, key);
+      if (held !== undefined && held[1].properties?.['HostedZoneId'] !== SECRET_MASK)
+        return 'taken';
+    }
+    return 'free';
+  }
+  const kept = view?.keptByReplay;
   // A zone known only as a mask is not proof that the live record is the stack's.
   return holders.some(
     ([holder, { properties }]) =>
@@ -244,6 +255,11 @@ export async function newNameAction(
   const unlessTaken = oldName === 'gone' ? 'UPSERT' : 'CREATE';
   if (input.replaying) {
     const name = await nameInRollback(provider, logicalId, resourceType, hostedZoneId, record);
+    if (name === 'free' && unlessTaken === 'CREATE') {
+      // The delete of the record that took the name leaves it as this one declares it.
+      const live = await provider.findLiveRecordSet(hostedZoneId, record);
+      return live !== undefined && sameRecordSet(live, desired) ? 'UPSERT' : 'CREATE';
+    }
     if (name === 'free') return unlessTaken;
     return name === 'taken' ? 'UPSERT' : 'CREATE';
   }

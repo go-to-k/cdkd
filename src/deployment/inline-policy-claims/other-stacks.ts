@@ -76,6 +76,10 @@ const NAME_PROPERTY: Record<string, string> = {
  */
 function writtenRecord({ before, resourceType, properties }: StackWrite): ResourceState {
   if (before !== undefined && properties === undefined) return before;
+  // A role, user or group being made holds nothing of the existing one, whatever name it declares.
+  if (before === undefined && isInlinePolicyPrincipalType(resourceType)) {
+    return { resourceType, physicalId: '', properties: {} } as unknown as ResourceState;
+  }
   const key = NAME_PROPERTY[resourceType] ?? '';
   const declared = properties?.[key];
   const name = typeof declared === 'string' ? declared : undefined;
@@ -138,7 +142,7 @@ export function claimedAcrossStacks(
       const { record } = found;
       const before =
         record && inlinePolicyHolders({ [holder]: record }, kind, principal, policyName);
-      return !sameDocument(before?.holders[0]?.document, document);
+      return document !== undefined && !sameDocument(before?.holders[0]?.document, document);
     });
   };
   const left = new Map<string, Parameters<typeof holdersOf>>();

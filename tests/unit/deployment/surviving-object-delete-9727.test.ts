@@ -748,7 +748,7 @@ describe('an update that takes an inline policy off its principal', () => {
     expect(removed(await sent(drop, PLACES['a child'], false, {}))).toEqual(['DeleteGroupPolicyCommand', 'DeleteUserPolicyCommand']);
   });
 
-  it.each([['with its lists', policy('p')], ['without its lists', {}]] as const)('an older record with the id <policy>:<principal>, %s, still declares it', async (_name, bag) => {
+  it.each([['with its lists', policy('p')], ['without its lists', {}], ['with null lists', { Roles: null }]] as const)('an older record with the id <policy>:<principal>, %s, still declares it', async (_name, bag) => {
     const kept = { Kept: record('AWS::IAM::Policy', 'p:r', bag) };
     expect(await sent(CASES['a role that drops it']!, PLACES['a child'], false, kept)).toEqual([]);
   });
@@ -800,6 +800,7 @@ describe('an inline policy that another stack is writing now', () => {
     ['a role whose update keeps it', 'AWS::IAM::Role', inline(['p']), inline(['p']), true],
     ['a role whose update drops it', 'AWS::IAM::Role', inline(['p']), inline([]), false],
     ['a role whose new values are not known yet', 'AWS::IAM::Role', inline(['p']), undefined, true],
+    ['a role being created', 'AWS::IAM::Role', undefined, inline(['p']), false],
     ['a policy being created', 'AWS::IAM::Policy', undefined, POLICY_ROW, true],
     ['a policy being renamed away', 'AWS::IAM::Policy', POLICY_ROW, { ...POLICY_ROW, PolicyName: 'q' }, false],
   ] as const)('%s', async (_name, type, before, after, claimed) => {
@@ -962,5 +963,71 @@ describe('a replacement inside update()', () => {
     expect(types.length).toBeGreaterThan(3);
     const shared = types.filter((type) => !/^(refuses|unique)$/.test(HELD_KEY_CREATES[type]?.verdict ?? ''));
     expect(shared).toEqual([]);
+  });
+});
+
+describe('a rolled back rename of a record whose old name another stack took', () => {
+  const TYPE = 'AWS::Route53::RecordSet';
+  const txt = (name: string, value: string): Bag => ({
+    HostedZoneId: 'Z1', Name: `${name}.example.com`, Type: 'TXT', TTL: '60', ResourceRecords: [`"${value}"`],
+  });
+  const row = (name: string, value: string): ResourceState => record(TYPE, `Z1|${name}.example.com|TXT`, txt(name, value));
+  const provider = (): ResourceProvider => registry.getProvider(TYPE);
+
+  it.each([
+    ['the rename first', 'one', ['rename', 'create']],
+    ['the create first', 'one', ['create', 'rename']],
+    ['the rename first, another value', 'two', ['rename', 'create']],
+    ['the create first, another value', 'two', ['create', 'rename']],
+  ] as const)('%s', async (_name, taken, order) => {
+    type Change = { Action: string; ResourceRecordSet: { Name: string; ResourceRecords: { Value: string }[] } };
+    const zone = new Map<string, Change['ResourceRecordSet']>();
+    const key = (name: string): string => name.replace(/\.$/, '');
+    aws.answers = {
+      ListResourceRecordSetsCommand: () => ({ ResourceRecordSets: [...zone.values()] }),
+      ChangeResourceRecordSetsCommand: (input: Bag) => {
+        const next = new Map(zone);
+        for (const { Action, ResourceRecordSet: set } of (input['ChangeBatch'] as { Changes: Change[] }).Changes) {
+          const live = next.has(key(set.Name));
+          if (Action === 'CREATE' ? live : Action === 'DELETE' && !live) throw new Error(`${Action} refused: ${set.Name}`);
+          if (Action === 'DELETE') next.delete(key(set.Name));
+          else next.set(key(set.Name), { ...set, Name: `${key(set.Name)}.` });
+        }
+        zone.clear();
+        for (const [name, set] of next) zone.set(name, set);
+        return { ChangeInfo: { Id: 'C1', Status: 'INSYNC' } };
+      },
+    };
+    for (const [name, value] of [['renamed', 'one'], ['own', taken]] as const) {
+      zone.set(`${name}.example.com`, { Name: `${name}.example.com.`, Type: 'TXT', TTL: 60, ResourceRecords: [{ Value: `"${value}"` }] } as never);
+    }
+    const nested = { C: record(ROW, 'arn:cdkd:P~C') };
+    const parentNow: Records = { ...nested, Own: row('renamed', 'one') };
+    const childNow: Records = { Taken: row('own', taken) };
+    const queue = new NestedCleanupQueue();
+    queue.tree.views.set('P', deploying(parentNow, { ...nested, Own: row('own', 'one') }));
+    queue.tree.views.set('P~C', deploying(childNow, {}));
+    const undo = {
+      rename: () =>
+        withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1' } as never, () =>
+          withStackRecords(replayStackRecordsView(parentNow), () =>
+            updateLeavingSharedIds(provider()).update(
+              'Own', parentNow['Own']!.physicalId, TYPE, txt('own', 'one'), txt('renamed', 'one'), { replayingState: true } as never
+            )
+          )
+        ),
+      create: async () => {
+        await withNestedStackContext({ parentStackName: 'P~C', parentRegion: 'us-east-1' } as never, () =>
+          withStackRecords(replayStackRecordsView(childNow), () =>
+            leavingSharedIds(provider(), childNow['Taken']!).delete('Taken', childNow['Taken']!.physicalId, TYPE, childNow['Taken']!.properties)
+          )
+        );
+        delete childNow['Taken'];
+      },
+    };
+    await withNestedCleanupQueue(queue, async () => {
+      for (const step of order) await undo[step]();
+    });
+    expect([...zone].map(([name, set]) => [name, set.ResourceRecords[0]!.Value])).toEqual([['own.example.com', '"one"']]);
   });
 });
