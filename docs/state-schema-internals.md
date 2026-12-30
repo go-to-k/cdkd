@@ -300,7 +300,11 @@ in the record as the older segment's `heldCopies`, which no older op treats as i
 own copy: `cdkd rollback` in the pop's own write, a nested child through
 `leftCopies` on the replayed segment, which the drop folds in. Removing a segment
 carries `recreatedCopies` onto the older one too (#9446; all additive, no
-`journalVersion` bump). Before each state save, and before a segment is removed,
+`journalVersion` bump), with the run's own re-creates in the same write. A link
+stops counting once an op of a newer segment puts another copy under its copy's
+id, another logical id's op names it, two sources link to that id, or a skipped
+op found the record on that id with nothing explaining it; every write that
+removes ops drops such links from the older segments (#9445, no bump). Before each state save, and before a segment is removed,
 a rollback also saves on it which resources it left in AWS while they read a
 custom resource's id (`leftLiveReads`: logical ids and that physical id only),
 and, for each copy a failure (not a policy) left, every copy of the logical ids

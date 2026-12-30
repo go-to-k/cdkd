@@ -182,9 +182,9 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     const reverts = new RevertWriteMarks([revertOp()], { Topic: forwardRecord() });
     replacing(d, live);
     await d.run([revertOp()]);
-    // At every kill point the record already names the copy, and a re-run has no in-run evidence
-    // the copy is the op's: the revert is refused and the journal kept, the fail-and-keep cost of
-    // #9435 (#9445). It still deletes nothing.
+    // At every kill point the record already names the copy, and this driver saves no journal
+    // evidence (`recreatedCopies`, #9445), so the re-run cannot tell the copy is the op's: the
+    // revert is refused and the journal kept (#9435). It still deletes nothing.
     const points = d.kills.filter((p) => p.at !== 'start').map((p) => p.at);
     expect(points).toEqual(['marker save', 'before deleting topic-old', 'after deleting topic-old', 'step save']);
     for (const point of d.kills.filter((p) => p.at !== 'start')) {

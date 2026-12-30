@@ -18,7 +18,11 @@ import {
   revertedNestedRowIds,
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
-import { isReplacementOp, orphanReaders } from '../../../deployment/rollback-executor/plan.js';
+import {
+  isReplacementOp,
+  movedIdLeftForCleanup,
+  orphanReaders,
+} from '../../../deployment/rollback-executor/plan.js';
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import {
   dropHeldSuperseded,
@@ -454,10 +458,23 @@ function proofsInDoubt(
       .filter((op) => op.replacementAttempt !== undefined)
       .map((op) => op.logicalId),
   ]);
+  // A reversal that re-creates may answer a new id, which the revert then keeps (#9445).
+  const recreated = new Set(
+    planned
+      .flatMap((segment) => segment.operations)
+      .filter(
+        (op) =>
+          isReplacementOp(op) &&
+          op.oldResourceMaySurvive !== 'kept' &&
+          op.oldResourceMaySurvive !== 'deferred'
+      )
+      .map((op) => op.logicalId)
+  );
   return new Set(
     Object.keys(proofs).filter(
       (id) =>
         handled.has(id) ||
+        recreated.has(id) ||
         (Object.hasOwn(view, id) ? (view[id]!.dependencies ?? []) : []).some((on) => moved.has(on))
     )
   );
@@ -747,7 +764,20 @@ export function applyPlanToPreview(
       case 'orphan-flag':
         if (op.changeType === 'CREATE') delete previewState[op.logicalId];
         break;
-      case 'revert':
+      case 'revert': {
+        // As the run: a re-created copy the record names, or an old id left live, stays recorded (#9435).
+        const current = previewState[op.logicalId];
+        if (op.previousState) {
+          const keepsId =
+            current !== undefined &&
+            (movedIdLeftForCleanup(op) ||
+              (typeof op.physicalId === 'string' && current.physicalId !== op.physicalId));
+          previewState[op.logicalId] = keepsId
+            ? { ...op.previousState, physicalId: current.physicalId }
+            : op.previousState;
+        }
+        break;
+      }
       case 'reverse-replacement':
       case 'reverse-replacement-readopt':
         if (op.previousState) previewState[op.logicalId] = op.previousState;

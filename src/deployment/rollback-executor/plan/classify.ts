@@ -147,11 +147,6 @@ export function isTypeChangeOp(op: OldTypeSources): boolean {
 export interface ReplayMoves {
   withMoves: (record: ResourceState) => Record<string, unknown>;
   /**
-   * The copy a re-create of THIS run made from `physicalId` for `logicalId`: what ties another id
-   * to an older op. Never a held or refused reversal's re-point move (#9435).
-   */
-  ownedTo?: (logicalId: string, physicalId: string) => string | undefined;
-  /**
    * Whether `copyId` descends from `fromId` through re-creates of `logicalId` by reversals that ran,
    * in this run or one the journal records. Never a re-point move or equal properties.
    */
@@ -167,11 +162,12 @@ export interface ReplayMoves {
   noteOwned?: (logicalId: string, from: string, to: string) => void;
   /** Record an id this run orphaned under Retain: no re-create may claim it. */
   noteKnown?: (physicalId: string) => void;
+  /** Record a record id an op was skipped over that no evidence explains (#9445). */
+  noteUnexplained?: (physicalId: string) => void;
 }
 
 const NO_MOVES: ReplayMoves = {
   withMoves: (record) => record.properties,
-  ownedTo: () => undefined,
   recreatedFrom: () => false,
   heldCopy: () => false,
 };
@@ -474,7 +470,8 @@ function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState)
 
 /**
  * The record names a copy this in-place update never touched: neither id the op journaled (its
- * own copy before and after) nor a copy a re-create of this run made from it (#9435).
+ * own copy before and after) nor a copy re-creates that ran made from it, in this run or one the
+ * journal records (#9435, #9445).
  */
 function staleInPlaceId(
   op: CompletedOperation,
@@ -482,12 +479,12 @@ function staleInPlaceId(
   moves: ReplayMoves
 ): boolean {
   return (
-    op.physicalId !== undefined &&
+    typeof op.physicalId === 'string' &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&
     current.physicalId !== op.previousState?.physicalId &&
-    moves.ownedTo?.(op.logicalId, op.physicalId) !== current.physicalId
+    moves.recreatedFrom?.(op.logicalId, op.physicalId, current.physicalId) !== true
   );
 }
 

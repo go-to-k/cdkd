@@ -95,14 +95,18 @@ Five of these rows have more to them:
   deploy made it, and `cdkd deploy` converges it. When the record names
   another copy no newer segment marked as left (a journal an older cdkd wrote,
   a record changed outside cdkd, or a copy an interrupted earlier run
-  re-created), the rollback refuses the
+  re-created but could not save to the journal), the rollback refuses the
   update (`ROLLBACK_UPDATE_RECORD_ELSEWHERE`) and stops there: nothing is changed, no older segment runs, the journal is
   kept and the run exits 2. `cdkd deploy` re-converges the stack and its
   success clears the journal; or re-run with `--orphan <id>` to leave that
   resource as it is (a nested stack's resource: re-deploy the top-level
-  stack). A copy this same run re-created from the old record, or moved to a
-  new id by reverting a newer update, is restored as usual; a re-run after an
-  interrupted rollback has no such evidence and refuses too.
+  stack). A copy a reversal re-created from the old record, or one a revert of a
+  newer update moved to a new id, is restored as usual, whether this run or an
+  interrupted or failed earlier run that saved it to the journal did that. Once
+  a later deploy puts another resource under that copy's physical id (ids recur:
+  fixed names, same-id replacements, a delete then create), a newer reversal
+  re-creates another copy under it, or another logical id's op names it, the saved record no longer counts and the update is refused
+  as above.
 - **Replaced.** The old resource is usually still in AWS, because its delete
   waits for the deploy to succeed, so it comes back with its data. One deleted
   right away, or deleted first, comes back empty. See

@@ -1,8 +1,9 @@
 /**
  * go-to-k/cdkd#9435: an older segment's in-place UPDATE whose record a newer
  * attempt left on a different copy is refused as a later attempt's, keeping
- * the journal, so the newer copy keeps its record. Only a re-create of the same rollback run,
- * noted from its own result for the op's logical id (`ownedTo`), ties another
+ * the journal, so the newer copy keeps its record. Only a re-create by a reversal that ran, in
+ * this run or saved in the journal (#9445), noted from its own result for the op's logical id
+ * (`recreatedFrom`), ties another
  * id to the op: a held reversal's re-point move, another logical id's
  * re-create and a copy that merely holds equal properties do not.
  */
@@ -88,10 +89,11 @@ const olderUpdate: CompletedOperation = {
 function moves(opts: { moved?: boolean; owned?: string; ownerId?: string }): ReplayMoves {
   return {
     withMoves: (r) => r.properties,
-    ownedTo: (logicalId, id) =>
-      opts.owned !== undefined && logicalId === (opts.ownerId ?? 'T') && id === opts.owned
-        ? T_NEW
-        : undefined,
+    recreatedFrom: (logicalId, fromId, copyId) =>
+      opts.owned !== undefined &&
+      logicalId === (opts.ownerId ?? 'T') &&
+      fromId === opts.owned &&
+      copyId === T_NEW,
   };
 }
 
@@ -109,7 +111,7 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     );
   });
 
-  it('a view without ownedTo is no evidence: refused', () => {
+  it('a view without recreatedFrom is no evidence: refused', () => {
     const bare: ReplayMoves = {
       withMoves: (r) => r.properties,
     };

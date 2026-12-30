@@ -19,6 +19,9 @@
      src/deployment/rollback-executor/replay-single.ts
      src/cli/commands/rollback/replay.ts
      src/deployment/nested-child-journal.ts
+     src/state/s3-state-backend/rollback-journal.ts
+     src/state/reused-copy-ids.ts
+     src/deployment/rollback-executor/named-before.ts
 
    Resource T.  History (Init): copy 1 is the older op's copy.  The older
    segment S1 journals an in-place UPDATE on id 1.  Deploy 2 (`--no-rollback`)
@@ -35,10 +38,22 @@
    the record stays on 2).  The run's re-point moves (`noteReversalMove`) gain
    1 -> 3 when the delete-first reversal ran, unless the ids are not movable
    tokens.  Re-create evidence (revision-readers.ts `noteRecreatedCopy`, from
-   the create's own result, in memory for this run only: a re-run after a
-   kill has none, and refuses, #9445) gains 1 -> the created copy; CreatedOnly
-   (TRUE on main) refuses a returned id the run already knew (the copy it
-   replaces).
+   the create's own result) gains 1 -> the created copy; CreatedOnly (TRUE on
+   main) refuses a returned id the run already knew (the copy it replaces).
+   The run may be killed after S2 (Kill, #9445): its memory is lost, and the
+   re-run reads only what the journal kept (`carried`): the evidence saved
+   before the state save (`saveRecreatedCopies`) and carried onto S1 by the
+   pop (rollback-journal.ts `carryEvidence`) when CarryOnPop (TRUE on main;
+   FALSE: lost on the pop).  Before the older op another copy may come under
+   id 3 with no held mark (Reuse): a later deploy's op after the kill (a fixed
+   name, a same-id replacement, a DELETE then CREATE), or a newer reversal of
+   the run re-creating another copy under the reused id: VoidOnReuse (TRUE on main,
+   `reused-copy-ids.ts`, `named-before.ts`) voids the evidence for a copy once a
+   newer segment's op puts a copy under its id, or another logical id's op
+   names it; FALSE: the older op reverts that deploy's copy.  PersistVoid (TRUE on
+   main): an in-run void reaches the journal through the pop's own write, which
+   carries the run's links and the ids it found unexplained; FALSE: a lost
+   evidence write leaves the journal vouching for the reused copy.
 
    S1's op (StepOlder, classify.ts `classifyRollbackOp`, `staleInPlaceId`) acts
    on the record only with evidence that the record is its own copy: its own
@@ -49,7 +64,9 @@
    and their pre-fix forms:
      in-place revert: IdEvidence (#9435 `staleInPlaceId`), OwnRanOnly (the
        evidence is re-create evidence, not any move), PropsEvidence (FALSE on
-       main: equal properties counted);
+       main: equal properties counted), JournalEvidence (TRUE on main, #9445
+       `staleInPlaceId` reads `recreatedFrom`: the journal's evidence counts;
+       FALSE: only this run's memory, so a re-run refuses);
      a newer in-place revert that moved the id: MovedRevertOwns (TRUE on
        main: it notes the move as owned; FALSE: the older op is refused);
      in-place restore-policies (the record holds the previous properties):
@@ -75,13 +92,15 @@ EXTENDS Naturals
 
 CONSTANTS IdEvidence, KeepAddressedId, PropsEvidence, OwnRanOnly,
           RestoreGuard, CreatedOnly, MovedRevertOwns, StopOnRefusal, CreateRanOnly,
-          HeldSkips
+          HeldSkips, JournalEvidence, CarryOnPop, VoidOnReuse, PersistVoid
 
 VARIABLES rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted, refused, oldestActed, inPlace, heldMark
+          acted, phase, reverted, refused, oldestActed, inPlace, heldMark,
+          carried, killed, reused, savedOwned, inRunReuse
 
 vars == <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted, refused, oldestActed, inPlace, heldMark>>
+          acted, phase, reverted, refused, oldestActed, inPlace, heldMark,
+          carried, killed, reused, savedOwned, inRunReuse>>
 
 Ids == 1..3
 
@@ -110,6 +129,13 @@ Init ==
   \* The copies S2's replay left in the record, marked for the older segments
   \* (revision-readers.ts `leftNewCopies`, carried as `heldCopies`).
   /\ heldMark = {}
+  \* carried[i]: the re-create evidence the journal holds for id i, which a re-run reads.
+  /\ carried = [i \in Ids |-> 0]
+  /\ killed = FALSE
+  /\ reused = FALSE
+  \* savedOwned: the evidence the run saved before its state save; inRunReuse: Reuse came in the run.
+  /\ savedOwned = [i \in Ids |-> 0]
+  /\ inRunReuse = FALSE
 
 StepNewer ==
   /\ phase = "newer"
@@ -140,7 +166,35 @@ StepNewer ==
         /\ owned' = IF MovedRevertOwns THEN [owned EXCEPT ![1] = 2] ELSE owned
         /\ UNCHANGED <<rec, listed, moved, heldMark>>
   /\ phase' = "older"
-  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, refused, oldestActed, inPlace>>
+  /\ savedOwned' = owned'
+  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, refused, oldestActed, inPlace, carried,
+                 killed, reused, inRunReuse>>
+
+\* Killed after S2's pop: the re-run's memory starts empty, and reads what the pop carried.
+Kill ==
+  /\ phase = "older" /\ ~killed
+  /\ killed' = TRUE
+  \* A void of an in-run Reuse reaches the journal only through the pop's own write (PersistVoid,
+  \* TRUE on main: the pop carries the run's links and the ids it found unexplained); FALSE: the
+  \* journal keeps the evidence saved before the reuse.
+  /\ carried' = IF ~CarryOnPop THEN [i \in Ids |-> 0]
+                ELSE IF inRunReuse /\ ~PersistVoid THEN savedOwned ELSE owned
+  /\ owned' = [i \in Ids |-> 0]
+  \* The re-point moves the pop carries as `restoredMoves`.
+  /\ UNCHANGED <<rec, live, listed, moved, copyOf, sameProps, prevProps, acted, phase, reverted, refused,
+                 oldestActed, inPlace, heldMark, reused, savedOwned, inRunReuse>>
+
+\* Before the older op, another copy comes under id 3, unmarked: a later deploy's op after the
+\* kill, or a newer reversal of this run re-creating another copy under the reused id.
+Reuse ==
+  /\ phase = "older" /\ ~reused /\ rec = 3 /\ (carried[1] = 3 \/ owned[1] = 3)
+  /\ reused' = TRUE
+  /\ inRunReuse' = ~killed
+  /\ copyOf' = [copyOf EXCEPT ![3] = 0]
+  /\ carried' = IF VoidOnReuse THEN [carried EXCEPT ![1] = 0] ELSE carried
+  /\ owned' = IF VoidOnReuse THEN [owned EXCEPT ![1] = 0] ELSE owned
+  /\ UNCHANGED <<rec, live, listed, moved, sameProps, prevProps, acted, phase, reverted,
+                 refused, oldestActed, inPlace, heldMark, killed, savedOwned>>
 
 \* What the classifier reads as holding the properties the older op wrote.
 EqualProps(i) == i = 1 \/ copyOf[i] = 1 \/ (i = 2 /\ sameProps)
@@ -148,6 +202,7 @@ EqualProps(i) == i = 1 \/ copyOf[i] = 1 \/ (i = 2 /\ sameProps)
 InPlaceEvidence ==
   rec = 1
   \/ (IF OwnRanOnly THEN owned[1] ELSE moved[1]) = rec
+  \/ (JournalEvidence /\ carried[1] = rec)
   \/ (PropsEvidence /\ EqualProps(rec))
 
 Acts == IF prevProps /\ ~RestoreGuard THEN TRUE ELSE (IdEvidence => InPlaceEvidence)
@@ -162,7 +217,7 @@ StepOlder ==
   /\ HeldSkip
   /\ phase' = "oldest"
   /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
-                 refused, oldestActed, inPlace, heldMark>>
+                 refused, oldestActed, inPlace, heldMark, carried, killed, reused, savedOwned, inRunReuse>>
 
 StepOlderActs ==
   /\ phase = "older"
@@ -177,30 +232,31 @@ StepOlderActs ==
   /\ refused' = ~Acts
   /\ phase' = IF ~Acts /\ StopOnRefusal THEN "done" ELSE "oldest"
   /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps, oldestActed, inPlace,
-                 heldMark>>
+                 heldMark, carried, killed, reused, savedOwned, inRunReuse>>
 
 NoInPlace ==
   /\ phase = "older" /\ ~inPlace
   /\ phase' = "oldest"
   /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
-                 refused, oldestActed, inPlace, heldMark>>
+                 refused, oldestActed, inPlace, heldMark, carried, killed, reused, savedOwned, inRunReuse>>
 
 \* S0 takes the record's copy for its own on re-create evidence (CreateRanOnly), else a move.
 StepOldest ==
   /\ phase = "oldest"
-  /\ oldestActed' = ((rec = 1 \/ (IF CreateRanOnly THEN owned[1] ELSE moved[1]) = rec) /\ rec \in live
+  /\ oldestActed' = ((rec = 1 \/ (IF CreateRanOnly THEN owned[1] ELSE moved[1]) = rec
+                      \/ (CreateRanOnly /\ carried[1] = rec)) /\ rec \in live
                      /\ ~(HeldSkips /\ rec \in heldMark))
   /\ phase' = "done"
   /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
-                 refused, inPlace, heldMark>>
+                 refused, inPlace, heldMark, carried, killed, reused, savedOwned, inRunReuse>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == StepNewer \/ StepOlder \/ StepOlderActs \/ NoInPlace \/ StepOldest \/ Done
+Next == StepNewer \/ Kill \/ Reuse \/ StepOlder \/ StepOlderActs \/ NoInPlace \/ StepOldest \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepNewer) /\ WF_vars(StepOlder) /\ WF_vars(StepOlderActs) /\ WF_vars(NoInPlace)
           /\ WF_vars(StepOldest)
 
-TypeOK == inPlace \in BOOLEAN /\ reverted \in BOOLEAN /\ rec \in Ids /\ live \subseteq Ids /\ listed \subseteq Ids /\ acted \in 0..3
+TypeOK == reused \in BOOLEAN /\ killed \in BOOLEAN /\ inPlace \in BOOLEAN /\ reverted \in BOOLEAN /\ rec \in Ids /\ live \subseteq Ids /\ listed \subseteq Ids /\ acted \in 0..3
 
 \* Every live copy is named by the record or listed for the next deploy,
 \* and the next deploy never deletes the recorded copy.
@@ -213,6 +269,9 @@ RevertsOwnCopy == acted \in {0, 1} \cup {i \in Ids : copyOf[i] = 1}
 \* ...and it does act on a re-created copy whose re-create was recorded.
 RevertsOwnedCopy ==
   (phase = "done" /\ inPlace /\ owned[1] # 0 /\ copyOf[owned[1]] = 1 /\ owned[1] = rec) => reverted
+\* ...and a re-run after a kill reverts it too, on what the journal carried (#9445).
+RerunReverts ==
+  (phase = "done" /\ inPlace /\ killed /\ rec = 3 /\ copyOf[3] = 1 /\ rec \in live) => reverted
 \* After a refusal no older op acts: the run stops with the journal kept.
 NoOlderAfterRefusal == ~(refused /\ oldestActed)
 \* S0 deletes only its own copy or one a reversal that ran re-created from it (#9446).

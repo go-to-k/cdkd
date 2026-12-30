@@ -30,7 +30,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `orphan-flag` | completed | any op named by `cdkd rollback --orphan` | leaves the resource; drops the record (the user asked it to leave management) | dropped; record matches | dropped; record matches | dropped; record matches |
 | `orphan-retain` | completed | completed CREATE under DeletionPolicy Retain | leaves the resource; drops the record and returns an orphan record the caller saves | dropped; record matches | dropped; record matches | dropped; record matches |
 | `refuse-replacement-routing` | completed | completed replacement whose old type cannot be routed | refuses (counted as a failure); leaves the record | kept; record matches | kept; record matches | kept; record matches |
-| `refuse-stale-update` | completed | in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert of this run made from the op's copy and no newer segment marked as left; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435) | refuses (counted as a failure) before any policy restore or revert; leaves the record; no older segment is replayed (go-to-k/cdkd#9435) | kept; record matches | kept; record matches | kept; record matches |
+| `refuse-stale-update` | completed | in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert (of this run, or saved in the journal, under an id no later deploy put another resource under) made from the op's copy and no newer segment marked as left; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435) | refuses (counted as a failure) before any policy restore or revert; leaves the record; no older segment is replayed (go-to-k/cdkd#9435) | kept; record matches | kept; record matches | kept; record matches |
 | `restore-policies` | completed | completed UPDATE that changed only DeletionPolicy / UpdateReplacePolicy | sends nothing; restores the previous policies on the record | dropped; record matches | dropped; record matches | dropped; record matches |
 | `reverse-replacement` | completed | completed replacement (old resource deleted) | re-creates the old resource, deletes the new one; records the re-created resource | dropped; record matches | dropped; record matches | dropped; record matches |
 | `reverse-replacement-readopt` | completed | completed replacement that retained the old copy | deletes the new resource; points the record back at the retained old one | dropped; record matches | dropped; record matches | dropped; record matches |
@@ -61,6 +61,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 
 | Field | What the callers do with it |
 | --- | --- |
+| `childMoves` | each nested child's re-create links and refused ids: the child journal's drop carries them |
 | `deletedOutsideOps` | the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead) |
 | `failures` | a replay call threw: every caller keeps the whole segment |
 | `heldLogicalIds` | the automatic rollback's failed ops held behind a replacement not restored: left out of the end-of-rollback read and its `--revert-failed` remedy |

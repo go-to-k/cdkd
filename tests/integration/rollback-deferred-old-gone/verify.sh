@@ -697,6 +697,79 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
+echo "==> Phase 24o: #9445 -- deploy StaleSub, set its RawMessageDelivery in place (failed), then re-create it delete-first (failed), under --no-rollback"
+env STALE_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+KSUB_A=$(state_json | jq -r '.resources.StaleSub.physicalId')
+for kphase in inplace filter; do
+  set +e
+  KFAIL_OUT=$(env STALE_PHASE="${kphase}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --force-stateful-recreation --yes 2>&1)
+  KFAIL_RC=$?
+  set -e
+  printf '%s\n' "${KFAIL_OUT}"
+  [ "${KFAIL_RC}" -ne 0 ] || { echo "FAIL: premise: the ${kphase} deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+  grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${KFAIL_OUT}" ||
+    { echo "FAIL: premise: the ${kphase} deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+done
+KSUB_B=$(state_json | jq -r '.resources.StaleSub.physicalId')
+[ -n "${KSUB_B}" ] && [ "${KSUB_B}" != "${KSUB_A}" ] ||
+  { echo "FAIL: premise: StaleSub was not re-created under a new ARN (${KSUB_B})" >&2; exit 1; }
+KJOURNAL=$(journal_json)
+[ "$(jq '.segments | length' <<<"${KJOURNAL}")" = "2" ] &&
+  [ "$(jq -r --arg a "${KSUB_A}" '[.segments[0].operations[]? | select(.logicalId == "StaleSub" and .physicalId == $a and .previousState.physicalId == $a)] | length' <<<"${KJOURNAL}")" = "1" ] &&
+  [ "$(jq -r --arg b "${KSUB_B}" '[.segments[1].operations[]? | select(.logicalId == "StaleSub" and .physicalId == $b and .oldDeletedBeforeCreate == true)] | length' <<<"${KJOURNAL}")" = "1" ] ||
+  { echo "FAIL: premise: the journal does not hold StaleSub's in-place update then its delete-first re-create: $(jq -c '[.segments[]?.operations[]? | select(.logicalId == "StaleSub")]' <<<"${KJOURNAL}")" >&2; exit 1; }
+
+echo "==> Phase 24p: cdkd rollback re-creates StaleSub from the older copy's record and reverts the in-place update on it"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+KSUB_C=$(state_json | jq -r '.resources.StaleSub.physicalId')
+[ -n "${KSUB_C}" ] && [ "${KSUB_C}" != "${KSUB_A}" ] && [ "${KSUB_C}" != "${KSUB_B}" ] ||
+  { echo "FAIL: premise: the reversal did not re-create StaleSub under a third ARN (${KSUB_C})" >&2; exit 1; }
+assert_gone "premise: the newer copy ${KSUB_B} survived its reversal" \
+  aws sns get-subscription-attributes --subscription-arn "${KSUB_B}" --region "${REGION}"
+
+echo "==> Phase 24q: put back what a kill right after the newer segment's pop leaves: the older segment carrying the re-create, its record on ${KSUB_C} with the in-place update's settings"
+# The pop's own write carries the re-create evidence (recreatedCopies) and the reversal's re-point
+# move (restoredMoves) onto the older segment.
+jq --arg a "${KSUB_A}" --arg c "${KSUB_C}" \
+  '.segments = [.segments[0] + {recreatedCopies: {StaleSub: {($a): $c}}, restoredMoves: {StaleSub: {($a): $c}}}]' <<<"${KJOURNAL}" |
+  aws s3 cp - "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null
+KFORWARD=$(jq -c '.segments[0].operations[] | select(.logicalId == "StaleSub") | .properties' <<<"${KJOURNAL}")
+state_json | jq --argjson p "${KFORWARD}" '.resources.StaleSub.properties = $p' |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+aws sns set-subscription-attributes --subscription-arn "${KSUB_C}" --attribute-name RawMessageDelivery --attribute-value true --region "${REGION}"
+
+echo "==> Phase 24r: THE ARM -- the re-run reverts the older segment's in-place update on the re-created copy and finishes"
+set +e
+KRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+KRB_RC=$?
+set -e
+printf '%s\n' "${KRB_OUT}"
+KRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${KRB_OUT}" | tr '\n' ' ' | tr -s ' ')
+if grep -qF "Cannot revert the in-place update of StaleSub" <<<"${KRB_FLAT}"; then
+  echo "FAIL: the re-run refused the older in-place update on the copy the newer segment's reversal re-created (issue #9445)" >&2; exit 1
+fi
+[ "${KRB_RC}" -eq 0 ] || { echo "FAIL: the re-run of cdkd rollback did not finish (rc=${KRB_RC}, issue #9445)" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.StaleSub.physicalId')" = "${KSUB_C}" ] ||
+  { echo "FAIL: state does not record StaleSub on the re-created copy ${KSUB_C}" >&2; exit 1; }
+[ "$(aws sns get-subscription-attributes --subscription-arn "${KSUB_C}" --region "${REGION}" --query Attributes.RawMessageDelivery --output text)" = "false" ] ||
+  { echo "FAIL: the re-run did not revert StaleSub's RawMessageDelivery on ${KSUB_C} (issue #9445)" >&2; exit 1; }
+assert_gone "the rollback journal ${JOURNAL_KEY} survived the finished re-run" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+echo "    OK: the re-run reverted StaleSub on ${KSUB_C} and cleared the journal"
+
+echo "==> Phase 24s: Destroy + gone-probes"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+for sub in "${KSUB_A}" "${KSUB_B}" "${KSUB_C}"; do
+  assert_gone "subscription ${sub} survived destroy" aws sns get-subscription-attributes --subscription-arn "${sub}" --region "${REGION}"
+done
+assert_gone "topic ${STALE_NAME} survived destroy" aws sns get-topic-attributes --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}"
+assert_gone "queue ${STALE_NAME} survived destroy" aws sqs get-queue-url --queue-name "${STALE_NAME}" --region "${REGION}"
+assert_gone "bucket ${STALE_A} survived destroy" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
+assert_gone "SSM parameter ${STALE_BREAKER} exists" aws ssm get-parameter --name "${STALE_BREAKER}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: destroyed clean"
+
 echo "==> Phase 25: #9400 -- deploy the Listed bucket again"
 env LISTED_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text)" = "/" ] ||

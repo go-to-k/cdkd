@@ -1,8 +1,9 @@
 /**
  * Class closure for go-to-k/cdkd#9435: the in-place UPDATE arm acts on a record
  * (a revert, or a policy restore, or reading it as done) whose physical id is
- * neither id the op journaled only on evidence that a re-create of the same run
- * made that copy from the op's id, for the op's logical id (`ownedTo`). A
+ * neither id the op journaled only on evidence that a re-create by a reversal
+ * that ran, in this run or saved in the journal (#9445), made that copy from the
+ * op's id, for the op's logical id (`recreatedFrom`). A
  * re-point move (a held reversal notes one), equal properties, or a re-create
  * for another logical id, from another id, or of another copy is none. Walks
  * in-place UPDATE ops (same and changed id) against records on the op's id, its
@@ -20,6 +21,11 @@ import type {
   CompletedOperation,
   RollbackActionKind,
 } from '../../../src/deployment/rollback-executor/types.js';
+import {
+  loadSegmentMoves,
+  replayMovesOf,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::SNS::Topic';
@@ -100,7 +106,20 @@ function opOf(shape: Shape, physicalId: string | undefined, retained: boolean): 
  * from OP_ID, but of another copy or for another logical id. Every mode but `none` also carries
  * the move OP_ID -> MOVED_ID.
  */
-type MoveMode = 'none' | 'repoint' | 'owned' | 'owned-from-prev' | 'owned-other-copy' | 'owned-other-logical';
+type MoveMode =
+  | 'none'
+  | 'repoint'
+  | 'owned'
+  | 'owned-from-prev'
+  | 'owned-other-copy'
+  | 'owned-other-logical'
+  | CarriedMode;
+/**
+ * The real view of a re-run (#9445): `recreatedCopies` an earlier run saved and the pops carried
+ * (OP_ID -> the record's copy, directly or through another re-created copy), or with the copy
+ * marked as one a newer segment left (`heldCopies`).
+ */
+type CarriedMode = 'carried' | 'carried-chain' | 'carried-held';
 const MODES: readonly MoveMode[] = [
   'none',
   'repoint',
@@ -108,9 +127,29 @@ const MODES: readonly MoveMode[] = [
   'owned-from-prev',
   'owned-other-copy',
   'owned-other-logical',
+  'carried',
+  'carried-chain',
+  'carried-held',
 ];
 
+function carriedMovesOf(mode: CarriedMode, recordId: string): ReplayMoves {
+  const moves: RevisionMoves = new Map();
+  loadSegmentMoves(moves, {
+    timestamp: 1,
+    operations: [],
+    recreatedCopies: {
+      T:
+        mode === 'carried-chain' && recordId !== OTHER_ID
+          ? { [OP_ID]: OTHER_ID, [OTHER_ID]: recordId }
+          : { [OP_ID]: recordId },
+    },
+    ...(mode === 'carried-held' && { heldCopies: { T: [recordId] } }),
+  });
+  return replayMovesOf(moves);
+}
+
 function movesOf(mode: MoveMode, recordId: string): ReplayMoves {
+  if (mode.startsWith('carried')) return carriedMovesOf(mode as CarriedMode, recordId);
   const on = mode !== 'none';
   const owner = mode === 'owned-other-logical' ? 'X' : 'T';
   const from = mode === 'owned-from-prev' ? PREV_ID : OP_ID;
@@ -124,7 +163,8 @@ function movesOf(mode: MoveMode, recordId: string): ReplayMoves {
             JSON.stringify(record.properties ?? {}).replaceAll(OP_ID, MOVED_ID)
           ) as Record<string, unknown>)
         : record.properties,
-    ownedTo: (logicalId, id) => (owns && logicalId === owner && id === from ? to : undefined),
+    recreatedFrom: (logicalId, fromId, copyId) =>
+      owns && logicalId === owner && fromId === from && copyId === to,
   };
 }
 
@@ -164,12 +204,16 @@ function* cases(): Generator<Case> {
 
 const inPlace = (c: Case): boolean => c.shape === 'in-place' || c.shape === 'in-place-id-change';
 
-/** The op's own copy: its journaled id, its previous id in place, or one this replay re-created. */
+/**
+ * The op's own copy: its journaled id, its previous id in place, or one a reversal that ran
+ * re-created; never a copy a newer segment left marked (ids recur, #9446).
+ */
 const owns = (c: Case): boolean =>
-  c.op.physicalId === undefined ||
-  c.current.physicalId === c.op.physicalId ||
-  (inPlace(c) && c.current.physicalId === c.op.previousState?.physicalId) ||
-  c.moves.ownedTo?.(c.op.logicalId, c.op.physicalId) === c.current.physicalId;
+  c.moves.heldCopy?.(c.op.logicalId, c.current.physicalId) !== true &&
+  (c.op.physicalId === undefined ||
+    c.current.physicalId === c.op.physicalId ||
+    (inPlace(c) && c.current.physicalId === c.op.previousState?.physicalId) ||
+    c.moves.recreatedFrom?.(c.op.logicalId, c.op.physicalId, c.current.physicalId) === true);
 
 describe('an arm acts on a record with another id only on re-create evidence (#9435 class)', () => {
   const all = [...cases()].map((c) => {
@@ -236,6 +280,30 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
             ACTS_ON_RECORD.has(c.action)
         ),
         `${shape} owned`
+      ).toBeGreaterThanOrEqual(4);
+      for (const mode of ['carried', 'carried-chain'] as const) {
+        expect(
+          count(
+            (c) =>
+              c.shape === shape &&
+              c.mode === mode &&
+              c.current.physicalId === MOVED_ID &&
+              c.op.physicalId !== undefined &&
+              c.action === 'revert'
+          ),
+          `${shape} ${mode}`
+        ).toBeGreaterThanOrEqual(4);
+      }
+      expect(
+        count(
+          (c) =>
+            c.shape === shape &&
+            c.mode === 'carried-held' &&
+            c.current.physicalId === MOVED_ID &&
+            c.op.physicalId !== undefined &&
+            c.action === 'skip-mismatch'
+        ),
+        `${shape} carried-held`
       ).toBeGreaterThanOrEqual(4);
     }
   });

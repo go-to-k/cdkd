@@ -685,8 +685,9 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
     expect(provider.update.mock.calls[0]![1]).toBe(recreated);
   });
 
-  // A re-run after a run that re-created the copy and stopped before it popped the newer segment:
-  // the re-create's evidence lived only in that run, so neither segment acts (#9445).
+  // A re-run after a run that re-created the copy and stopped before it popped the newer segment,
+  // whose journal kept no re-create evidence (`recreatedCopies`, e.g. its save failed): neither
+  // segment acts (#9445).
   it('two kept segments over a copy no re-create of this run made: neither acts', async () => {
     const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
     const newer = 'arn:aws:sns:us-east-1:123456789012:topic-newer-0002';

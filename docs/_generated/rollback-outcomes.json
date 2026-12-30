@@ -103,7 +103,7 @@
     {
       "key": "refuse-stale-update",
       "pipeline": "completed",
-      "forward": "in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert of this run made from the op's copy and no newer segment marked as left; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435)",
+      "forward": "in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert (of this run, or saved in the journal, under an id no later deploy put another resource under) made from the op's copy and no newer segment marked as left; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435)",
       "replay": "refuses (counted as a failure) before any policy restore or revert; leaves the record; no older segment is replayed (go-to-k/cdkd#9435)",
       "callers": {
         "auto": {
@@ -665,6 +665,10 @@
     }
   ],
   "resultFields": [
+    {
+      "field": "childMoves",
+      "meaning": "each nested child's re-create links and refused ids: the child journal's drop carries them"
+    },
     {
       "field": "deletedOutsideOps",
       "meaning": "the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead)"

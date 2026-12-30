@@ -587,6 +587,7 @@ export async function replayRollbackUnbound(
         settledSkips.add(op);
       }
       if (action === 'skip-mismatch' && result.failures === failuresBefore) {
+        noteUnexplainedRecord(movedView, replayed, after);
         supersededSkips.add(op);
         settledSkips.add(op);
         ctx.logger.debug(
@@ -991,3 +992,22 @@ const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',
   'reverse-replacement-readopt',
 ]);
+
+/**
+ * A skip over a record on an id neither the op's copies nor any evidence explain: something else
+ * (a lost evidence write, a reused id) put it there, so no older link to it vouches (#9445).
+ */
+function noteUnexplainedRecord(
+  view: ReplayMoves,
+  op: CompletedOperation,
+  record: ResourceState | undefined
+): void {
+  const id = record?.physicalId;
+  if (typeof id !== 'string' || id === '' || id === op.physicalId) return;
+  const from = [op.physicalId, op.previousState?.physicalId].filter(
+    (candidate): candidate is string => typeof candidate === 'string'
+  );
+  if (from.includes(id)) return;
+  if (from.some((candidate) => view.recreatedFrom?.(op.logicalId, candidate, id) === true)) return;
+  view.noteUnexplained?.(id);
+}

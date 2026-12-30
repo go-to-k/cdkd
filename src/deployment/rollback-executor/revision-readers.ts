@@ -835,7 +835,6 @@ export function replayMovesOf(
   listedIds: () => Iterable<string> = () => []
 ): ReplayMoves {
   return {
-    ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
     recreatedFrom: (logicalId, fromId, copyId) =>
       recreatedLineageHas(moves, logicalId, fromId, copyId),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
@@ -847,6 +846,7 @@ export function replayMovesOf(
       owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [from, to]]));
     },
     noteKnown: (physicalId) => noteKnownCopy(moves, physicalId),
+    noteUnexplained: (physicalId) => noteUnexplained(moves, physicalId),
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
   };
 }
