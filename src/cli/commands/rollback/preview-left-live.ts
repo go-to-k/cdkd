@@ -3,6 +3,7 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../deployment/rollback-executor/types.js';
+import { splitDeferredReaders } from './deferred-readers.js';
 import { seedMayBeLive } from '../../../deployment/rollback-executor/left-live-seed.js';
 import {
   holdingEntries,
@@ -41,16 +42,8 @@ const PLAIN_DELETES: ReadonlySet<string> = new Set([
 export class PlannedGate {
   /** The logical ids whose copies the registry may hold. */
   private readonly seeds = new Set<string>();
-  /** Those a confirmed delete never retires: an attempt, a saved read, a listed copy, a row's. */
-  private readonly fixed = new Set<string>();
-  /** The ids only the current completed pass seeded: the run retires those copies alone. */
-  private pass = new Set<string>();
-
-  private note(ids: Iterable<string>, fixed = true): void {
-    for (const id of ids) {
-      this.seeds.add(id);
-      if (fixed) this.fixed.add(id);
-    }
+  private note(ids: Iterable<string>): void {
+    for (const id of ids) this.seeds.add(id);
   }
 
   /** The listed copies the run starts with: one naming an id a replacement moves off holds it. */
@@ -85,9 +78,7 @@ export class PlannedGate {
     seedMayBeLive(queue, view, { completed, alongside });
     // A copy its own record still names holds nothing until a row changes that record, and a row
     // that does seeds its id itself.
-    const ids = holdingEntries({ ...queue, records: view }).map((seed) => seed.logicalId);
-    this.pass = new Set(ids.filter((id) => !this.seeds.has(id)));
-    this.note(ids, false);
+    this.note(holdingEntries({ ...queue, records: view }).map((seed) => seed.logicalId));
   }
 
   /**
@@ -106,15 +97,26 @@ export class PlannedGate {
       if (!kept(item) && (afterCompleted(item) || [...this.seeds].some((id) => id !== logicalId))) {
         out.add(item);
       }
-      if (!PLAIN_DELETES.has(item.action)) this.note([logicalId]);
-      // The delete the plan is sure of lands, and retires the copy its own pass seeded.
-      else if (item.action === 'delete' && !out.has(item) && this.pass.has(logicalId)) {
-        this.pass.delete(logicalId);
-        if (!this.fixed.has(logicalId)) this.seeds.delete(logicalId);
-      }
+      // The run's delete retires a seed only once it proves the copy (`namesCopy`): the plan never does.
+      if (!PLAIN_DELETES.has(item.action)) this.seeds.add(logicalId);
     }
     return out;
   }
+}
+
+/**
+ * The failed rows the run replays after the completed pass (`splitDeferredReaders`), whose rows may
+ * seed the registry first: gated whenever the segment completed an op of another id.
+ */
+export function afterCompletedPass(
+  failed: readonly FailedOperation[],
+  view: Record<string, ResourceState>,
+  completed: readonly CompletedOperation[]
+): (item: GateItem) => boolean {
+  const { deferred, late } = splitDeferredReaders([...failed], view, completed);
+  const ids = new Set([...deferred, ...late].map((op) => op.logicalId));
+  return (item) =>
+    ids.has(item.op.logicalId) && completed.some((op) => op.logicalId !== item.op.logicalId);
 }
 
 /** A row decided at run time whose child main's plan never reads: the plan reads none either. */

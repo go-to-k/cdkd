@@ -1439,7 +1439,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(shown).toMatch(/- delete +Y \(/);
     });
 
-    it("a sure delete retires only its own pass's seed, never the copy a newer row may leave", async () => {
+    it("a sure delete retires no seed: the run retires one only once it proves the copy", async () => {
       const now = rec('x-1', ['Y'], 'new');
       const journal: Journal = {
         segments: [
@@ -1450,7 +1450,6 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         state: { Y: rec('y-1'), X: now },
       };
       const oldest = (await planText(journal)).split('Segment 1/3')[1] ?? '';
-      expect(oldest).toMatch(/delete/);
       expect(decided(oldest, 'Y')).toBe(true);
     });
 
@@ -1820,6 +1819,60 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         );
         expect(lines.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
         expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C']);
+      });
+
+      it("past where main's plan stops a nested child, an older parent segment reads no grandchild either", async () => {
+        const n = stackRow('N', 'new', 'old');
+        const k = { ...reader('k-1', 'a-1', PLAIN_READER_TYPE), dependencies: ['A'] };
+        const getState = vi.fn(async (name: string) =>
+          name === 'P~C'
+            ? {
+                state: {
+                  version: 10,
+                  stackName: 'P~C',
+                  region: 'us-east-1',
+                  outputs: {},
+                  lastModified: 0,
+                  resources: {
+                    A: rec('a-1', [], 'new'),
+                    K: k,
+                    N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } },
+                  },
+                },
+              }
+            : null
+        );
+        const seg = (timestamp: number, operations: CompletedOperation[]) => ({
+          timestamp,
+          runId: 'r1',
+          reason: 'nested-pending-parent',
+          initialDeploy: false,
+          operations,
+        });
+        const childViews = new Map();
+        const childMoves = new Map();
+        const backend = {
+            getState,
+            ...rollbackJournalFake({
+              loadRollbackJournal: vi.fn(async (name: string) =>
+                name === 'P~C'
+                  ? {
+                      segments: [
+                        seg(1, [updateOp('A', rec('a-1', [], 'new'), rec('a-1', [], 'old')), n]),
+                        seg(2, [unchangedReader('K', k)]),
+                        // An older parent run's: main's view still has N at 'new', so main skips it.
+                        { ...seg(0, [stackRow('N', 'old', 'new')]), runId: 'r0' },
+                      ],
+                    }
+                  : null
+              ),
+            }),
+          } as never;
+        // Only this plan walks on: main's stops at the older segment's refusal.
+        await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, childViews, childMoves, true, false);
+        const older = await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r0', false, childViews, childMoves, false, false);
+        expect(older.join('\n')).toMatch(/nested stack P~C~N: its revert is decided at run time/);
+        expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C', 'P~C']);
       });
 
       it("a nested child's saved read from a segment its parent does not replay still seeds", async () => {

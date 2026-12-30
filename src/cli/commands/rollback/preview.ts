@@ -63,8 +63,7 @@ import {
   repointLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
-import { splitDeferredReaders } from './deferred-readers.js';
-import { PlannedGate, childNotPreviewed } from './preview-left-live.js';
+import { PlannedGate, afterCompletedPass, childNotPreviewed } from './preview-left-live.js';
 import {
   childDoubts,
   heldLabel,
@@ -252,19 +251,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           new Set(),
           true
         );
-        // The run replays these after the completed pass, whose rows may seed the registry first.
-        const { deferred, late } = splitDeferredReaders(
-          failedToReplay,
-          planStateView,
-          completedOps.replay
-        );
-        const afterCompleted = new Set([...deferred, ...late].map((op) => op.logicalId));
         const failedHeld = gate.held(
           failedPlan,
           () => false,
-          (item) =>
-            afterCompleted.has(item.op.logicalId) &&
-            completedOps.replay.some((op) => op.logicalId !== item.op.logicalId)
+          afterCompletedPass(failedToReplay, planStateView, completedOps.replay)
         );
         for (const item of failedPlan) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
@@ -472,6 +462,8 @@ const CHILD_REPOINTS = new WeakMap<RevisionMoves, PlannedRepoints>();
 const CHILD_GATE = new WeakMap<RevisionMoves, PlannedGate>();
 /** The children whose plan met a row main's plan decides at run time. */
 const CHILD_MAIN_UNDECIDED = new WeakSet<RevisionMoves>();
+/** The children main's plan stopped in: its view, which later parent segments read, stops there. */
+const CHILD_MAIN_STOPPED = new WeakSet<RevisionMoves>();
 /** By child, whether its revert has written yet (preview-holds.ts `wrote`). */
 const CHILD_WROTE = new WeakMap<RevisionMoves, { value: boolean }>();
 
@@ -619,7 +611,7 @@ export async function previewNestedChildRevert(
       childGate.startWith(childState.state.supersededResources ?? []);
     }
     // Past where main's plan stops, it reads no grandchild.
-    let mainStopped = false;
+    let mainStopped = CHILD_MAIN_STOPPED.has(revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       repoints.nextSegment();
@@ -681,7 +673,10 @@ export async function previewNestedChildRevert(
           break;
         }
         if (!mainU && sureHit !== undefined && !mayYetSettle(view, sureHit.reader, revertedNow)) {
+          // The run may stop here, and the plan's view moves on past where main's stops.
           mainStopped = true;
+          CHILD_MAIN_STOPPED.add(revisionMoves);
+          CHILD_UNDECIDED.add(revisionMoves);
         }
         lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       } else if (moveDecides) lines.push(MOVED_REFUSAL);
