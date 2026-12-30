@@ -16,6 +16,7 @@ import {
   promotedKeysOf,
   refuseUnappliedMarkChanges,
 } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import { resentRemovalsOf } from '../../../src/cli/commands/drift/revert-resend-removal.js';
 import { withoutAcceptedNotes } from '../../../src/cli/commands/drift/accept-notes.js';
 import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
@@ -23,6 +24,40 @@ import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'Custom::Unmodelled';
+
+// `A` and `B` reset when a template drops them; CloudFormation keeps `C`.
+vi.mock('../../../src/provisioning/cc-top-level-removals.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/provisioning/cc-top-level-removals.js')>();
+  const row = { measuredOn: '2026-12-30', evidence: 'test' } as const;
+  return {
+    ...actual,
+    CC_TOP_LEVEL_REMOVALS: new Map([
+      ...actual.CC_TOP_LEVEL_REMOVALS,
+      [
+        'Custom::Unmodelled',
+        {
+          A: { ...row, verdict: 'reset' as const },
+          B: { ...row, verdict: 'reset' as const },
+          C: { ...row, verdict: 'kept-cfn-parity' as const },
+        },
+      ],
+    ]),
+  };
+});
+// The schema names `A` as a string and the members of `B` and `C`.
+vi.mock('../../../src/provisioning/schema-scalar-coerce.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/provisioning/schema-scalar-coerce.js')>();
+  const block = { p: 's', q: 's' } as const;
+  return {
+    ...actual,
+    scalarTypeTreeFor: async (type: string) =>
+      type === 'Custom::Unmodelled'
+        ? { A: 's' as const, B: block, C: block }
+        : actual.scalarTypeTreeFor(type),
+  };
+});
 const NAMES = ['A', 'B', 'C'] as const;
 const value = fc.oneof(
   fc.constant(undefined),
@@ -56,6 +91,9 @@ const contains = (sent: unknown, live: unknown): boolean =>
   isBag(sent) && isBag(live)
     ? Object.entries(sent).every(([k, v]) => v === undefined || contains(v, live[k]))
     : isDeepStrictEqual(sent, live);
+/** What the mocked schema names: no list, map or document member. */
+const fixedShape = (name: string, v: unknown): boolean =>
+  typeof v === 'string' ? name === 'A' : empty(v) || (name !== 'A' && isBag(v));
 const empty = (v: unknown): boolean =>
   v === undefined ||
   v === '' ||
@@ -491,9 +529,9 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
 });
 
 /**
- * The property twins of `OobRestorable` (specs/tla/late-apply/CdkdLateApply.tla:634) and
- * `OobRestoresAccepted` (:638), LV-full.cfg: a refusal that is not AWS holding the sent value
- * marks the key for the next deploy, and an accept of a key drops the notes that refuse it.
+ * The property twins of `OobRestorable` (specs/tla/late-apply/CdkdLateApply.tla),
+ * `RemovalRestorable` and `OobRestoresAccepted`, LV-full.cfg: a refusal that is not AWS holding
+ * the sent value marks the key for the next deploy, and an accept of a key drops the notes that refuse it.
  */
 describe('the revert guard after an out-of-band change (go-to-k/cdkd#9108)', () => {
   it('marks every refused key AWS does not hold at the sent value', async () => {
@@ -551,7 +589,20 @@ describe('the revert guard after an out-of-band change (go-to-k/cdkd#9108)', () 
           }));
           const refused = refusals.get(outcome)?.keys ?? [];
           const promoted = new Set(promotedKeysOf(outcome));
-          expect([...promoted].sort()).toEqual(unshownDrifted);
+          const resent = resentRemovalsOf(outcome);
+          expect([...promoted, ...resent].sort()).toEqual(unshownDrifted);
+          // A resent removal is neither refused nor marked, and only an SDK route has one.
+          expect(resent.filter((key) => refused.includes(key))).toEqual([]);
+          if (cc) expect(resent).toEqual([]);
+          else
+            expect(resent).toEqual(
+              unshownDrifted.filter(
+                (key) =>
+                  key !== 'C' &&
+                  fixedShape(key, record.observedProperties![key]) &&
+                  (shown as string[]).includes(key) && record.properties[key] === undefined && !empty(aws[key])
+              )
+            );
           for (const key of refused) {
             expect({ key, marked: sent.has(key) || promoted.has(key) }).toEqual({ key, marked: true });
           }

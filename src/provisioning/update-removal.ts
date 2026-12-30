@@ -79,8 +79,8 @@ export interface RemovalPreparation {
 }
 
 /**
- * Compute once per update, before any retry loop; `baseline` is the previous template, never an
- * AWS readback.
+ * Compute once per update, before any retry loop; `baseline` is the previous template, never a
+ * whole AWS readback, whose undeclared keys would all read as removed.
  */
 export function prepareRemovalForUpdate(
   provider: ResourceProvider,

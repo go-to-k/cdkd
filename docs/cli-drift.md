@@ -142,10 +142,29 @@ type folds itself; a load balancer, listener or target group attribute list is c
 per attribute. A masked value is never compared; the other members of its property still are.
 
 When the read right after a deploy did not show what the deploy sent (AWS spells the
-value another way, or had not applied it yet), or still showed a property the deploy
-removed, `--revert` refuses that property once drift reports it, and marks it so the
-next `cdkd deploy` sends your app's value again. `--accept` keeps AWS's value instead.
-`--revert --dry-run` names the refusal and marks nothing.
+value another way, or had not applied it yet), `--revert` refuses that property once
+drift reports it, and marks it so the next `cdkd deploy` sends your app's value again.
+`--accept` keeps AWS's value instead. `--revert --dry-run` names the refusal and marks
+nothing.
+
+When that read still showed a value for a property the deploy removed, such as the
+default AWS reports for it, `--revert` removes the property again, as the deploy did,
+instead of sending the recorded value. If AWS then holds another value than the recorded
+one, the run says so and exits 2; `--accept` records what AWS holds.
+
+cdkd does this only where CloudFormation is measured to reset the property when a
+template drops it. It refuses and marks the property as above:
+
+- for a resource deployed through Cloud Control;
+- when CloudFormation keeps the property, refuses to remove it, or nobody has measured it
+  (a table's `BillingMode` is removed again only while the template sets
+  `ProvisionedThroughput`);
+- when the snapshot holds a list, a map such as environment variables, or a policy
+  document there, whose entries something else may have added;
+- for a property that cannot change without a replacement, or holds a member that cannot;
+- for tags, IAM grants, a masked value, a property the resource type cannot reset, and one
+  another resource can write, such as a security group's rules or a table's autoscaled
+  capacity.
 
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added

@@ -333,8 +333,10 @@ wait_value Enabled esm_state
 [ "$(aws lambda get-event-source-mapping --uuid "${ESM}" --region "${REGION}" --query 'length(FilterCriteria.Filters || `[]`)' --output text)" = 0 ] || { echo "[verify] FAIL: the event filter is still set (#9286)"; exit 1; }
 TEMPLATE_LEFT="$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query TargetParameters.InputTemplate --output text)"
 case "${TEMPLATE_LEFT}" in None | "") ;; *) echo "[verify] FAIL: the pipe's input template is still set (${TEMPLATE_LEFT}) (#9286)"; exit 1 ;; esac
-[ "$(aws apigateway get-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" --query 'length(authorizationScopes || `[]`)' --output text)" = 0 ] || { echo "[verify] FAIL: the method scope is still set (#9286)"; exit 1; }
-[ "$(aws apigateway get-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" --query 'length(keys(methodSettings || `{}`))' --output text)" = 0 ] || { echo "[verify] FAIL: the stage still holds the method setting (#9287)"; exit 1; }
+SCOPES_LEFT="$(AWS_MAX_ATTEMPTS=10 aws apigateway get-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" --query 'length(authorizationScopes || `[]`)' --output text)"
+[ "${SCOPES_LEFT}" = 0 ] || { echo "[verify] FAIL: the method scope is still set (#9286)"; exit 1; }
+SETTINGS_LEFT="$(AWS_MAX_ATTEMPTS=10 aws apigateway get-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" --query 'length(keys(methodSettings || `{}`))' --output text)"
+[ "${SETTINGS_LEFT}" = 0 ] || { echo "[verify] FAIL: the stage still holds the method setting (#9287)"; exit 1; }
 AUTH_LEFT="$(aws apigatewayv2 get-authorizer --api-id "${HTTP_API}" --authorizer-id "${HTTP_AUTH}" --region "${REGION}" --query '[AuthorizerCredentialsArn,AuthorizerResultTtlInSeconds,EnableSimpleResponses]' --output text | tr '\t' ' ')"
 [ "${AUTH_LEFT}" = "None 0 False" ] || { echo "[verify] FAIL: the HTTP API authorizer still holds ${AUTH_LEFT} (#9286)"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"

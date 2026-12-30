@@ -416,9 +416,188 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       expect(sent).toEqual([]);
     });
 
+    describe('changed outside cdkd on the SDK route: the removal is sent again (go-to-k/cdkd#9781)', () => {
+      const LEFT = { KeyType: 'AWS_OWNED_CMK' };
+      const BY_HAND = { KeyType: 'CUSTOMER_MANAGED_CMK' };
+      const NAME = 'DeliveryStreamName';
+      const contexts: UpdateContext[] = [];
+      /** An update that drops the key leaves `after`. */
+      const resetting = (after: unknown): Record<string, unknown> => {
+        let live: Record<string, unknown> = { [NAME]: 'drifted', [ENC]: BY_HAND };
+        return {
+          readCurrentState: async () => structuredClone(live),
+          update: async (...args: unknown[]) => {
+            const properties = args[3] as Record<string, unknown>;
+            contexts.push(args[5] as UpdateContext);
+            updates.push(structuredClone(properties));
+            live = ENC in properties ? structuredClone(properties) : { ...properties, [ENC]: after };
+            return { physicalId: 'drifted', attributes: {}, effectiveProperties: properties };
+          },
+        };
+      };
+      const updates: Array<Record<string, unknown>> = [];
+      const shown = (more: Partial<ResourceState> = {}): StackState =>
+        stateOf({
+          properties: { [NAME]: 'drifted' },
+          observedProperties: { [NAME]: 'drifted', [ENC]: LEFT },
+          sdkRemovalShownKeys: [ENC],
+          ...more,
+        });
+      const drifted = { [NAME]: 'drifted', [ENC]: BY_HAND };
+      beforeEach(() => {
+        contexts.length = 0;
+        updates.length = 0;
+        // The verify waits between its re-reads.
+        const real = globalThis.setTimeout;
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => real(fn, 0)) as never);
+      });
+      afterEach(() => {
+        vi.mocked(globalThis.setTimeout).mockRestore();
+      });
+
+      it('sends no value for it, tells the provider it was removed, and ends clean', async () => {
+        const { stdout, saved } = await runDrift(shown(), ['--revert', '--yes'], drifted, resetting(LEFT));
+        expect(updates).toEqual([{ [NAME]: 'drifted' }]);
+        expect([...contexts[0]!.removedProperties!]).toEqual([ENC]);
+        expect(stdout).toContain(`removes ${ENC} again, as the last deploy did`);
+        expect(stdout).toMatch(new RegExp(`${ENC}[^\\n]* → \\(property removed\\)`));
+        expect(`${stdout}${logLines.join('\n')}`).not.toContain('refused to revert');
+        expect(logLines.join('\n')).toContain('Revert summary: 1 reverted.');
+        expect(exitSpy.mock.calls.filter((call: unknown[]) => call[0] !== 0)).toEqual([]);
+        expect(saved).toBeUndefined();
+      });
+
+      it('never sends the baseline when it is the removed value, and says what to do', async () => {
+        await runDrift(shown(), ['--revert', '--yes'], drifted, resetting({ KeyType: 'DEFAULT' }));
+        expect(updates).toEqual([{ [NAME]: 'drifted' }]);
+        const log = logLines.join('\n');
+        expect(log).toContain(`the last deploy removed ${ENC} and the revert sent that removal again`);
+        expect(log).toContain("'cdkd drift --accept' records what AWS holds");
+        expect(log).toContain('1 holding another value after a removal was sent again');
+        expect(log).not.toContain('not applied by AWS');
+        expect(log).not.toContain('please report');
+        expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
+      });
+
+      it('exits non-zero when the removal landed and left nothing while the baseline holds a value', async () => {
+        await runDrift(shown(), ['--revert', '--yes'], drifted, resetting(undefined));
+        expect(updates).toEqual([{ [NAME]: 'drifted' }]);
+        expect(logLines.join('\n')).toContain('1 holding another value after a removal was sent again');
+        expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
+      });
+
+      it('still exits non-zero when the comparison with the sent value fails', async () => {
+        const provider = resetting({ KeyType: 'DEFAULT' });
+        let afterUpdate = 0;
+        await runDrift(shown(), ['--revert', '--yes'], drifted, {
+          ...provider,
+          canonicalizeDriftProperties: (_type: string, bag: Record<string, unknown>) => {
+            // Each re-read compares baseline and AWS first, then the sent bag.
+            if (updates.length > 0 && ++afterUpdate % 3 === 0) throw new Error('unexpected shape');
+            return bag;
+          },
+        });
+        expect(afterUpdate).toBeGreaterThanOrEqual(3);
+        expect(logLines.join('\n')).toContain('1 holding another value after a removal was sent again');
+        expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
+      });
+
+      it("sends a provider's declared reset value and records none of it", async () => {
+        const { saved } = await runDrift(shown(), ['--revert', '--yes'], drifted, {
+          ...resetting(LEFT),
+          removalDefaults: new Map([[TYPE, new Map([[ENC, LEFT]])]]),
+        });
+        expect(updates).toEqual([{ [NAME]: 'drifted', [ENC]: LEFT }]);
+        expect(saved).toBeUndefined();
+      });
+
+      it('names a property AWS did not take beside it separately', async () => {
+        const other = 'HttpEndpointDestinationConfiguration';
+        const { stdout } = await runDrift(
+          shown({
+            properties: { [NAME]: 'drifted', [other]: { BufferingHints: 1 } },
+            observedProperties: { [NAME]: 'drifted', [ENC]: LEFT, [other]: { BufferingHints: 1 } },
+          }),
+          ['--revert', '--yes'],
+          {},
+          {
+            readCurrentState: async () => ({ ...drifted, [other]: { BufferingHints: 2 } }),
+            update: async () => ({ physicalId: 'drifted', attributes: {} }),
+          }
+        );
+        expect(stdout).toContain(`removes ${ENC} again`);
+        const log = logLines.join('\n');
+        expect(log).toContain(`the last deploy removed ${ENC}`);
+        const notApplied = log.split('\n').filter((l) => l.includes('not applied by AWS —'));
+        expect(notApplied).toHaveLength(1);
+        expect(notApplied[0]).toContain(other);
+        expect(notApplied[0]).not.toContain(ENC);
+      });
+
+      it('refuses it, and sends no removal, while AWS may still apply an earlier value', async () => {
+        const { stdout } = await runDrift(
+          shown({ unsettledProperties: [ENC], unsettledReplacedKeys: [ENC] }),
+          ['--revert', '--yes'],
+          drifted,
+          resetting(LEFT)
+        );
+        expect(updates).toEqual([]);
+        expect(stdout).toContain(`refused to revert ${ENC}`);
+        expect(stdout).not.toContain('again, as the last deploy did');
+      });
+
+      it("gives a provider's own reason for not sending the removal", async () => {
+        await runDrift(shown(), ['--revert', '--yes'], {}, {
+          readCurrentState: async () => structuredClone(drifted),
+          update: async () => ({
+            physicalId: 'drifted',
+            attributes: {},
+            withheld: [{ path: ENC, reason: 'the cluster sets it' }],
+          }),
+        });
+        const log = logLines.join('\n');
+        expect(log).toContain('the cluster sets it');
+        expect(log).not.toContain('sent that removal again');
+        expect(log).toContain('1 withheld by cdkd');
+        expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
+      });
+
+      it('checks the whole property it removed, not only the members that drifted', async () => {
+        const recorded = { KeyType: 'CUSTOMER_MANAGED_CMK', KeyARN: 'arn:k' };
+        await runDrift(
+          shown({ observedProperties: { [NAME]: 'drifted', [ENC]: recorded } }),
+          ['--revert', '--yes'],
+          { [NAME]: 'drifted', [ENC]: { ...recorded, KeyType: 'BY_HAND' } },
+          {
+            ...(() => {
+              let live: Record<string, unknown> = {
+                [NAME]: 'drifted',
+                [ENC]: { ...recorded, KeyType: 'BY_HAND' },
+              };
+              return {
+                readCurrentState: async () => structuredClone(live),
+                update: async () => {
+                  live = { [NAME]: 'drifted', [ENC]: { KeyType: recorded.KeyType } };
+                  return { physicalId: 'drifted', attributes: {} };
+                },
+              };
+            })(),
+          }
+        );
+        expect(logLines.join('\n')).toContain('sent that removal again');
+        expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
+      });
+
+      it('--dry-run names it and sends nothing', async () => {
+        const { stdout } = await runDrift(shown(), ['--revert', '--dry-run'], drifted, resetting(LEFT));
+        expect(updates).toEqual([]);
+        expect(stdout).toContain(`removes ${ENC} again`);
+      });
+    });
+
     it.each([
       ['Cloud Control', { ccRemovalShownKeys: [KIND] }],
-      ['SDK', { provisionedBy: 'sdk', sdkRemovalShownKeys: [KIND] }],
+      ['SDK, for a create-only property,', { provisionedBy: 'sdk', sdkRemovalShownKeys: [KIND] }],
     ] as const)(
       'on the %s route is refused and marked unsettled when AWS holds another value: the baseline is the removed value',
       async (_route, more) => {

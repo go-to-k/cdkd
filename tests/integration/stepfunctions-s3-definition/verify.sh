@@ -26,6 +26,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 
 STACK="StepFunctionsS3Stack"
+BAD_STACK="StepFunctionsS3BadStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
@@ -36,6 +37,11 @@ cleanup() {
   set +eu
   destroy_rc=0
   if [ -x "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" state destroy "${BAD_STACK}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
+    if aws s3 ls "s3://${STATE_BUCKET:-}/cdkd/${BAD_STACK}/${REGION}/state.json" >/dev/null 2>&1; then
+      echo "WARN: ${BAD_STACK} still has state; destroy it by hand" >&2
+    fi
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
@@ -45,6 +51,7 @@ cleanup() {
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${BAD_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
 }
@@ -70,6 +77,32 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
+
+echo "==> Phase 0: a definition AWS refuses fails at once, though its role is new (#9783)"
+BAD_RC=0
+BAD_OUT=$(node "${LOCAL_DIST}" deploy "${BAD_STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes 2>&1) || BAD_RC=$?
+echo "${BAD_OUT}"
+if [ "${BAD_RC}" -eq 0 ] || ! grep -q 'InvalidDefinition' <<<"${BAD_OUT}"; then
+  echo "FAIL: #9783 the refused definition did not end the deploy with InvalidDefinition (rc=${BAD_RC})" >&2
+  exit 1
+fi
+if grep -q 'IAM-propagation retr' <<<"${BAD_OUT}"; then
+  echo "FAIL: #9783 the refused definition was retried as IAM propagation" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" destroy "${BAD_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# IAM lists a deleted role for a few seconds.
+for _ in 1 2 3 4 5 6; do
+  BAD_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${BAD_STACK}')].RoleName" --output text)
+  if [ -z "${BAD_ROLES}" ] || [ "${BAD_ROLES}" = "None" ]; then break; fi
+  sleep 5
+done
+if [ -n "${BAD_ROLES}" ] && [ "${BAD_ROLES}" != "None" ]; then
+  echo "FAIL: #9783 the failed deploy left a role: ${BAD_ROLES}" >&2
+  exit 1
+fi
+echo "    OK: InvalidDefinition on the first answer, nothing left"
 
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
