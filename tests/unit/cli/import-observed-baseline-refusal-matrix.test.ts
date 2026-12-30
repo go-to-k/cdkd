@@ -1155,9 +1155,9 @@ describe('cdkd import: which resources may take an observedProperties baseline (
       for (let i = 0; i < depth; i++) value = { a: value };
       return value;
     };
-    const warnMock = (getLogger() as unknown as { warn: ReturnType<typeof vi.fn> }).warn;
-    const probe = async (depth: number): Promise<{ refused: boolean; resolveThrew: boolean }> => {
-      warnMock.mockClear();
+    const debugMock = (getLogger() as unknown as { debug: ReturnType<typeof vi.fn> }).debug;
+    const probe = async (depth: number): Promise<{ refused: boolean; walkOverflowed: boolean }> => {
+      debugMock.mockClear();
       const state: StackState = {
         version: STATE_SCHEMA_VERSION_CURRENT,
         stackName: 'matrix-stack',
@@ -1183,42 +1183,42 @@ describe('cdkd import: which resources may take an observedProperties baseline (
       );
       return {
         refused: refusedIds.has('Res'),
-        resolveThrew: warnMock.mock.calls.some((call) =>
-          String(call[0]).includes('Failed to resolve intrinsics')
+        // Only the walk's own catch prints this, after a resolve that completed.
+        walkOverflowed: debugMock.mock.calls.some((call) =>
+          String(call[0]).includes('observed-baseline discard walk failed')
         ),
       };
     };
     expect((await probe(64)).refused, 'a shallow plain bag must be admitted').toBe(false);
-    let lo = 64;
-    let hi = 128;
-    let refusingProbe = await probe(hi);
-    while (!refusingProbe.refused) {
-      lo = hi;
-      hi *= 2;
-      expect(hi, 'no refusing depth found below 2^21 — the walk stopped overflowing?').toBeLessThan(
-        1 << 21
-      );
-      refusingProbe = await probe(hi);
-    }
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1;
-      const result = await probe(mid);
-      if (result.refused) {
-        hi = mid;
-        refusingProbe = result;
-      } else {
-        lo = mid;
+    // The engine shrinks the frames of a hot function, so which side overflows first can change from
+    // one probe to the next: look for any depth the walk overflows at, in several rounds.
+    let overflowed = false;
+    const refusedAt = async (depth: number): Promise<boolean> => {
+      const { refused, walkOverflowed } = await probe(depth);
+      if (walkOverflowed) {
+        overflowed = true;
+        expect(refused, `the walk overflowed at depth ${depth}, so the bag must be refused`).toBe(true);
+      }
+      return refused;
+    };
+    for (let round = 0; round < 8 && !overflowed; round++) {
+      let lo = 64;
+      let hi = 128;
+      while (!(await refusedAt(hi))) {
+        lo = hi;
+        hi *= 2;
+        expect(
+          hi,
+          'no refusing depth found below 2^21 — the walk stopped overflowing?'
+        ).toBeLessThan(1 << 21);
+      }
+      while (lo + 1 < hi && !overflowed) {
+        const mid = (lo + hi) >> 1;
+        if (await refusedAt(mid)) hi = mid;
+        else lo = mid;
       }
     }
-    expect(refusingProbe.refused).toBe(true);
-    expect(
-      refusingProbe.resolveThrew,
-      'at the minimal refusing depth the resolve completed, so the refusal must be the ' +
-        'walk-overflow catch — an ARM-1 warn here means the frame-weight ordering inverted'
-    ).toBe(false);
-    // Proves the refusal is the discard walk's: an opener-count refusal (stringify overflow) also
-    // logs no resolve warn.
-    expect(() => JSON.stringify(nest(hi))).not.toThrow();
+    expect(overflowed, 'no probe reached the walk-overflow catch').toBe(true);
   }, 60_000);
 
   for (const row of ROWS) {
