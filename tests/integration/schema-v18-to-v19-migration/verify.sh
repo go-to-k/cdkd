@@ -17,8 +17,8 @@
 #      next deploy finds it gone and drops the record; the state drops below 19.
 #      Then rotating again (the secret reading the key) succeeds.
 #   6b a rotation onto a second user created in the same failed deploy keeps the
-#      key and that user; the key deleted in IAM, the next deploy drops the record
-#      and deletes the user.
+#      key and that user; the key deleted in IAM, a deploy still reading it is refused,
+#      and with the readers off the key the next one drops the record and deletes the user.
 #   6c --no-rollback, then cdkd rollback in a fresh process keeps the new key as the
 #      stack's key (the secret's revert is refused); --orphan Secret then restores the
 #      old key and holds the new one; the journal marks the started readers; --orphan Key refuses.
@@ -511,7 +511,17 @@ pass "local rotation onto a new user: the new user holds exactly the kept key"
 assert_eq "local rotation onto a new user: the old user keeps its key" "$(user_keys)" "${KEY_4}"
 aws iam delete-access-key --user-name "${USER2_NAME}" --access-key-id "${KEY_U2}"
 pass "the kept key on the new user is deleted in IAM"
+# The Secret still holds the deleted key's secret, so a deploy that keeps reading the key is refused.
+STATE_BEFORE_REFUSAL="$(state_version_id)"
 deploy_env CDKD_TEST_SERIAL=4
+run_cdkd fail "local deploy still reading the deleted kept key" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local deploy still reading the deleted kept key: refused" \
+  "Secret reads Key.SecretAccessKey" "(AWS::IAM::AccessKey)"
+assert_eq "local deploy still reading the deleted kept key: state.json VersionId is unchanged" \
+  "$(state_version_id)" "${STATE_BEFORE_REFUSAL}"
+# Remedy step 1: the readers come off the kept key.
+deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (kept key on the new user deleted)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_line "local deploy (kept key on the new user deleted)" "${GONE_LINE}" "${GONE_SENTINEL}"
@@ -681,7 +691,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=113
+EXPECTED_ASSERTIONS=116
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
