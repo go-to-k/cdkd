@@ -92,13 +92,17 @@ export function restoredByReplay(
  */
 export function writtenByNewer(
   segment: Pick<RollbackJournalSegment, 'supersededLogicalIds'>,
-  newer: readonly Pick<RollbackJournalSegment, 'operations' | 'failedOperations'>[]
+  newer: readonly Pick<
+    RollbackJournalSegment,
+    'operations' | 'failedOperations' | 'supersededLogicalIds'
+  >[]
 ): Set<string> {
   return new Set([
     ...(segment.supersededLogicalIds ?? []),
-    ...newer.flatMap((n) =>
-      [...n.operations, ...(n.failedOperations ?? [])].map((op) => op.logicalId)
-    ),
+    ...newer.flatMap((n) => [
+      ...(n.supersededLogicalIds ?? []),
+      ...[...n.operations, ...(n.failedOperations ?? [])].map((op) => op.logicalId),
+    ]),
   ]);
 }
 

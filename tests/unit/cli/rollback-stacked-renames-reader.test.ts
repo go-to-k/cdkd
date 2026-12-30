@@ -569,6 +569,32 @@ describe('restoredByReplay: a replacement its reversal undid', () => {
     expect([...walk.written(oldest)].sort()).toEqual(['Q']);
   });
 
+  it('keeps a kept copy binding on a re-run once the newest segment was popped by an earlier run', () => {
+    const seg = (timestamp: number, o: CompletedOperation, superseded?: string[]): RollbackJournalSegment =>
+      ({
+        timestamp,
+        reason: 'no-rollback-failure',
+        initialDeploy: false,
+        operations: [o],
+        ...(superseded === undefined ? {} : { supersededLogicalIds: superseded }),
+      }) as RollbackJournalSegment;
+    const bBefore: ResourceState = { physicalId: 'b-1', resourceType: QUEUE, properties: { QueueName: 'b-1' }, attributes: {} };
+    // The earlier run's pop carried Q (its kept copy still live) onto the unrelated B segment.
+    const unrelated = seg(3, { logicalId: 'B', changeType: 'UPDATE', resourceType: QUEUE, physicalId: 'b-1', previousState: bBefore }, ['Q']);
+    const replaced = seg(2, op());
+    const oldest = seg(1, op({ physicalId: 'q-old', previousState: { ...before, physicalId: 'q-0' }, reversal: undefined }));
+    const records: Record<string, ResourceState> = { Q: { ...before, physicalId: 'q-new' }, B: bBefore };
+    const walk = newerIdsWalk(records);
+    for (const segment of [unrelated, replaced]) {
+      const newerIds = walk.of(segment);
+      const o = segment.operations[0]!;
+      records[o.logicalId] = o.previousState!;
+      walk.popped(segment, newerIds);
+    }
+    expect([...walk.written(replaced)].sort()).toEqual(['B', 'Q']);
+    expect([...walk.of(oldest)]).toContain('Q');
+  });
+
   it('proves nothing when the same segment also failed on it', () => {
     expect(
       Object.keys(restoredByReplay({ operations: [op()], failedOperations: [op() as never] }, { Q: before }))
