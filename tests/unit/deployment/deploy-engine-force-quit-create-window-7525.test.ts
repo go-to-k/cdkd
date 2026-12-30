@@ -475,6 +475,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         changeType: 'UPDATE',
         physicalId: 'phys-old',
         oldDeletedBeforeCreate: true,
+        recreateToken: expect.stringMatching(/^[0-9a-f-]{36}$/),
         replacementOrphaned: 'delete-first',
       }),
       expect.objectContaining({

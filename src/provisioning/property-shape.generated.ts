@@ -4541,7 +4541,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::SES::ContactList',
-    '{"Tags":{"$":"array","[]":{"$":"object"}},"Topics":{"$":"array","[]":{"$":"object"}}}',
+    '{"AttributesSchema":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}},"Topics":{"$":"array","[]":{"$":"object"}}}',
   ],
   ['AWS::SES::CustomVerificationEmailTemplate', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],
   ['AWS::SES::DedicatedIpPool', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],

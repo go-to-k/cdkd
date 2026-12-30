@@ -17,7 +17,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
-import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
+import { holderShown, survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import type {
   ResourceCreateResult,
   CreateContext,
@@ -543,7 +543,7 @@ export async function deleteListener(
   const holder = survivingHolderOfPhysicalId(resourceType, logicalId, physicalId);
   if (holder !== undefined) {
     this.logger.info(
-      safeMsg`Listener ${logicalId}: ${holder[0]} of this stack names the same listener, so it was left in place`
+      safeMsg`Listener ${logicalId}: ${holderShown(holder[0])} names the same listener, so it was left in place`
     );
     return;
   }

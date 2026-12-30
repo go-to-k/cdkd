@@ -61,6 +61,95 @@ export function equalIdNamesDifferentResources(input: {
   return oldDb !== newDb;
 }
 
+/** The values scoping an equal-id type's id, as recorded; undefined for a type whose id is whole. */
+export function equalIdScopeOf(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): unknown[] | undefined {
+  const connection = properties?.['ConnectionInput'] as Record<string, unknown> | undefined;
+  if (resourceType === 'AWS::Lambda::Permission') return [properties?.['FunctionName']];
+  if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
+    return [
+      ingressRuleSourceKey(properties),
+      ...[
+        'SourceSecurityGroupName',
+        'SourceSecurityGroupId',
+        'CidrIp',
+        'CidrIpv6',
+        'SourcePrefixListId',
+      ].map((key) => properties?.[key]),
+    ];
+  }
+  if (resourceType === 'AWS::Scheduler::Schedule') return [properties?.['GroupName'] ?? 'default'];
+  if (resourceType === 'AWS::Glue::Table') return [properties?.['DatabaseName']];
+  if (resourceType === 'AWS::Glue::Connection')
+    return [properties?.['CatalogId'], connection?.['Name']];
+  const parentKey = STAGE_PARENT_KEYS[resourceType];
+  return parentKey === undefined ? undefined : [properties?.[parentKey]];
+}
+
+const SCOPE_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Lambda::Permission': ['FunctionName'],
+  'AWS::EC2::SecurityGroupIngress': [
+    'SourceSecurityGroupName',
+    'SourceSecurityGroupId',
+    'CidrIp',
+    'CidrIpv6',
+    'SourcePrefixListId',
+  ],
+  'AWS::Scheduler::Schedule': ['GroupName'],
+  'AWS::Glue::Table': ['DatabaseName'],
+  'AWS::Glue::Connection': ['CatalogId'],
+  'AWS::ApiGateway::Stage': ['RestApiId'],
+  'AWS::ApiGatewayV2::Stage': ['ApiId'],
+};
+
+/**
+ * Only the members `equalIdScopeOf` and `equalIdNamesDifferentResources` read, so a copy of the
+ * bag can be persisted without the rest of the record's properties.
+ */
+export function equalIdScopeBag(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  const keys = SCOPE_KEYS[resourceType];
+  if (keys === undefined || properties === undefined) return undefined;
+  const bag: Record<string, unknown> = Object.fromEntries(
+    keys.filter((key) => properties[key] !== undefined).map((key) => [key, properties[key]])
+  );
+  const connection = properties['ConnectionInput'];
+  if (resourceType === 'AWS::Glue::Connection' && typeof connection === 'object' && connection) {
+    const name = (connection as Record<string, unknown>)['Name'];
+    if (name !== undefined) bag['ConnectionInput'] = { Name: name };
+  }
+  return bag;
+}
+
+/** Whether a value scoping an equal-id type's id is recorded but unreadable (masked). */
+export function equalIdScopeHidden(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  return (equalIdScopeOf(resourceType, properties) ?? []).some(
+    (scope) => typeof scope === 'string' && !isUsableIdentityValue(scope)
+  );
+}
+
+/** Whether both scopes are recorded, readable and equal: the only proof two copies are one. */
+export function equalIdScopesProven(
+  resourceType: string,
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined
+): boolean {
+  const left = equalIdScopeOf(resourceType, a);
+  const right = equalIdScopeOf(resourceType, b);
+  if (left === undefined || right === undefined) return true;
+  const known = (scope: unknown[]): boolean =>
+    scope.some((v) => v !== undefined) &&
+    scope.every((v) => v === undefined || isUsableIdentityValue(v));
+  return known(left) && known(right) && JSON.stringify(left) === JSON.stringify(right);
+}
+
 /**
  * `1|x` is the SDK id of the connection `1|x`, and the Cloud Control id of `x` in catalog `1`. The
  * routes alone prove nothing: an in-place update can change the route and keep the recorded id.

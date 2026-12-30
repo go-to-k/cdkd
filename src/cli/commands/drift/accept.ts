@@ -13,6 +13,7 @@ import {
   stateWithoutRedactedSiblingMembers,
   resourcesWithoutRedactedSiblingMembers,
 } from '../../../deployment/sibling-redacted-baselines.js';
+import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import {
   filledPropertiesNote,
@@ -53,7 +54,7 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
-import { otherPhysicalIds } from './baseline-keys.js';
+import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
@@ -265,10 +266,26 @@ export async function runAccept(
         }
         // Seed a missing baseline from the live readback, never from properties: readers treat a
         // baseline as a full readback.
+        const { siblings = {} } = buildReadCurrentStateContext(
+          report.state,
+          outcome.logicalId,
+          report.crossStackWriters?.siblings
+        );
         const newBaseline =
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
-            : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
+            : (JSON.parse(
+                JSON.stringify(
+                  // An accepted parameter group belongs to the engine version it was compared under.
+                  withClusterDecidedValues(
+                    outcome.resourceType,
+                    existing.properties,
+                    existing.observedProperties,
+                    outcome.awsProperties,
+                    siblings
+                  )
+                )
+              ) as Record<string, unknown>);
         for (const [key, value] of outcome.recordedInstead ?? []) {
           if (value === undefined) delete newBaseline[key];
           else newBaseline[key] = structuredClone(value);
@@ -306,6 +323,12 @@ export async function runAccept(
           );
           accepted.push(change);
         }
+        recordMirrorSources(
+          outcome.resourceType,
+          newBaseline,
+          accepted.map(changeAddress),
+          outcome.awsProperties
+        );
         if (outcome.withheld?.startsBaseline) {
           onlySiblingMembers = true;
           continue;
@@ -324,6 +347,7 @@ export async function runAccept(
               provenance: 'state-baseline',
               secrets: outcome.secrets,
               source: withDocumentsParsed(existing.properties ?? {}, newBaseline, isUntouched),
+              resourceType: existing.resourceType,
             })
         );
         for (const [key, stored] of provenDefinitionOf(existing)) {
@@ -338,11 +362,6 @@ export async function runAccept(
           );
           if (restored !== kept) setAtPath(redactedBaseline, changeAddress(change), restored);
         }
-        const { siblings = {} } = buildReadCurrentStateContext(
-          report.state,
-          outcome.logicalId,
-          report.crossStackWriters?.siblings
-        );
         const storable = withoutRedactedSiblingMembers(
           existing.resourceType,
           existing.physicalId,

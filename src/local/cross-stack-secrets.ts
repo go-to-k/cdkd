@@ -1,3 +1,5 @@
+import { outputTrimsOf } from '../deployment/reference-provenance-record.js';
+import type { ReferenceTrims } from '../deployment/trimmed-references.js';
 import { SECRET_MASK } from '../deployment/secret-redaction.js';
 import { secretSegmentsOfState } from '../provisioning/secret-physical-id.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -29,6 +31,8 @@ export interface JudgedValue {
   verdict?: ProducerSecretVerdict | undefined;
   source?: OpaqueSource | undefined;
   detail?: string | undefined;
+  /** How the producer cut each reference `value` spells, by the reference's text. */
+  trims?: ReferenceTrims | undefined;
 }
 
 /** No parentheses in `detail`: cdk-local renders it inside a pair of its own. */
@@ -405,6 +409,16 @@ export class ProducerSecretReader {
     served: string
   ): Promise<Judgement | undefined> {
     return verdictOf(await this.summarize(stackName, region, state), served);
+  }
+
+  public async trimsIndexed(
+    producerStack: string,
+    producerRegion: string,
+    exportName: string,
+    value: unknown
+  ): Promise<ReferenceTrims | undefined> {
+    const got = await this.read(producerStack, producerRegion);
+    return typeof got === 'object' ? outputTrimsOf(got.state, exportName, value) : undefined;
   }
 
   public async judgeIndexed(

@@ -3,6 +3,8 @@
  * logged or persisted.
  */
 
+import { takeOncePerCapture } from './taken-write-notes.js';
+
 export type OwnWriteRemovals = ReadonlyMap<string, ReadonlySet<string>>;
 
 const removals = new Map<string, Map<string, Map<string, Set<string>>>>();
@@ -32,15 +34,24 @@ export function recordOwnWriteRemoval(
   entries.add(identity);
 }
 
+export function peekOwnWriteRemovals(
+  resourceType: string,
+  id: string
+): OwnWriteRemovals | undefined {
+  return removals.get(resourceType)?.get(id);
+}
+
 /** The capture must take these before its first await, or a concurrent rollback's notes mix in. */
 export function takeOwnWriteRemovals(
   resourceType: string,
   id: string
 ): OwnWriteRemovals | undefined {
-  const byId = removals.get(resourceType);
-  const noted = byId?.get(id);
-  byId?.delete(id);
-  return noted;
+  return takeOncePerCapture('removals', resourceType, id, () => {
+    const byId = removals.get(resourceType);
+    const noted = byId?.get(id);
+    byId?.delete(id);
+    return noted;
+  });
 }
 
 export function restoreOwnWriteRemovals(

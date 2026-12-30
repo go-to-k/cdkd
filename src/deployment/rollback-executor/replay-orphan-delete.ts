@@ -1,12 +1,8 @@
 import { createdDeleteVerdict } from './plan/new-copy-readers.js';
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import { getStackRecords } from '../stack-records-scope.js';
-import {
-  noteRolledBackCreate,
-  replayStackMask,
-  settledReadersWhy,
-  withReplayDeletePrinting,
-} from './replay-scope.js';
+import { noteRolledBackCreate, replayStackMask, settledReadersWhy } from './replay-scope.js';
+import { sendGatedDelete } from './delete-gate.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { prepareCreateRollbackFinalSnapshot } from './names.js';
 import {
@@ -28,9 +24,8 @@ import { markNonRetryable } from '../retryable-errors.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry } from './replay-retry.js';
-import { markedReplayDelete } from './replay-delete-marks.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { noteLeftLiveCopy } from './replay-moved-id-cleanup.js';
 
 /** Each id under its own type: the record may hold another type than the op created. */
 async function keepLetGo(
@@ -63,7 +58,7 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     await keepLetGo(op, record);
     if (record) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     s.moves?.noteKnown?.(record?.physicalId ?? '');
-    if (record) s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record });
+    if (record) noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record, 'policy');
     delete stateResources[op.logicalId];
     if (record) noteRolledBackCreate(s, op, record);
     logger.info(`  Rollback: Orphaning created resource ${safe(op.logicalId)} (--orphan)`);
@@ -106,7 +101,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
     result.orphaned.push(orphaned);
     // Must precede `afterOp`, which saves state.
     onOrphan?.(orphaned);
-    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record });
+    noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, record, 'policy');
   }
   delete stateResources[op.logicalId];
   noteRolledBackCreate(s, op, record);
@@ -249,29 +244,40 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
     stateResources[op.logicalId]
   );
-  const deleteCreated = (): ReturnType<typeof provider.delete> =>
-    withReplayDeletePrinting(s, () =>
-      provider.delete(op.logicalId, physicalId, op.resourceType, createdDeleteProps, {
-        expectedRegion: ctx.region,
-        maskStackSecretNames: replayStackMask(s),
-        stackHoldersStillAttached: true,
-        ...(removeProtection && { removeProtection: true }),
-        ...(createRollbackClaimed && { inlinePolicyClaimed: createRollbackClaimed }),
-        ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-        ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-        deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
-        recordedAttributes: stateResources[op.logicalId]?.attributes,
-        recordedCreateOnlyDrops: stateResources[op.logicalId]?.acceptedCreateOnlyDrops,
-        recordedNoEchoLeaves: stateResources[op.logicalId]?.noEchoLeaves,
-        recordedTypedPayloadLeaves: stateResources[op.logicalId]?.typedPayloadLeaves,
-        recordedCustomResourceStackId: stateResources[op.logicalId]?.customResourceStackId,
-        ...owedDeleteContext(stateResources[op.logicalId]),
-        maskSecrets: mask,
-      })
-    );
-  const createRollbackDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-    deleteWithRollbackRetry(provider, deleteCreated, op.logicalId, { ...s, removeProtection })
-  );
+  const createRollbackDelete = await sendGatedDelete({
+    target: {
+      kind: 'created',
+      logicalId: op.logicalId,
+      physicalId,
+      resourceType: stateResources[op.logicalId]?.resourceType ?? op.resourceType,
+      provisionedBy: stateResources[op.logicalId]?.provisionedBy ?? op.provisionedBy,
+      properties: stateResources[op.logicalId]?.properties ?? op.properties ?? {},
+    },
+    registry: s.movedIdCleanups,
+    provider,
+    resourceType: op.resourceType,
+    properties: createdDeleteProps,
+    context: {
+      expectedRegion: ctx.region,
+      maskStackSecretNames: replayStackMask(s),
+      stackHoldersStillAttached: true,
+      ...(removeProtection && { removeProtection: true }),
+      ...(createRollbackClaimed && { inlinePolicyClaimed: createRollbackClaimed }),
+      ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+      ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+      deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+      recordedAttributes: stateResources[op.logicalId]?.attributes,
+      recordedCreateOnlyDrops: stateResources[op.logicalId]?.acceptedCreateOnlyDrops,
+      recordedNoEchoLeaves: stateResources[op.logicalId]?.noEchoLeaves,
+      recordedTypedPayloadLeaves: stateResources[op.logicalId]?.typedPayloadLeaves,
+      recordedCustomResourceStackId: stateResources[op.logicalId]?.customResourceStackId,
+      ...owedDeleteContext(stateResources[op.logicalId]),
+      maskSecrets: mask,
+    },
+    printing: s,
+    retry: { ...s, removeProtection },
+    marks: { marks: ctx.deleteMarks },
+  });
   throwIfDeleteSkipped(
     createRollbackDelete,
     op.logicalId,

@@ -34,8 +34,10 @@ fixture targets exactly those shapes.
    `Resource[]` (ARN arrays) + six tags, a VPC (no NAT) +
    SecurityGroup with four CIDR ingress rules + six tags, and a standalone
    ELBv2 TargetGroup (`targetType: 'ip'`, no load balancer) with three
-   registered IP targets, and a disabled EventBridge schedule Rule with two
-   targets (the queue and the topic).
+   registered IP targets, a disabled EventBridge schedule Rule with two
+   targets (the queue and the topic), and a prefix list with two entries.
+   Step 6a2 removes an entry by hand and expects `--revert` to end clean in
+   whatever order EC2 returns the entries (go-to-k/cdkd#9607).
 2. **No-false-positive on a clean deploy** — `cdkd drift` immediately
    after deploy must report **exit 0** even though AWS reorders the tag
    lists / ARN arrays / target lists on readback.
@@ -89,6 +91,12 @@ fixture targets exactly those shapes.
    that `cdkd drift` stays clean: the registry schema marks the list
    `insertionOrder: false`, and the Rule's SDK provider declares no unordered
    path.
+   For the EC2 prefix list, the fixture imports the read and update note
+   from [a v0.388.6 capture](../../fixtures/prefix-list-v0.388.6.json).
+   That version's `markUnappliedSentKeys` wrote it on the Cloud Control route
+   for an update from B to A,B read back as B,A. The fixture removes one entry in EC2,
+   reverts it, and checks both CIDRs and descriptions on the original list.
+   A further change of read order alone must leave drift clean.
 7. `cdkd destroy --force` — clean up.
 
 ## Run

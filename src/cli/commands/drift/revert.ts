@@ -1,3 +1,7 @@
+import {
+  loadJournalRetryingThrottles,
+  withJournaledBaselines,
+} from '../../../deployment/journaled-baseline-scope.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
@@ -72,6 +76,7 @@ import {
   type RevertedResource,
   verifyRevertedStack,
 } from './revert-verify.js';
+import { withMovedResources } from './revert-moved-resources.js';
 import {
   getSettledWriteOnlyPropertyPaths,
   getSnapshotTopLevelWriteOnlyProperties,
@@ -530,9 +535,11 @@ async function runRevert(
         const revertProducerRegions = report.producerRegions;
         let journalRead: ReturnType<ApplyRevertUpdateArgs['sentByFailedUpdates']> | undefined;
         const sentOfFailedUpdates = (): NonNullable<typeof journalRead> =>
-          (journalRead ??= stateBackend
-            .loadRollbackJournal(report.stackName, report.region)
-            .then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
+          (journalRead ??= loadJournalRetryingThrottles(
+            stateBackend,
+            report.stackName,
+            report.region
+          ).then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
         const tasks = driftedOutcomes.map(
           (outcome) => () =>
             withPrintingSecrets(
@@ -560,7 +567,11 @@ async function runRevert(
             )
         );
 
-        await runWithConcurrency(tasks, concurrency);
+        await withJournaledBaselines(
+          report.state,
+          () => loadJournalRetryingThrottles(stateBackend, report.stackName, report.region),
+          () => runWithConcurrency(tasks, concurrency)
+        );
 
         if (
           narrowedByLogicalId.size > 0 ||
@@ -776,6 +787,7 @@ async function runRevert(
   let totalWithheld = 0;
   let totalUnverified = 0;
   let totalIntroduced = 0;
+  let totalRemovalLeft = 0;
   for (const report of reports) {
     const reverted = tally.reverted.filter(
       (r) => r.stackName === report.stackName && r.region === report.region
@@ -784,7 +796,7 @@ async function runRevert(
     const verified = await verifyRevertedStack(
       report.stackName,
       report.region,
-      reverted,
+      withMovedResources(reverted, report.outcomes),
       redetect,
       logger
     );
@@ -792,11 +804,12 @@ async function runRevert(
     totalWithheld += verified.withheld;
     totalUnverified += verified.unverified;
     totalIntroduced += verified.introduced;
+    totalRemovalLeft += verified.removalLeft ?? 0;
   }
 
   finishRevertRun(
     tally,
-    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced },
+    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced, totalRemovalLeft },
     writeAheadFailedStacks,
     logger
   );

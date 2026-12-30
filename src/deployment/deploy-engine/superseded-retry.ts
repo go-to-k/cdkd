@@ -21,6 +21,8 @@ import {
   supersededDependentsFirst,
   supersededHeldByOtherTypeWarning,
   supersededHolderOf,
+  supersededWaitsFor,
+  supersededWaitsForOtherTypeNote,
 } from '../superseded-resources.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
 import { ACCESS_KEY_REFUSED_SKIP_REASON, isAccessKeySkipReason } from '../stack-access-keys.js';
@@ -50,6 +52,8 @@ export async function retryCarriedSupersededResources(
 
 export interface CarriedRetryOptions {
   waitInUse?: boolean;
+  /** A queued pass runs in the root's context, which names the root. */
+  stackName?: string;
 }
 
 export function carriedSupersededRetrier(
@@ -59,6 +63,7 @@ export function carriedSupersededRetrier(
   options: CarriedRetryOptions = {}
 ): (entry: SupersededResourceRecord) => Promise<boolean> {
   const view = {
+    ...(options.stackName !== undefined && { stackName: options.stackName }),
     live: () => Object.entries(resources),
     survivors: () => Object.entries(resources),
   };
@@ -71,6 +76,14 @@ export function carriedSupersededRetrier(
       orphanRecordsPrintingBag([entry]),
     ]);
     const holder = supersededHolderOf(entry, resources);
+    if (holder !== undefined && supersededWaitsFor(entry, resources).length > 0) {
+      withPrintingSecrets(bag, () =>
+        engine.logger.warn(
+          safeMsg`  ⚠ ${supersededWaitsForOtherTypeNote(entry, holder.resourceType)}`
+        )
+      );
+      return changed;
+    }
     if (holder !== undefined) {
       removeSuperseded(host, entry);
       changed = true;

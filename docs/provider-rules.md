@@ -839,13 +839,56 @@ sending another SDK command fails CI until its row is re-read (issue
 
 | Kind of create | Types | What the delete leaves |
 | --- | --- | --- |
+| Identical create answered with the existing object | Route, network ACL entry, subnet route table association, Glue job and trigger, Logs delivery | the object a surviving record names, decided by the engine |
 | Same object, same id | Listener, ECS service (same cluster), VPN gateway attachment | the object a surviving record names |
 | Upsert keyed on the id | Lambda EventInvokeConfig, CloudWatch AnomalyDetector | the slot, or the surviving record's settings put back |
 | Member added | VPN route propagation, listener certificate, IAM group membership | each member a surviving record adds |
 | Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares; a rollback that moves it points that record at the association id AWS minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)) |
 | Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
-| Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
+| Cloud Control | SNS Subscription, Route, SubnetRouteTableAssociation, Glue Job and Trigger, Logs Delivery | an identifier a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
 | Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot sections](_generated/held-key-creates.md) classify every Cloud Control type with a composite identifier, a create handler that sends no create action of its own service, or one that also puts, sets, associates or otherwise writes something that may exist ([#8076](https://github.com/go-to-k/cdkd/issues/8076), [#8105](https://github.com/go-to-k/cdkd/issues/8105), [#8241](https://github.com/go-to-k/cdkd/issues/8241)) |
+
+A `refuses` row rests on the same create sent twice: an API that refuses a
+create with other settings may still answer an identical one with success. For
+every type whose provider does not settle a shared object itself, the engine
+asks before each delete whether another surviving record names the same physical
+id (`src/deployment/same-id-holder.ts`), and leaves the resource if one does. A
+Route, Glue Job, Glue Trigger or Logs Delivery that exists and that no record of
+the stack names is refused at create, as CloudFormation refuses it (issue
+[#9709](https://github.com/go-to-k/cdkd/issues/9709)).
+
+A deploy's or a rollback's delete of any Cloud Control resource, of a type this
+table names, of an inline IAM policy or of a Route 53 record also counts the records of the other stacks of the nested tree
+(`src/deployment/stack-tree-records.ts`), so a construct can move between a stack
+and its nested stack. A stack that did not run in the deploy may hold a record
+from an interrupted one, so its saved state is read. `cdkd destroy` removes the
+whole tree and does not ask. A nested stack that is itself being removed is not a
+holder, whatever it keeps with `Retain` (issue
+[#9720](https://github.com/go-to-k/cdkd/issues/9720)). An inline IAM policy
+counts as held when another stack declares it as a policy resource or in the
+principal's own `Policies`
+(`src/deployment/inline-policy-claims/other-stacks.ts`), written or being
+written (one whose write then fails without a rollback stays attached until the
+next deploy); its document is never rewritten, only warned about. A step of such a delete that changes other
+resources sees only its own stack's records. An SDK type outside
+these is safe only while its create refuses a held name or always makes a new
+object: `surviving-object-delete-9727.test.ts` runs every registered type and
+every classified Cloud Control type through each delete route, with the second
+record in the same stack and, for a type that asks them, the parent, a child and a
+sibling, and fails for a type that is none of these (issue
+[#9727](https://github.com/go-to-k/cdkd/issues/9727)).
+
+An `update()` that deletes the old object and makes another
+(`REPLACED_IN_UPDATE_TYPES`) counts the other stacks' records too, and so does one that takes an
+inline policy off a principal. One that drops any other member of a list does
+not, as CloudFormation removes that member.
+
+An `update()` that removes a member of a shared object asks the same question,
+of the settled records and of the ones being written beside it, and takes one
+turn per member (`src/provisioning/member-turn.ts`), after waiting for a sibling
+whose record holds the member and whose write is not sent yet: re-indexing a list
+swaps members between records that are updated at once (issue
+[#9710](https://github.com/go-to-k/cdkd/issues/9710)).
 
 A separate child resource and a property of its parent can also describe one
 object (`AWS::SNS::Subscription` and the topic's `Subscription`). The child's
@@ -1707,6 +1750,15 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
+**A nested member has its own row, one per member (#9760).** Members of one
+struct differ: CloudFormation keeps a removed ECS `MaximumPercent` and resets
+a removed `Strategy`. `sdk-wire-nested-removals.ts` therefore holds
+`'<Struct>.<Member>'` for each nested member whose removal reaches
+`update()`, except one CloudFormation requires, and a member with no row
+fails the wire suite. Measure that
+member itself, never cite a sibling, and send a reset only where
+CloudFormation resets it, on the update call already sent.
+
 **Cloud Control removals have their own table (#8037).** By default, a
 Cloud Control update sends a `remove` patch for a dropped top-level property.
 The handler can reset the value or keep it. When a removed block contains
@@ -1847,7 +1899,8 @@ Removing `After` from an SES receipt rule moves the rule to the head of its
 rule set, as CloudFormation does: an `update-step-cfn-parity` row is applied by
 a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
 (`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
-fails, the update fails.
+fails, the update fails. The list rows of a RAM share and a payment key are
+applied the same way (`src/provisioning/cloud-control/list-entry-removals.ts`).
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.
@@ -2129,6 +2182,13 @@ shows the forward value rather than the restored snapshot
 (`UpdateContext.restoredObservedProperties`, which a keep-on-removal restore
 sends), and a Cloud Control update confirms the removal over the late-apply
 window (#8464).
+
+A provider of a `RECREATE_MARKER_TYPES` type whose create returns before the
+resource is ready implements `createPendingStatus`: a `cdkd rollback` re-run
+that finds its own re-created copy still creating, or failed, then refuses
+instead of recording it as whole (#9625). Its `import()` returns every attribute
+`create()` records, or `getAttribute` answers it, since the re-run records the
+copy from those reads.
 
 An update that ADDS a named item to such a key (a DynamoDB index, a tag key, a
 Kinesis metric) calls `context?.markAttempted?.(path, [names])` right AFTER the
@@ -2483,10 +2543,12 @@ Checklist when writing or reviewing an `update()`:
   end state on a real resource UPDATE, so the retained value is CFn's
   behavior too and normalizing it away would DIVERGE. (The END STATE is what
   was measured; that CFn's handler submits the same partial to
-  `UpdateService` is the inference.) The same run settled the whole-block
-  removal the #1160 audit had left open for this field: CFn issued a real
-  UPDATE and did NOT reset the configuration, so passing `undefined` is
-  right and adding a reset would have been the divergence.
+  `UpdateService` is the inference.) **The answer is per MEMBER, not per
+  block**: CloudFormation resets a removed `Strategy`, `BakeTimeInMinutes`,
+  `LifecycleHooks` or `Alarms`, also when the whole block goes, while the
+  percentages, the breaker and `EarlySuccessCriteria` stay (issue #9756).
+  `ecs-deployment-configuration-removals-9756.test.ts` holds every member's
+  verdict.
   **One level DOWN the answer flips, and the flip is the part worth
   remembering.** A kept `DeploymentCircuitBreaker` missing `Rollback` has the
   nested struct REPLACED, not merged — the SDK ACCEPTS it and a live
@@ -2621,9 +2683,7 @@ Checklist when writing or reviewing an `update()`:
     only those two, and only while BOTH template sides still declare the
     `DeploymentCircuitBreaker` block — are routed through
     `clearOnUpdateRemoval` in `ECSProvider.resolveDeploymentConfiguration`, so
-    a declared-then-dropped member is now sent as its AWS default. Everything
-    else in the property still ships as the verbatim pass-through the parity
-    rows measured.
+    a declared-then-dropped member is now sent as its AWS default.
 
   The `LifecycleHooks` ARRAY is replaced WHOLESALE, so a per-element drop is a
   non-issue. Three things generalize:
@@ -3131,7 +3191,7 @@ See [tests/unit/provisioning/lambda-function-provider-readcurrentstate.test.ts](
 
 This is the **structural defense** against the "provider author forgets to emit a key" regression class. Without it, the bug only surfaces when a user runs drift on a resource configured exactly the way the test missed (and PR review missed). The test makes silent regression mechanically impossible — a refactor that drops a placeholder fails the key-set assertion immediately.
 
-Across providers, `vp run audit:drift-readback-coverage:check` (CI) fails on a handled, schema-writable top-level property a `readCurrentState` never names, unless `getDriftUnknownPaths` declares it whole or `DRIFT_READBACK_BASELINE` in `scripts/gen-drift-readback-coverage.ts` records why (issue [#6696](https://github.com/go-to-k/cdkd/issues/6696)). Returning a baselined property means deleting its entry.
+Across providers, `vp run audit:drift-readback-coverage:check` (CI) fails on a handled, schema-writable top-level property a `readCurrentState` never names, unless `getDriftUnknownPaths` declares it whole or `DRIFT_READBACK_BASELINE` in `scripts/gen-drift-readback-coverage.ts` records why (issue [#6696](https://github.com/go-to-k/cdkd/issues/6696)). Returning a baselined property means deleting its entry. The same check follows what the read builds below the top level (issue [#9660](https://github.com/go-to-k/cdkd/issues/9660)): it fails on a nested member left out and on one more member it cannot follow, against `scripts/drift-readback-members-baseline.ts`.
 
 **The `properties` argument is the DESIRED side, and gating an emission on it is a fix with a TRANSITION COST — do not reach for it alone** (issues [#1742](https://github.com/go-to-k/cdkd/issues/1742) / [#1760](https://github.com/go-to-k/cdkd/issues/1760)). Every caller passes the resource's state-recorded / template-resolved bag (`drift.ts`, the deploy engine's observed capture, `import.ts`, `state.ts`), so a provider CAN ask what the user actually declared, and the temptation is to use that to stop emitting an AWS-COMPUTED value the desired side can never carry.
 
@@ -3213,7 +3273,7 @@ Path matching uses the same shared `matchesPathPrefix` rule as `getDriftUnknownP
 
 Four element shapes are sorted, each only when the array is **homogeneous** in it: every element a plain string (sorted lexically), every element a finite number (sorted numerically, issue [#7271](https://github.com/go-to-k/cdkd/issues/7271)), every element an array (an array of arrays, by canonical JSON, issue [#7279](https://github.com/go-to-k/cdkd/issues/7279)), or every element a plain object (sorted by a key-order-independent canonical JSON — issue [#1620](https://github.com/go-to-k/cdkd/issues/1620)). Key order deliberately does not participate: AWS's readback order for an object's own keys is no more guaranteed than its order for the list, so sorting on a raw `JSON.stringify` would reintroduce the phantom drift the pass exists to remove. A MIXED array is left alone, so a mis-declared path can never reorder a heterogeneous list; an inner list of an array of arrays is reached only by an `<item>` entry.
 
-**A list the registry schema marks `"insertionOrder": false` needs no declaration, on either route** (issues [#7271](https://github.com/go-to-k/cdkd/issues/7271), [#7274](https://github.com/go-to-k/cdkd/issues/7274)): `calculateResourceDrift` adds every such array of the record's type to the provider's own declarations, and `CloudControlProvider.getDriftUnorderedPaths` answers the same list. Each path is leaf-only and comes from a committed snapshot (`src/provisioning/unordered-paths-snapshot.generated.ts`, rendered by `vp run gen:unordered-paths` from `tests/fixtures/cfn-registry-unordered-paths.json`, which the daily schema refresh re-captures), so drift makes no `DescribeType` call for it. A list the schema marks `insertionOrder: true`, or leaves unmarked (the registry default), stays positional, which is how CloudFormation drift detection reads the keyword, except for an unmarked list measured live to come back in AWS's own order: a `measured-unordered` row in `POSITIONAL_LIST_CLASSIFICATION` (`src/provisioning/positional-list-classification.ts`, issues [#7412](https://github.com/go-to-k/cdkd/issues/7412), [#7414](https://github.com/go-to-k/cdkd/issues/7414)). Add one only with a read showing the reorder, since `uniqueItems: true` is no evidence (a Lambda `ImageConfig.Command` carries it). A type with a row classifies every positional `uniqueItems` list its schema has (`measured-unordered`, `measured-kept`, `order-significant` or `unmeasured`, the last three staying positional), read from `tests/fixtures/cfn-registry-positional-set-paths.json`, which the daily schema refresh re-captures; a unit test fails on a list the row leaves out. A list the schema marks neither way (no `uniqueItems` either) that a live read showed AWS reorders goes in `UNMARKED_UNORDERED_LISTS` in the same file, with what was sent, what was read and the date (Classic ELB `Listeners`, issue [#8144](https://github.com/go-to-k/cdkd/issues/8144)); a type listed there has every array of its schema decided, which a unit test checks against the registry property-shape capture. Two segment tokens name what a dotted path cannot ([#7279](https://github.com/go-to-k/cdkd/issues/7279)). `<key>` matches any map key, as one segment even when the key holds a `.`. `<item>` names the inner lists of an array of arrays. A plain entry never reaches an inner list. To keep a schema-unordered list positional on purpose (AWS acts on its order), add its path to `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` in `src/analyzer/drift-normalize.ts`, which keeps it out of every sort; your provider's `getDriftUnorderedPaths` only adds paths.
+**A list the registry schema marks `"insertionOrder": false` needs no declaration, on either route** (issues [#7271](https://github.com/go-to-k/cdkd/issues/7271), [#7274](https://github.com/go-to-k/cdkd/issues/7274)): `calculateResourceDrift` adds every such array of the record's type to the provider's own declarations, and `CloudControlProvider.getDriftUnorderedPaths` answers the same list. Each path is leaf-only and comes from a committed snapshot (`src/provisioning/unordered-paths-snapshot.generated.ts`, rendered by `vp run gen:unordered-paths` from `tests/fixtures/cfn-registry-unordered-paths.json`, which the daily schema refresh re-captures), so drift makes no `DescribeType` call for it. A list the schema marks `insertionOrder: true`, or leaves unmarked (the registry default), stays positional, which is how CloudFormation drift detection reads the keyword, except for an unmarked list measured live to come back in AWS's own order: a `measured-unordered` row in `POSITIONAL_LIST_CLASSIFICATION` (`src/provisioning/positional-list-classification.ts`, issues [#7412](https://github.com/go-to-k/cdkd/issues/7412), [#7414](https://github.com/go-to-k/cdkd/issues/7414)). Add one only with a read showing the reorder, since `uniqueItems: true` is no evidence (a Lambda `ImageConfig.Command` carries it). The daily schema refresh captures all positional `uniqueItems` lists in `tests/fixtures/cfn-registry-positional-set-paths.json`. A unit test checks every type and path against the classification table or, for types without a row, `tests/fixtures/positional-lists-unmeasured.json`. When measuring the first list of a type, move all its paths into the table. Only `measured-unordered` changes the registry comparison. Keep the other decisions (`measured-kept`, `order-significant` and `unmeasured`) positional. A list the schema marks neither way (no `uniqueItems` either) that a live read showed AWS reorders goes in `UNMARKED_UNORDERED_LISTS` in the same file, with what was sent, what was read and the date (Classic ELB `Listeners`, issue [#8144](https://github.com/go-to-k/cdkd/issues/8144)); a type listed there has every array of its schema decided, which a unit test checks against the registry property-shape capture. Two segment tokens name what a dotted path cannot ([#7279](https://github.com/go-to-k/cdkd/issues/7279)). `<key>` matches any map key, as one segment even when the key holds a `.`. `<item>` names the inner lists of an array of arrays. A plain entry never reaches an inner list. To keep a schema-unordered list positional on purpose (AWS acts on its order), add its path to `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` in `src/analyzer/drift-normalize.ts`, which keeps it out of every sort; your provider's `getDriftUnorderedPaths` only adds paths.
 
 `ElasticLoadBalancingV2::TargetGroup.Targets` is the object-array case. It also shows the two things a readback of an unordered set has to get right that no amount of sorting fixes.
 
@@ -3287,7 +3347,7 @@ Every SDK provider with `readCurrentState` implements `getDriftReadbackKeys(reso
 
 ### `readUnsetSpellings()`: a placeholder the readback writes for an unset property
 
-A provider whose `readCurrentState` spells an unset top-level property as a placeholder (an EventBus with no dead-letter queue reads `DeadLetterConfig: { Arn: '' }`) declares that spelling in `readUnsetSpellings(resourceType, read)`. Build the read's placeholder from the same constant. The capture after a deploy that removed the property then reads exactly that spelling as the removal applied. Any other value still counts as the removed value showing (`sdkRemovalShownKeys` / `ccRemovalShownKeys`), so `drift --revert` keeps refusing it (issue [#9350](https://github.com/go-to-k/cdkd/issues/9350)). Declare only a spelling equal to what removing the property leaves in AWS; an empty-valued map such as `Variables: { FLAG: '' }` is configuration, not a placeholder. The declaration receives the read itself, for a spelling that names the resource (a Lambda function's default log group `/aws/lambda/<name>`). A failed read must never produce the declared spelling: the Lambda read adds `Error: { ErrorCode }` when GetFunction returns `Environment.Error`, so variables it could not read never compare equal to `{ Variables: {} }`, and notes `Environment` unread (`noteUnreadKeys`) so drift neither compares nor reverts it (issue [#9359](https://github.com/go-to-k/cdkd/issues/9359)). Cloud Control reads leave an unset key out and declare nothing.
+A provider whose `readCurrentState` spells an unset top-level property as a placeholder (an EventBus with no dead-letter queue reads `DeadLetterConfig: { Arn: '' }`) declares that spelling in `readUnsetSpellings(resourceType, read)`. Build the read's placeholder from the same constant. The capture after a deploy that removed the property then reads exactly that spelling as the removal applied. Any other value still counts as the removed value showing (`sdkRemovalShownKeys` / `ccRemovalShownKeys`), so `drift --revert` removes it again on the SDK route, or refuses it (the Cloud Control route, and what `revert-resend-removal.ts` leaves out) (issue [#9350](https://github.com/go-to-k/cdkd/issues/9350)). Declare only a spelling equal to what removing the property leaves in AWS; an empty-valued map such as `Variables: { FLAG: '' }` is configuration, not a placeholder. The declaration receives the read itself, for a spelling that names the resource (a Lambda function's default log group `/aws/lambda/<name>`). A failed read must never produce the declared spelling: the Lambda read adds `Error: { ErrorCode }` when GetFunction returns `Environment.Error`, so variables it could not read never compare equal to `{ Variables: {} }`, and notes `Environment` unread (`noteUnreadKeys`) so drift neither compares nor reverts it (issue [#9359](https://github.com/go-to-k/cdkd/issues/9359)). Cloud Control reads leave an unset key out and declare nothing.
 
 ### `getDriftAbsentMeansDefaultKeys()` when the readback omits a property at its default
 

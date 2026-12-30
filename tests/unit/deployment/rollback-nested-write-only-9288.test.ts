@@ -217,8 +217,9 @@ describe('every rollback call that updates a resource passes the restored snapsh
     }));
   });
 
-  it('finds the three calls', () => {
+  it('finds the four calls', () => {
     expect(calls.map((call) => call.file).sort()).toEqual([
+      'recreate-marker.ts',
       'replay-failed.ts',
       'replay-put-back.ts',
       'replay-revert.ts',
@@ -227,7 +228,7 @@ describe('every rollback call that updates a resource passes the restored snapsh
 
   it('has no other call that updates through a provider', () => {
     const direct = files.filter((file) =>
-      /\bprovider\.update\(/.test(readFileSync(join(dir, file), 'utf8'))
+      /\bprovider\.update\(|updateLeavingSharedIds\(/.test(readFileSync(join(dir, file), 'utf8'))
     );
     expect(direct).toEqual(['replay-retry.ts']);
   });

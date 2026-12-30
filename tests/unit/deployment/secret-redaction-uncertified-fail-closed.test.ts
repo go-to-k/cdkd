@@ -92,10 +92,10 @@ describe('secret-redaction - the readback walk fails closed (issue #2852)', () =
     expect(JSON.stringify(out)).not.toContain(PLAINTEXT_2);
   });
 
-  it('a single bare-token element with no literal FRAME no longer persists the plaintext', () => {
+  it('a single bare-token element is as certain as a scalar member, and never persists the plaintext', () => {
     const out = readback({ I: [PLAINTEXT] }, { I: [EXPR] });
 
-    expect(out).toEqual({ I: [SECRET_MASK] });
+    expect(out).toEqual({ I: [EXPR] });
     expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
   });
 

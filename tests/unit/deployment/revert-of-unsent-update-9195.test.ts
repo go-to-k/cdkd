@@ -306,6 +306,7 @@ const RETURNS_OR_CHANGED_NOTHING = new Set<string>([
 ]);
 const REVIEWED_READS = new Set<string>([
   'recordedZoneForSwitch',
+  'refuseClusterManagedRevert.call',
   'this.lookupIngressRuleId',
   'this.resolveHostedZoneId',
   'additionalStorageVolumeChanges',
@@ -319,10 +320,12 @@ const REVIEWED_READS = new Set<string>([
   'this.liveKeyMatches',
   'this.prepareSubnetProperties',
   'this.readLiveAllowedFirstAuthFactors',
+  'this.refuseForeignRoute',
   'this.securityGroupsToSend',
   'unchanged',
   'unchangedBehindSecretReference',
   'view.update',
+  'liveControllerIsCodeDeploy',
 ]);
 
 const UNSENT: Array<[string, Case]> = [

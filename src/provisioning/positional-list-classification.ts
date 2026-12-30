@@ -11,9 +11,30 @@ export type PositionalListVerdict =
 export interface PositionalListRow {
   readonly verdict: PositionalListVerdict;
   readonly evidence: string;
+  readonly literalId?: 'Id';
 }
 
 const UNMEASURED: PositionalListRow = { verdict: 'unmeasured', evidence: 'not measured' };
+
+const INVENTORY_FIELDS: PositionalListRow = {
+  verdict: 'measured-kept',
+  evidence:
+    'go-to-k/cdkd#9746: both bucket types returned Size, LastModifiedDate and then the reverse on List and Get after an order-only CloudFormation update',
+};
+
+const S3_CONFIGURATIONS: PositionalListRow = {
+  verdict: 'measured-unordered',
+  literalId: 'Id',
+  evidence:
+    'go-to-k/cdkd#9717: all four ListBucket configuration APIs returned alpha, zulu after writes in zulu, alpha order',
+};
+
+const DIRECTORY_CONFIGURATIONS: PositionalListRow = {
+  verdict: 'measured-unordered',
+  literalId: 'Id',
+  evidence:
+    'go-to-k/cdkd#9746: ListBucketMetricsConfigurations and ListBucketInventoryConfigurations returned alpha, zulu after the directory bucket update sent zulu, alpha',
+};
 
 export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   Record<string, Readonly<Record<string, PositionalListRow>>>
@@ -100,11 +121,57 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
       evidence: "the container's entry point: each element is an argument in order",
     },
   },
+  'AWS::S3::Bucket': {
+    'AnalyticsConfigurations[]': S3_CONFIGURATIONS,
+    'AnalyticsConfigurations.TagFilters[]': UNMEASURED,
+    'BucketEncryption.ServerSideEncryptionConfiguration[]': UNMEASURED,
+    'BucketEncryption.ServerSideEncryptionConfiguration.BlockedEncryptionTypes.EncryptionType[]':
+      UNMEASURED,
+    'CorsConfiguration.CorsRules[]': {
+      verdict: 'order-significant',
+      evidence: 'S3 uses the first matching CORS rule',
+    },
+    'CorsConfiguration.CorsRules.AllowedHeaders[]': UNMEASURED,
+    'CorsConfiguration.CorsRules.AllowedMethods[]': UNMEASURED,
+    'CorsConfiguration.CorsRules.AllowedOrigins[]': UNMEASURED,
+    'CorsConfiguration.CorsRules.ExposedHeaders[]': UNMEASURED,
+    'IntelligentTieringConfigurations[]': S3_CONFIGURATIONS,
+    'IntelligentTieringConfigurations.TagFilters[]': UNMEASURED,
+    'IntelligentTieringConfigurations.Tierings[]': UNMEASURED,
+    'InventoryConfigurations[]': S3_CONFIGURATIONS,
+    'InventoryConfigurations.OptionalFields[]': INVENTORY_FIELDS,
+    'LifecycleConfiguration.Rules[]': UNMEASURED,
+    'LifecycleConfiguration.Rules.NoncurrentVersionTransitions[]': UNMEASURED,
+    'LifecycleConfiguration.Rules.TagFilters[]': UNMEASURED,
+    'LifecycleConfiguration.Rules.Transitions[]': UNMEASURED,
+    'MetricsConfigurations[]': S3_CONFIGURATIONS,
+    'MetricsConfigurations.TagFilters[]': UNMEASURED,
+    'NotificationConfiguration.LambdaConfigurations[]': UNMEASURED,
+    'NotificationConfiguration.QueueConfigurations[]': UNMEASURED,
+    'NotificationConfiguration.TopicConfigurations[]': UNMEASURED,
+    'OwnershipControls.Rules[]': UNMEASURED,
+    'ReplicationConfiguration.Rules[]': UNMEASURED,
+    'ReplicationConfiguration.Rules.Filter.And.TagFilters[]': UNMEASURED,
+  },
+  'AWS::S3Express::DirectoryBucket': {
+    'BucketEncryption.ServerSideEncryptionConfiguration[]': UNMEASURED,
+    'InventoryConfigurations[]': DIRECTORY_CONFIGURATIONS,
+    'InventoryConfigurations.OptionalFields[]': INVENTORY_FIELDS,
+    'LifecycleConfiguration.Rules[]': UNMEASURED,
+    'MetricsConfigurations[]': DIRECTORY_CONFIGURATIONS,
+  },
 };
 
 export const UNMARKED_UNORDERED_LISTS: Readonly<
   Record<string, Readonly<Record<string, PositionalListRow>>>
 > = {
+  'AWS::EC2::PrefixList': {
+    'Entries[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#9607 (us-east-1, 2026-12-28): recorded a, b; read b, a after a was removed and added back',
+    },
+  },
   'AWS::ElasticLoadBalancing::LoadBalancer': {
     'Listeners[]': {
       verdict: 'measured-unordered',
@@ -231,6 +298,15 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
     },
   },
 };
+
+export function literalConfigurationId(
+  resourceType: string | undefined,
+  key: string
+): 'Id' | undefined {
+  return resourceType === undefined
+    ? undefined
+    : POSITIONAL_LIST_CLASSIFICATION[resourceType]?.[`${key}[]`]?.literalId;
+}
 
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {
   const out: string[] = [];

@@ -13,13 +13,12 @@ loaded) — then file an umbrella naming every site, and say which this lane DID
 close. **NOT external input**: an umbrella already owning the population,
 go-to-k/cdk-local work (in-session, not upstream; cdk-local#962), an AWS
 probe still to run or a buildable prerequisite (a role, #8681), "a different shape", a design choice among options
-the lane can name (STOP and report them; the parent picks, #7936), a scope-creep trip, or a file shared with another code
+the lane can name (STOP, report; the parent picks, #7936), a scope-creep trip, or a file shared with another code
 path — each is a SEPARATE PR, still `now`. Lines an open PR this session did not open
-holds (triage.md §2) ARE (a), and are not this PR's to edit: before a sweep
+holds (triage.md §2) go in a PR merged after it: before a sweep
 touches a file the claim did not name, ask LIVE, then read the hit's
 `gh pr diff` (#4273), and post the claim addendum naming it BEFORE the edit,
-not at hand-back: a later peer reads only the claim (#6673's unnamed
-`route53/shared.ts`, PR'd 40 min on):
+not at hand-back: a later peer reads only the claim (#6673: `route53/shared.ts`):
 
 ```bash
 # <file> is the REPO-RELATIVE path (exact match). `files` stops at 100 per PR,
@@ -47,11 +46,10 @@ carries it. Put a type's claim, measurement or decision in a comment on ITS
 issue; the sync never rewrites comments. A PR writes `Closes` on the type's
 issue only if it takes that type to zero, `Refs` otherwise.
 
-**Resolve whatever you file against the issues ALREADY FILED, closed ones
-included** — a sibling ISSUE, not a sibling site. A CLOSED hit sharing the root
-cause is a RECURRENCE: the earlier fix closed an instance, not the class. Title
-and body say `recurrence of #N`, and its fix owes `implement.md` §5-b's class
-closure, unasked (#7037).
+**Search open and closed issues.** Check the scope actually covered
+(`implement.md` §5-b). A closed issue with the same cause means recurrence
+even if its fix excluded this path. Put `recurrence of #N` in the title
+and body and close the class per §5-b (#7037).
 
 ```bash
 # The CONCEPT, not this instance's spelling. `--state all`: a recurrence hides
@@ -65,8 +63,7 @@ gh issue list --state open --limit 200 --json number,title,body \
         | "\(.number)\t\(.title)"'
 ```
 
-Search the CODE PATH too. On a HIT the finding is a CHECKLIST ROW, not a new
-issue:
+Search the code path too. Add new sites to an OPEN same-cause issue:
 
 ```bash
 U=$(mktemp)   # NOT a fixed path -- lanes share /tmp
@@ -81,7 +78,7 @@ gh issue view <hit> --json body -q .body > "$U" \
 `owner/repo#N`; and state a folded row's severity as PROSE, since the body-wide
 CI scan reads a `Severity:` key as the UMBRELLA's.
 
-On a MISS, apply hunt-bugs §6's three questions, then
+Otherwise apply hunt-bugs §6's three questions, then
 resolve its PREMISE (`triage.md` §3: read the code it calls a
 hole, a reviewer's or diagnosis subagent's too, #6175, #9350; a Cloud Control gap needs `describe-type --query
 ProvisioningType` not `NON_PROVISIONABLE` (no record, #7394)), then file it:
@@ -105,10 +102,10 @@ it (claim.md; no lane reads it, #5615).
 
 **A `next` reason must still be true when read.** Write it as a
 condition a reader can CHECK (`PR #N holds the lines this fix needs`), never a
-state of the lane ("the files are cold"). Check it before writing EITHER value,
+lane state ("the files are cold"). Check it before writing EITHER value,
 the held-file query above once per file the fix edits: one whose needed lines
-an open PR this session did not open holds (triage.md §2) is `next` (a), naming
-THAT PR (#3959). A PR of THIS run, the lane's OWN included (#5741), is not
+an open PR this session did not open holds (triage.md §2) is `now`, merged
+after THAT PR; `next` (a), naming it, if the run ends first (#3959). A PR of THIS run, the lane's OWN included (#5741), is not
 external input: `now`, queued behind that PR; say so in the lane report. A
 defect the lane's OWN diff introduced is not filed: it blocks that PR (fix it
 there, or merge a shared fix first; #5092).

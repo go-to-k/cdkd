@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-24",
+  "generatedAt": "2026-12-29",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -429,6 +429,8 @@
     "AWS::Config::RemediationConfiguration": ["ConfigRuleName"],
     "AWS::Config::StoredQuery": ["QueryName"],
     "AWS::Connect::AgentStatus": ["AgentStatusArn"],
+    "AWS::Connect::AnalyticsDashboard": ["DashboardArn"],
+    "AWS::Connect::AnalyticsWidget": ["WidgetArn"],
     "AWS::Connect::ApprovedOrigin": ["InstanceId","Origin"],
     "AWS::Connect::ContactFlow": ["ContactFlowArn"],
     "AWS::Connect::ContactFlowModule": ["ContactFlowModuleArn"],

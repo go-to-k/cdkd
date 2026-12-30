@@ -30,13 +30,19 @@ unsettled and drift compares it against the record.
    in `observedProperties`, `sdkRemovalShownKeys: ["Description"]`).
    5a. With no description in AWS, `drift --revert` refuses `Description`
    (exit 2) and puts nothing back.
-   5b. After an out-of-band description, `drift --revert` refuses it again,
-   marks it unsettled, and the next deploy removes it.
+   5b. After an out-of-band description, `drift --revert` sends the removal
+   again (go-to-k/cdkd#9781): AWS ends without a description, never with the
+   seeded old value; the run names the difference (exit 2) and `--accept`
+   settles it.
    5c. With `Description` declared again and AWS holding it as `cdkd-desc` (a
    spelling drift does not fold), the record is seeded with a stale baseline
    and `sentUnshownKeys: ["Description"]`; `drift --revert` refuses it and
    marks it unsettled, and the next deploy sends `cdkd desc` again.
-6. **Phase 6 (destroy)**: the service, namespace, VPC and state file are gone.
+   5d. A deploy with `CDKD_TEST_DEFAULTS=true` removes a log group's
+   `RetentionInDays` and a table's `BillingMode`, whose AWS defaults read back.
+   After both change outside cdkd, `drift --revert` resets both in place
+   (exit 0, same table id) and drift is clean (go-to-k/cdkd#9781).
+6. **Phase 6 (destroy)**: the service, namespace, log group, table, VPC and state file are gone.
 
 ## Run
 

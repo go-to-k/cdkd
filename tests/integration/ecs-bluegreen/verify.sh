@@ -24,6 +24,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../cr-log-groups.sh
 
 STACK="CdkdEcsBluegreenExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -50,6 +51,7 @@ cleanup() {
     if [ -n "${STATE_BUCKET:-}" ]; then
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     fi
+    sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   )
 }
 
@@ -221,6 +223,36 @@ expect_refs "${KEEP_SVC}" "- -" \
 assert_gone "#7538 KeepSvc's target group still exists" aws elbv2 describe-target-groups --target-group-arns "${KEEP_TG}" --region "${REGION}"
 assert_gone "#7538 KeepSvc's Cloud Map service still exists" aws servicediscovery get-service --id "${KEEP_SD}" --region "${REGION}"
 echo "    OK: the later deploy detached the kept references before deleting their referents"
+
+echo "==> Phase 1d (#9756): back to rolling: the strategy, bake time, hook and blue side leave the template"
+# As left by the earlier phases, so only the main service changes.
+CDKD_TEST_7538=later CDKD_TEST_9756=rolling node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SVC_JSON="$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" \
+  --region "${REGION}" --query 'services[0]' --output json)"
+ROLLED_BACK="$(printf '%s' "${SVC_JSON}" | jq -c '[.deploymentConfiguration.strategy,
+  .deploymentConfiguration.bakeTimeInMinutes, (.deploymentConfiguration.lifecycleHooks // []),
+  [.loadBalancers[] | [.targetGroupArn, .advancedConfiguration]]]')"
+WANT_ROLLING="$(jq -nc --arg tg "${GREEN_TG_ARN}" '["ROLLING",0,[],[[$tg,null]]]')"
+if [ "${ROLLED_BACK}" != "${WANT_ROLLING}" ]; then
+  echo "FAIL: #9756 the service reads '${ROLLED_BACK}' after its template dropped blue/green, expected '${WANT_ROLLING}' (what CloudFormation leaves)" >&2
+  exit 1
+fi
+assert_gone "#9756 the blue target group still exists" aws elbv2 describe-target-groups --target-group-arns "${BLUE_TG_ARN}" --region "${REGION}"
+echo "    OK: #9756 the service is rolling again, with no bake time, hook or blue target group"
+
+echo "==> Phase 1e (#9756): drift --revert clears a hook added outside cdkd"
+aws ecs update-service --cluster "${CLUSTER_NAME}" --service "${SERVICE_NAME}" --region "${REGION}" \
+  --deployment-configuration 'lifecycleHooks=[{targetType=PAUSE,lifecycleStages=[POST_SCALE_UP]}]' >/dev/null
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+HOOKS_LEFT="$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" \
+  --region "${REGION}" --query 'length(services[0].deploymentConfiguration.lifecycleHooks || `[]`)' --output text)"
+if [ "${HOOKS_LEFT}" != "0" ]; then
+  echo "FAIL: #9756 drift --revert left ${HOOKS_LEFT} lifecycle hook(s) the state does not record" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: #9756 the hook is gone and no drift is left"
 
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

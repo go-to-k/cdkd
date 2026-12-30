@@ -1,5 +1,6 @@
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
+import { resentRemovalLeftReason } from './revert-resend-removal.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -22,6 +23,12 @@ export interface RevertedResource {
   /** The sent bag holds resolved secrets: compare it, never print it. */
   differsFromSent: (live: Record<string, unknown>) => readonly string[];
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
+  /** Keys this revert removed again instead of sending the baseline's value. */
+  resentRemovals?: readonly string[];
+  /** This revert can move `key` of another resource of the stack too. */
+  moves?: { logicalId: string; key: string };
+  /** The reverts of `logicalIds` can move this one's `key`. */
+  movedBy?: { logicalIds: readonly string[]; key: string };
 }
 
 /**
@@ -102,6 +109,8 @@ export interface RevertVerifyResult {
   withheld: number;
   unverified: number;
   introduced: number;
+  /** Resources whose resent removal left another value than the baseline's. */
+  removalLeft?: number;
 }
 
 function overlaps(path: string, target: string): boolean {
@@ -133,8 +142,11 @@ export async function verifyRevertedStack(
   delays: readonly number[] = REVERT_VERIFY_RETRY_DELAYS_MS,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
 ): Promise<RevertVerifyResult> {
+  const movedOnly = (r: RevertedResource): boolean =>
+    r.movedBy !== undefined && r.paths.length === 0;
   let pending = [...reverted];
   let stillDiffering = new Map<RevertedResource, string[]>();
+  let uncompared = new Map<RevertedResource, string[]>();
   let unverified = 0;
   let withheldCount = 0;
   // A withheld member is known not to be reverted, so a failed re-read must not hide it.
@@ -143,7 +155,11 @@ export async function verifyRevertedStack(
     const withheld = r.withheld ?? [];
     if (withheld.length === 0) {
       unverified++;
-      logger.warn(safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`);
+      logger.warn(
+        movedOnly(r)
+          ? safeMsg`  ? ${row}: cdkd could not check whether the revert of ${r.movedBy!.logicalIds.join(', ')} changed it: ${why}.`
+          : safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`
+      );
       return;
     }
     withheldCount++;
@@ -151,7 +167,7 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${row}: not reverted at ${withheld.map((w) => reportPath(w.path)).join(', ')} — cdkd withheld it: ${reasonsOf(withheld)} cdkd could not verify the rest: ${why}.`
     );
   };
-  const introducedPaths = new Map<RevertedResource, string[]>();
+  const introducedPaths = new Map<RevertedResource, Array<{ path: string; moved: boolean }>>();
   for (let attempt = 0; attempt <= delays.length && pending.length > 0; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]!);
     const level = logger.getLevel();
@@ -174,6 +190,7 @@ export async function verifyRevertedStack(
     const byId = new Map(fresh.outcomes.map((o) => [o.logicalId, o]));
     const next: RevertedResource[] = [];
     stillDiffering = new Map();
+    uncompared = new Map();
     for (const r of pending) {
       const outcome = byId.get(r.logicalId);
       const reason = unverifiableReason(outcome);
@@ -192,11 +209,15 @@ export async function verifyRevertedStack(
           ? []
           : outcome.changes
               .map((c) => c.path)
-              .filter((p) => !before.some((target) => overlaps(p, target)));
+              .filter((p) => !before.some((target) => overlaps(p, target)))
+              .filter((p) => !movedOnly(r) || overlaps(p, r.movedBy!.key));
       if (introduced.length > 0) {
         introducedPaths.set(
           r,
-          introduced.map((p) => reportPath(displayDriftPath(outcome, p)))
+          introduced.map((p) => ({
+            path: reportPath(displayDriftPath(outcome, p)),
+            moved: r.movedBy !== undefined && overlaps(p, r.movedBy.key),
+          }))
         );
       } else {
         introducedPaths.delete(r);
@@ -207,17 +228,38 @@ export async function verifyRevertedStack(
       try {
         notAsSent = r.differsFromSent(outcome.awsProperties);
       } catch {
-        // Do not print the error text: the bags the canonicalizer read hold resolved secrets.
         introducedPaths.delete(r);
-        reportUnverified(r, 'comparing the re-read with the value sent failed');
-        continue;
+        // A resent removal is judged against the baseline alone, so its difference stands.
+        const removalDiffers = outcome.changes.some((c) =>
+          r.resentRemovals?.some((key) => overlaps(c.path, key))
+        );
+        if (!removalDiffers) {
+          // Do not print the error text: the bags the canonicalizer read hold resolved secrets.
+          reportUnverified(r, 'comparing the re-read with the value sent failed');
+          continue;
+        }
+        notAsSent = [];
+        const reported = [...(r.resentRemovals ?? []), ...(r.withheld ?? []).map((w) => w.path)];
+        uncompared.set(
+          r,
+          outcome.changes
+            .map((c) => c.path)
+            .filter((p) => r.paths.some((target) => overlaps(p, target)))
+            .filter((p) => !reported.some((q) => overlaps(p, q)))
+            .map((p) => reportPath(displayDriftPath(outcome, p)))
+        );
       }
       const differing = outcome.changes
         .map((c) => c.path)
         .filter((p) => r.paths.some((target) => overlaps(p, target)))
-        // A withheld member can go out as the live value, which then reads back as sent.
+        // A withheld member can go out as the live value, which then reads back as sent. A removal
+        // that landed reads back as sent too, even where the baseline holds another value.
         .filter((p) =>
-          [...notAsSent, ...(r.withheld ?? []).map((w) => w.path)].some((q) => overlaps(p, q))
+          [
+            ...notAsSent,
+            ...(r.resentRemovals ?? []),
+            ...(r.withheld ?? []).map((w) => w.path),
+          ].some((q) => overlaps(p, q))
         );
       if (differing.length === 0) {
         if (introduced.length > 0) next.push(r);
@@ -233,8 +275,28 @@ export async function verifyRevertedStack(
   }
   pending = pending.filter((r) => stillDiffering.has(r));
   let notApplied = 0;
+  let removalLeft = 0;
   for (const r of pending) {
-    const differing = stillDiffering.get(r) ?? [];
+    const all = stillDiffering.get(r) ?? [];
+    const unread = uncompared.get(r) ?? [];
+    if (unread.length > 0) {
+      logger.warn(
+        safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): cdkd could not verify the revert of ${unread.join(', ')}: comparing the re-read with the value sent failed.`
+      );
+    }
+    const left = (r.resentRemovals ?? []).filter(
+      (key) => all.some((p) => overlaps(p, key)) && !r.withheld?.some((w) => overlaps(w.path, key))
+    );
+    if (left.length > 0) {
+      logger.error(
+        safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): ${resentRemovalLeftReason(left)}`
+      );
+    }
+    const differing = all.filter((p) => !left.some((key) => overlaps(p, key)));
+    if (differing.length === 0) {
+      removalLeft++;
+      continue;
+    }
     const paths = differing.join(', ');
     const withheld = (r.withheld ?? []).filter((w) => differing.some((p) => overlaps(p, w.path)));
     if (withheld.length > 0 && differing.every((p) => withheld.some((w) => overlaps(p, w.path)))) {
@@ -251,7 +313,17 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not applied by AWS — AWS accepted the update without applying the reverted value; a re-read still differs from cdkd state at ${paths}.${alsoWithheld}`
     );
   }
-  for (const [r, paths] of introducedPaths) {
+  for (const [r, introduced] of introducedPaths) {
+    const pathsOf = (moved: boolean): string[] =>
+      introduced.filter((i) => i.moved === moved).map((i) => i.path);
+    const movedPaths = pathsOf(true);
+    if (movedPaths.length > 0) {
+      logger.warn(
+        safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): now differs from cdkd state at ${movedPaths.join(', ')}, because AWS sets it from its members and cdkd reverted ${r.movedBy!.logicalIds.join(', ')}. Give them the same value in the template and deploy.`
+      );
+    }
+    const paths = pathsOf(false);
+    if (paths.length === 0) continue;
     logger.warn(
       safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but a re-read now differs from cdkd state at ${paths.join(', ')}, which did not drift before the revert. Unless it was changed outside cdkd meanwhile, the revert sent a value there that AWS stores differently (re-running --revert sends it again); please report it.`
     );
@@ -261,5 +333,6 @@ export async function verifyRevertedStack(
     withheld: withheldCount,
     unverified,
     introduced: introducedPaths.size,
+    ...(removalLeft > 0 && { removalLeft }),
   };
 }

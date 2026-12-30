@@ -28,6 +28,8 @@ export interface MirroredMember {
   )[];
   /** Whether what AWS holds there (`undefined` when absent) is what the template makes it. */
   readonly holdsDeclared: (live: unknown) => boolean;
+  /** The deploy removed the value, so the record keeps no earlier copy whatever AWS holds. */
+  readonly removed?: boolean;
 }
 
 export interface ResourceProvider {
@@ -222,6 +224,12 @@ export interface ResourceProvider {
     resourceType: string,
     names: ReadonlySet<string>
   ): Promise<ReadonlySet<string>>;
+
+  /**
+   * The status keeping a just created resource from being ready, `undefined` once it is: what
+   * `create()` waits for, asked of a copy whose create was cut off.
+   */
+  createPendingStatus?(physicalId: string, resourceType: string): Promise<string | undefined>;
 
   /**
    * 'different' deletes the journaled resource: answer it only on AWS evidence (not differing id

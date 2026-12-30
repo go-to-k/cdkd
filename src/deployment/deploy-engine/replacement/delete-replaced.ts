@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../../same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   projectCleanupTarget,
@@ -176,7 +177,7 @@ export async function deleteReplacedAfterCreate(
       ...replacementDeleteContext(deps, updateReplacePolicy),
     };
     const sendDelete = (): Promise<void | ResourceDeleteResult> =>
-      deleteProvider.delete(
+      leavingSharedIds(deleteProvider, currentResource).delete(
         logicalId,
         currentResource.physicalId,
         oldResourceType,

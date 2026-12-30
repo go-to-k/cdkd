@@ -86,6 +86,7 @@ const KEPT_ON_CLASS = new Set([
   'holderCreatedAt',
   'resourceIdentity',
   'buildDefinitionString',
+  'definitionJson',
   'fetchDefinitionFromS3',
 ]);
 

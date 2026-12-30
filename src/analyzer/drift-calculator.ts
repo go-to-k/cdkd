@@ -13,6 +13,7 @@ import { stripArrayElementMembers } from './drift-array-element-members.js';
 import {
   sameScalarTextAt,
   scalarChildNode as childNode,
+  scalarItemNode,
   type ScalarNode,
   type ScalarNodeTree,
 } from './drift-scalar-text.js';
@@ -30,6 +31,13 @@ import {
   isOmittedVersionDefault,
   isVerbatimStatementPath,
 } from './drift-verbatim-paths.js';
+
+// Bucket strings (including nested filters and tag values) never carry JSON documents.
+const LITERAL_STRING_TYPES = new Set([
+  'AWS::S3::Bucket',
+  'AWS::S3Express::DirectoryBucket',
+  'AWS::S3Outposts::Bucket',
+]);
 
 export interface PropertyDrift {
   path: string;
@@ -132,7 +140,8 @@ export function calculateResourceDrift(
       ignore,
       union,
       unionPaths,
-      childNode(options?.sentScalarTypes, key)
+      childNode(options?.sentScalarTypes, key),
+      LITERAL_STRING_TYPES.has(options?.resourceType ?? '') ? Object.is : undefined
     );
   }
   return drifts;
@@ -170,6 +179,7 @@ function diffAt(
   unionWalkObjects: boolean,
   unionWalkPaths: readonly string[],
   scalarNode: ScalarNode,
+  stringLeafEqual: ((a: string, b: string) => boolean) | undefined,
   shadow?: { readonly state: unknown; readonly aws: unknown }
 ): void {
   // JSON form so a readback `Date` equals the baseline's ISO string; pushed values stay the
@@ -180,12 +190,12 @@ function diffAt(
     stateForm = asStatementList(stateForm, awsForm);
     awsForm = asStatementList(awsForm, stateForm);
   }
-  if (deepEqual(stateForm, awsForm, undefined, scalarNode)) return;
+  if (deepEqual(stateForm, awsForm, stringLeafEqual, scalarNode)) return;
   if (
     !unionWalkObjects &&
     Array.isArray(stateForm) &&
     Array.isArray(awsForm) &&
-    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), undefined, scalarNode)
+    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), stringLeafEqual, scalarNode)
   ) {
     return;
   }
@@ -229,6 +239,7 @@ function diffAt(
         unionWalkObjects,
         unionWalkPaths,
         childNode(scalarNode, key),
+        stringLeafEqual,
         shadow === undefined ? undefined : childShadow(shadow, key)
       );
     }
@@ -319,7 +330,7 @@ function deepEqual(
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b)) return false;
     if (a.length !== b.length) return false;
-    const items = childNode(scalarNode, '[]');
+    const items = scalarItemNode(scalarNode);
     return a.every((v, i) => deepEqual(v, b[i], stringLeafEqual, items));
   }
 

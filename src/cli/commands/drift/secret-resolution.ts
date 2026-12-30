@@ -17,7 +17,11 @@ import {
   regionLessSecretName,
   classifyRecordedSecretRegion,
 } from '../../../deployment/secret-region-classification.js';
-import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
+import {
+  recordedReferenceRegions,
+  referenceProvenanceOf,
+} from '../../../deployment/reference-provenance-record.js';
+import { pointerTo, trimsOfLeaf } from '../../../deployment/trimmed-references.js';
 import {
   type ProducerRegionEvidence,
   inheritProducerRegions,
@@ -376,6 +380,8 @@ export async function resolveStateSecretExpressions(
     consumerRegion: string;
     producerRegions: ProducerRegionEvidence;
     record?: unknown;
+    /** `props` is the observed baseline of `record`, not its `properties`. */
+    observed?: boolean;
   }
 ): Promise<Record<string, unknown>> {
   if (!containsDynamicReference(props)) return props;
@@ -388,7 +394,8 @@ export async function resolveStateSecretExpressions(
     resources: {},
     recordedSecretValues: secrets,
   };
-  const walk = async (v: unknown, path: string): Promise<unknown> => {
+  const provenance = referenceProvenanceOf(options.record);
+  const walk = async (v: unknown, path: string, pointer: string): Promise<unknown> => {
     if (typeof v === 'string') {
       if (!mentionsDynamicReference(v)) return v;
       refuseUnprovenDriftSecret(
@@ -399,6 +406,7 @@ export async function resolveStateSecretExpressions(
         producerRegions,
         recordedRegions
       );
+      const trims = trimsOfLeaf(provenance, v, pointer, recordedProperties);
       const resolved = await resolveDriftLeafByRegion(
         v,
         path,
@@ -406,7 +414,7 @@ export async function resolveStateSecretExpressions(
         consumerRegion,
         producerRegions.regions,
         resolvers,
-        ctx,
+        trims === undefined ? ctx : { ...ctx, referenceTrims: trims },
         recordedRegions
       );
       // Report only tokens present in the input: resolved plaintext can itself look like a token.
@@ -427,7 +435,7 @@ export async function resolveStateSecretExpressions(
     if (Array.isArray(v)) {
       const out: unknown[] = new Array(v.length) as unknown[];
       for (let i = 0; i < v.length; i++) {
-        out[i] = await walk(v[i], path === '' ? String(i) : `${path}.${i}`);
+        out[i] = await walk(v[i], path === '' ? String(i) : `${path}.${i}`, pointerTo(pointer, i));
       }
       return out;
     }
@@ -436,11 +444,15 @@ export async function resolveStateSecretExpressions(
       // dropped.
       const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const [k, val] of Object.entries(v)) {
-        out[k] = await walk(val, path === '' ? k : `${path}.${k}`);
+        out[k] = await walk(val, path === '' ? k : `${path}.${k}`, pointerTo(pointer, k));
       }
       return out;
     }
     return v;
   };
-  return (await walk(props, '')) as Record<string, unknown>;
+  return (await walk(
+    props,
+    '',
+    options.observed ? '/observedProperties' : '/properties'
+  )) as Record<string, unknown>;
 }

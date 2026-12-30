@@ -191,9 +191,10 @@ human report before throwing, so that report is the only output for it.
 `drift unknown` (unsupported) resource: a type no provider reads back, a type
 Cloud Control has no READ handler for (whether the fallback signals that by
 returning nothing or by throwing `UnsupportedActionException`), and a
-deny-listed type. It also covers seven of the causes in the
+deny-listed type. It also covers eight of the causes in the
 [table above](cli-drift-not-compared.md#why-a-resource-was-not-compared): a
 resource cdkd `refused` to compare, one whose read or comparison `readFailed`,
+one AWS returned without a property its type requires (`incompleteRead`),
 one cdkd stopped reading after repeated read failures (`readAborted`),
 one whose baseline an import refused (`baselineRefused`), one whose baseline
 holds a mask cdkd could not certify (`uncertifiedBaseline`), a state row that
@@ -273,7 +274,9 @@ re-read that cannot compare the resource (not compared, no reader, deleted,
 or a thrown stack read) is a `not verified` warning, not a failure, unless the
 revert withheld a member of it: that counts as `withheld by cdkd`. A key the
 provider reported narrowing (#1644) is not verified, since its answer is the
-value AWS applied. The re-read writes nothing.
+value AWS applied. A property the revert removed again instead of sending its
+recorded value (`revert-resend-removal.ts`) that still differs has its own
+message and count, and also exits `2`. The re-read writes nothing.
 
 The same re-read also compares the paths the revert did NOT target
 (go-to-k/cdkd#8616). A revert re-sends the provider's whole read-back, so a
@@ -492,7 +495,8 @@ from the baseline [`cdkd import`](import.md) captures for each resource it
 adopts, from `cdkd drift --accept` on a record that has one, or from the
 narrowing `--revert` records when a provider reports it delivered something
 other than what it was sent — it rewrites the decrypted value AWS returns back
-onto the `{{resolve:...}}` reference the record holds, **by position**. Where
+onto the `{{resolve:...}}` reference the record holds, **by position**, or for a list with no
+identity field by what each item declares. Where
 the readback and the record cannot be lined up at a reference-bearing position,
 cdkd has no way to tell a resolved secret from an ordinary literal, so it
 writes `***` there instead of the value AWS reported. Shapes that reach it:
@@ -501,8 +505,13 @@ writes `***` there instead of the value AWS reported. Shapes that reach it:
   level, a scalar returned as a container);
 - AWS normalised an identity field, so a list element lost its counterpart —
   `Name: 'db'` echoed back as `'DB'`, or a name expanded to an ARN;
-- a list with no identity field that AWS reordered, or in which it normalised
-  one of the neighbouring literal values;
+- a list with no identity field whose items cdkd cannot match by what they
+  declare: each item of the template must fit exactly one item AWS returned, in
+  any order and beside any member AWS adds. Items that differ only in their
+  secrets, or a neighbouring literal value that AWS normalised or someone
+  changed, leave the list unmatched;
+- a text the template does not declare, in an item of such a matched list: it can
+  be a secret from before a rotation;
 - the record's properties hold a raw `Fn::Join` / `Fn::Sub` **object** where the
   readback holds a string, which is what `cdkd import` writes when a reference
   names a resource outside the imported set (it warns when it does).
@@ -547,11 +556,18 @@ start of every deploy, the **automatic refresh** also looks at each resource
 whose baseline holds such a mask. It resolves the secret references in that
 resource's own recorded properties, reads the resource back, and replaces a
 mask with the reference when the value AWS holds there is exactly what the
-reference resolves to. It leaves the baseline alone when:
+reference resolves to. Masked text that is no secret comes back too: a literal
+the template spells in that item, where AWS returns it unchanged. Of what only AWS
+sets, member names, empty values and booleans come back, and only when AWS holds the
+current value of each secret of the resource and state does not name a removed or
+derived secret in that property; the deploy then warns, since a change made there
+while it was masked cannot be told. Any other text or number only AWS sets stays
+masked, since it can be a secret from before a rotation. It leaves the baseline
+alone when:
 
 - any of those references fails to resolve, or two of them resolve to the same
   value;
-- the resource no longer reads back as its baseline records — something else
+- the resource no longer reads back as the unmasked part of its baseline records — something else
   about it changed, and replacing the baseline would hide that drift.
 
 Every position that is not masked stays as it was, so a re-capture never takes
@@ -560,8 +576,8 @@ keeps its mask and keeps reporting as not compared — most often a secret that
 was **rotated** after the resource was last deployed, since AWS still holds the
 old value and the reference now resolves to the new one. A deploy that creates
 or updates the resource captures the whole baseline again, which clears that
-case too. `cdkd state refresh-observed` resolves nothing, so it writes the
-masks back.
+case too. `cdkd state refresh-observed` resolves nothing, so it clears a mask
+only in a list whose items it can match, and writes the others back.
 
 The last shape in the list — a record whose properties hold a raw `Fn::Join` /
 `Fn::Sub` **object** — has a second consequence of its own: when such a record
@@ -709,6 +725,15 @@ when the template omits it (go-to-k/cdkd#7212): AWS computes it from
 undeclared `StartTime` is dropped from both sides and from the revert's send
 bag (the snapshot the revert overlays included); a declared one stays
 compared.
+
+The echo can also sit in another property (`MIRRORED_TOP_LEVEL_VALUES`,
+go-to-k/cdkd#9684): a user pool's `EmailVerificationSubject` reads back in
+`VerificationMessageTemplate` too, and a DMS endpoint's `ServerName` in
+`MongoDbSettings`. Where the template declares the top-level property and not
+the member, the member is dropped the same way, and the top-level property
+carries any drift; where it declares the member alone, the top-level value is
+the one dropped. A side that holds the member without its top-level value,
+which AWS never returns, is an older record's stale copy and drops it too.
 
 `--revert` on a Cloud Control routed record sends the template's value at
 every write-only position (`revertWriteOnlyResendNames` /
@@ -883,6 +908,15 @@ leaves out a top-level property. Afterwards cdkd reads the resource again. If AW
 changed a member that was left out, or the read fails, the resource counts as
 failed and the error names the member. The other reverted values are applied by
 then. Run `cdkd drift` to see what is left.
+
+A service can also read back a list entry or an object that lacks a member its
+resource schema requires, and Cloud Control then refuses every update
+([#9628](https://github.com/go-to-k/cdkd/issues/9628)). cdkd sends the revert
+once more with the template's value of that top-level property, as a deploy does.
+This runs only when the baseline and the template hold the same value there, apart
+from what AWS refused, only for a member AWS does read back, and never for a value the record keeps as a mask or a dynamic reference.
+Afterwards cdkd reads the resource again, and counts it as failed if AWS no
+longer holds the baseline there.
 
 ### Tags a revert preserves
 

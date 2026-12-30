@@ -48,18 +48,23 @@ export class EcsBluegreenStack extends cdk.Stack {
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
     });
 
-    const blueTg = new elbv2.ApplicationTargetGroup(this, 'BlueTg', {
-      vpc,
-      port: 80,
-      protocol: elbv2.ApplicationProtocol.HTTP,
-      targetType: elbv2.TargetType.IP,
-    });
+    // Phase 1d: the service goes back to rolling, and everything only blue/green needs goes.
+    // ECS shifts production to the green group on create and accepts only the serving group after that.
+    const rolling = process.env.CDKD_TEST_9756 === 'rolling';
     const greenTg = new elbv2.ApplicationTargetGroup(this, 'GreenTg', {
       vpc,
       port: 80,
       protocol: elbv2.ApplicationProtocol.HTTP,
       targetType: elbv2.TargetType.IP,
     });
+    const mainTg = rolling
+      ? greenTg
+      : new elbv2.ApplicationTargetGroup(this, 'BlueTg', {
+          vpc,
+          port: 80,
+          protocol: elbv2.ApplicationProtocol.HTTP,
+          targetType: elbv2.TargetType.IP,
+        });
 
     const listener = alb.addListener('Http', {
       port: 80,
@@ -74,8 +79,47 @@ export class EcsBluegreenStack extends cdk.Stack {
       listener,
       priority: 10,
       conditions: [elbv2.ListenerCondition.pathPatterns(['/*'])],
-      action: elbv2.ListenerAction.forward([blueTg]),
+      action: elbv2.ListenerAction.forward([mainTg]),
     });
+    const service = new ecs.FargateService(this, 'Svc', {
+      cluster,
+      taskDefinition,
+      desiredCount: 0,
+      assignPublicIp: true,
+      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+    });
+
+    const cfnService = service.node.defaultChild as ecs.CfnService;
+    service.node.addDependency(prodRule);
+    if (rolling) {
+      cfnService.addPropertyOverride('DeploymentConfiguration', {
+        MaximumPercent: 200,
+        MinimumHealthyPercent: 100,
+      });
+      cfnService.addPropertyOverride('LoadBalancers', [
+        { ContainerName: 'App', ContainerPort: 80, TargetGroupArn: mainTg.targetGroupArn },
+      ]);
+    } else {
+      this.addBlueGreen(listener, service, mainTg, greenTg, prodRule);
+    }
+
+    this.addRemovalKeep7538(vpc, cluster, taskDefinition, listener);
+
+    new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
+    new cdk.CfnOutput(this, 'ServiceName', { value: service.serviceName });
+    new cdk.CfnOutput(this, 'GreenTgArn', { value: greenTg.targetGroupArn });
+    new cdk.CfnOutput(this, 'TaskRoleArn', { value: taskDefinition.taskRole.roleArn });
+    new cdk.CfnOutput(this, 'ProdRuleArn', { value: prodRule.listenerRuleArn });
+    new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
+  }
+
+  private addBlueGreen(
+    listener: elbv2.ApplicationListener,
+    service: ecs.FargateService,
+    blueTg: elbv2.ApplicationTargetGroup,
+    greenTg: elbv2.ApplicationTargetGroup,
+    prodRule: elbv2.ApplicationListenerRule
+  ): void {
     const testRule = new elbv2.ApplicationListenerRule(this, 'TestRule', {
       listener,
       priority: 5,
@@ -90,14 +134,6 @@ export class EcsBluegreenStack extends cdk.Stack {
           'AmazonECSInfrastructureRolePolicyForLoadBalancers'
         ),
       ],
-    });
-
-    const service = new ecs.FargateService(this, 'Svc', {
-      cluster,
-      taskDefinition,
-      desiredCount: 0,
-      assignPublicIp: true,
-      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
     });
 
     // HookDetails is deliberately a JSON string, not an object.
@@ -116,7 +152,7 @@ export class EcsBluegreenStack extends cdk.Stack {
     const cfnService = service.node.defaultChild as ecs.CfnService;
     cfnService.addPropertyOverride('DeploymentConfiguration', {
       Strategy: 'BLUE_GREEN',
-      BakeTimeInMinutes: 0,
+      BakeTimeInMinutes: 1,
       MaximumPercent: 200,
       MinimumHealthyPercent: 100,
       LifecycleHooks: [
@@ -143,19 +179,11 @@ export class EcsBluegreenStack extends cdk.Stack {
         },
       },
     ]);
-    service.node.addDependency(prodRule, testRule, infraRole);
+    service.node.addDependency(testRule, infraRole);
 
-    this.addRemovalKeep7538(vpc, cluster, taskDefinition, listener);
-
-    new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
-    new cdk.CfnOutput(this, 'ServiceName', { value: service.serviceName });
     new cdk.CfnOutput(this, 'BlueTgArn', { value: blueTg.targetGroupArn });
-    new cdk.CfnOutput(this, 'TaskRoleArn', { value: taskDefinition.taskRole.roleArn });
-    new cdk.CfnOutput(this, 'GreenTgArn', { value: greenTg.targetGroupArn });
-    new cdk.CfnOutput(this, 'ProdRuleArn', { value: prodRule.listenerRuleArn });
     new cdk.CfnOutput(this, 'TestRuleArn', { value: testRule.listenerRuleArn });
     new cdk.CfnOutput(this, 'InfraRoleArn', { value: infraRole.roleArn });
-    new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
   }
 
   private addRemovalKeep7538(

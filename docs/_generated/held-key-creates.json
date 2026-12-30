@@ -1,9 +1,9 @@
 {
   "counts": {
-    "refuses": 89,
-    "adopts-same-id": 23,
+    "refuses": 81,
+    "adopts-same-id": 29,
     "upserts-other-id": 7,
-    "unique": 37
+    "unique": 39
   },
   "rows": [
     {
@@ -39,7 +39,7 @@
     {
       "type": "AWS::ApiGateway::Method",
       "verdict": "refuses",
-      "create": "PutMethod answers ConflictException for a method the resource has",
+      "create": "PutMethod answers ConflictException for a method the resource has (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -53,7 +53,7 @@
     {
       "type": "AWS::ApiGateway::Resource",
       "verdict": "refuses",
-      "create": "CreateResource answers ConflictException for a path part the parent has",
+      "create": "CreateResource answers ConflictException for a path part the parent has (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -77,7 +77,7 @@
     {
       "type": "AWS::ApiGateway::Stage",
       "verdict": "refuses",
-      "create": "CreateStage: a key its parent already holds is refused (conflict)",
+      "create": "CreateStage: a key its parent already holds is refused (conflict) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -119,7 +119,7 @@
     {
       "type": "AWS::ApiGatewayV2::Route",
       "verdict": "refuses",
-      "create": "CreateRoute: a key its parent already holds is refused (conflict) (route key)",
+      "create": "CreateRoute: a key its parent already holds is refused (conflict) (route key) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -129,7 +129,7 @@
     {
       "type": "AWS::ApiGatewayV2::Stage",
       "verdict": "refuses",
-      "create": "CreateStage: a key its parent already holds is refused (conflict)",
+      "create": "CreateStage: a key its parent already holds is refused (conflict) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -159,7 +159,7 @@
     {
       "type": "AWS::AppSync::DataSource",
       "verdict": "refuses",
-      "create": "CreateDataSource: a key its parent already holds is refused (conflict) (name)",
+      "create": "CreateDataSource: a key its parent already holds is refused (conflict) (name) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -191,7 +191,7 @@
     {
       "type": "AWS::AppSync::Resolver",
       "verdict": "refuses",
-      "create": "CreateResolver: a key its parent already holds is refused (conflict) (type and field)",
+      "create": "CreateResolver: a key its parent already holds is refused (conflict) (type and field) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -201,7 +201,7 @@
     {
       "type": "AWS::AutoScaling::AutoScalingGroup",
       "verdict": "refuses",
-      "create": "CreateAutoScalingGroup: a taken name is refused (already-exists)",
+      "create": "CreateAutoScalingGroup: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -232,7 +232,7 @@
     {
       "type": "AWS::BedrockAgentCore::Evaluator",
       "verdict": "refuses",
-      "create": "CreateEvaluator: a taken name is refused (already-exists) (ConflictException, SDK model)",
+      "create": "CreateEvaluator: a taken name is refused (already-exists) (ConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -242,7 +242,7 @@
     {
       "type": "AWS::BedrockAgentCore::Runtime",
       "verdict": "refuses",
-      "create": "CreateAgentRuntime: a taken name is refused (ConflictException); a template-declared ClientToken reused inside the service idempotency window is answered with the runtime it made, as CloudFormation sends it too",
+      "create": "CreateAgentRuntime: a taken name is refused (ConflictException); a template-declared ClientToken reused inside the service idempotency window is answered with the runtime it made, as CloudFormation sends it too (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -253,7 +253,7 @@
     {
       "type": "AWS::Budgets::Budget",
       "verdict": "refuses",
-      "create": "CreateBudget: a taken name is refused (already-exists) (DuplicateRecordException)",
+      "create": "CreateBudget: a taken name is refused (already-exists) (DuplicateRecordException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -335,7 +335,7 @@
     {
       "type": "AWS::CloudFront::OriginAccessControl",
       "verdict": "refuses",
-      "create": "CreateOriginAccessControl: a taken name is refused (already-exists)",
+      "create": "CreateOriginAccessControl: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -345,7 +345,7 @@
     {
       "type": "AWS::CloudTrail::Trail",
       "verdict": "refuses",
-      "create": "CreateTrail: a taken name is refused (already-exists)",
+      "create": "CreateTrail: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -379,7 +379,7 @@
     {
       "type": "AWS::CodeBuild::Project",
       "verdict": "refuses",
-      "create": "CreateProject: a taken name is refused (already-exists)",
+      "create": "CreateProject: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -391,7 +391,7 @@
     {
       "type": "AWS::CodeCommit::Repository",
       "verdict": "refuses",
-      "create": "CreateRepository: a taken name is refused (already-exists)",
+      "create": "CreateRepository: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -438,7 +438,7 @@
     {
       "type": "AWS::DocDB::DBCluster",
       "verdict": "refuses",
-      "create": "CreateDBCluster: a taken name is refused (already-exists)",
+      "create": "CreateDBCluster: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -451,7 +451,7 @@
     {
       "type": "AWS::DocDB::DBInstance",
       "verdict": "refuses",
-      "create": "CreateDBInstance: a taken name is refused (already-exists)",
+      "create": "CreateDBInstance: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -461,7 +461,7 @@
     {
       "type": "AWS::DocDB::DBSubnetGroup",
       "verdict": "refuses",
-      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
+      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -471,7 +471,7 @@
     {
       "type": "AWS::DynamoDB::GlobalTable",
       "verdict": "refuses",
-      "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException)",
+      "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -495,7 +495,7 @@
     {
       "type": "AWS::DynamoDB::Table",
       "verdict": "refuses",
-      "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException)",
+      "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -571,20 +571,20 @@
     },
     {
       "type": "AWS::EC2::NetworkAclEntry",
-      "verdict": "refuses",
-      "create": "CreateNetworkAclEntry refuses a rule number the ACL has",
-      "guard": "",
-      "outside": "",
+      "verdict": "adopts-same-id",
+      "create": "CreateNetworkAclEntry succeeds on an identical entry; it refuses a rule number holding another one (measured)",
+      "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
+      "outside": "cfn-adopts: an identical entry is taken over under both: an index shift updates (measured, #9709)",
       "sends": [
         "CreateNetworkAclEntryCommand"
       ]
     },
     {
       "type": "AWS::EC2::Route",
-      "verdict": "refuses",
-      "create": "CreateRoute answers RouteAlreadyExists",
-      "guard": "",
-      "outside": "",
+      "verdict": "adopts-same-id",
+      "create": "CreateRoute succeeds on an identical route; RouteAlreadyExists only for another target (measured)",
+      "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
+      "outside": "cfn-refuses: an identical route outside the stack refuses with AlreadyExists (measured, #9709)",
       "sends": [
         "CreateRouteCommand"
       ]
@@ -602,7 +602,7 @@
     {
       "type": "AWS::EC2::SecurityGroup",
       "verdict": "refuses",
-      "create": "CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id",
+      "create": "CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -620,13 +620,15 @@
       "guard": "#4492: its delete leaves a rule a surviving record of the stack holds",
       "outside": "cfn-refuses: a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492)",
       "sends": [
-        "AuthorizeSecurityGroupIngressCommand"
+        "AuthorizeSecurityGroupIngressCommand",
+        "UpdateSecurityGroupRuleDescriptionsEgressCommand",
+        "UpdateSecurityGroupRuleDescriptionsIngressCommand"
       ]
     },
     {
       "type": "AWS::EC2::Subnet",
       "verdict": "refuses",
-      "create": "CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict)",
+      "create": "CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -647,10 +649,10 @@
     },
     {
       "type": "AWS::EC2::SubnetRouteTableAssociation",
-      "verdict": "refuses",
-      "create": "AssociateRouteTable answers Resource.AlreadyAssociated",
-      "guard": "",
-      "outside": "",
+      "verdict": "adopts-same-id",
+      "create": "AssociateRouteTable hands back the association of the same subnet and table; Resource.AlreadyAssociated only for another table (measured)",
+      "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
+      "outside": "cfn-adopts: an identical association is taken over under both: a renamed construct keeps its id (measured, #9709)",
       "sends": [
         "AssociateRouteTableCommand"
       ]
@@ -658,7 +660,7 @@
     {
       "type": "AWS::EC2::TransitGatewayMeteringPolicy",
       "verdict": "refuses",
-      "create": "CreateTransitGatewayMeteringPolicy: a transit gateway that has a policy is refused (MeteringPolicyLimitExceeded, measured)",
+      "create": "CreateTransitGatewayMeteringPolicy: a transit gateway that has a policy is refused (MeteringPolicyLimitExceeded) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -711,7 +713,7 @@
     {
       "type": "AWS::ECR::Repository",
       "verdict": "refuses",
-      "create": "CreateRepository: a taken name is refused (already-exists)",
+      "create": "CreateRepository: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -779,7 +781,7 @@
     {
       "type": "AWS::EFS::MountTarget",
       "verdict": "refuses",
-      "create": "CreateMountTarget answers MountTargetConflict for an AZ the file system has one in",
+      "create": "CreateMountTarget answers MountTargetConflict for an AZ the file system has one in (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -789,7 +791,7 @@
     {
       "type": "AWS::ElastiCache::CacheCluster",
       "verdict": "refuses",
-      "create": "CreateCacheCluster: a taken name is refused (already-exists)",
+      "create": "CreateCacheCluster: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -799,7 +801,7 @@
     {
       "type": "AWS::ElastiCache::SubnetGroup",
       "verdict": "refuses",
-      "create": "CreateCacheSubnetGroup: a taken name is refused (already-exists)",
+      "create": "CreateCacheSubnetGroup: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -870,7 +872,7 @@
     {
       "type": "AWS::EMR::InstanceFleetConfig",
       "verdict": "refuses",
-      "create": "AddInstanceFleet refuses a second fleet of a type",
+      "create": "AddInstanceFleet refuses a second fleet of a type (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -879,8 +881,8 @@
     },
     {
       "type": "AWS::EMR::InstanceGroupConfig",
-      "verdict": "refuses",
-      "create": "AddInstanceGroups refuses a second MASTER / CORE group; a TASK group is new each time",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create: a second identical TASK group is added (measured); a second MASTER / CORE group is refused",
       "guard": "",
       "outside": "",
       "sends": [
@@ -891,7 +893,7 @@
     {
       "type": "AWS::Events::Archive",
       "verdict": "refuses",
-      "create": "CreateArchive: a taken name is refused (already-exists)",
+      "create": "CreateArchive: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -902,7 +904,7 @@
     {
       "type": "AWS::Events::EventBus",
       "verdict": "refuses",
-      "create": "CreateEventBus: a taken name is refused (already-exists)",
+      "create": "CreateEventBus: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -966,7 +968,7 @@
     {
       "type": "AWS::GameLift::GameServerGroup",
       "verdict": "refuses",
-      "create": "CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException)",
+      "create": "CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -977,7 +979,7 @@
     {
       "type": "AWS::Glue::Connection",
       "verdict": "refuses",
-      "create": "CreateConnection: a taken name is refused (already-exists)",
+      "create": "CreateConnection: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -987,7 +989,7 @@
     {
       "type": "AWS::Glue::Crawler",
       "verdict": "refuses",
-      "create": "CreateCrawler: a taken name is refused (already-exists)",
+      "create": "CreateCrawler: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -997,7 +999,7 @@
     {
       "type": "AWS::Glue::Database",
       "verdict": "refuses",
-      "create": "CreateDatabase: a taken name is refused (already-exists)",
+      "create": "CreateDatabase: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1006,10 +1008,10 @@
     },
     {
       "type": "AWS::Glue::Job",
-      "verdict": "refuses",
-      "create": "CreateJob: a taken name is refused (already-exists)",
-      "guard": "",
-      "outside": "",
+      "verdict": "adopts-same-id",
+      "create": "CreateJob succeeds on an identical job of that name; AlreadyExistsException only for a differing one (measured)",
+      "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
+      "outside": "cfn-refuses: a job of that name outside the stack refuses with AlreadyExists (measured, #9709)",
       "sends": [
         "CreateJobCommand"
       ]
@@ -1017,7 +1019,7 @@
     {
       "type": "AWS::Glue::SecurityConfiguration",
       "verdict": "refuses",
-      "create": "CreateSecurityConfiguration: a taken name is refused (already-exists)",
+      "create": "CreateSecurityConfiguration: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1027,7 +1029,7 @@
     {
       "type": "AWS::Glue::Table",
       "verdict": "refuses",
-      "create": "CreateTable: a taken name is refused (already-exists)",
+      "create": "CreateTable: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1036,10 +1038,10 @@
     },
     {
       "type": "AWS::Glue::Trigger",
-      "verdict": "refuses",
-      "create": "CreateTrigger: a taken name is refused (already-exists)",
-      "guard": "",
-      "outside": "",
+      "verdict": "adopts-same-id",
+      "create": "CreateTrigger succeeds on an identical trigger of that name; AlreadyExistsException only for a differing one (measured)",
+      "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
+      "outside": "cfn-refuses: a trigger of that name outside the stack refuses with AlreadyExists (measured, #9709)",
       "sends": [
         "CreateTriggerCommand"
       ]
@@ -1047,7 +1049,7 @@
     {
       "type": "AWS::Glue::Workflow",
       "verdict": "refuses",
-      "create": "CreateWorkflow: a taken name is refused (already-exists)",
+      "create": "CreateWorkflow: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1069,7 +1071,7 @@
     {
       "type": "AWS::IAM::Group",
       "verdict": "refuses",
-      "create": "CreateGroup: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "create": "CreateGroup: a taken name is refused (already-exists) (EntityAlreadyExists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1084,7 +1086,7 @@
     {
       "type": "AWS::IAM::InstanceProfile",
       "verdict": "refuses",
-      "create": "CreateInstanceProfile: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "create": "CreateInstanceProfile: a taken name is refused (already-exists) (EntityAlreadyExists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1097,7 +1099,7 @@
     {
       "type": "AWS::IAM::ManagedPolicy",
       "verdict": "refuses",
-      "create": "CreatePolicy: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "create": "CreatePolicy: a taken name is refused (already-exists) (EntityAlreadyExists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1130,7 +1132,7 @@
     {
       "type": "AWS::IAM::Role",
       "verdict": "refuses",
-      "create": "CreateRole: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "create": "CreateRole: a taken name is refused (already-exists) (EntityAlreadyExists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1145,7 +1147,7 @@
     {
       "type": "AWS::IAM::User",
       "verdict": "refuses",
-      "create": "CreateUser: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "create": "CreateUser: a taken name is refused (already-exists) (EntityAlreadyExists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1177,7 +1179,7 @@
     {
       "type": "AWS::Kinesis::Stream",
       "verdict": "refuses",
-      "create": "CreateStream: a taken name is refused (already-exists) (ResourceInUseException)",
+      "create": "CreateStream: a taken name is refused (already-exists) (ResourceInUseException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1191,7 +1193,7 @@
     {
       "type": "AWS::Kinesis::StreamConsumer",
       "verdict": "refuses",
-      "create": "RegisterStreamConsumer: a taken name is refused (already-exists) (ResourceInUseException)",
+      "create": "RegisterStreamConsumer: a taken name is refused (already-exists) (ResourceInUseException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1201,7 +1203,7 @@
     {
       "type": "AWS::KinesisFirehose::DeliveryStream",
       "verdict": "refuses",
-      "create": "CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException)",
+      "create": "CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1211,7 +1213,7 @@
     {
       "type": "AWS::KMS::Alias",
       "verdict": "refuses",
-      "create": "CreateAlias: a taken name is refused (already-exists)",
+      "create": "CreateAlias: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1253,7 +1255,7 @@
     {
       "type": "AWS::Lambda::EventSourceMapping",
       "verdict": "refuses",
-      "create": "an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException)",
+      "create": "an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1263,7 +1265,7 @@
     {
       "type": "AWS::Lambda::Function",
       "verdict": "refuses",
-      "create": "CreateFunction: a taken name is refused (already-exists) (ResourceConflictException)",
+      "create": "CreateFunction: a taken name is refused (already-exists) (ResourceConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1288,7 +1290,7 @@
     {
       "type": "AWS::Lambda::MicrovmImage",
       "verdict": "refuses",
-      "create": "CreateMicrovmImage: a taken name is refused (already-exists) (ConflictException, SDK model)",
+      "create": "CreateMicrovmImage: a taken name is refused (already-exists) (ConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1298,7 +1300,7 @@
     {
       "type": "AWS::Lambda::NetworkConnector",
       "verdict": "refuses",
-      "create": "CreateNetworkConnector: a taken name is refused (already-exists) (conflict)",
+      "create": "CreateNetworkConnector: a taken name is refused (already-exists) (conflict) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1318,7 +1320,7 @@
     {
       "type": "AWS::Lambda::Url",
       "verdict": "refuses",
-      "create": "CreateFunctionUrlConfig refuses a function that has one (ResourceConflictException)",
+      "create": "CreateFunctionUrlConfig refuses a function that has one (ResourceConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1328,7 +1330,7 @@
     {
       "type": "AWS::Lambda::WebFunctionEndpoint",
       "verdict": "refuses",
-      "create": "CreateWebFunctionEndpoint: a key its parent already holds is refused (conflict) (ConflictException, SDK model)",
+      "create": "CreateWebFunctionEndpoint: a key its parent already holds is refused (conflict) (ConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1358,10 +1360,10 @@
     },
     {
       "type": "AWS::Logs::Delivery",
-      "verdict": "refuses",
-      "create": "CreateDelivery refuses a source and destination pair that has one (ConflictException)",
-      "guard": "",
-      "outside": "",
+      "verdict": "adopts-same-id",
+      "create": "CreateDelivery hands back the delivery of the same source and destination (measured)",
+      "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
+      "outside": "cfn-refuses: a delivery of that source and destination outside the stack refuses with AlreadyExists (measured, #9709)",
       "sends": [
         "CreateDeliveryCommand"
       ]
@@ -1369,7 +1371,7 @@
     {
       "type": "AWS::Logs::DeliveryDestination",
       "verdict": "refuses",
-      "create": "PutDeliveryDestination would upsert, so cdkd reads the name first and refuses a taken one",
+      "create": "PutDeliveryDestination would upsert, so cdkd reads the name first and refuses a taken one (measured, #9709)",
       "guard": "refuseExisting: its create refuses a name any resource holds",
       "outside": "",
       "sends": [
@@ -1380,7 +1382,7 @@
     {
       "type": "AWS::Logs::DeliverySource",
       "verdict": "refuses",
-      "create": "PutDeliverySource would upsert, so cdkd reads the name first and refuses a taken one",
+      "create": "PutDeliverySource would upsert, so cdkd reads the name first and refuses a taken one (measured, #9709)",
       "guard": "refuseExisting: its create refuses a name any resource holds",
       "outside": "",
       "sends": [
@@ -1405,7 +1407,7 @@
     {
       "type": "AWS::Neptune::DBCluster",
       "verdict": "refuses",
-      "create": "CreateDBCluster: a taken name is refused (already-exists)",
+      "create": "CreateDBCluster: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1420,7 +1422,7 @@
     {
       "type": "AWS::Neptune::DBInstance",
       "verdict": "refuses",
-      "create": "CreateDBInstance: a taken name is refused (already-exists)",
+      "create": "CreateDBInstance: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1430,7 +1432,7 @@
     {
       "type": "AWS::Neptune::DBSubnetGroup",
       "verdict": "refuses",
-      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
+      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1440,7 +1442,7 @@
     {
       "type": "AWS::Pipes::Pipe",
       "verdict": "refuses",
-      "create": "CreatePipe: a taken name is refused (already-exists) (ConflictException)",
+      "create": "CreatePipe: a taken name is refused (already-exists) (ConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1451,7 +1453,7 @@
     {
       "type": "AWS::RDS::DBCluster",
       "verdict": "refuses",
-      "create": "CreateDBCluster: a taken name is refused (already-exists)",
+      "create": "CreateDBCluster: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1472,7 +1474,7 @@
     {
       "type": "AWS::RDS::DBInstance",
       "verdict": "refuses",
-      "create": "CreateDBInstance: a taken name is refused (already-exists)",
+      "create": "CreateDBInstance: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1493,7 +1495,7 @@
     {
       "type": "AWS::RDS::DBProxy",
       "verdict": "refuses",
-      "create": "CreateDBProxy: a taken name is refused (already-exists)",
+      "create": "CreateDBProxy: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1503,7 +1505,7 @@
     {
       "type": "AWS::RDS::DBProxyEndpoint",
       "verdict": "refuses",
-      "create": "CreateDBProxyEndpoint: a taken name is refused (already-exists)",
+      "create": "CreateDBProxyEndpoint: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1513,7 +1515,7 @@
     {
       "type": "AWS::RDS::DBProxyTargetGroup",
       "verdict": "refuses",
-      "create": "RegisterDBProxyTargets refuses a target the proxy has (DBProxyTargetAlreadyRegisteredFault, SDK model); a group declaring no target registers and deregisters nothing",
+      "create": "RegisterDBProxyTargets refuses a target the proxy has (DBProxyTargetAlreadyRegisteredFault, SDK model); a group declaring no target registers and deregisters nothing (not measurable: it takes a database running behind a proxy, whose default group is the only one)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1525,7 +1527,7 @@
     {
       "type": "AWS::RDS::DBSubnetGroup",
       "verdict": "refuses",
-      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
+      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1550,7 +1552,7 @@
     {
       "type": "AWS::Route53::RecordSet",
       "verdict": "refuses",
-      "create": "ChangeResourceRecordSets CREATE refuses a record that exists",
+      "create": "ChangeResourceRecordSets CREATE refuses a record that exists (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1560,7 +1562,7 @@
     {
       "type": "AWS::Route53::RecordSetGroup",
       "verdict": "refuses",
-      "create": "ChangeResourceRecordSets CREATE refuses a record that exists",
+      "create": "ChangeResourceRecordSets CREATE refuses a record that exists (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1604,7 +1606,7 @@
     {
       "type": "AWS::S3::BucketPolicy",
       "verdict": "refuses",
-      "create": "another record holding the bucket policy is refused before PutBucketPolicy",
+      "create": "another record holding the bucket policy is refused before PutBucketPolicy (measured, #9709)",
       "guard": "#6109: its create refuses a bucket whose policy another record holds",
       "outside": "",
       "sends": [
@@ -1615,7 +1617,7 @@
     {
       "type": "AWS::S3Express::DirectoryBucket",
       "verdict": "refuses",
-      "create": "CreateBucket: a taken name is refused (already-exists)",
+      "create": "CreateBucket: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1633,7 +1635,7 @@
     {
       "type": "AWS::S3Tables::Namespace",
       "verdict": "refuses",
-      "create": "CreateNamespace: a key its parent already holds is refused (conflict)",
+      "create": "CreateNamespace: a key its parent already holds is refused (conflict) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1643,7 +1645,7 @@
     {
       "type": "AWS::S3Tables::Table",
       "verdict": "refuses",
-      "create": "CreateTable: a key its parent already holds is refused (conflict)",
+      "create": "CreateTable: a key its parent already holds is refused (conflict) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1654,7 +1656,7 @@
     {
       "type": "AWS::S3Tables::TableBucket",
       "verdict": "refuses",
-      "create": "CreateTableBucket: a taken name is refused (already-exists)",
+      "create": "CreateTableBucket: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1668,7 +1670,7 @@
     {
       "type": "AWS::S3Vectors::VectorBucket",
       "verdict": "refuses",
-      "create": "CreateVectorBucket: a taken name is refused (already-exists)",
+      "create": "CreateVectorBucket: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1679,7 +1681,7 @@
     {
       "type": "AWS::Scheduler::Schedule",
       "verdict": "refuses",
-      "create": "CreateSchedule: a taken name is refused (already-exists) (ConflictException)",
+      "create": "CreateSchedule: a taken name is refused (already-exists) (ConflictException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1689,7 +1691,7 @@
     {
       "type": "AWS::SecretsManager::Secret",
       "verdict": "refuses",
-      "create": "CreateSecret: a taken name is refused (already-exists) (ResourceExistsException)",
+      "create": "CreateSecret: a taken name is refused (already-exists) (ResourceExistsException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1699,7 +1701,7 @@
     {
       "type": "AWS::ServiceDiscovery::HttpNamespace",
       "verdict": "refuses",
-      "create": "CreateHttpNamespace: a taken name is refused (already-exists)",
+      "create": "CreateHttpNamespace: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1709,7 +1711,7 @@
     {
       "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
       "verdict": "refuses",
-      "create": "CreatePrivateDnsNamespace: a taken name is refused (already-exists)",
+      "create": "CreatePrivateDnsNamespace: a taken name is refused (already-exists) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1718,8 +1720,8 @@
     },
     {
       "type": "AWS::ServiceDiscovery::PublicDnsNamespace",
-      "verdict": "refuses",
-      "create": "CreatePublicDnsNamespace: a taken name is refused (already-exists)",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create; a second namespace of one name succeeds (measured)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1729,7 +1731,7 @@
     {
       "type": "AWS::ServiceDiscovery::Service",
       "verdict": "refuses",
-      "create": "CreateService: a taken name is refused (already-exists) in the namespace",
+      "create": "CreateService: a taken name is refused (already-exists) in the namespace (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1795,7 +1797,7 @@
     {
       "type": "AWS::SSM::Document",
       "verdict": "refuses",
-      "create": "CreateDocument answers DocumentAlreadyExists on a taken name",
+      "create": "CreateDocument answers DocumentAlreadyExists on a taken name (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1806,7 +1808,7 @@
     {
       "type": "AWS::SSM::Parameter",
       "verdict": "refuses",
-      "create": "PutParameter with Overwrite false answers ParameterAlreadyExists",
+      "create": "PutParameter with Overwrite false answers ParameterAlreadyExists (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -1826,7 +1828,7 @@
     {
       "type": "AWS::WAFv2::WebACL",
       "verdict": "refuses",
-      "create": "CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException)",
+      "create": "CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException) (measured, #9709)",
       "guard": "",
       "outside": "",
       "sends": [
@@ -4885,22 +4887,6 @@
       "evidence": "DisableStageTransition act on the Pipeline its own create makes (inferred)",
       "writes": [
         "codepipeline:DisableStageTransition"
-      ]
-    },
-    {
-      "type": "AWS::Connect::AnalyticsDashboard",
-      "verdict": "refuses",
-      "evidence": "CreateAnalyticsDashboard answers AlreadyExists for a second dashboard of the same name on the instance; an instance holds many in eu-central-1; us-east-1 has no create-handler capture (measured, #9489)",
-      "writes": [
-        "(no create-handler capture)"
-      ]
-    },
-    {
-      "type": "AWS::Connect::AnalyticsWidget",
-      "verdict": "refuses",
-      "evidence": "CreateAnalyticsWidget answers AlreadyExists for a second widget of the same name on the instance, the held one unchanged; an instance holds many in eu-central-1; us-east-1 has no create-handler capture (measured, #9489)",
-      "writes": [
-        "(no create-handler capture)"
       ]
     },
     {

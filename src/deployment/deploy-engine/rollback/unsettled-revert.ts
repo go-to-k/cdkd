@@ -263,6 +263,9 @@ export async function revertUnsettledFailedUpdates(
       return;
     }
     out.handled.push(index);
+    for (const r of options.cleanup?.leftLiveReaders ?? []) {
+      if (r.revertOf !== undefined && r.logicalId === op.logicalId) r.leavesJournal = true;
+    }
     hooks.onReverted(op.logicalId, marks.names);
   });
   return out;

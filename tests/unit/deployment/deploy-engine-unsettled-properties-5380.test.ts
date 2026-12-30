@@ -82,6 +82,8 @@ async function deploy(opts: {
   hooks?: Record<string, unknown>;
   /** A second deploy on the SAME engine, with this update (per-deploy reset). */
   second?: UpdateFn;
+  /** The rollback journal an earlier failed deploy left. */
+  journal?: unknown;
 }): Promise<Run> {
   const levels = opts.levels ?? [['S']];
   let secondRun = false;
@@ -119,7 +121,7 @@ async function deploy(opts: {
         return 'etag';
       }),
       getStateIfExists: vi.fn(async () => ({ state: opts.state, etag: 'e0' })),
-      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      loadRollbackJournal: vi.fn().mockResolvedValue(opts.journal ?? null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -531,6 +533,37 @@ describe('a failed update records what it left unsettled (go-to-k/cdkd#5380)', (
 });
 
 describe('the next deploy converges an unsettled key (go-to-k/cdkd#5380)', () => {
+  it('hands the update what the earlier failed one sent', async () => {
+    const attempted = { DeliveryStreamName: 'n', [ENC]: { KeyType: 'SENT_AND_FAILED' } };
+    const recorded = streamRecord('n', { unsettledProperties: [ENC] });
+    const run = await deploy({
+      state: stateOf({ ...recorded }),
+      template: {
+        Resources: { S: { Type: TYPE, Properties: { DeliveryStreamName: 'n' } } },
+      } as CloudFormationTemplate,
+      update: async (_id, pid) => ({ physicalId: pid, wasReplaced: false }),
+      journal: {
+        segments: [
+          {
+            timestamp: 1,
+            operations: [],
+            failedOperations: [
+              {
+                logicalId: 'S',
+                changeType: 'UPDATE',
+                resourceType: TYPE,
+                ownUpdateMarked: true,
+                attemptedProperties: attempted,
+                previousState: recorded,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(run.contexts[0]?.sentByFailedUpdates).toEqual([attempted]);
+  });
+
   it('sends the update although the template and the record agree, naming the key', async () => {
     const run = await deploy({
       state: stateOf({ unsettledProperties: [ENC] }),

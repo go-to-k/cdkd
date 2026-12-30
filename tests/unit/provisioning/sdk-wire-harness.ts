@@ -18,7 +18,8 @@ import {
 import {
   NESTED_REMOVALS,
   NESTED_REMOVAL_LEDGER_FILE,
-  nestedRemovalStruct,
+  isCfnRequiredMember,
+  nestedRemovalMember,
   unrecordedNestedRemovalMessage,
 } from './sdk-wire-nested-removals.js';
 import {
@@ -841,7 +842,8 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   expect(await record(create(c.bag)), 'create is not deterministic').toEqual(full);
   expect(await record(update(c.bag, c.bag)), 'update is not deterministic').toEqual(settled);
   const fullWire = (full as { wire: string }).wire;
-  const enums = fixtureOf(c.resourceType).propertyEnums ?? {};
+  const fixture = fixtureOf(c.resourceType);
+  const enums = fixture.propertyEnums ?? {};
 
   const silent: string[] = [];
   const removalThrows: string[] = [];
@@ -913,13 +915,13 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
         !removed.threw &&
         !kept.threw &&
         removed.wire !== kept.wire &&
-        (path.length === 1 || nestedRemovalStruct(path) !== undefined)
+        (path.length === 1 || nestedRemovalMember(path, fixture) !== undefined)
       ) {
         memberResets.push(path);
       }
-      const struct = nestedRemovalStruct(path);
-      if (!removed.threw && !kept.threw && struct !== undefined) {
-        nestedRemovals.push(struct);
+      const member = nestedRemovalMember(path, fixture);
+      if (!removed.threw && !kept.threw && member !== undefined) {
+        if (!isCfnRequiredMember(c.resourceType, path)) nestedRemovals.push(member);
         const sends = emptySendsOfRemoval(
           String(path[path.length - 1]),
           inputsOfOutcome(removed),
@@ -1473,15 +1475,15 @@ export function describeWireCases(cases: TypeCase[]): void {
       ).toEqual([]);
     });
 
-    it('lists in the nested-removal ledger only structs a nested removal still reaches', (ctx) => {
+    it('lists in the nested-removal ledger only members a bag still removes and CloudFormation lets go', (ctx) => {
       if (bagsProbed < t.bags.length) ctx.skip();
       const rows = Object.keys(NESTED_REMOVALS[t.resourceType] ?? {});
       const stale = rows.filter((key) => !nestedSeen.has(key));
       expect(
         stale,
-        `${t.resourceType}: no bag removes a member of these any more; delete their rows from ` +
-          `${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED / MAX_NESTED_REQUIRED_ONLY ` +
-            'for each row carrying that marker'
+        `${t.resourceType}: no bag removes these any more, or CloudFormation requires them; delete ` +
+          `their rows from ${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED for each ` +
+          'unmeasured one'
       ).toEqual([]);
     });
 

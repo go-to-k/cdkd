@@ -236,6 +236,45 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     }
   );
 
+  it.each([undefined, 'cannot be assumed'])(
+    '3: a body the service could not read ends on the first answer (#9604), quoted text: %s',
+    async (quoted) => {
+      const refused = Object.assign(sdk(quoted ?? 'NUMBER_VALUE can not be converted to a String', 400), {
+        name: 'SerializationException',
+      });
+      for (const error of [refused, Object.assign(new Error('Failed to create G'), { cause: refused })]) {
+        expect(await run(() => error, 3, 0)).toMatchObject({ ok: false, calls: 1 });
+      }
+    }
+  );
+
+  it.each([
+    ['InvalidDefinition', "Invalid State Machine Definition: 'MISSING_TRANSITION_TARGET at /StartAt'"],
+    // The definition is quoted, and may spell a wording that is retried.
+    ['InvalidDefinition', "Invalid State Machine Definition: 'cannot be assumed'"],
+    ['InvalidEventPatternException', 'Event pattern is not valid. Reason: Filter is not an object'],
+    ['InvalidDocumentContent', 'Unknown action: aws:nope'],
+  ])('3: a document the service rejects ends on the first answer (#9783): %s, %s', async (name, message) => {
+    const refused = Object.assign(sdk(message, 400), { name });
+    for (const error of [refused, Object.assign(new Error('Failed to create G'), { cause: refused })]) {
+      for (const age of [0, undefined]) {
+        expect(await run(() => error, 3, age)).toMatchObject({ ok: false, calls: 1 });
+      }
+    }
+  });
+
+  it.each([
+    [
+      'AccessDeniedException',
+      'Neither the global service principal states.amazonaws.com, nor the regional one is authorized to assume the provided role.',
+    ],
+    ['ValidationException', "Provided role 'r' cannot be assumed by principal 'events.amazonaws.com'."],
+    ['MalformedPolicyDocumentException', 'Policy contains a statement with one or more invalid principals.'],
+  ])('1: a refusal over the role itself is still retried: %s', async (name, message) => {
+    const refused = Object.assign(sdk(message, 400), { name });
+    expect(await run(() => refused, 3, 0)).toMatchObject({ ok: true });
+  });
+
   it.each(['execution role', 'the bucket does not exist', 'cannot be assumed'])(
     '3: a value the refusal quotes ("%s") does not make a shape refusal retryable (#9056)',
     async (value) => {

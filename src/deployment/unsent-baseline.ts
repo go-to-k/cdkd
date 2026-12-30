@@ -3,7 +3,10 @@
  * difference: the read right after the write may hold a change made outside cdkd.
  */
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
-import { undeclaredEmptyComparedDriftKeys } from '../cli/commands/drift/baseline-keys.js';
+import {
+  recordMirrorSources,
+  undeclaredEmptyComparedDriftKeys,
+} from '../cli/commands/drift/baseline-keys.js';
 import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
 import { elbv2AttributeKeys } from '../provisioning/elbv2-attributes-patch.js';
 import { propertyScrutinies } from '../analyzer/security-changes/scrutiny.js';
@@ -12,8 +15,10 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
-import { withMirroredMembers } from './mirrored-members.js';
+import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
+import { mirroredTopLevelValues, withMirroredMembers } from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
+import { subtreeHasDynamicReference } from './secret-redaction/redact-path.js';
 import {
   type ExpectedBaseline,
   type ExpectedBaselineArgs,
@@ -66,6 +71,22 @@ export function unsentKeys(
     (key) => !hasOwnKey(before, key)
   );
   return new Set([...unsent, ...undeclared]);
+}
+
+/**
+ * `unsent` with what the write itself left out: a key with a secret is recorded by its reference
+ * and sent by its value, so the two never compare as the same.
+ */
+export function withLeftOutKeys(
+  unsent: ReadonlySet<string>,
+  leftOut: readonly string[] | undefined,
+  before: Bag | undefined,
+  after: Bag | undefined
+): Set<string> {
+  const declared = (leftOut ?? []).filter(
+    (key) => hasOwnKey(before ?? {}, key) && hasOwnKey(after ?? {}, key)
+  );
+  return new Set([...unsent, ...declared]);
 }
 
 /** Those of `keys` where the read is not the earlier baseline as it stands. */
@@ -176,10 +197,12 @@ function addsUndeclaredMember(change: PropertyDrift, declared: Bag): boolean {
 /** `Tags` compares as a map whatever its spelling. An AWS service's own tags are not a user's. */
 function addsUndeclaredTag(live: unknown, earlier: unknown, declared: unknown): boolean {
   const [now, was, own] = [tagMap(live), tagMap(earlier), tagMap(declared)];
-  return [...(now ?? [])].some(
-    ([key, value]) =>
-      !isServiceManagedTagKey(key) && own?.has(key) !== true && was?.get(key) !== value
-  );
+  const isOutside = (key: string): boolean =>
+    !isServiceManagedTagKey(key) && own?.has(key) !== true;
+  if ([...(now ?? [])].some(([key, value]) => isOutside(key) && was?.get(key) !== value))
+    return true;
+  const outside = Array.isArray(live) ? live.filter((tag) => isOutside(String(keyOf(tag)))) : [];
+  return !tagFlagsHeld(earlier, outside);
 }
 
 const keyOf = (entry: unknown): unknown => (isBag(entry) ? entry['Key'] : undefined);
@@ -226,9 +249,11 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
   };
   const { read } = args;
   const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
-  const mirrored =
-    (await args.provider.getMirroredMembers?.(resourceType, declared, args.sentFrom ?? [], read)) ??
-    [];
+  const sentFrom = args.sentFrom ?? [];
+  const mirrored = [
+    ...((await args.provider.getMirroredMembers?.(resourceType, declared, sentFrom, read)) ?? []),
+    ...mirroredTopLevelValues(resourceType, declared, sentFrom),
+  ];
   const unsent = withMirroredMembers(
     earlier,
     read,
@@ -265,9 +290,10 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
       declared,
       read
     );
+    // A rollback has the reference where a deploy has its value: nothing to compare with.
+    const isUnresolved = (key: string): boolean => subtreeHasDynamicReference(declared[key]);
     const holdsDeclared = (key: string, changes: readonly PropertyDrift[]): boolean => {
-      if (secretBearingKey(record, read, key) || secretBearingKey(record, unsent, key))
-        return false;
+      if (isUnresolved(key)) return false;
       if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) return true;
       const against = differing.get(key);
       if (
@@ -289,6 +315,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     if (hasOwnKey(unsent, key)) setOwn(baseline, key, structuredClone(unsent[key]));
     else delete baseline[key];
   }
+  recordMirrorSources(resourceType, baseline, [...kept], unsent);
   if (byTemplate.size === 0) {
     return { baseline, seeded: [...kept].sort(), unseeded: [], compared: true };
   }

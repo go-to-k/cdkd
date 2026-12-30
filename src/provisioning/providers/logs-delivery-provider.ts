@@ -18,6 +18,7 @@ import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { logicalIdShown } from '../composite-id.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
+import { notePossiblyLandedOn, refuseExistingOutsideStack } from '../foreign-create-holder.js';
 import { definedAttributes } from '../attribute-map.js';
 import type {
   CreateContext,
@@ -127,6 +128,18 @@ export class LogsDeliveryProvider implements ResourceProvider {
       context
     );
 
+    // CreateDelivery answers an identical request with the delivery that exists.
+    await refuseExistingOutsideStack({
+      logger: this.logger,
+      logicalId,
+      resourceType,
+      what: `a delivery from ${deliverySourceName} to ${deliveryDestinationArn}`,
+      readAction: 'logs:DescribeDeliveries',
+      replayingState: context?.replayingState === true,
+      maskSecrets: context?.maskSecrets,
+      find: async () => (await this.findDelivery(deliverySourceName, deliveryDestinationArn))?.id,
+    });
+
     let createdId: string | undefined;
     try {
       const resp = await this.client.send(
@@ -148,6 +161,7 @@ export class LogsDeliveryProvider implements ResourceProvider {
       reportCreatedResource(logicalId, resourceType, createdId);
       return { physicalId: createdId, attributes: deliveryAttributes(resp.delivery) };
     } catch (error) {
+      if (createdId === undefined) notePossiblyLandedOn(error, logicalId);
       const thrown = this.wrapError('create', logicalId, resourceType, createdId, error);
       if (createdId) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdId);
       throw thrown;
@@ -266,6 +280,16 @@ export class LogsDeliveryProvider implements ResourceProvider {
     const sourceName = props['DeliverySourceName'];
     const destinationArn = props['DeliveryDestinationArn'];
     if (typeof sourceName !== 'string' || typeof destinationArn !== 'string') return null;
+    const delivery = await this.findDelivery(sourceName, destinationArn);
+    return delivery?.id === undefined
+      ? null
+      : { physicalId: delivery.id, attributes: deliveryAttributes(delivery) };
+  }
+
+  private async findDelivery(
+    sourceName: string,
+    destinationArn: string
+  ): Promise<Delivery | undefined> {
     let nextToken: string | undefined;
     do {
       const page: DescribeDeliveriesResponse = await this.client.send(
@@ -277,12 +301,12 @@ export class LogsDeliveryProvider implements ResourceProvider {
           delivery.deliverySourceName === sourceName &&
           delivery.deliveryDestinationArn === destinationArn
         ) {
-          return { physicalId: delivery.id, attributes: deliveryAttributes(delivery) };
+          return delivery;
         }
       }
       nextToken = page.nextToken;
     } while (nextToken);
-    return null;
+    return undefined;
   }
 
   readResourceAbsence(

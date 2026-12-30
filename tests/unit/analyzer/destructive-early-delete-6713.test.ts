@@ -160,6 +160,26 @@ describe('findDestructiveChanges: earlyDelete (#6713)', () => {
     expect(found).not.toHaveProperty('earlyDelete');
   });
 
+  it.each([undefined, 'Retain'])(
+    'a type CloudFormation deletes first says so for a collision only, UpdateReplacePolicy %s (#9704)',
+    (policy) => {
+      const type = 'AWS::EC2::SubnetCidrReservation';
+      const template = {
+        Resources: { Link: { Type: type, ...(policy && { UpdateReplacePolicy: policy }) } },
+      } as CloudFormationTemplate;
+      const same = { SubnetId: 's', Cidr: '10.0.0.0/28' };
+      const [found] = classify(
+        update('Link', type, {
+          ...replaced('ReservationType'),
+          currentProperties: { ...same, ReservationType: 'prefix' },
+          desiredProperties: { ...same, ReservationType: 'explicit' },
+        }),
+        { template }
+      );
+      expect(found?.earlyDelete).toBe(policy === undefined ? 'on-collision' : undefined);
+    }
+  );
+
   it('a subnet network ACL association stays create-first: no note (#6958)', () => {
     const [found] = classify(
       update('Acl', 'AWS::EC2::SubnetNetworkAclAssociation', replaced('NetworkAclId'))

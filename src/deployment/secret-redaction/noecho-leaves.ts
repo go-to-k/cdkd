@@ -1,10 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
 import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { recordLogOnlyValue } from './log-only.js';
+import { isScalar, spellsScalar } from './scalar-text.js';
 import { isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
 import {
   METHOD_RESPONSE_PATHS,
   readbackIdentityKeyFor,
+  readbackKeysAt,
   responsePositionsFor,
   statusCodeKeyedListAt,
 } from './identity-keys.js';
@@ -377,6 +380,30 @@ export function valueAtCoordinate(bag: unknown, coordinate: NoEchoCoordinate): u
   return readAt(bag, coordinate).value;
 }
 
+/**
+ * Whether attribute `name` returns the `NoEcho` leaf. Across JSON types only at the leaf's own
+ * path, or for a Number, which is sent as text: a short text equals unrelated numbers too often.
+ */
+export function echoesNoEchoLeaf(
+  leaf: { readonly coordinate: NoEchoCoordinate; readonly value: unknown },
+  name: string,
+  attribute: unknown,
+  numbers?: ReadonlyMap<string, ReadonlySet<string>>
+): boolean {
+  const { coordinate, value } = leaf;
+  if (!isScalar(value) || !isScalar(attribute)) {
+    if (value === undefined) return false;
+    return (
+      isDeepStrictEqual(value, attribute) || JSON.stringify(value) === JSON.stringify(attribute)
+    );
+  }
+  const [own, other] = [String(value), String(attribute)];
+  if (numbers?.get(own)?.has(other) === true) return true;
+  if (coordinate.length === 1 && coordinate[0] === name && spellsScalar(own, attribute))
+    return true;
+  return own === other && (typeof value !== 'string' || typeof attribute === 'string');
+}
+
 export function isWhollyMask(value: unknown): boolean {
   if (value === SECRET_MASK) return true;
   if (Array.isArray(value)) return value.length > 0 && value.every(isWhollyMask);
@@ -540,7 +567,7 @@ export function readbackPathFor(
     if (typeof segment === 'number') {
       if (!Array.isArray(live)) return path.length === 0 ? undefined : path;
       const key = Array.isArray(desired)
-        ? readbackIdentityKeyFor(live, desired, statusCodeKeyedListAt(resourceType, path))
+        ? readbackIdentityKeyFor(live, desired, readbackKeysAt(resourceType, path))
         : undefined;
       const element = Array.isArray(desired) ? (desired[segment] as unknown) : undefined;
       if (key === undefined || !isPlainObject(element)) return path;

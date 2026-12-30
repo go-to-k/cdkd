@@ -147,7 +147,7 @@ function offTemplateEchoes(
  * `coordinate` holds READBACK indices: enter template lists through listPairing, never by bare
  * index.
  */
-function isOffTemplate(
+export function isOffTemplate(
   observed: unknown,
   properties: unknown,
   coordinate: NoEchoCoordinate,
@@ -915,7 +915,7 @@ export function provenDefinitionOf(record: OffTemplateEchoRecord): [string, unkn
   const { observedProperties, provenDefinitionHash: proof } = record;
   if (observedProperties === undefined || proof === undefined) return [];
   const isProven = [false, true].some(
-    (isAsSent) => proof === provenDefinitionHashOf(observedProperties, isAsSent)
+    (isAsSent) => proof === provenDefinitionHashOf(observedProperties, isAsSent, record.properties)
   );
   return isProven ? Object.entries(observedProperties).filter(([key]) => isRenderedKey([key])) : [];
 }
@@ -977,7 +977,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
   // This pass hid each document it could not vouch for.
   const proof = isDefinitionProven
-    ? provenDefinitionHashOf(bag, isDefinitionAsSent)
+    ? provenDefinitionHashOf(bag, isDefinitionAsSent, record.properties)
     : documentProofOf(record.properties ?? {}, bag);
   if (
     bag === observed &&

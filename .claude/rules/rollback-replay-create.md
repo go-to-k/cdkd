@@ -47,3 +47,10 @@ Both entry points bind `withStackScope` (the record's id);
 replacement's (#5064). The prefix flag is the segment's (#4018) unless the old physical id shows the
 OTHER flag created it: then both arms and the holder proof run under that one
 (#4024).
+
+**The failed-op re-create of a `RECREATE_MARKER_TYPES` type carries the op's
+journaled `recreateToken` as a tag IN the creating call** (#9625): a later tag
+call would leave a copy nothing proves. A re-run reading that token completes
+the copy by `update()` against a baseline of declared entries only, never
+replacing it. State is saved before the tag is removed; the tag is never
+recorded.

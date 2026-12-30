@@ -377,6 +377,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::ECS::Service': {
+    DeploymentConfiguration: '#9756',
     Monitoring: '#7538',
     ServiceConnectConfiguration: '#5004',
     Tags: '#7538',

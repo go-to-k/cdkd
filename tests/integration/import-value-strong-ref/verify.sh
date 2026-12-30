@@ -254,6 +254,53 @@ assert_producer_destroy_refused() {
 }
 
 echo ""
+echo "==> Inline the imported ARN without updating the parameter, then restore the import"
+consumer_parameter() {
+  aws ssm get-parameter --region "${AWS_REGION}" --name /cdkd-integ/import-value-strong-ref/imported-bucket-arn \
+    --output json | jq -ce '.Parameter | select((.Version | type) == "number") | [.Value, .Version]'
+}
+assert_export_and_parameter() {
+  local exported param
+  exported=$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - | jq -er '.exports.IntegBucketArn.value')
+  param=$(consumer_parameter)
+  if [[ "${exported}" != "$1" || "${param}" != "${PARAM_BEFORE}" ]]; then
+    echo "FAIL: expected export $1 and parameter ${PARAM_BEFORE}, got ${exported} and ${param}"
+    exit 1
+  fi
+}
+PARAM_BEFORE=$(consumer_parameter)
+BUCKET_ARN=$(jq -er '.[0] | select(startswith("arn:aws:s3:::"))' <<<"${PARAM_BEFORE}")
+assert_export_and_parameter "${BUCKET_ARN}"
+if CHANGE_OUT=$(CDKD_INTEG_CHANGE_EXPORT=1 ${CDKD} deploy "${PRODUCER}" -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) ||
+   ! grep -qF "${CONSUMER} (${AWS_REGION}): imports export 'IntegBucketArn', which this deploy would change" <<<"${CHANGE_OUT}"; then
+  echo "FAIL: expected the consumer to block changing IntegBucketArn"
+  echo "${CHANGE_OUT}"
+  exit 1
+fi
+if ! INLINE_OUT=$(CDKD_INTEG_INLINE_ARN="${BUCKET_ARN}" ${CDKD} deploy "${CONSUMER}" -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) ||
+   ! grep -qF 'No changes detected' <<<"${INLINE_OUT}"; then
+  echo "FAIL: expected inlining the same ARN to use the no-change path"
+  echo "${INLINE_OUT}"
+  exit 1
+fi
+INLINE_IMPORTS=$(consumer_imports_count)
+if [[ "${INLINE_IMPORTS}" -ne 0 ]]; then
+  echo "FAIL: inlining the same ARN left ${INLINE_IMPORTS} import(s) in consumer state"
+  exit 1
+fi
+CDKD_INTEG_CHANGE_EXPORT=1 ${CDKD} deploy "${PRODUCER}" -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+assert_export_and_parameter "${BUCKET_ARN}-v2"
+${CDKD} deploy "${PRODUCER}" -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+${CDKD} deploy "${CONSUMER}" -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+assert_export_and_parameter "${BUCKET_ARN}"
+if ! aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | jq -e --arg p "${PRODUCER}" --arg r "${AWS_REGION}" \
+  'any(.imports[]?; .sourceStack == $p and .sourceRegion == $r and .exportName == "IntegBucketArn")' >/dev/null; then
+  echo "FAIL: restoring the same-value import did not record IntegBucketArn"
+  exit 1
+fi
+assert_producer_destroy_refused "after restoring the same-value import"
+
+echo ""
 echo "==> Step 3e: cdkd import of the consumer records its imports[] (#6400)"
 PARAM_LOGICAL_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | python3 -c '
 import sys, json

@@ -3,7 +3,7 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184).
+   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -14,6 +14,7 @@
      src/state/earlier-state-versions.ts
      src/deployment/observed-capture-missed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
+     src/deployment/rollback-executor/prior-baseline.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/expected-baseline.ts
      src/deployment/unsent-baseline.ts
@@ -24,6 +25,7 @@
      src/deployment/rollback-executor/replay-revert-unapplied.ts
      src/deployment/rollback-executor/replay-masked-baseline.ts
      src/cli/commands/import/observed-capture.ts
+     src/provisioning/incomplete-cc-read.ts
 
    Code map:
      Head      read-state.ts#readCurrentState a read after own write takes up to
@@ -74,7 +76,7 @@
      Moved     mirrored-members.ts#withMirroredMembers, inside Kept: AWS may read one
                value back under a second property, so the write that moved it moves
                the read at a key it did not send too (`mirrored`).  At the members
-               the provider names, the baseline takes AWS's value where that is
+               the provider or the table of values read twice names, the baseline takes AWS's value where that is
                what the template makes it (MovesFollowed), else drift reports
                cdkd's own write.  An outside change to another value stays `oob`;
                one to the template's own value is accepted, as at any declared key.
@@ -93,6 +95,11 @@
                compare is warned about instead, and a later deploy takes AWS's value there as at
                any undeclared key: both are outside the model
 
+     Dropped   prior-baseline.ts#priorBaselineOf: after FailedUpdate the record has no
+               baseline, so the revert of a later failed deploy compares with the journaled
+               one.  A setting the unfinished deploy dropped is in that one and not in AWS;
+               the revert drops it again and must not expect it (DroppedSettled)
+
      Reset     the baseline holds a value set outside cdkd (`state refresh-observed`), and the
                revert of another key puts AWS back at the template's (RevertResets).  A
                record with a NoEcho value stores no read, so
@@ -107,6 +114,14 @@
                the deploy itself once AWS applied it, and --revert undoes it.  A key
                the provider does not know to be moving is marked unsettled too,
                and CdkdLateApply models the mark
+
+     Partial   incomplete-cc-read.ts#keysMissingFromIncompleteRead: Cloud Control answers the
+               identifier alone while the service modifies the resource
+               (`modifying`).  Such a read is refused (PartialRefused): a capture
+               misses, and drift reports the resource as not compared; else the
+               absent properties read as removed.  Outside the model: a read that lacks only
+               some properties, and a record whose baseline an earlier cdkd took from such
+               a read (`state refresh-observed` replaces it)
 
    AWS traits (per run):
      staleHead  the read client's kept-alive connection answers HEAD with 404
@@ -150,17 +165,25 @@ EXTENDS Naturals
 \* read (#9094; FALSE is main before it).
 \* MaskedSettled: a revert drops an accepted outside value it reset from the baseline of
 \* a record with a NoEcho value too (#9184; FALSE is main before it).
+\* PartialRefused: a read that holds the identifier alone is refused, not compared or
+\* recorded (#9606; FALSE is main before it).
+\* DroppedSettled: a revert does not expect a setting that a deploy after the journaled
+\* baseline dropped (#9673; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
   RevertKeepsUntouched, UndeclaredKept, JournaledKept, VersionsKept, MovesFollowed,
-  LeftoversKept, InFlightSeeded, MaskedSettled
+  LeftoversKept, InFlightSeeded, MaskedSettled, PartialRefused, DroppedSettled
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-  declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld
+  declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld,
+  modifying, hollow
 
 vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-  declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld>>
+  declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld,
+  modifying, hollow>>
 
-LateSame == UNCHANGED <<late, heldOld>>
+\* `modifying`: which read AWS answers with the identifier alone.  `hollow`: it became the baseline.
+PartialSame == UNCHANGED <<modifying, hollow>>
+LateSame == UNCHANGED <<late, heldOld>> /\ PartialSame
 
 \* What a writer installing a fresh read leaves at the declared key: the
 \* claim when it seeds, else whatever AWS holds then.
@@ -175,8 +198,10 @@ Init ==
   /\ absorbed = FALSE /\ journaled = FALSE /\ versioned = FALSE /\ mirrored = FALSE
   /\ leftover = "none"
   /\ late = "none" /\ heldOld = FALSE
+  /\ modifying \in {"none", "capture", "drift"} /\ hollow = FALSE
 
 Fresh == UNCHANGED <<declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld>>
+  /\ PartialSame
 
 \* The write, and the record built with the pending marker (#8575).
 Create ==
@@ -188,7 +213,7 @@ Create ==
 Head ==
   /\ phase = "capture" /\ tries < Attempts
   /\ tries' = tries + 1
-  /\ IF readFails THEN UNCHANGED <<baseline, staleHead>>
+  /\ IF readFails \/ (modifying = "capture" /\ PartialRefused) THEN UNCHANGED <<baseline, staleHead>>
      ELSE IF ~staleHead THEN baseline' = TRUE /\ UNCHANGED staleHead
      ELSE IF ConfirmByGet THEN baseline' = TRUE /\ staleHead' = FALSE
      ELSE UNCHANGED <<baseline, staleHead>>
@@ -198,7 +223,8 @@ Head ==
   /\ UNCHANGED <<readFails, oob, report, failed>>
   \* The read right after the write: AWS holds what was just written.
   /\ baseClaim' = TRUE /\ UNCHANGED <<declOob, rewritten, absorbed, journaled, versioned, mirrored, leftover>>
-  /\ LateSame
+  /\ UNCHANGED <<late, heldOld, modifying>>
+  /\ hollow' = (baseline' /\ modifying = "capture")
 
 \* Every attempt answered 404 / threw: the read is RESOURCE_NOT_FOUND.
 GiveUp ==
@@ -309,6 +335,17 @@ RevertResets ==
                  baseClaim, absorbed, journaled, versioned, leftover>>
   /\ LateSame
 
+\* An unfinished deploy dropped a setting; a later one adds it back, fails, and its revert
+\* drops it again, as AWS shows.
+RevertDropped ==
+  /\ Rewriters /\ phase = "saved" /\ leftover = "none" /\ journaled /\ ~baseline /\ ~rewritten
+  /\ IF DroppedSettled THEN UNCHANGED <<baseline, marker, mirrored>>
+     ELSE baseline' = TRUE /\ marker' = FALSE /\ mirrored' = TRUE
+  /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, oob, report, failed, declOob,
+                 baseClaim, absorbed, journaled, versioned, leftover>>
+  /\ LateSame
+
 \* A later deploy, or the revert of a failed one, sends the declared key; AWS
 \* accepts it and still shows the value it replaces to the read.
 UpdateLate ==
@@ -316,12 +353,14 @@ UpdateLate ==
   /\ late' = "pending" /\ heldOld' = ~InFlightSeeded /\ rewritten' = TRUE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
                  declOob, baseClaim, absorbed, journaled, versioned, mirrored, leftover>>
+  /\ PartialSame
 
 Land ==
   /\ phase = "saved" /\ late = "pending"
   /\ late' = "landed"
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
                  declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, heldOld>>
+  /\ PartialSame
 
 \* AWS holds the replaced value until it applies the one sent.
 LateDiffers == (late = "pending" /\ ~heldOld) \/ (late = "landed" /\ heldOld)
@@ -339,7 +378,9 @@ RevertLeaves ==
 
 Drift ==
   /\ phase = "saved"
-  /\ report' = IF baseline THEN (IF (oob /\ ~absorbed) \/ (declOob /\ baseClaim) \/ mirrored \/ leftover = "kept" \/ LateDiffers THEN "drifted" ELSE "clean")
+  /\ report' = IF modifying = "drift" THEN (IF PartialRefused THEN "partial" ELSE "drifted")
+               ELSE IF hollow THEN "drifted"
+               ELSE IF baseline THEN (IF (oob /\ ~absorbed) \/ (declOob /\ baseClaim) \/ mirrored \/ leftover = "kept" \/ LateDiffers THEN "drifted" ELSE "clean")
                ELSE IF marker THEN "partial"
                \* template-only: an undeclared change is unseen, a declared one compared
                ELSE IF declOob THEN "drifted" ELSE "clean"
@@ -349,7 +390,7 @@ Drift ==
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
   \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
   \/ RevertOther \/ RevertLeaves \/ FailedUpdate \/ KilledUpdate \/ UpdateLate \/ Land
-  \/ RevertResets
+  \/ RevertResets \/ RevertDropped
 
 Spec == Init /\ [][Next]_vars
 
@@ -363,11 +404,11 @@ TypeOK ==
 NoSilentClean == report = "clean" => (~oob /\ leftover = "none")
 \* A bucket whose only trouble is the stale HEAD gets its baseline (on a
 \* deploy that reaches its drain).
-StaleHeadBaselined == (phase = "done" /\ ~readFails /\ ~failed /\ ~rewritten) => baseline
+StaleHeadBaselined == (phase = "done" /\ ~readFails /\ modifying # "capture" /\ ~failed /\ ~rewritten) => baseline
 \* A clean drift report never hides a declared key AWS no longer holds as the
 \* record claims (#8654, #8661).
 NoLaunderedDeclared == report = "clean" => ~declOob
 \* Drift never reports what cdkd's own write moved, which --revert would undo
-\* (#9060, #9094, #9184), beyond a value AWS has yet to apply.
+\* (#9060, #9094, #9184, #9673), nor what a read left out (#9606), beyond a value AWS has yet to apply.
 NoOwnMoveReported == report = "drifted" => (oob \/ declOob \/ leftover = "kept" \/ late = "pending")
 =============================================================================

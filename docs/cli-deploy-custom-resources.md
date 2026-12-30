@@ -130,21 +130,24 @@ the parameter's value as the template binds it today. When that value has
 changed since the old id was created, the `Delete` carries the new value,
 where CloudFormation sends the old one.
 
-- **The deploy fails.** No `Delete` is sent. The rollback sends the NEW id an
-  `Update` with the old properties as `ResourceProperties` (and the new ones
-  as `OldResourceProperties`), as CloudFormation does; the handler never gets
-  a `Create` for the old id, which it still holds. Whatever id the handler
-  answers is recorded, and once the rollback has completed the id it moved
-  off gets a `Delete`, with the properties it was made with. The same holds
-  for any rollback `Update` whose handler answers a new id, including
-  `cdkd rollback --revert-failed`. That `Delete` follows the rules below: it
+- **The deploy fails.** No `Delete` is sent for the old id. The rollback goes
+  back to it without calling the handler, as CloudFormation does, and once the
+  rollback has completed the new id gets a `Delete`, with the properties it was
+  made with. Where a rollback does send an `Update` (to a custom resource whose
+  id did not move, or whose own `Update` failed, and in the cases listed under
+  [Reversing a replacement](cli-rollback-internals.md#reversing-a-replacement)) and the handler answers a new
+  id, that id is recorded and the one it moved off gets its `Delete` the same
+  way, also under `cdkd rollback --revert-failed`. That `Delete` follows the rules below: it
   is not sent under `UpdateReplacePolicy: Retain` or `Snapshot`, nor for an id
   another record names; until it is sent the id stays in state, and one that
   fails warns and is retried by the next `cdkd deploy`. Nor is it sent while
   another resource still reads the id or an attribute the revert changed (one
-  whose revert failed, or that `--orphan` or a `Retain` policy left in AWS):
-  the rollback warns and keeps the id in state, and the next `cdkd deploy`
-  sends the `Delete`. When the id cannot be kept in state, the warning says it
+  whose revert failed, or that `--orphan` or a `Retain` policy left in AWS, a
+  replacement's new copy the rollback kept or could not delete, another moved-off id the rollback
+  could not delete, a failed update AWS may have taken
+  (for the whole rollback, even once it is reverted), in this stack or a nested one,
+  and also when a rollback stopped midway is run again): the rollback warns
+  and keeps the id in state, and the next `cdkd deploy` sends the `Delete`. When the id cannot be kept in state, the warning says it
   is no longer tracked, and what the handler made under it is yours to remove.
 - **The `Delete` does not complete** (the handler answers `FAILED`, or the
   invoke fails). cdkd warns, naming the old id, and the deploy still

@@ -1,3 +1,4 @@
+import { holderShown } from '../../surviving-holders.js';
 import {
   RevokeSecurityGroupIngressCommand,
   type RevokeSecurityGroupIngressCommandInput,
@@ -144,7 +145,7 @@ export async function revokeMatchingLiveRule(
   const keeper = survivingRecordOfRuleId(getStackRecords()?.survivors(), logicalId, liveId);
   if (keeper !== undefined) {
     this.logger.info(
-      safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale, and the live rule ${liveId} matching its record is held by ${keeper} of this stack, so it was left in place`
+      safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale, and the live rule ${liveId} matching its record is held by ${holderShown(keeper)}, so it was left in place`
     );
     context?.onNothingRemoved?.();
     return;
@@ -273,7 +274,7 @@ export async function updateSecurityGroupIngress(
       comparableIngressIdentity(previousProperties['GroupId'], previousProperties)
   ) {
     this.logger.info(
-      safeMsg`SecurityGroupIngress ${logicalId}: its rule is also held by ${keptFor} of this stack, so the update left it in place (AWS keeps one description for both)`
+      safeMsg`SecurityGroupIngress ${logicalId}: its rule is also held by ${holderShown(keptFor)}, so the update left it in place (AWS keeps one description for both)`
     );
     return {
       physicalId,
@@ -366,7 +367,7 @@ export async function updateSecurityGroupIngress(
   try {
     if (keptFor !== undefined) {
       this.logger.info(
-        safeMsg`SecurityGroupIngress ${logicalId}: its previous rule is also held by ${keptFor} of this stack, so the update left it in place`
+        safeMsg`SecurityGroupIngress ${logicalId}: its previous rule is also held by ${holderShown(keptFor)}, so the update left it in place`
       );
     }
     const revoked =
@@ -478,6 +479,29 @@ export function survivingIngressHolder(
   });
 }
 
+/** AWS keeps one description for a shared rule: the one who leaves hands it to the holder. */
+export async function describeRuleAs(
+  this: EC2Provider,
+  holder: string,
+  logicalId: string,
+  groupId: string | undefined
+): Promise<void> {
+  const record = [...(getStackRecords()?.survivors() ?? [])].find(([lid]) => lid === holder)?.[1];
+  if (groupId === undefined || record?.resourceType !== 'AWS::EC2::SecurityGroupIngress') return;
+  const kept = record.properties;
+  if (kept === undefined || isRedactedRecordedValue(kept['Description'])) return;
+  try {
+    await updateSgRuleDescription(this.ec2Client, groupId, 'ingress', {
+      ...this.buildIpPermission(kept),
+      IpProtocol: narrowIngressIpProtocol(kept).ipProtocol,
+    });
+  } catch (error) {
+    this.logger.warn(
+      safeMsg`SecurityGroupIngress ${logicalId}: could not set the description ${holder} declares on the rule both held (${describeAwsFailure(error).summary})`
+    );
+  }
+}
+
 export async function deleteSecurityGroupIngress(
   this: EC2Provider,
   logicalId: string,
@@ -509,8 +533,9 @@ export async function deleteSecurityGroupIngress(
     );
     if (holder !== undefined) {
       this.logger.info(
-        safeMsg`SecurityGroupIngress ${logicalId}: its rule on ${groupId} is also held by ${holder} of this stack, so it was left in place`
+        safeMsg`SecurityGroupIngress ${logicalId}: its rule on ${groupId} is also held by ${holderShown(holder)}, so it was left in place`
       );
+      await this.describeRuleAs(holder, logicalId, groupId);
       context?.onNothingRemoved?.();
       return;
     }
@@ -625,6 +650,7 @@ export const sgIngressUpdateMethods = {
   updateSecurityGroupIngress,
   withoutDescription,
   survivingIngressHolder,
+  describeRuleAs,
   deleteSecurityGroupIngress,
   revokeIngressRule,
 };

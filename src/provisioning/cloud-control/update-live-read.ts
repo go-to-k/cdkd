@@ -19,10 +19,12 @@ import {
   getTopLevelWriteOnlyProperties,
   WriteOnlyLookupUnresolvedError,
 } from '../write-only-properties.js';
+import type { IncompleteReadEvidence } from '../incomplete-cc-read.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
 const liveModels = new WeakMap<object, UpdateLiveModel>();
+const liveReadEvidence = new WeakMap<object, IncompleteReadEvidence & { logicalId: string }>();
 const warnedKeys = new WeakMap<object, Set<string>>();
 
 /**
@@ -100,6 +102,14 @@ export function updateLiveModel(
   };
 }
 
+/** What the record proves AWS returns, for each model read of the update that logs to `log`. */
+export function noteLiveReadEvidence(
+  log: IdLogSink,
+  evidence: IncompleteReadEvidence & { logicalId: string }
+): void {
+  liveReadEvidence.set(log, evidence);
+}
+
 export function updateLiveModelOf(
   provider: CloudControlProvider,
   ids: { logicalId: string; physicalId: string; resourceType: string },
@@ -109,6 +119,7 @@ export function updateLiveModelOf(
     () =>
       readCcResourceModelOutcome.call(provider, ids.resourceType, ids.physicalId, log, {
         retryThrottles: true,
+        evidence: liveReadEvidence.get(log),
       }),
     ids
   );
@@ -129,6 +140,15 @@ export async function requireModelBeforeSend(
     throw error;
   }
   throw new Error(`cdkd has no Cloud Control model, and the update needs it to ${purpose}`);
+}
+
+export function exclusiveKeysModel(
+  live: UpdateLiveModel,
+  log: object
+): (requireModel: boolean) => Promise<Record<string, unknown> | undefined> {
+  const purpose = 'remove the other spelling AWS reads back beside the written one';
+  return (requireModel) =>
+    requireModel ? requireModelBeforeSend(log, purpose) : live.readRequired(purpose);
 }
 
 export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {

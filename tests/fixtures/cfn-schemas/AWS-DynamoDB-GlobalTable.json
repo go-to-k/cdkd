@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::DynamoDB::GlobalTable",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-29",
   "properties": [
     "Arn",
     "AttributeDefinitions",
@@ -986,10 +986,6 @@
     "Replicas[].GlobalSecondaryIndexes[].ContributorInsightsSpecification.Mode": [
       "ACCESSED_AND_THROTTLED_KEYS",
       "THROTTLED_KEYS"
-    ],
-    "Replicas[].GlobalTableSettingsReplicationMode": [
-      "DISABLED",
-      "ENABLED"
     ],
     "Replicas[].KinesisStreamSpecification.ApproximateCreationDateTimePrecision": [
       "MICROSECOND",

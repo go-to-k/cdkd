@@ -136,6 +136,8 @@ export interface ResolverContext {
   provenanceSink?: RecordedSecretValues;
   provenanceCapture?: true;
   referencePins?: ReadonlyMap<string, string>;
+  /** Recorded references a parameter bound trimmed, and the side it cut. */
+  referenceTrims?: import('../trimmed-references.js').ReferenceTrims;
   /**
    * A `read` resolution records these, not the lookup's version, which differs when the pin could
    * not be read.
@@ -178,6 +180,8 @@ export interface ResolverContext {
    */
   producerCredentialSink?: RecordedSecretValues;
   producerSecrets?: (logicalId: string) => RecordedSecretValues | undefined;
+  /** Set only while an output of the stack is resolved: the template's `Value` of it. */
+  outputValue?: unknown;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }
@@ -187,6 +191,13 @@ export interface ResolverContext {
    * The resolver records, never throws.
    */
   redactedAttributeReads?: RedactedAttributeRead[];
+  /**
+   * Serves a masked output of a producer this run left unchanged. Never set it for a diff or a
+   * no-change comparison: every unchanged reader would be sent on every deploy.
+   */
+  servesHeldOutputs?: true;
+  /** Called when a cross-stack read answers the mask itself; a string it returns replaces the mask. */
+  onMaskServed?: () => string | undefined;
 
   /**
    * A non-empty bag MUST fail the operation: abandoned units stay unresolved in the value.

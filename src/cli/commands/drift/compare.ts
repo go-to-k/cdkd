@@ -58,6 +58,7 @@ import {
   partitionMaskedEchoChanges,
   partitionDerivedSecretChanges,
   partitionUncertifiedBaselineChanges,
+  partitionPlacedMaskChanges,
   redactDriftChanges,
 } from './redaction.js';
 import {
@@ -93,6 +94,7 @@ interface CompareDriftReadbackArgs {
   writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
   unreadableWriterStacks?: readonly string[];
+  ownStackResources?: Readonly<Record<string, ResourceState>>;
 }
 
 export async function compareDriftReadback(args: CompareDriftReadbackArgs): Promise<void> {
@@ -115,6 +117,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     writeOnlyPathsLookup,
     notComparedPolicyArns,
     unreadableWriterStacks = [],
+    ownStackResources,
   } = args;
   const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
   const captured = withFailedTagCaptureUnread(args.resource, awsRead);
@@ -151,6 +154,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       logicalId,
       consumerRegion: region,
       record: resource,
+      observed: useObserved,
       producerRegions,
     });
     // Also resolve `properties` into the same map, so a secret the observed baseline lacks is
@@ -212,7 +216,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const unreadNow = new Set([
     ...(readContext?.unreadKeys ?? []),
     ...unreadElementsAtCaptureOf(resource),
-    ...(captured !== args.resource ? ['Tags'] : []),
+    ...(captured.observedProperties !== args.resource.observedProperties ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
   // `--revert` and `--accept` address the read by the keys of the resolved baseline.
@@ -234,6 +238,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
+    ...(ownStackResources && { ownStackResources }),
   });
   // The template says nothing about the members AWS fills in.
   const compared = allCompared.filter(
@@ -342,7 +347,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     baseline
   );
   const echoPartitioned = useObserved
-    ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline)
+    ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline, aws)
     : { kept: noEchoPartitioned.kept, maskedEchoPaths: [] };
   const derivedPartitioned = partitionDerivedSecretChanges(
     echoPartitioned.kept,
@@ -355,7 +360,14 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     baseline,
     resource
   );
-  const uncertifiedPaths = [...hiddenPartitioned.hiddenPaths, ...partitioned.uncertifiedPaths];
+  const placed = useObserved
+    ? partitionPlacedMaskChanges(partitioned.kept, resource, baseline)
+    : { kept: partitioned.kept, paths: [] };
+  const uncertifiedPaths = [
+    ...hiddenPartitioned.hiddenPaths,
+    ...partitioned.uncertifiedPaths,
+    ...placed.paths,
+  ];
   // Aliases go into `maskSecretPaths` only: they are readable back, so must not license the
   // `secretPaths` leaf drop.
   if (provider.getDriftSecretPathAliases) {
@@ -380,7 +392,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const { changes: shown, withheld } = withholdUnexplained(
     resource,
     { baseline: comparisonBaseline, aws },
-    [...partitioned.kept, ...editedAround],
+    [...placed.kept, ...editedAround],
     readContext,
     unreadableWriterStacks
   );

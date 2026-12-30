@@ -26,6 +26,7 @@ import {
   NESTED_STACK_TYPE,
   newShared,
   newWalk,
+  recordPassedOutputs,
   resolvedInput,
   subPlaceholders,
   taintOf,
@@ -35,6 +36,7 @@ import {
   type MaskedInputSources,
   type NestedShared,
   type NestedTemplate,
+  type PassedOutputs,
   type ParameterInput,
   type Taint,
   type Walk,
@@ -381,7 +383,21 @@ export async function nestedOutputInput(
 ): Promise<InputForm> {
   const outputClass = await stackOutputClass(stackLogicalId, attribute, walk);
   if (outputClass === 'unread') throw new UnknownInput();
-  if (outputClass !== 'clean') return { form: node, concrete: false };
+  if (outputClass !== 'clean') {
+    const output =
+      attribute === undefined
+        ? undefined
+        : walk.sources.nestedOutputText?.(stackLogicalId, attribute);
+    // A text that cannot be told is left out: recorded as unknown, it would hide a later change.
+    if (output !== undefined) {
+      const { text, changed } = output;
+      walk.spelled?.push({ node, output: true, text, changed, used: walk.unused !== true });
+    }
+    return {
+      form: node,
+      concrete: output !== undefined && walk.spelledConcrete === true,
+    };
+  }
   return resolvedInput(node, walk);
 }
 
@@ -392,12 +408,17 @@ export interface SpelledTexts {
    * The digests of the inputs the property takes, each also as it is recorded where its reference
    * could not be named. Compare only; never record.
    */
-  used: ReadonlyArray<{ digest: string; unnamed: string }>;
+  used: ReadonlyArray<{ digest: string; unnamed: string; output?: string; changed: boolean }>;
 }
 
 const UNNAMED_DIGEST = '?';
 
+const OUTPUT_DIGEST = '@';
 export const isUnnamed = (digest: string): boolean => digest.startsWith(UNNAMED_DIGEST);
+
+/** Which nested stack's output a digest is of; `undefined` for any other input. */
+export const outputKeyOf = (digest: string): string | undefined =>
+  digest.startsWith(OUTPUT_DIGEST) ? digest.slice(0, digest.indexOf(':') + 1) : undefined;
 
 export async function maskedInputFingerprint(
   templateValue: unknown,
@@ -413,7 +434,12 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
       .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, ...value }))
       .digest('hex');
   const unnamed = ({ node }: SpelledInput): string => `${UNNAMED_DIGEST}${hash({ node })}`;
-  const named = ({ node, text }: SpelledInput): string => hash({ node, text });
+  // Keyed by its node: only a digest of the same output tells whether its text moved.
+  const outputKey = ({ node }: SpelledInput): string => `${OUTPUT_DIGEST}${hash({ node })}:`;
+  const named = (input: SpelledInput): string => {
+    const digest = hash({ node: input.node, text: input.text });
+    return input.output ? `${outputKey(input)}${digest}` : digest;
+  };
   const digests = spelled.map((input) =>
     input.text === undefined ? unnamed(input) : named(input)
   );
@@ -421,7 +447,12 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
     entry: `${SPELLED_FINGERPRINT_PREFIX}${[...new Set(digests)].sort().join(',')}`,
     used: spelled
       .filter((input) => input.used && input.text !== undefined)
-      .map((input) => ({ digest: named(input), unnamed: unnamed(input) })),
+      .map((input) => ({
+        digest: named(input),
+        unnamed: unnamed(input),
+        changed: input.changed === true,
+        ...(input.output && { output: outputKey(input) }),
+      })),
   };
 }
 
@@ -570,9 +601,32 @@ export async function passedParameterTextsFor(
   const texts = new Map<string, unknown>();
   const parameters = nestedRowParametersByName(rowParameters);
   if (parameters === undefined) return texts;
+  const outputs = new Map<string, PassedOutputs>();
+  recordPassedOutputs(texts, outputs);
   for (const [name, expression] of Object.entries(parameters)) {
     try {
-      const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });
+      const spelled: SpelledInput[] = [];
+      const { form } = await inputForm(expression, {
+        ...newWalk(sources),
+        spelledInForm: true,
+        spelled,
+      });
+      const reads = spelled.flatMap((input) =>
+        input.output === true && input.text !== undefined
+          ? [{ ...input, output: true as const, text: input.text }]
+          : []
+      );
+      if (reads.length > 0) {
+        const compared = await inputForm(expression, {
+          ...newWalk(sources),
+          spelledConcrete: true,
+          tokensConcrete: true,
+        });
+        outputs.set(name, {
+          reads: [...reads, { node: 'around', output: true, text: form, used: true }],
+          concrete: compared.concrete,
+        });
+      }
       if (spellsReference(form)) texts.set(name, form);
       else {
         let told = true;

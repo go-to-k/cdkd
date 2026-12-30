@@ -38,8 +38,8 @@ import {
   readsOtherInputs,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
-import { diffInputSources } from './input-sources.js';
-import { resolvingInto } from './resolve-recording.js';
+import { diffInputSources, nestedMovedInputReader } from './input-sources.js';
+import { notingMasks, resolvingInto } from './resolve-recording.js';
 import { movedPermissionReads } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -94,7 +94,7 @@ import { trustedResourceNames } from './trust.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
 import { createSecretReaders } from './secret-readers.js';
 import { namingJudges, recordNoEchoParameterNeedles } from './naming-judges.js';
-import { maskedForDisplay } from './masked-for-display.js';
+import { maskedForDisplay, maskedOutputChanges } from './masked-for-display.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { previewStackPseudoFields } from '../../../state/nested-stack-name.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
@@ -325,9 +325,21 @@ async function stackDiffOf(
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
-    { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
+    {
+      parameters,
+      conditions,
+      unknown: stillUnknown,
+      asGiven: asEarlier !== undefined,
+      given: givenTexts,
+    }
   );
-  recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
+  recordNoEchoParameterNeedles(
+    template,
+    mergedParameters,
+    diffSecrets,
+    splitPieces,
+    scalarConversion.parameterText
+  );
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
   // which would over-mask.
   const noEchoJudgeValues: RecordedSecretValues = new Map(diffSecrets);
@@ -477,7 +489,7 @@ async function stackDiffOf(
               undefined,
               undefined,
               asBound,
-              true
+              { numbersAsBound: true }
             ),
           },
         }),
@@ -533,7 +545,20 @@ async function stackDiffOf(
     printingCorpus: () => printing.corpus(),
     liveNamingJudge: () => liveNamingJudge(stateForDiff.resources),
   });
+  const publicReferences = publicReferencesOf(diffSecrets, [
+    diffSecrets,
+    noEchoParameterValueSeed(
+      effectiveTemplate.Parameters,
+      mergedParameters,
+      inheritedForResolver,
+      parameters
+    ),
+    inheritedSecrets,
+  ]);
   if (nestedChild) {
+    maskedInputs.nestedSources = inputSources;
+    maskedInputs.nestedPublicReferences = publicReferences;
+    maskedInputs.readsMovedInput = nestedMovedInputReader(template, inputSources, movedParameters);
     // The untrimmed comparison judges masked inputs as this one does.
     if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>
@@ -541,16 +566,7 @@ async function stackDiffOf(
   } else {
     Object.assign(maskedInputs, {
       sources: inputSources,
-      publicReferences: publicReferencesOf(diffSecrets, [
-        diffSecrets,
-        noEchoParameterValueSeed(
-          effectiveTemplate.Parameters,
-          mergedParameters,
-          inheritedForResolver,
-          parameters
-        ),
-        inheritedSecrets,
-      ]),
+      publicReferences,
     } satisfies Partial<typeof maskedInputs>);
     if (!asEarlier) {
       await settleEarlierInputs({
@@ -800,8 +816,19 @@ async function stackDiffOf(
       warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
-  const { resolved, outputChanges, outputTemplateValues, compareNoEchoOutputs } =
+  const plannedMoves: MovedValueInput = {
+    changes,
+    template: effectiveTemplate,
+    state: stateForDiff,
+    ...(knownConditions !== undefined && { conditions: knownConditions }),
+    ...(settledConditions !== undefined && { settledConditions }),
+    ...(movedInputs && { movedInputs }),
+  };
+  const { resolved, outputTemplateValues, compareNoEchoOutputs, ...outputRows } =
     await previewOutputChanges({
+      plannedMoves,
+      readsUnknownRunValue,
+      nestedStacksWalked: options.nestedStacksWalked === true,
       outputsDigestSource,
       currentState,
       stateForDiff,
@@ -812,7 +839,7 @@ async function stackDiffOf(
       inheritedForResolver,
       parameters,
       resolveFn,
-      resolveInto: (bag) => resolveRecordingInto(bag, diffSecrets),
+      resolveInto: notingMasks(resolveRecordingInto, diffSecrets),
       ...(asBound && {
         untrimmedResolve: resolveRecordingInto(
           new Map(),
@@ -822,7 +849,7 @@ async function stackDiffOf(
           undefined,
           undefined,
           asBound,
-          true
+          { numbersAsBound: true }
         ),
       }),
       conditions,
@@ -836,14 +863,6 @@ async function stackDiffOf(
       stackName,
     });
 
-  const plannedMoves: MovedValueInput = {
-    changes,
-    template: effectiveTemplate,
-    state: stateForDiff,
-    ...(knownConditions !== undefined && { conditions: knownConditions }),
-    ...(settledConditions !== undefined && { settledConditions }),
-    ...(movedInputs && { movedInputs }),
-  };
   const holdsSecret = (text: string): boolean => printing.mask(text) !== text;
   const ownOutputs = {
     planned: plannedMoves,
@@ -896,7 +915,7 @@ async function stackDiffOf(
   const printingSecrets = printing.corpus();
   const shown = maskedForDisplay({
     changes,
-    outputChanges,
+    outputChanges: outputRows.outputChanges,
     blocking,
     deployRefusals,
     printing,
@@ -940,6 +959,8 @@ async function stackDiffOf(
     ),
     ...permissionReads,
     outputChanges: shown.outputChanges,
+    outputChangesAfter: (nestedOutputs) =>
+      maskedOutputChanges(outputRows.outputChangesAfter(nestedOutputs), printing),
     adoptedOrphans,
     adoptedRecords,
     blocking: shown.blocking,

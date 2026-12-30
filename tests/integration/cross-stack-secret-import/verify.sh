@@ -1665,17 +1665,22 @@ export CDKD_7097_PIN_PARAM="${PIN_7097_PARAM}" CDKD_7097_LONG_PARAM="${LONG_7097
 P7097_KEY="cdkd/${P7097}/${REGION}/state.json"
 C7097_PREFIX="cdkd/${C7097}/${REGION}/"
 leaks_7097() { # leaks_7097 <text> -- 0 when the pin appears outside a span
-  sed -E 's/\{\{resolve:[^}]*\}\}//g' <<<"$1" \
-    | grep -qE "(^|[^A-Za-z0-9])${PIN_7097}([^A-Za-z0-9]|$)|pre-${PIN_7097}"
+  # Not a pipe: grep -q stops at the first match, and sed's SIGPIPE would read as "no leak".
+  local text
+  text="$(sed -E 's/\{\{resolve:[^}]*\}\}//g' <<<"$1")"
+  grep -qE "(^|[^A-Za-z0-9])${PIN_7097}([^A-Za-z0-9]|$)|pre-${PIN_7097}" <<<"${text}"
 }
-scan_versions_7097() { # scan_versions_7097 <label> <prefix> <after-epoch>
-  local label="$1" prefix="$2" after="$3" scanned=0 key vid modified body
+scan_versions_7097() { # scan_versions_7097 <label> <prefix> [<seeded version id>]
+  # S3 lists a key's versions newest first, so what precedes the seeded one was written after it.
+  local label="$1" prefix="$2" seeded="${3:-}" scanned=0 seeded_key="" key vid modified body listing
+  if ! listing="$(aws s3api list-object-versions --bucket "${BUCKET_7097}" --prefix "${prefix}" --region "${REGION}" \
+    --query 'Versions[].[Key,VersionId,LastModified]' --output text)"; then
+    fail "#7097: ${label}: could not list the versions under ${prefix}"
+  fi
   while IFS=$'\t' read -r key vid modified; do
     [ -n "${key}" ] || continue
-    local stamp="${modified%%.*}"
-    stamp="${stamp%%+*}"
-    stamp="${stamp%Z}"
-    [ "$(date -u -d "${stamp}" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' "${stamp}" +%s)" -gt "${after}" ] || continue
+    [ -z "${seeded}" ] || [ "${vid}" != "${seeded}" ] || seeded_key="${key}"
+    [ "${key}" != "${seeded_key}" ] || continue
     local fetched
     fetched=$(mktemp)
     if ! aws s3api get-object --bucket "${BUCKET_7097}" --key "${key}" --version-id "${vid}" \
@@ -1687,10 +1692,12 @@ scan_versions_7097() { # scan_versions_7097 <label> <prefix> <after-epoch>
     rm -f "${fetched}"
     scanned=$((scanned + 1))
     if leaks_7097 "${body}"; then
-      fail "#7097: ${label}: state object ${key} (version ${vid}) holds the sub-floor pin outside a {{resolve:...}} span"
+      fail "#7097: ${label}: state object ${key} (version ${vid}, written ${modified}, number ${scanned} scanned) holds the sub-floor pin outside a {{resolve:...}} span"
     fi
-  done < <(aws s3api list-object-versions --bucket "${BUCKET_7097}" --prefix "${prefix}" --region "${REGION}" \
-    --query 'Versions[].[Key,VersionId,LastModified]' --output text 2>/dev/null | grep -v '^None$' || true)
+  done < <(grep -v '^None$' <<<"${listing}" || true)
+  if [ -n "${seeded}" ] && [ -z "${seeded_key}" ]; then
+    fail "#7097: ${label}: premise: the seeded version is not listed under ${prefix}"
+  fi
   if [ "${scanned}" -eq 0 ]; then
     fail "#7097: ${label}: premise: no state object version under ${prefix} was written after the seed, so the scan read nothing"
   fi
@@ -1706,6 +1713,10 @@ if [ "$(jq -r '.resources.Row.attributes["Outputs.Piece"]' <<<"${P7097_SEEDED}")
   fail "#7097: premise: the seeded producer record does not hold the pin in Row's Outputs.Piece"
 fi
 aws s3 cp - "s3://${BUCKET_7097}/${P7097_KEY}" --region "${REGION}" <<<"${P7097_SEEDED}" >/dev/null
+version_7097() { # version_7097 <key> -- the current version id
+  aws s3api head-object --bucket "${BUCKET_7097}" --key "$1" --region "${REGION}" --query VersionId --output text
+}
+P7097_SEED_VID="$(version_7097 "${P7097_KEY}")"
 # Seed the index as the legacy writer left it: the first deploy already publishes ***, so without
 # this the redeploy has nothing to rewrite and the index scan below reads no version.
 I7097_SEEDED="$(aws s3 cp "s3://${BUCKET_7097}/${INDEX_KEY}" - --region "${REGION}" \
@@ -1713,9 +1724,7 @@ I7097_SEEDED="$(aws s3 cp "s3://${BUCKET_7097}/${INDEX_KEY}" - --region "${REGIO
     'if .exports[$exp].producerStack == $p then .exports[$exp].value = $pin else error("no entry") end')" \
   || fail "#7097: premise: the exports index holds no entry of ${P7097} for ${EXPORT_7097} to seed"
 aws s3 cp - "s3://${BUCKET_7097}/${INDEX_KEY}" --region "${REGION}" <<<"${I7097_SEEDED}" >/dev/null
-sleep 2
-SEED_EPOCH_7097=$(date -u +%s)
-sleep 2
+I7097_SEED_VID="$(version_7097 "${INDEX_KEY}")"
 
 set +e
 P7097_OUT="$(CDKD_TEST_7097=1 node "${LOCAL_DIST}" deploy "${P7097}" --state-bucket "${BUCKET_7097}" \
@@ -1761,9 +1770,9 @@ fi
 if leaks_7097 "${C7097_OUT}"; then
   fail "#7097: the consumer's deploy plan / --verbose output printed the sub-floor pin"
 fi
-scan_versions_7097 "producer state" "cdkd/${P7097}/" "${SEED_EPOCH_7097}"
-scan_versions_7097 "consumer state" "${C7097_PREFIX}" 0
-scan_versions_7097 "exports index" "cdkd/_index/" "${SEED_EPOCH_7097}"
+scan_versions_7097 "producer state" "cdkd/${P7097}/" "${P7097_SEED_VID}"
+scan_versions_7097 "consumer state" "${C7097_PREFIX}"
+scan_versions_7097 "exports index" "cdkd/_index/" "${I7097_SEED_VID}"
 pass "#7097: the legacy row's pin reached no state version, plan or approval summary"
 
 CDKD_TEST_7097=1 node "${LOCAL_DIST}" destroy "${C7097}" --state-bucket "${BUCKET_7097}" \

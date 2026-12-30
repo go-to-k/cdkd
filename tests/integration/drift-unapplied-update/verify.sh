@@ -35,6 +35,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 SERVICE_ID=""
 NAMESPACE_ID=""
 VPC_ID=""
+LOG_GROUP=""
+TABLE=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -44,6 +46,8 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  [ -n "${LOG_GROUP}" ] && aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${TABLE}" ] && aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -99,8 +103,11 @@ STATE="$(state_json)"
 SERVICE_ID="$(jq -r '.resources.Service.physicalId // empty' <<<"${STATE}")"
 NAMESPACE_ID="$(jq -r '.resources.Namespace.physicalId // empty' <<<"${STATE}")"
 VPC_ID="$(jq -r '.resources.Vpc.physicalId // empty' <<<"${STATE}")"
-if [ -z "${SERVICE_ID}" ] || [ -z "${NAMESPACE_ID}" ] || [ -z "${VPC_ID}" ]; then
-  echo "FAIL: the state does not record the service, namespace and VPC" >&2
+LOG_GROUP="$(jq -r '.resources.Logs.physicalId // empty' <<<"${STATE}")"
+TABLE="$(jq -r '.resources.Table.physicalId // empty' <<<"${STATE}")"
+if [ -z "${SERVICE_ID}" ] || [ -z "${NAMESPACE_ID}" ] || [ -z "${VPC_ID}" ] \
+  || [ -z "${LOG_GROUP}" ] || [ -z "${TABLE}" ]; then
+  echo "FAIL: the state does not record the service, namespace, VPC, log group and table" >&2
   exit 1
 fi
 if [ "$(live_policy)" != "MULTIVALUE" ]; then
@@ -216,8 +223,9 @@ if [ "$(live_desc)" != "cdkd desc" ]; then
 fi
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-if [ "$(live_desc)" != "None" ] && [ -n "$(live_desc)" ]; then
-  echo "FAIL: phase 5 removal left Description '$(live_desc)' (premise)" >&2
+DESC="$(live_desc)"
+if [ "${DESC}" != "None" ]; then
+  echo "FAIL: phase 5 removal left Description '${DESC}' (premise)" >&2
   exit 1
 fi
 STATE="$(state_json)"
@@ -245,14 +253,15 @@ if grep -qF "cdkd desc" <<<"${LINE}"; then
   echo "FAIL: the refusal printed the property value" >&2
   exit 1
 fi
-if [ "$(live_desc)" != "None" ] && [ -n "$(live_desc)" ]; then
-  echo "FAIL: drift --revert put Description '$(live_desc)' back (go-to-k/cdkd#9108)" >&2
+DESC="$(live_desc)"
+if [ "${DESC}" != "None" ]; then
+  echo "FAIL: drift --revert put Description '${DESC}' back (go-to-k/cdkd#9108)" >&2
   exit 1
 fi
 assert_revert_rc "phase 5a"
 echo "    OK: the revert kept the deploy's removal"
 
-echo "==> Phase 5b: an out-of-band Description; drift --revert refuses it and marks it for the next deploy"
+echo "==> Phase 5b: an out-of-band Description; drift --revert sends the removal again (go-to-k/cdkd#9781)"
 aws servicediscovery update-service --id "${SERVICE_ID}" --region "${REGION}" \
   --service 'Description=oob,DnsConfig={DnsRecords=[{Type=A,TTL=60}]}' >/dev/null
 for _ in $(seq 1 30); do
@@ -264,45 +273,33 @@ if [ "$(live_desc)" != "oob" ]; then
   exit 1
 fi
 revert_once
-LINE="$(grep -F "${REFUSAL}" <<<"${REVERT_OUT}" || true)"
-if [ -n "${LINE}" ] && ! grep -qF "AWS may have applied the deploy late" <<<"${LINE}"; then
-  echo "FAIL: a refusal was printed without the late-apply wording (sentinel: the wording drifted)" >&2
+if grep -qF "${REFUSAL}" <<<"${REVERT_OUT}" \
+  || ! grep -qF "removes Description again, as the last deploy did" <<<"${REVERT_OUT}"; then
+  echo "FAIL: drift --revert did not send the removal of Description again (go-to-k/cdkd#9781)" >&2
   echo "${REVERT_OUT}" >&2
   exit 1
 fi
-if ! grep -qF "${REFUSAL}: the read right after the last deploy did not show what it left there" <<<"${LINE}"; then
-  echo "FAIL: drift --revert did not refuse Description, whose baseline is the removed value (go-to-k/cdkd#9108)" >&2
+# The seeded baseline is the REMOVED value: the revert must leave AWS without it and say so.
+DESC="$(live_desc)"
+if [ "${DESC}" != "None" ]; then
+  echo "FAIL: drift --revert left Description '${DESC}', expected none (go-to-k/cdkd#9781)" >&2
+  exit 1
+fi
+if ! grep -qF "the last deploy removed Description and the revert sent that removal again" <<<"${REVERT_OUT}"; then
+  echo "FAIL: drift --revert did not say that AWS holds another value than the recorded one" >&2
   echo "${REVERT_OUT}" >&2
-  exit 1
-fi
-if grep -qF "cdkd desc" <<<"${LINE}" || grep -qF "oob" <<<"${LINE}"; then
-  echo "FAIL: the refusal printed a property value" >&2
-  exit 1
-fi
-if [ "$(live_desc)" != "oob" ]; then
-  echo "FAIL: drift --revert changed Description to '$(live_desc)' (go-to-k/cdkd#9108)" >&2
   exit 1
 fi
 assert_revert_rc "phase 5b"
-if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != '["Description"]' ]; then
-  echo "FAIL: the refusal did not mark Description unsettled for the next deploy (go-to-k/cdkd#9108)" >&2
+STATE="$(state_json)"
+if [ "$(jq -c '.resources.Service.unsettledProperties // []' <<<"${STATE}")" != "[]" ] \
+  || [ "$(jq -r '.resources.Service.physicalId' <<<"${STATE}")" != "${SERVICE_ID}" ]; then
+  echo "FAIL: the revert marked Description unsettled or changed the recorded service id" >&2
   exit 1
 fi
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-for _ in $(seq 1 30); do
-  { [ "$(live_desc)" = "None" ] || [ -z "$(live_desc)" ]; } && break
-  sleep 2
-done
-if [ "$(live_desc)" != "None" ] && [ -n "$(live_desc)" ]; then
-  echo "FAIL: the deploy after the refusal did not remove Description again (got '$(live_desc)') (go-to-k/cdkd#9108)" >&2
-  exit 1
-fi
-if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != "[]" ]; then
-  echo "FAIL: the deploy left Description unsettled after AWS removed it" >&2
-  exit 1
-fi
-echo "    OK: the revert refused and marked Description, and the next deploy removed it again"
+run_drift 0 "phase 5b --accept" --accept --yes >/dev/null
+run_drift 0 "phase 5b drift after --accept" >/dev/null
+echo "    OK: the revert removed Description again, never sent the baseline, and --accept settled it"
 
 echo "==> Phase 5c: AWS holds the sent Description in a spelling drift does not fold; the read did not show it"
 CDKD_TEST_UPDATE=true CDKD_TEST_DESC=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -361,6 +358,63 @@ if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != "
 fi
 echo "    OK: the revert refused and marked Description, and the next deploy sent the template's value"
 
+echo "==> Phase 5d: removals whose AWS default reads back, changed outside cdkd (go-to-k/cdkd#9781)"
+live_retention() {
+  aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
+    --query "logGroups[?logGroupName=='${LOG_GROUP}'].retentionInDays | [0]" --output text
+}
+live_table() { # usage: live_table "<query>"
+  aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" --query "Table.$1" --output text
+}
+if [ "$(live_retention)" != "7" ] || [ "$(live_table BillingModeSummary.BillingMode)" != "PAY_PER_REQUEST" ]; then
+  echo "FAIL: phase 5d starts from retention '$(live_retention)' and '$(live_table BillingModeSummary.BillingMode)' (premise)" >&2
+  exit 1
+fi
+TABLE_ID="$(live_table TableId)"
+live_log_group_created() {
+  aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
+    --query "logGroups[?logGroupName=='${LOG_GROUP}'].creationTime | [0]" --output text
+}
+LOG_GROUP_CREATED="$(live_log_group_created)"
+CDKD_TEST_UPDATE=true CDKD_TEST_DESC=true CDKD_TEST_DEFAULTS=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+STATE="$(state_json)"
+if [ "$(jq -c '.resources.Logs.sdkRemovalShownKeys // []' <<<"${STATE}")" != '["RetentionInDays"]' ] \
+  || [ "$(jq -c '.resources.Table.sdkRemovalShownKeys // []' <<<"${STATE}")" != '["BillingMode"]' ]; then
+  echo "FAIL: the deploy did not record the two removals its read still showed (premise)" >&2
+  exit 1
+fi
+run_drift 0 "phase 5d drift after the removals" >/dev/null
+aws logs put-retention-policy --log-group-name "${LOG_GROUP}" --retention-in-days 3 --region "${REGION}"
+aws dynamodb update-table --table-name "${TABLE}" --billing-mode PAY_PER_REQUEST --region "${REGION}" >/dev/null
+aws dynamodb wait table-exists --table-name "${TABLE}" --region "${REGION}"
+if [ "$(live_retention)" != "3" ] || [ "$(live_table BillingModeSummary.BillingMode)" != "PAY_PER_REQUEST" ]; then
+  echo "FAIL: the out-of-band retention or billing mode did not land (premise)" >&2
+  exit 1
+fi
+revert_once
+if [ "${REVERT_RC}" != "0" ] || grep -qF "refused to revert" <<<"${REVERT_OUT}"; then
+  echo "FAIL: drift --revert exited ${REVERT_RC}, expected 0 with no refusal (go-to-k/cdkd#9781)" >&2
+  echo "${REVERT_OUT}" >&2
+  exit 1
+fi
+if [ "$(live_retention)" != "None" ]; then
+  echo "FAIL: drift --revert left retention '$(live_retention)', expected none (go-to-k/cdkd#9781)" >&2
+  exit 1
+fi
+if [ "$(live_table BillingModeSummary.BillingMode)" != "PROVISIONED" ] \
+  || [ "$(live_table ProvisionedThroughput.ReadCapacityUnits)" != "1" ]; then
+  echo "FAIL: drift --revert left the table '$(live_table BillingModeSummary.BillingMode)' (go-to-k/cdkd#9781)" >&2
+  exit 1
+fi
+if [ "$(live_table TableId)" != "${TABLE_ID}" ] \
+  || [ "$(live_log_group_created)" != "${LOG_GROUP_CREATED}" ]; then
+  echo "FAIL: drift --revert replaced the table or the log group (go-to-k/cdkd#9781)" >&2
+  exit 1
+fi
+run_drift 0 "phase 5d drift after the revert" >/dev/null
+echo "    OK: the revert reset both properties in place and drift is clean"
+
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the Cloud Map service ${SERVICE_ID} survived destroy" \
@@ -369,6 +423,10 @@ assert_gone "the Cloud Map namespace ${NAMESPACE_ID} survived destroy" \
   aws servicediscovery get-namespace --id "${NAMESPACE_ID}" --region "${REGION}"
 assert_gone "the VPC ${VPC_ID} survived destroy" \
   aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
+assert_gone "the table ${TABLE} survived destroy" \
+  aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
+assert_gone "the log group ${LOG_GROUP} survived destroy" \
+  aws logs describe-log-streams --log-group-name "${LOG_GROUP}" --region "${REGION}"
 assert_gone "the state file survived destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroy left nothing behind"

@@ -83,6 +83,8 @@ export function setAsideSupersededSegments(
       operations: [],
       failedOperations: orphans,
     };
+    delete reduced.restoredRecords;
+    delete reduced.ownRestoredRecords;
     delete reduced.previousOutputs;
     delete reduced.previousCrossStackReads;
     delete reduced.previousNestedStackTags;

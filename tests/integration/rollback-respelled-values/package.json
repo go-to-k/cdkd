@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-rollback-respelled-values",
+  "version": "1.0.0",
+  "private": true,
+  "description": "a rollback settles where AWS shows a restored value in its own spelling, and expects nothing an earlier deploy removed (#9672, #9673); a rotated secret beside a tag-only revert (#9674); a destroy of a replaced service its policy names (#9676)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

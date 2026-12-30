@@ -1196,7 +1196,7 @@ if [ "${ENGINE_5639_RECORD}" != "sdk absent absent" ]; then
 fi
 echo "    OK: phase 2: dropping BacktrackWindow kept 7200 s, dropping EnableLocalWriteForwarding turned forwarding off (#5639)"
 
-# cdkd does not wait for an engine upgrade. RDS gives the writer the new parameter group only if
+# The deploy waited for the cluster's upgrade; its writer can settle later. RDS gives the writer the new parameter group only if
 # the modify call carried it.
 UPGRADE_2=""
 for _ in $(seq 1 120); do
@@ -1228,6 +1228,12 @@ if [ "${UPGRADE_RECORD_2}" != "sdk 17.12 ${UPGRADE_PARAMS17}" ]; then
   exit 1
 fi
 echo "    OK: phase 2: UpgradeCluster upgraded to 17.12 and its writer took ${UPGRADE_PARAMS17} (#5639)"
+UPGRADE_DRIFT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
+if [ "$(jq -r '[.[].clean[] | select(.logicalId == "UpgradeWriter")] | length' <<<"${UPGRADE_DRIFT}")" != "1" ]; then
+  echo "FAIL: #9645: phase 2: cdkd drift does not read the UpgradeWriter clean after its cluster's upgrade: $(jq -c '[.[].drifted[] | select(.logicalId == "UpgradeWriter")]' <<<"${UPGRADE_DRIFT}")" >&2
+  exit 1
+fi
+echo "    OK: phase 2: drift reads the UpgradeWriter clean after its cluster's upgrade (#9645)"
 
 ENGINE_AZ_RECORD_2=$(echo "${ENGINE_5639_STATE}" | jq -r '.resources.EngineCluster | "\(.physicalId // "") \(.provisionedBy // "sdk") \(.properties.EngineMode // "absent") \(if .properties | has("AvailabilityZones") then "declared" else "absent" end)"')
 if [ "${ENGINE_AZ_RECORD_2}" != "${ENGINE_AZ_CLUSTER_ID} sdk provisioned declared" ]; then

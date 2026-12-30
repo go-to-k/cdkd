@@ -149,7 +149,7 @@ export async function updateKey(
         : JSON.stringify(oldKeyPolicy)
       : undefined;
     // CloudFormation restores the default policy on removal. Prefer removedProperties over
-    // comparing bags: its set is empty on drift --revert, so no reset happens.
+    // comparing bags: on drift --revert it names only a removal the revert sends again.
     const policyRemoved =
       context?.removedProperties !== undefined
         ? context.removedProperties.has('KeyPolicy')

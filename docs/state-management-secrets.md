@@ -32,7 +32,7 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | A custom resource response declared `NoEcho` | `***` |
 | A credential AWS returns only when it is created: the `SecretAccessKey` of an `AWS::IAM::AccessKey` | `***` |
 | The `Fn::Base64` encoding of a secret reference, such as EC2 `UserData` | `***` |
-| A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
+| A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***`. In a nested stack, a piece cut from a passed parameter is stored in plain text, in its resources and outputs and in whatever reads them: do not cut a secret reference there |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
 
 A reference can be resolved again on the next deploy, so storing it costs
@@ -328,9 +328,22 @@ resource. `cdkd destroy`, or a deploy that removes the resource, skips the
 delete, keeps the record and exits non-zero. Delete the resource by hand, then
 run `cdkd state orphan` to drop the record.
 
-**Another stack reads an output that a `NoEcho` parameter serves.** This works
-only when both stacks deploy in one run, for example `cdkd deploy --all`. A
-separate run of the consuming stack reads `***` and is refused.
+**Another stack reads an output that a `NoEcho` parameter serves.** To create or
+update a resource that reads it, deploy both stacks in one run, for example
+`cdkd deploy --all`. A separate run of the consuming stack reads `***` and is
+refused. A `--dry-run` only warns, since it does not produce the output. An
+existing resource that reads it in a property that forces a replacement is
+refused as well, unless a resource of the producing stack changes in that run:
+cdkd cannot tell whether the value changed.
+
+A resource with no change of its own is updated only when the same run also
+changes a resource of the producing stack, or one of that stack's resources
+reads the `NoEcho` parameter itself. One that takes a piece of the value
+(`Fn::Select` over `Fn::Split`), or joins it with its own stack's `NoEcho`
+value, is sent the same value again on each deploy. If only the output changed, such as
+the text around the value, cdkd sees `***` before and after, and the resource
+keeps the old value, as in CloudFormation. Edit the resource and deploy both
+stacks to send the new one.
 
 **A nested stack's parameter is filled from a `NoEcho` source.** The child
 stack treats the parameter as `NoEcho`, whatever the child template declares.

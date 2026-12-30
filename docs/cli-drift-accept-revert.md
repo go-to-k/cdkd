@@ -148,7 +148,8 @@ the resource:
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
-| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS, and the snapshot (taken by an older cdkd, or of a resource deployed through Cloud Control) holds AWS's value; or the read right after the last deploy did not show what it sent there. The revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
+| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS, and the snapshot (taken by an older cdkd, or of a resource deployed through Cloud Control) holds AWS's value; or the read right after the last deploy did not show what it sent there, or still showed a property it removed that cdkd does not remove again ([which](cli-drift.md)). The revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
+| `holding another value after a removal was sent again` | The last deploy removed the property and the revert removed it again, but AWS holds another value than the one recorded right after that deploy. Also counted in `reverted`. |
 | `naming a resource deleted outside cdkd` | The update would send a value (its id, an ARN, a DNS name, ...) of a resource the same run reports deleted; cdkd made no AWS call for it. |
 
 What to do for each:
@@ -200,6 +201,12 @@ What to do for each:
   The line can also say that an earlier failed update left a property
   unsettled and cdkd could not read it from AWS. Then nothing is sent for the
   whole resource and its marks stay. Run `--revert` again once cdkd can read it.
+- **`holding another value after a removal was sent again`** is printed as
+  `✗ <stack>/<id> (<type>): the last deploy removed <properties> and the revert sent that removal again, but ...`.
+  Either AWS applied the deploy after cdkd recorded the resource, so the value
+  it holds now is the right one, or an update does not reset the property. Run
+  `cdkd drift --accept` to record what AWS holds, or declare the value you want
+  and deploy.
 - **`naming a resource deleted outside cdkd`** is printed as
   `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
   naming the deleted resource. The revert would point the resource at one
@@ -335,7 +342,9 @@ a member the update leaves out, so removing it is not enough:
 - Where a value was measured to clear the member, the revert writes it. An
   HTTP API's CORS `MaxAge` goes to `0`, an Auto Scaling group's
   `SpotMaxPrice` to an empty value, and a cache policy's `Comment` to an empty
-  value. If AWS then reads that value back, drift treats it as unset.
+  value. A VPN connection's tunnel option goes to its default, on the tunnel
+  with the same inside CIDR. If AWS then reads that value back, drift treats it
+  as unset.
 - Where only its own API call clears it, the revert makes that call. For
   example, cdkd deletes an HTTP API route's settings and sends the recorded
   ones. The route uses the stage's default settings between the two calls.

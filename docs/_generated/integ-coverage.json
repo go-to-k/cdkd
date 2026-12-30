@@ -446,6 +446,7 @@
         "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
+        "nested-stack-move-holder",
         "noecho-restapi-body-mac",
         "schema-v16-to-v17-migration",
         "sdk-to-cc-identifier",
@@ -521,6 +522,9 @@
         ],
         "local-start-api-user-pool-authorizer": [
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-restapi-body-mac": [
           "l1",
@@ -638,8 +642,10 @@
         "local-start-api-user-pool-authorizer",
         "local-start-api-websocket",
         "migrate-from-cfn",
+        "recreate-multi-stack",
         "recreate-target-readers",
         "redacted-delete-address",
+        "rendered-definition-secrets",
         "secret-derived-immutable-names",
         "serverless-api"
       ],
@@ -709,11 +715,19 @@
         "migrate-from-cfn": [
           "l2"
         ],
+        "recreate-multi-stack": [
+          "l1",
+          "literal"
+        ],
         "recreate-target-readers": [
           "l1",
           "literal"
         ],
         "redacted-delete-address": [
+          "l1",
+          "literal"
+        ],
+        "rendered-definition-secrets": [
           "l1",
           "literal"
         ],
@@ -918,6 +932,7 @@
         "local-start-api-websocket",
         "migrate-from-cfn",
         "redacted-delete-address",
+        "rendered-definition-secrets",
         "secret-derived-immutable-names",
         "serverless-api"
       ],
@@ -975,6 +990,10 @@
           "l2"
         ],
         "redacted-delete-address": [
+          "l1",
+          "literal"
+        ],
+        "rendered-definition-secrets": [
           "l1",
           "literal"
         ],
@@ -1390,6 +1409,7 @@
         "list-parameters",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "nested-padded-secret",
         "nested-retained-child",
         "nested-stack",
         "nested-stack-3level",
@@ -1457,6 +1477,9 @@
           "literal"
         ],
         "local-invoke-nested-stack-from-state": [
+          "literal"
+        ],
+        "nested-padded-secret": [
           "literal"
         ],
         "nested-retained-child": [
@@ -1824,6 +1847,7 @@
         "cognito-resource-server",
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
+        "drift-mirrored-values",
         "drift-no-snapshot-spellings",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
@@ -1901,6 +1925,9 @@
         "cognito-userpool-user-ref": [
           "l2"
         ],
+        "drift-mirrored-values": [
+          "literal"
+        ],
         "drift-no-snapshot-spellings": [
           "l2"
         ],
@@ -1970,6 +1997,7 @@
       "integs": [
         "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -1984,6 +2012,10 @@
         ],
         "cc-final-snapshot-handlers": [
           "l1",
+          "literal"
+        ],
+        "db-cluster-major-upgrade": [
+          "l2",
           "literal"
         ],
         "docdb-fix-forward-orphan": [
@@ -2015,12 +2047,17 @@
     {
       "resourceType": "AWS::DocDB::DBInstance",
       "integs": [
+        "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-neptune",
         "getatt-rds-docdb-attributes",
         "lambda-esm-documentdb"
       ],
       "signals": {
+        "db-cluster-major-upgrade": [
+          "l2",
+          "literal"
+        ],
         "docdb-fix-forward-orphan": [
           "l1"
         ],
@@ -2041,6 +2078,7 @@
       "integs": [
         "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -2054,6 +2092,10 @@
         ],
         "cc-final-snapshot-handlers": [
           "l1",
+          "literal"
+        ],
+        "db-cluster-major-upgrade": [
+          "l2",
           "literal"
         ],
         "docdb-fix-forward-orphan": [
@@ -2081,6 +2123,7 @@
       "integs": [
         "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
+        "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -2097,6 +2140,7 @@
         "globaltable-template-baseline-drift",
         "lambda",
         "rollback-observed-baseline-refresh",
+        "rollback-recreate-marker-types",
         "rollback-replay-effective-props",
         "tags-propagation"
       ],
@@ -2108,6 +2152,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -2166,6 +2213,10 @@
         "rollback-observed-baseline-refresh": [
           "l2"
         ],
+        "rollback-recreate-marker-types": [
+          "l1",
+          "literal"
+        ],
         "rollback-replay-effective-props": [
           "l1"
         ],
@@ -2186,6 +2237,8 @@
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-revert-readback-placeholders",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
@@ -2259,6 +2312,12 @@
         "drift-revert-autoscaling": [
           "l2",
           "literal"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-unapplied-update": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -2565,8 +2624,10 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -2580,6 +2641,7 @@
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
+        "drift-revert-readback-placeholders",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -2591,6 +2653,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -2616,6 +2679,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
@@ -2756,10 +2820,16 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -2801,6 +2871,9 @@
         "drift-revert-batch-fargate": [
           "l2"
         ],
+        "drift-revert-readback-placeholders": [
+          "l1"
+        ],
         "drift-revert-vpc": [
           "l2"
         ],
@@ -2834,6 +2907,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -2910,6 +2986,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -3138,8 +3217,10 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -3163,6 +3244,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -3322,10 +3404,16 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -3395,6 +3483,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -3661,8 +3752,10 @@
         "ec2-vpc",
         "foreign-holder-creates",
         "held-key-rename",
+        "identical-create-rename",
         "import-migrate-vpc",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "tags-propagation"
       ],
       "signals": {
@@ -3689,10 +3782,16 @@
         "held-key-rename": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-vpc": [
           "l2"
         ],
         "migrate-from-cfn": [
+          "l1"
+        ],
+        "nested-stack-move-holder": [
           "l1"
         ],
         "tags-propagation": [
@@ -3708,7 +3807,9 @@
         "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy",
-        "migrate-from-cfn"
+        "identical-create-rename",
+        "migrate-from-cfn",
+        "nested-stack-move-holder"
       ],
       "signals": {
         "declared-default-in-place": [
@@ -3728,9 +3829,15 @@
           "l1",
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "migrate-from-cfn": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ]
       }
     },
@@ -3759,8 +3866,10 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -3785,6 +3894,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -3810,6 +3920,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "iot-ecs-daemon-default-name",
@@ -3939,10 +4050,16 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -4020,6 +4137,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-codedeploy-moved": [
+          "l2"
+        ],
         "ecs-fargate": [
           "l2"
         ],
@@ -4094,6 +4214,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -4308,8 +4431,10 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -4334,6 +4459,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -4351,6 +4477,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -4359,6 +4486,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "iot-ecs-daemon-default-name",
@@ -4377,6 +4505,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
@@ -4494,10 +4623,16 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -4574,6 +4709,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-codedeploy-moved": [
+          "l2"
+        ],
         "ecs-fargate": [
           "l2"
         ],
@@ -4625,6 +4763,9 @@
         "export": [
           "l1"
         ],
+        "failed-update-accepted-write": [
+          "l1"
+        ],
         "fsx-lustre": [
           "l2"
         ],
@@ -4648,6 +4789,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -4703,6 +4847,9 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
@@ -4865,6 +5012,8 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-update-read-back-defaults",
         "codebuild-project",
+        "context-lookups",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diff-cross-stack-ssm",
@@ -4896,6 +5045,7 @@
         "fsx-lustre",
         "generated-name-security-group",
         "getatt-cache-kinesis-lambda-ec2",
+        "identical-create-rename",
         "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
@@ -4903,12 +5053,14 @@
         "lambda-vpc-update-while-pending",
         "local-start-alb-from-state",
         "multi-stack-deps",
+        "nested-stack-move-holder",
         "nlb-private-link-enforcement-drift",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
         "rds-dbinstance-backup-replication",
@@ -5002,6 +5154,12 @@
         ],
         "codebuild-project": [
           "l1"
+        ],
+        "context-lookups": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
+          "l2"
         ],
         "deletion-ordering-complex": [
           "l2"
@@ -5114,6 +5272,9 @@
         "getatt-cache-kinesis-lambda-ec2": [
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "iot-ecs-daemon-default-name": [
           "l2"
         ],
@@ -5138,6 +5299,9 @@
         "multi-stack-deps": [
           "l2"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -5154,6 +5318,9 @@
           "l2"
         ],
         "rds-cluster-az-removal": [
+          "l2"
+        ],
+        "rds-cluster-endpoint-member-removal": [
           "l2"
         ],
         "rds-dbinstance-additional-storage-volumes": [
@@ -5272,6 +5439,7 @@
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "export",
+        "identical-create-rename",
         "recreate-sdk-generated-name-readers",
         "rollback-replay-effective-props",
         "sg-circular-dependency",
@@ -5302,6 +5470,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "recreate-sdk-generated-name-readers": [
@@ -5369,8 +5540,10 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-update-read-back-defaults",
         "codebuild-project",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
@@ -5400,6 +5573,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-hook-role-late-refusal",
@@ -5429,6 +5603,7 @@
         "getatt-rds-docdb-attributes",
         "getatt-vpc-managed-policy",
         "held-key-rename",
+        "identical-create-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
@@ -5452,6 +5627,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
         "nlb-eip-destroy",
@@ -5609,10 +5785,16 @@
         "codebuild-project": [
           "l1"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -5709,6 +5891,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-codedeploy-moved": [
+          "l2"
+        ],
         "ecs-fargate": [
           "l2"
         ],
@@ -5797,6 +5982,9 @@
         "held-key-rename": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-final": [
           "l1"
         ],
@@ -5870,6 +6058,9 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
@@ -6099,8 +6290,10 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -6124,6 +6317,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -6148,6 +6342,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "iot-ecs-daemon-default-name",
@@ -6165,6 +6360,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
@@ -6276,10 +6472,16 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -6351,6 +6553,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -6425,6 +6630,9 @@
         "getatt-vpc-managed-policy": [
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-vpc": [
           "l2"
         ],
@@ -6476,6 +6684,9 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
@@ -6660,8 +6871,10 @@
         "cc-update-read-back-defaults",
         "cc-write-only-reapplied-inputs",
         "codebuild-project",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "declared-default-in-place",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -6703,6 +6916,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-hook-role-late-refusal",
@@ -6735,6 +6949,7 @@
         "getatt-rds-docdb-attributes",
         "getatt-vpc-managed-policy",
         "held-key-rename",
+        "identical-create-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
@@ -6759,6 +6974,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nested-stack-move-holder",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
         "nlb-eip-destroy",
@@ -6935,10 +7151,16 @@
         "codebuild-project": [
           "l1"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "declared-default-in-place": [
@@ -7076,6 +7298,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-codedeploy-moved": [
+          "l2"
+        ],
         "ecs-fargate": [
           "l2"
         ],
@@ -7182,6 +7407,9 @@
         "held-key-rename": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-final": [
           "l1"
         ],
@@ -7258,6 +7486,9 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
@@ -7468,7 +7699,8 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "drift-unread-properties",
         "drift-verbatim-readback",
-        "ec2-vpc-endpoint"
+        "ec2-vpc-endpoint",
+        "failed-update-accepted-write"
       ],
       "signals": {
         "cc-to-sdk-reroute-vpc-endpoint": [
@@ -7485,6 +7717,9 @@
         "ec2-vpc-endpoint": [
           "l1",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ]
       }
     },
@@ -7514,8 +7749,10 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
@@ -7541,6 +7778,7 @@
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
@@ -7566,6 +7804,7 @@
         "getatt-asg-arn-rule-name",
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-vpc-managed-policy",
+        "identical-create-rename",
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
@@ -7702,10 +7941,16 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -7787,6 +8032,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-codedeploy-moved": [
+          "l2"
+        ],
         "ecs-fargate": [
           "l2"
         ],
@@ -7861,6 +8109,9 @@
         ],
         "getatt-vpc-managed-policy": [
           "l2"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -8190,6 +8441,7 @@
         "drift-sdk-unset-keys",
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
@@ -8246,6 +8498,9 @@
         "ecs-cluster-capacity-settings": [
           "l1",
           "literal"
+        ],
+        "ecs-codedeploy-moved": [
+          "l2"
         ],
         "ecs-fargate": [
           "l2"
@@ -8325,6 +8580,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-service-circuit-breaker-rollback",
@@ -8367,6 +8623,10 @@
         ],
         "ecs-bluegreen": [
           "l2"
+        ],
+        "ecs-codedeploy-moved": [
+          "l2",
+          "literal"
         ],
         "ecs-fargate": [
           "l2"
@@ -8441,6 +8701,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "ecs-fargate",
         "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
@@ -8466,6 +8727,7 @@
         "local-start-service",
         "local-start-service-watch-fast",
         "rollback-minted-id-survivor",
+        "rollback-respelled-values",
         "secret-derived-immutable-names",
         "secrets-array-nested"
       ],
@@ -8489,6 +8751,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "ecs-fargate": [
@@ -8571,6 +8836,10 @@
         ],
         "rollback-minted-id-survivor": [
           "l2"
+        ],
+        "rollback-respelled-values": [
+          "l1",
+          "literal"
         ],
         "secret-derived-immutable-names": [
           "l1",
@@ -8905,10 +9174,12 @@
         "apigw-vpclink-integration-target",
         "cc-elbv2-attributes",
         "cc-to-sdk-reroute-common-types-4",
+        "context-lookups",
         "deletion-ordering-complex",
         "drift-no-snapshot-spellings",
         "drift-revert-vpc",
         "ecs-bluegreen",
+        "ecs-codedeploy-moved",
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "listener-cert-vgw-propagation",
@@ -8951,6 +9222,9 @@
           "l1",
           "literal"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "deletion-ordering-complex": [
           "l2",
           "literal"
@@ -8962,6 +9236,9 @@
           "l2"
         ],
         "ecs-bluegreen": [
+          "l2"
+        ],
+        "ecs-codedeploy-moved": [
           "l2"
         ],
         "generated-name-lifecycle": [
@@ -9155,6 +9432,7 @@
       "resourceType": "AWS::Events::EventBus",
       "integs": [
         "appsync",
+        "cc-getatt-readback",
         "cc-patch-read-back-paths",
         "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-common-types-12",
@@ -9166,16 +9444,21 @@
         "eventbridge-archive",
         "eventbus-policy",
         "getatt-asg-arn-rule-name",
+        "identical-create-rename",
         "import-rule-event-bus",
         "local-aws-emulator",
         "logs-delivery",
         "migrate-from-cfn",
+        "nested-cleanup-at-root",
         "recreate-renamed-logs-delivery",
         "resource-policy-fresh-principal",
         "sdk-ccapi-crossref"
       ],
       "signals": {
         "appsync": [
+          "l1"
+        ],
+        "cc-getatt-readback": [
           "l1"
         ],
         "cc-patch-read-back-paths": [
@@ -9218,6 +9501,9 @@
         "getatt-asg-arn-rule-name": [
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-rule-event-bus": [
           "l1",
           "literal"
@@ -9232,6 +9518,9 @@
         "migrate-from-cfn": [
           "l2",
           "literal"
+        ],
+        "nested-cleanup-at-root": [
+          "l1"
         ],
         "recreate-renamed-logs-delivery": [
           "l2"
@@ -9259,12 +9548,14 @@
         "iam-propagation-stress",
         "import-rule-event-bus",
         "migrate-from-cfn",
+        "nested-cleanup-at-root",
         "nested-stack-secret",
         "partial-create-handback",
         "perf-cross-backend-check",
         "rename-refactor",
         "replacement-fanout",
         "replacement-immutable-name",
+        "rollback-respelled-values",
         "rollback-stacked-renames",
         "scheduled-task",
         "schema-scalar-coerce",
@@ -9313,6 +9604,9 @@
           "l2",
           "literal"
         ],
+        "nested-cleanup-at-root": [
+          "l1"
+        ],
         "nested-stack-secret": [
           "l1",
           "literal"
@@ -9335,6 +9629,9 @@
         "replacement-immutable-name": [
           "l2",
           "literal"
+        ],
+        "rollback-respelled-values": [
+          "l1"
         ],
         "rollback-stacked-renames": [
           "l1"
@@ -9476,7 +9773,9 @@
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
-        "glue-update-hardening"
+        "glue-update-hardening",
+        "identical-create-rename",
+        "schema-scalar-coerce"
       ],
       "signals": {
         "cc-removal-read-back-groups": [
@@ -9497,6 +9796,12 @@
           "l1"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "identical-create-rename": [
+          "l1"
+        ],
+        "schema-scalar-coerce": [
           "l1"
         ]
       }
@@ -9541,7 +9846,8 @@
       "integs": [
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
-        "glue-update-hardening"
+        "glue-update-hardening",
+        "identical-create-rename"
       ],
       "signals": {
         "drift-revert-readback-placeholders": [
@@ -9551,6 +9857,9 @@
           "l1"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ]
       }
@@ -9612,8 +9921,10 @@
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
         "iam-user-group-fix-forward-orphan",
+        "identical-create-rename",
         "import-attribute-readback-misc",
-        "infra-security"
+        "infra-security",
+        "nested-stack-move-holder"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-2": [
@@ -9656,11 +9967,17 @@
         "iam-user-group-fix-forward-orphan": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-misc": [
           "l1"
         ],
         "infra-security": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ]
       }
     },
@@ -9685,7 +10002,8 @@
         "iot-ecs-daemon-default-name",
         "propagation-races-2",
         "remove-protection",
-        "rollback-deferred-old-gone"
+        "rollback-deferred-old-gone",
+        "rollback-recreate-marker-types"
       ],
       "signals": {
         "batch": [
@@ -9749,6 +10067,10 @@
           "literal"
         ],
         "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
+        ],
+        "rollback-recreate-marker-types": [
           "l1",
           "literal"
         ]
@@ -9872,6 +10194,7 @@
       "integs": [
         "asg-update-policy",
         "asset-migration",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "codebuild-drift-readback",
         "codebuild-webhook",
@@ -9894,6 +10217,7 @@
         "iam-secret-derived-principals",
         "import-migrate-pending-change",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "require-approval-broadening",
         "rollback-deferred-old-gone",
         "ssm-generated-name-grant"
@@ -9904,6 +10228,9 @@
         ],
         "asset-migration": [
           "literal"
+        ],
+        "cc-write-only-list-removals": [
+          "l2"
         ],
         "cdk-cross-account-lookup-role": [
           "l1",
@@ -9974,6 +10301,10 @@
         "migrate-from-cfn": [
           "literal"
         ],
+        "nested-stack-move-holder": [
+          "l1",
+          "literal"
+        ],
         "require-approval-broadening": [
           "l1",
           "l2",
@@ -10028,6 +10359,7 @@
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-common-types-6",
         "cc-write-only-create-only",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "ci-cd",
         "cloudtrail-trail",
@@ -10106,6 +10438,7 @@
         "iam-role-prefixed-name-update",
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
+        "identical-create-rename",
         "imagebuilder-infra-update",
         "import-attribute-readback",
         "import-attribute-readback-final",
@@ -10151,7 +10484,9 @@
         "nested-approval-order",
         "nested-child-first-deploy-failure",
         "nested-old-copy-retry",
+        "nested-padded-secret",
         "nested-stack",
+        "nested-stack-move-holder",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "noecho-parameter-masking",
@@ -10184,6 +10519,7 @@
         "rollback-lost-copy-settle",
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
+        "rollback-recreate-marker-types",
         "rollback-replay-cc-generated-name",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
@@ -10193,6 +10529,7 @@
         "s3-subconfig-removal",
         "sagemaker-domain-vpc",
         "scheduler-custom-group",
+        "schema-scalar-coerce",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
@@ -10326,6 +10663,9 @@
           "l2"
         ],
         "cc-write-only-create-only": [
+          "l2"
+        ],
+        "cc-write-only-list-removals": [
           "l2"
         ],
         "cdk-cross-account-lookup-role": [
@@ -10581,6 +10921,9 @@
           "l2",
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "imagebuilder-infra-update": [
           "l2"
         ],
@@ -10723,8 +11066,14 @@
         "nested-old-copy-retry": [
           "l2"
         ],
+        "nested-padded-secret": [
+          "l2"
+        ],
         "nested-stack": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "no-wait-cr-nat-egress": [
           "l2"
@@ -10832,6 +11181,9 @@
           "l1",
           "literal"
         ],
+        "rollback-recreate-marker-types": [
+          "l2"
+        ],
         "rollback-replay-cc-generated-name": [
           "l1",
           "literal"
@@ -10863,6 +11215,9 @@
           "literal"
         ],
         "scheduler-custom-group": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "schema-v18-to-v19-migration": [
@@ -10938,6 +11293,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
         "drift-no-snapshot-spellings",
+        "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "held-key-rename",
@@ -10948,9 +11304,11 @@
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
         "iam-user-group-fix-forward-orphan",
+        "identical-create-rename",
         "import-attribute-readback-misc",
         "import-heal-prefix-record",
         "infra-security",
+        "nested-stack-move-holder",
         "rollback-type-change-same-id",
         "schema-v18-to-v19-migration"
       ],
@@ -10977,6 +11335,9 @@
           "literal"
         ],
         "drift-no-snapshot-spellings": [
+          "l1"
+        ],
+        "drift-revert-readback-placeholders": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
@@ -11013,6 +11374,9 @@
         "iam-user-group-fix-forward-orphan": [
           "l1"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback-misc": [
           "l1"
         ],
@@ -11021,6 +11385,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "rollback-type-change-same-id": [
           "l2",
@@ -11041,7 +11408,9 @@
         "iam-recreate-reattach",
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
-        "infra-security"
+        "identical-create-rename",
+        "infra-security",
+        "nested-stack-move-holder"
       ],
       "signals": {
         "drift-verbatim-readback": [
@@ -11065,8 +11434,14 @@
           "l1",
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "infra-security": [
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ]
       }
     },
@@ -11123,6 +11498,7 @@
         "cloudtrail-trail",
         "cognito",
         "composite-stack",
+        "context-lookups",
         "cross-backend-same-stack",
         "docdb-neptune",
         "drift-no-snapshot-spellings",
@@ -11185,6 +11561,9 @@
         ],
         "composite-stack": [
           "literal"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "cross-backend-same-stack": [
           "l2",
@@ -11304,6 +11683,7 @@
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
+        "failed-update-accepted-write",
         "firehose-kinesis-source-replace",
         "getatt-cache-kinesis-lambda-ec2",
         "globaltable-replicas-sent-shown",
@@ -11351,6 +11731,9 @@
         ],
         "dynamodb-ondemand": [
           "l2"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-kinesis-source-replace": [
           "l2"
@@ -11601,6 +11984,7 @@
         "custom-resource-provider",
         "custom-resource-resolved-secret",
         "custom-resource-service-token-change",
+        "custom-resource-url-expiry",
         "data-pipeline",
         "deep-getatt-chains",
         "deploy-first-force-quit",
@@ -11612,6 +11996,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
+        "drift-revert-readback-placeholders",
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "dynamodb-stream-filter",
@@ -11642,6 +12027,7 @@
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "iam-role-prefixed-name-update",
+        "identical-create-rename",
         "import-attribute-readback",
         "import-attribute-readback-misc",
         "import-deployed-parameter-secret",
@@ -11704,6 +12090,7 @@
         "multi-resource",
         "multi-stack-deps",
         "nested-child-first-deploy-failure",
+        "nested-padded-secret",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
@@ -11736,6 +12123,7 @@
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
+        "schema-scalar-coerce",
         "schema-v10-to-v11-migration",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
@@ -11886,6 +12274,9 @@
           "l2",
           "literal"
         ],
+        "custom-resource-url-expiry": [
+          "l2"
+        ],
         "data-pipeline": [
           "l2"
         ],
@@ -11918,6 +12309,9 @@
           "l2"
         ],
         "drift-revert-firehose": [
+          "l2"
+        ],
+        "drift-revert-readback-placeholders": [
           "l2"
         ],
         "drift-rotation-schedule-revert": [
@@ -12015,6 +12409,9 @@
         "iam-role-prefixed-name-update": [
           "l2",
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "import-attribute-readback": [
           "l2"
@@ -12224,6 +12621,10 @@
         "nested-child-first-deploy-failure": [
           "l2"
         ],
+        "nested-padded-secret": [
+          "l1",
+          "literal"
+        ],
         "no-wait-cr-nat-egress": [
           "l2"
         ],
@@ -12327,6 +12728,9 @@
           "l2"
         ],
         "scheduled-task": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "schema-v10-to-v11-migration": [
@@ -12463,6 +12867,7 @@
         "cognito-lambda-triggers",
         "export",
         "export-imported-bucket-notification",
+        "identical-create-rename",
         "local-aws-emulator",
         "local-start-alb-from-state",
         "migrate-from-cfn",
@@ -12495,6 +12900,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l1",
@@ -12628,6 +13036,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
+        "identical-create-rename",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -12639,6 +13048,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "logs-delivery": [
           "l1",
@@ -12657,6 +13069,7 @@
         "cc-update-read-back-defaults",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
+        "identical-create-rename",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -12675,6 +13088,9 @@
           "l1",
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "logs-delivery": [
           "l1",
           "literal"
@@ -12690,6 +13106,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
+        "identical-create-rename",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -12699,6 +13116,9 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "logs-delivery": [
@@ -12741,6 +13161,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc",
@@ -12755,6 +13176,7 @@
         "generated-name-lifecycle",
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
+        "identical-create-rename",
         "import-attributes",
         "import-migrate-cfn-drift",
         "lambda-vpc-pending-consumers",
@@ -12880,6 +13302,9 @@
           "l1",
           "literal"
         ],
+        "drift-unapplied-update": [
+          "l2"
+        ],
         "drift-unread-properties": [
           "l1"
         ],
@@ -12924,6 +13349,9 @@
           "l2"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "identical-create-rename": [
           "l1"
         ],
         "import-attributes": [
@@ -13046,6 +13474,7 @@
       "resourceType": "AWS::Neptune::DBCluster",
       "integs": [
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -13053,6 +13482,10 @@
       ],
       "signals": {
         "cc-final-snapshot-handlers": [
+          "l1",
+          "literal"
+        ],
+        "db-cluster-major-upgrade": [
           "l1",
           "literal"
         ],
@@ -13075,11 +13508,16 @@
     {
       "resourceType": "AWS::Neptune::DBInstance",
       "integs": [
+        "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-fix-forward-orphan",
         "neptune-restore"
       ],
       "signals": {
+        "db-cluster-major-upgrade": [
+          "l1",
+          "literal"
+        ],
         "docdb-neptune": [
           "l1"
         ],
@@ -13095,6 +13533,7 @@
       "resourceType": "AWS::Neptune::DBSubnetGroup",
       "integs": [
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -13103,6 +13542,10 @@
       "signals": {
         "cc-final-snapshot-handlers": [
           "l1"
+        ],
+        "db-cluster-major-upgrade": [
+          "l1",
+          "literal"
         ],
         "docdb-neptune": [
           "l1"
@@ -13468,13 +13911,16 @@
       "integs": [
         "cc-to-sdk-reroute-hosted-zone",
         "cc-write-only-reapplied-inputs",
+        "context-lookups",
         "drift-no-snapshot-spellings",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
+        "route53-record-takeover",
         "sdk-unmodelled-nested-route",
         "tags-propagation",
         "throttle-wide-dag",
@@ -13487,6 +13933,9 @@
         ],
         "cc-write-only-reapplied-inputs": [
           "l1"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -13502,6 +13951,9 @@
         "migrate-from-cfn": [
           "l1"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "rollback-observed-baseline-refresh": [
           "l2"
         ],
@@ -13509,6 +13961,9 @@
           "l2"
         ],
         "route53-drift-import": [
+          "l2"
+        ],
+        "route53-record-takeover": [
           "l2"
         ],
         "sdk-unmodelled-nested-route": [
@@ -13531,10 +13986,13 @@
       "resourceType": "AWS::Route53::RecordSet",
       "integs": [
         "cc-write-only-reapplied-inputs",
+        "context-lookups",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
+        "route53-record-takeover",
         "throttle-wide-dag"
       ],
       "signals": {
@@ -13542,9 +14000,15 @@
           "l1",
           "literal"
         ],
+        "context-lookups": [
+          "l2"
+        ],
         "migrate-from-cfn": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l2"
         ],
         "rollback-observed-baseline-refresh": [
           "l2"
@@ -13554,6 +14018,9 @@
           "l2"
         ],
         "route53-drift-import": [
+          "l2"
+        ],
+        "route53-record-takeover": [
           "l2"
         ],
         "throttle-wide-dag": [
@@ -13566,7 +14033,8 @@
       "integs": [
         "drift-no-snapshot-spellings",
         "route53",
-        "route53-drift-import"
+        "route53-drift-import",
+        "route53-record-takeover"
       ],
       "signals": {
         "drift-no-snapshot-spellings": [
@@ -13576,6 +14044,9 @@
           "l1"
         ],
         "route53-drift-import": [
+          "l1"
+        ],
+        "route53-record-takeover": [
           "l1"
         ]
       }
@@ -13673,6 +14144,7 @@
         "s3-autodelete-objects-disable",
         "s3-bucket-policy-existing",
         "s3-cloudfront",
+        "s3-configuration-order",
         "s3-directory-bucket",
         "s3-event-notification",
         "s3-fix-forward-orphan",
@@ -13977,6 +14449,9 @@
         "s3-cloudfront": [
           "l2"
         ],
+        "s3-configuration-order": [
+          "literal"
+        ],
         "s3-directory-bucket": [
           "l2"
         ],
@@ -14212,6 +14687,7 @@
         "export-common-shapes",
         "import-migrate-removed-resource",
         "inline-parent-move",
+        "nested-stack-move-holder",
         "noecho-named-producer",
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
@@ -14219,6 +14695,7 @@
         "rollback-deferred-old-gone",
         "rollback-delete-first-failed-reader",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "secret-derived-immutable-names",
         "sns-event-source",
         "sns-inline-subscription",
@@ -14253,6 +14730,9 @@
           "l1",
           "literal"
         ],
+        "nested-stack-move-holder": [
+          "l1"
+        ],
         "noecho-named-producer": [
           "l1",
           "literal"
@@ -14277,6 +14757,9 @@
           "literal"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "secret-derived-immutable-names": [
@@ -14353,6 +14836,7 @@
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
         "iam-propagation-stress",
+        "identical-create-rename",
         "import-attribute-readback",
         "import-migrate-removed-resource",
         "importvalue-chain",
@@ -14366,6 +14850,7 @@
         "migrate-from-cfn",
         "monitoring",
         "nested-stack-3level",
+        "nested-stack-move-holder",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "orphan-replaced-resource",
@@ -14387,6 +14872,7 @@
         "rollback-inplace-revert-order",
         "rollback-leftover-settings",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -14542,6 +15028,9 @@
         "iam-propagation-stress": [
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-attribute-readback": [
           "l2"
         ],
@@ -14582,6 +15071,9 @@
         ],
         "nested-stack-3level": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-named-producer": [
           "l1",
@@ -14655,6 +15147,9 @@
           "l1"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "s3-lifecycle": [
@@ -14759,6 +15254,7 @@
         "drift-verbatim-readback",
         "export-common-shapes",
         "iam-propagation-stress",
+        "identical-create-rename",
         "local-aws-emulator",
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
@@ -14784,6 +15280,9 @@
         ],
         "iam-propagation-stress": [
           "literal"
+        ],
+        "identical-create-rename": [
+          "l1"
         ],
         "local-aws-emulator": [
           "literal"
@@ -14852,6 +15351,7 @@
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "data-pipeline",
+        "db-cluster-major-upgrade",
         "declared-default-in-place",
         "depends-on-flip",
         "deploy-first-force-quit",
@@ -14867,6 +15367,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-revert-readback-placeholders",
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
@@ -14898,6 +15399,7 @@
         "iam-access-key",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
+        "identical-create-rename",
         "import-migrate-cfn-drift",
         "import-migrate-cross-stack-protect",
         "import-migrate-custom-resource-stackid",
@@ -14918,6 +15420,7 @@
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "macro-expansion",
+        "macro-include-asset",
         "microservices",
         "migrate-from-cfn",
         "multi-resource",
@@ -14925,6 +15428,7 @@
         "nested-cleanup-at-root",
         "nested-required-preflight",
         "nested-retained-child",
+        "nested-stack-move-holder",
         "nested-stack-rollback",
         "noecho-named-producer",
         "noecho-parameter-masking",
@@ -14971,10 +15475,13 @@
         "rollback-replacement-retain",
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
+        "rollback-respelled-values",
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "route53",
+        "route53-record-takeover",
         "s3-analytics-inventory",
         "s3-event-notification",
         "s3-lifecycle",
@@ -15139,6 +15646,9 @@
         "data-pipeline": [
           "l2"
         ],
+        "db-cluster-major-upgrade": [
+          "l1"
+        ],
         "declared-default-in-place": [
           "l1"
         ],
@@ -15190,6 +15700,9 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-s3-fresh-bucket-baseline": [
           "l1",
@@ -15294,6 +15807,9 @@
           "l1",
           "l2"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-cfn-drift": [
           "l2",
           "literal"
@@ -15363,6 +15879,9 @@
         "macro-expansion": [
           "l2"
         ],
+        "macro-include-asset": [
+          "l1"
+        ],
         "microservices": [
           "l2"
         ],
@@ -15383,6 +15902,9 @@
           "l1"
         ],
         "nested-retained-child": [
+          "l1"
+        ],
+        "nested-stack-move-holder": [
           "l1"
         ],
         "nested-stack-rollback": [
@@ -15546,6 +16068,9 @@
         "rollback-replay-effective-props": [
           "l1"
         ],
+        "rollback-respelled-values": [
+          "l1"
+        ],
         "rollback-same-id-recreate": [
           "l1"
         ],
@@ -15555,7 +16080,13 @@
         "rollback-stacked-renames": [
           "l1"
         ],
+        "rollback-stacked-updates": [
+          "l1"
+        ],
         "route53": [
+          "l1"
+        ],
+        "route53-record-takeover": [
           "l1"
         ],
         "s3-analytics-inventory": [
@@ -15679,10 +16210,12 @@
         "drift-verbatim-readback",
         "export-common-shapes",
         "iam-propagation-stress",
+        "identical-create-rename",
         "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "local-aws-emulator",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "replaced-queue-topic-failed-rollback",
         "require-approval-broadening",
         "rollback-lost-copy-settle",
@@ -15705,6 +16238,9 @@
         "iam-propagation-stress": [
           "literal"
         ],
+        "identical-create-rename": [
+          "l1"
+        ],
         "import-migrate-custom-resource-stackid": [
           "literal"
         ],
@@ -15717,6 +16253,9 @@
         "migrate-from-cfn": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "replaced-queue-topic-failed-rollback": [
           "literal"
@@ -15753,6 +16292,7 @@
         "cc-removal-end-states",
         "diff-superseded-old-copy",
         "migrate-from-cfn",
+        "nested-padded-secret",
         "rendered-definition-secrets",
         "ssm-document-replace",
         "wide-independent"
@@ -15772,6 +16312,10 @@
         ],
         "migrate-from-cfn": [
           "l1"
+        ],
+        "nested-padded-secret": [
+          "l1",
+          "literal"
         ],
         "rendered-definition-secrets": [
           "l1",
@@ -15797,6 +16341,7 @@
         "cc-getatt-readback",
         "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
+        "cc-write-only-list-removals",
         "cdk-cross-account-lookup-role",
         "cfn-managed-dependency",
         "codecommit",
@@ -15804,6 +16349,7 @@
         "conditions",
         "conditions-and-if",
         "conditions-update-2",
+        "context-lookups",
         "context-test",
         "create-only-resolved-move",
         "created-before-failure-revert",
@@ -15818,6 +16364,7 @@
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
+        "custom-resource-physid-replace",
         "datasync-location-role",
         "deep-getatt-chains",
         "deletion-policy-retain",
@@ -15834,6 +16381,7 @@
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-revert",
+        "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "dynamic-ref-cross-region",
         "ec2-instance",
@@ -15888,6 +16436,7 @@
         "neptune-cluster-port",
         "nested-approval-order",
         "nested-child-first-deploy-failure",
+        "nested-padded-secret",
         "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
@@ -15906,6 +16455,7 @@
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
         "rds-full-stack",
+        "recreate-multi-stack",
         "recreate-nested-logical-id-collision",
         "recreate-target-readers",
         "redshift-cluster-getatt",
@@ -15929,6 +16479,7 @@
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-leftover-settings",
+        "rollback-masked-user-data",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
         "rollback-regenerated-secret",
@@ -15953,6 +16504,7 @@
         "secret-substring-literal",
         "secrets-dynamic-ref",
         "select-out-of-bounds",
+        "servicecatalog-product-stack",
         "shared-stackname-multi-region",
         "sns-subscription-update",
         "ssm-generated-name-grant",
@@ -15999,6 +16551,9 @@
           "l1",
           "literal"
         ],
+        "cc-write-only-list-removals": [
+          "literal"
+        ],
         "cdk-cross-account-lookup-role": [
           "l1",
           "literal"
@@ -16020,6 +16575,9 @@
         ],
         "conditions-update-2": [
           "l1"
+        ],
+        "context-lookups": [
+          "l2"
         ],
         "context-test": [
           "l2"
@@ -16067,6 +16625,10 @@
         ],
         "custom-resource-noecho-nested": [
           "l2",
+          "literal"
+        ],
+        "custom-resource-physid-replace": [
+          "l1",
           "literal"
         ],
         "datasync-location-role": [
@@ -16123,6 +16685,9 @@
           "l1"
         ],
         "drift-revert": [
+          "l1"
+        ],
+        "drift-revert-readback-placeholders": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
@@ -16308,6 +16873,9 @@
         "nested-child-first-deploy-failure": [
           "l2"
         ],
+        "nested-padded-secret": [
+          "l1"
+        ],
         "nested-stack": [
           "l2"
         ],
@@ -16372,6 +16940,10 @@
         ],
         "rds-full-stack": [
           "l2"
+        ],
+        "recreate-multi-stack": [
+          "l1",
+          "literal"
         ],
         "recreate-nested-logical-id-collision": [
           "l1"
@@ -16452,6 +17024,9 @@
           "literal"
         ],
         "rollback-leftover-settings": [
+          "l1"
+        ],
+        "rollback-masked-user-data": [
           "l1"
         ],
         "rollback-minted-id-survivor": [
@@ -16537,6 +17112,9 @@
         ],
         "select-out-of-bounds": [
           "l2"
+        ],
+        "servicecatalog-product-stack": [
+          "l1"
         ],
         "shared-stackname-multi-region": [
           "l2",
@@ -17002,6 +17580,7 @@
         "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
+        "schema-scalar-coerce",
         "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
@@ -17032,6 +17611,9 @@
           "l1",
           "literal"
         ],
+        "schema-scalar-coerce": [
+          "l1"
+        ],
         "secret-substring-literal": [
           "l1",
           "literal"
@@ -17047,7 +17629,8 @@
           "literal"
         ],
         "stepfunctions-s3-definition": [
-          "l1"
+          "l1",
+          "l2"
         ],
         "stepfunctions-sync-managed-rule": [
           "l2"
@@ -17192,6 +17775,7 @@
     "AWS::CredentialBroker::CredentialProvider",
     "AWS::CredentialBroker::CredentialProviderPool",
     "AWS::CustomerProfiles::Domain",
+    "AWS::CustomerProfiles::IntentDefinition",
     "AWS::CustomerProfiles::ObjectType",
     "AWS::CustomerProfiles::SegmentDefinition",
     "AWS::DAX::ParameterGroup",
@@ -17299,6 +17883,7 @@
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
     "AWS::IoTTwinMaker::ComponentType",
+    "AWS::IoTTwinMaker::Entity",
     "AWS::IoTTwinMaker::Workspace",
     "AWS::KMS::ReplicaKey",
     "AWS::KinesisAnalyticsV2::Application",
@@ -17327,6 +17912,8 @@
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
     "AWS::MediaLive::EventBridgeRuleTemplate",
     "AWS::MediaLive::EventBridgeRuleTemplateGroup",
+    "AWS::MediaLive::Input",
+    "AWS::MediaLive::InputSecurityGroup",
     "AWS::MediaPackage::PackagingConfiguration",
     "AWS::MediaPackageV2::Channel",
     "AWS::MediaPackageV2::ChannelGroup",
@@ -17351,6 +17938,8 @@
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",
     "AWS::OpenSearchServerless::SecurityPolicy",
+    "AWS::PaymentCryptography::Key",
+    "AWS::RAM::ResourceShare",
     "AWS::RDS::DBClusterEndpoint",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
@@ -17365,6 +17954,8 @@
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
     "AWS::Route53::QueryLoggingConfig",
+    "AWS::Route53Profiles::Profile",
+    "AWS::Route53Profiles::ProfileAssociation",
     "AWS::Route53RecoveryControl::ControlPanel",
     "AWS::Route53Resolver::FirewallDomainList",
     "AWS::Route53Resolver::FirewallRuleGroup",
@@ -17381,6 +17972,8 @@
     "AWS::SCN::Instance",
     "AWS::SCN::Namespace",
     "AWS::SES::ConfigurationSet",
+    "AWS::SES::ConfigurationSetEventDestination",
+    "AWS::SES::ContactList",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::OptOutList",
     "AWS::SMSVOICE::ProtectConfiguration",
@@ -17410,12 +18003,15 @@
     "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
     "AWS::ServiceCatalog::PortfolioProductAssociation",
     "AWS::ServiceCatalog::ResourceUpdateConstraint",
+    "AWS::ServiceCatalog::ServiceAction",
+    "AWS::ServiceCatalog::ServiceActionAssociation",
     "AWS::StepFunctions::Activity",
     "AWS::StepFunctions::StateMachineAlias",
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
     "AWS::VerifiedPermissions::PolicyStore",
+    "AWS::VpcLattice::AuthPolicy",
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::ResourceConfiguration",
     "AWS::VpcLattice::ResourceGateway",

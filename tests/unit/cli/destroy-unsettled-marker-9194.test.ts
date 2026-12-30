@@ -281,7 +281,7 @@ describe('destroy records destroyUnsettled (go-to-k/cdkd#9194)', () => {
   it('keeps an earlier interrupted destroy\'s suspect this run never sent a delete', async () => {
     // A depends on B: A's failure keeps B unsent. A's own delete settled, and R is never deleted.
     const state = stackState(
-      { A: rec({ dependencies: ['B'] }), B: rec(), C: rec(), R: rec({ deletionPolicy: 'Retain' }) },
+      { A: rec({ dependencies: ['B'] }), B: rec(), C: rec(), R: rec({ physicalId: 'phys-r', deletionPolicy: 'Retain' }) },
       { destroyUnsettled: { since: 1, inFlight: ['A', 'B', 'R'] } }
     );
     const { done, saved } = run(state, async (id) => {

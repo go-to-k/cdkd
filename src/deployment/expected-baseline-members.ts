@@ -8,6 +8,7 @@ import { verbatimEchoDriftKeys } from '../analyzer/drift-verbatim-paths.js';
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
 import type { ResourceState } from '../types/state.js';
 import { hasOwnKey } from '../utils/own-keys.js';
+import { coerceCfnBoolean } from '../provisioning/config-shape.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
 
 type Bag = Record<string, unknown>;
@@ -84,6 +85,31 @@ function underCoordinate(
   );
 }
 
+/** Tags hold secrets by value, so only a true/false member of a tag keeps the recorded one. */
+function seedTagFlags(baseline: Bag, source: Bag, declared: Bag): boolean {
+  const tagOf = (bag: Bag, key: unknown): Bag => {
+    const tags: unknown = bag['Tags'];
+    const found: unknown = Array.isArray(tags)
+      ? tags.find((tag) => isPlainRecord(tag) && tag['Key'] === key)
+      : undefined;
+    return isPlainRecord(found) ? found : {};
+  };
+  let wrote = false;
+  const tags: unknown = baseline['Tags'];
+  for (const tag of Array.isArray(tags) ? (tags as unknown[]) : []) {
+    if (!isPlainRecord(tag) || typeof tag['Key'] !== 'string') continue;
+    for (const [member, live] of Object.entries(tag)) {
+      if (typeof live !== 'boolean') continue;
+      const [held, wanted] = [source, declared].map((bag) => tagOf(bag, tag['Key'])[member]);
+      const recorded = coerceCfnBoolean(held ?? wanted);
+      if (recorded === undefined || recorded === live) continue;
+      tag[member] = recorded;
+      wrote = true;
+    }
+  }
+  return wrote;
+}
+
 /**
  * Seeds the members under `key` the changes name from `source` (the earlier baseline, else the
  * declared properties); answers whether any member was written and how many changes were not.
@@ -98,7 +124,10 @@ export function seedPlainMembers(
 ): { wrote: boolean; skipped: number } {
   const none = { wrote: false, skipped: changes.length };
   const verbatim = verbatimEchoDriftKeys(record.resourceType).map((path) => path.split('.')[0]);
-  if (key === 'Tags' || verbatim.includes(key)) return none;
+  if (key === 'Tags') {
+    return { ...none, wrote: seedTagFlags(baseline, source, record.properties ?? {}) };
+  }
+  if (verbatim.includes(key)) return none;
   for (const fingerprints of [
     record.maskedPropertyFingerprints,
     record.maskedPropertyInputFingerprints,

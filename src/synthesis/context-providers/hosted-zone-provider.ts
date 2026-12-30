@@ -5,7 +5,7 @@ import {
 } from '@aws-sdk/client-route-53';
 import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { lookupClientConfig, type LookupCredentials } from './lookup-client.js';
 
 export class HostedZoneContextProvider implements ContextProvider {
   private logger = getLogger().child('HostedZoneContextProvider');
@@ -15,10 +15,10 @@ export class HostedZoneContextProvider implements ContextProvider {
     this.awsConfig = awsConfig;
   }
 
-  async resolve(props: Record<string, unknown>): Promise<unknown> {
-    const region = (props['region'] as string) || this.awsConfig?.region;
+  async resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<unknown> {
     const domainName = props['domainName'] as string;
-    const privateZone = props['privateZone'] as boolean | undefined;
+    // The construct library leaves `privateZone` out for a public zone.
+    const privateZone = props['privateZone'] === true;
     const vpcId = props['vpcId'] as string | undefined;
 
     if (!domainName) {
@@ -27,25 +27,25 @@ export class HostedZoneContextProvider implements ContextProvider {
 
     this.logger.debug(`Looking up hosted zone: ${domainName} (private: ${privateZone})`);
 
-    const client = new Route53Client({ ...ambientClientDefaults(), ...(region && { region }) });
+    const client = new Route53Client({ ...lookupClientConfig(props, this.awsConfig, credentials) });
 
     try {
       const response = await client.send(
         new ListHostedZonesByNameCommand({
-          DNSName: domainName,
-          MaxItems: 10,
+          DNSName: domainName.toLowerCase(),
         })
       );
 
       const zones = response.HostedZones ?? [];
 
-      const normalizedDomain = domainName.endsWith('.') ? domainName : `${domainName}.`;
-      const matching = zones.filter((z) => z.Name === normalizedDomain);
-
-      let filtered = matching;
-      if (privateZone !== undefined) {
-        filtered = matching.filter((z) => z.Config?.PrivateZone === privateZone);
-      }
+      const normalizedDomain = (
+        domainName.endsWith('.') ? domainName : `${domainName}.`
+      ).toLowerCase();
+      let filtered = zones.filter(
+        (z) =>
+          z.Name?.toLowerCase() === normalizedDomain &&
+          Boolean(z.Config?.PrivateZone) === privateZone
+      );
 
       if (vpcId && filtered.length > 0) {
         const vpcFiltered = [];
@@ -61,26 +61,23 @@ export class HostedZoneContextProvider implements ContextProvider {
 
       if (filtered.length === 0) {
         throw new Error(
-          `No hosted zone found for domain: ${domainName}` +
-            (privateZone !== undefined ? ` (private: ${privateZone})` : '') +
+          `No ${privateZone ? 'private' : 'public'} hosted zone found for domain: ${domainName}` +
             (vpcId ? ` (vpcId: ${vpcId})` : '')
         );
       }
 
       if (filtered.length > 1) {
         throw new Error(
-          `Multiple hosted zones found for domain: ${domainName}. ` +
+          `Multiple ${privateZone ? 'private' : 'public'} hosted zones found for domain: ${domainName}. ` +
             `Found: ${filtered.map((z) => z.Id).join(', ')}`
         );
       }
 
       const zone = filtered[0]!;
-      const zoneId = zone.Id!.replace('/hostedzone/', '');
-
-      this.logger.debug(`Resolved hosted zone: ${zoneId} (${zone.Name})`);
+      this.logger.debug(`Resolved hosted zone: ${zone.Id} (${zone.Name})`);
 
       return {
-        Id: zoneId,
+        Id: zone.Id,
         Name: zone.Name,
       };
     } finally {

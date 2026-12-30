@@ -32,7 +32,10 @@ import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.
 import { sentAsReadLater } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { hasOwnKey } from '../utils/own-keys.js';
+import { tagMap } from './tag-map.js';
 import { isDeepStrictEqual } from 'node:util';
+
+export { tagMap };
 
 const TAGS = 'Tags';
 
@@ -78,7 +81,13 @@ export async function baselineHoldingExpected(
   const { record, unsent, readContext } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
   if (unsent !== undefined) {
-    expected.baseline = withoutOutsideMembers(record, expected.baseline, unsent, readContext);
+    expected.baseline = withoutOutsideMembers(
+      record,
+      expected.baseline,
+      unsent,
+      readContext,
+      args.sentFrom
+    );
   } else if (prior !== undefined) {
     expected.baseline = withoutAddedIdMembers(record, expected.baseline, prior, readContext);
   } else {
@@ -291,7 +300,7 @@ function intrinsicPathsOf(value: unknown): readonly string[] {
 
 const holdsIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value).length > 0;
 
-const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
+export const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
 
 /** A WAF rule has a `Statement` too, without an `Effect`. */
 function isPolicyDocument(value: unknown): boolean {
@@ -933,22 +942,6 @@ export function setOwn(
   });
 }
 
-export function tagMap(value: unknown): Map<string, unknown> | undefined {
-  if (value === undefined || value === null) return new Map();
-  if (Array.isArray(value)) {
-    const map = new Map<string, unknown>();
-    for (const entry of value) {
-      if (entry === null || typeof entry !== 'object') return undefined;
-      const { Key, Value } = entry as { Key?: unknown; Value?: unknown };
-      if (typeof Key !== 'string') return undefined;
-      map.set(Key, Value);
-    }
-    return map;
-  }
-  if (typeof value === 'object') return new Map(Object.entries(value as Record<string, unknown>));
-  return undefined;
-}
-
 /** Without the tags whose value only AWS knows. One AWS lacks was removed outside cdkd. */
 function knownTagsOf(declared: unknown, held: ReadonlyMap<string, unknown> | undefined): unknown {
   const entries: [unknown, unknown][] = Array.isArray(declared)
@@ -991,5 +984,15 @@ function expectedTagsOverLive(declared: unknown, live: unknown): unknown {
     for (const [k, v] of merged) setOwn(out, k, v);
     return out;
   }
-  return [...merged].map(([Key, Value]) => ({ Key, Value }));
+  const entryOf = (tags: unknown, key: string): unknown =>
+    (Array.isArray(tags) ? (tags as unknown[]) : []).find(
+      (tag) => isPlainRecord(tag) && tag['Key'] === key
+    ) ?? {};
+  const resolvedOf = (tag: unknown): object =>
+    Object.fromEntries(Object.entries(tag as object).filter(([, value]) => !holdsIntrinsic(value)));
+  return [...merged].map(([Key, Value]) => ({
+    ...(expectedOverLive(resolvedOf(entryOf(declared, Key)), entryOf(live, Key)) as object),
+    Key,
+    Value,
+  }));
 }

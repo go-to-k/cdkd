@@ -6,6 +6,7 @@ import {
   type IntrinsicLeafResolution,
   type RecordedSecretValues,
 } from '../pairs.js';
+import { boundParameterText } from '../../../utils/parameter-types.js';
 import { type PathSourceRules, isPlainObject } from '../rules.js';
 import { referencesConsumedBy } from '../consumed-references.js';
 import { physicalNameCopiesOf } from '../physical-name-copies.js';
@@ -80,7 +81,11 @@ export function positionBySubstitutionSpans(
   for (const token of referencesConsumedBy(secrets, source)) {
     if (plaintextOf.has(token)) consumed.add(token);
   }
-  const tainted = [...consumed].some((t) => bag.includes(plaintextOf.get(t)!));
+  // A read can serve the secret without its edge whitespace, as a parameter bound it.
+  const tainted = [...consumed].some((t) => {
+    const plaintext = plaintextOf.get(t)!;
+    return bag.includes(boundParameterText(plaintext) || plaintext);
+  });
   const resolution = intrinsicLeafResolutionOf(secrets, source);
   const spans = resolution === undefined ? undefined : substitutionSpans(resolution, bag);
   if (spans === undefined || !spans.some((span) => span.secret)) {

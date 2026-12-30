@@ -47,6 +47,12 @@ import {
   secretReferencesConsumedBy,
   withConsumptionScope,
 } from '../../../src/deployment/secret-redaction/consumed-references.js';
+import { associationForSource } from '../../../src/deployment/secret-redaction/certified-positions.js';
+import {
+  carryCrossStackAssociations,
+  crossStackSourceKey,
+  recordCrossStackExpression,
+} from '../../../src/deployment/secret-redaction/cross-stack.js';
 import { EXPORT_NAME_SCOPE } from '../../../src/deployment/deploy-engine/outputs.js';
 import { OUTPUTS_PASS_FOLD } from '../../../src/deployment/deploy-engine/masking.js';
 
@@ -82,6 +88,7 @@ function recordEveryKind(secrets: RecordedSecretValues): void {
     substitutions: [{ token: EXPR, value: PLAINTEXT, secret: true }],
     complete: true,
   });
+  recordCrossStackExpression(secrets, crossStackSourceKey(READ_NODE)!, EXPR, PLAINTEXT);
   // `AsyncLocalStorage.run` runs the callback synchronously.
   void withConsumptionScope(CONSUMING_NODE, () => {
     noteReferenceConsumed(secrets, EXPR, true);
@@ -91,6 +98,8 @@ function recordEveryKind(secrets: RecordedSecretValues): void {
 
 /** A template node a resolution consumed `EXPR` under (go-to-k/cdkd#7844). */
 const CONSUMING_NODE = { 'Fn::Split': ['-', EXPR] };
+
+const READ_NODE = { 'Fn::GetAtt': ['Child', 'Outputs.Secret'] };
 
 /** Which kinds `pass` holds, read through each kind's own reader. */
 function allOrNone(held: boolean[]): boolean | 'partial' {
@@ -113,6 +122,7 @@ function kindsHeldBy(pass: RecordedSecretValues): Record<RecordingKind, boolean 
     'public-proofs': provenPublicValue(pass, PUBLIC_EXPR) === PUBLIC_VALUE,
     'secret-consumption': secretReferencesConsumedBy(pass, CONSUMING_NODE).has(EXPR),
     'leaf-resolutions': intrinsicLeafResolutionOf(pass, CONSUMING_NODE)?.input === EXPR,
+    'cross-stack-reads': associationForSource(READ_NODE, pass)?.plaintext === PLAINTEXT,
   };
 }
 
@@ -284,6 +294,8 @@ describe('the two deploy-engine policies preserve what their sites carried befor
     carryLeafResolutions(from, legacy);
     // And which values were read from a public parameter.
     carryPublicProofs(from, legacy);
+    // And which reference each cross-stack or nested-output read stands for.
+    carryCrossStackAssociations(from, legacy);
     const folded: RecordedSecretValues = new Map();
     foldRecording(from, folded, OUTPUTS_PASS_FOLD);
     expect([...folded]).toEqual([...legacy]);
@@ -305,6 +317,7 @@ describe('the two deploy-engine policies preserve what their sites carried befor
       'public-proofs': false,
       'secret-consumption': false,
       'leaf-resolutions': false,
+      'cross-stack-reads': false,
     });
   });
 });
@@ -324,7 +337,7 @@ describe('the persistence choke point refuses a scope as its pass', () => {
     expect(() =>
       redactForState(
         { A: PLAINTEXT },
-        { provenance: 'state-readback', secrets, source: { A: EXPR } }
+        { provenance: 'state-readback', resourceType: undefined, secrets, source: { A: EXPR } }
       )
     ).toThrow(/recording scope/);
   });

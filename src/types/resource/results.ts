@@ -39,6 +39,8 @@ interface ResourceUpdateResultBase
   attributes?: Record<string, unknown>;
   /** Set only when provably nothing was sent; absent means "may have written". */
   sentNothing?: true;
+  /** Names of declared properties this update left as AWS holds them. Absent says nothing. */
+  leftOutProperties?: readonly string[];
   /**
    * Only for the custom-resource provider; a provider replacing inside update() retires the old
    * resource itself.
@@ -117,6 +119,8 @@ export type ResourceDeleteResult =
       readonly leftInPlace?: string;
       /** Nothing was sent: another record declares the same object, so it still exists. */
       readonly handedOver?: true;
+      /** With `handedOver`: that record names this very object, not a parent holding it. */
+      readonly stillRecorded?: true;
       readonly indeterminateGuards?: readonly IndeterminateGuard[];
     }
   | {

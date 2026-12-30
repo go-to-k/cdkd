@@ -240,7 +240,6 @@ const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
   'AWS::Connect::AnalyticsDashboard',
   'AWS::Connect::AnalyticsWidget',
   'AWS::Connect::ContactFlowAlias',
-  'AWS::CustomerProfiles::IntentDefinition',
   'AWS::IAM::WorkloadIdentityProvider',
   'AWS::IAM::WorkloadIdentityTemplate',
   'AWS::IoTManagedIntegrations::AccountAssociation',

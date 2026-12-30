@@ -7,6 +7,7 @@
  * root's cleanup queue and are dropped from its record there.
  */
 
+import * as fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
@@ -264,11 +265,13 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       instanceId?: true;
       /** go-to-k/cdkd#7243: old copies an earlier deploy recorded, by physical id. */
       superseded?: string[];
+      oldCopy?: (physicalId: string) => Partial<ResourceState>;
+      keptId?: string;
     } = {}
   ): Promise<{ state: StackState; actualCounts: Record<string, number>; host: StackState }> {
     const stackName = opts.stackName ?? 'MyStack';
     const removed = opts.removed ?? [];
-    const resources: Record<string, ResourceState> = { Kept: record('kept-1', [], KEPT_TYPE) };
+    const resources: Record<string, ResourceState> = { Kept: record(opts.keptId ?? 'kept-1', [], KEPT_TYPE) };
     for (const id of removed) {
       resources[id] = record(`${id}-1`, opts.deps?.[id] ?? []);
       live.add(`${id}-1`);
@@ -288,7 +291,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         supersededResources: opts.superseded.map((id) => ({
           logicalId: 'Replaced',
           supersededAt: 1,
-          state: record(id),
+          state: { ...record(id), ...opts.oldCopy?.(id) },
         })),
       }),
       lastModified: 0,
@@ -541,6 +544,268 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     expect(result.actualCounts['deleted']).toBe(0);
   });
 
+  describe('an old copy waiting for a record of another type', () => {
+    const uses = (deps: Record<string, string[]>) => (id: string) => ({
+      resourceType: 'AWS::Test::Old',
+      dependencies: deps[id] ?? [],
+    });
+    let failing: Set<string>;
+    let skipping: Set<string>;
+    beforeEach(() => {
+      failing = new Set();
+      skipping = new Set();
+      vi.mocked(provider.delete).mockImplementation(async (logicalId: string) => {
+        order.push(`delete ${logicalId}`);
+        if (failing.has(logicalId)) throw new Error('AccessDenied');
+        return skipping.has(logicalId) ? { outcome: 'skipped', reason: 'the handler refused' } : undefined;
+      });
+    });
+    const listed = (result: { host: StackState }) =>
+      (result.host.supersededResources ?? []).map((row) => row.state.physicalId);
+
+    it.each([[['H']], [['H', 'Pol']]])('goes after that record is removed and before what it depends on: %j', async (deps) => {
+      const result = await deploy(makeEngine(), {
+        removed: ['H', 'Pol'],
+        superseded: ['Pol-1'],
+        oldCopy: uses({ 'Pol-1': deps }),
+      });
+      expect(deletes()).toEqual(['delete Pol', 'delete Replaced', 'delete H']);
+      expect(result.actualCounts['deleteSkipped']).toBe(0);
+      expect(listed(result)).toEqual([]);
+    });
+
+    it.each(['failed', 'was skipped'])('keeps what it depends on when the delete of that record %s', async (how) => {
+      (how === 'failed' ? failing : skipping).add('Pol');
+      const result = await deploy(makeEngine(), {
+        removed: ['H', 'Pol', 'Other'],
+        superseded: ['Pol-1'],
+        oldCopy: uses({ 'Pol-1': ['H'] }),
+      });
+      expect(deletes().sort()).toEqual(['delete Other', 'delete Pol']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'Pol']);
+      expect(result.actualCounts['deleteSkipped']).toBe(2);
+      expect(listed(result)).toEqual(['Pol-1']);
+    });
+
+    it.each([
+      ['AWS::Test::Old', ['Kept'], 0],
+      ['Custom::Old', ['H', 'Kept'], 1],
+    ])('a %s copy whose own delete failed leaves %j', async (resourceType, left, skipped) => {
+      failing.add('Replaced');
+      const result = await deploy(makeEngine(), {
+        removed: ['H', 'Pol'],
+        superseded: ['Pol-1'],
+        oldCopy: () => ({ resourceType, dependencies: ['H'] }),
+      });
+      expect(deletes().slice(0, 2)).toEqual(['delete Pol', 'delete Replaced']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(left);
+      expect(result.actualCounts['deleteSkipped']).toBe(skipped);
+      expect(listed(result)).toEqual(['Pol-1']);
+    });
+
+    it('a custom resource copy whose own delete failed keeps its handler though another copy waits for that', async () => {
+      const refused = provider.delete;
+      provider.delete = vi.fn(async (...args: Parameters<ResourceProvider['delete']>) => {
+        if (args[1] === 'a-1') failing.add('Replaced');
+        return refused(...args);
+      });
+      const result = await deploy(makeEngine(), {
+        removed: ['H'],
+        superseded: ['a-1', 'H-1'],
+        oldCopy: (id) => ({ resourceType: 'Custom::Old', dependencies: id === 'a-1' ? ['H'] : [] }),
+      });
+      expect(deletes()).toEqual(['delete Replaced']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept']);
+      expect(result.actualCounts['deleteSkipped']).toBe(1);
+      expect(listed(result).sort()).toEqual(['H-1', 'a-1']);
+    });
+
+    it('keeps what it uses though another copy waits for that', async () => {
+      failing.add('P');
+      const result = await deploy(makeEngine(), {
+        removed: ['H', 'P'],
+        superseded: ['P-1', 'H-1'],
+        oldCopy: uses({ 'P-1': ['H'] }),
+      });
+      expect(deletes()).toEqual(['delete P']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'P']);
+      expect(result.actualCounts['deleteSkipped']).toBe(2);
+      expect(listed(result).sort()).toEqual(['H-1', 'P-1']);
+    });
+
+    it('keeps what it uses though a copy that holds nothing waits for that', async () => {
+      failing.add('P');
+      const result = await deploy(makeEngine(), {
+        removed: ['D', 'H', 'P'],
+        deps: { D: ['P'] },
+        superseded: ['P-1', 'H-1'],
+        oldCopy: uses({ 'P-1': ['H'], 'H-1': ['D'] }),
+        keptId: 'H-1',
+      });
+      expect(deletes()).toEqual(['delete D', 'delete P']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept', 'P']);
+      expect(listed(result).sort()).toEqual(['H-1', 'P-1']);
+    });
+
+    it('goes last when nothing it uses is recorded', async () => {
+      const result = await deploy(makeEngine(), {
+        removed: ['Other', 'Pol', 'Third'],
+        deps: { Third: ['Other'] },
+        superseded: ['Pol-1'],
+        oldCopy: uses({}),
+      });
+      expect(deletes().at(-1)).toBe('delete Replaced');
+      expect(listed(result)).toEqual([]);
+    });
+
+    it('holds no removal for a record the template keeps', async () => {
+      const result = await deploy(makeEngine(), {
+        removed: ['H'],
+        superseded: ['kept-1'],
+        oldCopy: uses({ 'kept-1': ['H'] }),
+      });
+      expect(deletes()).toEqual(['delete H']);
+      expect(result.actualCounts['deleteSkipped']).toBe(0);
+      expect(listed(result)).toEqual(['kept-1']);
+    });
+
+    it.each([
+      ['what it depends on needs that record', ['H', 'Pol'], { H: ['Pol'] }, { 'Pol-1': ['H'] }, ['Pol-1']],
+      [
+        'two copies wait across each other',
+        ['H1', 'H2', 'P1', 'P2'],
+        { H1: ['P2'], H2: ['P1'] },
+        { 'P1-1': ['H1'], 'P2-1': ['H2'] },
+        ['P2-1'],
+      ],
+    ])('never keeps a removal where %s', async (_what, removed, deps, copies, left) => {
+      const result = await deploy(makeEngine(), {
+        removed,
+        deps: deps as unknown as Record<string, string[]>,
+        superseded: Object.keys(copies),
+        oldCopy: uses(copies as unknown as Record<string, string[]>),
+      });
+      expect(deletes()).toEqual(expect.arrayContaining(removed.map((id) => `delete ${id}`)));
+      expect(result.actualCounts['deleteSkipped']).toBe(0);
+      expect(listed(result)).toEqual(left);
+    });
+
+    it('keeps what that record does not need gone first when it goes after the turn of the copy', async () => {
+      const result = await deploy(makeEngine(), {
+        removed: ['D', 'H', 'Pol'],
+        deps: { D: ['Pol'] },
+        superseded: ['Pol-1'],
+        oldCopy: uses({ 'Pol-1': ['D', 'H'] }),
+      });
+      expect(deletes()).toEqual(['delete D', 'delete Pol']);
+      expect(Object.keys(result.state.resources).sort()).toEqual(['H', 'Kept']);
+      expect(result.actualCounts['deleteSkipped']).toBe(1);
+      expect(listed(result)).toEqual(['Pol-1']);
+    });
+
+    it('every mix of removals and copies ends empty, and a copy loses only what its wait needs gone', async () => {
+      const ids = ['R0', 'R1', 'R2', 'R3'];
+      const subset = fc.subarray(ids);
+      const scenario = fc.record({
+        links: fc.tuple(...ids.map(() => subset)),
+        copies: fc.array(fc.record({ uses: subset, waits: fc.boolean(), custom: fc.boolean() }), {
+          minLength: 1,
+          maxLength: 3,
+        }),
+        failing: fc.subarray([...ids.map((id) => `${id}:${id}-1`), 'old0', 'old1', 'old2']),
+      });
+      await fc.assert(
+        fc.asyncProperty(scenario, async ({ links, copies, failing: failOnce }) => {
+          // A record depends on later ones only: a template has no cycle.
+          const deps = Object.fromEntries(
+            ids.map((id, i) => [id, links[i]!.filter((dep) => ids.indexOf(dep) > i)])
+          );
+          const idOf = (i: number): string => (copies[i]!.waits ? `${ids[i]!}-1` : `old${i}`);
+          const byId = new Map(copies.map((copy, i) => [idOf(i), { ...copy, i }]));
+          let fail = new Set(failOnce);
+          const lost = new Set<string>();
+          const tried = new Set<string>();
+          provider.delete = vi.fn(async (logicalId: string, physicalId: string) => {
+            const key =
+              logicalId === 'Replaced' ? `old${byId.get(physicalId)!.i}` : `${logicalId}:${physicalId}`;
+            if (logicalId === 'Replaced') tried.add(physicalId);
+            if (fail.has(key)) throw new Error('AccessDenied');
+            if (logicalId !== 'Replaced') lost.add(logicalId);
+          }) as unknown as ResourceProvider['delete'];
+          let removed = ids;
+          let left = [...byId.keys()];
+          for (let round = 0; round <= ids.length + copies.length; round++) {
+            const before = removed;
+            tried.clear();
+            const result = await deploy(makeEngine(), {
+              removed,
+              deps,
+              superseded: left,
+              oldCopy: (id) => ({
+                dependencies: byId.get(id)!.uses,
+                resourceType: byId.get(id)!.custom ? 'Custom::Old' : 'AWS::Test::Old',
+              }),
+            });
+            const had = left;
+            left = listed(result);
+            removed = ids.filter((id) => Object.hasOwn(result.state.resources, id));
+            for (const id of left) {
+              const copy = byId.get(id)!;
+              if (tried.has(id) && !copy.custom) continue;
+              const awaited = copy.waits && before.includes(ids[copy.i]!) ? [ids[copy.i]!] : [];
+              // What must go before the awaited record, through its users: records and copies.
+              const needed = new Set<string>();
+              const queue = [...awaited];
+              for (let r = queue.pop(); r !== undefined; r = queue.pop()) {
+                if (needed.has(r)) continue;
+                needed.add(r);
+                queue.push(...before.filter((user) => deps[user]!.includes(r)));
+                for (const other of had.map((o) => byId.get(o)!)) {
+                  if (other.uses.includes(r) && other.waits && before.includes(ids[other.i]!)) {
+                    queue.push(ids[other.i]!);
+                  }
+                }
+              }
+              const gone = copy.uses.filter((r) => before.includes(r) && lost.has(r));
+              expect(gone.filter((r) => !needed.has(r))).toEqual([]);
+            }
+            fail = new Set();
+          }
+          expect({ removed, left }).toEqual({ removed: [], left: [] });
+        }),
+        { numRuns: 100 }
+      );
+    }, 30_000);
+
+    it("stays pending on a nested child's row when that record went after its turn", async () => {
+      const queue = new NestedCleanupQueue();
+      const result = await withNestedCleanupQueue(queue, () =>
+        deploy(makeEngine({ nested: true }), {
+          stackName: 'Root~Child',
+          removed: ['H', 'Pol'],
+          deps: { H: ['Pol'] },
+          superseded: ['Pol-1'],
+          oldCopy: uses({ 'Pol-1': ['H'] }),
+          instanceId: true,
+        })
+      );
+      store.set('Root~Child', {
+        state: structuredClone({ ...result.state, supersededResources: result.host.supersededResources }),
+        etag: 'child-final',
+      });
+      const settled: number[] = [];
+      await queue.runAll(
+        { interrupted: () => false, removalsSettled: (_stack, n) => settled.push(n) },
+        { info: vi.fn(), warn: vi.fn() },
+        4
+      );
+      expect(deletes()).toEqual(['delete H', 'delete Pol']);
+      expect(store.get('Root~Child')!.state.supersededResources).toHaveLength(1);
+      expect(result.actualCounts['queuedRemovals']).toBe(2);
+      expect(settled).toEqual([1]);
+    });
+  });
+
   describe("a nested child's removals wait in the root's cleanup queue", () => {
     async function deployChild(queue: NestedCleanupQueue, removed: string[]) {
       const engine = makeEngine({ nested: true });
@@ -650,7 +915,11 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
 
     it("deletes in the child's own name scope and nested-stack context, not the root's", async () => {
       const queue = new NestedCleanupQueue();
-      const childCtx = { parentStackName: 'Root~Child' } as unknown as NestedStackProviderContext;
+      const childCtx = {
+        parentStackName: 'Root~Child',
+        parentRegion: 'us-east-1',
+        stateBackend: { getState: async () => null },
+      } as unknown as NestedStackProviderContext;
       const engine = makeEngine({ nested: true });
       const result = await withStackScope(
         { stackName: 'Root~Child', stackInstanceId: undefined, nameGenerations: undefined },
@@ -744,6 +1013,20 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         expect(saves).toHaveLength(1);
         expect(saves[0]!.state.supersededResources).toBeUndefined();
         expect(settled).toEqual([['Root~Child', 1]]);
+      });
+
+      it('settles nothing for a copy still waiting for a record of another type', async () => {
+        const queue = new NestedCleanupQueue();
+        const { state } = await deployChildWithOldCopy(queue);
+        const policy = record('old-1', [], 'AWS::Test::Policy');
+        state.resources['Policy'] = policy;
+        store.get('Root~Child')!.state.resources['Policy'] = policy;
+
+        const { settled } = await runQueue(queue);
+
+        expect(deletes()).toEqual([]);
+        expect(store.get('Root~Child')!.state.supersededResources).toHaveLength(1);
+        expect(settled).toEqual([['Root~Child', 0]]);
       });
 
       it('keeps it pending when the queued pass could not delete it', async () => {
@@ -893,7 +1176,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     };
     const counts = { updatePartial: 0, nestedUpdatePartial: 0, deleteSkipped: 0 };
 
-    await runOrQueueCleanups(engine, 'MyStack', {}, queue, counts, vi.fn(), undefined, rootRecords);
+    await runOrQueueCleanups(engine, 'MyStack', {}, queue, counts, vi.fn(), undefined, rootRecords, 0, async () => {});
 
     expect(rootRecords['Child']!.properties).toEqual({ TemplateURL: 'u', [PENDING_CHILD_DELETES_KEY]: 1 });
   });
@@ -942,7 +1225,8 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       vi.fn(async () => undefined),
       undefined,
       {},
-      1
+      1,
+      vi.fn()
     );
     expect(queued).toBe(true);
 

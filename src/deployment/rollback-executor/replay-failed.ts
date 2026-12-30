@@ -1,10 +1,12 @@
+import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
 import { undoSent } from '../refused-undo.js';
 import {
   excludedAsEarlier,
-  keysUndoneAsSent,
+  undoScope,
   leftUnsettledLine,
   nameBothSides,
   revertStartLine,
@@ -27,11 +29,11 @@ import {
   withKeysFrom,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
-import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
+import { confirmGone, gatedDeleteSend, settleRevertedAttempt } from './delete-gate.js';
+import { noneUnsettled } from './attempt-reads.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
@@ -45,7 +47,6 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
-import { markedReplayDelete } from './replay-delete-marks.js';
 import { refuseHeldBehindFailedOp } from './unrestored-replacements.js';
 import { replayInUpdateRepoint } from './in-update-repoint.js';
 import type { RollbackExecutorContext, FailedOperation, FailedOpReplayResult } from './types.js';
@@ -78,9 +79,11 @@ import {
   keptForAnotherHolder,
 } from './messages.js';
 import {
+  attemptedRecordOf,
   resolveReplayProps,
   refuseMaskedReplayBaseline,
   withRegeneratedVersions,
+  withUnsentReferences,
 } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import {
@@ -93,7 +96,11 @@ import {
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
-import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import {
+  noteRetainedCreate,
+  queueMovedIdCleanup,
+  type MovedIdCleanupQueue,
+} from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
@@ -103,7 +110,6 @@ import {
   owedMarks,
   unsettledContextOf,
   unsettledItemsOf,
-  recordedUnsettledValues,
   unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
@@ -115,20 +121,26 @@ import { withForwardRemovals } from './forward-removals.js';
 import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside-cdkd.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
-import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import { restoredOnUpdatedId } from './replay-retry.js';
+import {
+  NewCopyTracker,
+  removeLeftoverMarker,
+  replayReplacedDeleted,
+} from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
-import { classicElbForwardValues, classicElbOwnedAttempt } from './replay-failed-classic-elb.js';
+import { classicElbForwardValues, classicElbPreWrite, revertUnsettledValues } from './replay-failed-classic-elb.js'; // prettier-ignore
 
 export async function replayFailedOperationsUnbound(
   journaled: FailedOperation[],
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
-  options: ReplayFailedOperationsOptions = {}
+  options: ReplayFailedOperationsOptions & { movedIdCleanups: MovedIdCleanupQueue }
 ): Promise<FailedOpReplayResult> {
+  options.movedIdCleanups.records = stateResources;
+  seedMayBeLive(options.movedIdCleanups, stateResources, { failed: journaled });
   // Replayed last to first. A secret whose revert generates a new value goes before its readers.
   const failedOps = [
     ...journaled.filter((op) => !regeneratesOnRevert(op)),
@@ -151,7 +163,6 @@ export async function replayFailedOperationsUnbound(
   const resolver = new ReplayResolvers(ctx.region);
   const emitEnvelope = options.emitEnvelope === true && failedOps.length > 0;
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-
   // Still pending = revert threw or never reached; reverted, deleted and skipped ops leave the journal.
   const pending = new Set<FailedOperation>();
   const newCopies = new NewCopyTracker(failedOps, pending);
@@ -173,10 +184,8 @@ export async function replayFailedOperationsUnbound(
       for (let j = i; j >= 0; j--) pending.add(failedOps[j]!);
       break;
     }
-    /**
-     * Per iteration and outside the try: the shared catch masks with it, and one op's secrets must
-     * not mask another's.
-     */
+    // Per iteration and outside the try: the shared catch masks with it, and one op's secrets must
+    // not mask another's.
     const secrets: RecordedSecretValues = new Map();
     const opMasker = createOpMasker(logger, secrets, ctx.logOnlyNeedlesFor?.(op.logicalId));
     const mask = opMasker.mask;
@@ -185,17 +194,18 @@ export async function replayFailedOperationsUnbound(
     let createRollbackRoute: 'sdk' | 'cc-api' | undefined;
     const recordBefore = ownRecord(stateResources, op.logicalId);
     const skippedBefore = result.skipped;
+    let landed = false;
     try {
       addRecordNames(opMasker, op, stateResources[op.logicalId]);
       refuseHeldBehindFailedOp(op, action, options.unrestoredReplacements, stackName, ctx);
       switch (action) {
         case 'skip-failed-noop':
           await skipFailedNoop(skipScope, op, options);
+          await removeLeftoverMarker({ ...skipScope, op, secrets, resolver, options });
           break;
         case 'skip-failed-mismatch':
           skipFailedMismatch(skipScope, op);
           break;
-
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
           const restored = await replayReplacedDeleted(action, {
@@ -280,8 +290,7 @@ export async function replayFailedOperationsUnbound(
         }
 
         case 'orphan-failed-create-retain': {
-          // A replacement orphan's logical id holds the resource it was replacing: never orphan or
-          // drop that record.
+          // A replacement orphan's id holds what it replaced: never orphan or drop that record.
           const failedCreateRecord = failedOpOwnRecord(op, stateResources);
           const orphanProvisionedBy = effectiveProvisionedBy(failedCreateRecord, op.provisionedBy);
           createRollbackRoute = orphanProvisionedBy;
@@ -294,6 +303,7 @@ export async function replayFailedOperationsUnbound(
             op.physicalId
           );
           noteKnownCopy(options.revisionMoves, op.physicalId);
+          noteRetainedCreate(options.movedIdCleanups.leftLiveReaders, op, failedCreateRecord);
           const orphanRecord = failedCreateRecord ?? keptKey;
           if (orphanRecord) {
             const orphaned = {
@@ -368,8 +378,7 @@ export async function replayFailedOperationsUnbound(
             pending.add(op);
             break;
           }
-          // Must precede the final snapshot and `deleting` line: a kept resource is neither
-          // snapshotted nor announced.
+          // Must precede the final snapshot and `deleting` line: a kept resource gets neither.
           const orphanDeleteChecked =
             op.physicalIdRecoveredFromError === true &&
             ctx.foreignHolder !== undefined &&
@@ -387,6 +396,7 @@ export async function replayFailedOperationsUnbound(
               break;
             }
             if (verdict === 'gone') {
+              confirmGone(options.movedIdCleanups, op.logicalId, failedCopyOf(op));
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`
               );
@@ -479,62 +489,55 @@ export async function replayFailedOperationsUnbound(
             [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
             failedCreateRecord
           );
-          const deleteFailedCreate = (): ReturnType<typeof provider.delete> =>
-            withReplayDeletePrinting({ ctx, op, secrets }, () =>
-              provider.delete(
-                op.logicalId,
-                op.physicalId!,
-                op.resourceType,
-                failedCreateDeleteProps,
-                {
-                  expectedRegion: ctx.region,
-                  maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
-                  stackHoldersStillAttached: true,
-                  ...(removeProtection && { removeProtection: true }),
-                  ...(failedCreateClaimed && { inlinePolicyClaimed: failedCreateClaimed }),
-                  ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-                  ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-                  deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
-                  ...(failedCreateRecord === undefined &&
-                    stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
-                  recordedAttributes: failedCreateRecord?.attributes,
-                  recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
-                  recordedNoEchoLeaves: nonEmptyOrUndefined([
-                    ...maskedLeafCoordinatesOf(op.attemptedProperties ?? {}),
-                    ...(failedCreateRecord?.noEchoLeaves ?? []),
-                  ]),
-                  recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
-                  recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
-                  ...owedDeleteContext(failedCreateRecord),
-                  ...(op.physicalIdRecoveredFromError === true && {
-                    failedCreateOrphan: true,
-                    ...(op.resourceType === 'AWS::DynamoDB::Table' &&
-                      op.createdResourceIdentity && {
-                        failedCreateTableId: op.createdResourceIdentity,
-                      }),
-                    resolveAttemptedProperties: () =>
-                      resolveReplayProps(
-                        op.attemptedProperties,
-                        resolver,
-                        secrets,
-                        ctx,
-                        op.logicalId
-                      ),
-                    ...(ctx.writtenThisRun !== undefined && { writtenThisRun: ctx.writtenThisRun }),
+          const sendFailedCreateDelete = gatedDeleteSend({
+            target: {
+              kind: 'failed-create',
+              logicalId: op.logicalId,
+              physicalId: op.physicalId!,
+              resourceType: op.resourceType,
+              properties: op.attemptedProperties ?? {},
+              provisionedBy: op.provisionedBy,
+            },
+            registry: options.movedIdCleanups,
+            provider,
+            resourceType: op.resourceType,
+            properties: failedCreateDeleteProps,
+            context: {
+              expectedRegion: ctx.region,
+              maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
+              stackHoldersStillAttached: true,
+              ...(removeProtection && { removeProtection: true }),
+              ...(failedCreateClaimed && { inlinePolicyClaimed: failedCreateClaimed }),
+              ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+              ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+              deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+              ...(failedCreateRecord === undefined &&
+                stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
+              recordedAttributes: failedCreateRecord?.attributes,
+              recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
+              recordedNoEchoLeaves: nonEmptyOrUndefined([
+                ...maskedLeafCoordinatesOf(op.attemptedProperties ?? {}),
+                ...(failedCreateRecord?.noEchoLeaves ?? []),
+              ]),
+              recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
+              recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
+              ...owedDeleteContext(failedCreateRecord),
+              ...(op.physicalIdRecoveredFromError === true && {
+                failedCreateOrphan: true,
+                ...(op.resourceType === 'AWS::DynamoDB::Table' &&
+                  op.createdResourceIdentity && {
+                    failedCreateTableId: op.createdResourceIdentity,
                   }),
-                  maskSecrets: mask,
-                }
-              )
-            );
-          const sendFailedCreateDelete = (): ReturnType<typeof provider.delete> =>
-            markedReplayDelete(failedCreateRecord && ctx.deleteMarks, op.logicalId, () =>
-              deleteWithRollbackRetry(provider, deleteFailedCreate, op.logicalId, {
-                logger,
-                isInterrupted: options.isInterrupted,
-                mask,
-                removeProtection,
-              })
-            );
+                resolveAttemptedProperties: () =>
+                  resolveReplayProps(op.attemptedProperties, resolver, secrets, ctx, op.logicalId, attemptedRecordOf(op)), // prettier-ignore
+                ...(ctx.writtenThisRun !== undefined && { writtenThisRun: ctx.writtenThisRun }),
+              }),
+              maskSecrets: mask,
+            },
+            printing: { ctx, op, secrets },
+            retry: { logger, isInterrupted: options.isInterrupted, mask, removeProtection },
+            marks: { marks: failedCreateRecord && ctx.deleteMarks },
+          });
           const failedCreateDelete = await (options.ownDeadline === true
             ? withOwnDeleteDeadline(
                 {
@@ -633,13 +636,7 @@ export async function replayFailedOperationsUnbound(
           const attemptedBag = fromRecord || neverAttempted ? undefined : op.attemptedProperties;
           const undoneOp = neverAttempted ? { ...op, attemptedProperties: undefined } : op;
           if (neverAttempted) await assertOldResourceIntact(ctx, op, current, fromRecord);
-          // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
-          const preWrite =
-            fromRecord &&
-            op.resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
-            op.physicalId !== undefined
-              ? takePreWriteAttachments(ctx.region, op.physicalId)
-              : undefined;
+          const preWrite = classicElbPreWrite(op, fromRecord, ctx.region);
           const revertUnsettled = fromRecord
             ? { ...unsettledOf(own), ...classicElbForwardValues(op, own, preWrite) }
             : asSent
@@ -668,14 +665,7 @@ export async function replayFailedOperationsUnbound(
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
           const noEcho = await substituteMarkedNoEchoLeaves({
-            desired: await resolveReplayProps(
-              sending.properties,
-              resolver,
-              secrets,
-              ctx,
-              op.logicalId,
-              sending
-            ),
+            desired: await resolveReplayProps(sending.properties, resolver, secrets, ctx, op.logicalId, sending), // prettier-ignore
             baseline: sending,
             live: current,
             logicalId: op.logicalId,
@@ -686,15 +676,15 @@ export async function replayFailedOperationsUnbound(
           });
           const resolvedProps = noEcho.desired;
           refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
-          const resolvedPrevious = noEcho.onPreviousSide(
-            await resolveReplayProps(
-              attemptedBag ?? current.properties,
-              resolver,
-              secrets,
-              ctx,
-              op.logicalId,
-              attemptedBag === undefined ? current : undefined
-            )
+          const undone = attemptedBag ?? current.properties;
+          const undoneRecord = attemptedBag === undefined ? current : attemptedRecordOf(op);
+          const resolvedPrevious = await withUnsentReferences(
+            op.resourceType,
+            noEcho.onPreviousSide(
+              await resolveReplayProps(undone, resolver, secrets, ctx, op.logicalId, undoneRecord)
+            ),
+            resolvedProps,
+            { previous: undone, restored: sending.properties }
           );
           // Keys an earlier failed deploy left unsettled are excluded on both sides, so this
           // revert undoes nothing of that deploy's.
@@ -735,66 +725,62 @@ export async function replayFailedOperationsUnbound(
             false
           );
           const owed = owedMarks();
-          const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
           let replacing = false;
           let keptRecord: Promise<ResourceState> | undefined;
           const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
+          const tagSends: TagSend[] = [];
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
-              undoSent(
-                {
-                  provider,
-                  logicalId: op.logicalId,
-                  physicalId: current.physicalId,
-                  resourceType: op.resourceType,
-                  recordedProperties: current.properties ?? {},
-                  previous: attemptedProps ?? {},
-                  desired,
-                  keys: undone,
-                  mayResend: () => !replacing && options.isInterrupted?.() !== true,
-                  warn: (message) => logger.warn(mask(message)),
-                },
-                (previousSide) =>
-                  updateWithRollbackRetry(
+              collectingTagSends(tagSends, () =>
+                undoSent(
+                  {
                     provider,
-                    [
+                    ...{ logicalId: op.logicalId, resourceType: op.resourceType },
+                    physicalId: current.physicalId,
+                    recordedProperties: current.properties ?? {},
+                    previous: attemptedProps ?? {},
+                    desired,
+                    ...undoScope(op, current, sentOwn, attemptedProps, resolvedProps),
+                    mayResend: () => !replacing && options.isInterrupted?.() !== true,
+                    warn: (message) => logger.warn(mask(message)),
+                  },
+                  (previousSide) =>
+                    updateWithRollbackRetry(
+                      provider,
+                      [
+                        op.logicalId,
+                        current.physicalId,
+                        op.resourceType,
+                        desired,
+                        previousSide,
+                        {
+                          maskSecrets: createSecretMasker(secrets),
+                          maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
+                          expectedRegion: ctx.region,
+                          replayingState: true,
+                          ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
+                          markAttempted: owed.markAttempted,
+                          ...inUpdate.hooks,
+                          recordedAttributes: current.attributes,
+                          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+                          ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
+                          ...converge,
+                          ...revertUnsettledValues({ op, prev, attemptedBag, current, fromRecord, names: converge.unsettledProperties }), // prettier-ignore
+                          typedPayloadLeaves: prev.typedPayloadLeaves,
+                          recordedCustomResourceStackId: current.customResourceStackId,
+                          ...restoredObservedContext(prev),
+                          ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+                          ...revertUpdatePolicyContext(op.updatePolicy),
+                        },
+                      ],
                       op.logicalId,
-                      current.physicalId,
-                      op.resourceType,
-                      desired,
-                      previousSide,
-                      {
-                        maskSecrets: createSecretMasker(secrets),
-                        maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
-                        expectedRegion: ctx.region,
-                        replayingState: true,
-                        ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
-                        markAttempted: owed.markAttempted,
-                        ...inUpdate.hooks,
-                        recordedAttributes: current.attributes,
-                        recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-                        ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
-                        ...converge,
-                        unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
-                        // A Classic ELB revert's forward values carry only what that update owned.
-                        ...(fromRecord &&
-                          op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
-                            unsettledForwardValues: op.attemptedProperties,
-                          }),
-                        typedPayloadLeaves: prev.typedPayloadLeaves,
-                        recordedCustomResourceStackId: current.customResourceStackId,
-                        ...restoredObservedContext(prev),
-                        ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-                        ...revertUpdatePolicyContext(op.updatePolicy),
-                      },
-                    ],
-                    op.logicalId,
-                    logger,
-                    options.isInterrupted,
-                    secrets,
-                    mask,
-                    ctx.logOnlyNeedlesFor?.(op.logicalId)
-                  )
+                      logger,
+                      options.isInterrupted,
+                      secrets,
+                      mask,
+                      ctx.logOnlyNeedlesFor?.(op.logicalId)
+                    )
+                )
               )
             );
           const sentOnce = inUpdate.repoint.around(sendRevert);
@@ -837,6 +823,8 @@ export async function replayFailedOperationsUnbound(
                     providerRegistry: ctx.providerRegistry,
                     op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
+                    tagSends,
+                    leftOut: revertFailedResult?.leftOutProperties,
                     desiredProps: reverted.template,
                     sentBeside: reverted.beside,
                     restored: prev,
@@ -901,6 +889,7 @@ export async function replayFailedOperationsUnbound(
             },
             (message) => logger.warn(mask(message))
           );
+          const provenWhole = noneUnsettled(stateResources[op.logicalId]);
           // Names an earlier failed deploy left unsettled were not converged here, so they stay,
           // even ones this run shares.
           if (fromRecord || asSent) {
@@ -936,6 +925,7 @@ export async function replayFailedOperationsUnbound(
             );
           } else {
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
+            landed = provenWhole;
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           if (stateResources[op.logicalId]?.physicalId !== current.physicalId) {
@@ -981,6 +971,8 @@ export async function replayFailedOperationsUnbound(
       await settleFailedOpRevertError(action, op, revertError, scope, pending);
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
+    const revertLanded = (landed || action === 'skip-failed-noop') && !pending.has(op);
+    settleRevertedAttempt(options.movedIdCleanups, op, revertLanded, landed);
     newCopies.noteOutcome(op, action, result.skipped > skippedBefore);
     inlinePolicyWriters.noteOutcome(
       op,

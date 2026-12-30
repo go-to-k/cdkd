@@ -104,6 +104,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "releases a create's place in line where no deadline does; waits for and sends nothing",
   },
+  'src/provisioning/lambda-policy-turn.ts': {
+    count: 1,
+    reason: "releases a policy change's place in line; waits for and sends nothing",
+  },
   'src/provisioning/cloud-control/companion-read-deadline.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
@@ -232,6 +236,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the resend after sleepWithinDeadline, which ends the loop at the deadline',
   },
+  'src/provisioning/lambda-policy-turn.ts': {
+    count: 1,
+    reason: "the resend after deadlineRetrySleep, which ends the loop at the deadline; the first send may be an update's add after its remove, which must still run",
+  },
   'src/deployment/retry.ts': {
     count: 1,
     reason: "withRetry's own resend; stopAtResourceDeadline is fenced by its own test below",
@@ -243,6 +251,26 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/dynamodb-globaltable/replica-ops.ts': {
     count: 1,
     reason: 'the deletion-protection restore, called only under keep-going from delete-replicas.ts',
+  },
+  'src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/providers/elbv2-listener-certificate-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/providers/sns-topic-policy-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/providers/sqs-queue-policy-provider.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
+  },
+  'src/provisioning/surviving-holders.ts': {
+    count: 1,
+    reason: "inMemberTurn checks the deadline when the write's turn comes",
   },
 };
 

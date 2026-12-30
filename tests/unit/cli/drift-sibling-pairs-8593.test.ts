@@ -39,7 +39,7 @@ const outcome = (resourceType: string, paths: readonly string[]) =>
 
 describe('reviewed none pairs (#8593)', () => {
   it('reviews a non-empty population, each pair once', () => {
-    expect(REVIEWED_NONE_PAIRS_8593.length).toBe(78);
+    expect(REVIEWED_NONE_PAIRS_8593.length).toBe(79);
     expect(REVIEWED_NONE_PAIRS_8593_OTHER_A.length + REVIEWED_NONE_PAIRS_8593_OTHER_B.length).toBe(217);
     const ids = REVIEWED.map(([c, p]) => `${c} ${p}`);
     expect(new Set(ids).size).toBe(ids.length);
@@ -54,7 +54,11 @@ describe('reviewed none pairs (#8593)', () => {
         SIBLING_WRITE_PAIRS.some((p) => p.child === child && p.parent === parent && p.verdict === 'none')
       ).toBe(true);
       expect(BASELINE.has(`${child} ${parent}`)).toBe(false);
-      expect((UNREVIEWED_SIBLING_WRITERS.get(parent) ?? []).some((w) => w.child === child)).toBe(false);
+      // A pair reviewed for some keys keeps the others refused, each on its own baseline line.
+      const refused = (UNREVIEWED_SIBLING_WRITERS.get(parent) ?? []).find((w) => w.child === child)?.keys ?? [];
+      expect([...refused].sort()).toEqual(
+        [...BASELINE].filter((l) => l.startsWith(`${child} ${parent} `)).map((l) => l.split(' ')[2]).sort()
+      );
       // Only this child beside the parent: another unreviewed sibling of the
       // same parent may still refuse, which is not this pair's verdict.
       const keys = key.split(' / ');
@@ -78,9 +82,10 @@ describe('reviewed none pairs (#8593)', () => {
   it.each(
     Object.entries(KEPT_REFUSALS_8593)
       .filter(([, v]) => v.verdict === 'writer')
-      .map(([pair]) => pair.split(' ') as [string, string])
-  )('still refuses the writer %s -> %s', (child, parent) => {
-    const keys = (UNREVIEWED_SIBLING_WRITERS.get(parent) ?? []).find((w) => w.child === child)?.keys ?? [];
+      .map(([pair]) => pair.split(' ') as [string, string, string?])
+  )('still refuses the writer %s -> %s %s', (child, parent, only) => {
+    const listed = (UNREVIEWED_SIBLING_WRITERS.get(parent) ?? []).find((w) => w.child === child)?.keys ?? [];
+    const keys = only === undefined ? listed : listed.filter((key) => key === only);
     expect(keys.length).toBeGreaterThan(0);
     const key = keys[0] === '*' ? 'DesiredCapacity' : keys[0]!;
     expect(siblingRevertRefusal(outcome(parent, [key]), new Set([parent, child]))).toContain(

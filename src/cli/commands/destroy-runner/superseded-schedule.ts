@@ -10,6 +10,7 @@ import {
   supersededDeleteDependencies,
   supersededDependentsFirst,
   supersededResourcesOf,
+  supersededWaitsFor,
 } from '../../../deployment/superseded-resources.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { StackState, SupersededResourceRecord } from '../../../types/state.js';
@@ -70,10 +71,14 @@ export function scheduleSupersededDeletes(
     if (resource) retained.set(id, retainedReferences(resource));
   }
   const bounds = new Map<Row, Bounds>();
+  const waiting = new Set<Row>();
   for (const row of rows) {
     const own = resources[row.logicalId];
     const dependents = new Set(order.dagBuilder.getDirectDependents(order.graph, row.logicalId));
-    const before = new Set<string>();
+    // An id another type's record names is free only once that record is deleted.
+    const awaited = supersededWaitsFor(row, resources).filter((id) => retained.has(id));
+    const before = new Set(awaited);
+    if (before.size > 0) waiting.add(row);
     const after = new Set<string>();
     bounds.set(row, { before, after });
     const deps: unknown = row.state.dependencies;
@@ -117,6 +122,7 @@ export function scheduleSupersededDeletes(
         before.add(logicalId);
       }
     }
+    for (const id of awaited) after.delete(id);
   }
 
   const executionLevels = levelsWithOldCopies(order, bounds, dependencies);
@@ -136,7 +142,13 @@ export function scheduleSupersededDeletes(
     for (const id of after) upper = Math.min(upper, stepOf.get(id)!);
     for (const id of before) lower = Math.max(lower, stepOf.get(id)! + 1);
     lowerOf.set(row, lower);
-    slot.set(row, lower <= upper ? upper : last);
+    // Its handler may need what no record names (its permissions): as early as it can, unless
+    // another old copy goes first.
+    const early =
+      waiting.has(row) &&
+      isCustomResourceType(row.state.resourceType) &&
+      !rows.some((other) => dependencies.get(other)!.has(row));
+    slot.set(row, lower > upper ? last : early ? lower : upper);
     if (lower > upper) atEnd.add(row);
   }
 

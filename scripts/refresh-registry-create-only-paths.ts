@@ -73,6 +73,10 @@ export const HANDLERS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-handlers.json'
 );
+export const REPLACEMENT_STRATEGIES_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-replacement-strategies.json'
+);
 export const TAG_SCHEMAS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-tag-schemas.json'
@@ -392,6 +396,22 @@ export function buildHandlersSnapshot(
   ]);
 }
 
+export function buildReplacementStrategiesSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<string | null> {
+  const strategy = (schemaJson: string): string | null => {
+    const stated = (JSON.parse(schemaJson) as { replacementStrategy?: unknown }).replacementStrategy;
+    return typeof stated === 'string' ? stated : null;
+  };
+  return buildCapture(entries, fallbacks, strategy, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with the replacementStrategy its schema`,
+    'states (null for none: create_then_delete). Read by scripts/gen-handler-timeouts.ts.',
+    'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
 /** The parts of a schema stackTagTargetFromSchema reads, with every `$ref` inlined. */
 export function extractTagSchema(schemaJson: string): Record<string, unknown> {
   type Json = Record<string, unknown>;
@@ -553,6 +573,7 @@ async function main(): Promise<void> {
     [PRIMARY_IDENTIFIERS_SNAPSHOT_PATH, buildPrimaryIdentifiersSnapshot(entries, fallbacks)],
     [HANDLER_TIMEOUTS_SNAPSHOT_PATH, buildHandlerTimeoutsSnapshot(entries, fallbacks)],
     [HANDLERS_SNAPSHOT_PATH, buildHandlersSnapshot(entries, fallbacks)],
+    [REPLACEMENT_STRATEGIES_SNAPSHOT_PATH, buildReplacementStrategiesSnapshot(entries, fallbacks)],
     [TAG_SCHEMAS_SNAPSHOT_PATH, buildTagSchemasSnapshot(entries, fallbacks)],
   ];
   for (const [path, capture] of captures) {
@@ -562,7 +583,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, conditional create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated, primary-identifier, handler-timeout, handler and tag-schema captures)\n`
+      `(create-only, conditional create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated, primary-identifier, handler-timeout, handler, replacement-strategy and tag-schema captures)\n`
   );
 }
 

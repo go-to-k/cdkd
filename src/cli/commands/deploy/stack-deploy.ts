@@ -1,27 +1,15 @@
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { usedAssetLedgerOf } from '../../../assets/used-assets.js';
+import type { PlannedRecreate } from './recreate-plan.js';
+import { createStackProviderRegistry } from './stack-provider-registry.js';
 import { replaceResourcesForStack } from './replace-resource-checks.js';
 import { bold, cyan, gray, green, red, yellow } from '../../../utils/colors.js';
-import { CdkdError, DeployCancelledError } from '../../../utils/error-handler.js';
-import {
-  validateRecreateTargets,
-  renderRecreateTargetsErrors,
-  probeAndRevalidateStateful,
-} from '../../../deployment/recreate-targets.js';
-import { findReplacedReadersOfRecreateTargets } from '../../../deployment/recreate-target-readers.js';
-import { promptRecreateConfirm } from '../recreate-confirm-prompt.js';
-import {
-  refuseMalformedResourceEntriesForDeploy,
-  refuseMalformedResourcesForDeploy,
-} from '../../../state/malformed-resources-bag.js';
+import { DeployCancelledError } from '../../../utils/error-handler.js';
 import { toOutputValueString } from '../outputs-file.js';
-import { findDownstreamConsumers } from '../recreate-downstream-consumers.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { DeploymentRunResult } from '../../../types/deployment-events.js';
 import { startRunRecorder, recordRunOutcome, recordRunFailed } from '../deployment-events-run.js';
 import { LockManager } from '../../../state/lock-manager.js';
-import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
-import { registerAllProviders } from '../../../provisioning/register-providers.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { DeployEngine, type DeployEngineOptions } from '../../../deployment/deploy-engine.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -33,7 +21,6 @@ import {
   composeStateLoadedGates,
   crossPrefixEngineOptions,
 } from '../cross-prefix-gate.js';
-import { STATE_SCHEMA_VERSION_CURRENT } from '../../../types/state.js';
 import { splitUpdatePartial } from './helpers.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -81,6 +68,8 @@ export interface DeployStackContext {
   addCancelledStack: () => void;
   inRunStacks: ReadonlySet<string>;
   inRunConsumers: (stack: StackInfo) => InRunConsumers;
+  /** Validated and confirmed before the run started. */
+  recreateTargets: ReadonlyMap<StackInfo, PlannedRecreate>;
   consumerHold?: ConsumerCleanupHold<StackInfo>;
 }
 
@@ -127,21 +116,7 @@ export async function deployStackInScope(
   const stackLockManager = new LockManager(stateS3Client.s3, stateConfig, {
     deferReleasePurge: true,
   });
-  const stackProviderRegistry = new ProviderRegistry();
-  registerAllProviders(stackProviderRegistry, providerClasses);
-  stackProviderRegistry.setCustomResourceResponseBucket(stateBucket);
-  if (options.allowUnsupportedTypes?.length) {
-    stackProviderRegistry.allowUnsupportedTypes(options.allowUnsupportedTypes);
-  }
-  // Merge both, never either-or: Commander puts `--prefer-sdk-route` and its deprecated alias on
-  // two different properties.
-  const preferSdkRoute = [
-    ...(options.preferSdkRoute ?? []),
-    ...(options.allowUnsupportedProperties ?? []),
-  ];
-  if (preferSdkRoute.length) {
-    stackProviderRegistry.allowUnsupportedProperties(preferSdkRoute);
-  }
+  const stackProviderRegistry = createStackProviderRegistry(providerClasses, options, stateBucket);
 
   const eventRecorder = startRunRecorder({
     backend: stackStateBackend,
@@ -174,113 +149,9 @@ export async function deployStackInScope(
       stackInfo.stackName,
       stackInfo.template
     );
-    // The ids must travel with the stack name: options spread into nested child engines, where
-    // logical ids can collide.
-    let recreateTargets: DeployEngineOptions['recreateTargets'];
-    if (options.recreateViaCcApi?.length || options.recreateViaSdkProvider?.length) {
-      const stateForRecreateCheck = await stackStateBackend.getState(
-        stackInfo.stackName,
-        stackRegion
-      );
-      // Refuse malformed state here too, resource bag first: target validation reads rows before
-      // the engine's own load check.
-      if (stateForRecreateCheck) {
-        refuseMalformedResourcesForDeploy(
-          stateForRecreateCheck.state,
-          stackInfo.stackName,
-          stackRegion,
-          refusalRecovery
-        );
-        refuseMalformedResourceEntriesForDeploy(
-          stateForRecreateCheck.state,
-          stackInfo.stackName,
-          stackRegion,
-          refusalRecovery
-        );
-      }
-      const syncValidation = validateRecreateTargets({
-        template: stackInfo.template,
-        state: stateForRecreateCheck?.state ?? {
-          version: STATE_SCHEMA_VERSION_CURRENT,
-          stackName: stackInfo.stackName,
-          region: stackRegion,
-          resources: {},
-          outputs: {},
-          lastModified: Date.now(),
-        },
-        recreateViaCcApi: options.recreateViaCcApi ?? [],
-        recreateViaSdkProvider: options.recreateViaSdkProvider ?? [],
-        allowUnsupportedProperties: new Set([
-          ...(options.preferSdkRoute ?? []),
-          ...(options.allowUnsupportedProperties ?? []),
-        ]),
-        forceStatefulRecreation: options.forceStatefulRecreation ?? false,
-        // Not `hasProvider`: it is true for Cloud Control-only types too; only 'sdk' means a
-        // dedicated SDK provider exists.
-        hasSdkProvider: (rt) => stackProviderRegistry.getProviderType(rt) === 'sdk',
-        ccRouteUnavailableReason: (rt) => stackProviderRegistry.ccRouteUnavailableReason(rt),
-      });
-      const validation = await probeAndRevalidateStateful({
-        validation: syncValidation,
-        clients: {
-          s3: stackAwsClients.s3,
-          cloudWatchLogs: stackAwsClients.cloudWatchLogs,
-          expectedRegion: stateForRecreateCheck?.state.region,
-          // A diverged body region makes the region compare pass by construction; the probe must
-          // not read not-found as "empty".
-          ...(stateForRecreateCheck?.divergentBodyRegion !== undefined && {
-            expectedRegionDiverged: true,
-          }),
-        },
-        forceStatefulRecreation: options.forceStatefulRecreation ?? false,
-      });
-      const errorBlock = renderRecreateTargetsErrors(validation);
-      if (errorBlock) {
-        throw new CdkdError(errorBlock, 'RECREATE_TARGETS_INVALID');
-      }
-      recreateTargets = {
-        stackName: stackInfo.stackName,
-        viaCcApi: new Set(
-          validation.targets.filter((t) => t.direction === 'to-cc-api').map((t) => t.logicalId)
-        ),
-        viaSdkProvider: new Set(
-          validation.targets.filter((t) => t.direction === 'to-sdk').map((t) => t.logicalId)
-        ),
-      };
-      if (recreateTargets.viaCcApi.size > 0 || recreateTargets.viaSdkProvider.size > 0) {
-        const replacedReaders = await findReplacedReadersOfRecreateTargets({
-          template: stackInfo.template,
-          state: stateForRecreateCheck?.state ?? {
-            version: STATE_SCHEMA_VERSION_CURRENT,
-            stackName: stackInfo.stackName,
-            region: stackRegion,
-            resources: {},
-            outputs: {},
-            lastModified: Date.now(),
-          },
-          targetIds: validation.targets.map((t) => t.logicalId),
-        });
-
-        const downstreamConsumers = await findDownstreamConsumers({
-          producerStack: stackInfo.stackName,
-          producerRegion: stackRegion,
-          stateBackend: stackStateBackend,
-          baseRegion,
-        });
-
-        const proceed = await promptRecreateConfirm({
-          stackName: stackInfo.stackName,
-          targets: validation.targets,
-          yes: options.yes ?? false,
-          forceStatefulRecreation: options.forceStatefulRecreation ?? false,
-          downstreamConsumers,
-          replacedReaders,
-        });
-        if (!proceed) {
-          return;
-        }
-      }
-    }
+    const plannedRecreate = ctx.recreateTargets.get(stackInfo);
+    await plannedRecreate?.recheck();
+    const recreateTargets = plannedRecreate?.targets;
 
     const assetRedirect = stackRedirects.get(stackInfo);
     const usedAssets = usedAssetLedgerOf(stackInfo);

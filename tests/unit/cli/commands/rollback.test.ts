@@ -71,6 +71,7 @@ vi.mock('../../../../src/provisioning/providers/rds/read-replica.js', async (imp
 
 const nestedCtx = vi.hoisted(() => ({ last: undefined as Record<string, unknown> | undefined }));
 vi.mock('../../../../src/provisioning/nested-stack-context.js', () => ({
+  getCurrentNestedStackContext: () => undefined,
   withNestedStackContext: (ctx: Record<string, unknown>, fn: () => unknown) => {
     nestedCtx.last = ctx;
     return fn();
@@ -144,6 +145,7 @@ interface FakeBackend {
   rollbackJournalReadAbsent: ReturnType<typeof vi.fn>;
   warmConnections: ReturnType<typeof vi.fn>;
   saveState: ReturnType<typeof vi.fn>;
+  addRollbackJournalEvidence: ReturnType<typeof vi.fn>;
   popRollbackJournalSegment: ReturnType<typeof vi.fn>;
   setRollbackJournalFailedOperations: ReturnType<typeof vi.fn>;
   deleteState: ReturnType<typeof vi.fn>;
@@ -189,6 +191,7 @@ function installSetup(backend: Partial<FakeBackend>): FakeBackend {
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),
     saveState: vi.fn().mockResolvedValue('etag-1'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),
@@ -362,7 +365,9 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // type.
 // 57 -> 59 (go-to-k/cdkd#9446): the plan's run-time-decided label renders the op's logical id and
 // type.
-const EXPECTED_SAFE_REFERENCES = 59;
+// 59 -> 61 (go-to-k/cdkd#9713): the plan row of a moved custom-resource id renders the op's
+// logical id and type.
+const EXPECTED_SAFE_REFERENCES = 61;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of
@@ -865,7 +870,7 @@ describe('rollbackCommand', () => {
       // carries the matching negative control for the template path.
       // `beforeReplace` / `beforeOldDelete` mark the record before an update that replaces the
       // resource deletes it (go-to-k/cdkd#9242).
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(backend.saveState).toHaveBeenCalled();
     expect(backend.popRollbackJournalSegment).toHaveBeenCalled();

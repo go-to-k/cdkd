@@ -15,12 +15,15 @@ import {
   type ScrubGenerationClaims,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { replaceUnheldBaselineSecrets } from '../secret-redaction/redact-state/unheld-secrets.js';
+import { paddedPlaintextsIn } from '../secret-redaction/pairs.js';
 import { outputMapsEqual } from '../deploy-value-equality.js';
 import {
   KEEP_REFERENCE_PROVENANCE,
   outputProvenanceForPersist,
   provenanceForWrittenRecord,
   referenceTokensIn,
+  withOutputTrimsOf,
   withReferenceProvenance,
 } from '../reference-provenance-record.js';
 import { writeOnlyKeysKeptWhenOmittedCandidates } from '../../provisioning/write-only-properties.js';
@@ -36,6 +39,9 @@ import {
   type ResourceState,
   stackInstanceIdCarriedFrom,
 } from '../../types/state.js';
+import { ownStackOf } from '../nested-output-templates.js';
+import { wholeReferenceOutputsOf, writtenThisRun } from '../nested-output-spelling.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../rollback-executor/types.js';
 import { constructPathOf, withConstructPath } from '../../analyzer/destructive-changes.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './masking.js';
@@ -48,8 +54,8 @@ import {
 } from '../superseded-resources.js';
 
 /**
- * Every save but the final success one must persist the UNION of old and new cross-stack reads, or
- * destroy's strong-ref check misses one.
+ * Partial saves union old and new reads so destroy sees every strong reference. A no-change
+ * refresh first excludes only imports it can prove absent.
  */
 export function crossStackReadsForPartialSave(
   previous: StackState,
@@ -168,7 +174,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     // A previous-generation record must not get `{{resolve:...}}` source leaves over the value AWS
     // still holds.
     const previousGeneration =
-      this.secretsRun.previousGenerationIds.has(logicalId) && !isThisDeploysWrite(record);
+      this.secretsRun.previousGenerationIds.has(logicalId) && !writtenThisRun(record);
     // Merge healed attributes BEFORE the scrub so they pass through it.
     const healed = this.attributeHealer.withHealedAttributes(logicalId, record);
     const scrubbed = scrubResourceRecord(
@@ -183,7 +189,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     );
     // NoEcho masking must run before the fingerprints, which read the `***` keys of the scrubbed
     // bag.
-    const noEchoScrubbed = withSecretAttributeKeysDropped(
+    const maskedRecord = withSecretAttributeKeysDropped(
       withOffTemplateEchoesMasked(
         applyNoEchoPersist(
           this.noEchoRun,
@@ -218,6 +224,35 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       template === undefined ? undefined : templateGetAttNamesOf(template, logicalId),
       publicTokens
     );
+    const noEchoScrubbed = { ...maskedRecord };
+    // Only what this run read: any other baseline is in state already.
+    if (sameGenerationClaimsOf(healed).observed === 'same-generation') {
+      replaceUnheldBaselineSecrets(
+        noEchoScrubbed,
+        maskedRecord.properties,
+        secrets ?? new Map<string, string>(),
+        {
+          isCreated: this.secretsRun.createdIds.has(logicalId),
+          earlier: priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record).find(
+            (prior) => prior.provisionedBy === record.provisionedBy
+          ),
+        }
+      );
+    }
+    if (template !== undefined && noEchoScrubbed.resourceType === NESTED_STACK_RESOURCE_TYPE) {
+      const { properties } = noEchoScrubbed;
+      const whole = wholeReferenceOutputsOf(
+        () => ownStackOf(template, this.options.inheritedSecrets, this.options.parameters),
+        {
+          logicalId,
+          // The saved copy lost the mark of what this run wrote.
+          record: { ...noEchoScrubbed, properties: record.properties },
+          parameters: properties['Parameters'],
+        }
+      );
+      if (whole.length > 0) noEchoScrubbed.wholeReferenceOutputs = whole;
+      else delete noEchoScrubbed.wholeReferenceOutputs;
+    }
     resources[logicalId] = withReferenceProvenance(
       withConstructPath(
         withNoEchoValueMacs(
@@ -277,7 +312,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
                 undefined,
                 {
                   ...sameGenerationClaimsOf(entry.state),
-                  ...(!isThisDeploysWrite(entry.state) && {
+                  ...(!writtenThisRun(entry.state) && {
                     propertiesPreviousGeneration: true,
                   }),
                 }
@@ -354,27 +389,50 @@ export function outputReferenceProvenanceFor(
     !this.outputsRun.outputsResolvedThisRun.has(outputs) &&
     baseline !== undefined &&
     outputs === baseline.outputs &&
-    baseline.outputReferenceProvenance === undefined &&
     !baseline.tokenFree &&
     this.outputsRun.resolvedOutputsBag !== undefined &&
+    (baseline.outputReferenceProvenance === undefined ||
+      this.outputsRun.outputsPassSecretMaps.some((bag) => paddedPlaintextsIn(bag) !== undefined)) &&
     outputMapsEqual(redactOutputs(this.maskingDeps(), this.outputsRun.resolvedOutputsBag), redacted)
   ) {
-    return outputProvenanceForPersist({
+    const resolved = outputProvenanceForPersist({
       outputs: redacted,
       resolvedThisRun: true,
       carriedFrom: undefined,
       sinkOf,
+      sent: {
+        outputs: this.outputsRun.resolvedOutputTexts ?? {},
+        secrets: this.outputsRun.outputsPassSecretMaps,
+      },
     });
+    return baseline.outputReferenceProvenance === undefined
+      ? resolved
+      : withOutputTrimsOf(baseline.outputReferenceProvenance, resolved);
   }
-  return outputProvenanceForPersist({
+  const carriedKeys = this.outputsRun.carriedOutputKeys.get(outputs);
+  const provenance = outputProvenanceForPersist({
     outputs: redacted,
-    resolvedThisRun: this.outputsRun.outputsResolvedThisRun.has(outputs),
+    resolvedThisRun:
+      carriedKeys !== undefined || this.outputsRun.outputsResolvedThisRun.has(outputs),
     carriedFrom:
       baseline !== undefined && outputs === baseline.outputs
         ? baseline
         : writtenBackReadFor(outputs, redacted),
     sinkOf,
+    sent: {
+      // `outputs` can already be redacted here.
+      outputs: this.outputsRun.resolvedOutputTexts ?? outputs,
+      secrets: this.outputsRun.outputsPassSecretMaps,
+    },
   });
+  if (carriedKeys === undefined) return provenance;
+  const merged = new Map(Object.entries(provenance ?? {}));
+  for (const key of carriedKeys) {
+    const recorded = baseline?.outputReferenceProvenance;
+    if (recorded !== undefined && Object.hasOwn(recorded, key)) merged.set(key, recorded[key]!);
+    else merged.delete(key);
+  }
+  return merged.size === 0 ? undefined : Object.fromEntries(merged);
 }
 
 function writtenBackReadFor(
@@ -445,6 +503,7 @@ export function referenceProvenanceToPersist(
       : undefined;
   return provenanceForWrittenRecord({
     record: scrubbed,
+    sent: record,
     secrets,
     previous,
     inPlace,
@@ -527,10 +586,6 @@ export function withParentInfo(this: DeployEngine, state: StackState): StackStat
     parentLogicalId,
     parentRegion,
   };
-}
-
-function isThisDeploysWrite(record: ResourceState): boolean {
-  return isSameGenerationBag(record.properties) || isWrittenFromDeployedTemplate(record.properties);
 }
 
 function sameGenerationClaimsOf(record: ResourceState): ScrubGenerationClaims {

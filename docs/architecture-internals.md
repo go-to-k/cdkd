@@ -220,7 +220,8 @@ compute environment's `ComputeResources.SpotIamFleetRole`), a nested path under
 an intrinsic.
 
 The one exception is a dependent AWS stores INSIDE the replaced resource (a
-Lambda function's `Permission` / `Version` / `Alias`, a layer's `LayerVersion`, an SNS topic's
+Lambda function's `Permission` / `Version` / `Alias`, a layer's `LayerVersion`, a Customer Profiles
+domain's `IntentDefinition`, an SNS topic's
 `Subscription` (the topic's delete unsubscribes it first) / `TopicPolicy`, a queue or bucket policy, a log
 group's filters, a role's inline policies, a scalable target's `ScalingPolicy`,
 listed in `src/deployment/child-of-recreated-parent.ts`): when the replacement
@@ -256,9 +257,13 @@ attributes this covers are `OWNER_VERSION_ATTRS` in
 `src/analyzer/diff-calculator/moved-attr-lifetime.ts`.
 
 Which read-only attributes an in-place update moves is classified, not
-guessed. Every attribute of a type with an SDK provider has a hand verdict, and
-the attributes of a Cloud-Control-only type are settled by rule or held in a
-committed baseline. The
+guessed. Every attribute the pinned spec lists for a type with an SDK provider
+has a hand verdict, and the attributes of a Cloud-Control-only type are settled
+by rule or held in a committed baseline. A baseline attribute, and any the audit
+does not list (a private registry type, an attribute newer than the pinned
+spec), counts as one that may move: its readers are promoted. The rows only it
+brings carry `unmeasuredMove`, and the strong-reference check judges the plan
+without them (issue #9627). The
 [in-place attribute coverage](_generated/in-place-attr-coverage.md) table lists
 each verdict, and CI's `audit:in-place-attr-coverage:check` fails on an
 attribute with none (issue #7001).
@@ -373,13 +378,15 @@ break a consumer — was hidden the same way.
   The deploy's save-time re-check of the mixed-generation refusal, run after
   its observed-capture drain, is not reproduced, so a row shown here can still
   be kept back by the deploy.
-- Everywhere else a partially-resolved bag reports no delta at all. With a
-  resource change pending the deploy's changed-resources branch has no gate,
-  correctly, since by then every resource exists, and usually nothing is lost,
-  since an output usually fails to resolve because it references a resource
-  this deploy has yet to CREATE, which the resource side already shows.
-  A suppressed delta is WARNED about when a difference survives the failed-key
-  filter; when none does, an absent Outputs section is silent.
+- An output that fails and reads what the plan moves (decided by
+  `movedValueReader`, the rule every reader outside the stack's own resources
+  uses) is not a failure: it is an ADD or MODIFY row marked
+  `newValueKnownAfterDeploy`, settled again once the nested stacks are walked.
+  Its stored value is never shown: every mask on that side needs a desired value.
+- Everywhere else a partially-resolved bag reports no delta at all. A
+  suppressed delta is WARNED about when a difference survives the failed-key
+  filter, or when a stored output reads what the plan moves; otherwise an
+  absent Outputs section is silent.
 - Because this is the first code path that **displays** a stored output value,
   it withholds an `oldValue` that is legacy secret plaintext. Two signals
   identify such a record: the desired side still being a secret-bearing dynamic
@@ -639,7 +646,17 @@ by design.
   `drainObservedCaptures` baseline hits the persist choke point with an empty
   secrets map; they are tracked as issue
   [#2012](https://github.com/go-to-k/cdkd/issues/2012) and the per-row table
-  lives in `src/deployment/secret-redaction/readback-certification.ts`. A value
+  lives in `src/deployment/secret-redaction/readback-certification.ts`. In a
+  property with a secret, a deploy's or a rollback's read back can hold the value
+  of before a rotation, or one set outside cdkd. So it is stored as read only
+  where this run sent the property and the read holds each secret, or where each
+  text is the template's or the earlier `observedProperties`'. Else the earlier
+  value of that property is kept, less what an older
+  cdkd can have stored of the other value: in the place of a secret, or in a list
+  with one, only the template's own text stays. Without a usable one, the
+  reference text or `***` stands in for each text that is not known. `cdkd drift`
+  names such a `***`, which no list of the record holds, as
+  `uncertifiedBaseline`. A value
   that is exactly the template's own plain string is stored as written, even
   when a secret's text occurs inside it (the generated username `postgres` in
   `Engine: aurora-postgresql`) or IS it (`Engine: postgres`): nothing was
@@ -736,12 +753,16 @@ A nested stack's cleanup phase runs at the end of the whole stack tree's
 deploy, as CloudFormation's does. A child's replaced resources stay recorded
 in its state while the rest of the tree deploys, because a sibling or the
 parent may still reference them through a parameter. Once its outputs
-resolved, the top-level stack runs the children's cleanup passes, each under
-that child's lock, up to `--concurrency` at once, a pass only after every pass
-of its descendants (issue [#7209](https://github.com/go-to-k/cdkd/issues/7209)),
-and then its own, so a child's old resource goes before the parent's old
-resource it used (issue
-[#6398](https://github.com/go-to-k/cdkd/issues/6398)). Within a pass, the
+resolved, the top-level stack runs the cleanup passes, each under
+its stack's lock, up to `--concurrency` at once (issue
+[#7209](https://github.com/go-to-k/cdkd/issues/7209)). A nested stack's pass
+runs inside its parent's, at the place its row has in the old template's
+dependencies: after the parent's old resources that used the nested stack, and
+before those it used (issues
+[#6398](https://github.com/go-to-k/cdkd/issues/6398),
+[#9633](https://github.com/go-to-k/cdkd/issues/9633)). An old resource with no
+such relation goes after every nested pass, since a nested stack may still
+hold an old user of it. Within a pass, the
 stack's old copies (this deploy's and those an earlier deploy recorded) are
 deleted in one dependency-ordered `DagExecutor` pass, ordered by each old
 copy's own record (its recorded dependencies, and the per-resource rules such

@@ -1,3 +1,5 @@
+import { clusterWrittenThrough } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
+import { ccBaselineOf } from '../../../deployment/complete-live-read.js';
 import {
   withoutServiceAddedEntries,
   withServiceAddedDeciders,
@@ -59,6 +61,7 @@ import {
   declaredTrueProperties,
 } from './baseline-keys.js';
 import { natSecondaryReadback, natSecondaryRevert } from './nat-secondary-readback.js';
+import { LIST_ENTRY_REMOVALS } from '../../../provisioning/cloud-control/list-entry-removals.js';
 import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules.js';
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { recordedInstanceImageId } from '../../../provisioning/providers/ec2/instance-volume-identity.js';
@@ -79,6 +82,8 @@ import {
   revertBagWithoutOffFeatureSettings,
 } from './revert-off-feature-settings.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
+import { resentRemovalsOf, resentRemovalUpdate } from './revert-resend-removal.js';
+import { withoutInjectedRemovals } from '../../../provisioning/update-removal.js';
 import { refusedChangePaths, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -109,7 +114,14 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     revertBaseline,
     newProperties,
   } = args;
-  const keptMarks = await unappliedMarkKeys(stateResource, provider);
+  const entryLists = LIST_ENTRY_REMOVALS.get(outcome.resourceType)?.properties ?? [];
+  const keptMarks = [
+    ...new Set([
+      ...(await unappliedMarkKeys(stateResource, provider)),
+      // A revert cannot see an entry a failed deploy added there, so the next deploy removes it.
+      ...entryLists.filter((name) => unsettledPropertiesOf(stateResource).has(name)),
+    ]),
+  ];
   const convergeNames = new Set(
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );
@@ -126,6 +138,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       physicalId: stateResource.physicalId,
       resourceType: outcome.resourceType,
       recordedProperties: stateResource.properties ?? {},
+      ccBaseline: ccBaselineOf(stateResource),
       names: convergeNames,
       attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
       previous: outcome.awsProperties,
@@ -234,13 +247,25 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         );
       }
     }
-    const updateResult = await withRetry(
+    const declaredBag =
+      args.routedThroughCloudControl === true && stateResource.properties !== undefined
+        ? await convertReplayedScalars(outcome.resourceType, stateResource.properties, [secrets])
+        : undefined;
+    const resentRemovals = resentRemovalsOf(outcome);
+    const removal = resentRemovalUpdate(
+      provider,
+      outcome.resourceType,
+      sentProperties,
+      previousSent,
+      resentRemovals
+    );
+    const sentResult = await withRetry(
       () =>
         provider.update(
           outcome.logicalId,
           stateResource.physicalId,
           outcome.resourceType,
-          sentProperties,
+          removal.properties,
           previousSent,
           // The desired bag is an AWS readback (empty may mean unset). expectedRegion is the state
           // key's region, which ambient clients may not match.
@@ -254,6 +279,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             ...(unsettledPropertiesOf(stateResource).size === 0 &&
               stateResource.properties && {
                 declaredMembers: declaredMembers(stateResource.properties),
+                declaredBag,
               }),
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(
@@ -289,14 +315,18 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             expectedRegion: report.region,
             recordedAttributes: stateResource.attributes,
             recordedCreateOnlyDrops: stateResource.acceptedCreateOnlyDrops,
-            // Empty on purpose: the previous side is an AWS readback, not a template, so nothing
-            // reads as removed.
-            removedProperties: new Set<string>(),
+            // The previous side is an AWS readback, not a template, so only a resent removal reads
+            // as removed.
+            removedProperties: removal.context.removedProperties,
           }
         ),
       outcome.logicalId,
       { logger: maskingRetryLogger(logger, secrets) }
     );
+    const updateResult =
+      removal.injected.length === 0
+        ? sentResult
+        : withoutInjectedRemovals(sentResult, removal.injected);
     // Backstop: a replacement already happened, so fail loudly but still record the new id, or the
     // new resource is orphaned.
     const replacedBy = revertReplacementOf(
@@ -414,6 +444,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                       : 'state-readback',
                   secrets: secrets,
                   source: revertBaseline,
+                  resourceType: outcome.resourceType,
                 }),
                 stateResource.properties ?? {}
               ),
@@ -436,6 +467,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     }
     const verifiedPaths = outcome.changes
       .map((change) => change.path)
+      .filter((path) => !resentRemovals.includes(path.split('.', 1)[0] ?? ''))
+      .concat(resentRemovals)
       .filter((path) => !narrowedKeys.includes(path.split('.', 1)[0] ?? ''));
     const sentScalarTypes = await scalarTypeTreeFor(outcome.resourceType);
     const keptForSiblings = redactedSiblingsWithheld(
@@ -456,12 +489,14 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ...(args.nestedWithheld ?? []),
       ...keptForSiblings,
     ];
+    const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
     tally.reverted.push({
       stackName: report.stackName,
       region: report.region,
       logicalId: outcome.logicalId,
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
+      ...(resentRemovals.length > 0 && { resentRemovals }),
       driftedBefore: [
         ...outcome.changes.map((change) => change.path),
         ...refusedChangePaths(outcome),
@@ -487,6 +522,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         ),
         ...keptForSiblings.map((kept) => kept.path),
       ],
+      ...(cluster && { moves: cluster }),
     });
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {

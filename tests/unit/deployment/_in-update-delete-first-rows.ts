@@ -99,6 +99,9 @@ async function route53(order: string[], fails?: DeleteFirstFault): Promise<Resou
     throw new Error(`unexpected Route 53 call ${name}`);
   });
   vi.spyOn(provider, 'getClient').mockReturnValue({ send } as never);
+  // A rename sends through a client of its own, without 5xx replays.
+  const { Route53Client } = await import('@aws-sdk/client-route-53');
+  vi.spyOn(Route53Client.prototype, 'send').mockImplementation(send as never);
   return provider;
 }
 
@@ -139,6 +142,9 @@ async function ec2(
 ): Promise<ResourceProvider> {
   const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
   const provider = new EC2Provider();
+  (provider as unknown as { ec2Client: unknown }).ec2Client = {
+    send: vi.fn(async () => ({ RouteTables: [{ Routes: [] }] })),
+  };
   spyWrites(provider, order, create, del, made, fails);
   return provider;
 }

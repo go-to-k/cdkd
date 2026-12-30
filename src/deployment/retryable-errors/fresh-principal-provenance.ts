@@ -324,6 +324,15 @@ const REQUEST_SHAPE_CONSTRAINT =
 // Cloud Control's check of the sent model against the resource schema, before any handler runs.
 const MODEL_SCHEMA_REFUSAL = /\bModel validation failed \(#/;
 
+// Codes about the sent document alone. `MalformedPolicyDocument` is not one: IAM and KMS also answer
+// it for a principal that has not propagated.
+const MALFORMED_INPUT_CODES: ReadonlySet<string> = new Set([
+  'SerializationException',
+  'InvalidDefinition',
+  'InvalidEventPatternException',
+  'InvalidDocumentContent',
+]);
+
 /** AWS refused the request's own shape, which no propagation changes. */
 export function isRequestShapeRefusal(error: unknown): boolean {
   let current: unknown = error;
@@ -332,7 +341,8 @@ export function isRequestShapeRefusal(error: unknown): boolean {
     depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
     depth++
   ) {
-    const message = (current as { message?: unknown }).message;
+    const { name, message } = current as { name?: unknown; message?: unknown };
+    if (typeof name === 'string' && MALFORMED_INPUT_CODES.has(name)) return true;
     if (
       typeof message === 'string' &&
       (MODEL_SCHEMA_REFUSAL.test(message) ||

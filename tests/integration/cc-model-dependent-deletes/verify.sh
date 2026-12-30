@@ -99,6 +99,10 @@ for _ in $(seq 1 12); do # a new role takes seconds to be assumable
   sleep 10
 done
 [ -n "${ACTIVATED}" ] || { echo "FAIL: could not activate ${HOOK_ALIAS}" >&2; exit 1; }
+for _ in $(seq 1 12); do # a new activation takes seconds to show by name
+  hook_by_name >/dev/null 2>&1 && break
+  sleep 5
+done
 hook_by_name >/dev/null || { echo "FAIL: the by-name DescribeType cannot see the activated hook ${HOOK_ALIAS}" >&2; exit 1; }
 echo "    OK: ${HOOK_ALIAS} activated"
 

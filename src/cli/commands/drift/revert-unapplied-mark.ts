@@ -14,6 +14,7 @@ import {
 } from '../../../state/unsettled-properties.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { deploySentKeys, sentUnshownDriftKeys } from './revert-deploy-sent.js';
+import { noteResentRemovals } from './revert-resend-removal.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -163,15 +164,20 @@ export async function refuseUnappliedMarkChanges(
       if (o.kind !== 'drifted') continue;
       const record = report.state.resources[o.logicalId];
       if (!record) continue;
-      const { provider } = regionScope(report.region).registry.getProviderFor({
+      const route = regionScope(report.region).registry.getProviderFor({
         resourceType: record.resourceType,
         provisionedBy: record.provisionedBy,
       });
+      const { provider } = route;
       const marked =
         unsettledPropertiesOf(record).size === 0
           ? []
           : stripUnappliedMarkChanges(o, await unappliedMarkKeys(record, provider));
-      const unshown = stripUnappliedMarkChanges(o, sentUnshownDriftKeys(record, o));
+      const resent = await noteResentRemovals(record, o, route);
+      const unshown = stripUnappliedMarkChanges(
+        o,
+        sentUnshownDriftKeys(record, o, provider).filter((key) => !resent.includes(key))
+      );
       // A pair canonicalizer may log; mask with the outcome's printing bag as detection does.
       const sent = stripUnappliedMarkChanges(
         o,

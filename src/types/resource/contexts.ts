@@ -96,6 +96,9 @@ export interface UpdateContext extends SecretMaskingContext {
   /** On a drift revert, whose desired bag is a read-back: what the record's template declares. */
   declaredMembers?: DeclaredMembers | undefined;
 
+  /** The values behind `declaredMembers`. They can be masks or unresolved references: check both. */
+  declaredBag?: Readonly<Record<string, unknown>> | undefined;
+
   revertRecordedImageId?: string | undefined;
 
   /**
@@ -109,6 +112,12 @@ export interface UpdateContext extends SecretMaskingContext {
   replayKeptProperties?: ReadonlySet<string> | undefined;
 
   restoredReadModelKeys?: ReadonlySet<string> | undefined;
+
+  /**
+   * Unsettled names whose `restoredObservedProperties` value AWS showed for the restored value, so
+   * a read that equals it shows that value, however AWS spells it.
+   */
+  restoredShownNames?: ReadonlySet<string> | undefined;
 
   updatePolicy?: Readonly<Record<string, unknown>> | undefined;
 
@@ -139,6 +148,12 @@ export interface UpdateContext extends SecretMaskingContext {
 
   noEchoOnlyChangedProperties?: ReadonlySet<string> | undefined;
 
+  /**
+   * Properties the record holds as a mask or a reference: either side of the update can show their
+   * value of today instead.
+   */
+  recordSecretProperties?: ReadonlySet<string> | undefined;
+
   keptNoEchoOnlyProperty?: ((propertyName: string) => void) | undefined;
 
   /**
@@ -168,6 +183,9 @@ export interface UpdateContext extends SecretMaskingContext {
 
   /** Only compare with this; never send, log or record it (it may hold secret plaintext). */
   unsettledForwardValues?: Readonly<Record<string, unknown>> | undefined;
+
+  /** What each earlier failed update sent, newest first, secrets redacted. Only compare with it. */
+  sentByFailedUpdates?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
 
   /**
    * Unsettled names whose recorded and forward values are every value sent since AWS last held the

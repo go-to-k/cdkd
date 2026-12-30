@@ -1,3 +1,4 @@
+import { leavingSharedIds } from '../same-id-holder.js';
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { createUnionSecretMasker } from '../secret-redaction.js';
@@ -174,7 +175,7 @@ Drop the record with: ${dropCommand}`
   try {
     deleteResult = await deps.withRetry(
       () =>
-        deleteProvider.delete(
+        leavingSharedIds(deleteProvider, currentResource).delete(
           logicalId,
           currentResource.physicalId,
           resourceType,

@@ -1,6 +1,12 @@
+import { withLogMuted } from '../../utils/log-mute.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
-import { mentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  intactStoredOutput,
+  MASK_STAND_IN,
+  maskDerivedLeaves,
+  mentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { IntrinsicResolveFn } from '../diff-calculator.js';
 import {
   collectPublishedOutputNames,
@@ -38,16 +44,25 @@ export async function resolveTemplateOutputs(
   storedOutputs?: Record<string, unknown>,
   skippedOutputKeys?: ReadonlySet<string>,
   outputsPass?: {
-    resolveInto: (bag: RecordedSecretValues) => IntrinsicResolveFn;
+    resolveInto: (
+      bag: RecordedSecretValues,
+      onMaskServed?: () => string | undefined
+    ) => IntrinsicResolveFn;
     secrets: RecordedSecretValues;
     noEchoParameterValues?: RecordedSecretValues;
     noEchoNameSources?: NoEchoPositionSources;
     noEchoNameParametersAnyVerdict?: ReadonlySet<string>;
     noEchoAttributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
   },
-  versionSources?: HeldVersionSources
+  versionSources?: HeldVersionSources,
+  waitsForDeploy?: (value: unknown) => boolean
 ): Promise<ResolvedTemplateOutputs> {
-  const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
+  let maskServed = false;
+  const resolveValue =
+    outputsPass?.resolveInto(outputsPass.secrets, () => {
+      maskServed = true;
+      return undefined;
+    }) ?? resolveFn;
   const exporting: Array<{
     outputKey: string;
     output: TemplateOutput & { Export: { Name: unknown } };
@@ -86,6 +101,10 @@ export async function resolveTemplateOutputs(
   const refusedNoEchoExportNames: string[] = [];
   let exportNameReadsNoEcho = false;
   let resolutionFailed = false;
+  const pendingOutputs = new Set<string>();
+  const pendingExportNames = new Set<string>();
+  let failedOtherwise = false;
+  const owners = new Map<string, string>();
   // Count only tokens the output itself spells: the deploy does not record one arriving through a
   // `Ref` to a parameter.
   let passResolvesSecret = false;
@@ -118,6 +137,10 @@ export async function resolveTemplateOutputs(
       outputs,
       exportNames,
       failedKeys,
+      pendingOutputs,
+      pendingExportNames,
+      failedOtherwise,
+      owners,
       failedOutputKeys,
       failuresMirrorDeploy,
       secretSourceKeys,
@@ -182,6 +205,27 @@ export async function resolveTemplateOutputs(
     }
   };
 
+  const recordPendingOrFailed = async (
+    outputKey: string,
+    output: TemplateOutput
+  ): Promise<void> => {
+    if (waitsForDeploy?.(output.Value) !== true) {
+      failedOtherwise = true;
+      await recordSkippedSecretExportName(output);
+      return;
+    }
+    pendingOutputs.add(outputKey);
+    owners.set(outputKey, outputKey);
+    if (spellsToken(output.Value)) passResolvesSecret = true;
+    if (output.Export?.Name) {
+      exporting.push({
+        outputKey,
+        output: output as TemplateOutput & { Export: { Name: unknown } },
+        value: undefined,
+      });
+    }
+  };
+
   for (const [outputKey, output] of Object.entries(template.Outputs)) {
     if (output.Condition !== undefined && conditions?.[output.Condition] === false) {
       logger.debug(
@@ -215,13 +259,22 @@ export async function resolveTemplateOutputs(
     const sourceUsedSub = templateUsesSub(output.Value);
 
     let value: unknown;
+    maskServed = false;
     try {
       // Resolve a clone: the template is shared, and no resolved value (maybe a secret) may stay
       // reachable from it.
+      value = await resolveValue(structuredClone(output.Value));
+      if (maskServed && outputsPass !== undefined) {
+        const probe = outputsPass.resolveInto(new Map(), () => MASK_STAND_IN);
+        const probed = await withLogMuted(() => probe(structuredClone(output.Value))).catch(
+          () => undefined
+        );
+        value = maskDerivedLeaves(value, probed);
+      }
       value = await holdVersion(
         output.Value,
-        await resolveValue(structuredClone(output.Value)),
-        storedOutputs?.[outputKey],
+        value,
+        maskServed ? intactStoredOutput(storedOutputs?.[outputKey]) : storedOutputs?.[outputKey],
         versionSources,
         resolveValue
       );
@@ -232,21 +285,20 @@ export async function resolveTemplateOutputs(
       resolutionFailed = true;
       recordFailure(outputKey, output);
       failedOutputKeys.add(outputKey);
-      await recordSkippedSecretExportName(output);
+      await recordPendingOrFailed(outputKey, output);
       continue;
     }
     if (isUnresolvedValue(value, sourceUsedSub)) {
-      logger.debug(
-        `Diff left output ${stripForDisplay(outputKey)} unresolved (references a pending resource)`
-      );
+      logger.debug(`Diff left output ${stripForDisplay(outputKey)} unresolved`);
       resolutionFailed = true;
       recordFailure(outputKey, output);
       if (value === undefined) failedOutputKeys.add(outputKey);
       else failuresMirrorDeploy = false;
-      await recordSkippedSecretExportName(output);
+      await recordPendingOrFailed(outputKey, output);
       continue;
     }
     outputs[outputKey] = value;
+    owners.set(outputKey, outputKey);
     if (spellsToken(output.Value) && keepsTokenInLeaves(value)) passResolvesSecret = true;
 
     if (output.Export?.Name) {
@@ -284,6 +336,7 @@ export async function resolveTemplateOutputs(
             `Diff could not resolve Export.Name of ${stripForDisplay(outputKey)}: ${stripForDisplay(safeStringify(error))}`
           );
           resolutionFailed = true;
+          failedOtherwise = true;
           failuresMirrorDeploy = false;
           continue;
         }
@@ -308,6 +361,7 @@ export async function resolveTemplateOutputs(
         });
       } else {
         resolutionFailed = true;
+        failedOtherwise = true;
         failuresMirrorDeploy = false;
       }
     } finally {
@@ -357,10 +411,18 @@ export async function resolveTemplateOutputs(
   }
 
   const deployRecordsSecret = secretSourceKeys.size > 0 || passResolvesSecret;
+  const publishAlias = (exportName: string, outputKey: string, value: unknown): void => {
+    owners.set(exportName, outputKey);
+    if (pendingOutputs.has(outputKey)) {
+      pendingExportNames.add(exportName);
+      return;
+    }
+    outputs[exportName] = value;
+    exportNames.add(exportName);
+  };
   for (const { outputKey, exportName, value, literal } of pendingAliases) {
     if (!literal || !deployRecordsSecret) {
-      outputs[exportName] = value;
-      exportNames.add(exportName);
+      publishAlias(exportName, outputKey, value);
       continue;
     }
     // A stored alias key proves a previous deploy accepted this literal name; absence proves
@@ -369,8 +431,7 @@ export async function resolveTemplateOutputs(
       storedOutputs !== undefined &&
       Object.prototype.hasOwnProperty.call(storedOutputs, exportName);
     if (storedProvesPublished) {
-      outputs[exportName] = value;
-      exportNames.add(exportName);
+      publishAlias(exportName, outputKey, value);
     } else {
       // `failedKeys.add`, not `recordFailure`: the output's own value resolved fine.
       logger.debug(
@@ -378,6 +439,7 @@ export async function resolveTemplateOutputs(
       );
       failedKeys.add(exportName);
       resolutionFailed = true;
+      failedOtherwise = true;
       failuresMirrorDeploy = false;
     }
   }
@@ -386,6 +448,10 @@ export async function resolveTemplateOutputs(
     outputs,
     exportNames,
     failedKeys,
+    pendingOutputs,
+    pendingExportNames,
+    failedOtherwise,
+    owners,
     failedOutputKeys,
     failuresMirrorDeploy,
     secretSourceKeys,

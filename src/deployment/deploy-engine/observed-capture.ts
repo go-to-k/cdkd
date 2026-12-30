@@ -1,3 +1,6 @@
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
+import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import { settleUnreadKeysAtCapture } from '../../provisioning/unread-keys.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import {
@@ -7,6 +10,7 @@ import {
 } from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys, stampSdkRemovalShownKeys } from './removal-shown-keys.js';
+import { keysMissingFromIncompleteRead } from '../../provisioning/incomplete-cc-read.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
 import {
   captureMissedOf,
@@ -59,10 +63,12 @@ import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import {
+  dropHealedLeaves,
   isMaskedBaselineRecaptureCandidate,
   persistedTokenResolverContext,
   recaptureMaskedBaseline,
   resolveRecordSecrets,
+  warnAdopted,
 } from '../masked-baseline-recapture.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
@@ -98,6 +104,7 @@ import {
   goneRecords,
   resourcesWithoutRedactedSiblingMembers,
 } from '../sibling-redacted-baselines.js';
+import { tagsNotSentBy } from '../../provisioning/own-write-tags.js';
 import {
   redactedSiblingsAmong,
   withoutRedactedSiblingMembers,
@@ -131,7 +138,10 @@ export class ObservedCapture {
     new Map();
   readonly refreshTasks = new Map<string, Promise<unknown>>();
 
-  readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
+  readonly ownWriteCaptures: Map<
+    string,
+    { own: OwnWriteSent; task: Promise<unknown>; tagsNotSent?: ReadonlySet<string> | undefined }
+  > = new Map();
 
   readonly ownWriteReads = new Map<string, OwnWriteRead>();
 
@@ -184,11 +194,21 @@ export class ObservedCapture {
 
     const readCurrentState = provider.readCurrentState.bind(provider);
     const missed = { value: false };
-    const unread = new Set<string>();
-    const readContext = { ...context, unreadKeys: unread };
+    let unread = new Set<string>();
+    const notes = new Map<string, unknown>();
     const read = (): Promise<Record<string, unknown> | undefined> => {
-      unread.clear();
-      return readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext).then(
+      return withGuardReadRetry(
+        () => {
+          // A read a failed attempt left running still writes to that attempt's set.
+          unread = new Set();
+          const readContext = { ...context, unreadKeys: unread };
+          return withTakenWriteNotes(notes, () =>
+            readCurrentState(physicalId, logicalId, resourceType, resolvedProps, readContext)
+          );
+        },
+        logicalId,
+        { silent: true }
+      ).then(
         (readback) => {
           if (readback === RESOURCE_NOT_FOUND) {
             missed.value = true;
@@ -230,18 +250,24 @@ export class ObservedCapture {
     };
     // The readback runs outside the create/update secret scope, so rebind it around the whole
     // chain, `catch` included.
+    const tagsNotSent = tagsNotSentBy(resourceType, physicalId);
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
     this.rereads.set(promise, {
       missed,
-      unread,
+      unread: () => unread,
       read: () => (secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read)),
     });
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
-      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
+      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise, tagsNotSent });
     }
     if (context?.afterOwnWrite === true)
       this.ownWriteReads.set(logicalId, { task: promise, missed });
+  }
+
+  /** Holds the baseline of a record an unfinished deploy left without one. */
+  journaledRecordOf(logicalId: string): ResourceState | undefined {
+    return this.journaled.get(logicalId)?.record;
   }
 
   async drainObservedCaptures(
@@ -287,6 +313,28 @@ export class ObservedCapture {
       entries.map(async ([logicalId, task], i) => {
         const again = this.rereads.get(task);
         const { prior, journaled } = earlierOf(logicalId, task);
+        // The read itself knew the baselines of the record and the journal. The walk over the
+        // earlier versions waits for the reads, so only the drain knows what it found.
+        const missIfIncomplete = async (): Promise<void> => {
+          const read = resolved[i];
+          const target = stateResources[logicalId];
+          const older = versioned.get(logicalId)?.record;
+          if (again === undefined || read === undefined || older === undefined) return;
+          if (journaled === undefined || target?.provisionedBy !== 'cc-api') return;
+          const missing = await withEarlierBaselines(
+            () => older,
+            () =>
+              keysMissingFromIncompleteRead({ ...target, logicalId }, read, {
+                baseline: prior?.observedProperties,
+                baselineFromCloudControl: prior?.provisionedBy === 'cc-api',
+                unreadKeys: again.unread(),
+              })
+          );
+          if (missing.length === 0) return;
+          again.missed.value = true;
+          resolved[i] = undefined;
+        };
+        await missIfIncomplete();
         if (
           again?.missed.value !== true ||
           (prior?.observedProperties === undefined && journaled === undefined)
@@ -296,6 +344,7 @@ export class ObservedCapture {
         await new Promise((resolve) => setTimeout(resolve, REREAD_DELAY_MS));
         again.missed.value = false;
         resolved[i] = await again.read();
+        await missIfIncomplete();
       })
     );
     let installed = 0;
@@ -365,7 +414,9 @@ export class ObservedCapture {
             prior,
             settle,
             kept,
-            journaled
+            journaled,
+            sent?.tagSends,
+            sent?.leftOut
           );
         } else {
           const read = settle ? await settle(carried) : carried;
@@ -380,6 +431,10 @@ export class ObservedCapture {
         }
         const leaves = leavesInOrderOf(target.observedProperties, before);
         if (leaves.length > 0) target.observedMaskedLeaves = leaves;
+        if (recapturedFrom) {
+          dropHealedLeaves(target);
+          warnAdopted(this.deps.logger, logicalId, observed);
+        }
         const route = stampProviderOf(this.deps.providerRegistry, target);
         if (sent !== undefined && recapturedFrom === undefined) {
           if (target.provisionedBy === 'cc-api') {
@@ -400,7 +455,8 @@ export class ObservedCapture {
             target,
             prior,
             observed,
-            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId)
+            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
+            sent && { noted: mark?.tagsNotSent, sends: sent.tagSends }
           );
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
@@ -408,7 +464,7 @@ export class ObservedCapture {
           ]);
           settleUnreadKeysAtCapture(
             target,
-            this.rereads.get(entries[i]![1])?.unread ?? new Set(),
+            this.rereads.get(entries[i]![1])?.unread() ?? new Set(),
             since
           );
           await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed, mask);
@@ -431,11 +487,11 @@ export class ObservedCapture {
   ): void {
     this.journaled = new Map();
     this.versioned = Promise.resolve(new Map());
-    if (this.deps.options.captureObservedState !== true) return;
-    if (this.deps.options.dryRun === true) return;
     const state = { ...recorded, resources: stateResources };
     const journal = journaledBaselines(state, journalSegments);
     this.journaled = journal.found;
+    if (this.deps.options.captureObservedState !== true) return;
+    if (this.deps.options.dryRun === true) return;
     let toRefresh = 0;
     let unfinished = 0;
     let refused = 0;
@@ -616,7 +672,13 @@ export class ObservedCapture {
         readCurrentState(resource.physicalId, logicalId, resource.resourceType, properties, context)
       );
       if (readback === undefined || readback === RESOURCE_NOT_FOUND) return undefined;
-      const recaptured = recaptureMaskedBaseline({ previous, readback, properties, secrets });
+      const recaptured = recaptureMaskedBaseline({
+        previous,
+        readback,
+        properties,
+        secrets,
+        record: resource,
+      });
       if (recaptured === undefined) {
         this.deps.logger.debug(
           safeMsg`Masked observed baseline of ${logicalId} kept: no masked position could be certified, or the resource no longer reads back as its baseline records.`
@@ -641,7 +703,7 @@ const REREAD_DELAY_MS = 1000;
 
 interface Reread {
   missed: { value: boolean };
-  unread: ReadonlySet<string>;
+  unread: () => ReadonlySet<string>;
   read: () => Promise<Record<string, unknown> | undefined>;
 }
 

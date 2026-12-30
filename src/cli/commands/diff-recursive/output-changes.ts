@@ -16,6 +16,12 @@ import {
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
 import { heldVersionSources } from '../../../deployment/same-content-versions.js';
+import {
+  type MovedNestedOutputs,
+  type MovedValueInput,
+  movedValueReader,
+} from '../../../analyzer/cross-stack-preview.js';
+import { logger } from './logger.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 
 /** The outputs a deploy would write, compared with the recorded ones. */
@@ -41,6 +47,9 @@ export async function previewOutputChanges({
   diffCalculator,
   stackName,
   untrimmedResolve,
+  plannedMoves,
+  readsUnknownRunValue,
+  nestedStacksWalked,
 }: {
   outputsDigestSource: CloudFormationTemplate;
   currentState: StackState;
@@ -52,7 +61,10 @@ export async function previewOutputChanges({
   inheritedForResolver: RecordedSecretValues | undefined;
   parameters: Record<string, unknown> | undefined;
   resolveFn: (value: unknown) => Promise<unknown>;
-  resolveInto: (bag: RecordedSecretValues) => (value: unknown) => Promise<unknown>;
+  resolveInto: (
+    bag: RecordedSecretValues,
+    onMaskServed?: () => string | undefined
+  ) => (value: unknown) => Promise<unknown>;
   conditions: Record<string, boolean> | undefined;
   knownConditions: Record<string, boolean> | undefined;
   outputsPassSecrets: RecordedSecretValues;
@@ -64,6 +76,10 @@ export async function previewOutputChanges({
   stackName: string;
   /** The resolution with the untrimmed bindings, where one was padded: as the deploy keeps an output. */
   untrimmedResolve?: (value: unknown) => Promise<unknown>;
+  plannedMoves: MovedValueInput;
+  /** Reads what another stack or resource of the run writes, so state has no value for it. */
+  readsUnknownRunValue: (value: unknown) => boolean;
+  nestedStacksWalked: boolean;
 }) {
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
   // to the skipped record.
@@ -88,6 +104,9 @@ export async function previewOutputChanges({
     const names = record?.noEchoAttributeNames as unknown;
     return Array.isArray(names) && names.includes(attribute);
   };
+  const readsMovedBeforeWalk = movedValueReader(plannedMoves);
+  const waitsForDeploy = (value: unknown): boolean =>
+    readsMovedBeforeWalk(value) || readsUnknownRunValue(value);
   const resolved = await resolveTemplateOutputs(
     effectiveTemplate,
     resolveFn,
@@ -107,7 +126,8 @@ export async function previewOutputChanges({
       }),
       noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
     },
-    heldVersionSources(stateForDiff.resources)
+    heldVersionSources(stateForDiff.resources),
+    waitsForDeploy
   );
   // An output an untrimmed binding gives as recorded is kept, as the deploy keeps it.
   if (untrimmedResolve !== undefined) {
@@ -160,6 +180,7 @@ export async function previewOutputChanges({
     ...(knownConditions !== undefined && { conditions: knownConditions }),
   });
   const diffOutputsAgainst = (
+    moves: { movedKeys: ReadonlySet<string>; unprovenKeys: ReadonlySet<string> },
     rawDesired: Record<string, unknown>,
     exportNames: ReadonlySet<string>,
     forceLegacyRecord = false
@@ -178,16 +199,51 @@ export async function previewOutputChanges({
       storedExportNames: Array.isArray(currentState.exportNames)
         ? currentState.exportNames.filter((name): name is string => typeof name === 'string')
         : undefined,
+      ...moves,
     });
   };
 
   // Merge partial outputs only when the deploy takes the no-change path and failures mirror it;
   // else report no delta.
-  let outputChanges: OutputChange[] = [];
-  if (!resolved.resolutionFailed) {
-    outputChanges = diffOutputsAgainst(resolved.outputs, resolved.exportNames);
-  } else {
-    outputChanges = outputChangesAfterResolutionFailure({
+  const outputChangesAfter = (
+    nestedOutputs: MovedNestedOutputs,
+    warn: (message: string) => void = (message) => logger.warn(message)
+  ): OutputChange[] => {
+    const readsMoved = movedValueReader({ ...plannedMoves, nestedOutputs });
+    const waits = (name: string): boolean =>
+      readsMoved(outputTemplateValues[name]) || readsUnknownRunValue(outputTemplateValues[name]);
+    const movedKeys = new Set(
+      [...resolved.owners]
+        .filter(([, owner]) =>
+          resolved.pendingOutputs.has(owner)
+            ? waits(owner)
+            : readsMoved(outputTemplateValues[owner])
+        )
+        .map(([key]) => key)
+    );
+    const against = diffOutputsAgainst.bind(undefined, {
+      movedKeys,
+      unprovenKeys: new Set(
+        [...resolved.owners]
+          .filter(
+            ([key, owner]) =>
+              resolved.pendingOutputs.has(owner) ||
+              (movedKeys.has(key) && readsOtherStack(outputTemplateValues[owner]))
+          )
+          .map(([key]) => key)
+      ),
+    });
+    if (!resolved.failedOtherwise && [...resolved.pendingOutputs].every(waits)) {
+      const desired = Object.assign(Object.create(null), resolved.outputs) as Record<
+        string,
+        unknown
+      >;
+      for (const [key, owner] of resolved.owners) {
+        if (resolved.pendingOutputs.has(owner)) desired[key] = undefined;
+      }
+      return against(desired, new Set([...resolved.exportNames, ...resolved.pendingExportNames]));
+    }
+    return outputChangesAfterResolutionFailure({
       diffCalculator,
       changes,
       resolved,
@@ -197,14 +253,25 @@ export async function previewOutputChanges({
       effectiveTemplate,
       outputsPassSecrets,
       noEchoSeed,
-      diffOutputsAgainst,
+      diffOutputsAgainst: against,
+      failedOutputMoves: [...resolved.pendingOutputs].some(
+        (name) => Object.hasOwn(currentState.outputs ?? {}, name) && waits(name)
+      ),
       stackName,
+      warn,
     });
-  }
+  };
   return {
     resolved,
-    outputChanges,
+    // The walk settles the rows, so only its pass may warn.
+    outputChanges: outputChangesAfter(new Map(), nestedStacksWalked ? () => undefined : undefined),
+    outputChangesAfter,
     outputTemplateValues,
     compareNoEchoOutputs,
   };
+}
+
+/** This stack's masks do not know what another stack's record holds in plaintext. */
+function readsOtherStack(value: unknown): boolean {
+  return /"Fn::(ImportValue|GetStackOutput)":/.test(JSON.stringify(value) ?? '');
 }

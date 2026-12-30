@@ -211,6 +211,7 @@ function install(
       ],
     }),
     saveState: vi.fn(async (..._args: unknown[]) => 'etag-2'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),

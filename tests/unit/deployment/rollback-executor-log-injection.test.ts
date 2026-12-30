@@ -807,7 +807,7 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
         !/function\s*$/.test(src.slice(Math.max(0, m.index! - 20), m.index!)) &&
         !/^\s*(\/\/|\*|\/\*)/.test(lineStart(m.index!))
     );
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(7);
     for (const m of calls) {
       let depth = 1;
       let k = m.index! + m[0].length;
@@ -853,7 +853,7 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
     });
     expect(offenders).toEqual([]);
     const wrapped = /\$\{displaySafe\(describeAwsFailure\(\w+\)\.detail\)\}/g;
-    expect((src.match(wrapped) ?? []).length).toBe(7);
+    expect((src.match(wrapped) ?? []).length).toBe(8);
     expect(
       (src.match(/rollbackFailedLine\('(?:failed-op )?', op, (?:rollbackError|revertError), mask, ctx\)/g) ?? []).length
     ).toBe(2);

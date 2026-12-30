@@ -54,6 +54,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: vi.fn(() => ({})),
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
+  getCurrentNestedStackContext: () => undefined,
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
 }));
 vi.mock('../../../src/provisioning/resource-name.js', () => ({
@@ -177,6 +178,7 @@ function install(resources: Record<string, unknown>): void {
       ],
     }),
     saveState: vi.fn().mockResolvedValue('etag-2'),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),

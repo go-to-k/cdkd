@@ -19,6 +19,7 @@ import {
   stdoutSupportsColor,
   type SecurityTemplate,
 } from '../../../src/analyzer/security-changes.js';
+import { shortConstructPath } from '../../../src/analyzer/destructive-changes.js';
 
 /**
  * cdkd's security classifier against the AWS CDK CLI's (`@aws-cdk/cloudformation-diff`,
@@ -27,6 +28,13 @@ import {
  */
 
 type Resources = SecurityTemplate['Resources'];
+
+// The `Defined in` column shows a path for these and a logical ID for every other resource.
+const PATHS: Record<string, string> = {
+  Role: '/Stack/MyRole/Resource',
+  P: '/Stack/MyRole/DefaultPolicy/Resource',
+  SG: '/Stack/Default',
+};
 
 function cdk(oldResources: Resources, newResources: Resources, color = true) {
   cdkChalk.level = color ? 1 : 0;
@@ -41,7 +49,7 @@ function cdk(oldResources: Resources, newResources: Resources, color = true) {
       return true;
     },
   } as unknown as NodeJS.WritableStream;
-  cdkFormat(stream, diff, { Role: '/Stack/MyRole/Resource' });
+  cdkFormat(stream, diff, PATHS);
   return {
     broadened: diff.permissionsBroadened,
     any: diff.permissionsAnyChanges,
@@ -59,7 +67,9 @@ function ours(oldResources: Resources, newResources: Resources, color = true) {
     broadened: changes.permissionsBroadened,
     any: changes.permissionsAnyChanges,
     // eslint-disable-next-line no-control-regex
-    table: formatSecurityChanges(changes, { Role: '/Stack/MyRole/Resource' }, color).replace(/\u001b\[[0-9;]*m/g, ''),
+    table: formatSecurityChanges(changes, PATHS, color, (id) =>
+      Object.hasOwn(PATHS, id) ? shortConstructPath(PATHS[id]!) : id
+    ).replace(/\u001b\[[0-9;]*m/g, ''),
   };
 }
 

@@ -10,6 +10,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import {
   type CleanupAbandonCause,
+  type CleanupsBelow,
   type NestedCleanupContext,
   type NestedCleanupOutcome,
   type NestedCleanupQueue,
@@ -17,6 +18,7 @@ import {
 } from '../nested-cleanup-scope.js';
 import {
   isSupersededHeld,
+  supersededWaitsFor,
   isSupersededHeldBySameType,
   sameSupersededEntry,
   isSupersededResourceRecord,
@@ -43,6 +45,7 @@ import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
 import { heldKeyUserNames } from './credential-held-superseded.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { RemovalMarking } from './execute/removal-marker.js';
 
 export async function runCleanupPhase(
@@ -56,6 +59,8 @@ export async function runCleanupPhase(
     resources,
     releasedSomething,
     removals,
+    below,
+    previous = {},
   }: {
     stackName: string;
     counts: { updated: number; updatePartial: number };
@@ -65,6 +70,9 @@ export async function runCleanupPhase(
     resources: Record<string, ResourceState>;
     releasedSomething: boolean;
     removals?: CleanupRemovals & { held: Map<string, string> };
+    below?: CleanupsBelow | undefined;
+    /** The records before the deploy. */
+    previous?: Readonly<Record<string, ResourceState>>;
   }
 ): Promise<void> {
   // A rotated key IAM reported gone is dropped unsent: it holds nothing any more.
@@ -83,19 +91,42 @@ export async function runCleanupPhase(
   const retryCarried =
     sendable.length === 0
       ? undefined
-      : carriedSupersededRetrier(engine, host, resources, { waitInUse: releasedSomething });
-  const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => ({
-    logicalId: entry.logicalId,
-    resourceType: entry.state.resourceType,
-    dependencies: recordDependencies(entry),
-    physicalId: entry.state.physicalId,
-    properties: entry.state.properties,
-    ...projectCleanupTarget(entry.state),
-    retainedRefs: retainedReferences(entry.state),
-    remove: async () => {
-      await retryCarried!(entry);
-    },
-  }));
+      : carriedSupersededRetrier(engine, host, resources, {
+          waitInUse: releasedSomething,
+          stackName,
+        });
+  const stillListed = (entry: SupersededResourceRecord): boolean =>
+    supersededResourcesOf(host).some((row) => sameSuperseded(row, entry));
+  const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => {
+    const follows = supersededWaitsFor(entry, resources);
+    return {
+      logicalId: entry.logicalId,
+      resourceType: entry.state.resourceType,
+      // It can only go once those records are gone, though it may use them.
+      dependencies: recordDependencies(entry).filter((id) => !follows.includes(id)),
+      physicalId: entry.state.physicalId,
+      properties: entry.state.properties,
+      ...projectCleanupTarget(entry.state),
+      retainedRefs: retainedReferences(entry.state),
+      follows,
+      remove: async () => {
+        await retryCarried!(entry);
+        if (removals !== undefined && stillListed(entry)) {
+          holdRemovalsOfRowLeft(entry, sendable, resources, removals);
+        }
+      },
+    };
+  });
+  const oldCopyTried = (logicalId: string): void => {
+    const row = engine.replacementRun.supersededEntries.get(logicalId);
+    if (
+      row !== undefined &&
+      removals !== undefined &&
+      isCustomResourceType(row.state.resourceType)
+    ) {
+      holdRemovalsOfKeptRows([row], removals);
+    }
+  };
   try {
     await retryDeferredReplacedDeletes(
       engine.replacementRun,
@@ -103,15 +134,25 @@ export async function runCleanupPhase(
       stackName,
       counts,
       carriedCopies,
-      removals
+      removals && { ...removals, oldCopyTried },
+      below && {
+        rows: below.rows,
+        dependenciesOf: (id) => (Object.hasOwn(previous, id) ? dependenciesOf(previous[id]) : []),
+        run: below.run,
+      }
     );
   } finally {
+    // Before the caller saves what the nested stacks' passes settled.
+    await below?.runRest();
     restampReplacedVerdicts(engine, completedOperations);
   }
 }
 
-function recordDependencies(entry: SupersededResourceRecord): string[] {
-  const deps: unknown = entry.state.dependencies;
+const recordDependencies = (entry: SupersededResourceRecord): string[] =>
+  dependenciesOf(entry.state);
+
+function dependenciesOf(record: ResourceState | undefined): string[] {
+  const deps: unknown = record?.dependencies;
   return Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : [];
 }
 
@@ -127,40 +168,89 @@ function recordDependencies(entry: SupersededResourceRecord): string[] {
  */
 export function holdRemovalsOfKeptRows(
   keptRows: readonly SupersededResourceRecord[],
-  removals: CleanupRemovals & { held: Map<string, string> }
+  removals: CleanupRemovals & { held: Map<string, string> },
+  except: ReadonlySet<string> = new Set()
 ): void {
-  const removed = new Set(removals.removals.map((removal) => removal.logicalId));
   for (const row of keptRows) {
-    const named = recordDependencies(row).filter((dep) => dep !== row.logicalId);
-    const uses =
-      named.length > 0
-        ? named.filter((dep) => removed.has(dep))
-        : removals.removals
-            .filter((removal) =>
-              typesDeletedBefore(removal.resourceType).includes(row.state.resourceType)
-            )
-            .map((removal) => removal.logicalId);
-    // An old VPC Lambda's ENI holds the VpcConfig subnets and groups even when its dependencies
-    // omit them.
-    const vpcNames = lambdaVpcNames(row.state);
-    const retained = retainedReferences(row.state);
-    for (const removal of removals.removals) {
-      if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
-      if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
+    for (const dep of removalsUsedBy(row, removals.removals)) {
+      if (!removals.held.has(dep) && !except.has(dep)) removals.held.set(dep, row.logicalId);
     }
-    // A user owning a kept key is not deleted while that key exists.
-    for (const userName of heldKeyUserNames([row])) {
-      for (const removal of removals.removals) {
-        if (
-          removal.resourceType === 'AWS::IAM::User' &&
-          removal.physicalId?.toLowerCase() === userName
-        ) {
-          uses.push(removal.logicalId);
-        }
+  }
+}
+
+function removalsUsedBy(
+  row: SupersededResourceRecord,
+  removals: CleanupRemovals['removals']
+): string[] {
+  const removed = new Set(removals.map((removal) => removal.logicalId));
+  const named = recordDependencies(row).filter((dep) => dep !== row.logicalId);
+  const uses =
+    named.length > 0
+      ? named.filter((dep) => removed.has(dep))
+      : removals
+          .filter((removal) =>
+            typesDeletedBefore(removal.resourceType).includes(row.state.resourceType)
+          )
+          .map((removal) => removal.logicalId);
+  // An old VPC Lambda's ENI holds the VpcConfig subnets and groups even when its dependencies
+  // omit them.
+  const vpcNames = lambdaVpcNames(row.state);
+  const retained = retainedReferences(row.state);
+  for (const removal of removals) {
+    if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
+    if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
+  }
+  // A user owning a kept key is not deleted while that key exists.
+  for (const userName of heldKeyUserNames([row])) {
+    for (const removal of removals) {
+      if (
+        removal.resourceType === 'AWS::IAM::User' &&
+        removal.physicalId?.toLowerCase() === userName
+      ) {
+        uses.push(removal.logicalId);
       }
     }
-    for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
   }
+  return uses;
+}
+
+/**
+ * Holds what an old copy left in state uses: all of it for a custom resource whose own delete
+ * failed; for one still waiting for removals of this pass, all but what those need gone first,
+ * through the copies using that too. A record that stays holds nothing. Anything more could keep
+ * both for good.
+ */
+function holdRemovalsOfRowLeft(
+  row: SupersededResourceRecord,
+  copies: readonly SupersededResourceRecord[],
+  resources: Record<string, ResourceState>,
+  removals: CleanupRemovals & { held: Map<string, string> }
+): void {
+  const awaited = supersededWaitsFor(row, resources);
+  if (awaited.length === 0) {
+    if (isCustomResourceType(row.state.resourceType)) holdRemovalsOfKeptRows([row], removals);
+    return;
+  }
+  const removed = new Set(removals.removals.map((removal) => removal.logicalId));
+  const holds = (waitsFor: readonly string[]): boolean =>
+    waitsFor.length > 0 && waitsFor.every((id) => removed.has(id));
+  if (!holds(awaited)) return;
+  const awaitedByUsers = new Map<string, string[]>();
+  for (const copy of copies) {
+    const waitsFor = supersededWaitsFor(copy, resources);
+    if (!holds(waitsFor)) continue;
+    for (const used of removalsUsedBy(copy, removals.removals)) {
+      awaitedByUsers.set(used, [...(awaitedByUsers.get(used) ?? []), ...waitsFor]);
+    }
+  }
+  const neededGone = new Set<string>();
+  const queue = [...awaited];
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    if (neededGone.has(id)) continue;
+    neededGone.add(id);
+    queue.push(...(removals.order.get(id) ?? []), ...(awaitedByUsers.get(id) ?? []));
+  }
+  holdRemovalsOfKeptRows([row], removals, neededGone);
 }
 
 /**
@@ -199,10 +289,7 @@ export function restampReplacedVerdicts(
   }
 }
 
-/**
- * Descendants' queued cleanups run before the root's own: a child's old resource may use the
- * parent's old one.
- */
+/** Queues this stack's cleanup, or runs it (`runOwn`) with its nested stacks' queued ones. */
 export async function runOrQueueCleanups(
   engine: DeployEngine,
   stackName: string,
@@ -210,39 +297,48 @@ export async function runOrQueueCleanups(
   nestedCleanups: NestedCleanupQueue | undefined,
   actualCounts: { updatePartial: number; nestedUpdatePartial: number; deleteSkipped: number },
   pass: CleanupPass,
-  removals?: RemovalCleanup,
-  rootRecords?: Record<string, ResourceState>,
-  queuedBelow = 0
+  removals: RemovalCleanup | undefined,
+  rootRecords: Record<string, ResourceState>,
+  queuedBelow: number,
+  runOwn: (below?: CleanupsBelow) => Promise<void>
 ): Promise<boolean> {
   const held =
     engine.options.parentStackInfo === undefined ? engine.options.consumerCleanupQueue : undefined;
   if (nestedCleanups !== undefined && held !== undefined && nestedCleanups.size > 0) {
     nestedCleanups.drainInto(held);
-  } else if (nestedCleanups !== undefined) {
-    const { updatePartial, nestedUpdatePartial, deleteSkipped } = await nestedCleanups.runAll(
-      {
-        interrupted: () => engine.interrupted,
-        ...(rootRecords !== undefined && {
-          removalsSettled: (child: string, settled: number) =>
-            settleChildRemovals(rootRecords, stackName, child, settled),
-        }),
-      },
-      engine.logger,
-      engine.options.concurrency
-    );
-    actualCounts.updatePartial += updatePartial;
-    actualCounts.nestedUpdatePartial += nestedUpdatePartial;
-    actualCounts.deleteSkipped += deleteSkipped;
   }
-  return queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow, (kept) => {
-    actualCounts.deleteSkipped += kept;
-  });
+  if (
+    queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow, (kept) => {
+      actualCounts.deleteSkipped += kept;
+    })
+  ) {
+    return true;
+  }
+  if (nestedCleanups === undefined) {
+    await runOwn();
+    return false;
+  }
+  const { updatePartial, nestedUpdatePartial, deleteSkipped } = await nestedCleanups.runAll(
+    {
+      interrupted: () => engine.interrupted,
+      removalsSettled: (child: string, settled: number) =>
+        settleChildRemovals(rootRecords, stackName, child, settled),
+    },
+    engine.logger,
+    engine.options.concurrency,
+    { stackName, run: runOwn }
+  );
+  actualCounts.updatePartial += updatePartial;
+  actualCounts.nestedUpdatePartial += nestedUpdatePartial;
+  actualCounts.deleteSkipped += deleteSkipped;
+  return false;
 }
 
 export type CleanupPass = (
   stillOwed: (entry: SupersededResourceRecord) => boolean,
   counts: ProvisionCounts,
-  queued: QueuedRemovalMode
+  queued: QueuedRemovalMode,
+  below?: CleanupsBelow
 ) => Promise<void>;
 
 /**
@@ -284,16 +380,18 @@ export function queueNestedCleanup(
   onKept?: (kept: number) => void
 ): boolean {
   const nested = engine.options.parentStackInfo !== undefined;
-  if (!nested && engine.options.consumerCleanupQueue === undefined) return false;
+  const queue = nested ? getNestedCleanupQueue() : engine.options.consumerCleanupQueue;
+  if (!nested && queue === undefined) return false;
   if (
     (engine.replacementRun.deferredReplacedDeletes?.size ?? 0) === 0 &&
     supersededResourcesOf(host).length === 0 &&
     (removals?.count ?? 0) === 0 &&
-    queuedBelow === 0
+    queuedBelow === 0 &&
+    // With two rows queued below, this stack's pass orders them.
+    (queue?.rowsBelow(stackName).length ?? 0) < 2
   ) {
     return false;
   }
-  const queue = nested ? getNestedCleanupQueue() : engine.options.consumerCleanupQueue;
   if (queue === undefined) return false;
   // A producer's pass runs after its deploy returned, so restore its async context (name scope,
   // AWS clients, regions).
@@ -462,11 +560,13 @@ async function runQueuedNestedCleanup(
         false,
         () => {
           recordStackAccessKeys(read.state);
-          return pass(stillOwed, counts, queued);
+          return pass(stillOwed, counts, queued, context.below);
         },
         undefined,
         keptAccessKeyWriter(engine.stateBackend, stackName, region)
       );
+      // Before this stack's save, which records what they settled.
+      await context.below?.runRest();
       counts.deleteSkipped += run.refusedOldCopies - refusedBefore;
       // Compare by key, not identity: a delete that failed may swap its row for one without the
       // owed snapshot.
@@ -495,8 +595,16 @@ async function runQueuedNestedCleanup(
           : { superseded: 0, removals: 0 };
       const listedAfter = unrecorded.superseded > 0 ? before : after;
       const copiesOwed = owedOldCopies({ supersededResources: before }, read.state.resources);
+      // A copy whose awaited record this pass deleted is free now: the next deploy must retry it.
+      const recordsAfter = { ...read.state.resources };
+      if (unrecorded.removals === 0) {
+        for (const { logicalId } of queued.deleted) delete recordsAfter[logicalId];
+      }
       const copiesLeft = before.filter(
-        (entry) => stillOwed(entry) && listedAfter.some((row) => sameSuperseded(row, entry))
+        (entry) =>
+          !isSupersededHeld(entry, recordsAfter) &&
+          stillOwed(entry) &&
+          listedAfter.some((row) => sameSuperseded(row, entry))
       ).length;
       context.removalsSettled?.(
         stackName,

@@ -1,3 +1,4 @@
+import { withOwnStackRecords } from '../../deployment/stack-records-scope.js';
 import {
   userDeleteTracked,
   trackCloudControlUserDelete,
@@ -38,7 +39,7 @@ import { awaitTargetsDrained } from './lattice-draining-targets.js';
 import { isReplaceMode } from '../providers/lakeformation-data-lake-settings/settings-merge.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
-import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
+import { holderShown, survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { SG_EGRESS_TYPE } from '../sg-egress-holders.js';
 import { readParentSlot } from './parent-slot.js';
 import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
@@ -93,7 +94,14 @@ import {
  * Types whose Cloud Control id equals the SDK physical id; not true in general (e.g. API Gateway
  * stage name).
  */
-export const SAME_ID_ON_BOTH_ROUTES: ReadonlySet<string> = new Set(['AWS::SNS::Subscription']);
+export const SAME_ID_ON_BOTH_ROUTES: ReadonlySet<string> = new Set([
+  'AWS::EC2::Route',
+  'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::Glue::Job',
+  'AWS::Glue::Trigger',
+  'AWS::Logs::Delivery',
+  'AWS::SNS::Subscription',
+]);
 
 export async function deleteImpl(
   this: CloudControlProvider,
@@ -195,9 +203,9 @@ export async function deleteInIdLogScope(
   if (holder !== undefined) {
     // Logical ids only: the identifier can spell a secret-derived name.
     this.logger.info(
-      safeMsg`  ${logicalId}: ${holder[0]} of this stack names the same resource, so it was left in place`
+      safeMsg`  ${logicalId}: ${holderShown(holder[0])} names the same resource, so it was left in place`
     );
-    return;
+    return { outcome: 'deleted', handedOver: true, stillRecorded: true };
   }
   if (resourceType === SG_EGRESS_TYPE) {
     const {
@@ -214,7 +222,7 @@ export async function deleteInIdLogScope(
     }
     if (survivor !== undefined) {
       this.logger.info(
-        safeMsg`  ${logicalId}: ${survivor.holder} of this stack declares the same egress rule, so it was left in place`
+        safeMsg`  ${logicalId}: ${holderShown(survivor.holder)} declares the same egress rule, so it was left in place`
       );
       return;
     }
@@ -334,6 +342,29 @@ export async function deleteInIdLogScope(
     );
   }
 
+  return withOwnStackRecords(() =>
+    deleteUnheld.call(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      context,
+      indeterminateGuard
+    )
+  );
+}
+
+/** The delete once no other record holds the resource. */
+async function deleteUnheld(
+  this: CloudControlProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown> | undefined,
+  context: DeleteContext | undefined,
+  indeterminateGuard: Awaited<ReturnType<CloudControlProvider['confirmDeleteTargetIdentity']>>
+): Promise<void | ResourceDeleteResult> {
   // Every path from here compares the recorded id before its first write.
   const comparedByDelegate = removeProtectionDelegateComparesIdentity(resourceType, context);
   if (!comparedByDelegate) {
@@ -720,7 +751,8 @@ export async function deleteThroughCloudControl(
           logicalId,
           physicalId,
           falseNotFoundResends,
-          refusedBuiltInObjectType(resourceType, physicalId, error)
+          refusedBuiltInObjectType(resourceType, physicalId, error),
+          error
         );
         if (notFound === 'resend') {
           falseNotFoundResends++;

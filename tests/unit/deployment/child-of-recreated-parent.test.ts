@@ -16,6 +16,7 @@ describe('childLostWithRecreatedParent', () => {
     Topic: 'AWS::SNS::Topic',
     Role: 'AWS::IAM::Role',
     Layer: 'AWS::Lambda::Layer',
+    Domain: 'AWS::CustomerProfiles::Domain',
   };
   const recordedTypeOf = (id: string): string | undefined =>
     Object.hasOwn(types, id) ? types[id] : undefined;
@@ -61,6 +62,16 @@ describe('childLostWithRecreatedParent', () => {
       });
     }
     expect(ask('AWS::Lambda::LayerVersion', { LayerName: { Ref: 'Layer' } }, ['Fn'])).toBeUndefined();
+  });
+
+  it('re-creates an intent definition whose Customer Profiles domain was re-created', () => {
+    const properties = { DomainName: { Ref: 'Domain' }, IntentDomain: 'DEFAULT' };
+    expect(ask('AWS::CustomerProfiles::IntentDefinition', properties, ['Domain'])).toEqual({
+      parent: 'Domain',
+      property: 'DomainName',
+      mode: 'recreate',
+    });
+    expect(ask('AWS::CustomerProfiles::IntentDefinition', properties, ['Fn'])).toBeUndefined();
   });
 
   it('answers undefined when the parent was not recreated under the same id', () => {
@@ -154,6 +165,7 @@ describe('childLostWithRecreatedParent', () => {
   it('pins the child types', () => {
     expect(childStoredInParentTypes()).toEqual([
       'AWS::ApplicationAutoScaling::ScalingPolicy',
+      'AWS::CustomerProfiles::IntentDefinition',
       'AWS::IAM::GroupPolicy',
       'AWS::IAM::InstanceProfile',
       'AWS::IAM::ManagedPolicy',
@@ -247,6 +259,29 @@ describe('lostChildActions (go-to-k/cdkd#4443)', () => {
     // Another layer's version keeps its record.
     expect(run('other-layer')).toEqual([]);
     expect(run('arn:aws:lambda:us-east-1:123:layer:other-layer')).toEqual([]);
+  });
+
+  it('forgets an intent definition only when its own domain was re-created', () => {
+    const run = (domainName: string) =>
+      lostChildActions({
+        templateResources: {
+          Domain: { Type: 'AWS::CustomerProfiles::Domain' },
+          Intent: {
+            Type: 'AWS::CustomerProfiles::IntentDefinition',
+            Properties: { DomainName: { Ref: 'Domain' } },
+          },
+        },
+        records: {
+          Domain: rec('AWS::CustomerProfiles::Domain', 'my-domain'),
+          Intent: rec('AWS::CustomerProfiles::IntentDefinition', `${domainName}|DEFAULT`, {
+            DomainName: domainName,
+          }),
+        },
+        recreatedUnderSameId: new Set(['Domain']),
+        written: new Set(),
+      });
+    expect(run('my-domain')).toEqual([{ logicalId: 'Intent', parent: 'Domain', action: 'forget' }]);
+    expect(run('other-domain')).toEqual([]);
   });
 
   it('forgets a scaling policy whose record names the re-created target by its compound id (go-to-k/cdkd#4706)', () => {

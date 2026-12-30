@@ -289,14 +289,27 @@ orphaned segments, a successful deploy whose journal delete failed, or one that
 keeps only the resources a failed CREATE made that it could not delete) leaves the
 ids of its completed ops on the nearest older
 segment (`supersededLogicalIds`, additive, no `journalVersion` bump), so the
-attempt a reverted adoption consumed does not count again. A rollback also saves
+attempt a reverted adoption consumed does not count again. The ones whose record the
+rollback put back are also named in `restoredRecords`, with a digest of that record
+(`ownRestoredRecords` on a replayed nested segment that stays journaled; both
+additive). While the record still has that digest, the id does not stop an older
+segment's rollback. A rollback also saves
 on the segment it replays the old-to-new ids of the copies it re-created
 (`recreatedCopies`, before each state save), and records the copies its ops left
 in the record as the older segment's `heldCopies`, which no older op treats as its
 own copy: `cdkd rollback` in the pop's own write, a nested child through
 `leftCopies` on the replayed segment, which the drop folds in. Removing a segment
 carries `recreatedCopies` onto the older one too (#9446; all additive, no
-`journalVersion` bump). `cdkd import` writes the
+`journalVersion` bump). Before each state save, and before a segment is removed,
+a rollback also saves on it which resources it left in AWS while they read a
+custom resource's id (`leftLiveReads`: logical ids and that physical id only),
+and, for each copy a failure (not a policy) left, every copy of the logical ids
+it reads (`leftBy`: that copy's logical id, physical id and type, and for a custom resource or a type whose id is shared only the property that tells two copies apart and its route; on the copy's own entry, the logical ids it reads), added to what
+the segment holds. Before a segment is removed, it also saves those of a copy the
+rollback knows only because that segment says it may exist, unless a record or a
+listed row names it. Removing it carries them onto the older one, so a re-run keeps
+that id, and a delete those copies read (#9515, #9656, additive). A segment whose reads cannot be saved
+is not removed. `cdkd import` writes the
 journal too: before its state write, it records each resource it adopts, as its
 logical id, physical id and type, on every segment holding an op of that logical id
 (`importedResources`, additive, no `journalVersion` bump), and supersedes each
@@ -1575,6 +1588,24 @@ of a region-less token instead of refusing it as ambiguous, through the stack
 resolver's producer-region guest; `cdkd scrub`
 keeps a rewritten record's entries for the tokens it still holds only.
 
+**Where the value was sent trimmed** (issue
+[#9413](https://github.com/go-to-k/cdkd/issues/9413)). A parameter binds its
+value without edge whitespace, as in CloudFormation, so a nested stack given a
+secret whose own value has some sends less than the secret holds, and records
+the same token. `trimmedAt` names those leaves: a JSON pointer from the record
+(`/properties/...`, `/attributes/Outputs.<Key>`; for an output, from its value)
+to the side that was cut (`lead`, `trail` or `both`). The save marks a leaf by
+comparing the stored text with the text sent, so a record holding one token
+both ways is exact; a leaf holding one token twice, cut differently, is not
+marked. It is written only for such a secret and needs no schema bump: an older
+binary drops it. `cdkd drift`, `drift --revert`, a rollback, a read of a nested
+stack's output, a cross-stack read (`cdkd local` too) and a destroy's IAM
+principal lists apply it (`src/deployment/trimmed-references.ts`). A failed
+operation in the rollback journal carries the same marks for its
+`attemptedProperties`, in `attemptedReferenceProvenance`. A record written before it was
+added gains it when the resource is next written: until then AWS may hold
+either text, so nothing is assumed.
+
 **Known residual: a secret rotated before the upgrade.** A resource deployed
 before v12 whose secret was rotated before the first v12 deploy, and never
 replaced since, keeps the name of the old value. The one-time capture cannot
@@ -1941,14 +1972,24 @@ A v15 document is read unchanged.
 
 `sdkRemovalShownKeys` and `sentUnshownKeys` (issue
 [#9108](https://github.com/go-to-k/cdkd/issues/9108)) need no bump. Each only
-makes `drift --revert` refuse a key, never send one. An older binary ignores
+makes `drift --revert` refuse a key, or, for `sdkRemovalShownKeys`, remove it
+again; neither makes it send a recorded value. An older binary ignores
 them: its revert behaves as it did before. An older binary's deploy rebuilds the
 record of a resource it updates, so the field is dropped there; on a record it
 does not rewrite, the field stays as the last capture by a newer binary left it,
 and a stale entry can only refuse a revert (marking the key for the next deploy
-to send the template's value again). The next capture by a newer binary rewrites
+to send the template's value again) or repeat the template's removal. The next capture by a newer binary rewrites
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
+
+Older versions could mark a list as unconfirmed when AWS returned its
+entries in a different order. For a list the registry, a measurement or the
+recorded provider identifies as unordered, `drift --revert` checks the saved
+read against the entire property. Both sides use the same list ordering.
+The check keeps duplicate counts and compares sibling values literally.
+For S3 configurations it also accounts for empty settings AWS omits by ID.
+A missing, masked or different value cannot confirm the write
+([#9743](https://github.com/go-to-k/cdkd/issues/9743)).
 
 `migratedStackName` (issue
 [#9357](https://github.com/go-to-k/cdkd/issues/9357)) needs no bump. `cdkd import
@@ -2433,9 +2474,11 @@ CloudFormation does.
 - `maskedPropertySpelledFingerprints` (`spelled-sha256:`, then after a `+` the
   property's input fingerprint) covers the inputs that fingerprint keeps as
   written because their value holds a `{{resolve:...}}` reference: a
-  parameter, a `Mappings` entry, or a cross-stack value recorded as a
-  reference. It holds one hash per such input, of its template node with that
-  TEXT, so a parameter pointed at another secret is sent. Every input counts,
+  parameter, a `Mappings` entry, a cross-stack value recorded as a reference,
+  or a nested stack's output whose recorded text was checked as for
+  `wholeReferenceOutputs`. It holds one hash per such input, of its template
+  node with that TEXT, so a parameter pointed at another secret is sent, and
+  so is a nested stack's output whose text changed. Every input counts,
   also one the property does not take (the other `Fn::If` branch, a skipped
   `Fn::Select` element, an unused `Fn::Sub` variable or `DefaultValue`); the
   comparison then asks only about those it takes, so the entry does not tell
@@ -2451,8 +2494,16 @@ CloudFormation does.
   secret was sent: the property counts as unchanged, `cdkd diff` and the
   deploy warn that a retarget made since the last deploy is not sent, and that
   deploy records the entry. Where the plan updates the resource anyway, that
-  update sends the retarget and records the entry. Later retargets are sent. An older cdkd ignores
-  the field.
+  update sends the retarget and records the entry. Later retargets are sent.
+  The hash of a nested stack's output stands behind `@`, a hash of its
+  template node and a `:`, so an entry written before cdkd compared these
+  outputs counts as not telling either (issue #9736). A nested stack's parameter that
+  reads such outputs has one such hash for each, used or not, and one for the
+  expression around them. An output whose text
+  cannot be checked is left out. Where the entry does not tell what was sent
+  but this deploy changes the output's recorded text, the property is sent;
+  a text that only gains a reference is warned about, since an older cdkd may
+  have recorded that secret as a value. An older cdkd ignores the field.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did
@@ -3027,7 +3078,7 @@ interface ResourceState {
   unreadKeysAtCapture?: string[]              // optional, no bump: keys a failed AWS call kept the capture's read from returning, so `observedProperties` says nothing about them; drift compares a declared one with `properties` and reports an undeclared one as not compared (`propertyNotRead`), and an older binary ignores it (issue #9150)
   ccRemovalShownKeys?: string[]               // optional, no bump: keys an in-place Cloud Control update removed that the read right after still showed; a deploy re-adding one confirms it (issue #8509)
   sdkRemovalShownKeys?: string[]              // optional, no bump: the same for an in-place SDK update; only `drift --revert` reads it (issue #9108)
-  sentUnshownKeys?: string[]                  // optional, no bump: changed or added keys whose read right after an in-place update did not show the sent value (every changed key when that comparison or read failed); `drift --revert` refuses one and marks it unsettled, `--accept` of the key and the next capture clear it (issue #9108)
+  sentUnshownKeys?: string[]                  // optional, no bump: changed or added keys whose read right after an in-place update did not show the sent value (every changed key when that comparison or read failed); `drift --revert` refuses an unconfirmed key and marks it unsettled unless the saved values confirm the write, `--accept` of the key and the next capture clear it (issue #9108)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   undeclaredWrittenKeys?: string[]            // optional, no bump: undeclared keys an in-place re-capture read set after an empty capture (another writer set them); drift keeps skipping one while it stays undeclared (issue #8255)
@@ -3051,14 +3102,15 @@ interface ResourceState {
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
   provenDefinitionHash?: string                // optional, no bump: sha256 of the masked observed definition or documents (issue #9221)
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
-  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one), throughParameter? (no bump) }; absent = not known
+  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one), throughParameter? (no bump), trimmedAt? (no bump) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent
   maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***`, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)
   maskedPropertyReferenceFingerprints?: Record<string, string> // optional, no bump: per such property spelling (or assembling) a plain `ssm` reference, a hash of each with its public value, bound to the input fingerprint or else the text hash (issue #7050)
   maskedPropertySpelledFingerprints?: Record<string, string> // optional, no bump: per such property, one hash per input kept as written, of the reference text it stands for, bound to the input fingerprint (issue #9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
-  secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)
+  secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read to mask log lines, and to keep such an output, or any output of a row without this list, out of `wholeReferenceOutputs` (issues #3869, #7409)
+  wholeReferenceOutputs?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes that hold text around a secret, checked when saved against the child's template and the row's recorded `Parameters` to hold each secret as its whole reference. A deploy does not read these as `***`, and an output of the parent that forwards one is recorded as its text with the reference; text around a passed secret that could not be checked stays `***` there (issue #9675)
   typedPayloadLeaves?: (string | number)[][]  // optional, no bump: custom resources only, the payload positions sent with their type kept (other numbers and booleans are sent as strings); `[]` = none, absent = the legacy rule (issue #6309)
   customResourceStackId?: string              // optional, no bump: custom resources only, the StackId sent on Create, carried verbatim (issue #7400)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0
@@ -4011,7 +4063,7 @@ commands are now in it:
 | --- | --- | --- |
 | `rollback-journal.json` | every successful `cdkd deploy`, every clean `cdkd rollback`, `cdkd destroy` / `cdkd state destroy` | `failedOperations[].attemptedProperties` — the properties of the FAILED write, verbatim. Measured on a repo fixture as four versions each carrying a literal `"MasterUserPassword"` |
 | custom-resource response object | `cdkd deploy` (the provider's own cleanup) and `cdkd gc` | the handler's FULL cfn-response, `Data` included — where a handler-minted password or API key lands |
-| transient CFn template | `cdkd import --migrate-from-cloudformation`, `cdkd export`, and MACRO EXPANSION during `cdkd deploy` / `cdkd diff` (any template over the 51,200-byte inline ceiling) | the template body, which carries a secret only if the template does (an inline `Code.ZipFile`, a hand-written literal) |
+| transient CFn template | `cdkd import --migrate-from-cloudformation`, `cdkd export`, and MACRO EXPANSION during `cdkd deploy` / `cdkd diff` (any template over the 51,200-byte inline ceiling, and any `AWS::Include` snippet that is a file asset) | the template or snippet body, which carries a secret only if the template does (an inline `Code.ZipFile`, a hand-written literal) |
 | `cdkd-bootstrap/{region}.json` | `cdkd bootstrap --destroy` | the asset bucket and container-repo names. No secret; listed for completeness |
 | `stack-instance.json` | the first state save of a stack carrying its id, and every `deleteState` (`cdkd destroy`, `cdkd state destroy`, `cdkd state orphan`, `cdkd export`, a rolled-back first deploy) | the stack's lifetime id. No secret: `state.json` holds the same id |
 | `lock.json` | every command that RELEASES a stack lock, plus the expired-lock takeover and `cdkd force-unlock` | the lock heartbeat: `owner`, `timestamp`, `expiresAt`, `operation`. No secret -- one row per two-minute renewal, which is why it was the fastest-growing key in the bucket. **Reported differently: see below** |

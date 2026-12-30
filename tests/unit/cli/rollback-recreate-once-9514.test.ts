@@ -52,6 +52,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: vi.fn(() => ({})),
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
+  getCurrentNestedStackContext: () => undefined,
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
 }));
 vi.mock('../../../src/provisioning/resource-name.js', () => ({
@@ -116,6 +117,8 @@ const deleteFirstOp = (): FailedOperation => ({
   previousState: rec('r-old'),
   attemptedProperties: { Protocol: 'sqs', FilterPolicy: {} },
   oldDeletedBeforeCreate: true,
+  // As the engine journals it: the template dependencies its copy may read.
+  reads: [],
 });
 
 interface World {
@@ -225,6 +228,7 @@ function wire(): void {
       readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'etag-own' })),
     }),
     stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn(async () => {
       world.segments.pop();
       snap('pop');

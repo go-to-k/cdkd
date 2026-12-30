@@ -69,7 +69,7 @@ describe('secret-derived attempted names (go-to-k/cdkd#5498)', () => {
 
   it('the NoEcho persist arm masks a name a NoEcho parameter served, by value', () => {
     const run = new NoEchoRunState();
-    run.noEchoPositionedValues.set('T', new Set([JSON.stringify('nx1')]));
+    run.noEchoPositionedValues.set('T', [{ coordinate: ['Name'], value: 'nx1' }]);
     const rec = record(['nx1', 'kept']);
     const out = applyNoEchoPersist(
       run,
@@ -97,7 +97,7 @@ describe('secret-derived attempted names (go-to-k/cdkd#5498)', () => {
 
   it('the NoEcho persist arm masks a name embedding a sub-floor positioned value', () => {
     const run = new NoEchoRunState();
-    run.noEchoPositionedValues.set('T', new Set([JSON.stringify('nx')]));
+    run.noEchoPositionedValues.set('T', [{ coordinate: ['Name'], value: 'nx' }]);
     const rec = record(['gsi-nx', 'kept']);
     const out = applyNoEchoPersist(run, { perResourceSecrets: () => new Map() } as never, 'T', rec, rec, undefined, { T: rec });
     expect(out.unsettledItems?.[GSI]).toEqual(['***', 'kept']);

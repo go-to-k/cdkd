@@ -15,7 +15,13 @@ import { withStackRecords } from '../../stack-records-scope.js';
 import { maskSecretsInText } from '../../secret-redaction.js';
 import { DagExecutor } from '../../dag-executor.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
-import { type CleanupOrderNode, cleanupDeleteOrder, removalNodeId } from './cleanup-order.js';
+import {
+  type CleanupOrderNode,
+  type NestedCleanupRows,
+  cleanupDeleteOrder,
+  nestedNodeId,
+  removalNodeId,
+} from './cleanup-order.js';
 
 export interface DeferredReplacedDelete extends CleanupTarget {
   physicalId: string;
@@ -40,12 +46,20 @@ export interface CarriedOldCopy extends CleanupTarget {
   properties: Record<string, unknown>;
   retainedRefs?: ReadonlySet<string>;
   remove: () => Promise<void>;
+  /** Removals of the records this copy waits for. */
+  readonly follows?: readonly string[];
 }
 
 export interface CleanupRemovals {
   readonly removals: readonly CleanupRemoval[];
   readonly order: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unsent: (logicalIds: readonly string[]) => void;
+  /** Called once the delete of an old copy this deploy replaced was tried. */
+  readonly oldCopyTried?: (logicalId: string) => void;
+}
+
+export interface NestedCleanups extends NestedCleanupRows {
+  readonly run: (row: string) => Promise<void>;
 }
 
 export interface CleanupRemoval extends CleanupTarget {
@@ -64,7 +78,8 @@ export async function retryDeferredReplacedDeletes(
   stackName: string,
   counts: { updated: number; updatePartial: number },
   carried: readonly CarriedOldCopy[] = [],
-  removals?: CleanupRemovals
+  removals?: CleanupRemovals,
+  nested?: NestedCleanups
 ): Promise<void> {
   const deferred = run.deferredReplacedDeletes;
   run.deferredReplacedDeletes = undefined;
@@ -72,7 +87,8 @@ export async function retryDeferredReplacedDeletes(
   if (
     (deferred === undefined || deferred.size === 0) &&
     carried.length === 0 &&
-    removed.length === 0
+    removed.length === 0 &&
+    (nested?.rows.length ?? 0) === 0
   ) {
     return;
   }
@@ -97,7 +113,17 @@ export async function retryDeferredReplacedDeletes(
   const pending = new Map(deferred ?? []);
   const unsentRemovals = new Set(removed.map((removal) => removal.logicalId));
   try {
-    await runCleanupDag(run, deps, stackName, counts, pending, carried, removals, unsentRemovals);
+    await runCleanupDag(
+      run,
+      deps,
+      stackName,
+      counts,
+      pending,
+      carried,
+      removals,
+      unsentRemovals,
+      nested
+    );
   } finally {
     if (unsentRemovals.size > 0) removals?.unsent([...unsentRemovals]);
   }
@@ -107,7 +133,8 @@ export async function retryDeferredReplacedDeletes(
 type CleanupJob =
   | { kind: 'deferred'; logicalId: string; entry: DeferredReplacedDelete }
   | { kind: 'carried'; copy: CarriedOldCopy }
-  | { kind: 'removal'; removal: CleanupRemoval; waitedFor: readonly string[] };
+  | { kind: 'removal'; removal: CleanupRemoval; waitedFor: readonly string[] }
+  | { kind: 'nested'; row: string };
 
 /**
  * An entry leaves `pending` / `unsentRemovals` only once its delete is sent; after an interrupt,
@@ -121,7 +148,8 @@ async function runCleanupDag(
   pending: Map<string, DeferredReplacedDelete>,
   carried: readonly CarriedOldCopy[],
   removals: CleanupRemovals | undefined,
-  unsentRemovals: Set<string>
+  unsentRemovals: Set<string>,
+  nested: NestedCleanups | undefined
 ): Promise<void> {
   const jobs = new Map<string, CleanupJob>();
   const order: CleanupOrderNode[] = [];
@@ -153,6 +181,7 @@ async function runCleanupDag(
       properties: copy.properties,
       ...projectCleanupTarget(copy),
       ...(copy.retainedRefs !== undefined && { retainedRefs: copy.retainedRefs }),
+      ...(copy.follows !== undefined && { follows: copy.follows }),
     });
   });
   for (const removal of removals?.removals ?? []) {
@@ -172,18 +201,21 @@ async function runCleanupDag(
     });
   }
   const dag = new DagExecutor<CleanupJob>();
-  for (const [id, waitsFor] of cleanupDeleteOrder(order, removals?.order)) {
+  for (const row of nested?.rows ?? []) jobs.set(nestedNodeId(row), { kind: 'nested', row });
+  for (const [id, waitsFor] of cleanupDeleteOrder(order, removals?.order, nested)) {
     dag.add({ id, dependencies: waitsFor, state: 'pending', data: jobs.get(id)! });
   }
   const send = async (job: CleanupJob): Promise<void> => {
     if (deps.interrupted()) return;
+    if (job.kind === 'nested') return nested!.run(job.row);
     if (job.kind === 'carried') return job.copy.remove();
     if (job.kind === 'removal') {
       unsentRemovals.delete(job.removal.logicalId);
       return job.removal.remove(job.waitedFor);
     }
     pending.delete(job.logicalId);
-    return retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    await retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+    removals?.oldCopyTried?.(job.logicalId);
   };
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),
@@ -319,7 +351,7 @@ export function warnUnretriedReplacedDeletes(
                 )
             : deps.logger.warn(
                 entry.failureMessage === undefined
-                  ? safeMsg`  ⚠ The old physical id of ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not sent its Delete: ${cause}. A rollback sends the new id an Update with the old properties, and this id is tracked again if the handler answers it; otherwise ${run.supersededEntries.has(logicalId) ? 'cdkd keeps it in state, and the next deploy sends the Delete' : 'it is no longer tracked in state, so delete it manually'}`
+                  ? safeMsg`  ⚠ The old physical id of ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not sent its Delete: ${cause}. A rollback of the deploy goes back to it; otherwise ${run.supersededEntries.has(logicalId) ? 'cdkd keeps it in state, and the next deploy sends the Delete' : 'it is no longer tracked in state, so delete it manually'}`
                   : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}): ${entry.failureMessage} (${noteFor(logicalId, entry)})`
               )
     );

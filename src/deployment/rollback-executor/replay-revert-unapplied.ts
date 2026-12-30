@@ -1,8 +1,16 @@
 import type { Logger } from '../../types/config.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
-import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseline.js';
-import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import {
+  type SettleBaseline,
+  baselineHoldingExpected,
+  keysNeverSeeded,
+} from '../expected-baseline.js';
+import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
+import type { TagSend } from '../../provisioning/tag-sends.js';
+import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
+import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
+import { changedMemberKeys, withUnsentMembers } from '../unsent-members.js';
 import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -38,6 +46,10 @@ export async function baselineAfterRevert(args: {
   reverted: readonly (Record<string, unknown> | undefined)[];
   /** Keys the revert sent beside those the bags show. */
   sent?: ReadonlySet<string> | undefined;
+  /** The tag plans of the revert. */
+  tagSends?: readonly TagSend[] | undefined;
+  /** Keys the revert says it did not send. */
+  leftOut?: readonly string[] | undefined;
   /** Keys AWS may still be changing. */
   converged: ReadonlySet<string>;
   read: Record<string, unknown>;
@@ -80,24 +92,86 @@ export async function baselineAfterRevert(args: {
     );
   }
   if (!expected.compared) warnUncompared(args.logger, logicalId, record.resourceType);
+  const untouched = untouchedKeys(args, expected.baseline);
   const kept = await baselineHoldingExpected({
     ...common,
     record,
     read: expected.baseline,
-    keys: untouchedKeys(args, expected.baseline),
+    keys: untouched,
     // With nothing reverted in place, the resource is a new one.
     unsent: args.reverted.length > 0 ? earlier : undefined,
     sentFrom: args.reverted.filter((bag) => bag !== undefined),
     byTemplate: () => args.otherRoute === true,
     settle: args.settle,
   });
-  const names = kept.seeded;
+  const tagged = withUnsentTagsKept(kept.baseline, args);
+  const members = await withUnsentMembersKept(tagged.baseline, args, untouched);
+  const names = [...new Set([...kept.seeded, ...tagged.kept, ...members.kept])].sort();
   if (names.length > 0) {
     args.logger.debug(
       safeMsg`Rollback: ${displaySafe(logicalId)}: the drift baseline keeps its earlier value at ${displaySafe(names.join(', '))}, which the revert did not send.`
     );
   }
-  return { baseline: kept.baseline, kept: names };
+  // Tags the revert sent can hold a secret, so such a property is redacted like the read.
+  return { baseline: members.baseline, kept: kept.seeded };
+}
+
+/** The same, for each tag the revert did not send of a property it changed. */
+function withUnsentTagsKept(
+  baseline: Record<string, unknown>,
+  args: Parameters<typeof baselineAfterRevert>[0]
+): { baseline: Record<string, unknown>; kept: string[] } {
+  const before = args.reverted.filter((bag) => bag !== undefined);
+  const kept: string[] = [];
+  let out = baseline;
+  if (before.length === 0 || before.length < args.reverted.length) return { baseline, kept };
+  const skipped = keysNeverSeeded(args.record, args.read);
+  for (const key of changedTagKeys(args.record.resourceType, before, args.record.properties)) {
+    if (skipped.has(key) || args.sent?.has(key) === true) continue;
+    const isKnown = args.otherRoute !== true && !args.converged.has(key);
+    const next = withUnsentTags(out, {
+      resourceType: args.record.resourceType,
+      key,
+      read: args.read,
+      before,
+      after: args.record.properties,
+      earlier: isKnown
+        ? withoutUnreadAt(args.earlier, args.record, key, args.read, args.reverted)
+        : undefined,
+      sends: args.tagSends,
+    });
+    if (next !== out) kept.push(key);
+    out = next;
+  }
+  return { baseline: out, kept };
+}
+
+/** The same, for each other member. */
+async function withUnsentMembersKept(
+  baseline: Record<string, unknown>,
+  args: Parameters<typeof baselineAfterRevert>[0],
+  untouched: ReadonlySet<string>
+): Promise<{ baseline: Record<string, unknown>; kept: string[] }> {
+  const { record, read, logicalId, provider, readContext } = args;
+  const before = args.reverted.filter((bag) => bag !== undefined);
+  if (before.length === 0 || before.length < args.reverted.length) return { baseline, kept: [] };
+  const skipped = keysNeverSeeded(record, read);
+  const keys = changedMemberKeys(before, record.properties).filter(
+    (key) => !skipped.has(key) && !untouched.has(key) && args.sent?.has(key) !== true
+  );
+  return withUnsentMembers(baseline, {
+    logicalId,
+    record,
+    provider,
+    ...(readContext && { readContext }),
+    read,
+    keys,
+    before,
+    earlierOf: (key) =>
+      args.otherRoute !== true && !args.converged.has(key)
+        ? withoutUnreadAt(args.earlier, record, key, read, args.reverted)
+        : undefined,
+  });
 }
 
 const holdsBlock = (value: unknown): boolean =>
@@ -142,12 +216,21 @@ function withoutStaleKeys(
 
 /** What a deploy that left these keys alone keeps too. With no bag, what was sent is unknown. */
 function untouchedKeys(
-  { record, earlier, reverted, converged }: Parameters<typeof baselineAfterRevert>[0],
+  { record, earlier, reverted, converged, leftOut }: Parameters<typeof baselineAfterRevert>[0],
   read: Record<string, unknown>
 ): Set<string> {
   if (earlier === undefined) return new Set();
   const unsent = reverted.flatMap((bag) =>
-    bag === undefined ? [] : [unsentKeys(record.resourceType, bag, record.properties)]
+    bag === undefined
+      ? []
+      : [
+          withLeftOutKeys(
+            unsentKeys(record.resourceType, bag, record.properties),
+            leftOut,
+            bag,
+            record.properties
+          ),
+        ]
   );
   const [first = new Set<string>(), ...others] = unsent;
   const alone = [...first].filter(

@@ -28,6 +28,10 @@ import { startedCredentialReaders } from '../../../deployment/credential-rotatio
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
 
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
+import {
+  attemptReadsReader,
+  attemptSpells,
+} from '../../../deployment/rollback-executor/attempt-reads.js';
 import type { FailedOpPlanItem, RollbackPlanItem } from '../../../deployment/rollback-executor.js';
 import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan/failed-ops.js';
 import {
@@ -242,6 +246,8 @@ export function predictHolds(args: {
   /** Every journal segment, for the moved-id cleanups that delete a listed copy during the run. */
   journalOps: readonly CompletedOperation[];
   failedOps: readonly FailedOperation[];
+  /** `--revert-failed`: a failed update's revert may land, so what its attempt reads is the run's. */
+  revertFailed?: boolean;
   orphanLogicalIds: ReadonlySet<string>;
   /** This run's `--orphan` readers across segments (`orphanReaders`). */
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -262,7 +268,7 @@ export function predictHolds(args: {
   };
   dropHeld();
   // A write may answer an id no record shows (a re-create, a provider's own replacement inside an
-  // update, an id format AWS changed), and a record of that id holds a listed copy of any type
+  // update, an id format AWS changed), and a record of that id may hold a listed copy
   // (superseded-resources.ts `supersededHolderOf`): from the first one, listed readers are the run's.
   const wrote = args.wrote ?? { value: false };
   const ops = plan.map((item) => item.op);
@@ -279,6 +285,7 @@ export function predictHolds(args: {
   const runtimeIds = new Set<string>();
   const kept = new Set<string>();
   const out = new Map<RollbackPlanItem, PlannedHold>();
+  const attempts = args.failedOps.flatMap((f) => attemptReadsReader(f) ?? []);
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
     const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
     const rows = listed.filter((row) => listedReaders.includes(row.logicalId));
@@ -307,9 +314,26 @@ export function predictHolds(args: {
     const keptIds = [...kept].filter(
       (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
     );
+    const attempting = [
+      ...new Set(
+        attempts
+          .filter(
+            (r) =>
+              r.logicalId !== op.logicalId &&
+              (r.readsUnknown === true ||
+                r.record.dependencies?.includes(op.logicalId) === true ||
+                (typeof op.physicalId === 'string' && attemptSpells(r, op.physicalId)))
+          )
+          .map((r) => r.logicalId)
+      ),
+    ].sort();
+    if (attempting.length > 0 && args.revertFailed === true) return 'runtime';
     return {
       blocking: [],
-      settled: [...new Set([...orphanedIds, ...started, ...listedReaders, ...keptIds])].sort(),
+      settled: [
+        ...new Set([...orphanedIds, ...started, ...listedReaders, ...keptIds, ...attempting]),
+      ].sort(),
+      settledAttempting: attempting,
       settledOrphaned: orphanedIds,
       settledStarted: started,
       settledListed: listedReaders,

@@ -1,3 +1,5 @@
+import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
+import { stampsJournalBeforeCleanup } from './stamp-before-cleanup.js';
 import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { LeftoverRun } from './create-over-leftover.js';
@@ -8,6 +10,7 @@ import { writeRollbackJournalSegment } from './rollback.js';
 import { warnUnretriedReplacedDeletes } from './replacement.js';
 import { owedOldCopies, runCleanupPhase, runOrQueueCleanups } from './nested-cleanup.js';
 import {
+  type CleanupsBelow,
   NestedCleanupQueue,
   getNestedCleanupQueue,
   withNestedCleanupQueue,
@@ -268,8 +271,10 @@ async function executeDeploymentBody(
       resumes: engine.resumedCreates,
     },
     (logicalId, key, detached) =>
-      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
+      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached),
+    stackName
   );
+  getNestedCleanupQueue()?.tree.views.set(stackName, engine.stackRecordsView);
   engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
@@ -638,7 +643,8 @@ async function executeDeploymentBody(
     const cleanup = (
       carried: readonly SupersededResourceRecord[],
       counts: ProvisionCounts,
-      queuedRemovals?: QueuedRemovalMode
+      queuedRemovals?: QueuedRemovalMode,
+      below?: CleanupsBelow
     ): Promise<void> =>
       runCleanupPhase(engine, {
         stackName,
@@ -649,28 +655,21 @@ async function executeDeploymentBody(
         resources: newResources,
         releasedSomething,
         ...(removals !== undefined && { removals: removals.pass(queuedRemovals) }),
+        below,
+        previous: currentState.resources,
       });
-    const queuedBelow = actualCounts.queuedRemovals ?? 0;
-    const queued = await runOrQueueCleanups(
-      engine,
-      stackName,
-      currentState,
-      nestedCleanups,
-      actualCounts,
-      (stillOwed, counts, queuedRemovals) =>
-        cleanup(carriedSuperseded.filter(stillOwed), counts, queuedRemovals),
-      removals,
-      newResources,
-      queuedBelow
-    );
-    if (queued) {
-      engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);
-      if (removals !== undefined && engine.options.parentStackInfo !== undefined) {
-        actualCounts.queuedRemovals = (actualCounts.queuedRemovals ?? 0) + removals.count;
-      }
-    } else {
+    const stampBefore = currentState.supersededJournalSegments;
+    const runOwn = async (below?: CleanupsBelow): Promise<void> => {
       try {
         try {
+          if (stampsJournalBeforeCleanup(engine, currentState)) {
+            stampSupersededJournalSegments(currentState, engine.journalSegmentsAtStart);
+            const stamp = saveChain.then(() =>
+              savePartialState('the superseded journal', { ownWriteRetry: true })
+            );
+            saveChain = stamp.catch(() => undefined);
+            await stamp;
+          }
           if (marking !== undefined) {
             actualCounts.deleteSkipped += await marking.start(
               currentState,
@@ -680,7 +679,7 @@ async function executeDeploymentBody(
               stackName
             );
           }
-          await cleanup(carriedSuperseded, actualCounts);
+          await cleanup(carriedSuperseded, actualCounts, undefined, below);
           actualCounts.deleteSkipped += engine.replacementRun.refusedOldCopies;
         } finally {
           marking?.settle(currentState, newResources);
@@ -690,6 +689,9 @@ async function executeDeploymentBody(
         // No automatic rollback: every change landed, and CloudFormation never rolls back a
         // cleanup.
         warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'failed');
+        // This deploy did not succeed after all: `cdkd rollback` still replays the older segments.
+        if (stampBefore === undefined) delete currentState.supersededJournalSegments;
+        else currentState.supersededJournalSegments = stampBefore;
         await persistStateAfterOutputFailure(
           engine,
           stackName,
@@ -704,12 +706,35 @@ async function executeDeploymentBody(
         await writeRollbackJournalSegment(
           engine.rollbackDeps(),
           stackName,
-          completedOperations,
+          completedOperations.map((op) =>
+            engine.replacementRun.oldIdDeleteSent.has(op.logicalId)
+              ? { ...op, oldPhysicalIdDeleteSent: true as const }
+              : op
+          ),
           failedOperations,
           'no-rollback-failure',
           initialDeploy
         );
         throw cleanupError;
+      }
+    };
+    const queued = await runOrQueueCleanups(
+      engine,
+      stackName,
+      currentState,
+      nestedCleanups,
+      actualCounts,
+      (stillOwed, counts, queuedRemovals, below) =>
+        cleanup(carriedSuperseded.filter(stillOwed), counts, queuedRemovals, below),
+      removals,
+      newResources,
+      actualCounts.queuedRemovals ?? 0,
+      runOwn
+    );
+    if (queued) {
+      engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);
+      if (removals !== undefined && engine.options.parentStackInfo !== undefined) {
+        actualCounts.queuedRemovals = (actualCounts.queuedRemovals ?? 0) + removals.count;
       }
     }
   }

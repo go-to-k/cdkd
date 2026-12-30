@@ -550,8 +550,10 @@ export function movedSecretTest(
       // the mask that snapshot got there stays.
       const beside = textsAt(properties, path);
       const recordedTexts = textsAt(baseline, path);
+      // A snapshot without the mask of a declared secret never read it, so it proves no text public.
+      const isRecorded = recordedTexts.some(isMaskLeaf) || beside.some(isSecretText);
       const isKnown =
-        (!isTemplate && (recordedTexts.includes(own) || !recordedTexts.some(isMaskLeaf))) ||
+        (!isTemplate && (recordedTexts.includes(own) || !isRecorded)) ||
         beside.some((other) => folded(other) === folded(own));
       if (!isKnown && !beside.some(isSecretText)) filled.add(key);
       const isOther =

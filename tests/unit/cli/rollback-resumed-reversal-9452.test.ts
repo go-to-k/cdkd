@@ -50,6 +50,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
+  getCurrentNestedStackContext: () => undefined,
 }));
 vi.mock('../../../src/provisioning/resource-name.js', () => ({
   fallbackNamePathFor: () => undefined,
@@ -199,6 +200,7 @@ function wire(): void {
       readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'etag-own' })),
     }),
     stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     popRollbackJournalSegment: vi.fn(async () => {
       world.atPop.push(world.saved.at(-1));
       world.pops++;

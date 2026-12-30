@@ -213,6 +213,7 @@ describe('update', () => {
       physicalId: RULE,
       wasReplaced: false,
       attributes: { RuleArn: RULE, IsDefault: false },
+      leftOutProperties: ['Actions', 'Transforms'],
     });
   });
 
@@ -308,10 +309,11 @@ describe('update', () => {
 
     it('re-sends an action whose earlier update failed, secret and all, while its mark stays', async () => {
       const bag = { ...BAG, Actions: oidc({ ClientSecret: 's3cr3t' }) };
-      await provider().update('Rule', RULE, TYPE, bag, bag, {
+      const result = await provider().update('Rule', RULE, TYPE, bag, bag, {
         unsettledProperties: new Set(['Actions']),
         changedProperties: new Set(),
       });
+      expect(result.leftOutProperties).not.toContain('Actions');
       expect(input('ModifyRuleCommand')).toEqual({ RuleArn: RULE, Actions: bag.Actions });
     });
   });
@@ -438,9 +440,10 @@ describe('update', () => {
       Actions: [{ Type: 'forward', TargetGroupArn: '{{resolve:secretsmanager:tg}}' }],
       Tags: [{ Key: 'k', Value: '{{resolve:secretsmanager:v}}' }],
     };
-    await provider().update('Rule', RULE, TYPE, { ...BAG, Priority: 20, Tags: [{ Key: 'k', Value: 'plain' }] }, recorded, {
+    const result = await provider().update('Rule', RULE, TYPE, { ...BAG, Priority: 20, Tags: [{ Key: 'k', Value: 'plain' }] }, recorded, {
       changedProperties: new Set(['Priority']),
     });
+    expect(result.leftOutProperties).toEqual(['Actions', 'Conditions', 'Transforms']);
     expect(commands()).toEqual(['SetRulePrioritiesCommand']);
   });
 

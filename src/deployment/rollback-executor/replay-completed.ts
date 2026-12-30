@@ -17,8 +17,11 @@ import {
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
+  type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
+import type { RegistryHolders } from './delete-gate.js';
+import { readyMovedIdCleanups } from './ready-moved-id-cleanups.js';
 import type {
   ResourceState,
   StackOrphanRecord,
@@ -84,6 +87,7 @@ import {
   noteEarlierReplayCopy,
   settleLostCopyRevert,
   stringDependencies,
+  warnListedReaders,
   type LateFailedOpsRun,
 } from './replay-completed-settle.js';
 
@@ -93,6 +97,7 @@ import {
   newCopyKept,
   PendingReversalStamps,
   reversalFact,
+  type RecordCopyDeleted,
   type RecordReversal,
 } from './reversal-stamp.js';
 import { noteRestoredMarkedCopy } from './replay-failed-skips.js';
@@ -101,7 +106,6 @@ import { replayRunOperations, replayRunView } from './replay-view.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
-  listedReadersOfDeletedCopies,
   replacementNewCopies,
   reversalNewCopyFate,
 } from './listed-copy-readers.js';
@@ -110,9 +114,11 @@ import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
-import type { HeldCredentialReaders } from '../../types/state.js';
+import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
+import { copyDeletedStamps, seedMayBeLive } from './left-live-seed.js';
 export { replaySingle } from './replay-single.js';
 
+/** `closing`: run by the caller once the replay settles, thrown or not. */
 export async function replayRollbackUnbound(
   journaled: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -121,6 +127,8 @@ export async function replayRollbackUnbound(
   options: {
     orphanLogicalIds?: Set<string>;
     afterOp?: (logicalId: string) => Promise<void> | void;
+    /** Whether the last `afterOp` save landed: an early moved-id cleanup waits for one that did. */
+    stepSaved?: () => boolean;
     isInterrupted?: () => boolean;
     /** Call before `afterOp` saves, or a crash loses the only record of a live, billing resource. */
     onOrphan?: (record: StackOrphanRecord) => void;
@@ -134,12 +142,16 @@ export async function replayRollbackUnbound(
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
     movedIdCleanups?: MovedIdCleanupQueue;
+    /** As `segmentCleanupOptions` returns them: shared with the run's other queues. */
+    leftLiveReaders?: LeftLiveReaders;
+    supersededNaming?: (state: ResourceState) => SupersededResourceRecord[];
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
     heldReaders?: ReadonlySet<string>;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;
+    recordCopyDeleted?: RecordCopyDeleted | undefined;
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
@@ -151,7 +163,8 @@ export async function replayRollbackUnbound(
       /** The completed operations an op waits for, where its dependencies do not say it. */
       awaits?: ReadonlyMap<FailedOperation, ReadonlySet<string>>;
     };
-  } = {}
+  } = {},
+  closing: Array<() => Promise<void>> = []
 ): Promise<RollbackReplayResult> {
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
   // Includes the automatic rollback's own listed copies, which it holds outside state.
@@ -180,29 +193,32 @@ export async function replayRollbackUnbound(
           recordedSuperseded.push(entry);
           options.onSuperseded!(entry);
         };
+  // A nested child's segment without failed ops builds its queue here, from the run's lists.
   const movedIdCleanups =
-    options.movedIdCleanups ??
-    newMovedIdCleanupQueue({
-      onSuperseded,
-      onSupersededSettled: options.onSupersededSettled,
-    });
+    options.movedIdCleanups ?? newMovedIdCleanupQueue({ ...options, onSuperseded });
+  movedIdCleanups.records = stateResources;
+  seedMayBeLive(movedIdCleanups, stateResources, {
+    completed: journaled,
+    alongside: options.failedOperations,
+  });
+  const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
+  closing.push(copyStamps.close);
   const stamps = new PendingReversalStamps(options.recordReversal);
   // Every afterOp save of the replay may be the first landed one holding a reversal's restored record.
   const afterOp =
-    options.afterOp === undefined || !stamps.active
+    options.afterOp === undefined || (!stamps.active && options.recordCopyDeleted === undefined)
       ? options.afterOp
       : async (logicalId: string): Promise<void> => {
           await options.afterOp!(logicalId);
           await stamps.flush();
+          await copyStamps.write();
         };
-  const runCleanups = (): Promise<void> =>
+  const cleanupScope = { stateResources, stackName, ctx, result, afterOp };
+  const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
-      stateResources,
-      stackName,
-      ctx,
-      result,
-      afterOp,
+      ...cleanupScope,
       interrupted: result.interrupted || options.isInterrupted?.() === true,
+      deferWaiting,
     });
 
   const sweepOnly = operations.length === 0 && (options.reversalUpstreams?.length ?? 0) > 0;
@@ -254,13 +270,7 @@ export async function replayRollbackUnbound(
       .filter((op) => revertRegeneratesSecret(op, stateResources))
       .map((op) => [op.logicalId, regeneratedSecretAddresses(op)] as const)
   );
-  const pendingNewDeletes = new Map<
-    CompletedOperation,
-    {
-      finish: () => Promise<void>;
-      keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined;
-    }
-  >();
+  const pendingNewDeletes = new Map<CompletedOperation, PendingNewCopy>();
   const recreatedAhead = new Set<CompletedOperation>();
   const failedOps = new Set<CompletedOperation>();
   // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
@@ -342,8 +352,15 @@ export async function replayRollbackUnbound(
         ...heldKeysOf(target),
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
+        ...leftLiveOf(target).leftLive,
+        ...leftLiveOf(target).attempting,
+        // Unlisted moved-off ids the cleanup still deletes: only the deferred delete waits on them.
+        ...leftLiveOf(target).queued,
       ]),
     ].sort();
+  }
+  function leftLiveOf(target: CompletedOperation): RegistryHolders {
+    return leftLive.of(target);
   }
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
@@ -389,8 +406,10 @@ export async function replayRollbackUnbound(
       settledStarted: started,
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
-      settledListedQueued: listedReadersOf(target, true),
+      settledListedQueued: [...listedReadersOf(target, true), ...leftLiveOf(target).queued],
       settledKept: keptCreatesOf(target),
+      settledLeftLive: leftLiveOf(target).leftLive,
+      settledAttempting: leftLiveOf(target).attempting,
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
@@ -419,6 +438,13 @@ export async function replayRollbackUnbound(
       ),
     ].sort();
   }
+  const leftLive = leftLiveNewCopies({
+    queue: movedIdCleanups,
+    newCopies,
+    settledReadersOf,
+    failedReadersOf,
+    listedReadersOf: (op) => listedReadersOf(op),
+  });
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
@@ -491,7 +517,7 @@ export async function replayRollbackUnbound(
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
               if (revertMayMoveRevision(op)) {
-                noteRevisionMove(revisionMoves, op, stateResources, forward);
+                noteRevisionMove(revisionMoves, op, stateResources, forward, forwardRecord);
               }
               const now = ownRecord(stateResources, op.logicalId);
               if (newCopyFate !== undefined && now !== undefined && now !== forwardRecord) {
@@ -578,7 +604,7 @@ export async function replayRollbackUnbound(
           await noteRestoredMarkedCopy(ctx, stackName, op.logicalId, forwardRecord);
         }
       } else if (regenerates) noteRegeneratedNow(regeneratedSecretAddresses(op));
-      noteRevisionMove(revisionMoves, op, stateResources, forward);
+      noteRevisionMove(revisionMoves, op, stateResources, forward, forwardRecord);
       if (reverses) await repointReaders(op, forwardRecord);
       else if (reversedEarlier && typeof op.physicalId === 'string') {
         await repointReaders(op, { ...forwardRecord, physicalId: op.physicalId });
@@ -732,6 +758,13 @@ export async function replayRollbackUnbound(
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
   };
+  const early = readyMovedIdCleanups(movedIdCleanups, {
+    ...cleanupScope,
+    stepSaved: options.stepSaved,
+    isInterrupted: () => result.interrupted || options.isInterrupted?.() === true,
+    steps: steps.map(({ op }) => op),
+    alsoUnreplayed: () => [...lateQueue, ...(options.failedOperations ?? [])],
+  });
   for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;
@@ -741,6 +774,12 @@ export async function replayRollbackUnbound(
     if (result.interrupted) break;
     await sweepReaders();
     if (result.interrupted) break;
+    await early.beforeStep();
+    if (options.isInterrupted?.()) {
+      result.interrupted = true;
+      break;
+    }
+    early.stepDone(op);
     pendingOps.delete(op.logicalId);
     if (op.changeType === 'CREATE') {
       const failuresBefore = result.failures;
@@ -795,14 +834,17 @@ export async function replayRollbackUnbound(
         postpone: () => {
           postponed = true;
         },
-        defer: (finish, keep) => {
+        defer: (finish, keep, keepUnlisted) => {
           pendingNewDeletes.set(op, {
             finish: async () => {
-              await finish();
+              const gone = await finish();
               if (typeof newId === 'string') pendingNewIds.delete(newId);
+              return gone;
             },
             keep,
+            keepUnlisted,
           });
+          if (keep === undefined) leftLive.track(op);
           if (typeof newId === 'string') pendingNewIds.add(newId);
         },
         onSuperseded,
@@ -818,7 +860,9 @@ export async function replayRollbackUnbound(
     if (part === 'delete-new' && recreatedAhead.has(op)) {
       const pending = pendingNewDeletes.get(op);
       pendingNewDeletes.delete(op);
-      if (pending?.keep !== undefined && usedByFailedRevert(op)) {
+      if (pending !== undefined && leftLive.queuedOnly(op)) {
+        leftLive.wait(op, pending);
+      } else if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
         const orphaned = readers.settledOrphaned ?? [];
         const kept = [
@@ -826,6 +870,8 @@ export async function replayRollbackUnbound(
           ...(readers.settledHeldKeys ?? []),
           ...(readers.settledListed ?? []),
           ...(readers.settledKept ?? []),
+          ...(readers.settledLeftLive ?? []),
+          ...(readers.settledAttempting ?? []),
         ];
         await pending.keep(
           orphaned.length > 0
@@ -835,8 +881,10 @@ export async function replayRollbackUnbound(
               : 'a resource that references it did not revert',
           readers.credentialHold?.()
         );
-      } else {
-        await pending?.finish();
+      } else if (pending !== undefined) {
+        if (pending.keep !== undefined || !(await leftLive.holdOrWait(op, pending))) {
+          await leftLive.finish(op, pending);
+        }
       }
       continue;
     }
@@ -855,8 +903,8 @@ export async function replayRollbackUnbound(
         'the rollback was interrupted',
         newCopyReaders(op, true).credentialHold?.()
       );
-    } else {
-      await pending.finish();
+    } else if (!(await leftLive.holdOrWait(op, pending))) {
+      await leftLive.finish(op, pending);
       // A reader the interrupt left unrun still names the copy no entry could keep.
       for (const id of [...pendingOps].sort()) {
         if (stateResources[id]?.dependencies?.includes(op.logicalId) !== true) continue;
@@ -868,26 +916,20 @@ export async function replayRollbackUnbound(
   }
   pendingNewDeletes.clear();
 
-  await runCleanups();
+  // An id only waiting copies read is decided once they are.
+  await runCleanups(true);
+  const interruptedNow = (): boolean => (result.interrupted ||= options.isInterrupted?.() === true);
+  // A Ctrl-C during the last waiting delete holds the cleanup below.
+  if (await leftLive.settle(interruptedNow)) interruptedNow();
+  if (movedIdCleanups.pending.length > 0) await runCleanups();
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
+  await copyStamps.write();
 
   // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
-  const listedNow = options.listedCopies?.() ?? [];
   const keptHere = [...reversedAs].filter(([, ran]) => newCopyKept(ran)).map(([id]) => id);
   for (const id of keptHere) newCopies.delete(id);
-  for (const [reader, target] of listedReadersOfDeletedCopies(
-    operations,
-    newCopies,
-    listedNow,
-    stateResources
-  )) {
-    ctx.logger.warn(
-      safeMsg`Rollback: a copy of ${shownLogicalId(reader)} stays recorded as superseded, and it uses the new ${shownLogicalId(target)}, which state no longer tracks: this rollback deleted it or left it to you. ` +
-        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} deletes that copy, and the delete may fail without the new ${shownLogicalId(target)}.`
-    );
-    result.warnings++;
-  }
+  warnListedReaders(operations, newCopies, options.listedCopies?.() ?? [], cleanupScope);
 
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
@@ -916,7 +958,7 @@ export async function replayRollbackUnbound(
     stackName,
     ctx,
     result,
-    options: { ...options, revisionMoves },
+    options: { ...options, revisionMoves, movedIdCleanups },
   });
 
   if (revisionMoves.size > 0) {

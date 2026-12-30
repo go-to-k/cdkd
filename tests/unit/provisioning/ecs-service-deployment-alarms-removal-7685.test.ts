@@ -130,13 +130,13 @@ describe('ECS Service: a dropped DeploymentConfiguration.Alarms is detached (#76
     expect(sent).toEqual({ maximumPercent: 200 });
   });
 
-  it('removing the whole DeploymentConfiguration sends nothing (a whole-block removal)', async () => {
+  it('removing the whole DeploymentConfiguration detaches them too, as CloudFormation does (#9756)', async () => {
     const props = withoutAlarms();
     delete props['DeploymentConfiguration'];
 
     const sent = await sentDeploymentConfiguration(props, withAlarms());
 
-    expect(sent).toBeUndefined();
+    expect(sent).toEqual({ alarms: DETACHED });
   });
 
   it.each([

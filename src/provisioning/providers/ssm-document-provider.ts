@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   SSMClient,
@@ -81,6 +80,15 @@ import {
   deadlineSleep,
   deadlineRetrySleep,
 } from '../../deployment/resource-deadline.js';
+import {
+  holdsSentContent,
+  holdsVersionChanges,
+  isUnset,
+  isUnusable,
+  keptRemovals,
+  provesContent,
+  versionMismatches,
+} from './ssm-document/versions.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
@@ -93,65 +101,6 @@ const DOCUMENT_NAME = /^[a-zA-Z0-9_\-.]{3,128}$/;
 
 const userTags = <T extends { Key: string }>(tags: T[]): T[] =>
   tags.filter((t) => !t.Key.startsWith('aws:'));
-
-const isUnset = (value: unknown): boolean => value === undefined || value === null || value === '';
-
-/** Not Attachments: whether AWS compares them, or keeps removed ones, was not measured. */
-const VERSION_METADATA = ['DocumentFormat', 'TargetType', 'VersionName'] as const;
-
-/** Only version metadata changed, and the live version has every declared value of it. */
-function holdsVersionChanges(
-  live: DocumentDescription,
-  changes: readonly string[],
-  properties: Record<string, unknown>
-): boolean {
-  return (
-    changes.every((change) => VERSION_METADATA.some((known) => known === change)) &&
-    VERSION_METADATA.every(
-      (key) => isUnset(properties[key]) || live[key] === String(properties[key])
-    )
-  );
-}
-
-/** Undefined when AWS gives no SHA-256: an old document can have a Sha1 hash. */
-function holdsSentContent(
-  live: DocumentDescription,
-  input: UpdateDocumentCommandInput
-): boolean | undefined {
-  if (live.Hash === undefined || (live.HashType ?? 'Sha256') !== 'Sha256') return undefined;
-  const hash = createHash('sha256')
-    .update(input.Content ?? '')
-    .digest('hex');
-  return live.Hash === hash;
-}
-
-/** What keeps a version from being the one this update asks for; empty when it is that version. */
-function versionMismatches(
-  version: DocumentDescription,
-  input: UpdateDocumentCommandInput,
-  sameContent: boolean
-): string[] {
-  const out: string[] = [];
-  if (!sameContent) out.push('Content');
-  if (
-    version.DocumentFormat !== undefined &&
-    version.DocumentFormat !== (input.DocumentFormat ?? 'JSON')
-  ) {
-    out.push('DocumentFormat');
-  }
-  // Every version reads the document's current TargetType, and an omitted one keeps it.
-  if (input.TargetType !== undefined && version.TargetType !== input.TargetType) {
-    out.push('TargetType');
-  }
-  // AWS returns names only, never the source, so equal attachments cannot be proven.
-  if (input.Attachments !== undefined || (version.AttachmentsInformation ?? []).length > 0) {
-    out.push('Attachments');
-  }
-  if (version.Status === 'Failed' || version.Status === 'Deleting') {
-    out.push(`Status (${version.Status})`);
-  }
-  return out;
-}
 
 /** Per leaf: the masker matches a very short secret only as a whole value. */
 function holdsSecret(value: unknown, mask: MaskerFn): boolean {
@@ -631,10 +580,12 @@ export class SSMDocumentProvider implements ResourceProvider {
         }
         const attachments = attachmentsParameter(properties['Attachments']);
         if (attachments !== undefined) input.Attachments = attachments;
-        const removed = versionChanges.filter((key) => isUnset(properties[key]));
-        const sent = await this.sendNewVersion(input, properties, logicalId, mask, (latest) =>
-          holdsVersionChanges(latest, versionChanges, properties)
-        );
+        let removed: string[] = [];
+        const defaultIsEnough = (latest: DocumentDescription, contentProven: boolean): boolean => {
+          removed = keptRemovals(latest, versionChanges, properties, previousProperties);
+          return holdsVersionChanges(latest, versionChanges, properties, contentProven);
+        };
+        const sent = await this.sendNewVersion(input, properties, logicalId, mask, defaultIsEnough);
         if (sent === 'unchanged') {
           if (removed.length > 0) {
             this.logger.warn(
@@ -658,7 +609,11 @@ export class SSMDocumentProvider implements ResourceProvider {
         }
       }
       // No attributes: the type has none, and a returned map replaces the recorded one.
-      return { physicalId, wasReplaced: false };
+      return {
+        physicalId,
+        wasReplaced: false,
+        ...(versionChanges.length === 0 && { leftOutProperties: ['Content'] }),
+      };
     } catch (error) {
       if (error instanceof CdkdError || isInterruptedWaitError(error)) throw error;
       const cause = error instanceof Error ? error : undefined;
@@ -689,7 +644,7 @@ export class SSMDocumentProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     logicalId: string,
     mask: MaskerFn,
-    defaultIsEnough: (latest: DocumentDescription) => boolean
+    defaultIsEnough: (latest: DocumentDescription, contentProven: boolean) => boolean
   ): Promise<DocumentDescription | undefined | 'unchanged'> {
     try {
       return (await this.ssmClient.send(new UpdateDocumentCommand(input))).DocumentDescription;
@@ -711,7 +666,15 @@ export class SSMDocumentProvider implements ResourceProvider {
       if (latest?.DocumentVersion === undefined) throw error;
       const isDefault = latest.DocumentVersion === latest.DefaultVersion;
       const sameContent = holdsSentContent(latest, input);
-      if (isDefault && sameContent !== false && defaultIsEnough(latest)) return 'unchanged';
+      const contentProven = provesContent(latest, input, sameContent);
+      if (
+        isDefault &&
+        sameContent !== false &&
+        !isUnusable(latest) &&
+        defaultIsEnough(latest, contentProven)
+      ) {
+        return 'unchanged';
+      }
       const mismatches = versionMismatches(latest, input, sameContent === true);
       if (isDefault || latest.VersionName !== input.VersionName || mismatches.length > 0) {
         if (!isDefault && input.VersionName === undefined && mismatches.length > 0) {
@@ -904,6 +867,13 @@ export class SSMDocumentProvider implements ResourceProvider {
       'TargetType',
       'VersionName',
     ];
+  }
+
+  async createPendingStatus(physicalId: string): Promise<string | undefined> {
+    const { Document: document } = await this.ssmClient.send(
+      new DescribeDocumentCommand({ Name: physicalId })
+    );
+    return document?.Status === 'Active' ? undefined : (document?.Status ?? 'unknown');
   }
 
   async readCurrentState(

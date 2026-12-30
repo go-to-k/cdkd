@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ResourceState } from '../types/state.js';
+import type { StackRecordsView } from './stack-records-scope.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { asIsMessage, displayStackName, safeMsg } from '../utils/display-safe.js';
 
@@ -20,6 +22,17 @@ export interface NestedCleanupContext {
   readonly interrupted: () => boolean;
   readonly removalsSettled?: (stackName: string, settled: number) => void;
   readonly rowsSettled?: ReadonlyMap<string, number>;
+  readonly below?: CleanupsBelow;
+}
+
+/** The queued cleanups of a stack's nested stacks, which its own pass runs in its delete order. */
+export interface CleanupsBelow {
+  /** Logical ids of the nested stack rows with a queued cleanup at or below them. */
+  readonly rows: readonly string[];
+  /** Never rejects: `runAll` reports the failure. */
+  readonly run: (row: string) => Promise<void>;
+  /** Runs what no `run` started. */
+  readonly runRest: () => Promise<void>;
 }
 
 export interface NestedCleanupOutcome {
@@ -42,12 +55,34 @@ function isDescendantStack(stackName: string, ancestor: string): boolean {
   return stackName.startsWith(`${ancestor}~`);
 }
 
+function rowsBelow(entries: readonly QueuedNestedCleanup[], stackName: string): string[] {
+  const rows = entries
+    .filter((entry) => isDescendantStack(entry.stackName, stackName))
+    .map((entry) => entry.stackName.slice(stackName.length + 1).split('~')[0]!);
+  return [...new Set(rows)];
+}
+
 interface CleanupLogger {
   info(message: string): void;
   warn(message: string): void;
 }
 
+export type Records = ReadonlyArray<readonly [string, ResourceState]>;
+
+/** The records of the stacks one deploy runs, and the saved ones of those it left alone. */
+export interface StackTreeRecords {
+  readonly views: Map<string, StackRecordsView>;
+  readonly saved: Map<string, Promise<Records>>;
+  /** What the deletes of a rollback left to a record of the tree, for the revert of that record. */
+  readonly leftByRollback: Set<string>;
+}
+
 export class NestedCleanupQueue {
+  readonly tree: StackTreeRecords = {
+    views: new Map(),
+    saved: new Map(),
+    leftByRollback: new Set(),
+  };
   private readonly entries: QueuedNestedCleanup[] = [];
   private open = true;
   private abandonCause: CleanupAbandonCause | undefined;
@@ -66,6 +101,10 @@ export class NestedCleanupQueue {
     return this.entries.length;
   }
 
+  rowsBelow(stackName: string): string[] {
+    return rowsBelow(this.entries, stackName);
+  }
+
   drainInto(other: NestedCleanupQueue): void {
     this.open = false;
     const inThisScope = AsyncLocalStorage.snapshot();
@@ -78,15 +117,21 @@ export class NestedCleanupQueue {
     }
   }
 
+  /**
+   * A stack's pass runs the passes of its nested stacks (`context.below`), so a queued ancestor
+   * starts first. `root` is the pass of a stack that is not queued itself.
+   */
   async runAll(
     context: NestedCleanupContext,
     logger: CleanupLogger,
-    concurrency = 1
+    concurrency = 1,
+    root?: { stackName: string; run: (below: CleanupsBelow) => Promise<void> }
   ): Promise<QueuedCleanupsOutcome> {
     this.open = false;
     const limit = Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1;
     const waiting = this.entries.splice(0);
-    const passContext: NestedCleanupContext = context;
+    // A pass started inside another stack's must not see that stack's async scopes.
+    const inThisScope = AsyncLocalStorage.snapshot();
     let updatePartial = 0;
     let nestedUpdatePartial = 0;
     let updatedToPartial = 0;
@@ -106,6 +151,50 @@ export class NestedCleanupQueue {
       }
       return rows;
     };
+    // `limit` counts over every drain. A pass gives its slot up while its nested stacks' passes run,
+    // and takes one again before it goes on.
+    let active = 0;
+    let wake: () => void = () => {};
+    let woken = new Promise<void>((resolve) => (wake = resolve));
+    const adjustActive = (by: number): void => {
+      active += by;
+      if (by > 0) return;
+      wake();
+      woken = new Promise<void>((resolve) => (wake = resolve));
+    };
+    const belowOf = (stackName: string, counted: boolean): CleanupsBelow => {
+      let draining = 0;
+      let holdsSlot = counted;
+      const drainBelow = async (inScope: (name: string) => boolean): Promise<void> => {
+        // Keep the slot: waiting for one here would hold back the pass's state save.
+        if (!waiting.some((entry) => inScope(entry.stackName))) return;
+        draining++;
+        if (holdsSlot) {
+          holdsSlot = false;
+          adjustActive(-1);
+        }
+        try {
+          await inThisScope(() => drain(inScope));
+        } finally {
+          draining--;
+          while (counted && !holdsSlot && draining === 0) {
+            if (active < limit) {
+              holdsSlot = true;
+              adjustActive(1);
+            } else await woken;
+          }
+        }
+      };
+      return {
+        rows: rowsBelow(waiting, stackName),
+        run: (row) =>
+          drainBelow(
+            (name) =>
+              name === `${stackName}~${row}` || isDescendantStack(name, `${stackName}~${row}`)
+          ),
+        runRest: () => drainBelow((name) => isDescendantStack(name, stackName)),
+      };
+    };
     const runOne = async (entry: QueuedNestedCleanup): Promise<void> => {
       const kind = entry.producer === true ? 'stack' : 'nested stack';
       logger.info(
@@ -114,9 +203,13 @@ export class NestedCleanupQueue {
       let outcome: NestedCleanupOutcome;
       try {
         outcome = await entry.run({
-          ...passContext,
+          interrupted: context.interrupted,
           removalsSettled: recordSettled,
-          rowsSettled: rowsSettledFor(entry.stackName),
+          // Read after the pass ran its nested stacks' passes.
+          get rowsSettled() {
+            return rowsSettledFor(entry.stackName);
+          },
+          below: belowOf(entry.stackName, true),
         });
       } catch (error) {
         logger.warn(
@@ -132,47 +225,66 @@ export class NestedCleanupQueue {
         deleted += outcome.deleted ?? 0;
       }
     };
-    const inFlight = new Map<Promise<void>, string>();
-    const mustWait = (entry: QueuedNestedCleanup): boolean =>
-      waiting.some((other) => isDescendantStack(other.stackName, entry.stackName)) ||
-      [...inFlight.values()].some(
-        (running) => running === entry.stackName || isDescendantStack(running, entry.stackName)
-      );
     // Surface a failure only after every in-flight pass settles, so none still holds its lock or
     // writes state.
     let failure: { readonly error: unknown } | undefined;
     const record = (error: unknown): void => {
       failure ??= { error };
     };
-    const start = (index: number): void => {
-      const [entry] = waiting.splice(index, 1);
-      const task: Promise<void> = runOne(entry!)
-        .catch(record)
-        .finally(() => inFlight.delete(task));
-      inFlight.set(task, entry!.stackName);
-    };
-    while (inFlight.size > 0 || (failure === undefined && waiting.length > 0)) {
-      if (failure === undefined) {
-        try {
-          for (let index = 0; index < waiting.length && inFlight.size < limit;) {
-            if (context.interrupted()) {
-              for (const rest of waiting.splice(0))
-                deleteSkipped += rest.abandon('interrupted') ?? 0;
-              break;
+    const drain = async (inScope: (stackName: string) => boolean): Promise<void> => {
+      const inFlight = new Map<Promise<void>, string>();
+      const mustWait = (entry: QueuedNestedCleanup): boolean =>
+        waiting.some(
+          (other) => inScope(other.stackName) && isDescendantStack(entry.stackName, other.stackName)
+        ) ||
+        [...inFlight.values()].some(
+          (running) => running === entry.stackName || isDescendantStack(entry.stackName, running)
+        );
+      const start = (index: number): void => {
+        const [entry] = waiting.splice(index, 1);
+        adjustActive(1);
+        const task: Promise<void> = runOne(entry!)
+          .catch(record)
+          .finally(() => {
+            inFlight.delete(task);
+            adjustActive(-1);
+          });
+        inFlight.set(task, entry!.stackName);
+      };
+      const anyWaiting = (): boolean => waiting.some((entry) => inScope(entry.stackName));
+      while (inFlight.size > 0 || (failure === undefined && anyWaiting())) {
+        if (failure === undefined) {
+          try {
+            for (let index = 0; index < waiting.length && active < limit;) {
+              if (!inScope(waiting[index]!.stackName)) {
+                index++;
+                continue;
+              }
+              if (context.interrupted()) {
+                const [rest] = waiting.splice(index, 1);
+                deleteSkipped += rest!.abandon('interrupted') ?? 0;
+                continue;
+              }
+              if (mustWait(waiting[index]!)) index++;
+              else start(index);
             }
-            if (mustWait(waiting[index]!)) index++;
-            else start(index);
+          } catch (error) {
+            record(error);
           }
-          if (inFlight.size === 0 && waiting.length > 0) start(0);
-        } catch (error) {
-          record(error);
+        }
+        if (inFlight.size > 0 || (failure === undefined && anyWaiting())) {
+          await Promise.race([woken, ...inFlight.keys()]);
         }
       }
-      if (inFlight.size > 0) await Promise.race(inFlight.keys());
+    };
+    try {
+      if (root !== undefined) await root.run(belowOf(root.stackName, false));
+    } finally {
+      await drain(() => true);
     }
     if (failure !== undefined) {
       this.entries.unshift(...waiting);
-      throw failure.error;
+      throw (failure as { readonly error: unknown }).error;
     }
     return { updatePartial, nestedUpdatePartial, updatedToPartial, deleted, deleteSkipped };
   }

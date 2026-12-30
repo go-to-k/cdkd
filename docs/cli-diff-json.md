@@ -151,9 +151,10 @@ Each entry describes one changed stack output:
 | `name` | The output's name. |
 | `changeType` | `ADD`, `MODIFY` or `REMOVE`. |
 | `oldValue` | The value in state. Absent on an `ADD`. |
-| `newValue` | The value the deploy would publish. Absent on a `REMOVE`. |
+| `newValue` | The value the deploy would publish. Absent on a `REMOVE`, and when `newValueKnownAfterDeploy` is `true`. |
+| `newValueKnownAfterDeploy` | `true` when the output reads something this deploy changes, so only the deploy knows the value. Absent otherwise. |
 | `export` | Whether the row is an export name. |
-| `oldValueRedacted` | `true` when the old value is withheld. |
+| `oldValueRedacted` | `true` when the old value is withheld, as it is for an output the diff cannot resolve before the deploy. |
 | `nameRedacted` | `true` when the name is masked or withheld. |
 
 cdkd withholds an old value, or masks a name, when it may hold a secret. In
@@ -177,6 +178,7 @@ state, which the deploy deletes (its `logicalId` is the replaced resource's).
 | `before-create` | Before its replacement is created (an SNS subscription its provider re-creates) |
 | `during-deploy` | Before the deploy succeeds (a renamed Route 53 record set, in the batch that creates the new one) |
 | `recreate` | Before its replacement is created, unless the replacement takes another name (a `--recreate-via-*` target; the deploy's approval prompt only) |
+| `on-collision` | Before its replacement is created, only when AWS refuses a second copy beside it (a type CloudFormation replaces delete-first) |
 | `may-before-create` / `may-during-deploy` | As above, unless a value marked "may require replacement" moves, when the deploy creates the replacement first |
 
 A failed deploy's rollback re-creates such a resource from its recorded

@@ -2,6 +2,7 @@
  * Deploys and diffs over the real engine and nested stack provider. A test file mocks the modules
  * `_held-reference-doubles.ts` stands in for.
  */
+import { clearRecoverableMaskedOutputs } from '../../../src/deployment/secret-redaction.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -135,6 +136,8 @@ export class World {
   };
 
   async deploy(template: Bag, options: Bag = {}): Promise<unknown> {
+    // Each deploy is a process of its own.
+    clearRecoverableMaskedOutputs();
     this.sent = [];
     this.toldChanged.clear();
     this.written.length = 0;

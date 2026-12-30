@@ -38,21 +38,50 @@ the export.
 - An output that has an `Export.Name` gets a second line marked `[export]`.
   That line shows the export name, which is the string another stack's
   `Fn::ImportValue` looks up.
+- An output that reads something this deploy changes shows
+  `new: (known after deploy)`. See
+  [Outputs that read a changing resource](#outputs-that-read-a-changing-resource).
 - Outputs have a totals line of their own. They never add to the create,
   update and delete counts for resources.
 
 With `--fail`, a change to outputs alone makes the diff exit `1`.
 
+### Outputs that read a changing resource
+
+When the deploy creates or replaces a resource, or updates the attribute an
+output reads, only the deploy knows the output's new value. The same holds for
+an output that reads:
+
+- an output of a nested stack that the deploy changes
+- a parameter the parent stack passes a changing value to
+- an export of another stack in the same run that changes
+
+```text
+  Outputs:
+    [~] QueueArn
+          old: "arn:aws:sqs:us-east-1:123456789012:orders-v1"
+          new: (known after deploy)
+```
+
+The row can turn out to be unchanged, when the attribute ends up with the
+value it had. Without `--recursive` the diff does not look inside nested
+stacks, so it lists every output that reads a changed nested stack.
+
+When the diff cannot work out a new value at all, as for an output that reads a
+resource the deploy creates, it does not show the old value either. See
+[cdkd diff: secrets and NoEcho values](cli-diff-secrets.md).
+
 ## When the Outputs section is missing
 
 The diff shows the Outputs section only when it can work out every output's
-value. It resolves the values against current state, with the same code
-`cdkd deploy` uses. When one output cannot be resolved, the whole section is
-left out.
+value, or can tell that only the deploy knows it. It resolves the values
+against current state, with the same code `cdkd deploy` uses. When an output
+fails for any other reason, the whole section is left out.
 
-The usual reason is an output that refers to a resource this deploy has yet
-to create, so its value does not exist. If some other output also differs,
-the diff prints a warning that says the section was omitted.
+Two common reasons are an import of an export that does not exist, and an
+attribute the resource does not have. If some other output also differs, the
+diff prints a warning that says the section was omitted. `--verbose` names the
+output that failed.
 
 There are cases where the diff shows the outputs that did resolve and leaves
 out only the rest. The exact rules are in

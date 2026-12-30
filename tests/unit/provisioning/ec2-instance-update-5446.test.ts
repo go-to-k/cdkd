@@ -499,12 +499,29 @@ describe('what counts as a change', () => {
 
   it('follows changedProperties over a redacted previous value', async () => {
     const prev = { ...BASE, UserData: '***' };
-    await update(BASE, prev, { changedProperties: new Set(['Tags']) });
+    const { leftOutProperties } = await update(BASE, prev, { changedProperties: new Set(['Tags']) });
     expect(mutatingCalls()).toEqual([]);
+    expect(leftOutProperties).toContain('UserData');
 
     world.states = ['running', 'running', 'stopped', 'running'];
-    await update(BASE, prev, { changedProperties: new Set(['UserData']) });
+    const sent = await update(BASE, prev, { changedProperties: new Set(['UserData']) });
     expect(mutatingCalls().map((c) => c.name)).toContain('StopInstancesCommand');
+    expect(sent.leftOutProperties).not.toContain('UserData');
+  });
+
+  it('says that it left out the associations an update did not name (go-to-k/cdkd#9626)', async () => {
+    const withText = (value: string) => ({
+      ...BASE,
+      SsmAssociations: [
+        { DocumentName: 'd', AssociationParameters: [{ Key: 'k', Value: [`x ${value}`] }] },
+      ],
+    });
+    const before = withText('{{resolve:secretsmanager:s}}');
+    const { leftOutProperties } = await update(withText('hunter22'), before, {
+      changedProperties: new Set(['Tags']),
+    });
+    expect(leftOutProperties).toContain('SsmAssociations');
+    expect(mutatingCalls()).toEqual([]);
   });
 
   it('two state records redacted alike are no change (a rollback revert)', async () => {

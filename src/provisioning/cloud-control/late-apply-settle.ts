@@ -2,6 +2,8 @@
  * Writes can become visible after SUCCESS, making a revert sent meanwhile a no-op; poll until
  * stable, re-sending.
  */
+import { keysMissingFromIncompleteRead } from '../incomplete-cc-read.js';
+import { isRefusedBeforeSend, noteLiveReadEvidence } from './update-live-read.js';
 import { withoutKeptHeldBefore } from './elb-classic-held-before.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -13,9 +15,8 @@ import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifi
 import { FEATURE_GROUP_TYPE, showsFeatures } from './feature-group-second-call.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
-import { isRefusedBeforeSend } from './update-live-read.js';
 import { withoutDrainingTargets } from './lattice-draining-targets.js';
-import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
+import { holdsStandIn, sameUncutValue, showsDesired, showsRestored } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES, withListedTags } from './service-tag-types.js';
 import {
@@ -196,8 +197,9 @@ function showsSent(
     }
   }
   return (
-    sentListShown(resourceType, name, sent, live, previous, context) ??
-    showsDesired(sent, live[name])
+    showsRestored(name, live, context) ||
+    (sentListShown(resourceType, name, sent, live, previous, context) ??
+      showsDesired(sent, live[name]))
   );
 }
 
@@ -577,8 +579,24 @@ export async function confirmedUpdate(
     return result;
   };
   let confirmed = false;
+  const evidence = {
+    logicalId: ids.logicalId,
+    baseline: ids.context?.observedBeforeUpdate,
+    baselineFromCloudControl: true,
+    // A property the update empties proves nothing: the read after it may lack it.
+    properties: Object.fromEntries(
+      Object.entries(ids.previous ?? ids.desired).filter(([key]) => !holdsNothing(ids.desired[key]))
+    ),
+  };
+  noteLiveReadEvidence(ids.log, evidence);
   const read = async (listTags = ids.context?.unsettledProperties?.has('Tags')) => {
-    const read = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
+    const answer = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
+    // A property such an answer leaves out is neither removed nor refused.
+    const incomplete =
+      answer !== undefined &&
+      (await keysMissingFromIncompleteRead({ ...ids, physicalId: current }, answer, evidence))
+        .length > 0;
+    const read = incomplete ? undefined : answer;
     const model =
       read &&
       (await withoutDrainingTargets(ids.resourceType, read, {

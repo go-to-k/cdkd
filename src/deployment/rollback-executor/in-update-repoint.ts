@@ -16,7 +16,9 @@ import { replacementMarkerUnsaved } from '../deploy-engine/replacement/delete-ma
 import { canRecordSuperseded } from '../superseded-resources.js';
 import { keptCopyIdentity } from './replaced-survivor.js';
 import { replayReplaceHooks } from './replay-delete-marks.js';
-import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import { confirmGone, deleteHeldError, holdsAny, registryHolders } from './delete-gate.js';
+import { seedCreated } from './left-live-seed.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { RollbackExecutorContext } from './types.js';
 import { redactRollbackRecord } from './replay-secrets.js';
@@ -36,7 +38,7 @@ export interface ReplayInUpdateRepointInput {
   /** Applied to the re-pointed record as the step applies it to its own. */
   finish?: ((record: ResourceState) => ResourceState) | undefined;
   ctx: Pick<RollbackExecutorContext, 'deleteMarks' | 'providerRegistry' | 'region'>;
-  hooks: MovedIdCleanupQueue | undefined;
+  hooks: MovedIdCleanupQueue;
   afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
   secrets: RecordedSecretValues;
   stackName: string;
@@ -103,26 +105,78 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   });
   const retains = rollbackRetainsNewResource(current);
   const replaceHooks = replayReplaceHooks(marks, logicalId, input.onReplace);
+  const repoints = marks !== undefined || record !== undefined || retains;
   let createdFirst = false;
+  // The provider deletes the record's copy itself: the delete gate decides it first.
+  const refuseIfHeld = (copy?: ReplacementCopy): void => {
+    const target = {
+      kind: 'in-update-old' as const,
+      logicalId,
+      physicalId: current.physicalId,
+      resourceType: current.resourceType,
+      properties: current.properties,
+      provisionedBy: current.provisionedBy,
+      record: current,
+      ...(copy?.attributes !== undefined && { restored: { attributes: copy.attributes } }),
+    };
+    const holders = registryHolders(target, input.hooks);
+    if (holdsAny(holders)) throw deleteHeldError(target, holders);
+  };
   return {
     hooks: {
-      ...replaceHooks,
-      ...(retains && {
-        retainOldOnReplace: true,
-        beforeReplace: async (order: 'create-first' | 'delete-first', change?: ReplaceChange) => {
-          if (order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
-            throw retainedDeleteFirstRefusal(logicalId);
-          }
-          createdFirst = order === 'create-first';
-          await replaceHooks.beforeReplace?.(order);
-        },
-      }),
-      // With neither a marker, a superseded list nor a Retain refusal, the hook would do nothing.
-      ...((marks !== undefined || record !== undefined || retains) && {
-        beforeOldDelete: (copy: ReplacementCopy) => repoint.beforeOldDelete(copy),
-      }),
+      ...(retains && { retainOldOnReplace: true }),
+      beforeReplace: async (order: 'create-first' | 'delete-first', change?: ReplaceChange) => {
+        if (retains && order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
+          throw retainedDeleteFirstRefusal(logicalId);
+        }
+        // The record's copy may outlive the replacement: in the registry until AWS lets it go.
+        seedCreated(input.hooks, logicalId, current);
+        if (order === 'delete-first') refuseIfHeld();
+        createdFirst = order === 'create-first';
+        await replaceHooks.beforeReplace?.(order);
+      },
+      beforeOldDelete: async (copy: ReplacementCopy) => {
+        refuseIfHeld(copy);
+        if (repoints) await repoint.beforeOldDelete(copy);
+      },
     },
-    repoint: retains ? keepingRetained(repoint, logicalId, current, () => createdFirst) : repoint,
+    repoint: confirmingDelete(
+      retains
+        ? keepingRetained(repoint, logicalId, current, () => createdFirst, input.hooks)
+        : repoint,
+      logicalId,
+      current,
+      input.hooks
+    ),
+  };
+}
+
+/** A replacement the provider finished deleted the record's copy: its entry goes. */
+function confirmingDelete(
+  repoint: RevertRepoint,
+  logicalId: string,
+  current: ResourceState,
+  queue: MovedIdCleanupQueue
+): RevertRepoint {
+  const confirm = (result: RevertResult): RevertResult => {
+    if (
+      result?.wasReplaced === true &&
+      result.outcome !== 'partial' &&
+      result.oldRetained !== true &&
+      result.oldPhysicalIdLeftForCleanup !== true &&
+      result.physicalId !== current.physicalId
+    ) {
+      confirmGone(queue, logicalId, current);
+    }
+    return result;
+  };
+  return {
+    ...repoint,
+    settling: async (sent) => confirm(await repoint.settling(sent)),
+    around:
+      (send) =>
+      async (...args) =>
+        confirm(await repoint.around(send)(...args)),
   };
 }
 
@@ -141,7 +195,8 @@ function keepingRetained(
   repoint: InUpdateRepoint,
   logicalId: string,
   current: ResourceState,
-  createdFirst: () => boolean
+  createdFirst: () => boolean,
+  queue: MovedIdCleanupQueue
 ): RevertRepoint {
   // A delete-first replacement already deleted the record's resource: nothing is kept.
   const kept = async (result: RevertResult): Promise<RevertResult> => {
@@ -157,6 +212,7 @@ function keepingRetained(
     }
     await keepRetainedAccessKeys(current.resourceType, logicalId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(logicalId, current);
+    noteLeftLiveCopy(queue, logicalId, current, 'policy');
     return {
       ...result,
       outcome: 'partial',

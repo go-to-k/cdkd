@@ -27,6 +27,10 @@ const STAMPS = [
 
 /** Every other writer of `observedProperties`, and why it leaves the list. */
 const LEAVES: Readonly<Record<string, string>> = {
+  'src/deployment/read-current-state-context.ts':
+    'a sibling record handed to a read, never saved (go-to-k/cdkd#9645)',
+  'src/deployment/cross-stack-writers.ts':
+    'a record of another stack handed to a read, never saved (go-to-k/cdkd#9645)',
   'src/deployment/rollback-executor/prior-baseline.ts':
     'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',
   'src/cli/commands/drift/accept.ts':
@@ -41,6 +45,8 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/cli/commands/scrub/unpositioned.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/deploy-engine/noecho.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/secret-redaction/off-template-echo.ts': 'redacts the same bag; keys unchanged',
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts':
+    'hides an earlier secret in the same bag at persist (go-to-k/cdkd#9626); keys unchanged',
   'src/deployment/secret-redaction/redact-state/scrub-record.ts':
     'redacts the same bag at persist; keys unchanged',
   'src/deployment/sibling-redacted-baselines.ts':
@@ -64,6 +70,7 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/provisioning/unread-keys.ts':
     'called after the stamp: takes the keys the read could not get out of the bag and out of the list',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
+  'src/deployment/unsent-members.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#9714)',
   'src/deployment/rollback-executor/replay-masked-baseline.ts':
     'takes single keys of a read; relistTakenKeys lists the ones it drops and unlists the others (go-to-k/cdkd#9184)',
   'src/deployment/rollback-executor/revision-readers.ts':

@@ -1,3 +1,5 @@
+import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
+import { IncompleteReadError, type ReadCurrentStateContext } from '../../../src/types/resource.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
@@ -55,6 +57,7 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
   getAwsClients: vi.fn(),
 }));
 
+const mockLoadJournal = vi.fn<() => Promise<unknown>>(async () => null);
 const mockGetState =
   vi.fn<
     (
@@ -79,6 +82,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
+    loadRollbackJournal: mockLoadJournal,
     listStacks: mockListStacks,
     verifyBucketExists: mockVerifyBucketExists,
     saveState: mockSaveState,
@@ -160,6 +164,9 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
 
 import { createStateCommand } from '../../../src/cli/commands/state.js';
 import { getCurrentStackInstanceId } from '../../../src/provisioning/resource-name.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+guardReadRetryDelays.sleep = async () => {};
 
 function captureStdout(): { output: string[]; restore: () => void } {
   const output: string[] = [];
@@ -271,6 +278,70 @@ describe('cdkd state refresh-observed', () => {
   afterEach(() => {
     exitSpy.mockRestore();
     vi.clearAllMocks();
+  });
+
+  it('replaces a baseline taken while AWS was modifying the resource (go-to-k/cdkd#9606)', async () => {
+    const live = { ReplicationGroupId: 'rg', ReplicationGroupDescription: 'd', Engine: 'redis' };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Cache: {
+          ...makeResource({
+            physicalId: 'rg',
+            resourceType: 'AWS::ElastiCache::ReplicationGroup',
+            properties: { ReplicationGroupDescription: 'd' },
+            observedProperties: { ReplicationGroupId: 'rg' },
+          }),
+          provisionedBy: 'cc-api',
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: vi.fn(async () => live) });
+    await runRefresh(['TestStack']);
+    expect(mockSaveState.mock.calls[0]?.[2].resources['Cache']?.observedProperties).toEqual(live);
+  });
+
+  it.each([
+    ['a partial answer', { ReplicationGroupId: 'rg', Port: 6379 }],
+    ['a whole answer', { ReplicationGroupId: 'rg', ReplicationGroupDescription: 'd', Port: 6379 }],
+  ])('holds %s to the baseline only the journal of an unfinished deploy has (go-to-k/cdkd#9606)', async (name, answer) => {
+    const whole = { ReplicationGroupId: 'rg', ReplicationGroupDescription: 'd', Port: 6379 };
+    const bare: ResourceState = {
+      ...makeResource({
+        physicalId: 'rg',
+        resourceType: 'AWS::ElastiCache::ReplicationGroup',
+        properties: { ReplicationGroupDescription: 'd', Port: 6379 },
+      }),
+      provisionedBy: 'cc-api',
+    };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Cache: bare }));
+    mockLoadJournal.mockReset().mockResolvedValue({
+      segments: [
+        {
+          timestamp: 0,
+          operations: [
+            { logicalId: 'Cache', changeType: 'UPDATE', resourceType: bare.resourceType, physicalId: 'rg', previousState: { ...bare, observedProperties: whole }, properties: bare.properties },
+          ],
+        },
+      ],
+    });
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async (physicalId: string, logicalId: string, resourceType: string, properties: Record<string, unknown>, context: ReadCurrentStateContext) => {
+        const missing = await keysMissingFromIncompleteRead({ logicalId, physicalId, resourceType }, answer, {
+          baseline: context.driftBaseline,
+          baselineFromCloudControl: context.ccApiRead,
+          properties,
+        });
+        if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
+        return answer;
+      },
+    });
+    const partial = name === 'a partial answer';
+    await runRefresh(['TestStack']).catch(() => undefined);
+    expect(mockLoadJournal).toHaveBeenCalledTimes(partial ? 1 : 0);
+    const saved = mockSaveState.mock.calls[0]?.[2].resources['Cache']?.observedProperties;
+    expect(saved).toEqual(partial ? undefined : answer);
   });
 
   it('refuses when the lock is held (acquireLock resolves false)', async () => {
@@ -433,6 +504,39 @@ describe('cdkd state refresh-observed', () => {
     const savedState = mockSaveState.mock.calls[0]?.[2] as StackState;
     expect(savedState.resources['WithReader']?.observedProperties).toEqual({ BucketName: 'a' });
     expect(savedState.resources['NoReader']?.observedProperties).toBeUndefined();
+  });
+
+  it('retries a throttled read, and saves nothing the throttled attempt noted', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Good: makeResource({ physicalId: 'g', properties: { BucketName: 'g' } }),
+      })
+    );
+    let calls = 0;
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async (
+        _id: string,
+        _logicalId: string,
+        _type: string,
+        _properties: unknown,
+        context: ReadCurrentStateContext
+      ) => {
+        if (++calls === 1) {
+          context.unreadKeys?.add('BucketName');
+          throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+        }
+        return { BucketName: 'g' };
+      },
+    });
+
+    const { error } = await runRefresh(['TestStack']);
+
+    expect(error).toBeUndefined();
+    expect(calls).toBe(2);
+    const saved = (mockSaveState.mock.calls[0]?.[2] as StackState).resources['Good'];
+    expect(saved?.observedProperties).toEqual({ BucketName: 'g' });
+    expect(saved?.unreadKeysAtCapture).toBeUndefined();
   });
 
   it('does not abort when one resource\'s readCurrentState throws (per-resource error swallowed)', async () => {

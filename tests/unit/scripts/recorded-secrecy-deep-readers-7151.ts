@@ -20,6 +20,26 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/replay-props.ts#withUnsentReferences#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'the restored template value: a hit only picks which version the previous side of a revert is compared at, never a redaction decision (go-to-k/cdkd#9674)',
+  },
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#hasSecretText#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: whether a value has a place of a secret to look at; a wrong yes only looks at more',
+  },
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#maskPaths#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: the places of the masks in two redacted bags, compared so that a value less masked than the read is never taken',
+  },
+  'src/provisioning/db-cluster-member-baseline.ts#isUnresolved#mentionsMask(value)': {
+    count: 1,
+    why: 'a cluster value a member would be expected to hold (go-to-k/cdkd#9645); a wrong yes keeps the member\'s own recorded value',
+  },
+  'src/provisioning/db-cluster-member-baseline.ts#isUnresolved#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a cluster value a member would be expected to hold (go-to-k/cdkd#9645); a wrong yes keeps the member\'s own recorded value',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
@@ -43,6 +63,30 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   'src/cli/commands/drift/redaction.ts#masksAReference#valueMentionsDynamicReference(at)': {
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
+  },
+  'src/deployment/unsent-members.ts#entryNames#all.some(mentionsMask)': {
+    count: 1,
+    why: 'a masked text names no entry; a wrong yes leaves the list as the baseline had it (go-to-k/cdkd#9714)',
+  },
+  'src/deployment/unsent-members.ts#isSecret#mentionsMask(value)': {
+    count: 1,
+    why: 'a hidden member is unknown: the template value stands for it, or the read, for the redaction that follows; `secretBearingKey` reads the provenance (go-to-k/cdkd#9714)',
+  },
+  'src/deployment/unsent-members.ts#isSecret#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a member spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9714)',
+  },
+  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(memberOf(bag, key))': {
+    count: 1,
+    why: 'two redacted baselines are not mixed inside a property that holds a mask in either; a wrong yes keeps the older one whole (go-to-k/cdkd#9714)',
+  },
+  'src/deployment/unsent-tags.ts#isSecret#mentionsMask(valueOf(tag))': {
+    count: 1,
+    why: 'a hidden tag is unknown: the template value stands for it, or the read, for the redaction that follows (go-to-k/cdkd#9634)',
+  },
+  'src/deployment/unsent-tags.ts#isSecret#valueMentionsDynamicReference(valueOf(tag))': {
+    count: 1,
+    why: 'a tag spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9634)',
   },
   'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask(text)': {
     count: 1,
@@ -124,6 +168,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#7435: a hit REFUSES a document holding a `{{resolve:` reference, which IAM would store verbatim; refusing more is the safe side",
   },
+  "src/analyzer/diff-calculator/redaction-masks.ts#maskUnchangedOutputReads#holdsMaskLeaf(current[key])": {
+    count: 1,
+    why: "only a property holding the marker is settled, and only where the recorded texts prove it unmoved; a miss leaves it compared as resolved",
+  },
   "src/analyzer/diff-calculator/redaction-masks.ts#maskUnmovedRedactionMasks#holdsMaskLeaf(current[key])": {
     count: 1,
     why: "copies the record's literal mask positions onto the desired side to hide a non-change: a wider `masked` would hide real changes on plaintext keys, and masks no output",
@@ -191,6 +239,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/cli/commands/drift/redaction.ts#partitionMarkedMaskChanges#holdsMaskLeaf(change.stateValue)": {
     count: 1,
     why: "BOTH: reads the record's `noEchoLeaves` and `observedMaskedLeaves` coordinates already; the text narrows the split to changes whose state side is the mask, and the rest are still redacted",
+  },
+  "src/cli/commands/drift/redaction.ts#isReadAsRecorded#holdsMaskLeaf(recorded)": {
+    count: 1,
+    why: "the coordinates already place the change at or below an entry; without a mask there the values are compared as any other",
+  },
+  "src/cli/commands/drift/redaction.ts#shapeOf#isMaskLeaf(value)": {
+    count: 1,
+    why: "a mask stands for any one value of the read, and any other recorded text for none, so a public text beside it is still compared; the shape is never printed or stored",
+  },
+  "src/cli/commands/drift/redaction.ts#partitionMarkedMaskChanges#isMaskLeaf(change.stateValue)": {
+    count: 1,
+    why: "the coordinates already place the change at or below an entry; the text only says whether the recorded side has a shape to compare, and either way the values stay redacted",
   },
   "src/cli/commands/drift/redaction.ts#partitionUncertifiedBaselineChanges#holdsMaskLeaf(change.stateValue)": {
     count: 1,
@@ -364,6 +424,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 2,
     why: "a hit swaps in the held live read or reports a redacted read, which refuses; a NoEcho-named attribute is still masked by `noEchoAttributeNames`, so a wider `masked` only refuses more",
   },
+  'src/deployment/intrinsic-resolver/getatt/text-attributes.ts#jsonText#carriesSecretMask(value)': {
+    count: 1,
+    why: 'only picks the shape: a masked value stays an object, so the whole-leaf mask checks still find it',
+  },
   "src/deployment/intrinsic-resolver/ref-values.ts#glueTableRefFromPhysicalId#carriesSecretMask(anchor)": {
     count: 1,
     why: "a masked anchor serves the mask; a clear anchor only slices the physical id, so the output is an id segment, never the anchor's text",
@@ -404,9 +468,25 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "a NoEcho-served parameter is persisted as the mask, which this sees; key-level provenance names only `Parameters` whole and would taint every output; a legacy row has no provenance",
   },
-  "src/deployment/masked-baseline-recapture.ts#overlay#isMaskLeaf(fresh)": {
+  "src/deployment/nested-output-spelling.ts#boundText#holdsMaskLeaf(value)": {
     count: 1,
-    why: "the live readback redacted for this pass, not a record: the check only keeps the mask out of the admissible-reference replacement",
+    why: "a masked parameter leaves the output that reads it unproven, so that output stays masked: a wider `masked` would only prove fewer",
+  },
+  "src/deployment/nested-output-spelling.ts#readsNoSecret#mentionsDynamicReference(node)": {
+    count: 1,
+    why: "reads the child's template, not a record: a value that names a reference is not public text, and the output that reads it stays masked",
+  },
+  "src/deployment/masked-baseline-recapture.ts#isWhollyMasked#isMaskLeaf(value)": {
+    count: 1,
+    why: "the healed readback, not a record: a hit keeps the baseline's own mask instead of taking a value that shows nothing but masks",
+  },
+  "src/deployment/masked-baseline-recapture.ts#recaptureMaskedBaseline#isMaskLeaf(now)": {
+    count: 1,
+    why: "picks the property names a warning lists, after the new baseline is built: a hit leaves out a place that is still masked, and no value is printed",
+  },
+  "src/deployment/secret-redaction/list-content-pairing.ts#collectReferenceValues#mentionsMask(live)": {
+    count: 1,
+    why: "the live readback, not a record: a text that shows the mask is no secret value to look for in the copies, and taking it would mask every mask-like text",
   },
   "src/deployment/masked-baseline-recapture.ts#overlay#isMaskLeaf(old)": {
     count: 1,
@@ -653,6 +733,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
   },
+  "src/provisioning/cc-required-member-retry.ts#withDeclaredProperties#mentionsMask(declared[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9628: a hit only stops the one re-send of the declared value, so the refusal stands; it never unmasks, stores or prints a value",
+  },
+  "src/provisioning/cc-required-member-retry.ts#withDeclaredProperties#valueMentionsDynamicReference(declared[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9628: a hit only stops the one re-send of the declared value, so the refusal stands; it never unmasks, stores or prints a value",
+  },
   "src/provisioning/cloud-control/unapplied-update.ts#holdsStandIn#mentionsMaskedIdSegment(value)": {
     count: 1,
     why: "a hit skips the silent no-op check for the key; the warning and the error name keys only",
@@ -816,5 +904,9 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/deployment/nested-outside-reads.ts#holdsMovableReference#countDynamicReferenceOpenings(text, 'ssm-secure')": {
     count: 1,
     why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
+  },
+  'src/deployment/rollback-executor/replay-failed-undo.ts#undoScope#mentionsMask(journaled[key])': {
+    count: 1,
+    why: 'equal masks cannot show that the value stayed the same, so the refusal stands; a plaintext value is compared as it is',
   },
 };

@@ -89,6 +89,8 @@ export class ReplacementRunState {
   updateWasReplaced = new Map<string, boolean>();
 
   oldIdLeftForCleanup = new Set<string>();
+  /** Of `oldIdLeftForCleanup`: those whose old id was sent its `Delete`. */
+  oldIdDeleteSent = new Set<string>();
 
   inPlaceCreateOnlyPaths = new Map<string, ReadonlyArray<readonly string[]> | 'all'>();
 
@@ -220,7 +222,12 @@ export class ReplacementRunState {
   noteOldDeleted(logicalId: string, result: void | ResourceDeleteResult): boolean {
     const gone = !deleteHandedOver(result);
     (gone ? this.oldDeletedBeforeCreate : this.retainedOldOnReplacement).add(logicalId);
-    if (!gone) this.deleteMarking.settle(logicalId);
+    if (!gone) {
+      this.deleteMarking.settle(logicalId);
+      if (this.replacementAttempts.has(logicalId)) {
+        this.replacementAttempts.set(logicalId, 'old-untouched');
+      }
+    }
     return gone;
   }
 

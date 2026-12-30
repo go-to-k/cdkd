@@ -71,13 +71,13 @@ export interface ResourceState {
 
   /**
    * Keys an in-place SDK update removed but the read right after still showed; `drift --revert`
-   * refuses one AWS no longer holds. Key names only.
+   * refuses one AWS no longer holds, else removes it again where that is safe. Key names only.
    */
   sdkRemovalShownKeys?: string[];
 
   /**
    * Changed or added keys whose read right after the write did not show the sent value; read via
-   * `sentUnshownKeysOf`. `drift --revert` refuses one and marks it unsettled. Key names only.
+   * `sentUnshownKeysOf`. Revert refuses a key still unconfirmed by the saved read. Key names only.
    */
   sentUnshownKeys?: string[];
 
@@ -170,10 +170,16 @@ export interface ResourceState {
   noEchoExactEchoLeaves?: string[][] | undefined;
 
   /**
-   * Nested-stack attribute keys (never values) holding a secret-derived child name; used only to
-   * mask logs.
+   * Nested-stack attribute keys (never values) holding a secret-derived child name: masks
+   * logs, and keeps the output out of `wholeReferenceOutputs`.
    */
   secretNamedAttributes?: string[] | undefined;
+
+  /**
+   * On a nested-stack row: the `Outputs.<Key>` whose text holds secrets as their whole references,
+   * checked against the child's template when the row was saved.
+   */
+  wholeReferenceOutputs?: string[];
 
   /**
    * Attributes the provider declared NoEcho; source from the declaration, not from which hold

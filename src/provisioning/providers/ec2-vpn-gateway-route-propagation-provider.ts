@@ -20,7 +20,8 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
-import { membersHeldBySurvivors } from '../surviving-holders.js';
+import { holderShown, memberHeldElsewhere, membersHeldBySurvivors } from '../surviving-holders.js';
+import { inMemberTurn } from '../member-turn.js';
 import {
   recordNamesAnother,
   SKIPPED_OTHER_COPY_REMEDY,
@@ -146,11 +147,17 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
         throwIfDeadlineExpired();
         if (watch?.isInterrupted()) throw watch.onInterrupted();
         try {
-          await this.ec2Client.send(
-            new EnableVgwRoutePropagationCommand({
-              GatewayId: gatewayId,
-              RouteTableId: routeTableId,
-            })
+          await inMemberTurn(
+            TYPE,
+            propagationKey(gatewayId, routeTableId),
+            () =>
+              this.ec2Client.send(
+                new EnableVgwRoutePropagationCommand({
+                  GatewayId: gatewayId,
+                  RouteTableId: routeTableId,
+                })
+              ),
+            logicalId
           );
           return;
         } catch (error) {
@@ -317,7 +324,14 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
       }
       for (const routeTableId of disables) {
         throwIfDeadlineExpired();
-        await this.disable(disableGateway, routeTableId);
+        const member = propagationKey(disableGateway, routeTableId);
+        await inMemberTurn(resourceType, member, async () => {
+          const holder = memberHeldElsewhere(resourceType, logicalId, member, declaredPropagations);
+          if (holder === undefined) return this.disable(disableGateway, routeTableId);
+          this.logger.info(
+            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holderShown(holder)} also propagates the gateway to ${routeTableId}, so it was left in place`
+          );
+        });
       }
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
@@ -370,20 +384,16 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     this.logger.debug(safeMsg`Deleting VPNGatewayRoutePropagation ${logicalId}`);
     // Enable is idempotent, so two records can share one propagation; never disable one a
     // surviving record names.
-    const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
-      const gateway = record.properties?.['VpnGatewayId'];
-      if (typeof gateway !== 'string') return [];
-      return (readRouteTableIds(record.properties?.['RouteTableIds']) ?? []).map((table) =>
-        propagationKey(gateway, table)
-      );
-    });
+    const held = membersHeldBySurvivors(resourceType, logicalId, (record) =>
+      declaredPropagations(record.properties ?? {})
+    );
     let disabledAny = false;
     try {
       for (const routeTableId of routeTableIds) {
         const holder = held.get(propagationKey(gatewayId, routeTableId));
         if (holder !== undefined) {
           this.logger.info(
-            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holder} of this stack also propagates the gateway to ${routeTableId}, so it was left in place`
+            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holderShown(holder)} also propagates the gateway to ${routeTableId}, so it was left in place`
           );
           continue;
         }
@@ -475,6 +485,14 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
       RouteTableIds: await this.propagatingTables(gatewayId, recorded),
     };
   }
+}
+
+function declaredPropagations(properties: Record<string, unknown>): string[] {
+  const gateway = properties['VpnGatewayId'];
+  if (typeof gateway !== 'string') return [];
+  return (readRouteTableIds(properties['RouteTableIds']) ?? []).map((table) =>
+    propagationKey(gateway, table)
+  );
 }
 
 function propagationKey(gatewayId: string, routeTableId: string): string {

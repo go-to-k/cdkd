@@ -492,7 +492,7 @@ echo "    OK: no drift after drift --revert"
 echo "==> Phase 8: the memory of a function with a NoEcho value changed outside cdkd and accepted, then a failed deploy that updates only its timeout"
 aws lambda update-function-configuration --function-name "${FUNCTION_NAME}" --memory-size 192 --region "${REGION}" >/dev/null
 aws lambda wait function-updated-v2 --function-name "${FUNCTION_NAME}" --region "${REGION}"
-node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
 expect_eq "Phase 8: the accepted memory is the baseline" "$(function_field 'r.observedProperties?.MemorySize')" "192"
 set +e
 ROLLBACK_BASELINE_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \

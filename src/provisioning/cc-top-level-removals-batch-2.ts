@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006) */
-import { refused16 } from './cc-top-level-removals-batch-16.js';
+import { RESET_9678, refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
@@ -639,6 +639,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::SES::ConfigurationSet',
     {
       ArchivingOptions: RESET,
+      ContactListOptions: RESET_9678,
       DeliveryOptions: RESET,
       ReputationOptions: RESET,
       SendingOptions: RESET,

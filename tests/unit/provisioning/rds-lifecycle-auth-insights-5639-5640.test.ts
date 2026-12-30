@@ -357,7 +357,7 @@ describe('RDSProvider EngineLifecycleSupport / MasterUserAuthenticationType / Da
       );
 
       it('drift --revert restores the recorded value', async () => {
-        arm();
+        arm({ live: { EngineLifecycleSupport: DISABLED } });
         await update(
           { EngineLifecycleSupport: DISABLED },
           { EngineLifecycleSupport: ENABLED },

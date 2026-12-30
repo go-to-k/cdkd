@@ -23,6 +23,7 @@ export const EXPORT_NAME_SCOPE: LiveScopePolicy = {
   'public-proofs': 'withhold',
   'secret-consumption': 'withhold',
   'leaf-resolutions': 'withhold',
+  'cross-stack-reads': 'withhold',
 };
 
 export function handleOutputResolutionFailure(

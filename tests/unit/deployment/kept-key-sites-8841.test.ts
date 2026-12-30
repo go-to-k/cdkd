@@ -72,6 +72,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-failed-skips.ts': 1,
   'src/deployment/rollback-executor/replay-failed.ts': 1,
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
+  'src/deployment/rollback-executor/replay-moved-id-readopt.ts': 1,
   'src/deployment/rollback-executor/plan/new-copy-readers.ts': 3,
   'src/deployment/rollback-executor/replay-reverse-replacement.ts': 5,
   'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts': 1,
@@ -80,6 +81,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-revert.ts': 5,
   'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-records-scope.ts': 5,
+  'src/deployment/superseded-resources.ts': 1,
   'src/provisioning/providers/acm-certificate/update.ts': 1,
   'src/provisioning/providers/apigateway-provider.ts': 1,
   'src/provisioning/providers/apigateway/resource-deployment.ts': 2,
@@ -90,6 +92,7 @@ const DECISIONS: Record<string, number> = {
   'src/provisioning/providers/iam-managed-policy/update.ts': 1,
   'src/provisioning/providers/iam-role/update.ts': 1,
   'src/provisioning/providers/pipes/key-referent-detach.ts': 1,
+  'src/provisioning/providers/route53/record-holder.ts': 1,
   'src/provisioning/providers/route53/record-set.ts': 1,
   'src/provisioning/providers/sns-subscription-provider.ts': 2,
   'src/state/kept-access-keys.ts': 1,
@@ -114,6 +117,8 @@ const REVIEWED: Record<string, string> = {
   'src/cli/commands/import/deployed-only.ts': 'import planning; records nothing it drops',
   'src/deployment/cc-create-keys.ts': 'Cloud Control create index; no record dropped',
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 'display only',
+  'src/deployment/superseded-resources.ts':
+    'a kept holder of another type drops the old copy, never a key: a key id is no other type',
   'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts':
     'a kept record is never read: only a record AWS reports gone is dropped',
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 'plan refusals only',
@@ -152,6 +157,8 @@ const REVIEWED: Record<string, string> = {
     'hands the policy to deleteMarkedRecreate, which keeps the made key',
   'src/deployment/rollback-executor/replay-failed-skips.ts':
     'message wording for an EIP / KMS alias record; decides no keep or drop',
+  'src/deployment/rollback-executor/replay-moved-id-readopt.ts':
+    'reads whether a custom resource copy was kept; the cleanup decides',
   'src/deployment/rollback-executor/plan/new-copy-readers.ts':
     'a pure verdict: a retained new copy is neither held nor listed; the replay acts on it',
   'src/deployment/rollback-executor/replay-reverse-replacement.ts':
@@ -170,6 +177,7 @@ const REVIEWED: Record<string, string> = {
   'src/provisioning/providers/iam-managed-policy/update.ts':
     'skips its old delete; the caller keeps the key',
   'src/provisioning/providers/iam-role/update.ts': 'skips its old delete; the caller keeps the key',
+  'src/provisioning/providers/route53/record-holder.ts': 'who holds a record name only',
   'src/provisioning/providers/route53/record-set.ts':
     'skips its old record DELETE; the caller keeps the key',
   'src/provisioning/providers/sns-subscription-provider.ts':

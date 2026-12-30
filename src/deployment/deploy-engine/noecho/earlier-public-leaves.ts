@@ -17,7 +17,8 @@ import type { NoEchoDeps } from '../noecho.js';
 export function noEchoParameterTextsOf(
   template: CloudFormationTemplate,
   values: Readonly<Record<string, unknown>>,
-  names: ReadonlySet<string>
+  names: ReadonlySet<string>,
+  numberText: ReadonlyMap<string, string>
 ): Set<string> {
   const texts = new Set<string>();
   const add = (leaf: unknown, delimiters: ReadonlySet<string>): void => {
@@ -46,6 +47,7 @@ export function noEchoParameterTextsOf(
       // A list joins as one text first, so a split can cut across two elements.
       add(value.map((element: unknown) => String(element)).join(','), delimiters);
     } else add(value, delimiters);
+    add(numberText.get(name), delimiters);
   }
   return texts;
 }

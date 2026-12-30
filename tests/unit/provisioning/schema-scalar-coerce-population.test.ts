@@ -20,6 +20,8 @@ import {
 
 type Leaf = 's' | 'i' | 'n' | 'b';
 const ITEMS = '[]';
+/** A map's values: the bags below use the marker itself as the key, which a user's map may hold. */
+const FREE = '{}';
 
 function* leavesOf(
   tree: ScalarTypeTree,
@@ -78,6 +80,7 @@ describe('every shipped scalar path converts and refuses as CloudFormation does'
     let converted = 0;
     let refused = 0;
     let arrayPaths = 0;
+    let mapPaths = 0;
     const failures: string[] = [];
     for (const type of types) {
       const tree = JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as ScalarTypeTree;
@@ -93,7 +96,12 @@ describe('every shipped scalar path converts and refuses as CloudFormation does'
         } else converted++;
         const [bad, found] = REFUSES[kind];
         const no = await coerceSchemaScalars(type, bagAt(steps, bad), { tree });
-        if (
+        if (steps.includes(FREE)) {
+          mapPaths++;
+          if (no.refusals.length || JSON.stringify(no.properties) !== JSON.stringify(bagAt(steps, bad))) {
+            failures.push(`${type} ${displayPath(steps)}: refused inside a map`);
+          }
+        } else if (
           no.refusals.length !== 1 ||
           no.refusals[0]!.path !== displayPath(steps) ||
           no.refusals[0]!.found !== found
@@ -105,7 +113,8 @@ describe('every shipped scalar path converts and refuses as CloudFormation does'
     }
     expect(failures).toEqual([]);
     expect(converted).toBeGreaterThan(40_000);
-    expect(refused).toBe(converted);
+    expect(refused + mapPaths).toBe(converted);
+    expect(mapPaths).toBeGreaterThan(900);
     expect(arrayPaths).toBeGreaterThan(5_000);
   });
 

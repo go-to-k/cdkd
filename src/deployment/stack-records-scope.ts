@@ -3,23 +3,47 @@ import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 export interface StackRecordsView {
+  /** Set on a view that also counts other stacks: this stack's records alone. */
+  readonly own?: StackRecordsView;
+  readonly stackName?: string;
+  /** A rollback: the stacks end with the records they started from. */
+  readonly replaying?: true;
+  readonly destroying?: true;
   readonly ccCreateKeys?: CcCreateKeys;
-  /** Only the current create-first call may match this unsettled holder. */
+  /**
+   * The old record of the replacement in progress. Only its create-first call, or the delete that
+   * reverses it, may match this holder.
+   */
   readonly replacing?: readonly [string, ResourceState];
   readonly live: () => Iterable<readonly [string, ResourceState]>;
   /** Unlike live(), includes a record whose own update is still running. */
   readonly recorded?: () => Iterable<readonly [string, ResourceState]>;
+  /** The records as the deploy found them. */
+  readonly previous?: () => Iterable<readonly [string, ResourceState]>;
   /**
    * Excludes records this operation is concurrently deleting, or two deletes of a shared rule
    * would each leave it to the other.
    */
   readonly survivors: () => Iterable<readonly [string, ResourceState]>;
   readonly inFlight?: () => Iterable<InFlightWrite>;
-  readonly waiting?: Set<string>;
+  /** What the other stacks of the nested tree are writing, as their records will be. */
+  readonly writing?: () => Iterable<readonly [string, StackWrite]>;
+  /** In a rollback, the other stacks' records that the rollback deletes or reverts. */
+  readonly undoneElsewhere?: () => Iterable<readonly [string, ResourceState]>;
+  /** In a rollback, the objects whose delete left them to another record of the nested tree. */
+  readonly leftByRollback?: Set<string>;
+  /** Another stack's record as this deploy found it; `undefined` when that stack does not run. */
+  readonly foundBefore?: (holder: string) => { readonly record?: ResourceState } | undefined;
+  /** Each waiting write and the one it waits for. */
+  readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;
   readonly runKey?: object;
   readonly journaledWrites?: () => Iterable<JournaledWrite>;
   readonly retainedLeaving?: (logicalId: string) => boolean;
+  /** A rollback leaves this record's resource in AWS, so it must not write over it. */
+  readonly keptByReplay?: (logicalId: string) => boolean;
+  /** A rollback puts this record's earlier values back in place, Retain or not. */
+  readonly revertedByReplay?: (logicalId: string) => boolean;
   readonly removing?: () => Iterable<readonly [string, ResourceState]>;
   readonly recordMovedId?: (
     logicalId: string,
@@ -166,6 +190,13 @@ export function verifiedIdentityCache(
   return cache;
 }
 
+export interface StackWrite {
+  readonly before?: ResourceState;
+  readonly resourceType: string;
+  /** `undefined` while the new values are not known. */
+  readonly properties?: Record<string, unknown>;
+}
+
 export interface InFlightWrite {
   readonly logicalId: string;
   readonly resourceType: string;
@@ -175,8 +206,8 @@ export interface InFlightWrite {
 }
 
 /**
- * The waiting check and mark must stay one synchronous step, or two twin writes can wait on each
- * other forever.
+ * `undefined` when the sibling waits, through any chain, for this write. That check and the mark
+ * must stay one synchronous step, or the writes of a cycle wait on each other forever.
  */
 export async function awaitInFlightSibling(
   view: StackRecordsView,
@@ -184,8 +215,11 @@ export async function awaitInFlightSibling(
   sibling: InFlightWrite
 ): Promise<boolean | undefined> {
   const waiting = view.waiting;
-  if (waiting === undefined || waiting.has(sibling.logicalId)) return undefined;
-  waiting.add(self);
+  if (waiting === undefined) return undefined;
+  for (let at: string | undefined = sibling.logicalId; at !== undefined; at = waiting.get(at)) {
+    if (at === self) return undefined;
+  }
+  waiting.set(self, sibling.logicalId);
   try {
     return await sibling.settled;
   } finally {
@@ -203,6 +237,12 @@ export function getStackRecords(): StackRecordsView | undefined {
   return stackRecordsStore.getStore();
 }
 
+/** For a step that changes other resources: only this stack's are its own to change. */
+export function withOwnStackRecords<T>(fn: () => T): T {
+  const view = getStackRecords();
+  return view?.own === undefined ? fn() : withStackRecords(view.own, fn);
+}
+
 /** Leave live() and survivors() alone: the in-flight record must not count as a settled sibling. */
 export function withReplacementHolder<T>(
   logicalId: string,
@@ -213,6 +253,12 @@ export function withReplacementHolder<T>(
   const view = getStackRecords();
   if (!view || old?.resourceType !== resourceType) return create();
   return withStackRecords({ ...view, replacing: [logicalId, old] }, create);
+}
+
+/** For the delete of a replacement's new copy: the old record, about to be adopted again. */
+export function withReadoptedRecord<T>(logicalId: string, old: ResourceState, remove: () => T): T {
+  const view = getStackRecords();
+  return view ? withStackRecords({ ...view, replacing: [logicalId, old] }, remove) : remove();
 }
 
 /**
@@ -229,14 +275,16 @@ export function deployStackRecordsView(
   pendingObservedKeyDropped?: (logicalId: string, key: string) => void,
   deletedBeforeCreate?: ReadonlySet<string>,
   history?: CcCreateHistory,
-  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1]
+  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1],
+  stackName?: string
 ): StackRecordsView {
   const settled = (): Array<[string, ResourceState]> =>
     Object.entries(records).filter(([lid]) => !unsettled(lid));
   const ccCreateKeys = new CcCreateKeys(records, deletedBeforeCreate, history, before);
   return {
+    ...(stackName !== undefined && { stackName }),
     ccCreateKeys,
-    ...(inFlight && { inFlight, waiting: new Set<string>() }),
+    ...(inFlight && { inFlight, waiting: new Map<string, string>() }),
     ...(writtenFresh && { writtenFreshThisRun: writtenFresh }),
     // Own runKey, not the bag: the auto-rollback replays over the same bag and must re-read
     // identities.
@@ -246,6 +294,7 @@ export function deployStackRecordsView(
     recordObservedEntriesDropped: observedEntriesDropper(records, pendingObservedEntriesDropped),
     live: settled,
     recorded: () => Object.entries(records),
+    previous: () => Object.entries(before),
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
       Object.hasOwn(before, lid) &&
@@ -264,7 +313,11 @@ export function deployStackRecordsView(
 }
 
 export function destroyStackRecordsView(records: Record<string, ResourceState>): StackRecordsView {
+  // Bound around the delete of a nested stack: a rollback destroys the one it had created.
+  const replaying = getStackRecords()?.replaying;
   return {
+    destroying: true,
+    ...(replaying === true && { replaying }),
     runKey: records,
     live: () => Object.entries(records),
     survivors: () =>
@@ -278,8 +331,11 @@ export function replayStackRecordsView(
   failedOps: ReadonlyArray<{
     resourceType: string;
     logicalId?: string;
+    changeType?: string;
     oldDeletedBeforeCreate?: boolean | undefined;
-    previousState?: Pick<ResourceState, 'resourceType'> | undefined;
+    previousState?:
+      | (Pick<ResourceState, 'resourceType'> & Partial<Pick<ResourceState, 'physicalId'>>)
+      | undefined;
     physicalId?: string | undefined;
     attemptedProperties?: Record<string, unknown> | undefined;
     physicalIdRecoveredFromError?: boolean | undefined;
@@ -291,6 +347,21 @@ export function replayStackRecordsView(
   const kept = Object.entries(records).filter(
     ([lid, record]) => record.deletionPolicy === 'Retain' || orphanLogicalIds.has(lid)
   );
+  const replaced = (op: {
+    physicalId?: string | undefined;
+    wasReplaced?: boolean | undefined;
+    previousState?: { physicalId?: string } | undefined;
+  }): boolean =>
+    // The engine's own replacement leaves wasReplaced unset.
+    op.wasReplaced ?? (op.previousState?.physicalId ?? op.physicalId) !== op.physicalId;
+  const updatedInPlace = (lid: string): boolean => {
+    const own = [
+      ...failedOps,
+      ...(history?.completedOps ?? []),
+      ...(history?.segments ?? []).flatMap((s) => [...s.operations, ...(s.failedOperations ?? [])]),
+    ].filter((op) => op.logicalId === lid);
+    return own.length > 0 && own.every((op) => op.changeType === 'UPDATE' && !replaced(op));
+  };
   const deleted = new Set<string>();
   for (const op of failedOps) {
     if (!op.oldDeletedBeforeCreate || op.logicalId === undefined) continue;
@@ -310,12 +381,15 @@ export function replayStackRecordsView(
     kept
   );
   return {
+    replaying: true,
     ccCreateKeys,
     runKey: records,
     recordMovedId: movedIdWriter(records, ccCreateKeys),
     recordObservedDropped: observedDropper(records),
     recordObservedEntriesDropped: observedEntriesDropper(records),
     live: () => Object.entries(records),
+    keptByReplay: (lid) => kept.some(([held]) => held === lid),
+    revertedByReplay: (lid) => !orphanLogicalIds.has(lid) && updatedInPlace(lid),
     survivors: () => [
       ...Object.entries(records),
       ...kept.filter(([lid]) => !Object.hasOwn(records, lid)),

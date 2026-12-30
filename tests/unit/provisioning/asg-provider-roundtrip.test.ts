@@ -790,7 +790,7 @@ describe('ASGProvider readCurrentState', () => {
     expect(state?.['DeletionProtection']).toBe('none');
     expect(state?.['LoadBalancerNames']).toEqual([]);
     expect(state?.['TargetGroupARNs']).toEqual([]);
-    expect(state?.['Tags']).toEqual([{ Key: 'env', Value: 'dev' }]);
+    expect(state?.['Tags']).toEqual([{ Key: 'env', Value: 'dev', PropagateAtLaunch: true }]);
   });
 
   it('strips all elbv2 / elb entries from TrafficSources regardless of TG/LB membership', async () => {

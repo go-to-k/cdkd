@@ -1,3 +1,6 @@
+import { updateCaptureContext } from './update-in-place/capture-context.js';
+import { updateLeavingSharedIds } from '../same-id-holder.js';
+import { ccBaselineOf } from '../complete-live-read.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { dropMarksOfMissingResource } from './execute/own-update-marks.js';
@@ -87,6 +90,8 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { buildResolverContext, maskedInputSources } from './resolver-context.js';
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from './noecho-macs.js';
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
+import { secretPropertiesOf } from '../secret-redaction/recorded-secrecy.js';
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { retainedDeleteFirstRefusal } from './replacement/in-update-repoint.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -304,11 +309,13 @@ export async function updateInPlace(
     physicalId: currentResource.physicalId,
     resourceType,
     recordedProperties: currentResource.properties ?? {},
+    ccBaseline: ccBaselineOf(currentResource),
   };
+  const sentByFailedUpdates = engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [];
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
     names: unsettled,
-    sent: engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [],
+    sent: sentByFailedUpdates,
     previous: previousForUpdate,
     desired: updateProps,
     attemptedItems: unsettledItems,
@@ -380,6 +387,7 @@ export async function updateInPlace(
     customResourceStackId: currentResource.customResourceStackId,
     provisionedBy: updateDecision.provisionedBy,
   });
+  const tagSends: TagSend[] = [];
   try {
     result = await engine.withRetry(
       () => {
@@ -409,7 +417,7 @@ export async function updateInPlace(
           warn: (message: string) => engine.logger.warn(message),
         };
         const send = (previousSide: Record<string, unknown>) =>
-          updateProvider.update(
+          updateLeavingSharedIds(updateProvider).update(
             logicalId,
             currentResource.physicalId,
             resourceType,
@@ -465,8 +473,10 @@ export async function updateInPlace(
               ...sinks,
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource),
+              recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
+              ...(sentByFailedUpdates.length > 0 && { sentByFailedUpdates }),
               ...(unchangedWriteOnlySecrets !== undefined && {
                 unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
               }),
@@ -476,7 +486,9 @@ export async function updateInPlace(
           );
         return repoint.settling(
           withCurrentResourceSecrets(updateSecrets, () =>
-            withAcceptedWrites(accepted.note, () => undoSent(undo, send))
+            withAcceptedWrites(accepted.note, () =>
+              collectingTagSends(tagSends, () => undoSent(undo, send))
+            )
           )
         );
       },
@@ -847,17 +859,14 @@ export async function updateInPlace(
       {
         ...updateCaptureSiblings,
         afterOwnWrite: true,
-        ...(currentResource.properties !== undefined &&
-          result.physicalId === currentResource.physicalId && {
-            previousProperties: currentResource.properties,
-          }),
-        ...(currentResource.observedProperties !== undefined && {
-          previousBaseline: currentResource.observedProperties,
+        ...updateCaptureContext(currentResource, {
+          physicalId: result.physicalId,
+          provisionedBy: resultProvisionedBy,
         }),
       },
       updateSecrets,
       undefined,
-      ownWriteSentOf(result, currentResource)
+      ownWriteSentOf(result, currentResource, tagSends)
     );
   }
 

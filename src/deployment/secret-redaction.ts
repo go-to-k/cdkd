@@ -98,6 +98,7 @@ export {
   freshNoEchoLeafPositions,
   recordRecoverableMaskedOutput,
   recoverMaskedOutput,
+  heldMaskedOutput,
   clearRecoverableMaskedOutputs,
 } from './secret-redaction/fresh-noecho.js';
 export {
@@ -177,6 +178,7 @@ export {
   noEchoParameterNodesAt,
   recordedNoEchoValuesOf,
   maskWholeValue,
+  echoesNoEchoLeaf,
   valueAtCoordinate,
   maskAtCoordinates,
   maskHeldTexts,

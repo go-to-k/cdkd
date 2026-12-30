@@ -73,6 +73,7 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/deploy-flow.ts#doDeployWithPrefetch#engine.withParentInfo(conditionVerdicts ? { ...newState, conditionVerdicts } : newState)`]:
     { kind: 'redacted', count: 1 },
   [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#engine.withParentInfo(refreshedState)`]: { kind: 'redacted', count: 1 },
+  [`${ENGINE}/deploy-flow/no-change.ts#stampJournal#engine.withParentInfo(stamped)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute.ts#executeDeploymentBody#engine.withParentInfo(preRollbackState)`]: { kind: 'redacted', count: 1 },
   [`${ENGINE}/execute.ts#savePartialState#engine.withParentInfo(partialState)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute.ts#persistStateAfterOutputFailure#engine.withParentInfo(buildState())`]: { kind: 'redacted', count: 2 },
@@ -84,7 +85,7 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/rollback/journal-write.ts#writeRollbackJournalSegment#segment`]: {
     kind: 'scrubbed',
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
-    count: 2,
+    count: 1,
   },
   [`${ENGINE}/rollback/journal-write.ts#replaceForceQuitSegmentFailedOperations#redactOperationsForJournal(deps, failedOperations)`]: {
     kind: 'scrubbed',
@@ -101,6 +102,11 @@ const SITES: Record<string, Site> = {
   ['src/deployment/rollback-executor/reversal-stamp.ts#journalReversalStamp#<callback:1cd62c84c2>']: {
     kind: 'carry',
     why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named",
+    count: 1,
+  },
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:79e7f71279>']: {
+    kind: 'carry',
+    why: 'rewrites an operation already journaled: sets copyDeleted, a literal true',
     count: 1,
   },
   ['src/deployment/rollback-executor/recreate-stamp.ts#writeStamps#<callback:f0abb05987>']: {
@@ -182,7 +188,7 @@ const SITES: Record<string, Site> = {
     why: 'calls the local `saveState` closure above (classified) for the marker save, the revert gate and the settle before a pop',
     count: 1,
   },
-  ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  ['src/cli/commands/rollback/deferred-readers.ts#failedOpsSetter#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 2 },
   ['src/deployment/nested-child-state-saver.ts#save#built()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/deployment/nested-child-journal.ts#recordChildTemplateDependencies#{ ...state, ...stackInstanceIdCarriedFrom(state), resources, lastModified: Date.now(), }']:
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },

@@ -14,11 +14,13 @@ import {
   type TargetGroupIpAddressTypeEnum,
   type TargetDescription,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
-import { isInterruptedWaitError } from '../../interrupt-watch.js';
+import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
@@ -57,6 +59,7 @@ import {
 } from './shared.js';
 import {
   continueAfterDeadline,
+  deadlineRetrySleep,
   runSwap,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
@@ -519,6 +522,50 @@ export async function updateTargetGroup(
   }
 }
 
+const HELD_BY_ROUTER = /currently in use by a listener or a rule/;
+export const targetGroupRelease: {
+  intervalMs: number;
+  retries: number;
+  sleep?: (ms: number) => Promise<void>;
+} = { intervalMs: 3_000, retries: 20 };
+
+/**
+ * ECS and CodeDeploy move target groups between listeners and rules on AWS, so no recorded order
+ * covers one deleted in the same run. As CloudFormation does, try again; bounded, because a rule
+ * that stays holds the group for good.
+ */
+async function deleteOnceReleased(
+  this: ELBv2Provider,
+  logicalId: string,
+  arn: string
+): Promise<void> {
+  const watch = startInterruptWatch(`the delete of target group ${logicalId}`);
+  let refusal: unknown;
+  try {
+    for (let retry = 0; ; retry++) {
+      throwIfDeadlineExpired(refusal);
+      try {
+        await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: arn }));
+        return;
+      } catch (error) {
+        if (!HELD_BY_ROUTER.test(describeAwsFailure(error).detail)) throw error;
+        refusal = error;
+      }
+      if (retry < targetGroupRelease.retries && !watch.isInterrupted()) {
+        this.logger.debug(
+          safeMsg`TargetGroup ${logicalId} is still in use by a listener or a rule; trying again`
+        );
+        await deadlineRetrySleep(targetGroupRelease.intervalMs, refusal, targetGroupRelease.sleep);
+        if (!watch.isInterrupted()) continue;
+      }
+      // Marked: the cleanup of a replaced copy retries an in-use refusal itself.
+      throw refusal instanceof Error ? markNonRetryable(refusal) : refusal;
+    }
+  } finally {
+    watch.dispose();
+  }
+}
+
 export async function deleteTargetGroup(
   this: ELBv2Provider,
   logicalId: string,
@@ -536,7 +583,7 @@ export async function deleteTargetGroup(
   );
 
   try {
-    await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: physicalId }));
+    await deleteOnceReleased.call(this, logicalId, physicalId);
     this.logger.debug(`Successfully deleted TargetGroup ${logicalId}`);
   } catch (error) {
     if (this.isDeleteTargetGone(error, context, 'TargetGroupNotFoundException')) {

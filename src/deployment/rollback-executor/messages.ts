@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { isNestedRecordName } from '../../state/nested-stack-name.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -101,6 +102,9 @@ function recordRollbackDeleteGuards(
 }
 
 export const SKIP_FINAL_SNAPSHOT_FLAG = '--skip-final-snapshot';
+
+/** A holder whose failed update this rollback has not reverted (or not yet): it may use the copy. */
+export const ATTEMPTING = 'whose failed update this rollback has not reverted';
 
 /**
  * Replays state, not template: create refusals only warn. A provider with a create pre-flight
@@ -444,6 +448,40 @@ export function rerunRollbackPhrase(
   return ctx.nestedChildStack === undefined
     ? topLevel
     : `the rollback of the nested stack ${quotedOrDescribed(ctx.nestedChildStack, 'nested stack name')} itself`;
+}
+
+/**
+ * The way out while an unreverted failed update also holds a kept copy. Promises no reversal: the
+ * journal may no longer record that update, or its revert may run after the reversal.
+ */
+export function attemptHeldWayOut(
+  ctx: Pick<RollbackExecutorContext, 'nestedChildStack' | 'nestedChildRevert'>,
+  stackName: string,
+  holders: readonly string[],
+  attempting: readonly string[]
+): string | undefined {
+  if (attempting.length === 0) return undefined;
+  const ids = [...new Set(attempting)].sort().map(shownLogicalId).join(', ');
+  const retried = holders.filter((id) => !attempting.includes(id));
+  const plain = rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'));
+  const retry =
+    retried.length === 0
+      ? ''
+      : safeMsg`Re-running ${plain} retries ${retried.map(shownLogicalId).join(', ')}. `;
+  const rerun =
+    ctx.nestedChildStack === undefined
+      ? proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')
+      : `${rerunRollbackPhrase(ctx, '')} with --revert-failed`;
+  const deploy =
+    ctx.nestedChildRevert === true ||
+    ctx.nestedChildStack !== undefined ||
+    isNestedRecordName(stackName)
+      ? 're-deploy the top-level stack'
+      : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')}`;
+  return (
+    retry +
+    safeMsg`The failed update of ${ids}, which this rollback has not reverted, also holds the new resource: re-run ${rerun} while the rollback journal still records that update, or ${deploy} to re-converge it.`
+  );
 }
 
 /** Other Snapshot shapes deliberately plain-delete: refusing would strand the revert half-done. */

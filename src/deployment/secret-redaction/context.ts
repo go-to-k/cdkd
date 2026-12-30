@@ -10,27 +10,33 @@ import {
 } from './rules.js';
 import { type RecordedSecretValues } from './pairs.js';
 import { redactSecretsForState } from './redact-state.js';
+import { withMirrorsRedacted } from '../../provisioning/mirrored-values.js';
+import { listKeysOf } from './identity-keys.js';
 import { isRecordingScope } from './recording.js';
 import { keepRecordedLiteralLeaves } from './recorded-literals.js';
 
+/** `resourceType` names the lists whose items only that type tells apart. */
 export type RedactionContext =
   | { readonly provenance: 'value-scan'; readonly secrets: RecordedSecretValues }
   | {
       readonly provenance: 'template-derived' | 'template-previous-generation' | 'template-sourced';
       readonly secrets: RecordedSecretValues;
       readonly source: object;
+      readonly resourceType?: string | undefined;
       readonly generation: 'same-generation' | 'unproven';
     }
   | {
       readonly provenance: 'state-derived';
       readonly secrets: RecordedSecretValues;
       readonly source: object;
+      readonly resourceType: string | undefined;
       readonly generation: 'same-generation' | 'unproven';
     }
   | {
       readonly provenance: 'state-readback' | 'state-baseline' | 'state-cross-generation';
       readonly secrets: RecordedSecretValues;
       readonly source: object;
+      readonly resourceType: string | undefined;
     };
 
 export type RedactionProvenance = RedactionContext['provenance'];
@@ -62,7 +68,7 @@ export function redactForState<T>(bag: T, context: RedactionContext): T {
   if (context.provenance === 'value-scan') {
     return redactSecretsForState(bag, context.secrets);
   }
-  const { secrets, source, provenance } = context;
+  const { secrets, source, provenance, resourceType } = context;
   // Narrow by provenance, not field presence: a spread-built state-* context could carry a stray
   // `generation`.
   const claimed =
@@ -71,10 +77,18 @@ export function redactForState<T>(bag: T, context: RedactionContext): T {
       context.provenance === 'state-derived') &&
     context.generation === 'same-generation';
   if (!claimed || !isPlainBag(bag)) {
-    return redactAtProvenance(bag, secrets, source, provenance, false);
+    return redactAtProvenance(bag, secrets, source, provenance, false, undefined, resourceType);
   }
   const copy = shallowCopy(bag);
-  const redacted = redactAtProvenance(copy, secrets, source, provenance, true);
+  const redacted = redactAtProvenance(
+    copy,
+    secrets,
+    source,
+    provenance,
+    true,
+    undefined,
+    resourceType
+  );
   return redacted === copy ? shallowCopy(copy) : redacted;
 }
 
@@ -84,16 +98,20 @@ export function redactAtProvenance<T>(
   source: object,
   provenance: Exclude<RedactionProvenance, 'value-scan'>,
   sameGeneration: boolean,
-  recordedProperties?: object
+  recordedProperties?: object,
+  resourceType?: string
 ): T {
   refuseScopeAsPass(secrets);
-  const redacted = redactSecretsForState(
+  const listKeys = listKeysOf(resourceType);
+  const rules = RULES_BY_PROVENANCE[provenance];
+  const scanned = redactSecretsForState(
     bag,
     secrets,
     source,
-    RULES_BY_PROVENANCE[provenance],
+    listKeys.length > 0 ? { ...rules, listKeys } : rules,
     sameGeneration
   );
+  const redacted = withMirrorsRedacted(resourceType, bag, scanned, source);
   return recordedProperties === undefined
     ? redacted
     : keepRecordedLiteralLeaves(bag, redacted, recordedProperties);

@@ -35,6 +35,7 @@ ROUTE_KEY='$default'
 REQUEST_AUTHORIZER_NAME="request-authorizer"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+LOG_DIR=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -53,7 +54,15 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
+  [ -z "${LOG_DIR}" ] || rm -rf "${LOG_DIR}"
   set -eu
+}
+
+assert_no_permission_retry() { # usage: assert_no_permission_retry <log> <what>
+  if grep -E '(Retrying (delete )?|Resending the policy change of |Failed to (create|delete) (Lambda permission )?)RoutePermission[0-9]+' "$1" >&2; then
+    echo "FAIL: $2: the policy changes of one function collided (go-to-k/cdkd#9612)" >&2
+    exit 1
+  fi
 }
 
 trap cleanup EXIT
@@ -78,11 +87,14 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
+LOG_DIR="$(mktemp -d)"
+
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes
+  --yes --verbose 2>&1 | tee "${LOG_DIR}/deploy.log"
+assert_no_permission_retry "${LOG_DIR}/deploy.log" "deploy"
 
 STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
 if [ -z "${STATE}" ]; then
@@ -217,11 +229,26 @@ esac
 echo "    OK: Authorizer AuthorizerResultTtlInSeconds == 300 + EnableSimpleResponses == true + IdentityValidationExpression == '^Bearer .+\$' reached AWS (Authorizer backfill CLOSED)"
 echo "    OK: Authorizer AuthorizerCredentialsArn (${AUTH_CREDS}) reached AWS (AuthorizerCredentialsArn backfill CLOSED)"
 
+FN_NAME=$(jq -r '.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId' <<<"${STATE}")
+STATEMENTS=$(aws lambda get-policy --function-name "${FN_NAME}" --region "${REGION}" \
+  --query Policy --output text | jq '.Statement | length')
+if [ "${STATEMENTS}" != "30" ]; then
+  echo "FAIL: the policy of ${FN_NAME} has ${STATEMENTS} statements, expected 30" >&2
+  exit 1
+fi
+echo "    OK: 30 permissions on one function, none retried"
+
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force
+  --force --verbose 2>&1 | tee "${LOG_DIR}/destroy.log"
+assert_no_permission_retry "${LOG_DIR}/destroy.log" "destroy"
+if ! grep -qE 'RoutePermission0[^0-9].*deleted' "${LOG_DIR}/destroy.log"; then
+  echo "FAIL: the destroy log names no deleted RoutePermission0, so the check above read nothing" >&2
+  exit 1
+fi
+echo "    OK: 30 permissions of one function deleted, none retried"
 
 assert_gone "HTTP API ${API_ID} still exists after destroy" aws apigatewayv2 get-api --api-id "${API_ID}" --region "${REGION}"
 echo "    OK: HTTP API is gone"

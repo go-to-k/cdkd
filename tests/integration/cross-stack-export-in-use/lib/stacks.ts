@@ -226,3 +226,39 @@ export class NamedImportConsumerStack extends cdk.Stack {
     });
   }
 }
+
+/** go-to-k/cdkd#9690: the exported URL is an output of this nested stack. */
+class QueueInside extends cdk.NestedStack {
+  readonly queue: sqs.Queue;
+  constructor(scope: Construct, id: string, props: { visibility: number; renamed: boolean }) {
+    super(scope, id);
+    this.queue = new sqs.Queue(this, props.renamed ? 'Renamed' : 'Queue', {
+      visibilityTimeout: cdk.Duration.seconds(props.visibility),
+    });
+  }
+}
+
+export class NestedProducerStack extends cdk.Stack {
+  readonly queue: sqs.Queue;
+  constructor(
+    scope: Construct,
+    id: string,
+    props: cdk.StackProps & { visibility: number; renamed: boolean }
+  ) {
+    super(scope, id, props);
+    const { queue } = new QueueInside(this, 'Inside', props);
+    this.queue = queue;
+    // One name whatever the queue's logical id, so a rename moves the value and keeps the export.
+    new cdk.CfnOutput(this, 'Url', { value: queue.queueUrl, exportName: `${id}-Url` });
+  }
+}
+
+export class NestedProducerConsumerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: cdk.StackProps & { exportName: string }) {
+    super(scope, id, props);
+    new ssm.StringParameter(this, 'Url', {
+      parameterName: '/cdkd-integ/export-in-use/nested-producer-url',
+      stringValue: cdk.Fn.importValue(props.exportName),
+    });
+  }
+}

@@ -4,6 +4,7 @@
  */
 import { alignMapKeys } from '../../../analyzer/drift-map-keys.js';
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
+import { savedListShowsWrite } from './saved-list-write.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
@@ -107,23 +108,40 @@ async function compareAgainstTemplate(
   });
 }
 
-/**
- * Drifted top-level keys whose read right after the last write did not show what it left: a sent
- * value, or a removal its read still showed while AWS now holds another value.
- */
-export function sentUnshownDriftKeys(record: ResourceState, outcome: DriftedOutcome): string[] {
+export function holdsMaskedPath(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  key: string
+): boolean {
+  return maskedPathsOf(record, outcome).some((leaf) => overlaps(leaf, key));
+}
+
+/** The drifted keys whose removal the read right after still showed, and where AWS holds a value. */
+export function removalShownDriftKeys(record: ResourceState, outcome: DriftedOutcome): string[] {
+  return [...new Set(outcome.changes.map(topLevelKey))]
+    .filter((key) => removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
+    .sort();
+}
+
+export function sentUnshownDriftKeys(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  provider?: ResourceProvider
+): string[] {
   const unshown = sentUnshownKeysOf(record);
+  const removals = new Set(removalShownDriftKeys(record, outcome));
   return [...new Set(outcome.changes.map(topLevelKey))]
     .filter(
       (key) =>
         (unshown.has(key) &&
+          !savedListShowsWrite(record, key, provider) &&
           !baselineIsTemplateList(
             record.resourceType,
             key,
             record.observedProperties,
             record.properties
           )) ||
-        (removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
+        removals.has(key)
     )
     .sort();
 }

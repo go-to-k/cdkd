@@ -944,18 +944,20 @@ const SERVICE_DEPLOYMENT_CONFIGURATION = {
  * circuit breaker's two optional members reset on removal
  * (`resolveDeploymentConfiguration` in ecs/convert-service.ts), plus a dropped
  * `Alarms`, sent detached as CloudFormation leaves it (go-to-k/cdkd#7685,
- * `resetRemovedDeploymentAlarms` in ecs/convert-service.ts).
+ * `resetRemovedDeploymentAlarms` in ecs/convert-service.ts), and a dropped
+ * `Strategy`, `BakeTimeInMinutes` or `LifecycleHooks` (go-to-k/cdkd#9756,
+ * `resetRemovedRolloutMembers`). Every top-level member's verdict is in
+ * `ecs-deployment-configuration-removals-9756.test.ts`.
  */
 const DEPLOYMENT_CONFIGURATION_SILENT: Record<string, string> = Object.fromEntries([
-  [
-    'update-remove:DeploymentConfiguration',
-    'a whole-block removal resets nothing: CloudFormation kept the live configuration too (CFn A/B us-east-1 2026-08-13, `resolveDeploymentConfiguration` in ecs/convert-service.ts)',
-  ],
   ...paths(SERVICE_DEPLOYMENT_CONFIGURATION)
     .map((p) => p.join('.'))
     .filter(
       (p) =>
         p !== 'Alarms' &&
+        p !== 'Strategy' &&
+        p !== 'BakeTimeInMinutes' &&
+        p !== 'LifecycleHooks' &&
         p !== 'DeploymentCircuitBreaker.ResetOnHealthyTask' &&
         p !== 'DeploymentCircuitBreaker.ThresholdConfiguration'
     )
@@ -965,7 +967,7 @@ const DEPLOYMENT_CONFIGURATION_SILENT: Record<string, string> = Object.fromEntri
     ]),
   [
     'update-remove:DeploymentConfiguration.DeploymentCircuitBreaker',
-    'the whole circuit breaker dropped from a still-declared DeploymentConfiguration resets nothing: the provider passes it through by design, and CloudFormation is unmeasured for this removal (`resolveDeploymentConfiguration` in ecs/convert-service.ts)',
+    'the whole circuit breaker dropped from a still-declared DeploymentConfiguration resets nothing: CloudFormation keeps it too (#7683, `resolveDeploymentConfiguration` in ecs/convert-service.ts)',
   ],
 ]);
 
@@ -2503,6 +2505,10 @@ const ASG_EVERY: Bag = {
   InstanceLifecyclePolicy: { RetentionTriggers: { TerminateHookAbandon: 'retain' } },
 };
 
+/** The registry schema requires the flag, so CloudFormation refuses a tag without it. */
+const ASG_TAG_FLAG =
+  'kept: a tag whose flag left the template keeps the one it had; AWS refuses a tag sent without it (go-to-k/cdkd#9658)';
+
 const ASG_TRAFFIC_TYPE =
   'Type is CloudFormation-required (nestedRequired TrafficSources) and an Identifier names exactly one source kind, so no deployable template drops or changes it on a kept Identifier; the diff attaches and detaches by Identifier (asg/update-lists.ts)';
 
@@ -2627,6 +2633,8 @@ const ASG_CASE: TypeCase = {
         ...asgSilent(ASG_EVERY),
         'update-add:TrafficSources.0.Type': ASG_TRAFFIC_TYPE,
         'update-add:TrafficSources.1.Type': ASG_TRAFFIC_TYPE,
+        'update-remove:Tags.0.PropagateAtLaunch': ASG_TAG_FLAG,
+        'update-remove:Tags.1.PropagateAtLaunch': ASG_TAG_FLAG,
         'update-remove:TrafficSources.0.Type': ASG_TRAFFIC_TYPE,
         'update-remove:TrafficSources.1.Type': ASG_TRAFFIC_TYPE,
       },

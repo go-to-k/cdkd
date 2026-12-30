@@ -166,6 +166,10 @@ const REVIEWED: Readonly<Record<string, string>> = {
     'not measured (needs appliance software). DeleteAppliance does not refuse over registered providers: they turn SYNC_FAILED and can then be deleted (AWS Backup guide, deleting an appliance) (#8865).',
   'AWS::CloudFormation::HookTypeConfig AWS::CloudFormation::TypePolicy':
     "TypeArn is a shared spelling only: the CFn schemas pin a hook config's to `type/hook/` and a type policy's to `type/resource/`, so neither names the other (#8865).",
+  'AWS::CustomerProfiles::IntentDefinition AWS::CustomerProfiles::Domain':
+    'measured (#9671): DeleteDomain succeeds with an intent definition present and deletes it. DeleteIntentDefinition afterwards returns ResourceNotFoundException, an idempotent delete.',
+  'AWS::SES::MailManagerRuleSet AWS::SES::ConfigurationSet':
+    'measured (#9671): DeleteConfigurationSet succeeds while a Reply action names the set, and the rule set keeps the name. The rule set then deletes with the configuration set gone.',
   'AWS::DSQL::Stream AWS::DSQL::Cluster':
     'measured (#8865): DeleteCluster succeeds with an ACTIVE stream and deletes it. DeleteStream afterwards returns ResourceNotFoundException.',
   'AWS::Lambda::Function AWS::Lambda::Layer':

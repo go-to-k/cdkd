@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-identical-create-rename",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd renamed and re-indexed lists where AWS answers an identical create with the existing object",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

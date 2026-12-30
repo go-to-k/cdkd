@@ -2,6 +2,7 @@
  * go-to-k/cdkd#9407: the delete-first providers under `UpdateReplacePolicy: Retain`
  * (`retainOldOnReplace`), per provider shape the class test does not reach.
  */
+import { Route53Client } from '@aws-sdk/client-route-53';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -66,6 +67,8 @@ function route53(live: boolean | readonly string[]) {
     return { ChangeInfo: { Id: '/change/C1' } };
   });
   vi.spyOn(provider, 'getClient').mockReturnValue({ send } as never);
+  // A rename sends through a client of its own, without 5xx replays.
+  vi.spyOn(Route53Client.prototype, 'send').mockImplementation(send as never);
   return { provider, batches };
 }
 

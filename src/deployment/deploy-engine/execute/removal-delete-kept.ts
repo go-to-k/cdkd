@@ -60,7 +60,7 @@ export class RemovalDeletesKept {
     const reason = `the old ${oldCopy} still uses it and is kept until nothing needs it`;
     getLiveRenderer().removeTask(logicalId);
     engine.logger.warn(
-      safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but ${reason}, so it stays in AWS and its cdkd state record was KEPT: the next 'cdkd deploy' deletes it.`
+      safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but ${reason}, so it stays in AWS and its cdkd state record was KEPT: a 'cdkd deploy' deletes it once the old ${oldCopy} is gone.`
     );
     engine.recordEvent({
       eventType: 'RESOURCE_SKIPPED',

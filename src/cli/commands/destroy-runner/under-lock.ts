@@ -38,7 +38,7 @@ import {
   holdsSecretDerivedPrincipalRecord,
   holdsUnprovenSecretPrincipalRecord,
 } from '../../../provisioning/secret-principal-resolution.js';
-import { withStackRecords } from '../../../deployment/stack-records-scope.js';
+import { getStackRecords, withStackRecords } from '../../../deployment/stack-records-scope.js';
 import {
   deleteJournaledOrphans,
   isHandledOrphan,
@@ -54,6 +54,8 @@ import {
   isSupersededResourceRecord,
   supersededHeldByOtherTypeWarning,
   supersededHolderOf,
+  supersededWaitsFor,
+  supersededWaitsForOtherTypeNote,
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
@@ -454,8 +456,36 @@ export async function destroyStackUnderLock({
         printingBagOf(logicalId),
         orphanRecordsPrintingBag([entry], noEchoValues),
       ]);
-      const holder = supersededHolderOf(entry, state.resources);
+      // The next destroy deletes the copy, and a custom resource needs its handler for that.
+      const keepWhatItUses = (): void => {
+        const deps: unknown = entry.state.dependencies;
+        for (const dep of Array.isArray(deps) ? deps : []) {
+          if (typeof dep !== 'string' || !state.resources[dep]) continue;
+          const reason = `the old copy of ${logicalId} depends on it and was not deleted`;
+          if (!blockedBy.has(dep)) blockedBy.set(dep, reason);
+          blockDependenciesOf(dep, reason);
+        }
+      };
+      const recorded = supersededHolderOf(entry, state.resources);
+      // Once this destroy deleted a record of another type (a policy named by its parent's id), the
+      // id is free.
+      const holder =
+        recorded === undefined || recorded.resourceType === resourceType
+          ? recorded
+          : supersededHolderOf(entry, remainingResources);
       if (holder !== undefined) {
+        // Its slot follows those records' deletes; one that failed keeps the entry.
+        if (
+          holder.resourceType !== resourceType &&
+          supersededWaitsFor(entry, remainingResources).length > 0
+        ) {
+          if (early) return true;
+          withPrintingSecrets(bag, () =>
+            logger.warn(safeMsg`  ⚠ ${supersededWaitsForOtherTypeNote(entry, holder.resourceType)}`)
+          );
+          keepWhatItUses();
+          return false;
+        }
         drop();
         if (holder.resourceType !== resourceType) {
           withPrintingSecrets(bag, () =>
@@ -467,12 +497,24 @@ export async function destroyStackUnderLock({
         return false;
       }
       const shownId = displayPhysicalId(resourceType, physicalId);
+      // What failed to delete can still use the old copy.
+      const blocked = early ? undefined : blockedBy.get(logicalId);
+      if (blocked !== undefined) {
+        withPrintingSecrets(bag, () =>
+          logger.warn(
+            safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${blocked}. It stays in state for the next destroy.`
+          )
+        );
+        return false;
+      }
       return withPrintingSecrets(bag, async (): Promise<boolean> => {
         logger.info(safeMsg`Deleting ${logicalId}'s superseded ${resourceType} (${shownId})...`);
         let outcome: Awaited<ReturnType<typeof deleteSupersededEntry>>;
         try {
           outcome = await withStackRecords(
             {
+              destroying: true,
+              ...(getStackRecords()?.replaying === true && { replaying: true }),
               live: () => Object.entries(remainingResources),
               survivors: () => Object.entries(remainingResources),
             },
@@ -575,6 +617,7 @@ export async function destroyStackUnderLock({
           return false;
         }
         result.errorCount++;
+        if (outcome.kind === 'failed' && isCustomResourceType(resourceType)) keepWhatItUses();
         logger.warn(
           safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${why}. ` +
             supersededDestroyRemedy(outcome.error, resourceType, ctx.removeProtection, physicalId)

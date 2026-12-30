@@ -578,7 +578,7 @@ cc-api AWS::EC2::VPCEndpoint 6 516dd888f20ca802
 cc-api AWS::EC2::VPCEndpointService 2 071d413b8856d3e8
 cc-api AWS::EC2::VPCPeeringConnection 8 cbf2a7f5ad2b395c
 cc-api AWS::EC2::VPNConcentrator 2 071d413b8856d3e8
-cc-api AWS::EC2::VPNConnection 35 209a32605fd1c8fd
+cc-api AWS::EC2::VPNConnection 19 e96290540a3fc676
 cc-api AWS::EC2::VPNGateway 2 071d413b8856d3e8
 cc-api AWS::EC2::VerifiedAccessEndpoint 30 35cb85575306073e
 cc-api AWS::EC2::VerifiedAccessGroup 4 5398aea0aa9a4293
@@ -1270,9 +1270,9 @@ cc-api AWS::SCN::DataIntegrationFlow 35 bda300b3d46d918b
 cc-api AWS::SCN::Dataset 13 aa6ef98ad9c5a1dc
 cc-api AWS::SCN::Instance 2 071d413b8856d3e8
 cc-api AWS::SCN::Namespace 2 071d413b8856d3e8
-cc-api AWS::SES::ConfigurationSet 20 43cf2864ab234453
+cc-api AWS::SES::ConfigurationSet 23 e178c7e9a76d6e20
 cc-api AWS::SES::ConfigurationSetEventDestination 15 b427695e32d54fad
-cc-api AWS::SES::ContactList 6 bbd2bc5aa4da6e87
+cc-api AWS::SES::ContactList 7 8940387c2d09ac69
 cc-api AWS::SES::CustomVerificationEmailTemplate 2 071d413b8856d3e8
 cc-api AWS::SES::DedicatedIpPool 2 071d413b8856d3e8
 cc-api AWS::SES::EmailIdentity 4 41d39f4eaef44eac
@@ -1545,7 +1545,7 @@ sdk AWS::EC2::VPC 11 fe3c095eca8f3c74
 sdk AWS::EC2::VPCEndpoint 6 516dd888f20ca802
 sdk AWS::ECR::Repository 9 5da5115052f4af27
 sdk AWS::ECS::Cluster 20 99e6145452a39fbb
-sdk AWS::ECS::Service 131 19358b541449bee2
+sdk AWS::ECS::Service 129 7bd6208da0772424
 sdk AWS::ECS::TaskDefinition 145 8fd3ee427aab024a
 sdk AWS::EFS::AccessPoint 10 9003cb800bde5e90
 sdk AWS::EFS::FileSystem 13 83e36fc699fd91d2

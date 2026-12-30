@@ -40,12 +40,53 @@ export class NoEchoNamedProducerStack extends cdk.Stack {
 }
 
 /**
+ * No resource reads the parameter: one that does takes every deploy off the no-change path.
+ * covers: AWS::SQS::Queue
+ */
+export class NoEchoOutputOnlyStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const value = new cdk.CfnParameter(this, 'OutputValue', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_PRODUCER_NAME'] ?? 'cdkd-test-noecho-producer-unset',
+    });
+    new sqs.Queue(this, 'Queue', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    new cdk.CfnOutput(this, 'NameOut', { value: value.valueAsString });
+  }
+}
+
+/**
+ * Its output puts text around the other stack's value; no resource reads it.
+ * covers: AWS::SQS::Queue
+ */
+export class NoEchoMiddleStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: cdk.StackProps & { producerName: string }) {
+    super(scope, id, props);
+    new sqs.Queue(this, 'Queue', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    new cdk.CfnOutput(this, 'UrlOut', {
+      value: cdk.Fn.join('', ['name=', stackOutput(props.producerName, 'NameOut')]),
+    });
+  }
+}
+
+function stackOutput(stackName: string, outputName: string): string {
+  return cdk.Token.asString({
+    'Fn::GetStackOutput': { StackName: stackName, OutputName: outputName },
+  });
+}
+
+/**
  * Must deploy after the producer in a separate `cdkd deploy`, so the import reads the persisted
  * exports index.
  * covers: AWS::SSM::Parameter
  */
 export class NoEchoNamedConsumerStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(
+    scope: Construct,
+    id: string,
+    props: cdk.StackProps & { producerName: string; middleName: string }
+  ) {
     super(scope, id, props);
     new ssm.CfnParameter(this, 'ImportedArn', {
       name:
@@ -53,5 +94,39 @@ export class NoEchoNamedConsumerStack extends cdk.Stack {
       type: 'String',
       value: cdk.Fn.importValue(TOPIC_ARN_EXPORT),
     });
+    const reader = process.env['CDKD_TEST_NOECHO_READER'];
+    if (reader) {
+      const prefix =
+        process.env['CDKD_TEST_NOECHO_PRODUCER_PARAM'] ?? '/cdkd-test/noecho-producer/unset';
+      const own = new cdk.CfnParameter(this, 'OwnValue', {
+        type: 'String',
+        noEcho: true,
+        default: process.env['CDKD_TEST_NOECHO_PRODUCER_NAME'] ?? 'cdkd-test-noecho-producer-unset',
+      });
+      new ssm.CfnParameter(this, 'NameReader', {
+        name: `${prefix}/name`,
+        type: 'String',
+        description: reader,
+        value: stackOutput(props.producerName, 'NameOut'),
+      });
+      new ssm.CfnParameter(this, 'UrlReader', {
+        name: `${prefix}/url`,
+        type: 'String',
+        value: stackOutput(props.middleName, 'UrlOut'),
+      });
+      new ssm.CfnParameter(this, 'EncodedReader', {
+        name: `${prefix}/encoded`,
+        type: 'String',
+        value: cdk.Fn.base64(
+          cdk.Fn.join('', ['name=', stackOutput(props.producerName, 'NameOut')])
+        ),
+      });
+      new ssm.CfnParameter(this, 'BothReader', {
+        name: `${prefix}/both`,
+        type: 'String',
+        description: own.valueAsString,
+        value: stackOutput(props.producerName, 'NameOut'),
+      });
+    }
   }
 }

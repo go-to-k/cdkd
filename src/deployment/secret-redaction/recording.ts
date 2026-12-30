@@ -3,6 +3,7 @@ import {
   carryLeafResolutions,
   recordResolvedPair,
   mergePairTables,
+  recordPaddedPlaintext,
   recordTrimmedAlias,
   sharePairTable,
 } from './pairs.js';
@@ -18,6 +19,7 @@ import {
   noEchoParameterValuesOf,
   sideSetOf,
 } from './mask-only.js';
+import { carryCrossStackAssociations, shareCrossStackAssociations } from './cross-stack.js';
 import { mergeReferenceProvenance, shareReferenceProvenance } from './reference-provenance.js';
 import { physicalNameCopiesOf, recordPhysicalNameCopy } from './physical-name-copies.js';
 
@@ -30,6 +32,7 @@ export const RECORDING_KINDS = [
   'public-proofs',
   'secret-consumption',
   'leaf-resolutions',
+  'cross-stack-reads',
 ] as const;
 
 export type RecordingKind = (typeof RECORDING_KINDS)[number];
@@ -108,6 +111,7 @@ const SCOPE_SHARERS: Readonly<
   'public-proofs': sharePublicProofs,
   'secret-consumption': shareSecretConsumption,
   'leaf-resolutions': carryLeafResolutions,
+  'cross-stack-reads': shareCrossStackAssociations,
 };
 
 export function isRecordingScope(secrets: RecordedSecretValues): boolean {
@@ -147,6 +151,7 @@ const FOLD_CARRIERS: Readonly<
   'public-proofs': carryPublicProofs,
   'secret-consumption': carrySecretConsumption,
   'leaf-resolutions': carryLeafResolutions,
+  'cross-stack-reads': carryCrossStackAssociations,
 };
 
 export function recordSecretResolution(
@@ -161,6 +166,7 @@ export function recordSecretResolution(
   const trimmed = boundParameterText(plaintext);
   if (trimmed === plaintext) return;
   recordLogOnlyValue(secrets, plaintext);
+  recordPaddedPlaintext(secrets, expression, plaintext);
   if (trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
     secrets.set(trimmed, expression);
     recordTrimmedAlias(secrets, trimmed, expression);

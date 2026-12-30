@@ -261,6 +261,7 @@ if ! grep -F -- "${READER_LINE}" "${LOG_DIR}/p4-rollback.log" | grep -qF -- "the
   echo "FAIL: Phase 4: the plan's line for ${READER_ID} does not name the delete of the id it moves off" >&2
   exit 1
 fi
+# #9641: ConnReader's moved-off copy holds the named connection only until the cleanup deletes it.
 if [ "$(state_field "${READER_ID}" '.properties.Target')" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: premise: ${READER_ID} was not re-pointed at the re-created connection's ARN" >&2
   exit 1
@@ -272,6 +273,15 @@ if [ "${NEW_READER}" = "${OLD_READER}" ]; then
 fi
 if ! grep -qF -- "Rollback: ${READER_ID}'s old physical id (${OLD_READER}) deleted" "${LOG_DIR}/p4-rollback.log"; then
   echo "FAIL: Phase 4: premise: the rollback did not delete ${OLD_READER}, the id ${READER_ID} moved off" >&2
+  exit 1
+fi
+# The reader's old id goes before the named connection's delete step, so no step keeps it for it.
+if ! grep -qF -- "Rollback: old ${CONN_ID} re-created first; the new resource" "${LOG_DIR}/p4-rollback.log"; then
+  echo "FAIL: Phase 4: premise: the reversal of ${CONN_ID} did not split (or its line drifted)" >&2
+  exit 1
+fi
+if grep -qF -- "was not deleted: ${READER_ID}" "${LOG_DIR}/p4-rollback.log"; then
+  echo "FAIL: Phase 4: the named connection was kept for ${READER_ID}'s old id" >&2
   exit 1
 fi
 wait_gone "the replacement connection ${NAMED_CONN} was not deleted by the rollback" \

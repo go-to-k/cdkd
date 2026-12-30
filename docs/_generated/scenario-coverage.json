@@ -1061,6 +1061,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-write-only-list-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-reapplied-inputs",
       "annotated": false,
       "scenarios": []
@@ -1229,6 +1234,11 @@
       "scenarios": []
     },
     {
+      "name": "context-lookups",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "context-test",
       "annotated": true,
       "scenarios": []
@@ -1374,6 +1384,16 @@
       "scenarios": []
     },
     {
+      "name": "custom-resource-url-expiry",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "customer-profiles-intent-definition",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "data-analytics",
       "annotated": true,
       "scenarios": []
@@ -1385,6 +1405,11 @@
     },
     {
       "name": "datasync-location-role",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "db-cluster-major-upgrade",
       "annotated": false,
       "scenarios": []
     },
@@ -1608,6 +1633,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-mirrored-values",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-nested-unset-members",
       "annotated": false,
       "scenarios": []
@@ -1741,6 +1771,11 @@
     },
     {
       "name": "drift-verbatim-readback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-vpn-tunnel-options",
       "annotated": false,
       "scenarios": []
     },
@@ -1932,6 +1967,11 @@
     },
     {
       "name": "ecs-cluster-capacity-settings",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "ecs-codedeploy-moved",
       "annotated": false,
       "scenarios": []
     },
@@ -2455,6 +2495,11 @@
     },
     {
       "name": "iam-user-group-fix-forward-orphan",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "identical-create-rename",
       "annotated": false,
       "scenarios": []
     },
@@ -3239,6 +3284,11 @@
       ]
     },
     {
+      "name": "macro-include-asset",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "microservices",
       "annotated": true,
       "scenarios": [
@@ -3322,6 +3372,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-padded-secret",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-required-preflight",
       "annotated": false,
       "scenarios": []
@@ -3345,6 +3400,11 @@
     },
     {
       "name": "nested-stack-deep",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "nested-stack-move-holder",
       "annotated": false,
       "scenarios": []
     },
@@ -3659,6 +3719,11 @@
       "scenarios": []
     },
     {
+      "name": "recreate-multi-stack",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-nested-logical-id-collision",
       "annotated": false,
       "scenarios": []
@@ -3958,6 +4023,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-masked-user-data",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-minted-id-survivor",
       "annotated": false,
       "scenarios": []
@@ -3980,6 +4050,11 @@
     },
     {
       "name": "rollback-orphan-reader-keep",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-recreate-marker-types",
       "annotated": false,
       "scenarios": []
     },
@@ -4013,6 +4088,11 @@
       ]
     },
     {
+      "name": "rollback-respelled-values",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-same-id-recreate",
       "annotated": true,
       "scenarios": [
@@ -4043,6 +4123,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-stacked-updates",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-type-change-listed-reader",
       "annotated": false,
       "scenarios": []
@@ -4060,6 +4145,11 @@
     {
       "name": "route53-drift-import",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "route53-record-takeover",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -4099,6 +4189,13 @@
       "annotated": true,
       "scenarios": [
         "cloudfront-oai-attribute-enrichment"
+      ]
+    },
+    {
+      "name": "s3-configuration-order",
+      "annotated": true,
+      "scenarios": [
+        "drift-revert-roundtrip"
       ]
     },
     {
@@ -4351,6 +4448,11 @@
     },
     {
       "name": "servicecatalog-provisioned-product-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "servicecatalog-service-action-update",
       "annotated": false,
       "scenarios": []
     },
@@ -4988,6 +5090,7 @@
         "drift-revert-arrays",
         "drift-revert-vpc",
         "import-migrate-cfn-drift",
+        "s3-configuration-order",
         "secrets-array-nested"
       ]
     },
@@ -5681,6 +5784,7 @@
     "cc-update-read-back-defaults",
     "cc-write-only-create-only",
     "cc-write-only-kept-beside",
+    "cc-write-only-list-removals",
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
@@ -5702,6 +5806,7 @@
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",
+    "context-lookups",
     "create-only-resolved-move",
     "create-only-tags",
     "created-before-failure-revert",
@@ -5717,7 +5822,10 @@
     "custom-resource-payload-types",
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
+    "custom-resource-url-expiry",
+    "customer-profiles-intent-definition",
     "datasync-location-role",
+    "db-cluster-major-upgrade",
     "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
@@ -5743,6 +5851,7 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
     "drift-revert-autoscaling",
@@ -5766,6 +5875,7 @@
     "drift-unapplied-update",
     "drift-unread-properties",
     "drift-verbatim-readback",
+    "drift-vpn-tunnel-options",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",
     "dynamodb-globaltable-implied-stream",
@@ -5795,6 +5905,7 @@
     "ecr-replication-destroy",
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
+    "ecs-codedeploy-moved",
     "ecs-gateway-role-propagation",
     "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",
@@ -5865,6 +5976,7 @@
     "iam-secret-derived-principals",
     "iam-sibling-managed-policy-drift",
     "iam-user-group-fix-forward-orphan",
+    "identical-create-rename",
     "imagebuilder-infra-update",
     "immutable-type-planned-replacement",
     "import-noecho-parameter",
@@ -5933,6 +6045,7 @@
     "logs-loggroup-fix-forward-orphan",
     "logs-resource-policy-drift-order",
     "lost-child-after-failed-deploy",
+    "macro-include-asset",
     "neptune-cluster-port",
     "neptune-fix-forward-orphan",
     "neptune-restore",
@@ -5940,10 +6053,12 @@
     "nested-child-first-deploy-failure",
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
+    "nested-padded-secret",
     "nested-required-preflight",
     "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
+    "nested-stack-move-holder",
     "nested-stack-replace-guard",
     "nested-stack-rollback",
     "nested-stack-transform",
@@ -5992,6 +6107,7 @@
     "rds-multiaz-cluster",
     "rds-option-group-revert",
     "recreate-mixed-direction",
+    "recreate-multi-stack",
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",
     "recreate-renamed-logs-delivery",
@@ -6039,16 +6155,21 @@
     "rollback-invalid-refusal",
     "rollback-launch-template-version",
     "rollback-lost-copy-settle",
+    "rollback-masked-user-data",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
+    "rollback-recreate-marker-types",
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
+    "rollback-respelled-values",
     "rollback-skip-delete-first",
     "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",
+    "rollback-stacked-updates",
     "rollback-type-change-listed-reader",
     "rollback-type-change-same-id",
+    "route53-record-takeover",
     "route53resolver-rule",
     "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
@@ -6076,6 +6197,7 @@
     "select-out-of-bounds",
     "servicecatalog-product-stack",
     "servicecatalog-provisioned-product-tags",
+    "servicecatalog-service-action-update",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
     "ses-receipt-rule-head",

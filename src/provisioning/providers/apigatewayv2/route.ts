@@ -385,6 +385,18 @@ export async function updateRoute(
   log.debug(`Updating API Gateway V2 Route ${logicalId}: ${physicalId}`);
 
   try {
+    // AWS refuses `AuthorizerId` without `AuthorizationType`, even an unchanged one. A route that is
+    // public today gets none here: AWS then refuses the update instead of leaving it public.
+    if (input.AuthorizerId !== undefined && input.AuthorizationType === undefined) {
+      const current =
+        properties['AuthorizationType'] ??
+        previousProperties['AuthorizationType'] ??
+        (await this.getClient().send(new GetRouteCommand({ ApiId: apiId, RouteId: physicalId })))
+          .AuthorizationType;
+      if (current != null && (current !== 'NONE' || properties['AuthorizationType'] != null)) {
+        input.AuthorizationType = current as AuthorizationType;
+      }
+    }
     await this.getClient().send(new UpdateRouteCommand(input));
     await this.deleteRouteRequestParameters(apiId, physicalId, droppedRequestParameterKeys);
     return { physicalId, wasReplaced: false };

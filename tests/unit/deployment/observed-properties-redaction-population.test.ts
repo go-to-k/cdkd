@@ -38,10 +38,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'with no baseline, split out of `drainObservedCaptures`; see UNREDACTED_AT_SITE below.',
   },
   'src/provisioning/unread-keys.ts': {
-    sites: 2,
+    sites: 3,
     why:
-      'NOT a persisted read (go-to-k/cdkd#9150): a local alias in `settleUnreadKeysAtCapture`, and ' +
-      'the in-memory copy `withFailedTagCaptureUnread` hands the comparator, without its `Tags`.',
+      'NOT a persisted read (go-to-k/cdkd#9150): a local alias in `settleUnreadKeysAtCapture`, ' +
+      'the in-memory copy `withFailedTagCaptureUnread` hands the comparator, without its `Tags`, ' +
+      'and the recorded template tags, in state form already, that `putDeclaredTagsWhereNeverRead` ' +
+      'puts into the earlier baseline.',
   },
   'src/provisioning/cloud-control/versioned-read-members.ts': {
     sites: 2,
@@ -71,6 +73,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '`withStoredReferencePositionsMasked` (go-to-k/cdkd#7167) — writes back an orphan or ' +
       'superseded record\'s own stored bag with each leaf at a position its `properties` hold a ' +
       'secret reference at put back on that reference text or masked: it adds no other value.',
+  },
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts': {
+    sites: 1,
+    why:
+      '`replaceUnheldBaselineSecrets` (go-to-k/cdkd#9626) — the last pass over a redacted bag: puts what ' +
+      'the earlier record held, the reference text or a mask where the read lacks the secret.',
   },
   'src/deployment/secret-redaction/redact-state/scrub-record.ts': {
     sites: 1,
@@ -124,6 +132,17 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'A `:`-form WRITE in `withoutRecordedOidcSecrets` (go-to-k/cdkd#8399): the record\'s ' +
       'own `observedProperties` with one member (an OIDC `ClientSecret` an older capture ' +
       'kept) taken OUT of its actions. Removal only, so it adds no leaf to redact.',
+  },
+  'src/deployment/read-current-state-context.ts': {
+    sites: 1,
+    why:
+      'A `:`-form COPY of a sibling record\'s own bag into the read context (go-to-k/cdkd#9645). ' +
+      'The context is never saved, and the bag was redacted when it was stored.',
+  },
+  'src/deployment/cross-stack-writers.ts': {
+    sites: 1,
+    why:
+      'The same `:`-form COPY for a record of another stack (go-to-k/cdkd#9645): never saved.',
   },
   'src/cli/commands/drift/accept.ts': {
     sites: 1,
@@ -206,7 +225,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'changes keeps its earlier value, as does every key a secret marks.',
   },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
-    sites: 4,
+    sites: 5,
     why:
       '`withRefreshedObservedBaseline` (go-to-k/cdkd#6526), two `:`-form sites: the ' +
       "rollback revert's readback handed to `scrubResourceRecord` as its input, and " +
@@ -216,7 +235,8 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'write: `withoutReplacedBaseline` (go-to-k/cdkd#8255) STRIPS the old ' +
       "resource's bag off a record a replacing revert left unread. The fourth " +
       '(go-to-k/cdkd#8963) copies values the current record ' +
-      'already holds in state form, none of them masked.',
+      'already holds in state form, none of them masked. The fifth, `withoutStaleTags` ' +
+      '(go-to-k/cdkd#9634), is a copy to compare with, never stored: the stored bag with more masks.',
   },
   'src/deployment/rollback-executor/revision-readers.ts': {
     sites: 2,
@@ -240,6 +260,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
     why:
       'NOT a write: `withForwardRemovals` (go-to-k/cdkd#8493) READS the restored ' +
       "record's `observedProperties` to name the keys a Cloud Control read returns.",
+  },
+  'src/deployment/unsent-members.ts': {
+    sites: 1,
+    why:
+      'NOT a write: `withUnsentMembers` (go-to-k/cdkd#9714) hands the comparator an in-memory copy of ' +
+      'the record with the baseline it is about to store, which is redacted when it is saved.',
   },
   'src/deployment/unsettled-convergence.ts': {
     sites: 1,
@@ -272,6 +298,8 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
 };
 
 const UNREDACTED_AT_SITE: Readonly<Record<string, string>> = {
+  'src/provisioning/unread-keys.ts':
+    'No AWS read: `putDeclaredTagsWhereNeverRead` copies tags of the stored `properties`, which hold references and masks, never a resolved value (go-to-k/cdkd#9665).',
   'src/deployment/deploy-engine/observed-capture.ts':
     'The deploy path redacts at its single persist CHOKE POINT — every ' +
     '`stateBackend.saveState` in the engine goes through `withParentInfo` -> ' +
@@ -342,8 +370,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(56);
-    expect(Object.keys(EXPECTED)).toHaveLength(33);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(62);
+    expect(Object.keys(EXPECTED)).toHaveLength(37);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
@@ -358,18 +386,19 @@ describe('observedProperties write population (issue #2828)', () => {
     for (const { path, line, text } of assignments) {
       if (path in UNREDACTED_AT_SITE) continue;
       expect(
-        /observedProperties[ \t]*(?:\?\?|\|\||&&)?=[ \t]*(?:redactSecretsForState|redactForState|redactAtProvenance)\(/.test(text),
+        /observedProperties[ \t]*(?:\?\?|\|\||&&)?=[ \t]*(?:redactSecretsForState|redactForState|redactAtProvenance|withUnheldSecretsReplaced)\(/.test(text),
         `${path}:${line} assigns observedProperties without redactForState — ` +
           'this is the issue #2828 / #1926 class. Redact at the site, or add an ' +
           'UNREDACTED_AT_SITE entry naming where the redaction actually happens.'
       ).toBe(true);
     }
 
-    expect(assignments.length).toBe(7);
+    expect(assignments.length).toBe(9);
   });
 
   it('the allow-list stays at exactly its entries, and names files that still exist', () => {
     expect(Object.keys(UNREDACTED_AT_SITE)).toEqual([
+      'src/provisioning/unread-keys.ts',
       'src/deployment/deploy-engine/observed-capture.ts',
       'src/deployment/deploy-engine/observed-capture-expected.ts',
       'src/deployment/deploy-engine/observed-capture-unapplied.ts',

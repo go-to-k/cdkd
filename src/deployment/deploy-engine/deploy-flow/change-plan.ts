@@ -1,6 +1,7 @@
 import { diffLogMasker } from '../masking.js';
 import type { OldCopiesKeptForConsumers } from '../../../analyzer/destructive-changes.js';
 import { subFloorDisplayTainted } from '../sub-floor-display.js';
+import { numberParameterText } from '../../scalar-coerce.js';
 import { redactParametersForDiff } from '../masking.js';
 import { readsNoEchoParameter, settleMovedGrants } from '../../../analyzer/moved-grants.js';
 import { childStacksOf } from '../../nested-child-stack.js';
@@ -58,9 +59,13 @@ async function outputsMayChange(
     undefined,
     {
       secrets: new Map(),
-      resolveInto: (bag) => (value) =>
+      resolveInto: (bag, onMaskServed) => (value) =>
         engine.resolver
-          .resolve(value, { ...preview, recordedSecretValues: bag })
+          .resolve(value, {
+            ...preview,
+            recordedSecretValues: bag,
+            ...(onMaskServed && { onMaskServed }),
+          })
           .catch(() => undefined),
       noEchoParameterValues: noEchoParameterValueSeed(
         template.Parameters,
@@ -234,7 +239,8 @@ export async function prepareChangeExecution(
         diffResolverContext.recordedSecretValues,
         effectiveTemplate,
         parameterValues,
-        currentState.resources
+        currentState.resources,
+        numberParameterText(effectiveTemplate, engine.options.parameters)
       ),
     securityShown: (compute, asked) =>
       securityDiffWithPassedSecretWithheld(

@@ -12,6 +12,7 @@ import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
 import type { FailedOperation } from '../../rollback-executor.js';
+import { recreateTokenField } from '../../rollback-executor/recreate-token.js';
 import {
   isRefusedBeforeApplying,
   markRefusedBeforeApplying,
@@ -46,6 +47,7 @@ import {
   journaledOrphanPolicy,
   recordUnsettledMarks,
   NO_REPLACEMENT_ORPHAN_TYPES,
+  journaledReads,
   replacementOrphanOpFor,
 } from './helpers.js';
 import { markRowOfUnsettledChild } from './unsettled-child.js';
@@ -148,6 +150,7 @@ export async function provisionCreateUpdateNode(
       }
       return engine.interrupted ? (engine.interruptCause ?? 'user') : undefined;
     },
+    oldDeleted: () => engine.replacementRun.oldDeletedBeforeCreate.has(logicalId),
   };
   run.inFlightCreatedSinks.set(logicalId, createdSink);
   markRotationsThisOpReads(run, logicalId);
@@ -274,6 +277,7 @@ export async function provisionCreateUpdateNode(
       }),
       ...(previousState && { previousState }),
       physicalId: createdId ?? statePhysicalId,
+      ...journaledReads(template, logicalId),
       ...(createdId !== undefined && {
         physicalIdRecoveredFromError: true,
         deletionPolicy: journaledOrphanPolicy(
@@ -285,6 +289,7 @@ export async function provisionCreateUpdateNode(
       ...(change.changeType === 'UPDATE' &&
         engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
           oldDeletedBeforeCreate: true,
+          ...recreateTokenField(),
         }),
       ...(change.changeType === 'UPDATE' && engine.replacementRun.updateAttemptFields(logicalId)),
       ...(attemptedGeneration !== undefined && {
@@ -438,12 +443,15 @@ export async function provisionCreateUpdateNode(
     previousState,
     physicalId: newResources[logicalId]?.physicalId,
     properties: newResources[logicalId]?.properties,
+    ...journaledReads(template, logicalId),
     // Set on every UPDATE, false included: an absent field means an old journal and triggers the
     // legacy inference.
     ...(change.changeType === 'UPDATE' && {
       oldResourceRetained: engine.replacementRun.retainedOldOnReplacement.has(logicalId),
       oldDeletedBeforeCreate: engine.replacementRun.oldDeletedBeforeCreate.has(logicalId),
     }),
+    ...(change.changeType === 'UPDATE' &&
+      engine.noEchoRun.updatesNotSent.has(logicalId) && { nothingSent: true as const }),
     ...(change.changeType === 'UPDATE' &&
       engine.replacementRun.cfnUpdatesInPlace.has(logicalId) && { cfnUpdatesInPlace: true }),
     ...(change.changeType === 'UPDATE' &&
@@ -626,6 +634,7 @@ export function pendingReplacementOpFor(
     resourceType,
     provisionedBy: 'cc-api',
     pendingCloudControlRequest: { requestToken, abandonedAt: Date.now() },
+    ...journaledReads(template, logicalId),
     pendingReplacementOf: {
       physicalId: record.physicalId,
       resourceType: record.resourceType,

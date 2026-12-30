@@ -2,7 +2,11 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DeployEngine } from '../deploy-engine.js';
 import { DeploymentEventsReader } from '../../state/deployment-events-store.js';
 import { loadRollbackRetainedCopies } from '../kept-in-history.js';
-import type { ResourceState } from '../../types/state.js';
+import {
+  STATE_SCHEMA_VERSION_CURRENT,
+  type ResourceState,
+  type StackState,
+} from '../../types/state.js';
 import { ProvenanceCapture } from './provenance-capture.js';
 import { isPinnedToCcApi } from './routing.js';
 import type { ReplacementDeps } from './replacement.js';
@@ -359,6 +363,18 @@ export function rollbackDeps(this: DeployEngine): RollbackDeps {
     recordedOutputReads: () => this.recordedOutputReads,
     ccCreateSegments: () => this.replacementRun.ccCreateSegments,
     clearedLeftovers: () => this.leftoverRun.cleared,
+    savedRecords: (stackName) => {
+      const seed: StackState = {
+        version: STATE_SCHEMA_VERSION_CURRENT,
+        region: this.stackRegion,
+        stackName,
+        resources: {},
+        outputs: {},
+        lastModified: 0,
+      };
+      const now = { ...seed, resources: this.deployStateResources };
+      return this.redactStateForPersist(now).resources;
+    },
     resumedCreates: () => this.resumedCreates,
     resetResumedCreates: () => {
       this.resumedCreates = new Map();

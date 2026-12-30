@@ -181,6 +181,11 @@ const RENDERERS = new Set([
  * the file, and `printers` are where it is printed. `marks`: the site must
  * mark the error (`markRethrownDeleteFailure`), which those printers read.
  */
+const GATE = 'src/deployment/rollback-executor/delete-gate.ts';
+/** Sends for the delete sites that wrap their provider in it, which this scan sees themselves. */
+const HOLD = 'src/deployment/same-id-holder.ts';
+const GATED = new Set(['sendGatedDelete', 'gatedDeleteSend']);
+
 const HANDED_OFF: Record<string, { printers: string[]; marks?: true; why: string }> = {
   'src/deployment/superseded-resources.ts': {
     printers: ['src/deployment/deploy-engine/superseded-retry.ts', 'src/cli/commands/destroy-runner/under-lock.ts'],
@@ -241,7 +246,9 @@ function scan(file: string): Scanned {
       const providerDelete =
         ts.isPropertyAccessExpression(callee) && callee.name.text === 'delete' && node.arguments.length >= 3;
       const supersededDelete = ts.isIdentifier(callee) && callee.text === 'deleteSupersededEntry';
-      if (providerDelete || supersededDelete) {
+      // The rollback's delete gate sends the provider delete for its caller, which prints it.
+      const gatedDelete = ts.isIdentifier(callee) && GATED.has(callee.text);
+      if (((providerDelete || gatedDelete) && file !== GATE && file !== HOLD) || supersededDelete) {
         deleteCalls.push(sf.getLineAndCharacterOfPosition(node.getStart()).line + 1);
       }
     }
@@ -298,7 +305,8 @@ describe('every provider delete outside the providers prints its failure through
             ((ts.isPropertyAccessExpression(n.expression) &&
               n.expression.name.text === 'delete' &&
               n.arguments.length >= 3) ||
-              (ts.isIdentifier(n.expression) && n.expression.text === 'deleteSupersededEntry'))
+              (ts.isIdentifier(n.expression) &&
+                (n.expression.text === 'deleteSupersededEntry' || GATED.has(n.expression.text))))
           ) {
             found = true;
           }

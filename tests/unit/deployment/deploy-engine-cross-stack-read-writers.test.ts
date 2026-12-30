@@ -114,7 +114,7 @@ describe('every cross-stack-read writer in the engine is accounted for (#2057)',
       };
       walk(sf);
     }
-    expect(calls.length, 'the engine save sites moved or vanished — re-derive').toBe(14);
+    expect(calls.length, 'the engine save sites moved or vanished — re-derive').toBe(16);
     for (const { where, stateArg } of calls) {
       expect(
         /^(this|engine)\.withParentInfo\(/.test(stateArg ?? ''),

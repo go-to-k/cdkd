@@ -27,6 +27,7 @@ export function certifiedExpressionForLeaf(
   if (typeof leaf !== 'string' || leaf === '') return undefined;
   if (!secrets.has(leaf)) return undefined;
   if (association.plaintext !== leaf) return undefined;
+  if (isTrimmedAlias(secrets, leaf, association.expression)) return association.expression;
   const recordedPlaintext = plaintextIndexOf(secrets).get(association.expression);
   if (recordedPlaintext !== undefined && recordedPlaintext !== leaf) return undefined;
   return association.expression;

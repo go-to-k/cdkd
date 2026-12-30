@@ -3,6 +3,7 @@ import { Route53Client, type ResourceRecordSet } from '@aws-sdk/client-route-53'
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { hasReplayMayCollide } from '../../../deployment/retryable-errors.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
+import { neverReachedAws } from '../../never-reached-aws.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generateResourceName } from '../../resource-name.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
@@ -180,12 +181,12 @@ export function updateBatchClient(provider: Route53Provider): Route53Client {
 }
 
 /**
- * Only a client refusal with no earlier ambiguous attempt in the same send proves nothing applied;
- * a throttle is not ambiguous.
+ * Only a client refusal, or a send that reached no endpoint, with no earlier ambiguous attempt in
+ * the same send proves nothing applied; a throttle is not ambiguous.
  */
-export function isUnambiguousClientRefusal(error: unknown): boolean {
+export function provesNothingApplied(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  if ((error as { $fault?: unknown }).$fault !== 'client') return false;
+  if ((error as { $fault?: unknown }).$fault !== 'client' && !neverReachedAws(error)) return false;
   return !hasReplayMayCollide(error);
 }
 

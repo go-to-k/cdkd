@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { getNestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
 import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
 import { awaitInFlightSibling, getStackRecords } from '../../../src/deployment/stack-records-scope.js';
@@ -88,6 +89,7 @@ describe('the deploy engine binds the stack records around each provider call (#
 
   const observe = (logicalId: string): void => {
     const view = getStackRecords();
+    expect(view === undefined || getNestedCleanupQueue()?.tree.views.get('MyStack')?.live).toBe(view === undefined || view.live);
     seen[logicalId] = view && {
       live: [...view.live()].map(([id]) => id).sort(),
       survivors: [...view.survivors()].map(([id]) => id).sort(),

@@ -140,7 +140,8 @@ deploy will treat that property.
   change replaces it. The rest of the line says when the old one is deleted. `may require replacement` means that only the deploy can tell whether
   anything changes.
 - `(known after deploy)`: the new value refers to a resource this deploy will
-  create, so the value does not exist yet. A value this diff could not read,
+  create, so the value does not exist yet. On an output, it reads something this
+  deploy changes. A value this diff could not read,
   such as a missing SSM parameter, prints the same way.
 - `[metadata only, no AWS API call]`: a `DeletionPolicy` or
   `UpdateReplacePolicy` changed. cdkd records it in state and does not call
@@ -184,7 +185,9 @@ before. They refer to another resource, and that resource is changing.
 A changed nested stack or custom resource produces many `[attribute
 propagated]` lines. Every resource that reads one of its outputs, attributes
 or its physical ID is listed, because only the deploy learns the new values.
-The deploy skips each one whose value did not move.
+The deploy skips each one whose value did not move. The same holds for an
+attribute cdkd has no record of being fixed, such as any attribute of a private
+registry type.
 
 ### `[via CC API: ...]`: routing
 

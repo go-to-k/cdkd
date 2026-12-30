@@ -267,7 +267,13 @@ describe('EC2Provider thrown errors keep the caller identity out (go-to-k/cdkd#2
       const transport = Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:443'), {
         $metadata: { attempts: 3, totalRetryDelay: 120 },
       });
-      mockSend.mockRejectedValue(transport);
+      mockSend.mockImplementation((command: { constructor: { name: string } }) =>
+        // The route create looks for a foreign route first; only the create itself fails here.
+        prefix === 'Failed to create Route Res: ' &&
+        command.constructor.name === 'DescribeRouteTablesCommand'
+          ? Promise.resolve({ RouteTables: [] })
+          : Promise.reject(transport)
+      );
 
       const error = await thrownBy(run);
 

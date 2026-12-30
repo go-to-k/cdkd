@@ -1,3 +1,4 @@
+import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
@@ -68,6 +69,7 @@ import {
   withUndeclaredGrantBaseline,
   withoutUndeclaredNoBoundary,
 } from '../../../analyzer/drift-undeclared-grants.js';
+import { resentRemovalsOf } from './revert-resend-removal.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { type NestedUnsetRevert, withNestedUnsetCleared } from './revert-nested-unset.js';
@@ -203,6 +205,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         logicalId: outcome.logicalId,
         consumerRegion: report.region,
         record: stateResource,
+        observed: stateResource.observedProperties !== undefined,
         producerRegions: revertProducerRegions,
       }
     );
@@ -326,6 +329,13 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       outcome.logicalId,
       report.crossStackWriters?.siblings
     );
+    desiredProperties = withClusterDecidedValues(
+      outcome.resourceType,
+      stateResource.properties,
+      desiredProperties,
+      outcome.awsProperties,
+      siblingContext.siblings
+    );
     // Project grants against the readback without sibling members (Cloud Control reads are
     // unfiltered); the sibling pass restores them.
     const grantKeys = undeclaredGrantDriftKeys(outcome.resourceType, stateResource.properties);
@@ -410,7 +420,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     desiredProperties = stripDerivedEchoMembers(
       outcome.resourceType,
       desiredProperties,
-      stateResource.properties ?? {}
+      stateResource.properties ?? {},
+      { isSent: true }
     );
     const resetByValue = args.unsetKeys?.resetByValue ?? {};
     if (Object.keys(resetByValue).length > 0) {
@@ -419,7 +430,11 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         if (!Object.hasOwn(desiredProperties, key)) desiredProperties[key] = value;
       }
     }
-    if (stateResource.observedProperties !== undefined) {
+    // The comparison reports an undeclared tunnel option against a template baseline too.
+    if (
+      stateResource.observedProperties !== undefined ||
+      outcome.resourceType === 'AWS::EC2::VPNConnection'
+    ) {
       const nested = withNestedUnsetCleared(
         provisionedBy === 'cc-api' ? 'cc-api' : 'sdk',
         outcome.resourceType,
@@ -434,6 +449,15 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       nestedWithheld = nested.withheld;
     }
     nestedWithheld = [...nestedWithheld, ...unrecorded.withheld];
+    const resentRemovals = resentRemovalsOf(outcome);
+    if (resentRemovals.length > 0) {
+      desiredProperties = Object.fromEntries(
+        Object.entries(desiredProperties).filter(([key]) => !resentRemovals.includes(key))
+      );
+      nestedWithheld = nestedWithheld.filter(
+        ({ path }) => !resentRemovals.includes(path.split('.', 1)[0] ?? '')
+      );
+    }
     // Strip only undeclared-only echoes here: the overlay can hold a restored member beside a live
     // one, which a pair rule would drop.
     let overlaid = stripDerivedEchoMembers(
@@ -462,11 +486,12 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
                 ),
                 ...noBoundary.absent,
                 ...(args.unsetKeys?.reset ?? []),
+                ...resentRemovals,
               ],
             }
       ),
       stateResource.properties ?? {},
-      { undeclaredOnlyRules: true }
+      { undeclaredOnlyRules: true, isSent: true }
     );
     if (provisionedBy === 'sdk' && outcome.resourceType === 'AWS::EC2::Route') {
       overlaid = narrowSdkRouteRevert(
@@ -562,7 +587,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
       [...getSettledWriteOnlyPropertyPaths(outcome.resourceType), ...masked],
-      await scalarTypeTreeFor(outcome.resourceType)
+      await scalarTypeTreeFor(outcome.resourceType),
+      outcome.resourceType
     );
     const placeholders = maskedPlaceholderPaths(outcome.resourceType, writeOnly.properties);
     if (masked.length > 0 && placeholders.length > 0) {

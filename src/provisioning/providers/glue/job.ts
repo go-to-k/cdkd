@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
+import { notePossiblyLandedOn } from '../../foreign-create-holder.js';
 import {
   GlueClient,
   CreateJobCommand,
@@ -47,8 +48,14 @@ import {
   asRecord,
   withoutReadbackPlaceholders,
 } from './shared.js';
-import { jobReadResourceAbsence } from './absence.js';
+import { jobReadResourceAbsence, refuseGlueNameOutsideStack } from './absence.js';
 import { JOB_KEYS } from './readback-keys.js';
+import {
+  jobCanonicalizeDriftPair,
+  jobGetMirroredMembers,
+  jobSettingsToRecord,
+  onlyJobTagsChanged,
+} from './job-fill-in.js';
 
 export function jobWrapMaskedError(
   this: GlueJobProvider,
@@ -133,6 +140,15 @@ export async function jobCreate(
     properties,
     context
   );
+  if (properties['Name'] !== undefined) {
+    await refuseGlueNameOutsideStack(this, {
+      logicalId,
+      resourceType: 'AWS::Glue::Job',
+      name,
+      replayingState: context?.replayingState === true,
+      maskSecrets: log.mask,
+    });
+  }
   try {
     await this.getCreateClient().send(
       new CreateJobCommand({
@@ -146,6 +162,7 @@ export async function jobCreate(
     log.debug(`Successfully created Glue Job ${logicalId}: ${v(name)}`);
     return { physicalId: name, attributes: {} };
   } catch (error) {
+    notePossiblyLandedOn(error, logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
       log.mask,
@@ -180,23 +197,30 @@ export async function jobUpdate(
   log.debug(`Updating Glue Job ${logicalId}: ${v(physicalId)}`);
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   try {
-    const command = properties['Command'] as Record<string, unknown> | undefined;
-    const update: JobUpdate = {
-      ...(command !== undefined && { Command: buildJobCommand(command) }),
-      ...buildJobCommonFields(
-        withoutCapacityEchoes(
-          withoutReadbackPlaceholders(
-            properties,
-            JOB_READBACK_PLACEHOLDERS,
+    // `UpdateJob` also writes settings the template does not declare.
+    const sendsJob = !onlyJobTagsChanged(properties, previousProperties, context);
+    // What a deploy sent still stands when its own rollback sends only tags.
+    const sentBefore = context?.replayingState === true && this.sentUpdateJob.get(physicalId);
+    this.sentUpdateJob.set(physicalId, sendsJob || sentBefore === true);
+    if (sendsJob) {
+      const command = properties['Command'] as Record<string, unknown> | undefined;
+      const update: JobUpdate = {
+        ...(command !== undefined && { Command: buildJobCommand(command) }),
+        ...buildJobCommonFields(
+          withoutCapacityEchoes(
+            withoutReadbackPlaceholders(
+              properties,
+              JOB_READBACK_PLACEHOLDERS,
+              context?.desiredFromAwsReadback
+            ),
+            previousProperties,
             context?.desiredFromAwsReadback
-          ),
-          previousProperties,
-          context?.desiredFromAwsReadback
-        )
-      ),
-      ...(properties['Role'] !== undefined && { Role: properties['Role'] as string }),
-    };
-    await this.getClient().send(new UpdateJobCommand({ JobName: physicalId, JobUpdate: update }));
+          )
+        ),
+        ...(properties['Role'] !== undefined && { Role: properties['Role'] as string }),
+      };
+      await this.getClient().send(new UpdateJobCommand({ JobName: physicalId, JobUpdate: update }));
+    }
 
     await applyGlueTagDiff(
       this.getClient(),
@@ -390,19 +414,16 @@ export async function jobReadCurrentState(
       ? pickDefined(job.SourceControlDetails as Record<string, unknown>)
       : {},
   };
-  Object.assign(
-    result,
-    await fetchGlueTags(
-      this.getClient(),
-      this.getStsClient(),
-      'job',
-      job.Name ?? physicalId,
-      this.cachedAccountId,
-      this.logger,
-      context
-    )
+  const tags = await fetchGlueTags(
+    this.getClient(),
+    this.getStsClient(),
+    'job',
+    job.Name ?? physicalId,
+    this.cachedAccountId,
+    this.logger,
+    context
   );
-  return result;
+  return Object.assign(jobSettingsToRecord.call(this, physicalId, result, context), tags);
 }
 
 export function jobResourceArn(this: GlueJobProvider, physicalId: string): Promise<string> {
@@ -519,4 +540,6 @@ export const jobMethods = {
   getDriftReadbackKeys: (): readonly string[] => JOB_KEYS,
   refuseCreate: jobCreatePreflight,
   readResourceAbsence: jobReadResourceAbsence,
+  getMirroredMembers: jobGetMirroredMembers,
+  canonicalizeDriftPair: jobCanonicalizeDriftPair,
 };

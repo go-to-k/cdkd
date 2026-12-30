@@ -60,7 +60,8 @@ describe('a producer deploy names the exports it retires in its lock (#9308)', (
     const { s3, lm } = await held();
     await lm.listRetiringExports(STACK, REGION, ['Shared']);
     const expiresAt = s3.body(KEY)!.expiresAt;
-    await new Promise((r) => setTimeout(r, 2));
+    const written = Date.now();
+    while (Date.now() <= written) await new Promise((r) => setTimeout(r, 1));
     await lm.doRenewLock(heldLock(lm));
     expect(s3.body(KEY)!.expiresAt).toBeGreaterThan(expiresAt);
     expect(s3.body(KEY)!.retiringExports).toEqual(['Shared']);

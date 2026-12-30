@@ -1,6 +1,7 @@
 import {
   holdsMaskLeaf,
   mentionsDynamicReference,
+  withMaskAs,
 } from '../../secret-redaction/recorded-secrecy.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
@@ -8,7 +9,7 @@ import { rememberLogTwin } from '../masking.js';
 import { resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
-import { outputReferenceProvenanceOf } from '../../reference-provenance-record.js';
+import { outputReferenceProvenanceOf, outputTrimsOf } from '../../reference-provenance-record.js';
 import { provenanceTokenRoutes, reresolveByRecordedRoutes } from '../recorded-reference-routes.js';
 import { publicNoEchoTokens, pushRedactedAttributeRead } from '../getatt.js';
 import {
@@ -29,6 +30,7 @@ import {
   SECRET_MASK,
   recordFreshNoEchoValuesIn,
   recordPhysicalNameCopy,
+  heldMaskedOutput,
   recoverMaskedOutput,
   subFloorComputedReadKey,
   subFloorLeavesOf,
@@ -40,6 +42,18 @@ import {
   recordCredentialNeedlesOfState,
   recordProducerCredentialNeedles,
 } from './producer-credentials.js';
+
+function maskedOutputServed(
+  producer: { stackName: string; region: string; outputKey: string },
+  servesHeld: boolean
+): unknown {
+  const at = [producer.stackName, producer.region, producer.outputKey] as const;
+  const identity = credentialFingerprint(ambientCredentialConfig());
+  return (
+    recoverMaskedOutput(identity, ...at) ??
+    (servesHeld ? heldMaskedOutput(identity, ...at) : undefined)
+  );
+}
 
 /**
  * Persisted outputs hold `{{resolve:}}` tokens; re-resolve in the PRODUCER's region before handing
@@ -87,12 +101,7 @@ export async function reresolveCrossStackValue(
     const recovered =
       producerOutput === undefined || producerOutput.crossAccount === true
         ? undefined
-        : recoverMaskedOutput(
-            credentialFingerprint(ambientCredentialConfig()),
-            producerOutput.stackName,
-            producerOutput.region,
-            producerOutput.outputKey
-          );
+        : maskedOutputServed(producerOutput, context.servesHeldOutputs === true);
     const publicTokens = new Set(publicNoEchoTokens(resolver, context));
     if (producerOutput !== undefined) {
       publicTokens.add(producerOutput.stackName);
@@ -121,6 +130,8 @@ export async function reresolveCrossStackValue(
       for (const leaf of unfound) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       return recovered;
     }
+    const standIn = context.onMaskServed?.();
+    if (standIn !== undefined) return withMaskAs(value, standIn);
     if (context.redactedAttributeReads !== undefined) {
       // Mask `origin` before the dedup, which compares `display`. No `logicalId` on purpose: `cdkd
       // import` here cannot reach the producer's record.
@@ -128,6 +139,7 @@ export async function reresolveCrossStackValue(
       pushRedactedAttributeRead(resolver, context, {
         kind: 'cross-stack',
         display: loggedOrigin,
+        ...(producerOutput?.crossAccount === true && { crossAccount: true as const }),
       });
     }
   }
@@ -190,10 +202,10 @@ export async function reresolveCrossStackValue(
         safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its recorded secret versions; its output is resolved at the current version`
       )
     );
-    const routes = provenanceTokenRoutes(
-      value,
-      outputReferenceProvenanceOf(state, producerOutput.outputKey)
-    );
+    const provenance = outputReferenceProvenanceOf(state, producerOutput.outputKey);
+    const trims = outputTrimsOf(state, producerOutput.outputKey, value);
+    if (trims !== undefined) context = { ...context, referenceTrims: trims };
+    const routes = provenanceTokenRoutes(value, provenance);
     if (routes !== undefined) {
       return await reresolveByRecordedRoutes(
         resolver,

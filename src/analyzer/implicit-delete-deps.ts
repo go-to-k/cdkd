@@ -168,6 +168,7 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
     name: 'connect-campaigns',
     compute: (r, c, e) => connectCampaignDeleteEdges(r, cycleSafeEdgeAdder(c, e)),
   },
+  { name: 'ses-contact-list', compute: (r, c, e) => computeContactListEdges(r, c, e) },
   { name: 'retained-reference', compute: computeRetainedReferenceEdges },
   {
     name: 'anomaly-band-alarm',
@@ -695,6 +696,31 @@ export function computeRetainedReferenceEdges(
     if (typeof resource?.physicalId !== 'string') continue;
     for (const key of targetReferenceKeys(resource)) {
       for (const holder of holders.get(key) ?? []) adder.add(holder, id);
+    }
+  }
+  return adder.edges;
+}
+
+/** SES refuses to delete a contact list a configuration set names; a literal name has no Ref edge. */
+function computeContactListEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const adder = cycleSafeEdgeAdder(context, existing);
+  const lists = Object.entries(resources).filter(
+    ([, r]) => r?.resourceType === 'AWS::SES::ContactList' && typeof r.physicalId === 'string'
+  );
+  if (lists.length === 0) return adder.edges;
+  for (const [id, resource] of Object.entries(resources)) {
+    if (resource?.resourceType !== 'AWS::SES::ConfigurationSet') continue;
+    for (const bag of [resource.observedProperties, resource.properties]) {
+      const options = bag?.['ContactListOptions'] as
+        | { ListManagementOptions?: { ContactListName?: unknown } | null }
+        | null
+        | undefined;
+      const name = options?.ListManagementOptions?.ContactListName;
+      for (const [listId, list] of lists) if (list.physicalId === name) adder.add(id, listId);
     }
   }
   return adder.edges;

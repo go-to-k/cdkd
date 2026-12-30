@@ -66,7 +66,17 @@ export async function resolveUpdateInputs(
   stackName: string,
   template?: CloudFormationTemplate,
   parameterValues?: Record<string, unknown>,
-  conditions?: Record<string, boolean>
+  conditions?: Record<string, boolean>,
+  /** The inputs of a plan: nothing in AWS may be created for them. */
+  {
+    planOnly = false,
+    servesHeldOutputs = planOnly,
+    onMaskServed,
+  }: {
+    planOnly?: boolean;
+    servesHeldOutputs?: boolean;
+    onMaskServed?: () => string | undefined;
+  } = {}
 ) {
   const resourceType = change.resourceType;
   const existingState = stateResources[logicalId];
@@ -92,9 +102,11 @@ export async function resolveUpdateInputs(
       ...(conditions && { conditions }),
       redactedAttributeReads: [],
       serveUnreadNoEcho: true,
+      ...(servesHeldOutputs && { servesHeldOutputs: true as const }),
     },
     stackName
   );
+  if (onMaskServed !== undefined) context.onMaskServed = onMaskServed;
 
   // Register BEFORE `resolve`: it fills the map in place, and a throw inside it must still find
   // the secrets.
@@ -116,7 +128,7 @@ export async function resolveUpdateInputs(
       resourceType,
       properties,
       context.recordedSecretValues,
-      { template, desiredProps }
+      { template, desiredProps, given: context.givenNumberTexts }
     );
   const current = (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>;
   const held = await holdVersions(
@@ -238,11 +250,10 @@ export async function resolveUpdateInputs(
   if (parameterCoordinates.length > 0) {
     engine.noEchoRun.noEchoPositionedValues.set(
       logicalId,
-      new Set(
-        parameterCoordinates.map((coordinate) =>
-          keyOrderFreeJson(valueAtCoordinate(resolvedProps, coordinate))
-        )
-      )
+      parameterCoordinates.map((coordinate) => ({
+        coordinate,
+        value: valueAtCoordinate(resolvedProps, coordinate),
+      }))
     );
   }
   const fingerprintSources =
@@ -302,8 +313,16 @@ export async function resolveUpdateInputs(
         movedMasked.add(key);
         continue;
       }
-      if ((await spelledReferencesVerdict(currentResource, key, fingerprints)) === 'moved') {
-        movedMasked.add(key);
+      const spelled = await spelledReferencesVerdict(currentResource, key, fingerprints);
+      if (spelled === 'moved') movedMasked.add(key);
+      // The plan could not tell a text that the nested stack's update has only now given.
+      const notes = engine.secretsRun.unrecordedReferences;
+      if (
+        spelled === 'unrecorded' &&
+        notes.get(logicalId)?.has(key) !== true &&
+        (await fingerprints.passedSecretBinding(key)) === undefined
+      ) {
+        notes.set(logicalId, new Map(notes.get(logicalId)).set(key, false));
       }
     }
   }
@@ -335,7 +354,8 @@ export async function resolveUpdateInputs(
     engine,
     logicalId,
     fingerprints,
-    fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId)
+    fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+    !planOnly
   );
   if (resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedNoEchoParameters(

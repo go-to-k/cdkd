@@ -2,6 +2,7 @@
  * go-to-k/cdkd#8841 (Codex M91): an orphaned CREATE keeps each id under its own type: the record
  * of the logical id may hold another type than the op created.
  */
+import { newMovedIdCleanupQueue } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   replayOrphanFlag,
@@ -23,6 +24,7 @@ function scope(record: { resourceType: string; physicalId: string } | undefined)
     afterOp: undefined,
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     mask: (t: string) => t,
+    movedIdCleanups: newMovedIdCleanupQueue({}),
   };
 }
 

@@ -1,9 +1,13 @@
-import { spelledReferencesVerdict } from '../../deployment/masked-property-fingerprints/spelled-references.js';
+import {
+  nestedOutputReadersOf,
+  spelledReferencesVerdict,
+} from '../../deployment/masked-property-fingerprints/spelled-references.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
   mayOpenPublicReference,
   mentionsMask,
+  readsMaskInBase64,
   opensDynamicReferenceTo,
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
@@ -130,6 +134,7 @@ export async function maskUnmovedRedactionMasks(
     if (
       unprovable &&
       !mentionsMask(desired[key]) &&
+      !readsMaskInBase64(current[key], desired[key], rawDesired[key]) &&
       (dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 ||
         holdsNoEchoLeafAt(record, key))
     ) {
@@ -149,6 +154,39 @@ export async function maskUnmovedRedactionMasks(
   return out ?? desired;
 }
 
+/**
+ * In a nested stack, keeps as recorded each masked property shown to read the same text of another
+ * nested stack's output as the deploy sent. Any other property is compared by its value.
+ */
+export async function maskUnchangedOutputReads(
+  record: ResourceState,
+  rawDesired: Record<string, unknown>,
+  current: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  fingerprinter: BindingFingerprinter,
+  { readsMovedInput, nestedPublicReferences: publicReferences }: MaskedDiffInputs
+): Promise<Record<string, unknown>> {
+  const out = { ...desired };
+  for (const key of nestedOutputReadersOf(record)) {
+    if (![current, desired, rawDesired].every((bag) => Object.hasOwn(bag, key))) continue;
+    if (!holdsMaskLeaf(current[key]) || readsMovedInput?.(rawDesired[key]) === true) continue;
+    const template = maskedPropertyFingerprintsOf(record).get(key);
+    if (template !== maskedPropertyFingerprint(rawDesired[key])) continue;
+    const before = maskedPropertyInputFingerprintsOf(record).get(key);
+    const now = await fingerprinter(key).catch(() => undefined);
+    if (before === undefined || now === undefined) continue;
+    if (splitInputFingerprint(now).input !== splitInputFingerprint(before).input) continue;
+    if ((await spelledReferencesVerdict(record, key, fingerprinter)) !== 'same') continue;
+    if (
+      await publicReferencesMoved(record, key, rawDesired[key], publicReferences, fingerprinter)
+    ) {
+      continue;
+    }
+    if (await fingerprinter.concrete(key)) out[key] = maskedWhere(current[key], desired[key]);
+  }
+  return out;
+}
+
 export interface MaskedDiffInputs {
   sources?: MaskedInputSources | undefined;
   rebaselined?: Map<string, Record<string, string>>;
@@ -165,6 +203,11 @@ export interface MaskedDiffInputs {
   members?: MemberResolution;
   /** Whether a value reads an output another stack of this `cdkd diff` changes. */
   readsMovedOutput?: (value: unknown) => Promise<boolean>;
+  /** A nested stack's own inputs, for {@link maskUnchangedOutputReads}. */
+  nestedSources?: MaskedInputSources;
+  nestedPublicReferences?: PublicReferenceOf;
+  /** Whether a value reads a parameter that the deploy changes, or that this diff cannot compare. */
+  readsMovedInput?: (value: unknown) => boolean;
   /** For a stack without `sources`: whether a masked key is proven to read other inputs now. */
   readsOtherInputs?: (
     record: ResourceState,

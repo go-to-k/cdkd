@@ -26,6 +26,9 @@ export class RdsClusterEndpointMemberRemovalStack extends cdk.Stack {
       dbSubnetGroupDescription: 'cdkd integ rds-cluster-endpoint-member-removal',
       subnetIds: vpc.isolatedSubnets.map((s) => s.subnetId),
     });
+    // verify.sh puts HandEditGroup on the cluster by hand, and drift --revert takes it off (#9605).
+    const clusterGroup = new ec2.SecurityGroup(this, 'ClusterGroup', { vpc });
+    new ec2.SecurityGroup(this, 'HandEditGroup', { vpc });
     const cluster = new rds.CfnDBCluster(this, 'Cluster', {
       engine: 'aurora-postgresql',
       engineVersion: '17.5',
@@ -33,6 +36,8 @@ export class RdsClusterEndpointMemberRemovalStack extends cdk.Stack {
       manageMasterUserPassword: true,
       dbSubnetGroupName: subnetGroup.ref,
       storageEncrypted: true,
+      vpcSecurityGroupIds: [clusterGroup.securityGroupId],
+      backupRetentionPeriod: 1,
       serverlessV2ScalingConfiguration: { minCapacity: 0.5, maxCapacity: 1 },
     });
     cluster.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;

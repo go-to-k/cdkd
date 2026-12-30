@@ -34,9 +34,17 @@ export function computeOutputsDiff(
     refusedNoEchoExportNames?: readonly string[];
     exportNameReadsNoEcho?: boolean;
     storedExportNames?: readonly string[] | undefined;
+    /** Keys whose value the plan moves, so a value equal to the stored one is no proof. */
+    movedKeys?: ReadonlySet<string>;
+    /**
+     * Keys whose stored value is never shown: with no desired value to compare it with, no mask can
+     * tell whether it holds a secret.
+     */
+    unprovenKeys?: ReadonlySet<string>;
   } = {}
 ): OutputChange[] {
   const changes: OutputChange[] = [];
+  const movedKeys = unaccountableScan.movedKeys ?? new Set<string>();
   const currentBag: Record<string, unknown> =
     current !== undefined && isReadableBag(current) ? current : {};
 
@@ -151,8 +159,24 @@ export function computeOutputsDiff(
     return display.kind === 'safe' ? {} : { nameDisplay: display };
   };
 
+  // A renamed export's old key holds the same value as the output that published it.
+  const holdsUnprovenValue = (value: unknown): boolean =>
+    [...(unaccountableScan.unprovenKeys ?? [])].some(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(currentBag, key) && valuesEqual(currentBag[key], value)
+    );
+
   const push = (change: OutputChange): void => {
     const shown: OutputChange = { ...change, ...nameDisplay(change.name) };
+    const unproven =
+      change.changeType === 'REMOVE'
+        ? holdsUnprovenValue(change.oldValue)
+        : unaccountableScan.unprovenKeys?.has(change.name) === true;
+    if (unproven) {
+      const { oldValue: _old, newValue: _new, ...rest } = shown;
+      changes.push({ ...rest, oldValueRedacted: true, oldValueUnproven: true });
+      return;
+    }
     if (
       change.changeType !== 'ADD' &&
       (legacyRecord || unaccountable(change.name) || ownValueHidesSecret(change.name))
@@ -166,19 +190,21 @@ export function computeOutputsDiff(
 
   for (const [name, newValue] of Object.entries(desired)) {
     const isExport = exportNames.has(name);
+    const moved = movedKeys.has(name) ? { newValueKnownAfterDeploy: true as const } : {};
     if (!Object.prototype.hasOwnProperty.call(currentBag, name)) {
       changes.push({
         name,
         changeType: 'ADD',
         newValue,
+        ...moved,
         isExport,
         ...nameDisplay(name),
       });
       continue;
     }
     const oldValue = currentBag[name];
-    if (!valuesEqual(oldValue, newValue)) {
-      push({ name, changeType: 'MODIFY', oldValue, newValue, isExport });
+    if (movedKeys.has(name) || !valuesEqual(oldValue, newValue)) {
+      push({ name, changeType: 'MODIFY', oldValue, newValue, ...moved, isExport });
     }
   }
 

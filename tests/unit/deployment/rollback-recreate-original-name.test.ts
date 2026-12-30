@@ -944,4 +944,34 @@ describe('the failed-op re-create of a role a delete-first replacement deleted (
     expect(aws.created).toEqual(['MyStack-a']);
     expect(chose()).toEqual([]);
   });
+
+  it('removes a leftover re-create tag under the name the copy has, replacing nothing', async () => {
+    const aws = fakeIam(['MyStack-a']);
+    const plain = iamSend.getMockImplementation()!;
+    const untagged: unknown[] = [];
+    iamSend.mockImplementation(async (command: unknown) => {
+      const c = command as { constructor: { name: string }; input?: unknown };
+      if (c.constructor.name === 'ListRoleTagsCommand') {
+        return { Tags: [{ Key: 'cdkd:rollback-recreate', Value: 'token-1' }], IsTruncated: false };
+      }
+      if (c.constructor.name === 'UntagRoleCommand') untagged.push(c.input);
+      return await plain(command);
+    });
+    const { op, state } = failedReplace();
+    const provider = new IAMRoleProvider();
+    const ctx = ctxFor(provider);
+    const registry = { ...ctx.providerRegistry, getProvider: () => provider };
+    const result = await replayIn(true, () =>
+      replayFailedOperations(
+        [{ ...op, recreateToken: 'token-1', recreatedPhysicalId: 'MyStack-a' }],
+        state,
+        STACK,
+        { ...ctx, providerRegistry: registry as unknown as typeof ctx.providerRegistry }
+      )
+    );
+    expect(result.failures).toBe(0);
+    expect(untagged).toEqual([{ RoleName: 'MyStack-a', TagKeys: ['cdkd:rollback-recreate'] }]);
+    expect(aws.created).toEqual([]);
+    expect(aws.deleted).toEqual([]);
+  });
 });

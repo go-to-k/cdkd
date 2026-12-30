@@ -6,6 +6,7 @@ import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-pro
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
 import { withAliasesPrevious, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import { dropDeclaredReadOnlyPaths } from '../provisioning/cc-declared-read-only-paths.js';
+import { tagFlagsHeld } from '../provisioning/late-read-list-members.js';
 import { sentAsRead } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { ignoredReadOnlyPaths } from '../provisioning/cloud-control/declared-read-only.js';
 import {
@@ -13,7 +14,8 @@ import {
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
-import type { ResourceProvider } from '../types/resource.js';
+import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
+import { refuseIncompleteRead } from './complete-live-read.js';
 import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
 import { ProvisioningError } from '../utils/error-handler.js';
@@ -45,6 +47,8 @@ interface Identity {
   physicalId: string;
   resourceType: string;
   recordedProperties: Record<string, unknown>;
+  /** The drift baseline a Cloud Control read recorded. */
+  ccBaseline?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export async function readLive(
@@ -85,6 +89,16 @@ export async function readLive(
   // none".
   if (Object.keys(live).length === 0 && provider instanceof CloudControlProvider) {
     return 'unreadable';
+  }
+  try {
+    await refuseIncompleteRead(provider, args, live, {
+      baseline: args.ccBaseline,
+      baselineFromCloudControl: true,
+      properties: recordedProperties,
+    });
+  } catch (error) {
+    if (error instanceof IncompleteReadError) return 'unreadable';
+    throw error;
   }
   return live as Record<string, unknown>;
 }
@@ -316,6 +330,10 @@ function withAttemptedTags(
   return [...((recorded as unknown[] | undefined) ?? []), ...removable];
 }
 
+/** AWS answers a number or a boolean of the template as text, and a value left out as an empty one. */
+const tagText = (value: unknown): string =>
+  typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
+
 export function tagsHeld(desired: unknown, live: unknown): boolean {
   const asMap = (value: unknown): Map<string, unknown> | undefined => {
     if (value === undefined || value === null) return new Map();
@@ -336,9 +354,9 @@ export function tagsHeld(desired: unknown, live: unknown): boolean {
   const have = asMap(live);
   if (want === undefined || have === undefined) return false;
   for (const [key, value] of want) {
-    if (!have.has(key) || JSON.stringify(have.get(key)) !== JSON.stringify(value)) return false;
+    if (!have.has(key) || tagText(have.get(key)) !== tagText(value)) return false;
   }
-  return true;
+  return tagFlagsHeld(desired, live);
 }
 
 function sentFold(

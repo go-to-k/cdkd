@@ -47,6 +47,45 @@ fi
 LOG="$(mktemp)"
 STATE="$(mktemp)"
 
+# The REST stage's access log needs the account-wide API Gateway logging role. Use the account's own
+# while it exists; other runs share the setting.
+LOG_ROLE="cdkd-integ-drift-nested-unset-api-log-${REGION}"
+LOG_ROLE_POLICY="arn:aws:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs"
+account_log_role() {
+  aws apigateway get-account --region "${REGION}" --query cloudwatchRoleArn --output text
+}
+set_account_log_role() { # usage: set_account_log_role <arn-or-empty>
+  local ops out=""
+  ops="$(jq -nc --arg v "$1" '[{op: "replace", path: "/cloudwatchRoleArn", value: $v}]')"
+  # A new role is refused until IAM has spread it.
+  for _ in 1 2 3 4 5 6 7 8; do
+    out="$(aws apigateway update-account --region "${REGION}" --patch-operations "${ops}" 2>&1 >/dev/null)" && return 0
+    sleep 10
+  done
+  echo "[verify] FAIL: could not set the account's API Gateway logging role to '${1:-<unset>}': ${out}"
+  return 1
+}
+ensure_log_role() {
+  local now arn
+  now="$(account_log_role)"
+  # Only a not-found answer means the role is gone; any other failure stops the run.
+  if [ "${now}" != "None" ] && ! gone_probe aws iam get-role --role-name "${now##*/}"; then
+    return 0
+  fi
+  arn="$(aws iam create-role --role-name "${LOG_ROLE}" --query Role.Arn --output text --assume-role-policy-document \
+    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"apigateway.amazonaws.com"},"Action":"sts:AssumeRole"}]}')"
+  aws iam attach-role-policy --role-name "${LOG_ROLE}" --policy-arn "${LOG_ROLE_POLICY}"
+  set_account_log_role "${arn}"
+}
+drop_log_role() {
+  local now
+  if gone_probe aws iam get-role --role-name "${LOG_ROLE}"; then return 0; fi
+  now="$(account_log_role)" || return 1
+  if [ "${now##*/}" = "${LOG_ROLE}" ]; then set_account_log_role "" || return 1; fi
+  aws iam detach-role-policy --role-name "${LOG_ROLE}" --policy-arn "${LOG_ROLE_POLICY}" || true
+  aws iam delete-role --role-name "${LOG_ROLE}"
+}
+
 cleanup() {
   rc=$?
   rm -f "${LOG:-}" "${STATE:-}"
@@ -54,6 +93,7 @@ cleanup() {
     echo "[verify] FAIL (exit ${rc}) — attempting destroy to clean up"
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
   fi
+  drop_log_role || [ "${rc}" -ne 0 ] || rc=1
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -83,6 +123,9 @@ expect_json() { # usage: <json> | expect_json "<what>" '<jq filter>'
     exit 1
   }
 }
+
+drop_log_role
+ensure_log_role
 
 echo "[verify] step 2: cdkd deploy"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never --yes </dev/null
@@ -225,17 +268,22 @@ if grep -qE "SpotMaxPrice|OnDemandBaseCapacity|BufferingHints.IntervalInSeconds:
   exit 1
 fi
 
-echo "[verify] step 8: a declared member that a refreshed record lacks stays, an undeclared one goes"
+echo "[verify] step 8: a declared member that an accepted record lacks stays, an undeclared one goes"
 aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
   --patch-operations 'op=remove,path=/variables/second' </dev/null >/dev/null
-expect_exit 0 ${CLI} state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes
 aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
   --patch-operations 'op=replace,path=/variables/second,value=b' 'op=replace,path=/variables/oob,value=c' </dev/null >/dev/null
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
-grep -F "/RestStage (AWS::ApiGateway::Stage): not reverted — cdkd withheld it" "${LOG}" | grep -qF "refresh-observed" \
+grep -F "/RestStage (AWS::ApiGateway::Stage): refused to revert Variables" "${LOG}" | grep -qF "drift --accept" \
   || { echo "[verify] FAIL: the kept stage variable was not reported with its remedy"; exit 1; }
 aws apigateway get-stage --rest-api-id "${REST}" --stage-name live --output json </dev/null \
-  | expect_json "the stage variables differ" '.variables == {"first":"a","second":"b"}'
+  | expect_json "the declared variable was reverted" '.variables == {"first":"a","second":"b","oob":"c"}'
+aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
+  --patch-operations 'op=remove,path=/variables/second' </dev/null >/dev/null
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+aws apigateway get-stage --rest-api-id "${REST}" --stage-name live --output json </dev/null \
+  | expect_json "the stage variables differ" '.variables == {"first":"a"}'
 
 echo "[verify] step 9: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
@@ -248,6 +296,7 @@ assert_gone "headers policy leaked" aws cloudfront get-response-headers-policy -
 read_group | expect_json "the group survived destroy" '.AutoScalingGroups == []'
 assert_gone "state.json survived the destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
+drop_log_role
 trap - EXIT INT TERM
 rm -f "${LOG}" "${STATE}"
 echo "[verify] PASS"

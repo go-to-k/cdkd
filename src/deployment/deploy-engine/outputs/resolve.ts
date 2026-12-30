@@ -1,6 +1,12 @@
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  intactStoredOutput,
+  MASK_STAND_IN,
+  maskDerivedLeaves,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { sameAroundPadding } from '../../padded-comparison.js';
 import { isDeepStrictEqual } from 'node:util';
+import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -71,6 +77,7 @@ export async function resolveOutputs(
 
   // Null prototype: an Output named __proto__ must be a real key.
   const outputs: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  const resolvedTexts: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   const context = deps.buildResolverContext(
     {
       template,
@@ -141,16 +148,23 @@ export async function resolveOutputs(
       const provenanceSink: RecordedSecretValues = new Map();
       run.outputProvenanceSinks.set(outputKey, provenanceSink);
       try {
+        const asResolved = await deps.resolver.resolve(output.Value, {
+          ...context,
+          redactedAttributeReads: ownReads,
+          servesHeldOutputs: true,
+          provenanceSink,
+          outputValue: output.Value,
+        });
+        const readsMask = ownReads.some((read) => read.kind === 'cross-stack');
+        const stored = storedOutputs?.[outputKey];
         const resolved = await holdVersion(
           output.Value,
-          await deps.resolver.resolve(output.Value, {
-            ...context,
-            redactedAttributeReads: ownReads,
-            provenanceSink,
-          }),
-          storedOutputs?.[outputKey],
+          readsMask
+            ? maskDerivedLeaves(asResolved, await probedWithoutMask(deps, output.Value, context))
+            : asResolved,
+          readsMask ? intactStoredOutput(stored) : stored,
           versionSources,
-          (value) => deps.resolver.resolve(value, context)
+          (value) => deps.resolver.resolve(value, { ...context, servesHeldOutputs: true })
         );
         refuseMaskedOutputReads(outputKey, ownReads);
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
@@ -159,6 +173,7 @@ export async function resolveOutputs(
         if (resolved === undefined && deps.options.strictGetAtt) {
           throw markNonRetryable(new Error('the value resolved to nothing'));
         }
+        resolvedTexts[outputKey] = resolved;
         outputs[outputKey] = await keptAsBound(
           deps,
           output.Value,
@@ -228,6 +243,7 @@ export async function resolveOutputs(
                 ...context,
                 recordedSecretValues: nameSecrets,
                 redactedAttributeReads: nameReads,
+                servesHeldOutputs: true,
               });
         refuseMaskedOutputReads(outputKey, nameReads);
       } catch (error) {
@@ -290,6 +306,7 @@ export async function resolveOutputs(
         deps.logger.warn(exportAliasCollisionWarning(outputKey, exportName, outputsPassSecrets));
       } else {
         outputs[exportName] = value;
+        resolvedTexts[exportName] = resolvedTexts[outputKey];
         const aliasedSink = run.outputProvenanceSinks.get(outputKey);
         if (aliasedSink !== undefined) run.outputProvenanceSinks.set(exportName, aliasedSink);
         if (run.maskReadOutputs.has(outputKey)) run.maskReadOutputs.add(exportName);
@@ -320,6 +337,7 @@ export async function resolveOutputs(
   // Mark same-generation only here: only a bag this pass resolved may carry the mark.
   run.outputsResolvedThisRun.add(outputs);
   run.resolvedOutputsBag = outputs;
+  run.resolvedOutputTexts = resolvedTexts;
   return markSameGenerationBag(outputs);
 }
 
@@ -383,4 +401,23 @@ async function keptAsBound(
     return stored;
   }
   return resolved;
+}
+
+/** The output as `maskDerivedLeaves` compares it, recording and printing nothing. */
+function probedWithoutMask(
+  deps: OutputsDeps,
+  value: unknown,
+  context: ResolverContext
+): Promise<unknown> {
+  return withLogMuted(() =>
+    deps.resolver.resolve(value, {
+      ...context,
+      recordedSecretValues: new Map(),
+      printingSecrets: new Map(),
+      recordedImports: [],
+      recordedOutputReads: [],
+      servesHeldOutputs: true,
+      onMaskServed: () => MASK_STAND_IN,
+    })
+  ).catch(() => undefined);
 }

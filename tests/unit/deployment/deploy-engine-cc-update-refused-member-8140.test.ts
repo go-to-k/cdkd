@@ -235,6 +235,36 @@ describe('DeployEngine - an update Cloud Control cannot apply (#8140)', () => {
     expect(stateBackend.saveState).not.toHaveBeenCalled();
   });
 
+  it('refuses it beside a replacement only an unmeasured attribute may bring (#9627)', async () => {
+    const p = provider();
+    const gateway = (Size: string) => ({ Type: 'MyOrg::Net::Gateway', Properties: { Size } });
+    const { engine } = makeEngine(
+      p,
+      backend({
+        G: { ...record('MyOrg::Net::Gateway', { Size: '1' }), attributes: { Name: 'c' } },
+        R: {
+          ...record(EMR, { ...CLUSTER, LogUri: 'c', Tags: [{ Key: 'k', Value: 'a' }] }),
+          dependencies: ['G'],
+        },
+      })
+    );
+    const error = await deployError(engine, {
+      Resources: {
+        G: gateway('2'),
+        R: {
+          Type: EMR,
+          Properties: {
+            ...CLUSTER,
+            LogUri: { 'Fn::GetAtt': ['G', 'Name'] },
+            Tags: [{ Key: 'k', Value: 'b' }],
+          },
+        },
+      },
+    });
+    expect(error.code).toBe(CC_UPDATE_REFUSED_MEMBER);
+    expect(p['update']).not.toHaveBeenCalled();
+  });
+
   it('refuses under --dry-run too', async () => {
     const { engine } = makeEngine(
       provider(),

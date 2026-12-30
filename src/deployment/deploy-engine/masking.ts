@@ -10,7 +10,7 @@ import {
   credentialFingerprint,
 } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { derivedFromMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   type FreshNoEchoReadback,
   type ReadDenial,
@@ -50,6 +50,7 @@ import {
 import { declaresNoEcho } from '../noecho-declared.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { completeLiveRead } from '../complete-live-read.js';
 
 export { secretNameNeedlesOf };
 export {
@@ -76,6 +77,8 @@ export class SecretsRunState {
    */
   previousGenerationIds = new Set<string>();
   priorRecords = new Map<string, ResourceState>();
+  /** Ids whose resource this run made, so that its read holds this run's secrets. */
+  createdIds = new Set<string>();
 
   /**
    * Cannot be derived from `state.resources`: an orphan being recorded is not there, and its
@@ -91,6 +94,8 @@ export class SecretsRunState {
   storedNoEchoNamingValues: ReadonlyMap<string, RecordedSecretValues> = new Map();
   fingerprintParameters: ReturnType<typeof parameterInputsFor> | undefined = undefined;
   fingerprintChildTemplates: ChildTemplateLoader | undefined = undefined;
+  /** What each nested stack's row held when the run started. */
+  outputsBefore: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map();
   perResourceInputFingerprints = new Map<string, Record<string, string>>();
   perResourceReferenceFingerprints = new Map<string, Record<string, string>>();
   perResourceSpelledFingerprints = new Map<string, Record<string, string>>();
@@ -123,10 +128,11 @@ export function diffLogMasker(
   diffSecrets: RecordedSecretValues | undefined,
   template: CloudFormationTemplate,
   parameterValues: Record<string, unknown>,
-  resources: Readonly<Record<string, ResourceState>>
+  resources: Readonly<Record<string, ResourceState>>,
+  numberText: ReadonlyMap<string, string>
 ): SecretMasker {
   const inherited = deps.options.inheritedSecrets;
-  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues);
+  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues, numberText);
   const stateNames: RecordedSecretValues = new Map();
   const union = createUnionSecretMasker([diffSecrets, noEchoValues, stateNames, inherited]);
   let judged = false;
@@ -173,7 +179,8 @@ export function rememberRecoverableMaskedOutputs(
   resolved: Record<string, unknown>,
   redacted: Record<string, unknown>,
   /** Keys whose resolution read a masked value; never record them as recoverable plaintext. */
-  maskReadOutputs: ReadonlySet<string> = new Set()
+  maskReadOutputs: ReadonlySet<string> = new Set(),
+  producerUnchanged = false
 ): void {
   if (resolved === redacted) return;
   // Recorded under the identity that produced it: readers compute the same fingerprint, so another
@@ -184,18 +191,15 @@ export function rememberRecoverableMaskedOutputs(
     const plaintext = resolved[key];
     if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
     if (maskReadOutputs.has(key) || derivedFromMask(plaintext)) continue;
-    recordRecoverableMaskedOutput(identity, stackName, deps.stackRegion, key, plaintext);
+    recordRecoverableMaskedOutput(
+      identity,
+      stackName,
+      deps.stackRegion,
+      key,
+      plaintext,
+      producerUnchanged
+    );
   }
-}
-
-function derivedFromMask(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  if (mentionsMask(value)) return true;
-  return (
-    value.length % 4 === 0 &&
-    /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
-    mentionsMask(Buffer.from(value, 'base64').toString('utf8'))
-  );
 }
 
 export function absorbOutputsPassSecrets(deps: MaskingDeps): void {
@@ -214,6 +218,7 @@ export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
   'public-proofs': 'carry',
   'secret-consumption': 'carry',
   'leaf-resolutions': 'carry',
+  'cross-stack-reads': 'carry',
 };
 
 export function redactOutputs(
@@ -333,6 +338,7 @@ export async function readReaderForFreshNoEchoCeiling(
     if (live === undefined || live === null || typeof live !== 'object') {
       return { failure: 'not-readable' };
     }
+    await completeLiveRead(provider, { ...currentResource, logicalId }, live, currentResource);
     return { live };
   } catch (error: unknown) {
     // `maskSecretsInError` does not mask `name`, so print only an identifier-shaped one.
@@ -515,7 +521,8 @@ export function printingSecretsFor(
 
 export function noEchoValueAndSplitPieceBag(
   template: CloudFormationTemplate,
-  parameterValues: Readonly<Record<string, unknown>>
+  parameterValues: Readonly<Record<string, unknown>>,
+  numberText: ReadonlyMap<string, string>
 ): RecordedSecretValues {
   const bag: RecordedSecretValues = new Map();
   const noEchoNames = new Set(
@@ -528,6 +535,7 @@ export function noEchoValueAndSplitPieceBag(
       // Only the delimiters of a Split that reads THIS value: another's would over-mask its text.
       const splitDelimiters = literalSplitDelimitersOf(template, new Set([name]));
       recordLogOnlyParameterValue(bag, parameterValues[name], splitDelimiters);
+      recordLogOnlyParameterValue(bag, numberText.get(name), splitDelimiters);
     }
   }
   return bag;

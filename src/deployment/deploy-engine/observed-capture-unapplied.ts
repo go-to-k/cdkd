@@ -21,12 +21,19 @@ import {
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
-import { baselineHoldingExpected } from '../expected-baseline.js';
+import { baselineHoldingExpected, tagMap } from '../expected-baseline.js';
+import { OWN_TAGS, tagsNotSentIn, type TagSend } from '../../provisioning/tag-sends.js';
+import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
+import { withUnsentAsDeclared } from '../unsent-members.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
-import { withoutUntouchedListEntries } from './untouched-list-entries.js';
+import {
+  sentNestedTagsOnly,
+  sentTagsOnly,
+  withoutUntouchedListEntries,
+} from './untouched-list-entries.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -105,11 +112,35 @@ interface StillShownKeys {
   readonly unshown: string[];
 }
 
+/** What says which declared tags this write did not send. */
+interface TagsNotSent {
+  noted?: ReadonlySet<string> | undefined;
+  sends?: readonly TagSend[] | undefined;
+}
+
+function notSentOf(
+  { noted, sends }: TagsNotSent,
+  holder: string,
+  declared: unknown
+): ReadonlySet<string> | undefined {
+  if (noted !== undefined || sends === undefined) return noted;
+  const tags = tagMap(declared);
+  return (
+    tags &&
+    tagsNotSentIn(
+      sends,
+      holder,
+      new Map([...tags].map(([name, value]) => [name, String(value ?? '')]))
+    )
+  );
+}
+
 interface SentReadback {
   provider: ResourceProvider;
   prior: ResourceState | undefined;
   record: ResourceState;
   readback: Record<string, unknown>;
+  tagsNotSent?: TagsNotSent | undefined;
 }
 
 export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
@@ -117,7 +148,7 @@ export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
 }
 
 async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
-  const { provider, prior, record, readback } = args;
+  const { provider, prior, record, readback, tagsNotSent } = args;
   const candidates = unappliedSentCandidates(prior, record, readback);
   const changed = changedComparableKeys(prior, record);
   const out: StillShownKeys = { proven: [], possible: [], unshown: [] };
@@ -135,16 +166,28 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     // An unsettled key's update starts from the live read, so it may remove entries neither
     // template names.
     const liveStart = unsettledPropertiesOf(prior!);
-    const shows = (key: string): boolean =>
-      !sentValueUnheld(
+    const shows = async (key: string): Promise<boolean> => {
+      if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
+      const only = isTagListKey(key)
+        ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, OWN_TAGS, current[key]))
+        : sentNestedTagsOnly(record.resourceType, key, previous, current, (holder, tags) =>
+            notSentOf({ sends: tagsNotSent?.sends }, holder, tags)
+          );
+      // A change made outside cdkd beside what the write sent says nothing about the write.
+      const sentRead = await withUnsentAsDeclared(readback, {
+        resourceType: record.resourceType,
+        key,
+        before: [previous],
+        after: current,
+      });
+      return !sentValueUnheld(
         cmp,
         key,
-        current,
-        sentCurrent,
-        liveStart.has(key)
-          ? readback
-          : withoutUntouchedListEntries(record.resourceType, key, readback, previous, current)
+        only(current),
+        only(sentCurrent),
+        only(withoutUntouchedListEntries(record.resourceType, key, sentRead, previous, current))
       );
+    };
     if (candidates.length > 0) {
       const before = prior!.observedProperties!;
       // AWS may have removed the dropped tags already, and not have applied the rest.
@@ -168,14 +211,16 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
             unionWalkObjects: true,
           }
         );
-        if (moved.length > 0 || shows(key)) continue;
+        if (moved.length > 0 || (await shows(key))) continue;
         if (proven) out.proven.push(key);
         // An added string is often AWS's own value under another name (a KMS alias).
         else if (!isAdded(previous, key) || Array.isArray(current[key])) out.possible.push(key);
       }
     }
     const proven = new Set(out.proven);
-    out.unshown.push(...changed.filter((key) => !proven.has(key) && !shows(key)));
+    for (const key of changed) {
+      if (!proven.has(key) && !(await shows(key))) out.unshown.push(key);
+    }
     return out;
   } catch {
     return { proven: [], possible: [], unshown: changed };
@@ -237,7 +282,8 @@ export async function markUnappliedSentKeys(
   record: ResourceState,
   prior: ResourceState | undefined,
   readback: Record<string, unknown>,
-  readContext?: () => ReadCurrentStateContext
+  readContext?: () => ReadCurrentStateContext,
+  tagsNotSent?: TagsNotSent
 ): Promise<void> {
   const provider = route?.provider;
   if (prior === undefined) {
@@ -254,7 +300,13 @@ export async function markUnappliedSentKeys(
     const left = withoutDroppedTags(read, [prior.properties], record.properties);
     if (left !== read) record.observedProperties = markSameGenerationBag(left);
   }
-  const { proven, possible, unshown } = await stillShownKeys({ provider, prior, record, readback });
+  const { proven, possible, unshown } = await stillShownKeys({
+    provider,
+    prior,
+    record,
+    readback,
+    tagsNotSent,
+  });
   setSentUnshownKeys(record, unshown);
   const waits = process.env['CDKD_NO_WAIT'] !== 'true';
   const asked = waits ? [...proven, ...possible] : possible;

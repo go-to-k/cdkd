@@ -32,7 +32,7 @@ const ANCHOR_REFERENCE_MASK = '<ref>';
  * Keys AND list elements are sorted: AWS may reorder lists, and order-sensitive signatures would
  * let swapped elements pair. deepEqualJsonValue stays ordered.
  */
-function anchorSignature(source: unknown): string {
+export function anchorSignature(source: unknown): string {
   if (isDynamicReferenceString(source)) return ANCHOR_REFERENCE_MASK;
   if (Array.isArray(source)) return `[${source.map(anchorSignature).sort().join(',')}]`;
   if (isPlainObject(source)) {
@@ -80,6 +80,8 @@ export function unkeyedArrayPairsByAnchors(
   source: readonly unknown[]
 ): boolean {
   if (bag.length !== source.length) return false;
+  // Nothing else can stand there, as at a scalar member.
+  if (source.length === 1 && isDynamicReferenceString(source[0])) return typeof bag[0] === 'string';
 
   const distinguishingPerElement: number[] = [];
   for (const [i, item] of source.entries()) {
@@ -308,7 +310,15 @@ export function deriveReadbackNeedles(
   };
   // Must read the raw bag: after the position passes, the certified leaves hold expressions, not
   // plaintexts.
-  refuseUncertifiedReadbackPositions(bag, source, secrets, false, collector);
+  refuseUncertifiedReadbackPositions(
+    bag,
+    source,
+    secrets,
+    false,
+    collector,
+    undefined,
+    rules.listKeys
+  );
   if (collector.needles.size === 0) return undefined;
   const certain = new Map<string, string>();
   const inferred = new Map<string, string>();
