@@ -292,16 +292,18 @@ export function clearRecoverableMaskedOutputs(): void {
 const nestedOutputDigests = new Map<string, Readonly<Record<string, string>>>();
 
 export function recordNestedOutputDigests(
+  identity: string,
   stackName: string,
   region: string,
   digests: Readonly<Record<string, string>>
 ): void {
-  nestedOutputDigests.set(JSON.stringify([stackName, region]), digests);
+  nestedOutputDigests.set(JSON.stringify([identity, stackName, region]), digests);
 }
 
 export function nestedOutputDigestsOfRun(
+  identity: string,
   stackName: string,
   region: string
 ): Readonly<Record<string, string>> | undefined {
-  return nestedOutputDigests.get(JSON.stringify([stackName, region]));
+  return nestedOutputDigests.get(JSON.stringify([identity, stackName, region]));
 }

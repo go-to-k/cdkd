@@ -153,8 +153,8 @@ export const SITES: Site[] = [
   },
   {
     role: 'signal',
-    files: ['src/deployment/nested-output-digests.ts'],
-    anchor: 'export function runStacksForMaskedReads(',
+    files: ['src/deployment/masked-read-runs.ts'],
+    anchor: 'export async function runStacksForMaskedReads(',
     why: 'a run of the child gives again an output state holds masked, for a planned reader',
   },
   {

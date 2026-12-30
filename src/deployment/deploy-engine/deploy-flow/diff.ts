@@ -1,5 +1,5 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
-import { maskedReadRunNote, runStacksForMaskedReads } from '../../nested-output-digests.js';
+import { maskedReadRunNote, runStacksForMaskedReads } from '../../masked-read-runs.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
@@ -418,12 +418,23 @@ export async function calculateDeployDiff(
     secrets: diffResolverContext.recordedSecretValues,
   });
   if (!engine.asEarlier && !engine.comparesOnly) {
-    for (const row of runStacksForMaskedReads(
+    const runs = await runStacksForMaskedReads(
       changes,
-      effectiveTemplate,
-      currentState.resources,
-      engine.options.parentStackInfo !== undefined
-    )) {
+      {
+        stackName,
+        template: effectiveTemplate,
+        resources: currentState.resources,
+        childTemplate: engine.secretsRun.fingerprintChildTemplates,
+        stateOf: async (child) =>
+          (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
+      },
+      {
+        conditions,
+        nestedChild: engine.options.parentStackInfo !== undefined,
+        marksPlanned: true,
+      }
+    );
+    for (const row of runs) {
       engine.logger.info(maskedReadRunNote(row));
     }
   }

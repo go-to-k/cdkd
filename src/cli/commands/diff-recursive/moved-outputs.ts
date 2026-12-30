@@ -14,11 +14,9 @@ import {
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import {
   attributeReads,
-  maskedReadRunNote,
   needsDigest,
   outputDigestsFor,
   recordedDigest,
-  runStacksForMaskedReads,
   secretParameterReads,
   writtenInputsOf,
 } from '../../../deployment/nested-output-digests.js';
@@ -26,7 +24,6 @@ import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho
 import { passedSecretParametersOf } from '../../../deployment/noecho-value-macs.js';
 import type { MaskedInputSources } from '../../../deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { StackState } from '../../../types/state.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { unknownConditionNames } from './parameters-conditions.js';
 import { maskPassedSecretOutputs } from './passed-secret-display.js';
@@ -68,17 +65,6 @@ export async function previewOutputsForOthers(
   };
   if (record) await recordProducerPreview(preview, region, resolve, producer);
   else if (readsSecretFed) await markProducerTaint(preview, resolve, producer);
-}
-
-/** Plans the runs of nested stacks that the deploy makes for the masked outputs it reads. */
-export function planMaskedReadRuns(
-  { changes, effectiveTemplate }: Pick<StackDiffResult, 'changes' | 'effectiveTemplate'>,
-  { resources }: Pick<StackState, 'resources'>,
-  nestedChild: boolean,
-  logger: { info(line: string): void }
-): void {
-  const rows = runStacksForMaskedReads(changes, effectiveTemplate, resources, nestedChild);
-  for (const row of rows) logger.info(maskedReadRunNote(row));
 }
 
 /** What each unchecked output of a nested stack is built from now; no keyed hash is made. */
@@ -158,20 +144,23 @@ export async function movedOutputsReader(
     });
     // Nothing in the run gives a value that only an unchanged resource's `***` stands for.
     const suppliedByDeploy = (value: unknown): boolean =>
-      attributeReads(value).every(([id, attribute]) => {
+      attributeReads(value, planned.settledConditions).every(([id, attribute]) => {
         const row = planned.state?.resources[id];
         return (
           row === undefined ||
           row.resourceType === 'AWS::CloudFormation::Stack' ||
           planned.changes.get(id)?.changeType === 'UPDATE' ||
-          !holdsMaskLeaf(row.attributes?.[attribute])
+          !holdsMaskLeaf(attribute === undefined ? row.attributes : row.attributes?.[attribute])
         );
       });
+    // Once it runs for a change of its own, the deploy sends the readers its masked outputs again.
+    const givesAgain = options.ssmNameHeal === 'apply' && parentRow.runsForRead !== true;
     const readsPlannedMove = movedValueReader({ ...planned, nestedOutputs });
     for (const [name, value] of Object.entries(outputTemplateValues)) {
       const stored = preview.storedOutputs?.[name];
       // A masked output cannot be compared, so ask whether what feeds it changes.
       if (isMaskLeaf(stored) && readsChangedParameter(value)) moved.add(name);
+      const sentAgain = givesAgain && isMaskLeaf(stored) && suppliedByDeploy(value);
       // A killed deploy can leave the nested stack's record ahead of the parent's.
       const attribute = `Outputs.${name}`;
       const before = writtenInputsOf(recordedDigest(parentRow.record, attribute));
@@ -179,8 +168,16 @@ export async function movedOutputsReader(
       if (before !== undefined && now !== undefined) {
         if (before !== now && suppliedByDeploy(value)) moved.add(name);
         // The mask makes the preview differ from the record.
-        else if (holdsMaskLeaf(stored) && !readsPlannedMove(value)) moved.delete(name);
+        else if (
+          !sentAgain &&
+          holdsMaskLeaf(stored) &&
+          !readsPlannedMove(value) &&
+          !readsChangedParameter(value)
+        ) {
+          moved.delete(name);
+        }
       }
+      if (sentAgain) moved.add(name);
       const recorded = parentRow.recordedAttributes?.[attribute];
       if (
         stored !== undefined &&

@@ -41,6 +41,7 @@ import { changeChecks } from './allow-change.js';
 import { diffInputSources, nestedMovedInputReader } from './input-sources.js';
 import { resolvingInto } from './resolve-recording.js';
 import { movedPermissionReads } from './moved-permissions.js';
+import { planMaskedReadRuns } from './masked-read-runs.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { producerStatesFrom } from './producer-states-from.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
@@ -58,10 +59,7 @@ import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
-import {
-  numberSpellingRefusals,
-  numberSpellingsOf,
-} from '../../../deployment/number-spelling-refusal.js';
+import { numberSpellingsOf } from '../../../deployment/number-spelling-refusal.js';
 import {
   asLoadedOf,
   comparedAroundPadding,
@@ -72,7 +70,7 @@ import {
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import { conditionSettledIn, deployRefusalWarnings, partitionByCondition } from './refusals.js';
+import { conditionSettledIn, deployRefusalWarnings, respellings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -717,19 +715,19 @@ async function stackDiffOf(
   const { changes, settled: childStackTags } = planned;
   markUnfinishedChildRuns(changes, options.unfinishedChildren);
   ssmKeyRuns.mark(changes);
+  await planMaskedReadRuns(
+    { changes, stackName, template: effectiveTemplate, resources: stateForDiff.resources },
+    { conditions: knownConditions, options, stateBackend, region, logger }
+  );
   blocking = [...blocking, ...planned.blocking];
   const spellings = numberSpellingsOf(
     givenTexts ?? new Map(),
     options.inheritedInputs?.numberRespellings,
     Object.keys(effectiveTemplate.Parameters ?? {})
   );
-  const respelling = partitionByCondition(
-    numberSpellingRefusals(stackName, changes, effectiveTemplate.Resources ?? {}, spellings),
-    conditionScope
-  );
-  for (const warning of respelling.warnings)
-    warnOfRefusal(logger, stackName, printing.mask(warning));
-  blocking = [...blocking, ...respelling.blocking];
+  const respelled = respellings(stackName, planned, effectiveTemplate, spellings, conditionScope);
+  for (const line of respelled.warnings) warnOfRefusal(logger, stackName, printing.mask(line));
+  blocking = [...blocking, ...respelled.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const heldText: string[] = [];
   const macMoved = await previewNoEchoMacChanges({

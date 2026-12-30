@@ -1,22 +1,26 @@
 /**
  * An output of a nested stack whose recorded text does not tell a change (it is `***`, or can hold
- * a cut piece of a secret) is told by a digest of what it is built from: the child's `Value` with every input that is no secret as its value, every secret as
- * its reference, its keyed hash or the name it is read by. A secret's value is never hashed.
+ * a cut piece of a secret) is told by a digest of what it is built from: the child's `Value` with
+ * every input that is no secret as its value, and every secret as its reference, its keyed hash or
+ * the name it is read by. A secret's value is never hashed without the key.
  */
 import { createHash } from 'node:crypto';
 import { NESTED_STACK_RESOURCE_TYPE } from './rollback-executor/types.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState } from '../types/state.js';
-import { safeMsg } from '../utils/display-safe.js';
+import type { ResourceState } from '../types/state.js';
 import {
   type MaskedInputSources,
   maskedInputWalk,
   type OutputText,
 } from './masked-property-fingerprints.js';
 import { canonicalJson } from './masked-property-fingerprints/core.js';
+import { foldedForm, getAttParts, heldPart, takenBranch } from './nested-output-form.js';
 import { writtenThisRun } from './nested-output-spelling.js';
-import { mayForceNestedRow } from './nested-ssm-name-check.js';
 import { parseNoEchoMac } from './noecho-value-macs.js';
+import {
+  ambientCredentialConfig,
+  credentialFingerprint,
+} from '../utils/ambient-client-defaults.js';
 import { nestedOutputDigestsOfRun } from './secret-redaction/fresh-noecho.js';
 import { noEchoParametersReadBy } from './secret-redaction/noecho-leaves.js';
 import { holdsMaskLeaf, mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
@@ -76,7 +80,12 @@ export async function outputDigestsFor(
 ): Promise<Record<string, string>> {
   const digests: Array<[string, string]> = [];
   for (const name of names) {
-    const value: unknown = template.Outputs?.[name]?.Value;
+    let value: unknown;
+    try {
+      value = heldPart(template.Outputs?.[name]?.Value, sources.inputs.conditions);
+    } catch {
+      continue;
+    }
     const walked = await maskedInputWalk(value, sources.inputs);
     if (walked === undefined) continue;
     const parameters = sources.hiddenParameters(value);
@@ -88,7 +97,7 @@ export async function outputDigestsFor(
       macs === undefined || keptAttribute(walked.form, sources.inputs)
         ? OPAQUE
         : sha256([...new Set(keys)].sort());
-    const written = sha256([walked.fingerprint, walked.spelled?.entry, texts]);
+    const written = sha256([foldedForm(walked.form), walked.spelled?.entry, texts]);
     digests.push([name, [kind, written, sha256(macs ?? null)].join(':')]);
   }
   return Object.fromEntries(digests) as Record<string, string>;
@@ -104,17 +113,14 @@ function keptAttribute(form: unknown, sources: MaskedInputSources): boolean {
       return typeof value === 'string' && Object.hasOwn(sources.template.Resources ?? {}, value);
     }
     if (key !== 'Fn::GetAtt') return keptAttribute(value, sources);
-    const [id, attribute] = targetOf(value);
+    const [id, attribute] = getAttParts(value);
     const output = sources.nestedOutputText?.(id, attribute);
     return output === undefined || output.kind === OPAQUE;
   });
 }
 
-function targetOf(operand: unknown): [string, string] {
-  const path = Array.isArray(operand) ? operand.map(String).join('.') : String(operand);
-  const dot = path.indexOf('.');
-  return dot < 0 ? [path, ''] : [path.slice(0, dot), path.slice(dot + 1)];
-}
+/** Another account's stack of the same name is another stack. */
+export const ownIdentity = (): string => credentialFingerprint(ambientCredentialConfig());
 
 /** The digest of an output as this run gave it, else as the row records it. */
 export function outputDigestOf(
@@ -124,7 +130,9 @@ export function outputDigestOf(
   attribute: string
 ): string | undefined {
   if (row?.resourceType !== NESTED_STACK_RESOURCE_TYPE) return undefined;
-  const ofRun = writtenThisRun(row) ? nestedOutputDigestsOfRun(childStackName, region) : undefined;
+  const ofRun = writtenThisRun(row)
+    ? nestedOutputDigestsOfRun(ownIdentity(), childStackName, region)
+    : undefined;
   if (ofRun !== undefined) {
     const name = attribute.slice(OUTPUT_PREFIX.length);
     return attribute.startsWith(OUTPUT_PREFIX) && Object.hasOwn(ofRun, name)
@@ -171,7 +179,7 @@ export function digestMoved(before: string | undefined, now: string | undefined)
 
 const kindOf = (digest: string): string => digest.split(':')[0]!;
 
-/** For a comparison without the keyed hashes: what the output is built from beside them. */
+/** For a comparison without this stack's keyed hashes: what the output is built from beside them. */
 export const writtenInputsOf = (digest: string | undefined): string | undefined =>
   digest?.split(':')[1];
 
@@ -206,86 +214,31 @@ export function nestedOutputDigestsField(
 }
 
 /**
- * Plans a run of each nested stack whose row holds `***` for an output that a planned resource
- * or, in a nested stack, an output
- * reads: only the run gives the value again. Returns those rows.
+ * Each logical id and attribute that `node` reads, in both branches where a condition is not
+ * known. An attribute that only the deploy names is `undefined`.
  */
-export function runStacksForMaskedReads(
-  changes: ReadonlyMap<string, ResourceChange>,
-  template: CloudFormationTemplate,
-  resources: Readonly<Record<string, ResourceState>>,
-  nestedChild: boolean
-): string[] {
-  const declared = template.Resources ?? {};
-  const added: string[] = [];
-  const pending: unknown[] = [];
-  const visited = new Set<string>();
-  for (const { logicalId, changeType } of changes.values()) {
-    if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
-    visited.add(logicalId);
-    if (Object.hasOwn(declared, logicalId)) pending.push(declared[logicalId]?.Properties);
-  }
-  // The parent runs a nested stack to read its outputs, too.
-  if (nestedChild) pending.push(Object.values(template.Outputs ?? {}).map(({ Value }) => Value));
-  while (pending.length > 0) {
-    for (const row of maskedOutputRows(pending.pop(), resources)) {
-      const change = changes.get(row);
-      // A planned update can still turn out to send nothing.
-      if (change?.changeType === 'UPDATE') change.nestedChildHeal = true;
-      if (change?.changeType !== 'NO_CHANGE' || visited.has(row)) continue;
-      visited.add(row);
-      if (!mayRun(row, declared[row], resources)) continue;
-      change.changeType = 'UPDATE';
-      change.propertyChanges = [];
-      change.nestedChildHeal = true;
-      added.push(row);
-      pending.push(declared[row]?.Properties);
-    }
-  }
-  return added;
-}
-
-function mayRun(
-  row: string,
-  declared: unknown,
-  resources: Readonly<Record<string, ResourceState>>
-): boolean {
-  if (mayForceNestedRow(resources[row], declared)) return true;
-  const properties = isBag(declared) ? declared['Properties'] : undefined;
-  // The rows its own masks come from run first.
-  return maskedOutputRows(properties, resources).size > 0;
-}
-
-/** The nested stacks of which `node` reads an output that state holds as `***`. */
-function maskedOutputRows(
+export function attributeReads(
   node: unknown,
-  resources: Readonly<Record<string, ResourceState>>
-): Set<string> {
-  const rows = new Set<string>();
-  for (const [id, attribute] of attributeReads(node)) {
-    const row = Object.hasOwn(resources, id) ? resources[id] : undefined;
-    if (row?.resourceType !== NESTED_STACK_RESOURCE_TYPE) continue;
-    if (holdsMaskLeaf(row.attributes?.[attribute])) rows.add(id);
-  }
-  return rows;
-}
-
-/** Each logical id and attribute that `node` reads, in an untaken branch too. */
-export function attributeReads(node: unknown): Array<[string, string]> {
-  if (Array.isArray(node)) return node.flatMap(attributeReads);
+  conditions?: Readonly<Record<string, boolean>>
+): Array<[string, string | undefined]> {
+  if (Array.isArray(node)) return node.flatMap((item) => attributeReads(item, conditions));
   if (!isBag(node)) return [];
-  return Object.entries(node).flatMap(([key, inner]) => {
-    if (key === 'Fn::GetAtt') return [targetOf(inner), ...attributeReads(inner)];
-    if (key !== 'Fn::Sub') return attributeReads(inner);
+  return Object.entries(node).flatMap(([key, inner]): Array<[string, string | undefined]> => {
+    if (key === 'Fn::If')
+      return attributeReads(takenBranch(inner, conditions) ?? inner, conditions);
+    if (key === 'Fn::GetAtt') {
+      const named = !Array.isArray(inner) || inner.every((part) => typeof part === 'string');
+      const read: [string, string | undefined] = named
+        ? getAttParts(inner)
+        : [String((inner as unknown[])[0]), undefined];
+      return [read, ...attributeReads(inner, conditions)];
+    }
+    if (key !== 'Fn::Sub') return attributeReads(inner, conditions);
     const text: unknown = Array.isArray(inner) ? inner[0] : inner;
     const named =
       typeof text === 'string'
-        ? [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((match) => targetOf(match[1]!.trim()))
+        ? [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((match) => getAttParts(match[1]!.trim()))
         : [];
-    return [...named, ...attributeReads(inner)];
+    return [...named, ...attributeReads(inner, conditions)];
   });
-}
-
-export function maskedReadRunNote(logicalId: string): string {
-  return safeMsg`Nested stack ${logicalId}: a resource this deploy updates reads an output that cdkd stores masked, so this deploy runs the nested stack to have its value`;
 }

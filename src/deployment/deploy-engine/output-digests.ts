@@ -1,7 +1,12 @@
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import type { DeployEngine } from '../deploy-engine.js';
-import { needsDigest, outputDigestsFor, secretParameterReads } from '../nested-output-digests.js';
+import {
+  needsDigest,
+  outputDigestsFor,
+  ownIdentity,
+  secretParameterReads,
+} from '../nested-output-digests.js';
 import { noEchoValueMacsFor } from '../noecho-value-macs.js';
 import { recordNestedOutputDigests } from '../secret-redaction/fresh-noecho.js';
 import { rememberRecoverableMaskedOutputs } from './masking.js';
@@ -61,5 +66,5 @@ export async function handMaskedOutputsUp(
           await engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
         ),
     }));
-  recordNestedOutputDigests(stackName, engine.stackRegion, digests ?? {});
+  recordNestedOutputDigests(ownIdentity(), stackName, engine.stackRegion, digests ?? {});
 }

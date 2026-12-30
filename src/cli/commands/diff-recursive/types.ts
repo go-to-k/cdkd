@@ -66,6 +66,8 @@ export type UnreadableContainer = 'resources' | 'orphans';
 export interface ParentRowInputs {
   changedParameters: ReadonlySet<string>;
   record?: ResourceState | undefined;
+  /** The deploy runs it only to give a masked output again. */
+  runsForRead?: boolean;
   recordedAttributes?: Readonly<Record<string, unknown>> | undefined;
 }
 

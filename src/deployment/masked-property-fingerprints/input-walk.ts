@@ -105,7 +105,7 @@ export function carriesSecretValue(
   return mentionsDynamicReference(text) || holdsNeedle(text, corpora);
 }
 
-function holdsNeedle(
+export function holdsNeedle(
   text: string,
   corpora: ReadonlyArray<RecordedSecretValues | undefined>
 ): boolean {

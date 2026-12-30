@@ -1,0 +1,132 @@
+/** The nested stacks a deploy runs only to have again an output that state holds as `***`. */
+import type { CloudFormationTemplate } from '../types/resource.js';
+import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
+import { safeMsg } from '../utils/display-safe.js';
+import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
+import { nestedChildStackName } from './nested-child-journal.js';
+import { attributeReads } from './nested-output-digests.js';
+import { mayForceNestedRow } from './nested-ssm-name-check.js';
+import { NESTED_STACK_RESOURCE_TYPE } from './rollback-executor/types.js';
+import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
+
+const OUTPUT_PREFIX = 'Outputs.';
+const MAX_DEPTH = 32;
+
+type Resources = Readonly<Record<string, ResourceState>>;
+type Conditions = Readonly<Record<string, boolean>> | undefined;
+
+/** One stack as its last deploy recorded it, with the way to the stacks nested in it. */
+export interface MaskedReadScope {
+  stackName: string;
+  template: CloudFormationTemplate;
+  resources: Resources;
+  childTemplate: ChildTemplateLoader | undefined;
+  stateOf: (stackName: string) => Promise<Pick<StackState, 'resources'> | undefined>;
+}
+
+/**
+ * Plans a run of each unchanged nested stack that gives again a masked output which a planned
+ * resource or, in a nested stack, an output reads. Returns those rows.
+ */
+export async function runStacksForMaskedReads(
+  changes: ReadonlyMap<string, ResourceChange>,
+  scope: MaskedReadScope,
+  given: {
+    conditions: Conditions;
+    nestedChild: boolean;
+    /** For a deploy: a planned update can still turn out to send nothing. */
+    marksPlanned?: true;
+  }
+): Promise<string[]> {
+  const { template, resources } = scope;
+  const { conditions, nestedChild, marksPlanned } = given;
+  const declared = template.Resources ?? {};
+  const pending: unknown[] = [];
+  const added = new Set<string>();
+  for (const { logicalId, changeType } of changes.values()) {
+    if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
+    if (Object.hasOwn(declared, logicalId)) pending.push(declared[logicalId]?.Properties);
+  }
+  // The parent runs a nested stack to read its outputs, too.
+  for (const { Condition, Value } of nestedChild ? Object.values(template.Outputs ?? {}) : []) {
+    if (Condition === undefined || conditions?.[Condition] !== false) pending.push(Value);
+  }
+  while (pending.length > 0) {
+    for (const [row, attribute] of maskedReads(pending.pop(), resources, conditions)) {
+      const change = changes.get(row);
+      if (change === undefined || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
+        continue;
+      }
+      if (marksPlanned && change.changeType === 'UPDATE') change.nestedChildHeal = true;
+      if (change.changeType !== 'NO_CHANGE') continue;
+      if (!(await runGives(row, attribute, scope, conditions))) continue;
+      change.changeType = 'UPDATE';
+      change.propertyChanges = [];
+      change.nestedChildHeal = true;
+      change.nestedChildMaskedRead = true;
+      added.add(row);
+      pending.push(declared[row]?.Properties);
+    }
+  }
+  return [...added];
+}
+
+/** Whether a run of an unchanged nested stack has the value of an output that state masks. */
+async function runGives(
+  row: string,
+  attribute: string,
+  scope: MaskedReadScope,
+  conditions: Conditions,
+  depth = 0
+): Promise<boolean> {
+  const { resources, template, stackName } = scope;
+  if (depth > MAX_DEPTH || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
+    return false;
+  }
+  const given = async (node: unknown, at: MaskedReadScope, known: Conditions): Promise<boolean> => {
+    for (const [id, read] of maskedReads(node, at.resources, known)) {
+      if (!(await runGives(id, read, at, known, depth + 1))) return false;
+    }
+    return true;
+  };
+  const declared = template.Resources?.[row];
+  const inputs = maskedReads(declared?.Properties, resources, conditions);
+  if (inputs.length === 0 && !mayForceNestedRow(resources[row], declared)) return false;
+  if (!(await given(declared?.Properties, scope, conditions))) return false;
+  const child = scope.childTemplate?.(row);
+  const outputs = child?.template.Outputs ?? {};
+  const name = attribute.slice(OUTPUT_PREFIX.length);
+  if (child === undefined || !Object.hasOwn(outputs, name)) return false;
+  const childName = nestedChildStackName(stackName, row);
+  const state = await scope.stateOf(childName).catch(() => undefined);
+  if (state === undefined) return false;
+  return given(
+    outputs[name]?.Value,
+    {
+      ...scope,
+      stackName: childName,
+      template: child.template,
+      resources: state.resources,
+      childTemplate: child.childTemplate,
+    },
+    undefined
+  );
+}
+
+/** Each resource and attribute that `node` reads and state holds as `***`. */
+function maskedReads(
+  node: unknown,
+  resources: Resources,
+  conditions: Conditions
+): Array<[string, string]> {
+  return attributeReads(node, conditions).flatMap(([id, attribute]) => {
+    const recorded = Object.hasOwn(resources, id) ? resources[id]?.attributes : undefined;
+    return Object.entries(recorded ?? {})
+      .filter(([name, value]) => (attribute ?? name) === name && holdsMaskLeaf(value))
+      .map(([name]): [string, string] => [id, name]);
+  });
+}
+
+export function maskedReadRunNote(logicalId: string): string {
+  return safeMsg`Nested stack ${logicalId}: a resource this deploy updates reads an output that cdkd stores masked, so this deploy runs the nested stack to have its value`;
+}

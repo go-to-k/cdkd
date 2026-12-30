@@ -2500,9 +2500,10 @@ CloudFormation does.
   reads such outputs has one such hash for each, used or not, and one for the
   expression around them. An output whose text
   cannot be checked enters with its `nestedOutputDigests` digest: a hash of the
-  child's `Value` with its other inputs resolved, each secret as its reference, or
-  as the KMS HMAC of a `NoEcho` value where cdkd's key exists. The secret's value
-  is never hashed. An output without a digest, as in a row an older cdkd wrote or
+  child's `Value` with its other inputs resolved and the branches and list items
+  it does not take left out, each secret as its reference, or as the KMS HMAC of
+  a `NoEcho` value where cdkd's key exists. The secret's value is never hashed
+  without that key. An output without a digest, as in a row an older cdkd wrote or
   for a value this deploy cannot supply (a custom resource's `NoEcho` answer
   whose handler did not run), is left out. Where the entry does not tell what was sent
   but this deploy changes the output's recorded text, the property is sent;

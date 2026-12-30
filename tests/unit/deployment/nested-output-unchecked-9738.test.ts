@@ -27,6 +27,11 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
+import {
+  clearRecoverableMaskedOutputs,
+  nestedOutputDigestsOfRun,
+  recordNestedOutputDigests,
+} from '../../../src/deployment/secret-redaction/fresh-noecho.js';
 import { World } from './_held-reference-world.js';
 
 const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
@@ -211,6 +216,26 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
     expect(await shown({ scheme: 'pg' })).toEqual(expect.arrayContaining(['C', 'K', 'L', 'N']));
   });
 
+  it('the diff lists every resource the deploy sends', async () => {
+    const recorded = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
+    const upgraded = (): World => {
+      kms.usable = usable;
+      const w = new World();
+      for (const [name, state] of Object.entries(recorded.states)) w.states.set(name, structuredClone(state) as never);
+      for (const [id, props] of Object.entries(recorded.live)) w.live.set(id, structuredClone(props));
+      return w;
+    };
+    const starts = [deployed, ...(reader === 'the output' ? [async () => upgraded()] : [])];
+    for (const start of starts) {
+      for (const edit of [{ inside: 'y' }, { scheme: 'pg' }, { own: 'other' }]) {
+        const w = await start();
+        const listed = (await w.diff(templateOf(w, edit))).changed.map((id) => id.split('/')[1]);
+        expect(await w.deploy(templateOf(w, edit))).toBeUndefined();
+        expect([edit, ids(w).filter((id) => !listed.includes(id))]).toEqual([edit, []]);
+      }
+    }
+  });
+
   it.runIf(reader === 'the output')('a record of an earlier cdkd is brought up once', async () => {
     kms.usable = usable;
     const w = new World();
@@ -277,7 +302,192 @@ describe('an output built from the answer of a custom resource', () => {
   });
 });
 
+describe('a nested stack is run for a masked output only where the run gives it', () => {
+  const OUT = { 'Fn::GetAtt': ['C', 'Outputs.Out'] };
+  const SECRET = { Type: 'String', NoEcho: true };
+  const childOf = (answer: boolean): Bag => ({
+    Parameters: { P: SECRET },
+    Resources: {
+      Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Secret: { Ref: 'P' } } },
+      F: holding({ A: 'x' }),
+    },
+    Outputs: { Out: { Value: { 'Fn::Sub': answer ? 'a-${Source.Secret}' : 'a-${P}' } } },
+  });
+  const app = (w: World, { answer = false, more = {} as Bag, own = 'k', extra = {} as Bag } = {}): Bag => ({
+    Parameters: { Attr: { Type: 'String', Default: 'Outputs.Out' } },
+    Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },
+    Resources: {
+      A0: holding({ Own: own }),
+      C: w.nested(childOf(answer), { P: 'own-answer' }),
+      K: holding({ B: OUT }),
+      ...more,
+    },
+    ...extra,
+  });
+  const ids = (w: World): string[] => w.sent.map(({ id }) => id).sort();
+
+  it.each([true, false])('a reader added to an output only a handler gives, nested twice: %s', async (twice) => {
+    const w = new World();
+    const templateOf = (more: Bag, own: string): Bag => {
+      const template = app(w, { answer: true, more, own }) as { Resources: Record<string, Bag> };
+      if (twice) {
+        const leaf = childOf(true);
+        template.Resources['C'] = w.nested(
+          {
+            Parameters: { P: SECRET },
+            Resources: { G: w.nested(leaf, { P: { Ref: 'P' } }) },
+            Outputs: { Out: { Value: { 'Fn::GetAtt': ['G', 'Outputs.Out'] } } },
+          },
+          { P: 'own-answer' }
+        );
+      }
+      return template;
+    };
+    expect(await w.deploy(templateOf({}, 'k'))).toBeUndefined();
+    const added = templateOf({ K2: holding({ B: OUT }) }, 'other');
+    await w.diff(added, { refusals: true });
+    expect([...logged.warn, ...logged.printed].join('\n')).toContain('K2');
+    expect((await w.diff(added)).changed.sort()).toEqual(['R/A0', 'R/K2']);
+    expect(await w.deploy(added)).toBeInstanceOf(Error);
+    expect(w.sent).toEqual([]);
+  });
+
+  it('a reader added to an output the run gives is refused by neither deploy nor diff', async () => {
+    const w = new World();
+    expect(await w.deploy(app(w))).toBeUndefined();
+    const added = app(w, { more: { K2: holding({ B: OUT }) } });
+    await w.diff(added, { refusals: true });
+    expect(logged.all.join('\n')).not.toContain('refuses this unless the same run');
+    expect(await w.deploy(added)).toBeUndefined();
+    expect(ids(w)).toEqual(['K2']);
+  });
+
+  it('an attribute named by a parameter is read, a branch not taken is not', async () => {
+    const w = new World();
+    expect(await w.deploy(app(w))).toBeUndefined();
+    const named = app(w, { more: { K2: holding({ B: { 'Fn::GetAtt': ['C', { Ref: 'Attr' }] } }) } });
+    expect(await w.deploy(named)).toBeUndefined();
+    expect(w.live.get('K2')).toEqual({ Environment: { Variables: { B: 'a-own-answer' } } });
+    const other = app(w, { more: { K3: holding({ B: { 'Fn::If': ['Never', OUT, 'public'] } }) } });
+    expect((await w.diff(other)).changed).not.toContain('R/C');
+    expect(await w.deploy(other)).toBeUndefined();
+    expect(ids(w)).toContain('K3');
+    expect(logged.all.join('\n')).not.toContain('runs the nested stack');
+  });
+});
+
+describe('an edit of what a nested output is made of', () => {
+  const reader = { K: holding({ B: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) };
+  const P = { P: { Type: 'String', NoEcho: true } };
+
+  const SECRET_TEXT = { 'Fn::Sub': 'db://${P}@h' };
+  const same: Record<string, [before: unknown, after: unknown]> = {
+    'an item not selected': [
+      { 'Fn::Select': [1, ['one', SECRET_TEXT]] },
+      { 'Fn::Select': [1, ['two', SECRET_TEXT]] },
+    ],
+    'a branch not taken': [{ 'Fn::If': ['No', 'one', SECRET_TEXT] }, { 'Fn::If': ['No', 'two', SECRET_TEXT] }],
+    'a selection': [SECRET_TEXT, { 'Fn::Select': ['1', ['two', SECRET_TEXT]] }],
+    'a condition': [SECRET_TEXT, { 'Fn::If': ['No', 'two', SECRET_TEXT] }],
+    'a name for a part of the text': [SECRET_TEXT, { 'Fn::Sub': 'db://${P}@${V}' }],
+    'a variable of the text': [SECRET_TEXT, { 'Fn::Sub': ['${A}${P}@h', { A: 'db://' }] }],
+    'a mapping entry': [SECRET_TEXT, { 'Fn::Sub': ['db://${P}@${A}', { A: { 'Fn::FindInMap': ['M', 'a', 'b'] } }] }],
+    'a join': [SECRET_TEXT, { 'Fn::Join': ['', ['db:', '//', { Ref: 'P' }, '@h']] }],
+    'a join with a delimiter': [SECRET_TEXT, { 'Fn::Join': ['@', [{ 'Fn::Sub': 'db://${P}' }, { Ref: 'V' }]] }],
+    'an escaped name': [{ 'Fn::Sub': '${!x}${P}' }, { 'Fn::Join': ['', ['${x}', { Ref: 'P' }]] }],
+    'the parameter alone': [{ Ref: 'P' }, { 'Fn::Sub': '${P}' }],
+  };
+  it.each(Object.keys(same).flatMap((name) => [true, false].map((usable) => [name, usable] as const)))(
+    'to another spelling of its value replaces no reader: %s, KMS usable: %s',
+    async (name, usable) => {
+      kms.usable = usable;
+      const w = new World();
+      const templateOf = (value: unknown): Bag => {
+        const child = {
+          Parameters: { ...P, V: { Type: 'String', Default: 'h' } },
+          Mappings: { M: { a: { b: 'h' } } },
+          Conditions: { No: { 'Fn::Equals': ['a', 'b'] } },
+          Resources: { F: holding({ A: 'x' }) },
+          Outputs: { Out: { Value: value } },
+        };
+        const D = {
+          Type: 'AWS::RDS::DBInstance',
+          Properties: { MasterUsername: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } },
+        };
+        return { Resources: { C: w.nested(child, { P: 'x-secret' }), D } };
+      };
+      const [before, after] = same[name]!;
+      expect(await w.deploy(templateOf(before))).toBeUndefined();
+      expect(await w.deploy(templateOf(after))).toBeUndefined();
+      expect(await w.deploy(templateOf({ 'Fn::Sub': 'other-${P}' }))).toBeInstanceOf(Error);
+    }
+  );
+
+  it.each([true, false])('that is a `NoEcho` literal is shown to a sibling stack, KMS usable: %s', async (usable) => {
+    kms.usable = usable;
+    const w = new World();
+    const templateOf = (secret: string): Bag => {
+      const child = { Parameters: P, Resources: { F: holding({ A: 'x' }) }, Outputs: { Out: { Value: { 'Fn::Sub': 'u-${P}' } } } };
+      const sibling = { Parameters: { Q: { Type: 'String' } }, Resources: { L: holding({ B: { Ref: 'Q' } }) } };
+      return { Resources: { C: w.nested(child, { P: secret }), N: w.nested(sibling, { Q: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) } };
+    };
+    expect(await w.deploy(templateOf('secret-one'))).toBeUndefined();
+    expect((await w.diff(templateOf('secret-two'))).changed).toContain('R~N/L');
+    expect(await w.deploy(templateOf('secret-two'))).toBeUndefined();
+    expect(w.live.get('L')).toEqual({ Environment: { Variables: { B: 'u-secret-two' } } });
+  });
+});
+
+it('no hash in state depends on what a handler answers beside a mapping entry', async () => {
+  const stored = async (answer: string): Promise<string> => {
+    resetDoubles();
+    kms.usable = false;
+    const w = new World();
+    const registry = w.providerRegistry.bind(w);
+    w.providerRegistry = () => {
+      const made = registry();
+      const provider = made.getProvider('Custom::Source');
+      const create = provider.create.bind(provider);
+      provider.create = async (id: string, type: string, props: Bag) => {
+        const made = await create(id, type, props);
+        return id === 'Source' ? { ...made, attributes: { Secret: answer } } : made;
+      };
+      return made;
+    };
+    const child = {
+      Parameters: { P: { Type: 'String' } },
+      Resources: { F: holding({ A: { Ref: 'P' } }) },
+      Outputs: { Out: { Value: { Ref: 'P' } } },
+    };
+    const parts = [{ 'Fn::FindInMap': ['Map', 'prod', 'Prefix'] }, { 'Fn::GetAtt': ['Source', 'Secret'] }];
+    const template = {
+      Mappings: { Map: { prod: { Prefix: 'public-' } } },
+      Resources: {
+        Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Secret: 'same' } },
+        C: w.nested(child, { P: { 'Fn::Join': ['', parts] } }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    const records = [...w.states].map(([name, { resources }]) => [
+      name,
+      Object.values(resources).map((r) => [r.nestedOutputDigests, r.maskedPropertySpelledFingerprints]),
+    ]);
+    expect(JSON.stringify(records)).toMatch(/sha256|opaque/);
+    return JSON.stringify(records);
+  };
+  expect(await stored('answer-one')).toBe(await stored('answer-two'));
+});
+
 beforeEach(() => {
   resetDoubles();
   aws.secret = { ...aws.secret, long: PLAIN };
+});
+
+it('keeps the digests of a stack of the same name in another account apart', () => {
+  recordNestedOutputDigests('account-a', 'R~C', 'us-east-1', { Out: 'k:a:1' });
+  recordNestedOutputDigests('account-b', 'R~C', 'us-east-1', { Out: 'k:b:1' });
+  expect(nestedOutputDigestsOfRun('account-a', 'R~C', 'us-east-1')).toEqual({ Out: 'k:a:1' });
+  expect(nestedOutputDigestsOfRun('account-c', 'R~C', 'us-east-1')).toBeUndefined();
+  clearRecoverableMaskedOutputs();
+  expect(nestedOutputDigestsOfRun('account-a', 'R~C', 'us-east-1')).toBeUndefined();
 });
