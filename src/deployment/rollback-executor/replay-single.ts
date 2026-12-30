@@ -1,10 +1,12 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { heldByAnother, type ReplayMoves } from './plan/classify.js';
+import { heldByAnother, rewrittenFrom, type ReplayMoves } from './plan/classify.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { linkFroms } from './recreated-copy-vouch.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { withCrossRunGate, type CrossRunGate } from './cross-run-gate.js';
+import { readCopyIdentity } from './recreated-copy-read.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
 import { type NewCopyReaders, type ReplayDeferral } from './replay-scope.js';
 import { type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
@@ -54,7 +56,79 @@ const REPORTS_ITS_SENDS: ReadonlySet<string> = new Set([
   'refuse-replacement-routing',
 ]);
 
-export async function replaySingle(
+const LINK_SKIPS = new WeakMap<object, Set<string>>();
+
+function noteLinkSkip(ctx: RollbackExecutorContext, logicalId: string): void {
+  const ids = LINK_SKIPS.get(ctx) ?? new Set<string>();
+  ids.add(logicalId);
+  LINK_SKIPS.set(ctx, ids);
+}
+
+/**
+ * Ops left because a re-create link did not vouch for their record's copy: no later attempt owns
+ * it, so nothing re-points it and the journal keeps the op for the user to settle.
+ */
+export function linkSkipped(ctx: RollbackExecutorContext, logicalId: string): boolean {
+  return LINK_SKIPS.get(ctx)?.has(logicalId) === true;
+}
+
+/** Whether the segment just replayed left such an op; clears the note for the next segment. */
+export function takeLinkSkips(ctx: object): boolean {
+  const any = (LINK_SKIPS.get(ctx)?.size ?? 0) > 0;
+  LINK_SKIPS.delete(ctx);
+  return any;
+}
+
+/** One op, inside the gate its act needs when only an earlier run's re-create link allows it. */
+export async function replaySingle(...args: Parameters<typeof replaySingleOp>): Promise<void> {
+  const [op, stateResources, , ctx, , , , , , , , , , , , , movedView] = args;
+  return await withCrossRunGate(crossRunGateOf(op, stateResources, ctx, movedView), () =>
+    replaySingleOp(...args)
+  );
+}
+
+function crossRunGateOf(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  ctx: RollbackExecutorContext,
+  moves: ReplayMoves | undefined
+): CrossRunGate | undefined {
+  const record = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  if (record === undefined || moves?.crossRunIdentities === undefined) return undefined;
+  const froms = [...linkFroms(op), rewrittenFrom(op)].filter(
+    (from): from is string => from !== undefined && from !== record.physicalId
+  );
+  // This run's own create, or a minted id, allows it with no check.
+  if (
+    froms.some(
+      (from) =>
+        moves.recreatedFrom?.(op.logicalId, from, record) === true &&
+        moves.crossRunIdentities!(op.logicalId, from, record) === undefined
+    )
+  ) {
+    return undefined;
+  }
+  const expected = [
+    ...froms.flatMap((from) => moves.crossRunIdentities!(op.logicalId, from, record) ?? []),
+    // The op acts on its own id, which an earlier run of this rollback re-created.
+    ...(linkFroms(op).includes(record.physicalId)
+      ? (moves.selfLinkIdentities?.(op.logicalId, record) ?? [])
+      : []),
+  ];
+  if (expected.length === 0) return undefined;
+  const physicalId = record.physicalId;
+  const read = { resourceType: record.resourceType, physicalId };
+  return {
+    logicalId: op.logicalId,
+    physicalId,
+    expected,
+    read: () => readCopyIdentity(ctx, read, op.logicalId),
+  };
+}
+
+async function replaySingleOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   stackName: string,
@@ -177,6 +251,7 @@ export async function replaySingle(
             ? undefined
             : recreatedSkipCause(movedView, op, current, stateResources);
         if (current !== undefined && why !== undefined) {
+          noteLinkSkip(ctx, op.logicalId);
           const next = safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is that copy, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`;
           logger.warn(
             safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, which a run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`

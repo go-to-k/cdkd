@@ -1081,6 +1081,7 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
     // A settle save that does not land counts as a failure, so the segment stays.
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
       'if (result.interrupted) { interrupted = true; break; } if (result.failures > 0) break; ' +
+        'if (takeLinkSkips(ctx)) { keptForLinks = true; break; } ' +
         'if (!marksSaved || !(await settleRecreated(ctx.deleteMarks, saveLanded))) { if (declinedRewrite) break; totalFailures++;'
     );
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(

@@ -74,7 +74,7 @@ CI_CONFIGS="$CI_CONFIGS held-copies/H-9446-reuse held-copies/H-9446-reuseheld he
 BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/S-9446-sameid-prefix:HeldStays held-copies/S-9446-memory-prefix:HeldStays held-copies/S-9446-preview-prefix:PreviewAgrees held-copies/S-9446-stale-prefix:PreviewAgrees held-copies/S-9446-orphan-prefix:HeldStays held-copies/S-9446-planheld-prefix:PreviewAgrees held-copies/S-9446-runtime-prefix:PreviewCovers held-copies/S-9446-target-prefix:SavedOnOwn held-copies/S-9446-overmark-prefix:Reverted held-copies/S-9446-forwardonly-prefix:HeldStays"
 # live-identity/CdkdLiveIdentity.tla (#9741, #9445): a carried re-create link acts only on a live identity match.
 CI_CONFIGS="$CI_CONFIGS live-identity/LI-9741"
-BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct"
+BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct live-identity/LI-9741-same-id-unchecked-prefix:NoStaleAct"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).

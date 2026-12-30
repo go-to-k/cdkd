@@ -875,6 +875,8 @@ LV_RC=$?
 set -e
 printf '%s\n' "${LV_OUT}"
 [ "${LV_RC}" -eq 0 ] || { echo "FAIL: phase 32: the re-run exited ${LV_RC} over its own re-created copy (issue #9741)" >&2; exit 1; }
+grep -qF 'only if AWS still holds the copy an earlier run of this rollback re-created' <<<"$(sed 's/\x1b\[[0-9;]*m//g' <<<"${LV_OUT}")" ||
+  { echo "FAIL: phase 32: the plan did not say the delete waits on AWS's answer" >&2; exit 1; }
 assert_gone "phase 32: the re-created copy ${LIVE_R} survived the re-run (issue #9741)" aws iam get-role --role-name "${LIVE_R}"
 assert_gone "phase 32: the journal survived the re-run" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 echo "    OK: the re-run deleted ${LIVE_R} and cleared the journal"
@@ -895,8 +897,17 @@ printf '%s\n' "${LV_OUT}"
 [ "$(live_role_id "${LIVE_R}" 2>/dev/null)" = "${OTHER_ID}" ] ||
   { echo "FAIL: phase 33: the rollback deleted another owner's role ${LIVE_R} (issue #9741)" >&2; exit 1; }
 [ "${LV_RC}" -ne 0 ] || { echo "FAIL: phase 33: the rollback exited 0 though it left LiveRole" >&2; exit 1; }
-grep -q "Skipping LiveRole\|LiveRole.*\(another resource\|identity\|RoleId\)" <<<"$(sed 's/\x1b\[[0-9;]*m//g' <<<"${LV_OUT}")" ||
-  { echo "FAIL: phase 33: the rollback did not warn that it left LiveRole" >&2; exit 1; }
+# Under its own name the CREATE is stopped by the read right before the send; under another, the
+# segment's read skips it.
+if [ "${LIVE_R}" = "${LIVE_D}" ]; then
+  LV_SENTINEL='The rollback did not send the change to LiveRole: AWS no longer answers the identity of the copy an earlier run of this rollback re-created (ids are reused)'
+else
+  LV_SENTINEL='AWS did not confirm the id still names that copy (ids are reused)'
+fi
+grep -qF "${LV_SENTINEL}" <<<"$(sed 's/\x1b\[[0-9;]*m//g' <<<"${LV_OUT}")" ||
+  { echo "FAIL: phase 33: the rollback did not say: ${LV_SENTINEL}" >&2; exit 1; }
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/null ||
+  { echo "FAIL: phase 33: the rollback dropped the journal though it left LiveRole" >&2; exit 1; }
 echo "    OK: the other owner's ${LIVE_R} (RoleId ${OTHER_ID}) is untouched, with a warning"
 delete_role_whole "${LIVE_R}"
 assert_gone "phase 33: the other owner's ${LIVE_R} is still there" aws iam get-role --role-name "${LIVE_R}"

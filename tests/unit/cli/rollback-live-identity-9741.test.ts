@@ -45,6 +45,7 @@ import {
   OLDER,
   R,
   createOf,
+  replace,
   defaultWorld,
   idOf,
   legacyLinked,
@@ -88,14 +89,16 @@ describe('a genuine re-create still acts (positive control, #9741)', () => {
       expect(h.journal.segments).toHaveLength(0);
     }, 60_000);
 
-    it(`killed after the reversal pop: the re-run's older ${kind} acts after one identity read`, async () => {
+    it(`killed after the reversal pop: the re-run's older ${kind} acts after reading the identity at the segment's start and right before the send`, async () => {
       const h = harness({ world: olderWorld(kind), killAfterPop: 1 });
       await h.run();
       expect(h.live.get(R)).toEqual({ DisplayName: 'v1' });
       const rerun = await h.run();
       expect(rerun.failed).toBe(false);
-      expect(h.identityReads.filter((id) => id === R)).toEqual([R]);
+      // The plan's, the segment's start and right before the send.
+      expect(h.identityReads.filter((id) => id === R)).toEqual([R, R, R]);
       expect(h.deletes).toEqual([R]);
+      expect(rerun.lines.some((l) => l.includes('only if AWS still holds'))).toBe(true);
       expect(h.journal.segments).toHaveLength(0);
     }, 60_000);
 
@@ -129,6 +132,24 @@ describe('a link AWS does not confirm never acts: the older op leaves the copy (
       expect(skips).toHaveLength(1);
       expect(skips[0]).toContain('AWS did not confirm the id still names that copy');
       expect(skips[0]).toContain('cdkd state show');
+      // The journal keeps the op for the user to settle.
+      expect(h.journal.segments.length).toBeGreaterThan(0);
+      // The plan before the prompt read the same identity and showed the same skip.
+      expect(rerun.lines.some((l) => l.includes('T') && l.includes('physical id changed'))).toBe(true);
+      expect(rerun.lines.some((l) => l.includes('only if AWS still holds'))).toBe(false);
+    }, 60_000);
+
+    it(`the id is reused after the segment's read, before the send: the older ${kind} sends nothing`, async () => {
+      // After the plan's read and the segment's: only the read right before the send sees it.
+      const h = harness({ world: olderWorld(kind), killAfterPop: 1, reuseAfterRead: { id: R, after: 2 } });
+      await h.run();
+      const rerun = await h.run();
+      expect(h.deletes, 'the copy reused after the check was deleted').toEqual([]);
+      expect(h.live.get(R)).toEqual({ reusedBy: 'another' });
+      expect(h.identityReads.filter((id) => id === R)).toEqual([R, R, R]);
+      expect(rerun.failed).toBe(true);
+      expect(rerun.lines.some((l) => l.includes('AWS no longer answers the identity of the copy'))).toBe(true);
+      expect(h.journal.segments.length).toBeGreaterThan(0);
     }, 60_000);
 
     it(`the copy the link names is gone: the older ${kind} sends nothing`, async () => {
@@ -206,13 +227,71 @@ describe('a copy an in-place revert moved to (#9741)', () => {
   }, 60_000);
 });
 
+describe('a copy an earlier run re-created under the op\'s own id (#9741)', () => {
+  for (const kind of KINDS) {
+    it(`the re-run's older ${kind} acts on it while AWS answers its identity`, async () => {
+      const h = harness({ world: olderWorld(kind), createAnswers: D, killAfterPop: 1 });
+      await h.run();
+      expect(h.journal.segments.at(-1)?.recreatedLinks?.['T']).toContainEqual(
+        expect.objectContaining({ from: D, to: D, identity: h.identities.get(D) })
+      );
+      const rerun = await h.run();
+      expect(rerun.failed).toBe(false);
+      expect(h.deletes).toContain(D);
+      expect(rerun.lines.some((l) => l.includes('only if AWS still holds'))).toBe(true);
+    }, 60_000);
+
+    it(`freed and taken again under the same name: the re-run's older ${kind} sends nothing`, async () => {
+      const h = harness({ world: olderWorld(kind), createAnswers: D, killAfterPop: 1 });
+      await h.run();
+      h.reuse(D, { DisplayName: 'v1', owner: 'another' });
+      const rerun = await h.run();
+      expect(h.deletes, 'the reused name was deleted').toEqual([]);
+      expect(h.live.get(D)).toEqual({ DisplayName: 'v1', owner: 'another' });
+      expect(rerun.failed).toBe(true);
+      expect(rerun.lines.some((l) => l.includes('AWS no longer answers the identity of the copy'))).toBe(true);
+      expect(h.journal.segments.length).toBeGreaterThan(0);
+    }, 60_000);
+  }
+});
+
+describe('a copy a link did not vouch for is never re-pointed (#9741)', () => {
+  it("a reversal's reader pass sends nothing to a reused copy the rollback left", async () => {
+    // A replaced delete-first (a0 -> a1); T, reading a1, sits on R, which a link from T's own
+    // copy D names but AWS now answers for another role.
+    const T_OP = { ...replace('role-z', D, 'v0', 'v1'), oldDeletedBeforeCreate: false, oldResourceMaySurvive: 'deferred' } as CompletedOperation;
+    const tRecord = { ...rec(R, 'v1'), properties: { DisplayName: 'v1', Reads: 'role-a1' }, dependencies: ['A'] };
+    const h = harness({
+      world: {
+        segments: [
+          segment(1, [replace('role-a0', 'role-a1', 'va0', 'va1', 'A'), T_OP], linked({ T: [[D, R, 'AROA-made-elsewhere']] })),
+        ],
+        resources: { A: rec('role-a1', 'va1'), T: tRecord as never },
+        live: [
+          ['role-a1', { DisplayName: 'va1' }],
+          ['role-z', { DisplayName: 'v0' }],
+          [R, { DisplayName: 'v1', Reads: 'role-a1' }],
+        ],
+        superseded: [{ logicalId: 'T', supersededAt: 1, state: rec('role-z', 'v0') }],
+      },
+    });
+    const run = await h.run();
+    expect(h.updates.filter((u) => u.physicalId === R), 'an update reached the reused copy').toEqual([]);
+    expect(skipsOf(run.warnings, 'T', R)).toHaveLength(1);
+  }, 60_000);
+});
+
 describe('interrupts around the evidence write (#9741)', () => {
   for (const kind of KINDS) {
-    it(`killed right after the evidence write: the re-run's older ${kind} deletes only copies the rollback made`, async () => {
+    it(`killed right after the evidence write: the re-run's older ${kind} deletes nothing and fails`, async () => {
       const h = harness({ world: olderWorld(kind), killAfterFirstEvidence: true });
       await h.run();
-      await h.run();
-      for (const id of h.deletes) expect(id.startsWith('role-re-')).toBe(true);
+      const rerun = await h.run();
+      // Nothing is deleted, and the re-run does not report success. The copy the killed run made
+      // stays live and untracked, as on main (#9818).
+      expect(h.deletes).toEqual([]);
+      expect(rerun.failed).toBe(true);
+      expect(h.live.has(R)).toBe(true);
     }, 60_000);
 
     it(`the evidence write fails: the re-run's older ${kind} leaves the copy`, async () => {

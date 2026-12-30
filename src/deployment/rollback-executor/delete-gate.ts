@@ -10,6 +10,7 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { ATTEMPTING, shownLogicalId } from './messages.js';
 import { attemptHolds } from './attempt-reads.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
+import { confirmCrossRunCopy } from './cross-run-gate.js';
 import { withReplayDeletePrinting } from './replay-scope.js';
 import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
 import {
@@ -319,9 +320,10 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     const holders = registryHolders(target, registry);
     if (holdsAny(holders)) throw deleteHeldError(target, holders);
   };
-  const attempt = (): Promise<DeleteAnswer> => {
+  const attempt = async (): Promise<DeleteAnswer> => {
+    await confirmCrossRunCopy(target.logicalId, target.physicalId);
     req.beforeSend?.();
-    return withReplayDeletePrinting(req.printing, () =>
+    return await withReplayDeletePrinting(req.printing, () =>
       leavingSharedIds(provider, target).delete(
         target.logicalId,
         target.physicalId,

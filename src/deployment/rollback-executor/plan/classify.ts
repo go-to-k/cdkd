@@ -163,6 +163,14 @@ export interface ReplayMoves {
   linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
   /** Whether this segment's live identity read was sent for the logical id's record id. */
   liveReadMade?: (logicalId: string, physicalId: string) => boolean;
+  /** An earlier run's re-create under the record's own id: what the act must find live. */
+  selfLinkIdentities?: (logicalId: string, record: ResourceState) => readonly string[] | undefined;
+  /** What an act allowed only by an earlier run's link must find live right before it sends. */
+  crossRunIdentities?: (
+    logicalId: string,
+    fromId: string,
+    record: ResourceState
+  ) => readonly string[] | undefined;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
@@ -219,7 +227,11 @@ export function awaitsLiveCheck(
     ? stateResources[op.logicalId]
     : undefined;
   if (current === undefined || moves?.awaitsLiveCheck === undefined) return false;
-  return [op.physicalId, op.previousState?.physicalId].some(
+  const ownIds = [op.physicalId, op.previousState?.physicalId];
+  if (ownIds.includes(current.physicalId) && moves.selfLinkIdentities?.(op.logicalId, current)) {
+    return true;
+  }
+  return ownIds.some(
     (from) =>
       typeof from === 'string' &&
       from !== current.physicalId &&
@@ -256,11 +268,23 @@ export function withRecreatedId(
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
-  return op.changeType === 'CREATE' &&
-    current &&
-    recreatedNewCopy(op, current, moves, stateResources)
-    ? { ...op, physicalId: current.physicalId, properties: current.properties }
-    : op;
+  if (
+    op.changeType !== 'CREATE' ||
+    !current ||
+    !recreatedNewCopy(op, current, moves, stateResources)
+  ) {
+    return op;
+  }
+  const moved = { ...op, physicalId: current.physicalId, properties: current.properties };
+  if (typeof op.physicalId === 'string') REWRITTEN_FROM.set(moved, op.physicalId);
+  return moved;
+}
+
+const REWRITTEN_FROM = new WeakMap<CompletedOperation, string>();
+
+/** The op's own id before `withRecreatedId` pointed it at the re-created copy. */
+export function rewrittenFrom(op: CompletedOperation): string | undefined {
+  return REWRITTEN_FROM.get(op);
 }
 
 /**

@@ -30,6 +30,8 @@ import {
   addCarriedLinks,
   linkNamesCopy,
   liveReadMade,
+  crossRunIdentities,
+  selfLinkIdentities,
   noteRunLink,
   runLinksRecord,
   vouches,
@@ -792,22 +794,21 @@ function recreatedVerdict(
 
 export function replayMovesOf(
   moves: RevisionMoves,
-  listedIds: () => Iterable<string> = () => [],
-  /** The preview's: a link a live read decides counts, and the plan says so (`awaitsLiveCheck`). */
-  preview = false
+  listedIds: () => Iterable<string> = () => []
 ): ReplayMoves {
   const verdict = (logicalId: string, fromId: string, record: ResourceState): VouchVerdict =>
     recreatedVerdict(moves, logicalId, fromId, record);
   return {
     ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
-    recreatedFrom: (logicalId, fromId, record) => {
-      const answer = verdict(logicalId, fromId, record);
-      return answer === 'vouched' || (preview && answer === 'needs-read');
-    },
+    recreatedFrom: (logicalId, fromId, record) => verdict(logicalId, fromId, record) === 'vouched',
+    // Re-checked right before the send: the plan says so.
     awaitsLiveCheck: (logicalId, fromId, record) =>
-      verdict(logicalId, fromId, record) === 'needs-read',
+      crossRunIdentities(moves, logicalId, fromId, record) !== undefined,
     linkNames: (logicalId, fromId, copyId) => linkNamesCopy(moves, logicalId, fromId, copyId),
     liveReadMade: (logicalId, physicalId) => liveReadMade(moves, logicalId, physicalId),
+    selfLinkIdentities: (logicalId, record) => selfLinkIdentities(moves, logicalId, record),
+    crossRunIdentities: (logicalId, fromId, record) =>
+      crossRunIdentities(moves, logicalId, fromId, record),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),

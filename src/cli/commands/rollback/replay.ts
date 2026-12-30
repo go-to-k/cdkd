@@ -1,5 +1,6 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
 import { verifyCarriedCopies } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
+import { takeLinkSkips } from '../../../deployment/rollback-executor/replay-single.js';
 import { readCopyIdentity } from '../../../deployment/rollback-executor/recreated-copy-read.js';
 import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
@@ -631,6 +632,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     let totalFailures = 0;
     let newerRefusal: Error | undefined;
     let totalWarnings = 0;
+    let keptForLinks = false;
     const failedOrphanIds: string[] = [];
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     // Judge one printing bag over all segments before any replay mutates stateResources.
@@ -909,6 +911,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           break;
         }
         if (result.failures > 0) break;
+        // A copy a re-create link did not vouch for: the journal keeps the step for the user.
+        if (takeLinkSkips(ctx)) {
+          keptForLinks = true;
+          break;
+        }
         if (!marksSaved || !(await settleRecreated(ctx.deleteMarks, saveLanded))) {
           if (declinedRewrite) break;
           totalFailures++;
@@ -989,7 +996,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     }
     if (totalWarnings > 0) {
       throw new PartialFailureError(
-        `Rollback completed with ${totalWarnings} skipped/unrecoverable operation(s) (see warnings above).`
+        `Rollback completed with ${totalWarnings} skipped/unrecoverable operation(s) (see warnings above).` +
+          (keptForLinks
+            ? ` Journal preserved: settle the resources the warnings name with \`cdkd deploy\` or \`cdkd destroy\`.`
+            : '')
       );
     }
     logger.info(`\nRollback of ${stackRegionShown(stackName, region)} complete.`);

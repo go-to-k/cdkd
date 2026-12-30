@@ -1,3 +1,5 @@
+import { verifyCarriedCopies } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
+import { readCopyIdentity } from '../../../deployment/rollback-executor/recreated-copy-read.js';
 import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER } from '../../../state/newer-ids.js';
 import { restoredByReplay } from '../../../deployment/rollback-executor/restored-records.js';
 import {
@@ -92,6 +94,12 @@ export interface RollbackPlanPreviewContext {
   orphanLogicalIds: Set<string>;
 }
 
+type IdentityReader = (
+  record: Pick<ResourceState, 'resourceType' | 'physicalId'>,
+  logicalId: string
+) => Promise<string | undefined>;
+const PLAN_READERS = new WeakMap<Map<string, RevisionMoves>, IdentityReader>();
+
 export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext): Promise<void> {
   const {
     journal,
@@ -108,6 +116,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const moves: RevisionMoves = new Map();
   const childViews = new Map<string, Record<string, ResourceState>>();
   const childMoves = new Map<string, RevisionMoves>();
+  // The plan reads each identity the run reads, so it shows what the run will do.
+  const readIdentity: IdentityReader = (record, logicalId) =>
+    readCopyIdentity({ providerRegistry, region } as never, record, logicalId);
+  PLAN_READERS.set(childMoves, readIdentity);
   // The op ids each pop carries onto the next older segment.
   let popped = NOTHING_NEWER;
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
@@ -128,6 +140,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
     const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
     loadSegmentMoves(moves, segment);
+    await verifyCarriedCopies(moves, segment.operations, planStateView, readIdentity);
     const failedToReplay = failedOpsToReplay(
       failedOps.replay,
       options.revertFailed === true,
@@ -141,7 +154,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     );
     const hitBy = (ids: ReadonlySet<string>) =>
       newerReaderHit({
-        preview: true,
         operations: completedOps.replay,
         failedOperations: failedToReplay,
         stateResources: planStateView,
@@ -230,7 +242,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
       planStateView,
       orphanLogicalIds,
-      replayMovesOf(moves, undefined, true)
+      replayMovesOf(moves)
     );
     const held = predictHolds({
       plan,
@@ -486,7 +498,9 @@ export async function previewNestedChildRevert(
   childViews: Map<string, Record<string, ResourceState>> = new Map(),
   childMoves: Map<string, RevisionMoves> = new Map(),
   /** A newer row of the plan is decided at run time: no refusal hides what follows. */
-  parentUndecided = false
+  parentUndecided = false,
+  /** The run's identity read; the top-level plan's own when omitted. */
+  readIdentity: IdentityReader | undefined = PLAN_READERS.get(childMoves)
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -530,6 +544,9 @@ export async function previewNestedChildRevert(
     for (const segment of segments) planned.set(segment.timestamp, {});
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
+      if (readIdentity !== undefined) {
+        await verifyCarriedCopies(revisionMoves, segments[s]!.operations, view, readIdentity);
+      }
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
@@ -547,7 +564,6 @@ export async function previewNestedChildRevert(
       );
       const hitBy = (ids: ReadonlySet<string>) =>
         newerReaderHit({
-          preview: true,
           operations: childOps.replay,
           failedOperations: failed.replay.get(segments[s]!) ?? [],
           stateResources: view,
@@ -611,7 +627,7 @@ export async function previewNestedChildRevert(
         childOps.replay.map((op) => withRevisionReaderProperties(op, revisionMoves)),
         view,
         new Set<string>(),
-        replayMovesOf(revisionMoves, undefined, true),
+        replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
       const held = predictHolds({

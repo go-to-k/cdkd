@@ -39,6 +39,7 @@ import {
   withStackScope,
 } from '../../../src/provisioning/resource-name.js';
 import { awsSdkError, ccAlreadyExistsError } from '../_aws-sdk-error.js';
+import { noteRunLink } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 
 /** The bag a Cloud Control create of `type` receives for a nameless record. */
 function applyDefaultNameForFallbackUnderStack(
@@ -251,6 +252,8 @@ describe('classification is type-aware', () => {
     expect(classifyRollbackOp(op, movedOldType, new Set())).toBe('skip-mismatch');
     const moves: RevisionMoves = new Map();
     addRecreatedCopies(moves, { Thing: { [OLD_ID]: 'a-third-id' } });
+    expect(classifyRollbackOp(op, movedOldType, new Set(), replayMovesOf(moves))).toBe('skip-mismatch');
+    noteRunLink(moves, 'Thing', { from: OLD_ID, to: 'a-third-id' });
     expect(classifyRollbackOp(op, movedOldType, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 

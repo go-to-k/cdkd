@@ -18,17 +18,19 @@
      - a carried link's last hop is checked by one live read: the identity
        AWS answers for the record's id equals the link's `ident`
        (`LiveCheck`; `CompareRecord` compares the record's saved identity
-       instead);
+       instead), also for a self-link back to P0 (`SameIdCheck`);
      - each hop's `repl` equals the previous hop's `ident` (`ChainCheck`),
        except a hop pair this run wrote, which is trusted as a whole.
    A path that does not vouch skips with a warning: nothing acts.
 
    Assumed (the code paths these stand for are outside the link arm):
-     - nothing reuses an id within one run (a reuse inside the seconds
-       between the read and the act is the residual risk the bounded read
-       accepts);
-     - the record never returns to P0 under another incarnation: a record
-       on the op's own id is the same-id arm, which acts by id as on main;
+     - nothing reuses an id within one run: the run reads the identity
+       again right before each send, so the act is atomic with its check
+       here (the seconds of one provider call are the residual risk);
+     - a re-create may reuse the id it re-creates from, P0 included (a fixed
+       name): the link is a self-link, and a record back on P0 acts only
+       through it, as through any other path.  A re-create of another copy
+       never lands on P0 (its name is that copy's, or a new one);
      - an AWS-minted id is never reused, so a link to one acts with no
        read: not modelled.
 
@@ -40,7 +42,7 @@
    no act, and no act on a carried link, happens. *)
 EXTENDS Naturals, FiniteSets, Sequences
 
-CONSTANTS LiveCheck, CompareRecord, ChainCheck,
+CONSTANTS LiveCheck, CompareRecord, ChainCheck, SameIdCheck,
           MaxInc, MaxRev, MaxEnv, MaxDeploys, MaxRuns
 
 Ids == 1..3
@@ -139,7 +141,7 @@ Reverse ==
   /\ \E f \in hist, t \in Ids, linkLands \in BOOLEAN, saveLands \in BOOLEAN :
        /\ f # rec
        /\ liveInc[t] = None
-       /\ t # f[1] /\ t # P0
+       /\ (t = f[1] \/ t # P0)
        /\ LET l == [from |-> f[1], to |-> t, ident |-> nextInc, repl |-> f[2]]
           IN /\ liveInc' = [liveInc EXCEPT ![t] = nextInc]
              /\ par' = [par EXCEPT ![nextInc] = f[2]]
@@ -170,6 +172,8 @@ LastVouches(s) ==
   LET l == s[Len(s)] IN
     \/ l \in own
     \/ ~LiveCheck
+    \* Main's same-id arm: a record on the op's own id acts by id.
+    \/ (~SameIdCheck /\ l.from = P0 /\ l.to = P0)
     \/ (CompareRecord /\ l.ident = rec[2])
     \/ (~CompareRecord /\ l.ident = liveInc[rec[1]])
 
@@ -186,7 +190,7 @@ Vouches(s) == LastVouches(s) /\ ChainVouches(s)
    replacement or reverts it in place).  Its state save may be lost: the
    record still names the id, and a re-run may act again. *)
 Act ==
-  /\ running /\ rec[1] # None /\ rec[1] # P0
+  /\ running /\ rec[1] # None
   /\ \E s \in Paths :
        /\ Vouches(s)
        /\ liveInc[rec[1]] # None

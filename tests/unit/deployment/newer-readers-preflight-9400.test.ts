@@ -6,9 +6,15 @@ import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { verifyCarriedCopies } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
-  previewNestedChildRevert,
+  previewNestedChildRevert as previewNested,
   printRollbackPlanSegments,
 } from '../../../src/cli/commands/rollback/preview.js';
+
+/** As the top-level plan does: the identity read answers what T's re-create journaled (#9741). */
+const previewNestedChildRevert = (...args: Parameters<typeof previewNested>) => {
+  const [backend, child, region, runId, skip, views, moves, undecided] = args;
+  return previewNested(backend, child, region, runId, skip, views, moves, undecided, async () => 'incarnation-t');
+};
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -760,7 +766,8 @@ describe("the parent's plan hands each child's moves from one parent segment to 
       options: { revertFailed: true },
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
       planStateView: { Child: stackRec('y') },
-      providerRegistry: {},
+      // The plan reads T's identity as the run does (#9741).
+      providerRegistry: { getProvider: () => ({ recreatedCopyIdentity: async () => 'incarnation-t' }) },
       region: 'us-east-1',
       setup: {
         stateBackend: {

@@ -10,11 +10,13 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   addCarriedLinks,
   noteRunLink,
+  recreatedLinkIdentities,
   verifyCarriedCopies,
   vouches,
 } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { readCopyIdentity } from '../../../src/deployment/rollback-executor/recreated-copy-read.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -102,6 +104,63 @@ describe('the three tiers (#9741)', () => {
     const read = vi.fn(async () => 'AROA1');
     await verifyCarriedCopies(moves, [create('a'), create('b')], { T: record('r') }, read);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('chains (#9741)', () => {
+  it('a chain ending in an earlier run\'s hop needs the read, even after one of this run\'s', async () => {
+    const moves = new Map();
+    noteRunLink(moves, 'T', { from: 'a', to: 'm', identity: 'AROA-m' });
+    addCarriedLinks(moves, { T: [{ from: 'm', to: 'r', identity: 'AROA-r', replacedIdentity: 'AROA-m' }] }, undefined);
+    expect(vouches(moves, 'T', 'a', record('r'))).toBe('needs-read');
+  });
+
+  it('a chain through ids AWS minted vouches with no identity on any hop', () => {
+    const moves = new Map();
+    const second = `${SECRET_ID}2`;
+    addCarriedLinks(moves, { T: [{ from: 'a', to: SECRET_ID }, { from: SECRET_ID, to: second }] }, undefined);
+    expect(vouches(moves, 'T', 'a', record(second, SECRET))).toBe('vouched');
+  });
+
+  it('an interrupted run sends no more reads', async () => {
+    const moves = new Map();
+    addCarriedLinks(moves, { T: [{ from: 'a', to: 'r', identity: 'AROA1' }] }, undefined);
+    const read = vi.fn(async () => 'AROA1');
+    await verifyCarriedCopies(moves, [create('a')], { T: record('r') }, read, () => true);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("a type with no recorded identity journals its create's identity and no replaced one", () => {
+    expect(
+      recreatedLinkIdentities('AWS::Kinesis::Stream', { copyIdentity: '2026-01-02T03:04:05Z' }, {
+        ...record('s', 'AWS::Kinesis::Stream'),
+        attributes: { StreamCreationTimestamp: 'earlier' },
+      })
+    ).toEqual({ identity: '2026-01-02T03:04:05Z' });
+  });
+});
+
+describe('another row holding the copy (#9741)', () => {
+  it('the replacement arm never treats it as already reversed', () => {
+    const prev = { ...record('z'), properties: { P: 1 } };
+    const op = {
+      ...create('d'),
+      changeType: 'UPDATE',
+      previousState: prev,
+      previousResourceType: ROLE,
+      wasReplaced: true,
+      oldResourceRetained: false,
+      properties: { P: 2 },
+    } as CompletedOperation;
+    const current = { ...record('r'), properties: { P: 1 } };
+    const moves = {
+      withMoves: (r: ResourceState) => ({ ...r, physicalId: 'copy' }),
+      recreatedFrom: () => true,
+    } as never;
+    expect(classifyRollbackOp(op, { T: current }, new Set(), moves)).toBe('skip-already-done');
+    expect(classifyRollbackOp(op, { T: current, U: { ...record('r') } }, new Set(), moves)).not.toBe(
+      'skip-already-done'
+    );
   });
 });
 

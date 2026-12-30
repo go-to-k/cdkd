@@ -91,13 +91,11 @@ export function newerReaderHit(args: {
   moves: RevisionMoves;
   /** This run's `--orphan` readers (`orphanReaders`): what each reads every segment holds. */
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The preview's: a link only a live read at run time decides counts, as in its plan. */
-  preview?: boolean;
 }): NewerReaderHit | undefined {
   const { stateResources } = args;
   if (args.newerIds.size === 0) return undefined;
   // Listed copies matter only when a step notes a re-created copy, which classifying never does.
-  const view = replayRunView(args.moves, () => [], args.preview === true);
+  const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
   const orphans = new Set(args.orphanLogicalIds);
   const verdictOf = (op: CompletedOperation): RollbackActionKind =>

@@ -97,14 +97,12 @@ export function runLinksRecord(moves: Moves, keep: (logicalId: string) => boolea
   return out;
 }
 
-/** A self-link carries a hop only with both identities; the parser refuses an unsafe id. */
+/** A self-link carries only an identity; the parser refuses an unsafe id. */
 function savable(link: RecreatedLink): boolean {
   if (link.from === '' || link.to === '' || !safeMoveKey(link.from) || !safeMoveKey(link.to)) {
     return false;
   }
-  return (
-    link.from !== link.to || (link.identity !== undefined && link.replacedIdentity !== undefined)
-  );
+  return link.from !== link.to || link.identity !== undefined;
 }
 
 function withoutUndefined(link: RecreatedLink): RecreatedLink {
@@ -216,6 +214,54 @@ export function vouches(
     expected.some((identity) => isSameIdentityValue(identity, live.identity!))
     ? 'vouched'
     : 'no';
+}
+
+/**
+ * The identities an act on `record`'s copy must still find right before it sends, when only an
+ * earlier run's link allows it; undefined when this run's create or a minted id does.
+ */
+export function crossRunIdentities(
+  moves: Moves,
+  logicalId: string,
+  fromId: string,
+  record: ResourceState
+): readonly string[] | undefined {
+  if (vouches(moves, logicalId, fromId, record) !== 'vouched') return undefined;
+  const chains = chainsTo(
+    LINKS.get(moves)?.get(logicalId) ?? [],
+    fromId,
+    record.physicalId,
+    record
+  );
+  if (chains.some((chain) => chain.at(-1)!.inRun) || minted(record, record.physicalId)) {
+    return undefined;
+  }
+  const expected = chains
+    .map((chain) => chain.at(-1)!.identity)
+    .filter((identity): identity is string => identity !== undefined);
+  return expected.length > 0 ? expected : undefined;
+}
+
+/**
+ * An earlier run re-created the copy under the op's own id: the identities its creates returned,
+ * which the act on that id must still find right before it sends. Undefined when this run made the
+ * copy, or no such link carries an identity.
+ */
+export function selfLinkIdentities(
+  moves: Moves,
+  logicalId: string,
+  record: ResourceState
+): readonly string[] | undefined {
+  if (!Object.hasOwn(RECREATED_COPY_IDENTITY_TYPES, record.resourceType)) return undefined;
+  const id = record.physicalId;
+  const own = (LINKS.get(moves)?.get(logicalId) ?? []).filter(
+    (link) => link.from === id && link.to === id
+  );
+  if (own.some((link) => link.inRun)) return undefined;
+  const expected = own
+    .map((link) => link.identity)
+    .filter((identity): identity is string => identity !== undefined);
+  return expected.length > 0 ? expected : undefined;
 }
 
 /** Whether this segment's live read was sent for `physicalId` as the logical id's record. */

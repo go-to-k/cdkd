@@ -350,7 +350,8 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       recreatedLinks: { NestedTopic: [{ from: BEFORE, to: LATER, identity: LATER_IDENTITY }] },
     };
     await harness([carried as RollbackJournalSegment])();
-    expect(liveIdentity).toHaveBeenCalledTimes(1);
+    // At the segment's start, and again right before the delete.
+    expect(liveIdentity).toHaveBeenCalledTimes(2);
     expect(del).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
   });
@@ -380,7 +381,9 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
           segments: [{ ...segment('r', [{ ...created, physicalId: BEFORE }]), ...extra }],
         }),
       };
-      return (await previewNestedChildRevert(backend as never, CHILD, REGION, 'r', false)).join('\n');
+      return (
+        await previewNestedChildRevert(backend as never, CHILD, REGION, 'r', false, undefined, undefined, undefined, liveIdentity)
+      ).join('\n');
     };
     const moved = { restoredMoves: { NestedTopic: { [BEFORE]: LATER } } };
     const linked = await preview({
@@ -506,7 +509,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       options: {},
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
       planStateView: { Child: parentRecord },
-      providerRegistry: {},
+      providerRegistry: { getProvider: () => ({ recreatedCopyIdentity: liveIdentity }) },
       region: REGION,
       setup: {
         stateBackend: {
@@ -567,7 +570,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
         options: {},
         inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
         planStateView: { Child: parentView },
-        providerRegistry: {},
+        providerRegistry: { getProvider: () => ({ recreatedCopyIdentity: liveIdentity }) },
         region: REGION,
         setup: {
           stateBackend: {

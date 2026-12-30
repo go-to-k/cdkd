@@ -467,7 +467,8 @@ describe('the plan reads what the run reads (#9446)', () => {
       options: {},
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
       planStateView: { R: record },
-      providerRegistry: {},
+      // The plan reads the identity the run reads: AWS still answers the link's (#9741).
+      providerRegistry: { getProvider: () => ({ resourceIdentity: async () => 'AROAEXAMPLE1' }) },
       region: 'us-east-1',
       setup: { stateBackend: {} },
       stackName: 'S',

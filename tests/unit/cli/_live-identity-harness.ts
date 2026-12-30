@@ -171,6 +171,8 @@ export interface Options {
    * write of that run lands after it. The next `run()` is a fresh process.
    */
   killAtDelete?: { id: string; sent: boolean };
+  /** Someone frees and re-creates `id` right after its `after`-th identity read answers. */
+  reuseAfterRead?: { id: string; after: number };
   /** The process dies right after the first re-create evidence write lands. */
   killAfterFirstEvidence?: boolean;
 }
@@ -193,6 +195,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
   let dead = false;
   let killedAtDelete = false;
   let killedAfterEvidence = false;
+  let reusedAfterRead = false;
   let statePuts = 0;
   const dies = (): void => {
     if (dead) throw new Error('test: killed');
@@ -238,7 +241,17 @@ export function harness(mocks: Mocks, opts: Options = {}) {
     readCurrentState: async (physicalId: string) => live.get(physicalId) ?? RESOURCE_NOT_FOUND,
     resourceIdentity: async (physicalId: string) => {
       identityReads.push(physicalId);
-      return identities.get(physicalId) ?? RESOURCE_NOT_FOUND;
+      const answer = identities.get(physicalId) ?? RESOURCE_NOT_FOUND;
+      if (
+        opts.reuseAfterRead?.id === physicalId &&
+        !reusedAfterRead &&
+        identityReads.filter((id) => id === physicalId).length === opts.reuseAfterRead.after
+      ) {
+        reusedAfterRead = true;
+        live.set(physicalId, { reusedBy: 'another' });
+        identities.set(physicalId, `AROA-reused-${++incarnations}`);
+      }
+      return answer;
     },
   };
   const journal = { journalVersion: 1, stackName: 'S', region: REGION, segments: world.segments } as RollbackJournal;

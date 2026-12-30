@@ -90,7 +90,7 @@ import {
 } from './replay-completed-settle.js';
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
-import { replaySingle } from './replay-single.js';
+import { linkSkipped, replaySingle } from './replay-single.js';
 import {
   newCopyKept,
   PendingReversalStamps,
@@ -586,7 +586,11 @@ export async function replayRollbackUnbound(
         supersededSkips.add(op);
         settledSkips.add(op);
       }
-      if (action === 'skip-mismatch' && result.failures === failuresBefore) {
+      if (
+        action === 'skip-mismatch' &&
+        result.failures === failuresBefore &&
+        !linkSkipped(ctx, op.logicalId)
+      ) {
         supersededSkips.add(op);
         settledSkips.add(op);
         ctx.logger.debug(

@@ -124,12 +124,15 @@ DynamoDB table or global table, an RDS or DocumentDB or Neptune cluster or insta
 group, a state machine, an ECR or CodeCommit repository, a Kinesis or Firehose
 stream, an Auto Scaling group, a CodeBuild project, an EventBridge archive, a
 Glue security configuration, an ECS service or a Lambda function URL, the re-run
-reads the identity AWS gave the copy (a RoleId, a creation time) once and acts
-only when it is the one the re-create got. A copy of any other type, an id AWS
+reads the identity AWS gave the copy (a RoleId, a creation time) and acts only
+when it is the one the re-create got. It reads it again right before it sends
+the delete, also when the copy kept its own name; if the answer changed, the op
+fails with nothing sent and the journal is kept. A copy of any other type, an id AWS
 did not answer for, or a link an older cdkd wrote is left as it is, with a
 warning naming it and `cdkd deploy` or `cdkd destroy` to finish; the run exits
 2. An id AWS generates itself (a secret's ARN) needs no read. The plan shown
-before the prompt says such a step is checked when the run reaches it. A rollback whose journal holds no
+before the prompt makes the same read, shows the same skips, and marks such a
+step as checked again right before the send. A rollback whose journal holds no
 re-create link makes no extra call.
 
 A resource can still be busy with the update the rollback undoes: a Redshift
