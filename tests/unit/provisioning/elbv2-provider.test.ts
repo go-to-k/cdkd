@@ -212,6 +212,7 @@ describe('ELBv2Provider', () => {
           physicalId:
             'arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/my-alb/123',
           wasReplaced: false,
+          keptMembers: [{ path: ['LoadBalancerAttributes'], entries: true }],
         });
         expect(mockSend).toHaveBeenCalledTimes(1);
         const cmd = mockSend.mock.calls[0]?.[0];

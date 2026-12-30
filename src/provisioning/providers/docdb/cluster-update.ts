@@ -66,6 +66,7 @@ import {
   clusterAttributes,
   securityGroupListChanged,
 } from './shared.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateDBCluster(
   this: DocDBProvider,
@@ -384,6 +385,7 @@ export async function updateDBCluster(
     return {
       physicalId,
       wasReplaced: false,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
       attributes: clusterAttributes(
         noWait && portChanged && described !== undefined
           ? { ...described, Port: portToSend }

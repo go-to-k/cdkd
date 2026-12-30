@@ -87,7 +87,11 @@ describe('ELBv2Provider read-update round-trip', () => {
       observed
     );
 
-    expect(result).toEqual({ physicalId: LB_ARN, wasReplaced: false });
+    expect(result).toEqual({
+      physicalId: LB_ARN,
+      wasReplaced: false,
+      keptMembers: [{ path: ['LoadBalancerAttributes'], entries: true }],
+    });
     // No diff between newAttrs and oldAttrs → no Modify call.
     expect(mockSend).not.toHaveBeenCalled();
   });

@@ -54,6 +54,7 @@ import {
   listenerLeftInPlaceWarning,
 } from './shared.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import { keptFields } from '../../kept-list-members.js';
 
 const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 
@@ -511,6 +512,7 @@ export async function updateListener(
       attributes: {
         ListenerArn: physicalId,
       },
+      ...keptFields(resourceType, properties, fromReadback),
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

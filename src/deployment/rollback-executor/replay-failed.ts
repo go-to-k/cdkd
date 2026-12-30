@@ -1,3 +1,4 @@
+import { keptForRevert } from '../kept-members.js';
 import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
@@ -885,6 +886,11 @@ export async function replayFailedOperationsUnbound(
               restoredObserved: prev.observedProperties,
               baseline: restoredBaseline(op.previousState!, desiredProps),
               heldNames: revertFailedResult?.heldNames,
+              keptMembers: keptForRevert(
+                revertFailedResult?.keptMembers,
+                desiredProps,
+                op.previousState
+              ),
               forwardProperties: attemptedBag ?? current.properties,
             },
             (message) => logger.warn(mask(message))

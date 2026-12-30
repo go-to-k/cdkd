@@ -1902,6 +1902,18 @@ hands the items to the provider (`UpdateContext.unsettledItems`) and to
 `readUnsettled`: a live item whose name equals an attempted one EXACTLY joins
 the previous side, so the provider's own diff removes it when the template no
 longer names it; an item only AWS holds is still left, with the #5503 warning.
+`<Property>.dropped` names members instead of items: what an update that left the
+property unsettled dropped from the template, as paths (`/Origins/-/OriginPath`,
+where `-` is a list entry). The previous side of an SDK provider's re-send leaves
+out each member that neither the record, the template nor such a path names, when
+the drift baseline shows the same value: AWS filled it in, and a provider would
+otherwise reset it (issue [#9794](https://github.com/go-to-k/cdkd/issues/9794)).
+The single entry `/` stands for the whole property dropped, or for more or
+longer names than the field holds, and keeps that side whole. The entry `/-`
+says that AWS holds, or may still apply, a value that a failed update sent, so the provider's
+report of keeping it is not taken: the property stays unsettled until AWS shows
+the template's value. It is recorded where such an update sent another value than
+the baseline and the property is still unsettled, whatever AWS shows by then.
 A rebuilt record keeps only the items of names still unsettled after the
 proof, plus, for a removal the proof keeps because the read still shows it,
 the item names that read holds (`ResourceProvider.unsettledHeldItems`: an S3
@@ -3083,7 +3095,7 @@ interface ResourceState {
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   undeclaredWrittenKeys?: string[]            // optional, no bump: undeclared keys an in-place re-capture read set after an empty capture (another writer set them); drift keeps skipping one while it stays undeclared (issue #8255)
   unsettledProperties?: string[]              // v14+: top-level property names (never values) a failed or unconfirmed update may have changed in AWS; the next deploy treats them as changed
-  unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; names only
+  unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; under `<Property>.dropped`, the members an unsettled update dropped (issue #9794); names only
   unsettledReplacedKeys?: string[]            // optional, no bump: unsettled names whose `properties` value is the one a successful update replaced, while AWS may still apply the value it sent (issue #9108)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
   attributesReadAfterApply?: string           // optional, no bump: sha256 of the stale-attribute check's inputs; while it matches, the record is not re-read (issue #7015)

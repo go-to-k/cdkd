@@ -13,6 +13,8 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   pinned: 'a',
   flip: 'b',
   replay: 'b',
+  tls: 'b',
+  untls: 'b',
 };
 
 export const ORIGIN_DOMAIN = 'example.com';
@@ -39,6 +41,7 @@ export class CcToSdkRerouteCloudFrontDistributionStack extends cdk.Stack {
             customOriginConfig: {
               originProtocolPolicy: 'https-only',
               ...(phase === 'replay' && { originSslProtocols: ['TLSv1'] }),
+              ...(phase === 'tls' && { originSslProtocols: ['TLSv1.2'] }),
             },
           },
         ],
