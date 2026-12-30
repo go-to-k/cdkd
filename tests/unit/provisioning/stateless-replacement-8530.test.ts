@@ -18,6 +18,7 @@ import {
   isStatefulRecreateTargetSync,
   STATEFUL_TYPES,
 } from '../../../src/provisioning/stateful-types.js';
+import { NO_UPDATE_HANDLER_TYPES } from '../../../src/provisioning/handler-timeouts.generated.js';
 import { POSSIBLY_STATEFUL_TYPES } from '../../../src/provisioning/unreviewed-safety.generated.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -103,9 +104,10 @@ function refuses(type: string, path: string): boolean {
   }
 }
 
-/** A top-level create-only property of `type`, from the registry capture. */
+/** A top-level create-only property of `type`; for a type without an update handler, any path does. */
 function createOnlyPath(type: string): string {
-  const path = CREATE_ONLY[type]?.find((p) => p.length === 1)?.[0] ?? CREATE_ONLY[type]?.[0]?.[0];
+  const path = CREATE_ONLY[type]?.find((p) => p.length === 1)?.[0] ?? CREATE_ONLY[type]?.[0]?.[0] ??
+    (NO_UPDATE_HANDLER_TYPES.has(type) ? 'Any' : undefined);
   expect(path, type).toBeDefined();
   return path!;
 }
@@ -132,6 +134,13 @@ describe('a reviewed stateless type is replaced without the flag (go-to-k/cdkd#8
     ['AWS::SES::ConfigurationSet', 'Name'],
     ['AWS::Lambda::Version', 'FunctionName'],
     ['AWS::WAFv2::IPSet', 'Name'],
+    ['AWS::WAFv2::WebACL', 'Name'],
+    ['AWS::PinpointEmail::ConfigurationSet', 'Name'],
+    ['AWS::LakeFormation::PrincipalPermissions', 'Principal'],
+    ['AWS::ServiceDiscovery::PrivateDnsNamespace', 'Name'],
+    ['AWS::CloudWatch::AnomalyDetector', 'MetricName'],
+    ['AWS::KafkaConnect::Connector', 'ConnectorName'],
+    ['AWS::Route53::DelegationSet', 'CallerReference'],
   ])('still refuses %s, whose delete can lose what the template lacks', (type, path) => {
     expect(refuses(type, path)).toBe(true);
   });
@@ -154,8 +163,13 @@ describe('a reviewed stateless type is replaced without the flag (go-to-k/cdkd#8
     }
   });
 
-  it('decides every registry type with a create-only path by a reviewed verdict (go-to-k/cdkd#9802)', () => {
-    const types = Object.keys(CREATE_ONLY).filter((type) => CREATE_ONLY[type]!.length > 0);
+  it('decides every registry type that can be replaced by a reviewed verdict (go-to-k/cdkd#9802)', () => {
+    const types = [
+      ...new Set([
+        ...Object.keys(CREATE_ONLY).filter((type) => CREATE_ONLY[type]!.length > 0),
+        ...NO_UPDATE_HANDLER_TYPES,
+      ]),
+    ];
     expect(types.length).toBeGreaterThanOrEqual(1700);
     for (const type of types) {
       const free = NOT_GUARDED.has(type);

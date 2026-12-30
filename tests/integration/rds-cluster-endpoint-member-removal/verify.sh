@@ -119,13 +119,14 @@ must_refuse_removal() { # usage: must_refuse_removal <the list the endpoint hold
     echo "FAIL: the $1 removal deployed under the same identifier" >&2
     exit 1
   fi
-  if ! grep -qF "the template declares DBClusterEndpointIdentifier" "${DEPLOY_LOG}"; then
-    echo "FAIL: the refusal does not name DBClusterEndpointIdentifier (pre-fix: NotUpdatable in place)" >&2
+  if ! grep -qF "requires replacement, but the create-first attempt collided with the existing resource" "${DEPLOY_LOG}" ||
+    ! grep -qF "DBClusterEndpointIdentifier" "${DEPLOY_LOG}"; then
+    echo "FAIL: the failure is not the name collision naming DBClusterEndpointIdentifier (pre-fix: NotUpdatable in place)" >&2
     tail -30 "${DEPLOY_LOG}" >&2
     exit 1
   fi
   [ "$(members cdkd-integ-8875-a "$1")" = "1" ] || { echo "FAIL: the refused deploy changed the endpoint" >&2; exit 1; }
-  echo "    OK: refused at the plan, endpoint untouched"
+  echo "    OK: the kept identifier collides, endpoint untouched"
 }
 
 cluster_settings() { # prints "<security group ids> <retention> <deletion protection>"
@@ -221,11 +222,11 @@ must_deploy "the member list swap" swap
 [ "$(members cdkd-integ-8875-a StaticMembers)" = "0" ] || { echo "FAIL: the endpoint kept its static member" >&2; exit 1; }
 echo "    OK: swapped in place"
 
-echo "==> Step 3 (#8875): removing ExcludedMembers is refused as well"
+echo "==> Step 3 (#8875): the kept identifier blocks removing ExcludedMembers as well"
 must_refuse_removal ExcludedMembers
 
 echo "==> Step 4 (#8875): a new identifier lets the replacement through"
-must_deploy "the renamed replacement" none-renamed --force-stateful-recreation
+must_deploy "the renamed replacement" none-renamed
 NEW_ARN="$(record_field '.physicalId')"
 if [ -z "${NEW_ARN}" ] || [ "${NEW_ARN}" = "${OLD_ARN}" ]; then
   echo "FAIL: the endpoint was not replaced" >&2

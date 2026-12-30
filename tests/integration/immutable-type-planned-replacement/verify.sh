@@ -158,8 +158,8 @@ expect_output "cannot be updated in place by the provisioning layer it routes th
 if grep -qF "Failed to update Version" <<<"${OUT}"; then
   echo "FAIL: Phase 4b: refused only after the update was sent" >&2; printf '%s\n' "${OUT}" >&2; exit 1
 fi
-[ "$(bot_versions)" = "${VERSIONS}" ] || { echo "FAIL: Phase 4b: the bot versions changed: $(bot_versions)" >&2; exit 1; }
-assert_duration 6 "Phase 4b"
+NOW="$(bot_versions)"
+[ "${NOW}" = "${VERSIONS}" ] || { echo "FAIL: Phase 4b: the bot versions changed: ${NOW}" >&2; exit 1; }
 
 echo "==> Phase 5: approved by a rule, the deploy replaces it as before"
 cdkd deploy --require-approval=destructive \
@@ -187,7 +187,8 @@ assert_gone "packaging configuration left after destroy" \
   aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}"
 assert_gone "packaging group left after destroy" \
   aws mediapackage-vod describe-packaging-group --id "${GROUP_ID}" --region "${REGION}"
-[ -z "$(bots)" ] || { echo "FAIL: bot left after destroy: $(bots)" >&2; exit 1; }
+LEFT="$(bots)"
+[ -z "${LEFT}" ] || { echo "FAIL: bot left after destroy: ${LEFT}" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

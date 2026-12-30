@@ -5,6 +5,7 @@ import { DescribeTypeCommand } from '@aws-sdk/client-cloudformation';
 import pLimit from 'p-limit';
 // Node type stripping resolves imports literally: use `.ts` specifiers, not `.js`.
 import { getAwsClients } from '../src/utils/aws-clients.ts';
+import { NO_UPDATE_HANDLER_TYPES } from '../src/provisioning/handler-timeouts.generated.ts';
 import { STATEFUL_TYPES } from '../src/provisioning/stateful-types.ts';
 import { isRetryableDescribeTypeError } from './audit-provider-coverage.ts';
 import { escapeCell } from './markdown-table.ts';
@@ -2401,20 +2402,22 @@ function captureTypes(json: string, label: string): Record<string, string[][]> {
 
 export function registryPopulation(
   createOnlyJson: string,
-  topLevelJson: string
+  topLevelJson: string,
+  noUpdateHandler: ReadonlySet<string> = new Set()
 ): Map<string, string[]> {
   const createOnly = captureTypes(createOnlyJson, 'create-only capture');
   const topLevel = captureTypes(topLevelJson, 'top-level capture');
   const out = new Map<string, string[]>();
-  for (const typeName of Object.keys(createOnly).sort()) {
-    if ((createOnly[typeName] ?? []).length === 0) continue;
+  // A type without an update handler is replaced on any change.
+  for (const typeName of [...new Set([...Object.keys(createOnly), ...noUpdateHandler])].sort()) {
+    if ((createOnly[typeName] ?? []).length === 0 && !noUpdateHandler.has(typeName)) continue;
     const names = topLevel[typeName];
     if (names !== undefined && (names.length === 0 || names.some((p) => p.length !== 1))) {
       throw new Error(`${typeName}: the top-level capture must list one-segment property paths`);
     }
     if (names === undefined) {
       throw new Error(
-        `${typeName} has create-only properties but no top-level capture; refresh both captures`
+        `${typeName} can be replaced but has no top-level capture; refresh both captures`
       );
     }
     const properties = Object.fromEntries(names.map((path) => [path[0], {}]));
@@ -2426,7 +2429,8 @@ export function registryPopulation(
 export function loadRegistryPopulation(): Map<string, string[]> {
   return registryPopulation(
     readFileSync(CREATE_ONLY_CAPTURE, 'utf8'),
-    readFileSync(TOP_LEVEL_CAPTURE, 'utf8')
+    readFileSync(TOP_LEVEL_CAPTURE, 'utf8'),
+    NO_UPDATE_HANDLER_TYPES
   );
 }
 
@@ -2446,7 +2450,7 @@ export function populationViolations(
   );
   if (undecided.length > 0) {
     out.push(
-      `${undecided.length} type(s) with a create-only property have no verdict — review each and add ` +
+      `${undecided.length} type(s) that can be replaced have no verdict — review each and add ` +
         `it to scripts/stateful-replacement-verdicts.tsv, or to STATEFUL_TYPES when it is a data ` +
         `store: ${undecided.join(', ')}`
     );
@@ -2457,6 +2461,15 @@ export function populationViolations(
   const stale = names.filter((t) => !population.has(t));
   if (stale.length > 0) {
     out.push(`verdict row(s) outside the population; remove them: ${stale.join(', ')}`);
+  }
+  const signalled = rows.filter(
+    (r) => r.verdict === 'FREE' && (population.get(r.typeName) ?? []).length > 0
+  );
+  if (signalled.length > 0) {
+    out.push(
+      `a data-bearing signal fires on FREE row(s); review again, then make each GUARD or move it to ` +
+        `NOT_GUARDED: ${signalled.map((r) => r.typeName).join(', ')}`
+    );
   }
   const unargued = [...notGuarded]
     .filter(([, reason]) => reason.length <= 40 || !/^\((a|b|c)\)/.test(reason))
@@ -2904,7 +2917,7 @@ export function check(
   }
   console.log(
     `[stateful-candidates] OK — all ${report.summary.candidateCount} candidates dispositioned, ` +
-      `and all ${population.size} registry types with a create-only property have a verdict`
+      `and all ${population.size} registry types that can be replaced have a verdict`
   );
 }
 

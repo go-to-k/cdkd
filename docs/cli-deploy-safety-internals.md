@@ -452,17 +452,20 @@ against a namespace that is guarded; `AWS::Amplify::Domain`,
 stores; `AWS::EC2::TransitGatewayRouteTable` and its siblings hold nothing but
 tags, their routes being separate template resources. The full list of
 write-offs, each with its reason, is in
-`scripts/audit-stateful-candidates.ts`, and the proposals themselves — with the
+`scripts/audit-stateful-candidates.ts` and
+`scripts/stateful-replacement-verdicts.tsv`, and the proposals themselves — with the
 immutable properties that make each one reachable — in
 [`docs/_generated/stateful-candidates.md`](_generated/stateful-candidates.md).
-Its `--check` also asks every registry type with a create-only property, in
-any tier and whether or not a signal fires, for a verdict: guarded, written
+Its `--check` also asks every registry type that can be replaced (it has a
+create-only property or no update handler), in any tier and whether or not a signal fires, for a verdict: guarded, written
 off, or a row of `scripts/stateful-replacement-verdicts.tsv` (issues
 [#8241](https://github.com/go-to-k/cdkd/issues/8241) and
 [#9802](https://github.com/go-to-k/cdkd/issues/9802)). A `FREE` row is
 replaced without a flag. A `GUARD` row requires the same consent as a known
-stateful type, but the warning describes a possible loss. No type is left
-undecided: a type AWS adds fails the check until it has a verdict. After
+stateful type, but the warning describes a possible loss. No type
+in the registry data a release ships is left undecided: a type AWS adds fails
+the check until it has a verdict. A deploy that meets a type newer than its
+release replaces it without a flag. After
 editing the file, run `vp run gen:unreviewed-safety` to update the set the CLI
 reads.
 

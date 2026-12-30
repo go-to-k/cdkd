@@ -1067,7 +1067,7 @@ describe('every candidate is dispositioned', () => {
   });
 });
 
-describe('every registry type with a create-only property has a verdict (#8241)', () => {
+describe('every registry type that can be replaced has a verdict (#8241, #9802)', () => {
   // The population the tier-2 derivation above cannot see: tier-1 (SDK
   // provider) types, non-provisionable ones, and every type no signal fires
   // on (#8060 was one: a create-only property AWS added later).
@@ -1105,13 +1105,29 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     expect(population.get('AWS::Omics::SequenceStore')).toEqual([]);
   });
 
-  it('the population is every capture type with a create-only path, recomputed independently', () => {
+  it('a data-bearing signal on a FREE row fails until it is reviewed again', () => {
+    const free = rows.find((r) => r.verdict === 'FREE')!.typeName;
+    const guarded = rows.find((r) => r.verdict === 'GUARD')!.typeName;
+    expect(violations(new Map([...population, [free, ['data-store-noun']]]))).toMatch(
+      new RegExp(`signal fires on FREE row\\(s\\).*${free}$`)
+    );
+    expect(violations(new Map([...population, [guarded, ['data-store-noun']]]))).toBe('');
+  });
+
+  it('the population is every type with a create-only path or no update handler, recomputed independently', () => {
+    const handlers = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-handlers.json'), 'utf8')
+    ).types as Record<string, string[]>;
+    const immutable = Object.keys(handlers).filter(
+      (t) => handlers[t]!.length > 0 && !handlers[t]!.includes('update')
+    );
+    expect(immutable).toContain('AWS::Route53::DelegationSet');
     const co = JSON.parse(
       readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json'), 'utf8')
     ).types as Record<string, unknown[]>;
-    const expected = Object.keys(co)
-      .filter((t) => co[t]!.length > 0)
-      .sort();
+    const expected = [
+      ...new Set([...Object.keys(co).filter((t) => co[t]!.length > 0), ...immutable]),
+    ].sort();
     expect([...population.keys()]).toEqual(expected);
   });
 
@@ -1147,7 +1163,7 @@ describe('every registry type with a create-only property has a verdict (#8241)'
   it('a type new to the capture fails until reviewed', () => {
     const grown = new Map([...population, ['AWS::Probe::NewStore', []]]);
     expect(violations(grown)).toMatch(
-      /1 type\(s\) with a create-only property have no verdict.*AWS::Probe::NewStore/
+      /1 type\(s\) that can be replaced have no verdict.*AWS::Probe::NewStore/
     );
   });
 
@@ -1206,7 +1222,7 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     }
     expect(() =>
       registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', '{"types":{"AWS::X::Z":[["Name"]]}}')
-    ).toThrow(/AWS::X::Y has create-only properties but no top-level capture/);
+    ).toThrow(/AWS::X::Y can be replaced but has no top-level capture/);
     for (const bad of ['[]', '[["Name","SnapshotWindow"]]']) {
       expect(() =>
         registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', `{"types":{"AWS::X::Y":${bad}}}`)
