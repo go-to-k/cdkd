@@ -17,7 +17,7 @@ type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown };
 export class PlanWalk {
   recording = true;
   private readonly descents = new Set<string>();
-  private readonly reads = new Map<string, Outcome[]>();
+  private readonly reads = new Map<string, Promise<Outcome>[]>();
   private readonly rechecks = new Map<string, FailedOpPlanItem[]>();
   /** The first pass's child maps, carried across calls as the second pass's are. */
   readonly childViews = new Map<string, Record<string, ResourceState>>();
@@ -50,28 +50,46 @@ export class PlanWalk {
     return out;
   }
 
+  private readonly childReads = new Map<
+    string,
+    { state: Promise<unknown>; both: Promise<unknown> }[]
+  >();
+
+  /** A child's state and journal reads, as the first pass made them: the second settles alike. */
+  childRead<S, J>(
+    key: string,
+    read: () => { state: Promise<S>; both: Promise<[S, J]> }
+  ): { state: Promise<S>; both: Promise<[S, J]> } {
+    if (!this.recording) {
+      const seen = this.childReads.get(key)?.shift();
+      if (seen !== undefined) return seen as { state: Promise<S>; both: Promise<[S, J]> };
+      return read();
+    }
+    const made = read();
+    this.childReads.set(key, [...(this.childReads.get(key) ?? []), made]);
+    return made;
+  }
+
   /** A backend that reads in the first pass and answers the second from what it read. */
   backend(real: ChildBackend): ChildBackend {
+    // Each read is queued the moment the first pass asks, so the second never outruns one in flight.
     const call = (key: string, read: () => Promise<unknown>): Promise<never> => {
       if (this.recording) {
-        const queue = this.reads.get(key) ?? [];
-        this.reads.set(key, queue);
-        return read().then(
-          (value) => {
-            queue.push({ ok: true, value: structuredClone(value) });
-            return value as never;
-          },
-          (error: unknown) => {
-            queue.push({ ok: false, error });
-            throw error;
-          }
+        const outcome: Promise<Outcome> = read().then(
+          (value) => ({ ok: true, value: structuredClone(value) }),
+          (error: unknown) => ({ ok: false, error })
         );
+        this.reads.set(key, [...(this.reads.get(key) ?? []), outcome]);
+        return outcome.then(unwrap);
       }
       const seen = this.reads.get(key)?.shift();
-      if (seen === undefined) return read() as Promise<never>;
-      return seen.ok
-        ? Promise.resolve(structuredClone(seen.value) as never)
-        : Promise.reject(seen.error as Error);
+      return (
+        seen ??
+        read().then(
+          (value) => ({ ok: true, value }) as Outcome,
+          (error: unknown) => ({ ok: false, error }) as Outcome
+        )
+      ).then(unwrap);
     };
     return {
       getState: ((name: string, region: string, options?: object) =>
@@ -97,6 +115,11 @@ export class PlanWalk {
     Object.assign(gate, { held: () => new Set() });
   }
 }
+
+const unwrap = (seen: Outcome): never => {
+  if (!seen.ok) throw seen.error;
+  return structuredClone(seen.value) as never;
+};
 
 /** A logger that prints nothing: the first pass's own lines are the second's to print. */
 export function silentLogger(logger: ConsoleLogger): ConsoleLogger {

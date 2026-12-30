@@ -258,7 +258,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         const planned = planFailedOps(failedToReplay, planStateView, moves);
         const failedPlan = await inSegmentScope(segment, () =>
           walk.recheck(
-            `${segment.timestamp}`,
+            `${s}`,
             planned,
             guessed
               ? undefined
@@ -297,7 +297,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           if (revertedNestedRowIds([item.op]).length === 0) continue;
           const decided = tail || failedHeld.has(item) || reader !== undefined;
           const mainReads = !guessed && (tail || !item.action.startsWith('skip-'));
-          if (!walk.descend(`${segment.timestamp}|f|${item.op.logicalId}`, mainReads)) {
+          if (!walk.descend(`${s}|f|${failedPlan.indexOf(item)}`, mainReads)) {
             if (decided)
               logger.info(
                 childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
@@ -311,8 +311,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
               options.skipFinalSnapshot === true,
               childViews,
               childMoves,
-              undecided,
-              undecided,
+              undecided || (!walk.recording && decided),
+              undecided || (!walk.recording && decided),
               walk
             )) {
               logger.info(line);
@@ -419,7 +419,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           (item.action === 'revert' &&
             (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
       const decided = thisTail || movedRow || gateHeld.has(item) || hold === 'runtime';
-      if (!walk.descend(`${segment.timestamp}|c|${item.op.logicalId}`, mainReads)) {
+      if (!walk.descend(`${s}|c|${plan.indexOf(item)}`, mainReads)) {
         if (decided)
           logger.info(
             childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
@@ -653,12 +653,15 @@ async function previewChildPass(
         `and the segment is kept)`,
     ]);
   }
-  const childStateRead = backend.getState(childStackName, region, { readOnly: true });
+  const { state: childStateRead, both } = walk.childRead(`${childStackName}|${region}`, () => {
+    const state = backend.getState(childStackName, region, { readOnly: true });
+    return {
+      state,
+      both: Promise.all([state, backend.loadRollbackJournal(childStackName, region)]),
+    };
+  });
   try {
-    const [childState, journal] = await Promise.all([
-      childStateRead,
-      backend.loadRollbackJournal(childStackName, region),
-    ]);
+    const [childState, journal] = await both;
     const segments = (journal?.segments ?? []).filter((s) => s.runId === runId);
     if (!childState || segments.length === 0) {
       return withPointer([
@@ -753,7 +756,12 @@ async function previewChildPass(
           break;
         }
         // Past a refusal the run may make, the child's view is a guess for every later parent segment.
-        if (sureHit !== undefined && !mayYetSettle(view, sureHit.reader, revertedNow)) {
+        // Main's walk keeps no such flag: only the overlay marks the guess.
+        if (
+          !walk.recording &&
+          sureHit !== undefined &&
+          !mayYetSettle(view, sureHit.reader, revertedNow)
+        ) {
           CHILD_UNDECIDED.add(revisionMoves);
         }
         lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
@@ -784,10 +792,9 @@ async function previewChildPass(
         }
         if (reader !== undefined) lines.push(`    ${repointLabel(reader, reader.upstreams)}`);
         if (revertedNestedRowIds([item.op]).length === 0) continue;
-        // A row decided at run time leaves its child to the run: the plan reads it not.
         const decided = rowTail || reader !== undefined;
         const mainReads = undecided || !item.action.startsWith('skip-');
-        const key = `${childStackName}|${segments[s]!.timestamp}|f|${item.op.logicalId}`;
+        const key = `${childStackName}|${runId}|${s}|f|${failedPlan.indexOf(item)}`;
         if (!walk.descend(key, mainReads)) {
           if (decided)
             lines.push(
@@ -806,8 +813,8 @@ async function previewChildPass(
               skipFinalSnapshot,
               childViews,
               childMoves,
-              undecided,
-              undecided,
+              undecided || (!walk.recording && decided),
+              undecided || (!walk.recording && decided),
               walk
             )
           ).map((line) => `    ${line}`)
@@ -910,7 +917,7 @@ async function previewChildPass(
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         const decided = thisTail || movedRow || hold === 'runtime';
         const mainReads = !(!thisTail && keeps(hold)) && (thisTail || item.action === 'revert');
-        const key = `${childStackName}|${segments[s]!.timestamp}|c|${item.op.logicalId}`;
+        const key = `${childStackName}|${runId}|${s}|c|${childPlan.indexOf(item)}`;
         if (!walk.descend(key, mainReads)) {
           if (!(!thisRuntimeTail && keeps(hold)) && decided) {
             lines.push(

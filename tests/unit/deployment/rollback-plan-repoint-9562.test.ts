@@ -2015,6 +2015,39 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(reads(b)).toEqual([]);
       });
 
+      it('two segments with one timestamp keep their own descents', async () => {
+        const rev = stackRow('Rev', 'new', 'old');
+        const again = stackRow('Rev', 'old', 'old');
+        const b = backend();
+        await planText(
+          {
+            segments: [
+              { ops: [again], extra: { runId: 'r0', timestamp: 7 } },
+              { ops: [rev], extra: { runId: 'r1', timestamp: 7 } },
+            ],
+            state: { Rev: { ...structuredClone(rev.previousState!), properties: { Parameters: { P: 'new' } } } },
+          },
+          b
+        );
+        // Only the newer segment's revert reads Rev's child; the older one skips it.
+        expect(reads(b)).toEqual(['S~Rev', 'S~Rev']);
+      });
+
+      it("a child read that fails before its journal read settles reads each once", async () => {
+        let settle: (v: null) => void = () => undefined;
+        const getState = vi.fn(async () => {
+          throw new Error('denied');
+        });
+        const loadRollbackJournal = vi.fn(() => new Promise<null>((resolve) => (settle = resolve)));
+        const pending = previewNestedChildRevert({ getState, loadRollbackJournal } as never, 'P~C', 'us-east-1', 'r1', false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        settle(null);
+        const lines = await pending;
+        expect(lines.join('\n')).toMatch(/could not preview its revert/);
+        expect(getState).toHaveBeenCalledTimes(1);
+        expect(loadRollbackJournal).toHaveBeenCalledTimes(1);
+      });
+
       it("makes exactly the S3 reads the plan with the gate off makes, which are main's", async () => {
         const gated = backend();
         await planText(journal(), gated);

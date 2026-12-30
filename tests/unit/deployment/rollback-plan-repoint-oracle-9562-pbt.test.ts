@@ -244,8 +244,9 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
 }
 
 /**
- * The plan with every prediction and the gate switched off, and the calls it makes: main's walk,
- * whose reads, descents and AWS asks the plan's must equal.
+ * The plan with every prediction and the gate switched off, and the calls it makes. Both run the
+ * same first pass, so equality proves the overlay pass calls nothing; that the first pass is main's
+ * walk rests on its silenced predictions and gate.
  */
 async function mainPlanCalls(s: Scenario): Promise<string[]> {
   const spies = [

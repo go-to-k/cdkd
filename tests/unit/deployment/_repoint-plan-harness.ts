@@ -104,7 +104,7 @@ export async function planText(
       region: 'us-east-1',
       segments: journal.segments.map(({ ops, failed, previousDependencies, extra }, i) => ({
         ...extra,
-        timestamp: i + 1,
+        timestamp: typeof extra?.['timestamp'] === 'number' ? extra['timestamp'] : i + 1,
         operations: ops,
         ...(failed !== undefined && { failedOperations: failed }),
         ...(previousDependencies !== undefined && { previousDependencies }),
