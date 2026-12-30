@@ -1972,12 +1972,13 @@ A v15 document is read unchanged.
 
 `sdkRemovalShownKeys` and `sentUnshownKeys` (issue
 [#9108](https://github.com/go-to-k/cdkd/issues/9108)) need no bump. Each only
-makes `drift --revert` refuse a key, never send one. An older binary ignores
+makes `drift --revert` refuse a key, or, for `sdkRemovalShownKeys`, remove it
+again; neither makes it send a recorded value. An older binary ignores
 them: its revert behaves as it did before. An older binary's deploy rebuilds the
 record of a resource it updates, so the field is dropped there; on a record it
 does not rewrite, the field stays as the last capture by a newer binary left it,
 and a stale entry can only refuse a revert (marking the key for the next deploy
-to send the template's value again). The next capture by a newer binary rewrites
+to send the template's value again) or repeat the template's removal. The next capture by a newer binary rewrites
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 

@@ -30,6 +30,32 @@ export function derivedFromMask(value: unknown): boolean {
 }
 
 /**
+ * Whether each leaf the record masks reads a mask again, one of them through the template's
+ * `Fn::Base64`. A base64 text the template itself holds is the author's, not a read.
+ */
+export function readsMaskInBase64(recorded: unknown, desired: unknown, template: unknown): boolean {
+  const written = JSON.stringify(template) ?? '';
+  const encodesMask = (text: string): boolean =>
+    (text.match(/[A-Za-z0-9+/]{4,}/g) ?? []).some(
+      (run) =>
+        !written.includes(run) &&
+        // Text before the piece can end in base64 characters, which shift its groups of four.
+        [0, 1, 2, 3].some((at) =>
+          Buffer.from(run.slice(at), 'base64').toString('latin1').includes(SECRET_MASK)
+        )
+    );
+  const reads = (was: unknown, now: unknown): boolean => {
+    if (isMaskLeaf(was)) return typeof now === 'string' && (mentionsMask(now) || encodesMask(now));
+    if (was === null || typeof was !== 'object') return true;
+    if (now === null || typeof now !== 'object') return !holdsMaskLeaf(was);
+    return Object.entries(was).every(([key, child]) =>
+      reads(child, Object.hasOwn(now, key) ? Reflect.get(now, key) : undefined)
+    );
+  };
+  return written.includes('"Fn::Base64"') && reads(recorded, desired);
+}
+
+/**
  * What a masked read answers in the second resolution `maskDerivedLeaves` compares with: private-use
  * characters, so no template splits on one.
  */

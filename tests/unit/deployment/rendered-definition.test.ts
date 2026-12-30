@@ -224,7 +224,9 @@ describe('maskRenderedDefinition', () => {
     const recorded = { DefinitionSubstitutions: { T: REF } };
     const kept = `{"a":"x-${REF}-y"}`;
     const sent = { DefinitionSubstitutions: { T: 'q","leak":"tail' } };
-    expect(mask(kept, recorded, { sent })).toBe(kept);
+    expect(mask(kept, recorded, { sent: { DefinitionSubstitutions: { T: 'sk_live-4242' } } })).toBe(kept);
+    // YAML may have spelled this one anew at another place.
+    expect(mask(kept, recorded, { sent })).toBe('***');
     expect(mask('{"a":"x-q","leak":"tail-y"}', recorded, { sent })).toBe('***');
     expect(mask('{"a":"q\\"7"}', recorded, {
       sent: { DefinitionSubstitutions: { T: 'q"7' } },

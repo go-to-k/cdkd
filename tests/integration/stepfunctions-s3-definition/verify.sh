@@ -26,6 +26,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 
 STACK="StepFunctionsS3Stack"
+BAD_STACK="StepFunctionsS3BadStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
@@ -36,6 +37,11 @@ cleanup() {
   set +eu
   destroy_rc=0
   if [ -x "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" state destroy "${BAD_STACK}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
+    if aws s3 ls "s3://${STATE_BUCKET:-}/cdkd/${BAD_STACK}/${REGION}/state.json" >/dev/null 2>&1; then
+      echo "WARN: ${BAD_STACK} still has state; destroy it by hand" >&2
+    fi
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
@@ -45,6 +51,7 @@ cleanup() {
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${BAD_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
 }
@@ -70,6 +77,32 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
+
+echo "==> Phase 0: a definition AWS refuses fails at once, though its role is new (#9783)"
+BAD_RC=0
+BAD_OUT=$(node "${LOCAL_DIST}" deploy "${BAD_STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes 2>&1) || BAD_RC=$?
+echo "${BAD_OUT}"
+if [ "${BAD_RC}" -eq 0 ] || ! grep -q 'InvalidDefinition' <<<"${BAD_OUT}"; then
+  echo "FAIL: #9783 the refused definition did not end the deploy with InvalidDefinition (rc=${BAD_RC})" >&2
+  exit 1
+fi
+if grep -q 'IAM-propagation retr' <<<"${BAD_OUT}"; then
+  echo "FAIL: #9783 the refused definition was retried as IAM propagation" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" destroy "${BAD_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# IAM lists a deleted role for a few seconds.
+for _ in 1 2 3 4 5 6; do
+  BAD_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${BAD_STACK}')].RoleName" --output text)
+  if [ -z "${BAD_ROLES}" ] || [ "${BAD_ROLES}" = "None" ]; then break; fi
+  sleep 5
+done
+if [ -n "${BAD_ROLES}" ] && [ "${BAD_ROLES}" != "None" ]; then
+  echo "FAIL: #9783 the failed deploy left a role: ${BAD_ROLES}" >&2
+  exit 1
+fi
+echo "    OK: InvalidDefinition on the first answer, nothing left"
 
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -148,6 +181,33 @@ assert_inline_result() {
   echo "    OK: ${state_name} Result is '${expected}' (inline \${${token}} substituted)"
 }
 
+assert_yaml_result() { # usage: assert_yaml_result <arn> <greeting> <count>
+  local arn="$1" def got want
+  if ! def=$(aws stepfunctions describe-state-machine --state-machine-arn "${arn}" \
+    --region "${REGION}" --query 'definition' --output text); then
+    echo "FAIL: #9782 describe-state-machine failed for ${arn}" >&2
+    return 1
+  fi
+  got=$(echo "${def}" | jq -cS '.States.Greet.Result')
+  want=$(jq -cnS --arg g "$2" --argjson c "$3" \
+    '{text: $g, count: $c, enabled: true, ratio: 1.0, day: "2024-01-01", quoted: "007"}')
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: #9782 the YAML definition reached AWS as '${got}', expected '${want}'" >&2
+    exit 1
+  fi
+  # jq may print 1.0 as 1, so this reads the raw text.
+  if ! grep -qE '"ratio": ?1\.0[,}]' <<<"${def}"; then
+    echo "FAIL: #9782 a whole-number float lost its fraction: ${def}" >&2
+    exit 1
+  fi
+  echo "    OK: YAML definition sent as JSON (${got})"
+}
+
+YAML_ARN=$(resolve_sm_arn "YamlMachine" "${STATE}")
+MOVED_ARN=$(resolve_sm_arn "MovedMachine" "${STATE}")
+assert_yaml_result "${YAML_ARN}" "yaml-hello" 1
+assert_inline_result "${MOVED_ARN}" "Greet" "Greeting" "moved-hello"
+
 CHAIN_ARN=$(resolve_sm_arn "ChainMachine" "${STATE}")
 OBJECT_ARN=$(resolve_sm_arn "ObjectMachine" "${STATE}")
 echo "    resolved ChainMachine ARN: ${CHAIN_ARN}"
@@ -174,6 +234,13 @@ fi
 echo "    OK: both inline machines updated in place (ARNs unchanged)"
 assert_inline_result "${CHAIN_ARN}" "InlineGreet" "InlineGreeting" "inline-hello-v2"
 assert_inline_result "${OBJECT_ARN}" "ObjectGreet" "ObjectGreeting" "object-hello-v2"
+
+MOVED_ARN2=$(resolve_sm_arn "MovedMachine" "${STATE2}")
+if [ "${MOVED_ARN2}" != "${MOVED_ARN}" ]; then
+  echo "FAIL: #9782 moving a definition from JSON to YAML replaced the state machine: ${MOVED_ARN} -> ${MOVED_ARN2}" >&2
+  exit 1
+fi
+assert_yaml_result "${MOVED_ARN}" "moved-hello" 2
 
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -207,6 +274,8 @@ assert_sm_deleted() { # usage: assert_sm_deleted <arn>
 assert_sm_deleted "${SM_ARN}"
 assert_sm_deleted "${CHAIN_ARN}"
 assert_sm_deleted "${OBJECT_ARN}"
+assert_sm_deleted "${YAML_ARN}"
+assert_sm_deleted "${MOVED_ARN}"
 
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"

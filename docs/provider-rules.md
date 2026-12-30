@@ -1750,6 +1750,15 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
+**A nested member has its own row, one per member (#9760).** Members of one
+struct differ: CloudFormation keeps a removed ECS `MaximumPercent` and resets
+a removed `Strategy`. `sdk-wire-nested-removals.ts` therefore holds
+`'<Struct>.<Member>'` for each nested member whose removal reaches
+`update()`, except one CloudFormation requires, and a member with no row
+fails the wire suite. Measure that
+member itself, never cite a sibling, and send a reset only where
+CloudFormation resets it, on the update call already sent.
+
 **Cloud Control removals have their own table (#8037).** By default, a
 Cloud Control update sends a `remove` patch for a dropped top-level property.
 The handler can reset the value or keep it. When a removed block contains
@@ -3338,7 +3347,7 @@ Every SDK provider with `readCurrentState` implements `getDriftReadbackKeys(reso
 
 ### `readUnsetSpellings()`: a placeholder the readback writes for an unset property
 
-A provider whose `readCurrentState` spells an unset top-level property as a placeholder (an EventBus with no dead-letter queue reads `DeadLetterConfig: { Arn: '' }`) declares that spelling in `readUnsetSpellings(resourceType, read)`. Build the read's placeholder from the same constant. The capture after a deploy that removed the property then reads exactly that spelling as the removal applied. Any other value still counts as the removed value showing (`sdkRemovalShownKeys` / `ccRemovalShownKeys`), so `drift --revert` keeps refusing it (issue [#9350](https://github.com/go-to-k/cdkd/issues/9350)). Declare only a spelling equal to what removing the property leaves in AWS; an empty-valued map such as `Variables: { FLAG: '' }` is configuration, not a placeholder. The declaration receives the read itself, for a spelling that names the resource (a Lambda function's default log group `/aws/lambda/<name>`). A failed read must never produce the declared spelling: the Lambda read adds `Error: { ErrorCode }` when GetFunction returns `Environment.Error`, so variables it could not read never compare equal to `{ Variables: {} }`, and notes `Environment` unread (`noteUnreadKeys`) so drift neither compares nor reverts it (issue [#9359](https://github.com/go-to-k/cdkd/issues/9359)). Cloud Control reads leave an unset key out and declare nothing.
+A provider whose `readCurrentState` spells an unset top-level property as a placeholder (an EventBus with no dead-letter queue reads `DeadLetterConfig: { Arn: '' }`) declares that spelling in `readUnsetSpellings(resourceType, read)`. Build the read's placeholder from the same constant. The capture after a deploy that removed the property then reads exactly that spelling as the removal applied. Any other value still counts as the removed value showing (`sdkRemovalShownKeys` / `ccRemovalShownKeys`), so `drift --revert` removes it again on the SDK route, or refuses it (the Cloud Control route, and what `revert-resend-removal.ts` leaves out) (issue [#9350](https://github.com/go-to-k/cdkd/issues/9350)). Declare only a spelling equal to what removing the property leaves in AWS; an empty-valued map such as `Variables: { FLAG: '' }` is configuration, not a placeholder. The declaration receives the read itself, for a spelling that names the resource (a Lambda function's default log group `/aws/lambda/<name>`). A failed read must never produce the declared spelling: the Lambda read adds `Error: { ErrorCode }` when GetFunction returns `Environment.Error`, so variables it could not read never compare equal to `{ Variables: {} }`, and notes `Environment` unread (`noteUnreadKeys`) so drift neither compares nor reverts it (issue [#9359](https://github.com/go-to-k/cdkd/issues/9359)). Cloud Control reads leave an unset key out and declare nothing.
 
 ### `getDriftAbsentMeansDefaultKeys()` when the readback omits a property at its default
 

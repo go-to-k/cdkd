@@ -1,23 +1,25 @@
 /**
- * A removal must not send `''` as a placeholder (AWS may refuse it); list one only if its struct's
- * nested-removal row is measured.
+ * A removal must not send `''` as a placeholder (AWS may refuse it); list one only if that member's
+ * nested-removal row is measured, or CloudFormation requires the member.
  */
-import { REQUIRED_MEMBERS_ONLY } from './sdk-wire-nested-removals.js';
+/** CloudFormation refuses the template without the member (`isCfnRequiredMember`). */
+export const CFN_REQUIRED = 'cfn-required';
 
-type Evidence = `#${number}` | typeof REQUIRED_MEMBERS_ONLY;
+type Evidence = `#${number}` | typeof CFN_REQUIRED;
 
 export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string, Evidence>>>> = {
   'AWS::CloudFront::Distribution': {
     // UpdateDistribution takes the whole config; '' is the documented "none".
     'DistributionConfig.DefaultRootObject UpdateDistributionCommand DistributionConfig.DefaultRootObject':
       '#7683',
+    // CloudFormation keeps a removed policy attached, and its later delete fails; cdkd detaches it.
     'DistributionConfig.ContinuousDeploymentPolicyId UpdateDistributionCommand DistributionConfig.ContinuousDeploymentPolicyId':
-      '#7683',
-    'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#7683',
+      '#9760',
+    'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#9760',
   },
   'AWS::DynamoDB::Table': {
-    'StreamSpecification.Tags.0.Value TagResourceCommand Tags.*.Value': REQUIRED_MEMBERS_ONLY,
-    'StreamSpecification.Tags.1.Value TagResourceCommand Tags.*.Value': REQUIRED_MEMBERS_ONLY,
+    'StreamSpecification.Tags.0.Value TagResourceCommand Tags.*.Value': CFN_REQUIRED,
+    'StreamSpecification.Tags.1.Value TagResourceCommand Tags.*.Value': CFN_REQUIRED,
   },
   'AWS::ElasticLoadBalancingV2::Listener': {
     'ListenerAttributes.0.Value ModifyListenerAttributesCommand Attributes.*.Value': '#7683',
@@ -37,9 +39,9 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
   },
   'AWS::Lambda::EventInvokeConfig': {
     'DestinationConfig.OnFailure.Destination UpdateFunctionEventInvokeConfigCommand DestinationConfig.OnFailure.Destination':
-      REQUIRED_MEMBERS_ONLY,
+      CFN_REQUIRED,
     'DestinationConfig.OnSuccess.Destination UpdateFunctionEventInvokeConfigCommand DestinationConfig.OnSuccess.Destination':
-      REQUIRED_MEMBERS_ONLY,
+      CFN_REQUIRED,
   },
   'AWS::Lambda::EventSourceMapping': {
     'DestinationConfig.OnFailure.Destination UpdateEventSourceMappingCommand DestinationConfig.OnFailure.Destination':
@@ -47,17 +49,17 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
   },
   'AWS::Lambda::Function': {
     // `KMSKeyArn: ''` clears the key, as CloudFormation does.
-    'DurableConfig.KMSKeyArn UpdateFunctionConfigurationCommand DurableConfig.KMSKeyArn': '#7881',
+    'DurableConfig.KMSKeyArn UpdateFunctionConfigurationCommand DurableConfig.KMSKeyArn': '#9760',
   },
   'AWS::Pipes::Pipe': {
     'EnrichmentParameters.InputTemplate UpdatePipeCommand EnrichmentParameters.InputTemplate':
-      '#7683',
-    'TargetParameters.InputTemplate UpdatePipeCommand TargetParameters.InputTemplate': '#7683',
+      '#9760',
+    'TargetParameters.InputTemplate UpdatePipeCommand TargetParameters.InputTemplate': '#9760',
   },
   'AWS::S3::Bucket': {
     // `Filter: {Prefix: ''}` is S3's every-key scope; S3 holds it and reads it back.
     'LifecycleConfiguration.Rules.0.Prefix PutBucketLifecycleConfigurationCommand LifecycleConfiguration.Rules.*.Filter.Prefix':
-      '#7683',
+      '#9760',
   },
 };
 

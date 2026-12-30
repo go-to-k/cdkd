@@ -2238,6 +2238,7 @@
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-revert-readback-placeholders",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
@@ -2313,6 +2314,9 @@
           "literal"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-unapplied-update": [
           "l2"
         ],
         "drift-unread-properties": [
@@ -11980,6 +11984,7 @@
         "custom-resource-provider",
         "custom-resource-resolved-secret",
         "custom-resource-service-token-change",
+        "custom-resource-url-expiry",
         "data-pipeline",
         "deep-getatt-chains",
         "deploy-first-force-quit",
@@ -12267,6 +12272,9 @@
         "custom-resource-service-token-change": [
           "l2",
           "literal"
+        ],
+        "custom-resource-url-expiry": [
+          "l2"
         ],
         "data-pipeline": [
           "l2"
@@ -13149,6 +13157,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-unapplied-update",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc",
@@ -13288,6 +13297,9 @@
         "drift-sibling-query-logging-archive-rule": [
           "l1",
           "literal"
+        ],
+        "drift-unapplied-update": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -17613,7 +17625,8 @@
           "literal"
         ],
         "stepfunctions-s3-definition": [
-          "l1"
+          "l1",
+          "l2"
         ],
         "stepfunctions-sync-managed-rule": [
           "l2"
