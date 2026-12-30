@@ -268,5 +268,13 @@ export function voidReusedEvidence(
     ...after.map((segment) => segment.recreatedCopies),
   ]);
   for (const name of unexplainedNames(shared)) names.add(name);
-  return [...names];
+  // Only an id some link names needs a tombstone: one that voids nothing would turn the journal
+  // into version 2 for no reason.
+  const linked = new Set(
+    [
+      ...before.map((entry) => entry.recreatedCopies),
+      ...after.map((s) => s.recreatedCopies),
+    ].flatMap((links) => Object.values(links ?? {}).flatMap((pairs) => Object.values(pairs)))
+  );
+  return [...names].filter((name) => linked.has(name.slice(name.indexOf('\0') + 1)));
 }
