@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   CallAs,
   CloudFormationClient,
@@ -6,9 +7,15 @@ import type {
   StackSetOperationPreferences,
   StackSetOperationResultSummary,
 } from '@aws-sdk/client-cloudformation';
-import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { maskCallerIdentity } from './caller-identity.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
@@ -19,7 +26,7 @@ export const STACK_SET_TYPE = 'AWS::CloudFormation::StackSet';
 export const STACK_SET_GROUPS = 'StackInstancesGroup';
 
 const POLL_MS = 5_000;
-/** Holds where no resource deadline does, as in the cleanup of a failed create. */
+/** Holds only where no resource deadline does, as in the cleanup of a failed create. */
 const MAX_WAIT_MS = 120 * 60_000;
 const ROLE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000, 30_000];
 
@@ -50,7 +57,7 @@ function groupsOf(properties: Bag): Group[] {
     const units = strings(targets['OrganizationalUnitIds']);
     const accounts = strings(targets['Accounts']);
     const regions = strings(group?.['Regions']);
-    const named = [...units, ...accounts, ...regions, targets['AccountsUrl']];
+    const named = [...units, ...accounts, ...regions, filter, targets['AccountsUrl']];
     const hidden = named.some(isRedactedRecordedValue);
     return {
       units,
@@ -63,6 +70,11 @@ function groupsOf(properties: Bag): Group[] {
     };
   });
 }
+
+/** An operation on a unit reaches its child units, and the template does not say which nest. */
+const mayNest = (groups: readonly Group[], { OrganizationalUnitId, Region }: Instance): boolean =>
+  OrganizationalUnitId !== undefined &&
+  groups.some((group) => group.units.length > 0 && group.regions.includes(Region ?? ''));
 
 type Cover = 'covered' | 'none' | { filteredBy: string };
 
@@ -103,7 +115,8 @@ export function instancesLeftBehind(
     const was = coverOf(before, instance);
     const is = coverOf(after, instance);
     if (was === 'none' || is === 'covered') continue;
-    if (is === 'none' && was === 'covered') remove.push(instance);
+    if (is === 'none' && was === 'covered')
+      (mayNest(after, instance) ? undecided : remove).push(instance);
     else if (after.length === 0 && !before.some((group) => group.hidden)) continue;
     else if (typeof was === 'string' || typeof is === 'string' || was.filteredBy !== is.filteredBy)
       undecided.push(instance);
@@ -118,8 +131,9 @@ export interface InstanceDeletion {
 
 /** With nothing declared any more, AWS itself evaluates the filter of a filtered group. */
 export function filteredDeletionsOf(previous: Bag, live: readonly Instance[]): InstanceDeletion[] {
-  return groupsOf(previous)
-    .filter((group) => group.partial && !group.hidden)
+  const declared = groupsOf(previous).filter((group) => group.partial && !group.hidden);
+  return declared
+    .filter((group, i) => declared.findIndex((g) => isDeepStrictEqual(g, group)) === i)
     .map((group) => ({
       targets: group.targets,
       regions: group.regions.filter((region) =>
@@ -169,7 +183,7 @@ async function pause(ms: number, session: Session): Promise<void> {
   if (!(await waitUnlessInterrupted(deadlineSleep, ms, what))) throw new InterruptedWaitError(what);
   throwIfDeadlineExpired();
   session.waitedMs += ms;
-  if (session.waitedMs >= MAX_WAIT_MS) {
+  if (session.waitedMs >= MAX_WAIT_MS && enclosingDeadlineRemainingMs() === Infinity) {
     throw new Error(
       safeMsg`The operations of stack set ${session.stackSet} did not finish in time. Retry once they have.`
     );
@@ -223,9 +237,9 @@ async function operationFailure(
     );
     const status = StackSetOperation?.Status;
     // A failure tolerance lets an operation succeed with failed instances.
-    const tolerant =
-      session.preferences.OperationPreferences?.FailureToleranceCount !== undefined ||
-      session.preferences.OperationPreferences?.FailureTolerancePercentage !== undefined;
+    const { FailureToleranceCount, FailureTolerancePercentage } =
+      session.preferences.OperationPreferences ?? {};
+    const tolerant = Boolean(Number(FailureToleranceCount) || Number(FailureTolerancePercentage));
     if (status === 'SUCCEEDED' && !tolerant) return undefined;
     if (status === 'SUCCEEDED' || status === 'FAILED' || status === 'STOPPED') {
       const failed: StackSetOperationResultSummary[] = [];
@@ -271,8 +285,11 @@ async function deleteInstances(session: Session, deletion: InstanceDeletion): Pr
     if (failure === undefined) return;
     const delay = ROLE_RETRY_DELAYS_MS[attempt];
     if (delay === undefined || !isRoleNotSpreadYet(failure)) {
-      throw new Error(
-        safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${failure}`
+      // The reason may read as a permission still spreading, which has its own wait above.
+      throw markNonRetryable(
+        new Error(
+          safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure)}`
+        )
       );
     }
     await pause(delay, session);
@@ -324,8 +341,12 @@ export async function deleteDroppedStackInstances(input: {
     }
     if (undecided.length > 0) {
       const shown = undecided.slice(0, 5).map((i) => `${i.Account ?? '?'}/${i.Region ?? '?'}`);
+      // A redacted target is one of these, and the masker may no longer know its value.
+      const named = groupsOf(input.previous).some((group) => group.hidden)
+        ? ''
+        : ` (${shown.join(', ')})`;
       input.warn(
-        safeMsg`${undecided.length} stack instance(s) may no longer be targeted (${shown.join(', ')}), but an account filter or AccountsUrl decides that and cdkd does not evaluate it. ` +
+        safeMsg`${undecided.length} stack instance(s) may no longer be targeted${named}, but cdkd cannot tell: an account filter, AccountsUrl, a nested organizational unit or a value redacted from the state decides that. ` +
           'They were left in place. Check them, and delete the ones you dropped with aws cloudformation delete-stack-instances.'
       );
     }

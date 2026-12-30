@@ -61,6 +61,7 @@ import {
   declaredTrueProperties,
 } from './baseline-keys.js';
 import { natSecondaryReadback, natSecondaryRevert } from './nat-secondary-readback.js';
+import { LIST_ENTRY_REMOVALS } from '../../../provisioning/cloud-control/list-entry-removals.js';
 import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules.js';
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { recordedInstanceImageId } from '../../../provisioning/providers/ec2/instance-volume-identity.js';
@@ -111,7 +112,14 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     revertBaseline,
     newProperties,
   } = args;
-  const keptMarks = await unappliedMarkKeys(stateResource, provider);
+  const entryLists = LIST_ENTRY_REMOVALS.get(outcome.resourceType)?.properties ?? [];
+  const keptMarks = [
+    ...new Set([
+      ...(await unappliedMarkKeys(stateResource, provider)),
+      // A revert cannot see an entry a failed deploy added there, so the next deploy removes it.
+      ...entryLists.filter((name) => unsettledPropertiesOf(stateResource).has(name)),
+    ]),
+  ];
   const convergeNames = new Set(
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );

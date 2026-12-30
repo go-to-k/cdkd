@@ -79,6 +79,34 @@ describe('UpdateService of a service CodeDeploy deploys (go-to-k/cdkd#9765)', ()
     expect(input.healthCheckGracePeriodSeconds).toBe(60);
   });
 
+  it.each([
+    ['PlatformVersion', '1.3.0'],
+    ['NetworkConfiguration', { AwsvpcConfiguration: { Subnets: ['subnet-2'] } }],
+  ])('a rollback never sends the old %s either', async (key, value) => {
+    const { owned } = await sent(service('CODE_DEPLOY'), service('CODE_DEPLOY', { [key]: value }), {
+      replayingState: true,
+    });
+    expect(owned).toEqual([]);
+  });
+
+  it('a rollback sends them where another controller applied the update', async () => {
+    const { owned } = await sent(
+      service('CODE_DEPLOY'),
+      service('ECS', { TaskDefinition: 'web:2' }),
+      { replayingState: true }
+    );
+    expect(owned).toContain('taskDefinition');
+  });
+
+  it('leaves out a value whose keys only changed order', async () => {
+    const vpc = (config: object) => ({ NetworkConfiguration: { AwsvpcConfiguration: config } });
+    const { owned } = await sent(
+      service('CODE_DEPLOY', { ...grace, ...vpc({ Subnets: ['s'], AssignPublicIp: 'ENABLED' }) }),
+      service('CODE_DEPLOY', vpc({ AssignPublicIp: 'ENABLED', Subnets: ['s'] }))
+    );
+    expect(owned).toEqual([]);
+  });
+
   it('a drift revert still sends the recorded value', async () => {
     const { owned } = await sent(
       service('CODE_DEPLOY'),

@@ -1890,7 +1890,8 @@ Removing `After` from an SES receipt rule moves the rule to the head of its
 rule set, as CloudFormation does: an `update-step-cfn-parity` row is applied by
 a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
 (`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
-fails, the update fails.
+fails, the update fails. The list rows of a RAM share and a payment key are
+applied the same way (`src/provisioning/cloud-control/list-entry-removals.ts`).
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.

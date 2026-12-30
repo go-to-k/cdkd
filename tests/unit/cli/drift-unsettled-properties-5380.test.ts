@@ -315,6 +315,16 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(saved?.resources['Drifted']).not.toHaveProperty('unsettledProperties');
   });
 
+  it.each([
+    ['ResourceArns', ['ResourceArns']],
+    ['Name', undefined],
+  ])("--revert of a RAM share keeps the mark only on a list AWS never reads back: %s", async (key, kept) => {
+    const share = { resourceType: 'AWS::RAM::ResourceShare', unsettledProperties: [key, 'DeliveryStreamType'] };
+    const { saved, updates } = await runDrift(stateWith({ drifted: share }), ['--revert', '--yes']);
+    expect(updates).toBe(1);
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual(kept);
+  });
+
   it('--revert clears only the reverted resource; one it did not revert keeps the field', async () => {
     const { saved } = await runDrift(
       stateWith({ drifted: { unsettledProperties: [ENC] }, settled: { unsettledProperties: ['Tags'] } }),

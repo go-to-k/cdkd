@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run in a Region other than us-west-2: the stack set shrinks out of us-west-2.
+# Run in a Region other than us-west-2 and us-east-2: the key is replicated to both.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -13,7 +13,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
-[ "${REGION}" = "us-west-2" ] && { echo "FAIL: run it outside us-west-2" >&2; exit 1; }
+case "${REGION}" in us-west-2 | us-east-2) echo "FAIL: run it outside ${REGION}" >&2; exit 1 ;; esac
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

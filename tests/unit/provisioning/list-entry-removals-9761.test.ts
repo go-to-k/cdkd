@@ -50,6 +50,9 @@ const run = (type: string, previous: Bag, desired: Bag, context: Bag = {}) =>
     warn,
   });
 
+const MEMBER_TYPES = { resourceArns: 'RESOURCE', principals: 'PRINCIPAL', sources: 'SOURCE' };
+const typeOf = (id: string) =>
+  id.startsWith('principal') ? 'PRINCIPAL' : id.startsWith('source') ? 'SOURCE' : 'RESOURCE';
 let shared: Map<string, string>;
 let replicas: Record<string, { Status: string }>;
 let instances: { Account: string; Region: string; OrganizationalUnitId?: string }[];
@@ -63,11 +66,15 @@ beforeEach(() => {
   ]);
   ram.mockImplementation(async (c: Command) => {
     if (c.constructor.name === 'DisassociateResourceShareCommand') {
-      for (const id of c.input['resourceArns'] as string[]) shared.set(id, 'DISASSOCIATING');
+      for (const [member, type] of Object.entries(MEMBER_TYPES))
+        for (const id of (c.input[member] as string[] | undefined) ?? []) {
+          if (typeOf(id) !== type) throw new Error(`${id} is no ${type}`);
+          shared.set(id, 'DISASSOCIATING');
+        }
       return {};
     }
-    const answer = [...shared].map(([associatedEntity, status]) => ({ associatedEntity, status }));
-    for (const [id, status] of shared) if (status === 'DISASSOCIATING') shared.set(id, 'DISASSOCIATED');
+    const answer = [...shared].filter(([id]) => typeOf(id) === c.input['associationType']).map(([associatedEntity, status]) => ({ associatedEntity, status }));
+    for (const [id, status] of shared) if (typeOf(id) === c.input['associationType'] && status === 'DISASSOCIATING') shared.set(id, 'DISASSOCIATED');
     return { resourceShareAssociations: answer };
   });
   replicas = { 'us-west-2': { Status: 'SYNCHRONIZED' }, 'us-east-2': { Status: 'SYNCHRONIZED' } };
@@ -111,6 +118,29 @@ describe('removeDroppedListEntries (#9761)', () => {
     expect(shared.get('a')).toBe('ASSOCIATED');
     expect(marked).toHaveBeenCalledWith('ResourceArns');
     expect(result.sentNothing).toBeUndefined();
+  });
+
+  it.each([
+    ['Principals', 'principals', 'principal'],
+    ['Sources', 'sources', 'source'],
+  ])('ends the sharing with a dropped entry of %s', async (property, member, id) => {
+    shared.set(`${id}1`, 'ASSOCIATED').set(`${id}2`, 'ASSOCIATED');
+    await run(RAM, { [property]: [`${id}1`, `${id}2`] }, { [property]: [`${id}1`] });
+    expect(sent(ram, 'DisassociateResourceShareCommand').map((c) => c.input)).toEqual([
+      { resourceShareArn: 'phys', [member]: [`${id}2`] },
+    ]);
+    expect(shared.get(`${id}2`)).toBe('DISASSOCIATED');
+  });
+
+  it('finds a dropped entry on a later page', async () => {
+    const answer = ram.getMockImplementation()!;
+    ram.mockImplementation(async (c: Command) =>
+      c.constructor.name === 'GetResourceShareAssociationsCommand' && c.input['nextToken'] === undefined
+        ? { resourceShareAssociations: [], nextToken: 'n' }
+        : answer(c)
+    );
+    await run(RAM, { ResourceArns: ['a', 'b'] }, { ResourceArns: ['a'] });
+    expect(shared.get('b')).toBe('DISASSOCIATED');
   });
 
   it('takes every entry out when the whole list is removed', async () => {
@@ -196,11 +226,13 @@ describe('removeDroppedListEntries (#9761)', () => {
 
   it('marks every key the update changed, so a failed removal leaves no stale record', async () => {
     ram.mockRejectedValue(new Error('down'));
-    await run(
-      RAM,
-      { ResourceArns: ['a', 'b'], Principals: ['1'], Name: 'n' },
-      { ResourceArns: ['a'], Principals: ['1', '2'], Name: 'n' }
-    ).catch(() => undefined);
+    await expect(
+      run(
+        RAM,
+        { ResourceArns: ['a', 'b'], Principals: ['1'], Name: 'n' },
+        { ResourceArns: ['a'], Principals: ['1', '2'], Name: 'n' }
+      )
+    ).rejects.toThrow('down');
     expect(new Set(marked.mock.calls.map(([k]) => k))).toEqual(new Set(['ResourceArns', 'Principals']));
   });
 
@@ -257,6 +289,36 @@ describe('stack set instances (#9761, #9762)', () => {
     expect(warn.mock.calls[0]![0]).toContain('2/us-east-1');
   });
 
+  const unit = (id: string, Region: string) => ({ Account: '2', Region, OrganizationalUnitId: id });
+
+  it('leaves a unit the template swaps for another one, which may be its child', async () => {
+    instances = [unit('ou-parent', 'us-east-1')];
+    const units = (...ids: string[]) => groups(['us-east-1'], { OrganizationalUnitIds: ids });
+    await run(SET, units('ou-parent'), units('ou-child'));
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
+    expect(warn.mock.calls[0]![0]).toContain('2/us-east-1');
+  });
+
+  it('deletes a unit from a Region no unit is targeted in any more', async () => {
+    instances = [unit('ou-1', 'us-east-1'), unit('ou-1', 'us-west-2')];
+    const targets = { OrganizationalUnitIds: ['ou-1'] };
+    await run(SET, groups(['us-east-1', 'us-west-2'], targets), groups(['us-east-1'], targets));
+    expect(sent(cfn, 'DeleteStackInstancesCommand').map((c) => c.input['Regions'])).toEqual([['us-west-2']]);
+  });
+
+  it('counts, and does not name, what a redacted target may be', async () => {
+    await run(SET, groups(['us-east-1'], { Accounts: ['***'] }), groups(['eu-west-1']));
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
+    expect(warn.mock.calls[0]![0]).toContain('2 stack instance(s)');
+    expect(warn.mock.calls[0]![0]).not.toContain('1/us-east-1');
+  });
+
+  it('lets AWS evaluate the filter of a group an update takes away whole', async () => {
+    const targets = { AccountsUrl: 'https://b.s3.amazonaws.com/a.csv' };
+    await run(SET, groups(['us-east-1'], targets), {});
+    expect(sent(cfn, 'DeleteStackInstancesCommand').map((c) => c.input['DeploymentTargets'])).toEqual([targets]);
+  });
+
   it('never pairs a target with a Region that is to stay', () => {
     expect(
       deletionsOf([
@@ -301,9 +363,62 @@ describe('stack set instances (#9761, #9762)', () => {
     ).toEqual([[targets, ['us-east-1']]]);
   });
 
-  it('sends no redacted target', async () => {
-    await destroy(groups(['us-east-1'], { Accounts: ['***'] }));
+  it.each([
+    { Accounts: ['***'] },
+    { OrganizationalUnitIds: ['ou-1'], Accounts: ['1'], AccountFilterType: '***' },
+  ])('sends no redacted target: %j', async (targets) => {
+    await destroy(groups(['us-east-1'], targets));
     expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
+  });
+
+  it('waits for a running operation, a busy stack set and every page of instances', async () => {
+    const answer = cfn.getMockImplementation()!;
+    let polls = 0;
+    let deletes = 0;
+    const seen: string[] = [];
+    cfn.mockImplementation(async (c: Command) => {
+      const name = c.constructor.name;
+      if (name === 'ListStackInstancesCommand' && c.input['NextToken'] === undefined)
+        return { Summaries: [], NextToken: 'n' };
+      if (name === 'DescribeStackSetOperationCommand' && ++polls === 1)
+        return { StackSetOperation: { Status: 'RUNNING' } };
+      if (name === 'DeleteStackInstancesCommand' && ++deletes === 1)
+        throw Object.assign(new Error('busy'), { name: 'OperationInProgressException' });
+      if (name === 'DeleteStackSetCommand') seen.push(`set after ${polls} polls`);
+      return answer(c);
+    });
+    await destroy({ ...groups(['us-east-1', 'us-west-2']), OperationPreferences: { MaxConcurrentCount: 2 } });
+    expect(deletes).toBe(2);
+    expect(seen).toEqual(['set after 2 polls']);
+    expect(sent(cfn, 'DeleteStackInstancesCommand')[1]!.input['OperationPreferences']).toEqual({ MaxConcurrentCount: 2 });
+  });
+
+  it('does not retry a reason that reads like a permission still spreading, and masks the caller', async () => {
+    operationFailures = [
+      'User: arn:aws:sts::123456789012:assumed-role/exec/s is not authorized to perform: ssm:DeleteParameter',
+    ];
+    const error = await destroy(groups(['us-east-1', 'us-west-2'])).catch((e) => e);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(error.message).toContain('ssm:DeleteParameter');
+    expect(error.message).not.toContain('123456789012');
+  });
+
+  it('deletes a filtered group once, however many failed updates sent it', async () => {
+    const [group] = groups(['us-east-1'], { AccountsUrl: 'https://b.s3.amazonaws.com/a.csv' })[
+      'StackInstancesGroup'
+    ] as Bag[];
+    await destroy({ StackInstancesGroup: [group, { ...group }] });
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(1);
+  });
+
+  it('reports a stopped operation', async () => {
+    const answer = cfn.getMockImplementation()!;
+    cfn.mockImplementation(async (c: Command) =>
+      c.constructor.name === 'DescribeStackSetOperationCommand'
+        ? { StackSetOperation: { Status: 'STOPPED' } }
+        : answer(c)
+    );
+    await expect(destroy(groups(['us-east-1', 'us-west-2']))).rejects.toThrow('STOPPED');
   });
 
   it('reports a stack left behind by an operation its failure tolerance let succeed', async () => {

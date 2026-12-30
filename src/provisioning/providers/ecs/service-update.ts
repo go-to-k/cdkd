@@ -226,10 +226,14 @@ async function updateServiceInPlace(
   }
   const isEcsController = deploymentControllerType === 'ECS';
   // A CodeDeploy deployment moves these, and UpdateService accepts only their live value.
+  const wasCodeDeploy =
+    (previousProperties['DeploymentController'] as { Type?: unknown } | undefined)?.Type ===
+    'CODE_DEPLOY';
   const codeDeployOwns = (key: string, neverLanded: boolean): boolean =>
     deploymentControllerType === 'CODE_DEPLOY' &&
     !desiredFromAwsReadback &&
-    (neverLanded || isDeepStrictEqual(previousProperties[key] ?? null, properties[key] ?? null));
+    ((neverLanded && wasCodeDeploy) ||
+      isDeepStrictEqual(previousProperties[key] ?? null, properties[key] ?? null));
 
   // UpdateService clears on `[]` and keeps an omitted list; a template removal keeps both
   // attached, as CloudFormation does.
