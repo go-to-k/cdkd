@@ -373,7 +373,8 @@ export async function calculateDiff(
                 rawDesiredProps,
                 currentCompared,
                 desired,
-                inputFingerprinter(rawDesiredProps, nestedSources)
+                inputFingerprinter(rawDesiredProps, nestedSources),
+                maskedInputs?.readsMovedInput
               ),
           maskedFingerprinter,
           maskedInputs?.publicReferences,

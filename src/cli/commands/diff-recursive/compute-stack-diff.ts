@@ -547,6 +547,7 @@ async function stackDiffOf(
   });
   if (nestedChild) {
     maskedInputs.nestedSources = inputSources;
+    if (readsMovedInput) maskedInputs.readsMovedInput = readsMovedInput;
     // The untrimmed comparison judges masked inputs as this one does.
     if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>

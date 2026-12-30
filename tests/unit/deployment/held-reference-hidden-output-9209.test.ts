@@ -236,6 +236,8 @@ describe('a value beside the output a nested stack is passed', () => {
       expect(await w.deploy(at(w, read, 'a', other, named))).toBeUndefined();
       expect([other, sent()]).toEqual([other, ['O']]);
     }
+    const waiting = (await w.diff(at(w, read, 'b', '4', named))).changed;
+    if (READS[read]!.reads) expect(waiting).toContain('R~N/L');
     expect(await w.deploy(at(w, read, 'b', '4', named))).toBeUndefined();
     expect(sent()).toEqual(READS[read]!.reads ? ['L', 'O'] : ['O']);
     for (const other of ['5', '6']) {

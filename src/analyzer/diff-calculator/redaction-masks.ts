@@ -161,12 +161,13 @@ export async function maskUnchangedOutputReads(
   rawDesired: Record<string, unknown>,
   current: Record<string, unknown>,
   desired: Record<string, unknown>,
-  fingerprinter: BindingFingerprinter
+  fingerprinter: BindingFingerprinter,
+  readsMovedInput: MaskedDiffInputs['readsMovedInput']
 ): Promise<Record<string, unknown>> {
   const out = { ...desired };
   for (const key of nestedOutputReadersOf(record)) {
     if (![current, desired, rawDesired].every((bag) => Object.hasOwn(bag, key))) continue;
-    if (!holdsMaskLeaf(current[key])) continue;
+    if (!holdsMaskLeaf(current[key]) || readsMovedInput?.(rawDesired[key]) === true) continue;
     const template = maskedPropertyFingerprintsOf(record).get(key);
     if (template !== maskedPropertyFingerprint(rawDesired[key])) continue;
     const before = maskedPropertyInputFingerprintsOf(record).get(key);
@@ -197,6 +198,8 @@ export interface MaskedDiffInputs {
   readsMovedOutput?: (value: unknown) => Promise<boolean>;
   /** A nested stack's own inputs, for {@link maskUnchangedOutputReads}. */
   nestedSources?: MaskedInputSources;
+  /** Whether a value reads a parameter the parent stack's deploy changes. */
+  readsMovedInput?: (value: unknown) => boolean;
   /** For a stack without `sources`: whether a masked key is proven to read other inputs now. */
   readsOtherInputs?: (
     record: ResourceState,

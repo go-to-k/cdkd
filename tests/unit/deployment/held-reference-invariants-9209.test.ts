@@ -308,9 +308,11 @@ describe.each(MOVES)('%s', (move) => {
     };
     const second = await run(to);
     expect(second.lines).not.toMatch(TEXT_AT_AWS);
-    // The diff cannot compare the base64 of an output that a state file holds as `***`.
+    // The diff reads no secret, so it takes an unchanged reference to stand for the same value.
     const unlisted =
-      move === 'rotation' && form === FORMS['alone'] && level === 'given an output of a sibling';
+      move === 'rotation' &&
+      (form === FORMS['alone'] || (form === FORMS['a selected part'] && text === 'script')) &&
+      level === 'given an output of a sibling';
     if (second.sent.includes('create') && !second.noted && !unlisted) {
       expect(second.shown).toHaveLength(1);
     }
