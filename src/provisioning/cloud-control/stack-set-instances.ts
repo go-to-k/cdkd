@@ -11,7 +11,7 @@ import {
   enclosingDeadlineRemainingMs,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
-import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import { isThrottleRefusal, markNonRetryable } from '../../deployment/retryable-errors.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskCallerIdentity } from './caller-identity.js';
@@ -64,7 +64,7 @@ function groupsOf(properties: Bag): Group[] {
       partial: (typeof filter === 'string' && filter !== 'NONE') || Boolean(targets['AccountsUrl']),
       hidden,
       regions,
-      spelled: JSON.stringify(targets),
+      spelled: JSON.stringify(targets, Object.keys(targets).sort()),
       targets: targets as DeploymentTargets,
     };
   });
@@ -81,8 +81,10 @@ function coverOf(groups: readonly Group[], instance: Instance): Cover {
   const unit = instance.OrganizationalUnitId;
   const filters: string[] = [];
   for (const group of groups) {
-    if (group.hidden) filters.push(group.spelled);
-    if (!group.regions.includes(instance.Region ?? '')) continue;
+    const here = group.regions.includes(instance.Region ?? '');
+    if (group.hidden && (here || group.regions.some(isRedactedRecordedValue)))
+      filters.push(group.spelled);
+    if (!here) continue;
     const named =
       unit !== undefined && group.units.length > 0
         ? group.units.includes(unit)
@@ -289,12 +291,11 @@ async function deleteInstances(session: Session, deletion: InstanceDeletion): Pr
     if (failure === undefined) return;
     const delay = ROLE_RETRY_DELAYS_MS[attempt];
     if (delay === undefined || !isRoleNotSpreadYet(failure)) {
-      // The reason may read as a permission still spreading, which has its own wait above.
-      throw markNonRetryable(
-        new Error(
-          safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure)}`
-        )
+      const error = new Error(
+        safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure)}`
       );
+      // Other reasons may read as a permission still spreading, which has its own wait above.
+      throw isThrottleRefusal(error) ? error : markNonRetryable(error);
     }
     await pause(delay, session);
   }

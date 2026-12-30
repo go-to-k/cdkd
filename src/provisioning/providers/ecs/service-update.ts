@@ -226,9 +226,19 @@ async function updateServiceInPlace(
   }
   const isEcsController = deploymentControllerType === 'ECS';
   // A CodeDeploy deployment moves these, and UpdateService accepts only their live value.
+  const previousController = (
+    previousProperties['DeploymentController'] as { Type?: unknown } | undefined
+  )?.Type;
+  // A replay may start from an update AWS refused, so only AWS knows which controller is live.
   const wasCodeDeploy =
-    (previousProperties['DeploymentController'] as { Type?: unknown } | undefined)?.Type ===
-    'CODE_DEPLOY';
+    previousController === 'CODE_DEPLOY' ||
+    (replayingState &&
+      deploymentControllerType === 'CODE_DEPLOY' &&
+      (await liveControllerIsCodeDeploy(
+        client,
+        properties['Cluster'] as string | undefined,
+        physicalId
+      )));
   const codeDeployOwns = (key: string, neverLanded: boolean): boolean =>
     deploymentControllerType === 'CODE_DEPLOY' &&
     !desiredFromAwsReadback &&
@@ -660,6 +670,21 @@ async function deploymentIdsOf(
     // fall through
   }
   return { has: () => true };
+}
+
+async function liveControllerIsCodeDeploy(
+  client: ReturnType<ECSProvider['getClient']>,
+  cluster: string | undefined,
+  service: string
+): Promise<boolean> {
+  try {
+    const response = await client.send(
+      new DescribeServicesCommand({ cluster, services: [service] })
+    );
+    return response.services?.[0]?.deploymentController?.type === 'CODE_DEPLOY';
+  } catch {
+    return false;
+  }
 }
 
 async function readLiveLaunchType(

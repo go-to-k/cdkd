@@ -98,6 +98,19 @@ describe('UpdateService of a service CodeDeploy deploys (go-to-k/cdkd#9765)', ()
     expect(owned).toContain('taskDefinition');
   });
 
+  it('a rollback leaves them out when AWS refused the controller change', async () => {
+    mockSend.mockResolvedValue({
+      service: { serviceArn: ARN, serviceName: 's' },
+      services: [{ deploymentController: { type: 'CODE_DEPLOY' } }],
+    });
+    const { owned } = await sent(
+      service('CODE_DEPLOY'),
+      service('ECS', { TaskDefinition: 'web:2' }),
+      { replayingState: true, previousIsAttempted: true }
+    );
+    expect(owned).not.toContain('taskDefinition');
+  });
+
   it('leaves out a value whose keys only changed order', async () => {
     const vpc = (config: object) => ({ NetworkConfiguration: { AwsvpcConfiguration: config } });
     const { owned } = await sent(

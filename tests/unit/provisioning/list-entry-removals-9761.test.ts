@@ -309,7 +309,7 @@ describe('stack set instances (#9761, #9762)', () => {
   it('counts, and does not name, what a redacted target may be', async () => {
     await run(SET, groups(['us-east-1'], { Accounts: ['***'] }), groups(['eu-west-1']));
     expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
-    expect(warn.mock.calls[0]![0]).toContain('2 stack instance(s)');
+    expect(warn.mock.calls[0]![0]).toContain('1 stack instance(s)');
     expect(warn.mock.calls[0]![0]).not.toContain('1/us-east-1');
   });
 
@@ -403,12 +403,27 @@ describe('stack set instances (#9761, #9762)', () => {
     expect(error.message).not.toContain('123456789012');
   });
 
+  it('leaves a throttled operation to the retry', async () => {
+    operationFailures = ['Rate exceeded'];
+    const error = await destroy(groups(['us-east-1', 'us-west-2'])).catch((e) => e);
+    expect(error.message).toContain('Rate exceeded');
+    expect(isMarkedNonRetryable(error)).toBe(false);
+  });
+
+  it('deletes no instances for a delegated administrator that declared no groups', async () => {
+    await destroy({ CallAs: 'DELEGATED_ADMIN' });
+    expect(cfn.mock.calls.every(([c]) => (c as Command).input['CallAs'] === 'DELEGATED_ADMIN')).toBe(true);
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toEqual([]);
+  });
+
   it('deletes a filtered group once, however many failed updates sent it', async () => {
-    const DeploymentTargets = { AccountsUrl: 'https://b.s3.amazonaws.com/a.csv' };
+    const DeploymentTargets = { OrganizationalUnitIds: ['ou-1'], Accounts: ['1'], AccountFilterType: 'DIFFERENCE' };
+    const reordered = Object.fromEntries(Object.entries(DeploymentTargets).reverse());
     await destroy({
       StackInstancesGroup: [
         { DeploymentTargets, Regions: ['us-east-1', 'us-west-2'] },
         { DeploymentTargets, Regions: ['us-east-1'] },
+        { DeploymentTargets: reordered, Regions: ['us-east-1'] },
       ],
     });
     expect(sent(cfn, 'DeleteStackInstancesCommand').map((c) => c.input['Regions'])).toEqual([
@@ -426,17 +441,26 @@ describe('stack set instances (#9761, #9762)', () => {
     await expect(destroy(groups(['us-east-1', 'us-west-2']))).rejects.toThrow('STOPPED');
   });
 
-  it('reports a stack left behind by an operation its failure tolerance let succeed', async () => {
+  it.each([{ FailureToleranceCount: 1 }, { FailureTolerancePercentage: 10 }])(
+    'reports a stack left behind by an operation %j let succeed, also on a later page',
+    async (OperationPreferences) => {
     const answer = cfn.getMockImplementation()!;
     cfn.mockImplementation(async (c: Command) =>
-      c.constructor.name === 'ListStackSetOperationResultsCommand'
-        ? { Summaries: [{ Status: 'SUCCEEDED' }, { Status: 'FAILED', StatusReason: 'role is gone' }] }
-        : answer(c)
+      c.constructor.name !== 'ListStackSetOperationResultsCommand'
+        ? answer(c)
+        : c.input['NextToken'] === undefined
+          ? { Summaries: [{ Status: 'SUCCEEDED' }], NextToken: 'n' }
+          : { Summaries: [{ Status: 'FAILED', StatusReason: 'role is gone' }] }
     );
     await expect(
-      destroy({ ...groups(['us-east-1', 'us-west-2']), OperationPreferences: { FailureToleranceCount: 1 } })
+      destroy({ ...groups(['us-east-1', 'us-west-2']), OperationPreferences })
     ).rejects.toThrow('role is gone');
     expect(sent(cfn, 'DeleteStackSetCommand')).toEqual([]);
+  });
+
+  it('asks for no results where the declared tolerance is 0', async () => {
+    await destroy({ ...groups(['us-east-1', 'us-west-2']), OperationPreferences: { FailureToleranceCount: 0 } });
+    expect(sent(cfn, 'ListStackSetOperationResultsCommand')).toEqual([]);
   });
 
   it('waits for roles made in the same deploy', async () => {
