@@ -80,7 +80,7 @@ export async function sendRequest(
 
   if (this.isSnsServiceToken(serviceToken)) {
     this.logger.debug(`ServiceToken is SNS topic, publishing to: ${serviceToken}`);
-    if (operation !== 'Delete') {
+    if (operation === 'Create' || operation === 'Update') {
       await waitForTopicFunctionsReady.call(this, serviceToken, logicalId, mask);
     }
     await deliver(() => this.publishToSns(serviceToken, request));
@@ -295,7 +295,7 @@ async function waitForTopicFunctionsReady(
       rethrowIfDeadlineStopped(error);
       // Another subscriber may be the handler: this one must not fail the request.
       this.logger.warn(
-        `${error instanceof Error ? error.message : String(error)} SNS may not deliver the request to it.`
+        safeMsg`${describeAwsFailure(error).detail} SNS may not deliver the request to it.`
       );
     }
   }
