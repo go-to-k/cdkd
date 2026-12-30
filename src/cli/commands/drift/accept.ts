@@ -54,10 +54,6 @@ import {
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from './redaction.js';
-import {
-  listenersOfTemplate,
-  policiesAsRead,
-} from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { otherPhysicalIds, recordMirrorSources } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
@@ -332,7 +328,7 @@ export async function runAccept(
           newBaseline,
           accepted.map(changeAddress),
           outcome.awsProperties,
-          existing.properties ?? {}
+          existing.properties
         );
         if (outcome.withheld?.startsBaseline) {
           onlySiblingMembers = true;
@@ -410,9 +406,7 @@ export async function runAccept(
             provisionedBy: existing.provisionedBy,
           }).provider,
           outcome.resourceType,
-          accepted.some((change) => change.path === 'Listeners')
-            ? { ...newBaseline, ...policiesAsRead(existing, newBaseline, outcome.awsProperties) }
-            : newBaseline,
+          newBaseline,
           outcome.awsProperties,
           existing.properties ?? {},
           accepted.map((change) => change.path),
@@ -499,18 +493,6 @@ export async function runAccept(
         }
         const isSaved = (change: PropertyDrift): boolean =>
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
-        const isAccepted = recordedChanges.some((one) => one.path === 'Listeners' && isSaved(one));
-        if (isAccepted || existing.observedProperties === undefined) {
-          const asRead = isAccepted ? policiesAsRead : listenersOfTemplate;
-          const bag = acceptedRecord.observedProperties ?? {};
-          Object.assign(
-            bag,
-            redactForState(asRead(existing, bag, outcome.awsProperties), {
-              provenance: 'value-scan',
-              secrets: outcome.secrets,
-            })
-          );
-        }
         if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
         listAcceptedDeclaredRemovals(

@@ -1,8 +1,5 @@
 import { natSecondaryReadback } from './nat-secondary-readback.js';
-import {
-  recordAttachedPolicies,
-  withDeclaredSecrets,
-} from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
+import { recordAttachedPolicies } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { MIRRORED_TOP_LEVEL_VALUES } from '../../../provisioning/mirrored-values.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { holdsPrincipalForm } from '../../../analyzer/drift-principal-normalize.js';
@@ -564,13 +561,9 @@ export function recordMirrorSources(
   baseline: Record<string, unknown>,
   kept: readonly (string | readonly string[])[],
   from: Record<string, unknown>,
-  /** The record's properties, where `from` is an unredacted read. */
-  record?: Record<string, unknown>
+  declared: Record<string, unknown> = {}
 ): void {
-  if (record !== undefined) {
-    Object.assign(baseline, withDeclaredSecrets({ resourceType, properties: record }, baseline));
-  }
-  if (kept.length > 0) recordAttachedPolicies(resourceType, baseline, from, record);
+  if (kept.length > 0) recordAttachedPolicies(resourceType, baseline, from, declared);
   if (!hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return;
   for (const [parent, members] of Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!)) {
     for (const [member, source] of Object.entries(members)) {

@@ -84,17 +84,13 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a member spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9714)',
   },
-  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(merged[key])': {
+  'src/provisioning/cloud-control/elb-classic-mirrors.ts#isHidden#mentionsMask(value)': {
     count: 1,
-    why: 'a property that holds a mask keeps the baseline as it is; a wrong yes leaves the names of a policy the rollback moved (go-to-k/cdkd#9867)',
+    why: 'a load balancer with a hidden policy setting is compared and saved as before the rule; a wrong yes only leaves the rule off (go-to-k/cdkd#9867)',
   },
-  'src/provisioning/cloud-control/elb-classic-mirrors.ts#isSecretText#mentionsMask(value)': {
+  'src/provisioning/cloud-control/elb-classic-mirrors.ts#isHidden#valueMentionsDynamicReference(value)': {
     count: 1,
-    why: 'a hidden policy name or setting is not taken from the template, an accept beside one records a policy by its name alone, and no attached name is taken for stale beside one; a hit only compares or records less, except for a setting the deploy just sent, where the read stands for it and is redacted when saved (go-to-k/cdkd#9867)',
-  },
-  'src/provisioning/cloud-control/elb-classic-mirrors.ts#isSecretText#valueMentionsDynamicReference(value)': {
-    count: 1,
-    why: 'a hidden policy name or setting is not taken from the template, an accept beside one records a policy by its name alone, and no attached name is taken for stale beside one; a hit only compares or records less, except for a setting the deploy just sent, where the read stands for it and is redacted when saved (go-to-k/cdkd#9867)',
+    why: 'a load balancer with a hidden policy setting is compared and saved as before the rule; a wrong yes only leaves the rule off (go-to-k/cdkd#9867)',
   },
   'src/deployment/unsent-members.ts#newerMembersOf#mentionsMask(memberOf(bag, key))': {
     count: 1,

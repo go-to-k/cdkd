@@ -18,7 +18,7 @@ import {
   classicElbPoliciesShown,
 } from './cloud-control/elb-classic-policy-detach.js';
 import { classicElbListenersShown } from './cloud-control/elb-classic-ownership.js';
-import { withClassicElbMirrors, withHiddenSettings } from './cloud-control/elb-classic-mirrors.js';
+import { withClassicElbMirrors } from './cloud-control/elb-classic-mirrors.js';
 import type { ApiGatewayV2Reimport } from './apigwv2-body-import-patch.js';
 import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';
@@ -26,7 +26,6 @@ import type { CcProtectionEntry } from './cc-protection-properties.js';
 import { isNonProvisionable } from './unsupported-types.js';
 import { enterCcOperation } from './slow-cc-operation-timeouts.js';
 import type { InterruptWatch } from './interrupt-watch.js';
-import type { RecordedProvenanceFields } from '../deployment/secret-redaction/recorded-secrecy.js';
 import type { Logger } from '../types/config.js';
 import type {
   CreateContext,
@@ -831,14 +830,12 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>,
-    properties?: Record<string, unknown>,
-    provenance?: RecordedProvenanceFields & { observedMaskedLeaves?: unknown }
+    properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     baseline = withLateServiceDefaultsSettled(resourceType, baseline, aws, properties ?? {});
     baseline = withSiblingDerivedMembersLive(resourceType, baseline, aws, properties ?? {});
     const mirrors = { declared: properties ?? {}, sentFrom: [], earlier: baseline, read: aws };
     baseline = withClassicElbMirrors(resourceType, mirrors);
-    aws = withHiddenSettings(resourceType, properties ?? {}, baseline, aws, provenance);
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
     if (isRdsParameterGroup(resourceType)) {
       const io = {

@@ -746,9 +746,9 @@ template defines but does not attach there, and neither does AWS, or whose polic
 neither the baseline nor AWS lists, is stale. A policy attached, detached or replaced outside cdkd
 stays drift, except where AWS then holds what the template says. An unfinished
 deploy leaves two gaps: a change at a listener only it added, and a detach that
-puts a listener back to what it held before that deploy. A secret cookie setting
-of `Policies` is kept as the template's reference or mask, never AWS's value, and
-is not compared while it is unresolved. Which other types read one value at two properties is mostly
+puts a listener back to what it held before that deploy. None of this
+applies to a load balancer whose policies hold a mask or a dynamic reference
+(`hasHiddenPolicy`): it is saved and compared as any other list. Which other types read one value at two properties is mostly
 unmeasured: `scripts/mirrored-values-unmeasured-baseline.txt` lists the candidates.
 
 `--revert` on a Cloud Control routed record sends the template's value at

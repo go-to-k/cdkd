@@ -509,8 +509,9 @@ export async function withUnsentMembers(
     )) ?? []),
     ...repickedMembers(record, args.before),
   ];
+  const beside = [after ?? {}, ...args.before, given, earlierOf('Listeners') ?? {}];
   const [declared = {}, ...before] = [after ?? {}, ...args.before].map((bag) =>
-    withMirroredEntries(record.resourceType, bag, [], { earlier: bag, read }, new Set(keys))
+    withMirroredEntries(record.resourceType, bag, [], { earlier: bag, read, beside }, new Set(keys))
   );
   const settled = (rule: Rule, of: readonly string[]): Map<string, unknown> => {
     const out = new Map<string, unknown>();
@@ -585,7 +586,7 @@ export async function withNewerUnsentMembers(
 ): Promise<Bag> {
   const merged = await newerMembersOf(older, newerOf, args, isSkipped);
   // The newer one shows what the reverted write moved at a property it did not send.
-  const keys = new Set(Object.keys(merged).filter((key) => !mentionsMask(merged[key])));
+  const keys = new Set(Object.keys(merged));
   const sides = { earlier: merged, read: merged };
   return withMirroredEntries(args.resourceType, args.after ?? {}, args.before, sides, keys);
 }
