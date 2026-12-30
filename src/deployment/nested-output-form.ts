@@ -105,8 +105,9 @@ export function foldedForm(form: unknown, encode = true): unknown {
   }
   if (key !== 'Fn::Join') return inner;
   const [delimiter, items] = Array.isArray(inner[key]) ? (inner[key] as unknown[]) : [];
-  if (typeof delimiter !== 'string' || !Array.isArray(items) || items.some(isNoValue)) return inner;
-  return textOf(items.flatMap((item: unknown, at) => (at === 0 ? [item] : [delimiter, item])));
+  if (typeof delimiter !== 'string' || !isList(items)) return inner;
+  const kept = items.filter((item) => !isNoValue(item));
+  return textOf(kept.flatMap((item: unknown, at) => (at === 0 ? [item] : [delimiter, item])));
 }
 
 const isNameList = (value: unknown): boolean =>

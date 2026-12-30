@@ -474,7 +474,10 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
-  const unsettledNames = unsettledPropertiesOf(currentResource);
+  const unsettledNames = new Set([
+    ...unsettledPropertiesOf(currentResource),
+    ...(change.propertyChanges ?? []).flatMap((row) => (row.unsettled === true ? [row.path] : [])),
+  ]);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
     rewrittenPaths.has(key) ||

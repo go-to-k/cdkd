@@ -92,7 +92,7 @@ async function sendReverted(
   const { logicalId, changeType } = change;
   const record = scope.resources[logicalId];
   const declared = scope.template.Resources?.[logicalId]?.Properties;
-  if (changeType !== 'NO_CHANGE' || declared === undefined) return;
+  if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return;
   for (const path of revertedPropertiesOf(record)) {
     const reads = maskedReads(declared[path], scope.resources, conditions);
     // The parent runs a nested stack only with the value of each parameter.
@@ -103,13 +103,20 @@ async function sendReverted(
     if (!given) continue;
     const value = record?.properties[path];
     change.changeType = 'UPDATE';
-    (change.propertyChanges ??= []).push({
-      path,
-      oldValue: value,
-      newValue: value,
-      requiresReplacement: false,
-      unsettled: true,
-    });
+    // A row that only compares a `NoEcho` value could still find nothing to send.
+    const rows = (change.propertyChanges ?? []).filter(
+      (row) => row.path !== path || row.noEchoPromoted !== true
+    );
+    if (!rows.some((row) => row.path === path)) {
+      rows.push({
+        path,
+        oldValue: value,
+        newValue: value,
+        requiresReplacement: false,
+        unsettled: true,
+      });
+    }
+    change.propertyChanges = rows;
   }
 }
 

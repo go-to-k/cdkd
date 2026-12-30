@@ -35,6 +35,7 @@ import {
 import { World } from './_held-reference-world.js';
 import { maskedPropertySpelledFingerprintsOf, revertedPropertiesOf, withRevertedOutputs } from '../../../src/deployment/masked-property-fingerprints/spelled-references.js';
 import { maskedValueMoved } from '../../../src/deployment/rollback-executor/plan/masked-value-moved.js';
+import { recordHoldsUnsentWork, withChildRecordChanged } from '../../../src/state/nested-child-record.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
@@ -470,6 +471,42 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     });
   });
 
+  it.each(['deploy', 'cdkd rollback'])('a nested reader of its own secret is not run again after a rollback by %s', async (by) => {
+    const w = new World();
+    const templateOf = (memory: number, broken = false): Bag => {
+      const L = {
+        Type: 'AWS::Lambda::Function',
+        Properties: { Environment: { Variables: { B: { Ref: 'P' } } }, MemorySize: memory },
+      };
+      return {
+        Resources: {
+          N: w.nested({ Parameters: { P: { Type: 'String', NoEcho: true } }, Resources: { L } }, { P: 'literal-secret' }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['N'] } }),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf(128), recorded())).toBeUndefined();
+    if (by === 'deploy') w.failing.add('Z');
+    else w.acceptedThenFailing.add('L');
+    expect(await w.deploy(templateOf(256, by === 'deploy'), recorded())).toBeInstanceOf(Error);
+    const child = (): StackState => w.states.get('R~N') as StackState;
+    if (by !== 'deploy') {
+      // A rollback in a process of its own does not know what the update was sent.
+      child().resources['L'] = withRevertedOutputs(child().resources['L']!, undefined);
+      const row = (w.states.get('R') as StackState).resources['N']!;
+      (w.states.get('R') as StackState).resources['N'] = withChildRecordChanged(row, 'unsettled');
+    }
+    const sent: number[] = [];
+    for (const _ of [1, 2, 3]) {
+      expect(await w.deploy(templateOf(128))).toBeUndefined();
+      sent.push(w.sent.length);
+    }
+    expect(sent).toEqual([by === 'deploy' ? 0 : 1, 0, 0]);
+    expect(recordHoldsUnsentWork(child())).toBe(false);
+    expect(logged.all.filter((line) => line.startsWith('Updating nested stack'))).toEqual([]);
+    expect(w.live.get('L')).toEqual({ Environment: { Variables: { B: 'literal-secret' } }, MemorySize: 128 });
+  });
+
   it('a flipped hidden condition is sent when another output changes', async () => {
     const w = new World();
     const templateOf = (hidden: string, other: string): Bag => {
@@ -676,7 +713,8 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(await digestOf('demo-secret')).toBeUndefined();
     expect(await digestOf("${E}", { E: { 'Fn::Base64': 'demo-secret' } })).toBeUndefined();
     const joined = { 'Fn::Join': ['', ['demo-', 'secret']] };
-    for (const E of [{ 'Fn::Base64': joined }, { 'Fn::Base64': { 'Fn::Base64': joined } }]) {
+    const dropping = { 'Fn::Join': ['-', ['demo', { Ref: 'AWS::NoValue' }, 'secret']] };
+    for (const E of [dropping, { 'Fn::Base64': dropping }, { 'Fn::Base64': joined }, { 'Fn::Base64': { 'Fn::Base64': joined } }]) {
       expect(await digestOf("${E}", { E })).toBeUndefined();
     }
   });
