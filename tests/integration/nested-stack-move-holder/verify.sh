@@ -80,6 +80,15 @@ assert_inline() { # usage: assert_inline <phase>
     exit 1
   fi
 }
+assert_records() { # usage: assert_records <phase> "<record names>"
+  local got
+  got="$(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE}" --output text \
+    --query "ResourceRecordSets[?Type=='TXT'].Name" | words)" || return 1
+  if [ "${got//.${ZONE_NAME}/}" != "$2" ]; then
+    echo "FAIL: $1: the zone's TXT records are '${got}', expected '$2'" >&2
+    exit 1
+  fi
+}
 zone_id() {
   aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" --max-items 1 --output text \
     --query "HostedZones[?Name=='${ZONE_NAME}'].Id"
@@ -253,10 +262,11 @@ deploy One
 assert_live "phase 7" "~One"
 
 echo "==> Phase 8: an inline policy moves from the nested stack into the role's own Policies, and a"
-echo "    subscription into the nested stack while the parent's own takes another endpoint"
+echo "    subscription and a record into the nested stack while the parent's own ones change"
 CDKD_TEST_INLINE=child deploy One
 assert_inline "phase 8, before the move"
 assert_subscribers "phase 8, before the move" "${STACK}-queue"
+assert_records "phase 8, before the move" "moved own"
 rc=0
 out="$(CDKD_TEST_INLINE=role CDKD_TEST_UPDATE=fail deploy One 2>&1)" || rc=$?
 echo "${out}"
@@ -266,10 +276,12 @@ if [ "${rc}" -eq 0 ] || ! grep -q "Rollback completed" <<<"$(sed $'s/\x1b\\[[0-9
 fi
 assert_inline "phase 8, after the rollback"
 assert_subscribers "phase 8, after the rollback" "${STACK}-queue"
+assert_records "phase 8, after the rollback" "moved own"
 assert_live "phase 8, after the rollback" "~One"
 CDKD_TEST_INLINE=role deploy One
 assert_inline "phase 8"
 assert_subscribers "phase 8" "${STACK}-other ${STACK}-queue"
+assert_records "phase 8" "moved own renamed"
 assert_live "phase 8" "~One"
 
 echo "==> Phase 9: destroy"

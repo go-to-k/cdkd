@@ -52,12 +52,14 @@ export const ID_NOT_WHOLE_TYPES: ReadonlySet<string> = new Set([
   'AWS::Route53::RecordSetGroup',
 ]);
 
-/** SDK types whose own `update()` removes the old object and makes another. */
+/**
+ * SDK types whose own `update()` removes the old object and makes another. Not a subscription: it
+ * re-creates the same one with other attributes, which SNS refuses while the old one is left.
+ */
 export const REPLACED_IN_UPDATE_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::Route',
   'AWS::EC2::SecurityGroupIngress',
   'AWS::Route53::RecordSet',
-  'AWS::SNS::Subscription',
 ]);
 
 /** Types whose object another stack of the nested tree can name as well. */

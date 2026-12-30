@@ -936,14 +936,16 @@ describe('a replacement inside update()', () => {
 
   it.each(cases)('$type: $name', async (row) => {
     const kept = record(row.type, row.physicalId, row.previous);
-    for (const place of Object.values(PLACES)) {
+    // SNS refuses the re-created subscription while another record's old one is left.
+    const places = row.type === 'AWS::SNS::Subscription' ? [PLACES['the same stack']] : Object.values(PLACES);
+    for (const place of places) {
       expect(await removals(row, { Kept: kept }, place), place.join(' ')).toEqual([]);
     }
     expect(await removals(row, {})).toHaveLength(SAME_OBJECT.test(row.name) ? 0 : 1);
   });
 
-  it('asks the other stacks for every type that deletes first', () => {
-    expect([...REPLACED_IN_UPDATE_TYPES].sort()).toEqual([...new Set(cases.map(({ type }) => type))].sort());
+  it('asks the other stacks for every type that deletes first, but a subscription', () => {
+    expect([...REPLACED_IN_UPDATE_TYPES, 'AWS::SNS::Subscription'].sort()).toEqual([...new Set(cases.map(({ type }) => type))].sort());
   });
 
   it('is sent by a deploy and by a rollback through that check', () => {

@@ -12,7 +12,8 @@ import type { Construct } from 'constructs';
  * `One` or `Two`. `CDKD_TEST_UPDATE=fail` adds a resource that fails after them, `flat` drops both
  * nested stacks. `CDKD_TEST_INLINE` puts a role's inline policy in the nested stack `One` as an
  * `AWS::IAM::Policy` (`child`) or in the role's own `Policies` (`role`). With `role`, `One` also
- * declares the queue's topic subscription, and the parent's own names another queue.
+ * declares the queue's topic subscription and the record `own`, and the parent's own ones name
+ * another queue and another record.
  */
 export class NestedStackMoveHolderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -154,19 +155,30 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
       }),
     ];
 
+    const txtRecord = (scope: cdk.Stack, name: string, recordName: string, deleteExisting: boolean) => {
+      const record = new route53.TxtRecord(scope, name, {
+        zone: route53.HostedZone.fromHostedZoneAttributes(scope, `${name}Zone`, {
+          hostedZoneId: cfnZone.ref,
+          zoneName,
+        }),
+        recordName,
+        values: ['one'],
+        ttl: cdk.Duration.seconds(60),
+        deleteExisting,
+      });
+      const child = record.node.defaultChild as route53.CfnRecordSet;
+      child.overrideLogicalId(name);
+      return child;
+    };
     // deleteExisting deletes the live record before this construct creates its own.
-    const record = new route53.TxtRecord(home, 'Record', {
-      zone: route53.HostedZone.fromHostedZoneAttributes(home, 'ZoneRef', {
-        hostedZoneId: cfnZone.ref,
-        zoneName,
-      }),
-      recordName: 'moved',
-      values: ['one'],
-      ttl: cdk.Duration.seconds(60),
-      deleteExisting: true,
-    });
-    moved.push(record.node.defaultChild as route53.CfnRecordSet);
-    (record.node.defaultChild as route53.CfnRecordSet).overrideLogicalId('Record');
+    moved.push(txtRecord(home, 'Record', 'moved', true));
+
+    const own = txtRecord(this, 'Own', inline === 'role' ? 'renamed' : 'own', false);
+    if (inline === 'role') {
+      txtRecord(stacks['One']!, 'TakenRecord', 'own', true);
+      // The rename deletes the old name after the nested stack has taken it.
+      own.node.addDependency(stacks['One']!);
+    }
 
     if (modes.includes('fail')) {
       // Out of range, so AWS refuses it.
@@ -176,6 +188,7 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
       });
       failing.addDependency(role);
       failing.addDependency(subscription);
+      failing.addDependency(own);
       if (home === this) moved.forEach((resource) => failing.addDependency(resource));
       for (const [name, stack] of Object.entries(stacks)) {
         if (name !== 'parent') failing.node.addDependency(stack);

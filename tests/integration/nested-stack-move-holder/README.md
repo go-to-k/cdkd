@@ -27,8 +27,9 @@ After every phase AWS holds all eight objects, and one stack records them.
    the nested stack unchanged and deletes only the parent's old records.
 8. An inline policy moves from an `AWS::IAM::Policy` in the nested stack into the
    role's own `Policies`, and stays on the role. The nested stack takes over the
-   parent's topic subscription while the parent's own names another queue: both
-   queues stay subscribed. The same deploy first fails beside the refused queue,
-   and its rollback leaves the policy and the subscription
+   parent's topic subscription and a Route 53 record while the parent's own ones
+   name another queue and another record: both queues stay subscribed, and both
+   records exist. The same deploy first fails beside the refused queue, and its
+   rollback leaves the policy, the subscription and the record
    ([#9727](https://github.com/go-to-k/cdkd/issues/9727)).
 9. Destroy leaves nothing.
