@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1637;
+export const MAX_NESTED_UNMEASURED = 1635;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -545,7 +545,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DistributionConfig.Comment': '#7683',
     'DistributionConfig.ConnectionFunctionAssociation': UNMEASURED_NESTED,
     'DistributionConfig.ConnectionMode': UNMEASURED_NESTED,
-    'DistributionConfig.ContinuousDeploymentPolicyId': UNMEASURED_NESTED,
+    'DistributionConfig.ContinuousDeploymentPolicyId': '#9760',
     'DistributionConfig.CustomErrorResponses': UNMEASURED_NESTED,
     'DistributionConfig.CustomErrorResponses.*.ErrorCachingMinTTL': '#7741',
     'DistributionConfig.CustomErrorResponses.*.ResponseCode': UNMEASURED_NESTED,
@@ -634,7 +634,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DistributionConfig.ViewerMtlsConfig.TrustStoreConfig': UNMEASURED_NESTED,
     'DistributionConfig.ViewerMtlsConfig.TrustStoreConfig.AdvertiseTrustStoreCaNames': UNMEASURED_NESTED,
     'DistributionConfig.ViewerMtlsConfig.TrustStoreConfig.IgnoreCertificateExpiry': '#7683',
-    'DistributionConfig.WebACLId': UNMEASURED_NESTED,
+    'DistributionConfig.WebACLId': '#9760',
   },
   'AWS::CloudFront::OriginAccessControl': {
     'OriginAccessControlConfig.Description': '#7683',

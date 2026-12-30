@@ -12,9 +12,10 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
     // UpdateDistribution takes the whole config; '' is the documented "none".
     'DistributionConfig.DefaultRootObject UpdateDistributionCommand DistributionConfig.DefaultRootObject':
       '#7683',
+    // CloudFormation keeps a removed policy attached, and its later delete fails; cdkd detaches it.
     'DistributionConfig.ContinuousDeploymentPolicyId UpdateDistributionCommand DistributionConfig.ContinuousDeploymentPolicyId':
-      '#7683',
-    'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#7683',
+      '#9760',
+    'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#9760',
   },
   'AWS::DynamoDB::Table': {
     'StreamSpecification.Tags.0.Value TagResourceCommand Tags.*.Value': CFN_REQUIRED,
@@ -48,7 +49,7 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
   },
   'AWS::Lambda::Function': {
     // `KMSKeyArn: ''` clears the key, as CloudFormation does.
-    'DurableConfig.KMSKeyArn UpdateFunctionConfigurationCommand DurableConfig.KMSKeyArn': '#7881',
+    'DurableConfig.KMSKeyArn UpdateFunctionConfigurationCommand DurableConfig.KMSKeyArn': '#9760',
   },
   'AWS::Pipes::Pipe': {
     'EnrichmentParameters.InputTemplate UpdatePipeCommand EnrichmentParameters.InputTemplate':
@@ -58,7 +59,7 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
   'AWS::S3::Bucket': {
     // `Filter: {Prefix: ''}` is S3's every-key scope; S3 holds it and reads it back.
     'LifecycleConfiguration.Rules.0.Prefix PutBucketLifecycleConfigurationCommand LifecycleConfiguration.Rules.*.Filter.Prefix':
-      '#7683',
+      '#9760',
   },
 };
 
