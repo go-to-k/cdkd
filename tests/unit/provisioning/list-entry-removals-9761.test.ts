@@ -431,14 +431,15 @@ describe('stack set instances (#9761, #9762)', () => {
     ]);
   });
 
-  it('reports a stopped operation', async () => {
+  it('reports a stopped operation and does not send it again', async () => {
     const answer = cfn.getMockImplementation()!;
     cfn.mockImplementation(async (c: Command) =>
       c.constructor.name === 'DescribeStackSetOperationCommand'
-        ? { StackSetOperation: { Status: 'STOPPED' } }
+        ? { StackSetOperation: { Status: 'STOPPED', StatusReason: 'Rate exceeded' } }
         : answer(c)
     );
-    await expect(destroy(groups(['us-east-1', 'us-west-2']))).rejects.toThrow('STOPPED');
+    await expect(destroy(groups(['us-east-1', 'us-west-2']))).rejects.toThrow('Rate exceeded');
+    expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(1);
   });
 
   it.each([{ FailureToleranceCount: 1 }, { FailureTolerancePercentage: 10 }])(

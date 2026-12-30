@@ -229,11 +229,17 @@ async function liveInstances(session: Session): Promise<Instance[]> {
   return found;
 }
 
+interface OperationFailure {
+  reason: string;
+  /** Somebody stopped it, so it is not sent again. */
+  stopped: boolean;
+}
+
 /** Undefined once it succeeded, else why it did not. */
 async function operationFailure(
   session: Session,
   OperationId: string
-): Promise<string | undefined> {
+): Promise<OperationFailure | undefined> {
   const { DescribeStackSetOperationCommand, ListStackSetOperationResultsCommand } =
     await import('@aws-sdk/client-cloudformation');
   const operation = { StackSetName: session.stackSet, OperationId, ...session.callAs };
@@ -262,7 +268,10 @@ async function operationFailure(
       } while (NextToken !== undefined);
       if (status === 'SUCCEEDED' && failed.length === 0) return undefined;
       const reasons = new Set(failed.map((s) => s.StatusReason).filter(Boolean));
-      return [...reasons].slice(0, 3).join('; ') || StackSetOperation?.StatusReason || status;
+      return {
+        reason: [...reasons].slice(0, 3).join('; ') || StackSetOperation?.StatusReason || status,
+        stopped: status === 'STOPPED',
+      };
     }
     await pause(POLL_MS, session);
   }
@@ -286,18 +295,19 @@ async function deleteInstances(session: Session, deletion: InstanceDeletion): Pr
     );
     const failure =
       OperationId === undefined
-        ? 'AWS returned no operation id'
+        ? { reason: 'AWS returned no operation id', stopped: false }
         : await operationFailure(session, OperationId);
     if (failure === undefined) return;
     const delay = RETRY_DELAYS_MS[attempt];
     if (
       delay === undefined ||
-      !(isRoleNotSpreadYet(failure) || isThrottleRefusal(new Error(failure)))
+      failure.stopped ||
+      !(isRoleNotSpreadYet(failure.reason) || isThrottleRefusal(new Error(failure.reason)))
     ) {
       // What is worth another try was tried here; the reason may still read as retryable.
       throw markNonRetryable(
         new Error(
-          safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure)}`
+          safeMsg`Deleting the stack instances of ${session.stackSet} in ${deletion.regions.join(', ')} failed: ${maskCallerIdentity(failure.reason)}`
         )
       );
     }

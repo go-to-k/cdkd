@@ -131,6 +131,16 @@ describe('UpdateService of a service CodeDeploy deploys (go-to-k/cdkd#9765)', ()
     expect(owned).not.toContain('taskDefinition');
   });
 
+  it('a rollback sends nothing when the controller cannot be read', async () => {
+    mockSend.mockRejectedValue(Object.assign(new Error('no'), { name: 'AccessDeniedException' }));
+    await expect(
+      sent(service('CODE_DEPLOY'), service('ECS', { TaskDefinition: 'web:2' }), {
+        replayingState: true,
+      })
+    ).rejects.toThrow('no');
+    expect(mockSend.mock.calls.some(([c]) => c instanceof UpdateServiceCommand)).toBe(false);
+  });
+
   it('leaves out a value whose keys only changed order', async () => {
     const vpc = (config: object) => ({ NetworkConfiguration: { AwsvpcConfiguration: config } });
     const { owned } = await sent(

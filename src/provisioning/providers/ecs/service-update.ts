@@ -678,15 +678,11 @@ async function liveControllerIsCodeDeploy(
   cluster: string | undefined,
   service: string
 ): Promise<boolean> {
-  try {
-    const response = await withGuardReadRetry(
-      () => client.send(new DescribeServicesCommand({ cluster, services: [service] })),
-      service
-    );
-    return response.services?.[0]?.deploymentController?.type === 'CODE_DEPLOY';
-  } catch {
-    return false;
-  }
+  const response = await withGuardReadRetry(
+    () => client.send(new DescribeServicesCommand({ cluster, services: [service] })),
+    service
+  );
+  return response.services?.[0]?.deploymentController?.type === 'CODE_DEPLOY';
 }
 
 async function readLiveLaunchType(
