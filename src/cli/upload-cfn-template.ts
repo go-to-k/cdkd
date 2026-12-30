@@ -35,7 +35,7 @@ export interface UploadCfnTemplateArgs {
 
 export async function uploadCfnTemplate(
   args: UploadCfnTemplateArgs
-): Promise<{ url: string; cleanup: () => Promise<void> }> {
+): Promise<{ url: string; s3Uri: string; cleanup: () => Promise<void> }> {
   const { bucket, body, stackName, format, s3ClientOpts } = args;
   const region = await resolveBucketRegion(bucket, {
     ...(s3ClientOpts?.profile && { profile: s3ClientOpts.profile }),
@@ -95,7 +95,7 @@ export async function uploadCfnTemplate(
       }
     }
   };
-  return { url, cleanup };
+  return { url, s3Uri: `s3://${bucket}/${key}`, cleanup };
 }
 
 export const LARGE_INLINE_RESOURCE_THRESHOLD = 4096;

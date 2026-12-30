@@ -3,11 +3,12 @@ import { basename, resolve } from 'node:path';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { AppExecutor } from './app-executor.js';
 import { AssemblyReader, type StackInfo } from './assembly-reader.js';
-import { rememberSynthesizedStacks } from './synthesized-stacks.js';
+import { rememberSynthesizedStacks, synthesizedStacks } from './synthesized-stacks.js';
 import { ContextStore, isTransientContextValue } from './context-store.js';
 import { failedLookupsError, type FailedLookup } from './failed-lookups.js';
 import { ContextProviderRegistry } from './context-providers/index.js';
 import { withoutStaleCcApiContext } from './context-providers/cc-api-provider.js';
+import { includeAssetLookup } from './include-snippets.js';
 import { containsMacro, enumerateMacros } from './macro-detector.js';
 import { expandMacros, type ExpandMacrosOptions } from './macro-expander.js';
 import {
@@ -16,7 +17,7 @@ import {
   nestedTemplateBytes,
 } from './nested-macro-expansion.js';
 import type { AssemblyManifest } from '../types/assembly.js';
-import { loadCdkJson, loadUserCdkJson } from '../cli/config-loader.js';
+import { loadCdkJson, loadUserCdkJson, resolveStateBucket } from '../cli/config-loader.js';
 import { LEGACY_DEFAULT_REGION } from '../cli/region-options.js';
 import { getLogger } from '../utils/logger.js';
 import { SynthesisError } from '../utils/error-handler.js';
@@ -264,7 +265,8 @@ export class Synthesizer {
         : region);
 
     let accountId = resolved?.accountId;
-    if (resolved === undefined && !options.stateBucket) {
+    const configuredBucket = resolveStateBucket(options.stateBucket);
+    if (resolved === undefined && !configuredBucket) {
       try {
         const stsClient = new STSClient({ ...ambientClientDefaults(), region });
         const identity = await stsClient.send(new GetCallerIdentityCommand({}));
@@ -276,8 +278,8 @@ export class Synthesizer {
     }
 
     let stateBucket: string | undefined;
-    if (options.stateBucket) {
-      stateBucket = options.stateBucket;
+    if (configuredBucket) {
+      stateBucket = configuredBucket;
     } else if (accountId) {
       stateBucket = `cdkd-state-${accountId}`;
     } else {
@@ -315,6 +317,7 @@ export class Synthesizer {
         ...(options.macroExpandS3ClientOpts && {
           s3ClientOpts: options.macroExpandS3ClientOpts,
         }),
+        includeAsset: includeAssetLookup(new Set([stack, ...stacks, ...synthesizedStacks()])),
       };
       if (containsMacro(stack.template)) {
         const macros = enumerateMacros(stack.template);

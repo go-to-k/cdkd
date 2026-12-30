@@ -279,7 +279,9 @@ Measured comparisons with CloudFormation are in [Benchmarks](benchmarks.md).
   `cdkd diff` or `cdkd deploy --dry-run`.
 - A CloudFormation macro whose output contains another macro is not supported.
   A single-stage macro is expanded through a temporary CloudFormation change
-  set.
+  set. A custom macro that reads a CDK asset of the same app fails when that
+  asset is not published yet, because macros are expanded first;
+  `AWS::Include` is not affected.
 - A macro that writes the stack name, the stack ID or a parameter value in as
   a literal (`AWS::LanguageExtensions` does) has each one turned back into a
   reference. cdkd refuses the deploy when one lands in a key, or only part of

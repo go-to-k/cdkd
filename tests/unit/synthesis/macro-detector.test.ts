@@ -101,7 +101,7 @@ describe('containsMacro', () => {
     ).toBe(true);
   });
 
-  it('returns false for Fn::Transform literally appearing inside Metadata (CFn does not expand there)', () => {
+  it('finds an Fn::Transform inside the Metadata of a resource (CloudFormation expands it)', () => {
     expect(
       containsMacro({
         Resources: {
@@ -114,7 +114,17 @@ describe('containsMacro', () => {
           },
         },
       })
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it('finds an Fn::Transform in a resource whose logical id is Metadata', () => {
+    expect(
+      containsMacro({
+        Resources: {
+          Metadata: { Type: 'X', Properties: { Body: { 'Fn::Transform': { Name: 'M' } } } },
+        },
+      })
+    ).toBe(true);
   });
 
   it('tolerates malformed inputs without throwing', () => {
@@ -234,17 +244,17 @@ describe('enumerateMacros', () => {
     ).toEqual(['First', 'Second']);
   });
 
-  it('does NOT enumerate macros buried in Metadata blocks', () => {
+  it('enumerates macros inside Metadata blocks', () => {
     expect(
       enumerateMacros({
         Resources: {
           R: {
             Type: 'X',
-            Metadata: { 'Fn::Transform': { Name: 'IgnoredMeta' } },
+            Metadata: { 'Fn::Transform': { Name: 'InMetadata' } },
             Properties: { 'Fn::Transform': { Name: 'CountedProp' } },
           },
         },
       })
-    ).toEqual(['CountedProp']);
+    ).toEqual(['InMetadata', 'CountedProp']);
   });
 });

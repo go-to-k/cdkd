@@ -15295,6 +15295,7 @@
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "macro-expansion",
+        "macro-include-asset",
         "microservices",
         "migrate-from-cfn",
         "multi-resource",
@@ -15752,6 +15753,9 @@
         ],
         "macro-expansion": [
           "l2"
+        ],
+        "macro-include-asset": [
+          "l1"
         ],
         "microservices": [
           "l2"
