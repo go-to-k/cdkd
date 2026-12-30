@@ -146,6 +146,7 @@ export async function verifyRevertedStack(
     r.movedBy !== undefined && r.paths.length === 0;
   let pending = [...reverted];
   let stillDiffering = new Map<RevertedResource, string[]>();
+  let uncompared = new Map<RevertedResource, string[]>();
   let unverified = 0;
   let withheldCount = 0;
   // A withheld member is known not to be reverted, so a failed re-read must not hide it.
@@ -189,6 +190,7 @@ export async function verifyRevertedStack(
     const byId = new Map(fresh.outcomes.map((o) => [o.logicalId, o]));
     const next: RevertedResource[] = [];
     stillDiffering = new Map();
+    uncompared = new Map();
     for (const r of pending) {
       const outcome = byId.get(r.logicalId);
       const reason = unverifiableReason(outcome);
@@ -237,6 +239,15 @@ export async function verifyRevertedStack(
           continue;
         }
         notAsSent = [];
+        const reported = [...(r.resentRemovals ?? []), ...(r.withheld ?? []).map((w) => w.path)];
+        uncompared.set(
+          r,
+          outcome.changes
+            .map((c) => c.path)
+            .filter((p) => r.paths.some((target) => overlaps(p, target)))
+            .filter((p) => !reported.some((q) => overlaps(p, q)))
+            .map((p) => reportPath(displayDriftPath(outcome, p)))
+        );
       }
       const differing = outcome.changes
         .map((c) => c.path)
@@ -267,6 +278,12 @@ export async function verifyRevertedStack(
   let removalLeft = 0;
   for (const r of pending) {
     const all = stillDiffering.get(r) ?? [];
+    const unread = uncompared.get(r) ?? [];
+    if (unread.length > 0) {
+      logger.warn(
+        safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): cdkd could not verify the revert of ${unread.join(', ')}: comparing the re-read with the value sent failed.`
+      );
+    }
     const left = (r.resentRemovals ?? []).filter(
       (key) => all.some((p) => overlaps(p, key)) && !r.withheld?.some((w) => overlaps(w.path, key))
     );

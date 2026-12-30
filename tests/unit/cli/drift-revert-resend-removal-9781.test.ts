@@ -23,7 +23,9 @@ import {
   resentRemovalUpdate,
   resentRemovalsOf,
 } from '../../../src/cli/commands/drift/revert-resend-removal.js';
-import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
+import { verifyRevertedStack } from '../../../src/cli/commands/drift/revert-verify.js';
+import type { ConsoleLogger } from '../../../src/utils/logger.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import { prepareRemovalForUpdate } from '../../../src/provisioning/update-removal.js';
@@ -433,5 +435,77 @@ describe('a removed property changed outside cdkd is removed again (go-to-k/cdkd
         })
       ).toEqual([]);
     });
+  });
+});
+
+describe('the re-read after a resent removal, when comparing with the sent value throws', () => {
+  const verify = async (
+    changes: string[],
+    withheld?: Array<{ path: string; reason: string }>
+  ): Promise<{ lines: string[]; result: Awaited<ReturnType<typeof verifyRevertedStack>> }> => {
+    const lines: string[] = [];
+    const push = (m: string): number => lines.push(m);
+    const logger = { getLevel: () => 'info', setLevel: () => undefined, warn: push, error: push };
+    const outcome = {
+      kind: 'drifted',
+      logicalId: 'L',
+      resourceType: 'AWS::Logs::LogGroup',
+      changes: changes.map((path) => ({ path, stateValue: 1, awsValue: 2 })),
+      awsProperties: {},
+    };
+    const result = await verifyRevertedStack(
+      'S',
+      'us-east-1',
+      [
+        {
+          stackName: 'S',
+          region: 'us-east-1',
+          logicalId: 'L',
+          resourceType: 'AWS::Logs::LogGroup',
+          paths: ['RetentionInDays', 'KmsKeyId', 'LogGroupClass'],
+          resentRemovals: ['RetentionInDays'],
+          ...(withheld && { withheld }),
+          differsFromSent: () => {
+            throw new Error('secret-ish');
+          },
+        },
+      ],
+      async () => ({ outcomes: [outcome] }) as unknown as StackDriftReport,
+      logger as unknown as ConsoleLogger,
+      []
+    );
+    return { lines, result };
+  };
+
+  it('names the other keys that still differ as not verified', async () => {
+    const { lines, result } = await verify(['RetentionInDays', 'KmsKeyId']);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('could not verify the revert of KmsKeyId:');
+    expect(lines[1]).toContain('RetentionInDays');
+    expect(lines.join()).not.toContain('secret-ish');
+    expect(result).toMatchObject({ removalLeft: 1, notApplied: 0, unverified: 0 });
+  });
+
+  it('says nothing more when only the removed key differs', async () => {
+    const { lines, result } = await verify(['RetentionInDays']);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('RetentionInDays');
+    expect(result).toMatchObject({ removalLeft: 1 });
+  });
+
+  it('leaves a withheld key to its own reason', async () => {
+    const { lines } = await verify(
+      ['RetentionInDays', 'KmsKeyId'],
+      [{ path: 'KmsKeyId', reason: 'withheld-reason' }]
+    );
+    expect(lines.join()).toContain('withheld-reason');
+    expect(lines.join()).not.toContain('could not verify');
+  });
+
+  it('reports the whole resource as not verified when the removed key settled', async () => {
+    const { lines, result } = await verify(['KmsKeyId']);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('could not verify it');
+    expect(result).toMatchObject({ unverified: 1 });
   });
 });
