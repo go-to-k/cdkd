@@ -403,7 +403,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
           }
         }
       } else if (
-        // Use `removedProperties` when given: it is empty on `drift --revert`.
+        // Use `removedProperties` when given: on `drift --revert` it names only a resent removal.
         (context?.removedProperties?.has('DeadLetterConfig') ??
           previousProperties['DeadLetterConfig'] !== undefined) &&
         sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined

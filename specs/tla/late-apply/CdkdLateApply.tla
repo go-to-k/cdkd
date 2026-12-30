@@ -27,6 +27,7 @@
      src/deployment/deploy-engine/observed-capture-unapplied.ts
      src/cli/commands/drift/revert-unapplied-mark.ts
      src/cli/commands/drift/revert-deploy-sent.ts
+     src/cli/commands/drift/revert-resend-removal.ts
      src/cli/commands/drift/report-json.ts
      src/cli/commands/drift/revert.ts
      src/cli/commands/drift/accept.ts
@@ -277,10 +278,15 @@
                      after did not show the sent value (`unote`:
                      `sentUnshownKeys`, observed-capture-unapplied.ts#markUnappliedSentKeys),
                      cleared when the write leaves P unchanged and by an accept of P:
-                       "promote" (main): the revert refuses P and marks it
+                       "promote" (main where a removal is not sent again,
+                         revert-resend-removal.ts; every key before #9781): the revert refuses P and marks it
                          unsettled in its own state write (revert.ts#runRevert,
                          revert-unapplied-mark.ts#promotedKeysOf), so the next
                          deploy sends the template's value again;
+                       "resendremoval" (main): "promote", but a noted removal AWS
+                         holds a value over is sent AGAIN
+                         (revert-resend-removal.ts#noteResentRemovals) and the
+                         snapshot stays (#9781);
                        "resend": the revert sends the record's value instead of
                          the stale baseline (rejected: an accept writes only the
                          baseline, and a whole-key send skips the overlay merges);
@@ -298,10 +304,14 @@
      OobRestoresAccepted  the same for a value the user accepted, except a change
                      back to the template's value, which "sent" refuses as the
                      deploy's own (AWS then matches the template).
+     RemovalRestorable  a hand change of a P the deploy removed is reverted, not
+                     refused (#9781).
      UnsExplained    P is unsettled only by the update machinery or by a
                      revert's refusal: the stamp alone forces no deploy update.
-   LV-full.cfg ("promote") holds RevertKeepsDeploy, RevertKeepsRemoval,
-   OobRestorable and UnsExplained; LV-full-none-prefix.cfg violates
+   LV-full-refused.cfg ("promote") holds all but RemovalRestorable;
+   LV-full.cfg ("resendremoval") holds RevertKeepsDeploy, RevertKeepsRemoval,
+   OobRestorable, RemovalRestorable and UnsExplained; LV-full-refuse-prefix.cfg
+   ("promote") violates RemovalRestorable; LV-full-none-prefix.cfg violates
    RevertKeepsDeploy (a value AWS respells beyond drift's normalization);
    LV-full-resend-prefix.cfg and LV-full-force-prefix.cfg are the rejected
    designs (see the README rows for the invariant each violates). *)
@@ -513,11 +523,15 @@ HeldRefused ==
   DriftRevertMode = "sent"
   /\ IF rec.val = Removed THEN visible = Removed /\ rec.rnote ELSE EqS(rec.val, visible)
 
-\* So does a removal its read still showed once AWS holds another value: the snapshot holds the
-\* value the deploy removed (one AWS holds nothing at is HeldRefused's).
+\* A removal its read still showed, once AWS holds another value: the snapshot may hold the value
+\* the deploy removed (one AWS holds nothing at is HeldRefused's).
+RemovalShownOver == rec.val = Removed /\ rec.rnote /\ visible # Removed
+
 UnshownRefused ==
-  UnshownMode \in {"promote", "force"}
-  /\ (rec.unote \/ (rec.val = Removed /\ rec.rnote /\ visible # Removed))
+  \/ UnshownMode \in {"promote", "force"} /\ (rec.unote \/ RemovalShownOver)
+  \/ UnshownMode = "resendremoval" /\ rec.unote
+
+ResendsRemoval == UnshownMode = "resendremoval" /\ RemovalShownOver
 
 RevertRefused ==
   \/ rec.uns /\ rec.val # Base
@@ -526,7 +540,7 @@ RevertRefused ==
   \/ UnshownRefused
 
 \* What a revert of P sends.
-Sends == IF UnshownMode = "resend" /\ rec.unote THEN rec.val ELSE Base
+Sends == IF ResendsRemoval \/ (UnshownMode = "resend" /\ rec.unote) THEN rec.val ELSE Base
 
 DriftRevert ==
   /\ DriftRevertMode # "none"
@@ -534,7 +548,8 @@ DriftRevert ==
   /\ visible # Base
   /\ ~RevertRefused
   /\ visible' = Sends
-  /\ rec' = [rec EXCEPT !.uns = FALSE, !.late = FALSE, !.obs = Sends, !.nobase = FALSE]
+  /\ rec' = [rec EXCEPT !.uns = FALSE, !.late = FALSE, !.nobase = FALSE,
+                        !.obs = IF ResendsRemoval THEN @ ELSE Sends]
   /\ LET undoes == goal # None /\ goalNew /\ visible = goal /\ Sends # goal IN
      /\ undone' = (undone \/ (undoes /\ goal # Removed))
      /\ undoneRemoval' = (undoneRemoval \/ (undoes /\ goal = Removed))
@@ -545,7 +560,7 @@ DriftRevert ==
 \* A revert refusing an unshown P marks it unsettled in its own state write.
 RevertPromote ==
   /\ DriftRevertMode # "none"
-  /\ UnshownMode = "promote"
+  /\ UnshownMode \in {"promote", "resendremoval"}
   /\ pending = None
   /\ visible # Base
   /\ UnshownRefused
@@ -639,10 +654,16 @@ RevertKeepsRemoval == ~undoneRemoval
 Restorable(w, held) ==
   (w # None /\ pending = None /\ visible # w /\ visible # Base)
     => \/ ~RevertRefused /\ Sends = w
-       \/ RevertRefused /\ (rec.uns \/ (UnshownMode = "promote" /\ UnshownRefused))
+       \/ RevertRefused /\ (rec.uns \/ (UnshownMode \in {"promote", "resendremoval"} /\ UnshownRefused))
        \/ held /\ HeldRefused
 
 OobRestorable == Restorable(want, FALSE)
+
+\* #9781: a hand change of a P the last deploy removed is reverted, unless an earlier update left
+\* P unsettled.
+RemovalRestorable ==
+  (want = Removed /\ pending = None /\ visible # Removed /\ visible # Base /\ ~rec.uns)
+    => ~RevertRefused /\ Sends = Removed
 
 \* A change back to the template's value after an accept is refused as the deploy's own: AWS then
 \* matches the template, and `--accept` records it.

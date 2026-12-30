@@ -1,5 +1,6 @@
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
+import { resentRemovalLeftReason } from './revert-resend-removal.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -22,6 +23,8 @@ export interface RevertedResource {
   /** The sent bag holds resolved secrets: compare it, never print it. */
   differsFromSent: (live: Record<string, unknown>) => readonly string[];
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
+  /** Keys this revert removed again instead of sending the baseline's value. */
+  resentRemovals?: readonly string[];
   /** This revert can move `key` of another resource of the stack too. */
   moves?: { logicalId: string; key: string };
   /** The reverts of `logicalIds` can move this one's `key`. */
@@ -106,6 +109,8 @@ export interface RevertVerifyResult {
   withheld: number;
   unverified: number;
   introduced: number;
+  /** Resources whose resent removal left another value than the baseline's. */
+  removalLeft?: number;
 }
 
 function overlaps(path: string, target: string): boolean {
@@ -221,17 +226,29 @@ export async function verifyRevertedStack(
       try {
         notAsSent = r.differsFromSent(outcome.awsProperties);
       } catch {
-        // Do not print the error text: the bags the canonicalizer read hold resolved secrets.
         introducedPaths.delete(r);
-        reportUnverified(r, 'comparing the re-read with the value sent failed');
-        continue;
+        // A resent removal is judged against the baseline alone, so its difference stands.
+        const removalDiffers = outcome.changes.some((c) =>
+          r.resentRemovals?.some((key) => overlaps(c.path, key))
+        );
+        if (!removalDiffers) {
+          // Do not print the error text: the bags the canonicalizer read hold resolved secrets.
+          reportUnverified(r, 'comparing the re-read with the value sent failed');
+          continue;
+        }
+        notAsSent = [];
       }
       const differing = outcome.changes
         .map((c) => c.path)
         .filter((p) => r.paths.some((target) => overlaps(p, target)))
-        // A withheld member can go out as the live value, which then reads back as sent.
+        // A withheld member can go out as the live value, which then reads back as sent. A removal
+        // that landed reads back as sent too, even where the baseline holds another value.
         .filter((p) =>
-          [...notAsSent, ...(r.withheld ?? []).map((w) => w.path)].some((q) => overlaps(p, q))
+          [
+            ...notAsSent,
+            ...(r.resentRemovals ?? []),
+            ...(r.withheld ?? []).map((w) => w.path),
+          ].some((q) => overlaps(p, q))
         );
       if (differing.length === 0) {
         if (introduced.length > 0) next.push(r);
@@ -247,8 +264,22 @@ export async function verifyRevertedStack(
   }
   pending = pending.filter((r) => stillDiffering.has(r));
   let notApplied = 0;
+  let removalLeft = 0;
   for (const r of pending) {
-    const differing = stillDiffering.get(r) ?? [];
+    const all = stillDiffering.get(r) ?? [];
+    const left = (r.resentRemovals ?? []).filter(
+      (key) => all.some((p) => overlaps(p, key)) && !r.withheld?.some((w) => overlaps(w.path, key))
+    );
+    if (left.length > 0) {
+      logger.error(
+        safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): ${resentRemovalLeftReason(left)}`
+      );
+    }
+    const differing = all.filter((p) => !left.some((key) => overlaps(p, key)));
+    if (differing.length === 0) {
+      removalLeft++;
+      continue;
+    }
     const paths = differing.join(', ');
     const withheld = (r.withheld ?? []).filter((w) => differing.some((p) => overlaps(p, w.path)));
     if (withheld.length > 0 && differing.every((p) => withheld.some((w) => overlaps(p, w.path)))) {
@@ -285,5 +316,6 @@ export async function verifyRevertedStack(
     withheld: withheldCount,
     unverified,
     introduced: introducedPaths.size,
+    ...(removalLeft > 0 && { removalLeft }),
   };
 }
