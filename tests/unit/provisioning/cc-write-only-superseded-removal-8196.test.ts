@@ -556,6 +556,8 @@ describe('the alternative population (#8196)', () => {
     ['AWS::ApiGateway::RestApi', 'BodyS3Location', 'Body'],
     ['AWS::ApiGatewayV2::Api', 'Body', 'BodyS3Location'],
     ['AWS::ApiGatewayV2::Api', 'BodyS3Location', 'Body'],
+    ['AWS::KinesisFirehose::DeliveryStream', 'S3DestinationConfiguration', 'ExtendedS3DestinationConfiguration'],
+    ['AWS::KinesisFirehose::DeliveryStream', 'ExtendedS3DestinationConfiguration', 'S3DestinationConfiguration'],
     ['AWS::StepFunctions::StateMachine', 'Definition', 'DefinitionString'],
     ['AWS::StepFunctions::StateMachine', 'DefinitionS3Location', 'DefinitionString'],
     ['AWS::AppSync::ChannelNamespace', 'CodeS3Location', 'CodeHandlers'],

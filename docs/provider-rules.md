@@ -2008,7 +2008,9 @@ cdkd allows a SUPERSEDED removal (#8196) when the documented alternative
 `src/provisioning/cc-write-only-alternatives.ts`) is sent by the same update with
 a new value, every other member of the group being write-only (or a
 read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
-sibling carries the whole definition to the handler; a bare removal, one
+sibling carries the whole definition to the handler. The read-back spelling of a
+`cc-read-back-exclusive-keys.ts` pair supersedes each write-only one the same way,
+with no group needed (#9856). A bare removal, one
 beside an unchanged sibling, or one whose sibling is an `Fn::If` /
 `Fn::FindInMap` that may resolve to `AWS::NoValue`, still needs its own removal
 verdict. The rollback keep judges a revert the same way, so it never sends both definitions.

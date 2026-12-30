@@ -419,7 +419,7 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
       DeliveryStreamType: 'DirectPut'
     },
     cause: 'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
-    next: 'keep S3DestinationConfiguration declared with the intended bucket and role'
+    next: 'keep S3DestinationConfiguration declared with the intended bucket and role, or declare ExtendedS3DestinationConfiguration in its place'
   },
   {
     type: 'AWS::KinesisFirehose::DeliveryStream',

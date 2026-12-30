@@ -92,6 +92,12 @@ const MEASURED_IN_9373 = {
   evidence: '#9373',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
+const MEASURED_IN_9856 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-31',
+  evidence: '#9856',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
 const MEASURED_IN_8310 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-15',
@@ -135,7 +141,7 @@ const MAPPING_TEMPLATES = {
   ),
 } as const;
 
-/** cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047, #8310 and #9373) */
+/** cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047, #8310, #9373 and #9856) */
 export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
@@ -456,6 +462,15 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     },
   ],
   ['AWS::ServiceCatalog::Portfolio', { AcceptLanguage: MEASURED }],
+  ['AWS::ServiceCatalog::ServiceAction', { AcceptLanguage: MEASURED_IN_9856 }],
+  [
+    'AWS::Amplify::App',
+    { AutoBranchCreationConfig: MEASURED_IN_9856, BasicAuthConfig: MEASURED_IN_9856 },
+  ],
+  ['AWS::Amplify::Branch', { BasicAuthConfig: MEASURED_IN_9856 }],
+  ['AWS::CloudFormation::StackSet', { OperationPreferences: MEASURED_IN_9856 }],
+  ['AWS::Cognito::ManagedLoginBranding', { ReturnMergedResources: MEASURED_IN_9856 }],
+  ['AWS::Location::APIKey', { ForceUpdate: MEASURED_IN_9856, NoExpiry: MEASURED_IN_9856 }],
   ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
   ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
   [

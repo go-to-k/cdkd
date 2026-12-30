@@ -1,0 +1,171 @@
+/**
+ * go-to-k/cdkd#9856: the write-only removal guard (#8081) refused removals
+ * CloudFormation completes, because nobody had measured them.
+ *
+ * The class half: AWS refuses the two spellings of a read-back-exclusive pair
+ * (`CC_READ_BACK_EXCLUSIVE_KEYS`) together, so moving from the write-only
+ * spelling to the read-back one must never be refused, nor may undoing that move
+ * send both. Generated over that table, so an added pair is covered.
+ */
+import { describe, expect, it } from 'vite-plus/test';
+import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-write-only-removals.js';
+import { CC_READ_BACK_EXCLUSIVE_KEYS } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+
+type Bag = Record<string, unknown>;
+
+/** The properties the guard refuses for an update from `recorded` to `desired`. */
+function refused(type: string, recorded: Bag, desired: Bag): string[] {
+  const change = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: type,
+    currentProperties: recorded,
+    desiredProperties: desired,
+    propertyChanges: [...new Set([...Object.keys(recorded), ...Object.keys(desired)])]
+      .filter((path) => recorded[path] !== desired[path])
+      .map((path) => ({
+        path,
+        oldValue: recorded[path],
+        newValue: desired[path],
+        requiresReplacement: false,
+      })),
+  } as ResourceChange;
+  const record = {
+    physicalId: 'p',
+    resourceType: type,
+    provisionedBy: 'cc-api',
+    properties: recorded,
+    attributes: {},
+    dependencies: [],
+  } as ResourceState;
+  return findCcWriteOnlyRemovalRefusals({
+    changes: new Map([['R', change]]),
+    stateResources: { R: record },
+    routesToCloudControl: () => true,
+  }).map((row) => row.property);
+}
+
+const ALIAS = 'AWS::StepFunctions::StateMachineAlias';
+const BUS = 'AWS::Events::EventBusPolicy';
+const STREAM = 'AWS::KinesisFirehose::DeliveryStream';
+const V1 = 'arn:aws:states:us-east-1:123456789012:stateMachine:s:1';
+const GRADUAL = { StateMachineVersionArn: V1, Type: 'ALL_AT_ONCE' };
+const FIXED = [{ StateMachineVersionArn: V1, Weight: 100 }];
+
+describe('removals CloudFormation completes (go-to-k/cdkd#9856)', () => {
+  it.each([
+    ['AWS::Amplify::App', ['AutoBranchCreationConfig', 'BasicAuthConfig']],
+    ['AWS::Amplify::Branch', ['BasicAuthConfig']],
+    ['AWS::CloudFormation::StackSet', ['OperationPreferences']],
+    ['AWS::Cognito::ManagedLoginBranding', ['ReturnMergedResources']],
+    ['AWS::Location::APIKey', ['ForceUpdate', 'NoExpiry']],
+    ['AWS::ServiceCatalog::ServiceAction', ['AcceptLanguage']],
+  ])('%s: lets %j go, together and one at a time', (type, properties) => {
+    const recorded = { Name: 'n', ...Object.fromEntries(properties.map((p) => [p, { k: 'v' }])) };
+    expect(refused(type, recorded, { Name: 'n' })).toEqual([]);
+    for (const property of properties) {
+      const { [property]: _dropped, ...desired } = recorded as Bag;
+      expect(refused(type, recorded, desired), property).toEqual([]);
+    }
+  });
+
+  it('keeps refusing the unmeasured neighbours', () => {
+    expect(refused('AWS::Amplify::App', { Name: 'n', OauthToken: 't' }, { Name: 'n' })).toEqual([
+      'OauthToken',
+    ]);
+    expect(refused('AWS::CloudFormation::StackSet', { CallAs: 'DELEGATED_ADMIN' }, {})).toEqual([
+      'CallAs',
+    ]);
+  });
+
+  it('lets an alias go from a gradual deployment to a fixed version, a new one included', () => {
+    const recorded = { Name: 'live', DeploymentPreference: GRADUAL };
+    expect(refused(ALIAS, recorded, { Name: 'live', RoutingConfiguration: FIXED })).toEqual([]);
+    const unresolved = [{ StateMachineVersionArn: { Ref: 'V2' }, Weight: 100 }];
+    expect(refused(ALIAS, recorded, { Name: 'live', RoutingConfiguration: unresolved })).toEqual([]);
+    expect(refused(ALIAS, recorded, { Name: 'live' })).toEqual(['DeploymentPreference']);
+  });
+
+  it('a revert to the fixed version does not send the gradual deployment beside it', () => {
+    const forward = { Name: 'live', DeploymentPreference: GRADUAL };
+    const kept = (restored: Bag) => {
+      const { keep, secret } = classifyCcRemovals(ALIAS, restored, forward, undefined, [], true);
+      return [...keep, ...secret];
+    };
+    expect(kept({ Name: 'live', RoutingConfiguration: FIXED })).toEqual([]);
+    expect(kept({ Name: 'live' })).toContain('DeploymentPreference');
+  });
+
+  it('lets a bus policy move from its short form to a Statement, and only then', () => {
+    const short = { Action: 'events:PutEvents', Principal: '*', Condition: { Key: 'k' } };
+    const Statement = { Effect: 'Allow' };
+    expect(refused(BUS, short, { Statement })).toEqual([]);
+    // Another short-form key changing beside it carries no condition: still refused.
+    const { Condition: _c, ...unconditional } = short;
+    expect(refused(BUS, short, { ...unconditional, Action: 'events:*' })).toEqual(['Condition']);
+    expect(refused(BUS, { ...short, Statement }, { ...unconditional, Statement })).toEqual([
+      'Condition',
+    ]);
+  });
+
+  it('lets a stream move between its two S3 spellings, and not lose its destination', () => {
+    const S3 = { S3DestinationConfiguration: { BufferingHints: 1 } };
+    const EXTENDED = { ExtendedS3DestinationConfiguration: { BufferingHints: 2 } };
+    expect(refused(STREAM, S3, EXTENDED)).toEqual([]);
+    expect(refused(STREAM, EXTENDED, S3)).toEqual([]);
+    expect(refused(STREAM, S3, {})).toEqual(['S3DestinationConfiguration']);
+  });
+});
+
+describe('every read-back-exclusive pair can move back to its read-back spelling', () => {
+  const moves = Object.entries(CC_READ_BACK_EXCLUSIVE_KEYS).flatMap(([type, pairs]) => {
+    const writeOnly = new Set((WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((path) => path[0]!));
+    return pairs.flatMap(({ readBack, writtenAs }) =>
+      writtenAs.filter((key) => writeOnly.has(key)).map((key) => [type, key, readBack] as const)
+    );
+  });
+
+  it('reads the table', () => {
+    expect(moves.length).toBeGreaterThanOrEqual(8);
+    expect(moves).toContainEqual([ALIAS, 'DeploymentPreference', 'RoutingConfiguration']);
+  });
+
+  it('refuses none', () => {
+    const wrong = moves
+      .filter(([type, from, to]) => refused(type, { [from]: 'v' }, { [to]: 'w' }).length > 0)
+      .map((move) => move.join(' '));
+    expect(wrong).toEqual([]);
+  });
+
+  it('refuses a move whose read-back spelling is absent or unchanged', () => {
+    // Measured rows that let the removal through on their own.
+    const kept = new Set([
+      'AWS::DocDB::DBCluster RotateMasterUserPassword MasterUserSecretKmsKeyId',
+      'AWS::AppSync::FunctionConfiguration CodeS3Location Code',
+    ]);
+    const wrong = moves
+      .filter((move) => !kept.has(move.join(' ')))
+      .filter(
+        ([type, from, to]) =>
+          refused(type, { [from]: 'v' }, {}).length === 0 ||
+          refused(type, { [from]: 'v', [to]: 'w' }, { [to]: 'w' }).length === 0
+      )
+      .map((move) => move.join(' '));
+    expect(wrong).toEqual([]);
+  });
+
+  it('undoing a move sends one spelling', () => {
+    const wrong = moves
+      .filter(([type, from, to]) => {
+        // A bus policy's short form is only whole with its Action.
+        const restored = { ...(type === BUS && { Action: 'a' }), [from]: 'v' };
+        const { keep, secret } = classifyCcRemovals(type, restored, { [to]: 'w' }, undefined, [], true);
+        return [...keep, ...secret].includes(to);
+      })
+      .map((move) => move.join(' '));
+    expect(wrong).toEqual([]);
+  });
+});
