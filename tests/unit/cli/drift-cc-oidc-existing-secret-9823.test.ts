@@ -162,8 +162,8 @@ async function runDrift(flags: string[]): Promise<number> {
     const cmd = createDriftCommand();
     cmd.exitOverride();
     await cmd.parseAsync(['TestStack', ...flags], { from: 'user' });
-  } catch {
-    // The command exits through the stubbed `process.exit`.
+  } catch (error) {
+    if ((error as Error).message !== '__exit__') throw error;
   } finally {
     write.mockRestore();
   }
@@ -215,11 +215,13 @@ describe.each(DECLARED)('a listener rule declaring %s', (_name, declared) => {
     it('reports a change of another member, and --revert keeps the secret usable', async () => {
       provider.readCurrentState.mockResolvedValue(read({ ClientId: 'changed' }));
       expect(await runDrift([])).toBe(1);
-      await runDrift(['--revert', '--yes']);
+      expect(await runDrift(['--revert', '--yes'])).toBe(0);
       expect(provider.update).toHaveBeenCalledTimes(1);
       const sent = oidcOf(provider.update.mock.calls[0]![3] as Bag);
       expect(sent['ClientId']).toBe('probe');
       expect(sent['ClientSecret']).toBe(declared['ClientSecret']);
+      // The template leaves SessionTimeout out: the action was paired, not replaced by its own.
+      expect(sent['SessionTimeout']).toBe(604800);
       if (declared['UseExistingClientSecret'] !== undefined) {
         expect(sent['UseExistingClientSecret']).toBe(declared['UseExistingClientSecret']);
       }

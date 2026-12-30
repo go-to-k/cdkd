@@ -157,7 +157,7 @@ sweep_stale_certificates
 OIDC_TMP=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_TMP}/key.pem" -out "${OIDC_TMP}/cert.pem" \
   -days 2 -subj /CN=cdkd-integ-oidc.example.com 2>/dev/null
-OIDC_CERT="${OIDC_CERT_PREFIX}$(date +%s)-$$"
+OIDC_CERT="${OIDC_CERT_PREFIX}$(date +%s)-$$-${RANDOM}"
 CDKD_TEST_OIDC_CERT_ARN=$(aws iam upload-server-certificate --server-certificate-name "${OIDC_CERT}" \
   --certificate-body "file://${OIDC_TMP}/cert.pem" --private-key "file://${OIDC_TMP}/key.pem" \
   --query ServerCertificateMetadata.Arn --output text)
@@ -472,7 +472,12 @@ deploy_phase true || { echo "FAIL: the deploy without a client secret failed (#9
   || { echo "FAIL: the OIDC listener's scope did not change (#9822)" >&2; exit 1; }
 UNSETTLED=$(state_json | jq -c --arg l "${OIDC_ID}" --arg r "${OIDC_RULE_ID}" '[.resources[$l, $r].unsettledProperties // [] | .[]]') || exit 1
 [ "${UNSETTLED}" = "[]" ] || { echo "FAIL: the deploy left OIDC actions unsettled (#9823): ${UNSETTLED}" >&2; exit 1; }
-[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift nobody made after the secret was kept (#9823): $(drifted_ids)" >&2; exit 1; }
+KEEP_DRIFT_RC=0
+KEEP_DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || KEEP_DRIFT_RC=$?
+[ "${KEEP_DRIFT_RC}" = 0 ] || { echo "FAIL: drift nobody made after the secret was kept (#9823): ${KEEP_DRIFT}" >&2; exit 1; }
+jq -e --arg stack "${STACK}" --arg l "${OIDC_ID}" --arg r "${OIDC_RULE_ID}" '
+  [.[] | select(.stack == $stack)] | length == 1 and ([.[0].clean[].logicalId] | index($l) != null and index($r) != null)
+' <<<"${KEEP_DRIFT}" >/dev/null || { echo "FAIL: drift did not compare both OIDC actions clean: ${KEEP_DRIFT}" >&2; exit 1; }
 KEEP_LOG=$(deploy_phase true 2>&1) || { echo "FAIL: the unchanged deploy failed: ${KEEP_LOG}" >&2; exit 1; }
 grep -qF "No changes detected" <<<"${KEEP_LOG}" || { echo "FAIL: an unchanged deploy sent an update again (#9823): ${KEEP_LOG}" >&2; exit 1; }
 echo "    OK: both kept the stored secret; drift is clean, and an unchanged deploy sends nothing"
@@ -501,9 +506,10 @@ cc_read() {
 }
 LIVE_TYPES=$(cc_read "${OIDC_ARN}" | jq -c '[.DefaultActions[].Type]') || exit 1
 LIVE_TGS=$(cc_read "${WGT_ARN}" | jq -c '[.DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn]') || exit 1
-rewrite_state --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
+rewrite_state --arg id "${OIDC_ID}" --arg s "${OIDC_SECRET}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
   del(.resources[$id].observedProperties) | del(.resources[$wgt].observedProperties)
   | .resources[$id].provisionedBy = "cc-api" | .resources[$wgt].provisionedBy = "cc-api"
+  | (.resources[$id].properties.DefaultActions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig.ClientSecret) = $s
   | .resources[$id].properties.DefaultActions |= (sort_by(.Type as $t | $types | index($t)) | reverse)
   | .resources[$wgt].properties.DefaultActions[0].ForwardConfig.TargetGroups |=
       (sort_by(.TargetGroupArn as $a | $tgs | index($a)) | reverse)' || exit 1

@@ -31,7 +31,11 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
-import { keepingStoredOidcSecret, refuseSecretlessOidc } from './oidc-secret.js';
+import {
+  keepingStoredOidcSecret,
+  refuseSecretlessOidc,
+  storedOidcSecretIsFor,
+} from './oidc-secret.js';
 import {
   getPriorAttempts,
   markRefusedBeforeApplying,
@@ -414,7 +418,10 @@ export async function updateListener(
   try {
     const defaultActions = this.convertActions(
       (properties['DefaultActions'] as Array<Record<string, unknown>> | undefined)?.map((action) =>
-        keepingStoredOidcSecret(action)
+        (context?.replayingState === true || fromReadback) &&
+        !storedOidcSecretIsFor(action, previousProperties['DefaultActions'])
+          ? action
+          : keepingStoredOidcSecret(action)
       )
     );
     const certificates = this.convertCertificates(

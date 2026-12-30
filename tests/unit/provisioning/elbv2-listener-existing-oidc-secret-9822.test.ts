@@ -84,13 +84,27 @@ describe('an update of a listener with an OIDC action', () => {
           mockSend.mockClear();
           const desired = listener({ ...form, Scope: 'openid email' });
           await new ELBv2Provider().update('L', LISTENER_ARN, LISTENER, desired, listener(previous), context);
-          expect(sentOidc()['UseExistingClientSecret']).toBe(flag);
+          // A rollback of an update that set a secret cannot give back the one before it.
+          const lost = route !== 'a deploy' && 'ClientSecret' in previous;
+          const kept = Object.keys(form).length > 0 || !lost;
+          expect(sentOidc()['UseExistingClientSecret']).toBe(kept ? flag : undefined);
           expect(sentOidc()['ClientSecret']).toBe(form['ClientSecret']);
           expect(sentOidc()['Scope']).toBe('openid email');
         }
       });
     }
   }
+
+  it.each([{ ClientId: 'other' }, { Issuer: 'https://other.example.com' }])(
+    'keeps the stored secret of another client (%j) on a deploy only',
+    async (other) => {
+      for (const [route, context] of routes) {
+        mockSend.mockClear();
+        await new ELBv2Provider().update('L', LISTENER_ARN, LISTENER, listener({}), listener(other), context);
+        expect(sentOidc()['UseExistingClientSecret'], route).toBe(route === 'a deploy' ? true : undefined);
+      }
+    }
+  );
 
   it('leaves the desired properties as declared', async () => {
     const desired = listener({});
