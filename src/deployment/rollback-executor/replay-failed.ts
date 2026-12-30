@@ -1,5 +1,5 @@
 import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
-import { withRevertedOutputs } from '../masked-property-fingerprints/spelled-references.js';
+import { markRevertedOutputs } from './reverted-outputs.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
@@ -809,10 +809,7 @@ export async function replayFailedOperationsUnbound(
                 await withRefreshedObservedBaseline(
                   withRegeneratedVersions(
                     recordAfterRollbackUpdate(
-                      withRevertedOutputs(
-                        restoredOnUpdatedId(prev, current),
-                        ctx.sentReferences?.(op.logicalId)
-                      ),
+                      markRevertedOutputs(ctx, op.logicalId, restoredOnUpdatedId(prev, current)),
                       revertFailedResult,
                       warnIdentity,
                       { held: op.previousState!, sent: desiredProps }

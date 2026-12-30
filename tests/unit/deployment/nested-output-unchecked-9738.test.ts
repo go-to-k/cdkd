@@ -526,6 +526,76 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     });
   });
 
+  it.each([
+    ['another resource fails', 1],
+    ['the reader itself fails', 1],
+    ['another resource fails', 2],
+  ])('text around an output given to a nested stack is put back after a rollback: %s, %i down', async (how, levels) => {
+    const w = new World();
+    const templateOf = (lead: string, broken = false): Bag => {
+      const P = { P: { Type: 'String', NoEcho: true } };
+      const producer = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { Ref: 'P' } } },
+      };
+      const taker = { Parameters: P, Resources: { L: holding({ B: { 'Fn::Sub': `${lead}-${'${P}'}` } }) } };
+      const middle = { Parameters: P, Resources: { M: w.nested(taker, { P: { Ref: 'P' } }) } };
+      return {
+        Resources: {
+          C: w.nested(producer, { P: 'literal-secret' }),
+          N: w.nested(levels === 1 ? taker : middle, { P: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['N'] } }),
+        },
+      };
+    };
+    const own = how === 'the reader itself fails';
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    if (own) w.acceptedThenFailing.add('L');
+    else w.failing.add('Z');
+    expect(await w.deploy(templateOf('two', !own), recorded())).toBeInstanceOf(Error);
+    const sent: number[] = [];
+    for (const _ of [1, 2, 3]) {
+      expect(await w.deploy(templateOf('one'))).toBeUndefined();
+      expect(w.live.get('L')).toEqual({ Environment: { Variables: { B: 'one-literal-secret' } } });
+      sent.push(w.sent.length);
+    }
+    expect(sent).toEqual([1, 0, 0]);
+  });
+
+  it('text around an output that only a handler gives, given to a nested stack, stops no later deploy', async () => {
+    const w = new World();
+    const templateOf = (lead: string, broken = false): Bag => {
+      const producer = {
+        Resources: { Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: lead } } },
+        Outputs: { Out: { Value: { 'Fn::GetAtt': ['Source', 'Secret'] } } },
+      };
+      const taker = {
+        Parameters: { P: { Type: 'String', NoEcho: true } },
+        Resources: { L: holding({ B: { 'Fn::Sub': `${lead}-${'${P}'}` } }) },
+      };
+      return {
+        Resources: {
+          C: w.nested(producer),
+          N: w.nested(taker, { P: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }),
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['N'] } }),
+        },
+      };
+    };
+    answering(w, 'answer-one');
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    answering(w, 'answer-two');
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf('two', true), recorded())).toBeInstanceOf(Error);
+    for (const _ of [1, 2, 3]) {
+      expect(await w.deploy(templateOf('one'))).toBeUndefined();
+      expect(JSON.stringify(w.sent)).not.toContain('***');
+    }
+    answering(w, 'answer-three');
+    expect(await w.deploy(templateOf('three'))).toBeUndefined();
+    expect(w.live.get('L')).toEqual({ Environment: { Variables: { B: 'three-answer-three' } } });
+  });
+
   it.each(['deploy', 'cdkd rollback'])('a nested reader of its own secret is not run again after a rollback by %s', async (by) => {
     const w = new World();
     const templateOf = (memory: number, broken = false): Bag => {

@@ -131,18 +131,21 @@ const REVERTED = 'reverted';
 /**
  * `restored` for a resource whose rollback could not put back a property held as `***`: the next
  * deploy sends it where a nested stack gives its value again. `sent` is what the update taken back
- * was sent, by property; without it any such property may have moved.
+ * was sent, by property; without it any such property may have moved. `sentInputs`, for a nested
+ * stack: the parent's row shows nothing of a property that names no reference.
  */
 export function withRevertedOutputs(
   restored: ResourceState,
-  sent: ReadonlyMap<string, string> | undefined
+  sent: ReadonlyMap<string, string> | undefined,
+  sentInputs?: ReadonlyMap<string, string>
 ): ResourceState {
   const before = maskedPropertySpelledFingerprintsOf(restored);
   const inputs = maskedPropertyInputFingerprintsOf(restored);
   const entries = Object.entries(restored.properties ?? {}).flatMap(([key, value]) => {
     const input = inputs.get(key);
     if (!mentionsMask(value) || input === undefined) return [];
-    if (sent !== undefined && sent.get(key) === before.get(key)) return [];
+    const inputMoved = !before.has(key) && (sentInputs?.get(key) ?? input) !== input;
+    if (sent !== undefined && sent.get(key) === before.get(key) && !inputMoved) return [];
     const digests = [...new Set([...digestsOf(before.get(key)), REVERTED])].join(',');
     return [
       [key, `${SPELLED_FINGERPRINT_PREFIX}${digests}${TEXT_HALF_SEPARATOR}${input}`] as const,

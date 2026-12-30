@@ -20,7 +20,11 @@ export async function settleHeldNestedOutputs(
   for (const key of Object.keys(resolvedProps)) {
     const fresh = settled.has(key) ? [] : otherFreshAt(key);
     if (fresh.length === 0) continue;
-    const unmoved = attributeReads(desiredProps[key], conditions).every(([id]) => {
+    const reads = attributeReads(desiredProps[key], conditions);
+    if (!reads.some(([id]) => template.Resources?.[id]?.Type === NESTED_STACK_RESOURCE_TYPE)) {
+      continue;
+    }
+    const unmoved = reads.every(([id]) => {
       const read = template.Resources?.[id];
       return (
         read === undefined ||

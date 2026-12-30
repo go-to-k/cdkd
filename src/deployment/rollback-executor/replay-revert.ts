@@ -1,8 +1,5 @@
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
-import {
-  maskedPropertySpelledFingerprintsOf,
-  withRevertedOutputs,
-} from '../masked-property-fingerprints/spelled-references.js';
+import { markRevertedOutputs } from './reverted-outputs.js';
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
@@ -730,10 +727,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(
-      withRevertedOutputs(
-        keepingCommandMark(current, restoreBase),
-        ctx.sentReferences?.(op.logicalId) ?? maskedPropertySpelledFingerprintsOf(current)
-      ),
+      markRevertedOutputs(ctx, op.logicalId, keepingCommandMark(current, restoreBase), current),
       revertResult,
       identityWarner(logger, mask, op),
       { held: heldRecordOf(op) ?? previousState, sent: desiredProps }

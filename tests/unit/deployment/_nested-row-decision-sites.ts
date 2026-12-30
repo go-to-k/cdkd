@@ -171,6 +171,12 @@ export const SITES: Site[] = [
   },
   {
     role: 'consumer',
+    files: ['src/deployment/deploy-engine/update/held-nested-outputs.ts'],
+    anchor: 'export async function settleHeldNestedOutputs(',
+    why: 'a reader whose child outputs AWS already holds is not sent them again',
+  },
+  {
+    role: 'consumer',
     files: ['src/cli/commands/diff-recursive/moved-outputs.ts'],
     anchor: 'const suppliedByDeploy =',
     why: 'asks whether the deploy gives the value an output of the child is made of',

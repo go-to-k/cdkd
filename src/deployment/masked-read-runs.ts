@@ -66,6 +66,11 @@ export async function runStacksForMaskedReads(
   const pending: unknown[] = [];
   const added = new Set<string>();
   for (const change of changes.values()) await sendReverted(change, changes, scope, given);
+  const masked = Object.values(resources).some(
+    ({ resourceType, attributes }) =>
+      resourceType === NESTED_STACK_RESOURCE_TYPE && holdsMaskLeaf(attributes)
+  );
+  if (!masked) return [];
   const { moves, spread } = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
