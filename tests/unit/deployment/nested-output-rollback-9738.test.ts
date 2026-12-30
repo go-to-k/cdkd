@@ -4,12 +4,12 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
 
 const SECRET = 'QZXWfirst9738';
-const service = (name: string, text: unknown, more: Json = {}, beside: unknown = 'b'): Json => ({
+const service = (name: string, text: unknown, more: Json = {}, beside: unknown[] = ['b']): Json => ({
   Type: SERVICE,
   Properties: {
     ServiceName: name,
     Password: text,
-    SourceConfiguration: { Variables: [{ Name: 'a', Value: beside }] },
+    SourceConfiguration: { Variables: beside.map((Value, at) => ({ Name: `v${at}`, Value })) },
   },
   ...more,
 });
@@ -30,6 +30,8 @@ interface Case {
   given?: Json;
   /** What another property of the reader holds. */
   beside?: unknown;
+  /** Its list holds a secret, too. */
+  alsoSecret?: true;
   putBack: boolean;
   /** The reader is planned already, so a deploy without the other stack is refused. */
   refused?: true;
@@ -56,6 +58,13 @@ const CASES: Record<string, Case> = {
     beside: { 'Fn::ImportValue': 'public-key' },
     putBack: true,
   },
+  'a parameter, in one property with a public value of another stack and a secret': {
+    read: { Ref: 'Given' },
+    given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
+    beside: { 'Fn::ImportValue': 'public-key' },
+    alsoSecret: true,
+    putBack: true,
+  },
   'a parameter, beside a masked value of another stack': {
     read: { Ref: 'Given' },
     given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
@@ -68,7 +77,7 @@ const CASES: Record<string, Case> = {
 let world: TwinWorld;
 afterEach(() => world.dispose());
 
-function publish({ read, given, beside }: Case, text: unknown, attempt: number): void {
+function publish({ read, given, beside, alsoSecret }: Case, text: unknown, attempt: number): void {
   const files: Record<string, Json> = {};
   const nested = (template: Json, Parameters: Json = {}): Json => {
     const file = `${createHash('sha256').update(JSON.stringify(template)).digest('hex')}.json`;
@@ -83,7 +92,7 @@ function publish({ read, given, beside }: Case, text: unknown, attempt: number):
   const reader = {
     ...(given && { Parameters: { Given: { Type: 'String', NoEcho: true } } }),
     Conditions: { Always: { 'Fn::Equals': ['a', 'a'] } },
-    Resources: { L: service('inner', value, {}, beside) },
+    Resources: { L: service('inner', value, {}, [beside ?? 'b', ...(alsoSecret ? [read] : [])]) },
   };
   const R = {
     Resources: {

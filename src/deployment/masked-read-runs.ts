@@ -200,13 +200,15 @@ async function sendReverted(
   const taken = Object.fromEntries(
     Object.entries(declared).map(([key, value]) => [key, withoutOtherBranches(value, conditions)])
   );
-  const maskedElsewhere = Object.entries(taken).some(
-    ([key, value]) => readsAcrossStacks(value) && holdsMaskLeaf(record?.properties[key])
+  const maskedElsewhere = Object.entries(taken).some(([key, value]) =>
+    readsMaskAcrossStacks(value, record?.properties[key])
   );
   const reads = maskedReads(taken, scope.resources, conditions);
-  let given = true;
+  const lacking: string[] = [];
   for (const [row, attribute] of maskedElsewhere ? [] : reads) {
-    given &&= await runGives(row, attribute, { ...scope, everyBranch: true }, conditions);
+    if (!(await runGives(row, attribute, { ...scope, everyBranch: true }, conditions))) {
+      lacking.push(`${row}.${attribute}`);
+    }
   }
   // A producer that this deploy changes can still give it.
   const settled = reads.every(([row]) => changes.get(row)?.changeType === 'NO_CHANGE');
@@ -220,8 +222,10 @@ async function sendReverted(
       }
       continue;
     }
-    if (!given) {
-      if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path));
+    if (lacking.length > 0) {
+      const own = maskedReads(taken[path], scope.resources, conditions).map((r) => r.join('.'));
+      const other = lacking.some((read) => own.includes(read)) ? undefined : lacking[0];
+      if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path, other));
       continue;
     }
     const value = record?.properties[path];
@@ -325,6 +329,24 @@ function withoutOtherBranches(node: unknown, known: Conditions): unknown {
   );
 }
 
+/** Whether `node` reads another stack at a place that `recorded` holds masked. */
+function readsMaskAcrossStacks(node: unknown, recorded: unknown): boolean {
+  if (!readsAcrossStacks(node) || !holdsMaskLeaf(recorded)) return false;
+  if (Array.isArray(node) && Array.isArray(recorded) && node.length === recorded.length) {
+    return node.some((item, at) => readsMaskAcrossStacks(item, recorded[at]));
+  }
+  const keys = Object.keys(node as object);
+  if (Array.isArray(node) || keys.some((key) => key === 'Ref' || key.startsWith('Fn::'))) {
+    return true;
+  }
+  return keys.some((key) =>
+    readsMaskAcrossStacks(
+      (node as Record<string, unknown>)[key],
+      (recorded as Record<string, unknown> | undefined)?.[key]
+    )
+  );
+}
+
 /** Each resource and attribute that `node` reads and state holds as `***`. */
 function maskedReads(
   node: unknown,
@@ -339,7 +361,11 @@ function maskedReads(
   });
 }
 
-export function unsendableNote(logicalId: string, path: string): string {
+/** `other`: a read of another property that keeps the resource from being sent. */
+export function unsendableNote(logicalId: string, path: string, other?: string): string {
+  if (other !== undefined) {
+    return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. It is not sent, because ${logicalId} also reads ${other}, which cdkd stores masked and nothing this deploy runs gives again. To send it, change the resource that ${other} comes from.`;
+  }
   return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. cdkd stores that value masked and nothing this deploy runs gives it again, so it is not sent. To send it, change the resource that the value comes from.`;
 }
 

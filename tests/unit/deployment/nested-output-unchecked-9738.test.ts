@@ -563,6 +563,40 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(sent).toEqual([1, 0, 0]);
   });
 
+  it('a value put back by no deploy names the other read that keeps it, once', async () => {
+    const w = new World();
+    const templateOf = (scheme: string, broken = false): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text(scheme) } },
+      };
+      const K = holding({ A: { 'Fn::GetAtt': ['Source', 'Secret'] } });
+      return {
+        Resources: {
+          C: w.nested(child, { P: 'literal-secret' }),
+          Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: scheme } },
+          K: { ...K, Properties: { ...(K['Properties'] as Bag), Description: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } } },
+          ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
+        },
+      };
+    };
+    answering(w, 'the-answer');
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf('pg', true), recorded())).toBeInstanceOf(Error);
+    const notes: string[][] = [];
+    for (const _ of [1, 2]) {
+      expect(await w.deploy(templateOf('db'))).toBeUndefined();
+      expect(w.sent).toEqual([]);
+      notes.push(logged.warn.filter((line) => line.includes('may still hold')));
+    }
+    expect(notes[0]!.find((line) => line.startsWith('K: Description'))).toContain(
+      'because K also reads Source.Secret,'
+    );
+    expect(notes[1]).toEqual([]);
+  });
+
   it('its own secret beside an attribute that only a handler gives needs no nested stack to be left as it is', async () => {
     const w = new World();
     answering(w, 'answer-one');
