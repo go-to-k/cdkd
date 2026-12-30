@@ -425,6 +425,29 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect(managedWarnings()).toEqual([]);
   });
 
+  it('keeps the older segment, in the plan and the run, while state lists an orphan of the subscription', async () => {
+    const w = world({});
+    w.state.orphans = [
+      {
+        logicalId: 'Sub',
+        orphanedAt: 1,
+        state: {
+          physicalId: `arn:aws:sns:${REGION}:123456789012:hub:orphaned`,
+          resourceType: SUB,
+          properties: {},
+          attributes: {},
+          dependencies: ['Queue'],
+          provisionedBy: 'sdk',
+        },
+      },
+    ];
+    const { journal } = install(w);
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(lines('error')).toContainEqual(expect.stringContaining(REFUSED));
+    expect(lines('info')).toContainEqual(expect.stringContaining('Not rolling back this journal segment'));
+    expect(journal.segments.map((s) => s.timestamp)).toContain(1);
+  });
+
   it.each<[string, Options, string | undefined]>([
     ['when the second deploy replaced only the subscription', { subOnlySecond: true }, undefined],
     [

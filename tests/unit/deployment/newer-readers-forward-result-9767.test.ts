@@ -86,7 +86,62 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
   });
 
   it('leaves the old copy this segment takes back out of the other copies', () => {
-    expect(hit(forward(), [{ logicalId: 'Sub', state: { physicalId: 's-0' } }])).toBeUndefined();
+    expect(hit(forward(), [{ logicalId: 'Sub', state: subRec('s-0', 't-0') }])).toBeUndefined();
+    expect(hit(forward(), [{ logicalId: 'Sub', state: subRec('s-1', 't-1') }])).toBeUndefined();
+  });
+
+  // As a Lambda permission's statement id, shared by permissions on two functions.
+  it.each([
+    ['the record', subRec('s-1', 't-9')],
+    ['the old copy it takes back', subRec('s-0', 't-9')],
+    ['the old copy, of another type', { ...subRec('s-0', 't-0'), resourceType: TOPIC }],
+  ])('is a newer reader where a listed row names the id of %s for another resource', (_label, state) => {
+    expect(hit(forward(), [{ logicalId: 'Sub', state }])).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where an --orphan reader holds it back', () => {
+    const held = newerReaderHit({
+      operations: ops,
+      failedOperations: [],
+      stateResources: forward(),
+      newerIds: new Set(['Sub']),
+      orphanLogicalIds: new Set(),
+      moves: new Map(),
+      orphanedReaders: new Map([['Reader', new Set(['Sub'])]]),
+    });
+    expect(held).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where --orphan holds back its revert, as of a queue it also reads', () => {
+    const topicOp: CompletedOperation = {
+      logicalId: 'Topic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: 't-1',
+      properties: { TopicName: 't-1', DisplayName: 'new' },
+      previousState: rec('t-1'),
+    };
+    const subOp: CompletedOperation = {
+      logicalId: 'Sub',
+      changeType: 'UPDATE',
+      resourceType: SUB,
+      physicalId: 's-1',
+      properties: { TopicArn: 't-1', Endpoint: 'q-1' },
+      previousState: subRec('s-1', 't-1', { dependencies: ['Topic', 'Queue'] }),
+    };
+    const state = {
+      Topic: rec('t-1', { properties: { TopicName: 't-1', DisplayName: 'new' } }),
+      Queue: rec('q-1'),
+      Sub: subRec('s-1', 't-1', {
+        properties: { TopicArn: 't-1', Endpoint: 'q-1' },
+        dependencies: ['Topic', 'Queue'],
+      }),
+    };
+    expect(hit(state, [], [topicOp, subOp], { orphans: ['Queue'] })).toEqual({
+      reader: 'Sub',
+      target: 'Topic',
+    });
+    expect(hit(state, [], [topicOp, subOp])).toBeUndefined();
   });
 
   it.each<[string, () => Record<string, ResourceState>, ListedCopy[]?]>([
@@ -107,6 +162,11 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     ['state lists another copy of its id', forward, [{ logicalId: 'Sub', state: { physicalId: 's-2' } }]],
   ])('is a newer reader where %s', (_label, state, listed) => {
     expect(hit(state(), listed)).toEqual({ reader: 'Sub', target: 'Topic' });
+  });
+
+  it('is a newer reader where a listed row of its id names no copy', () => {
+    const created = [ops[0]!, { ...ops[1]!, changeType: 'CREATE', previousState: undefined } as CompletedOperation];
+    expect(hit(forward(), [{ logicalId: 'Sub', state: {} }], created)).toEqual({ reader: 'Sub', target: 'Topic' });
   });
 
   it('is a newer reader where this segment has no op on its id', () => {

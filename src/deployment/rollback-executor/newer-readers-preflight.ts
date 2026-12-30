@@ -88,7 +88,11 @@ const UNDOING: ReadonlySet<string> = new Set([
 /** A copy of a logical id state or the journal knows beside its record. */
 export interface ListedCopy {
   readonly logicalId: string;
-  readonly state: { readonly physicalId?: unknown };
+  readonly state: {
+    readonly physicalId?: unknown;
+    readonly resourceType?: unknown;
+    readonly properties?: unknown;
+  };
 }
 
 export interface NewerReaderHit {
@@ -152,7 +156,22 @@ export function newerReaderHit(args: {
     });
   // A record exactly as this segment's deploy left it, which this replay's own action undoes, reads
   // nothing a newer deploy made while no other copy of its id is live (#9767). A skip (as of a copy
-  // a newer op left in the record, held), a failed op, or a held copy proves nothing, as ids recur.
+  // a newer op left in the record, held), an act `--orphan` holds back, a failed op, or a held copy
+  // proves nothing, as ids recur; a copy is the same one only by id, type and properties.
+  const undoes = (op: CompletedOperation): boolean => {
+    const verdict = verdictOf(op);
+    if (!UNDOING.has(verdict)) return false;
+    return (
+      verdict !== 'revert' ||
+      !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep))
+    );
+  };
+  const same = (row: ListedCopy, rec: ResourceState | undefined): boolean =>
+    rec !== undefined &&
+    row.state.physicalId === rec.physicalId &&
+    row.state.resourceType === rec.resourceType &&
+    row.state.properties !== undefined &&
+    deepEqual(row.state.properties, rec.properties);
   const forwardResult = (id: string): boolean => {
     const record = stateResources[id];
     const pid = record?.physicalId;
@@ -164,6 +183,7 @@ export function newerReaderHit(args: {
       return false;
     }
     if (args.failedOperations.some((op) => op.logicalId === id)) return false;
+    if ([...(args.orphanedReaders?.values() ?? [])].some((held) => held.has(id))) return false;
     const ours = args.operations.filter(
       (op) =>
         op.logicalId === id &&
@@ -173,16 +193,18 @@ export function newerReaderHit(args: {
         deepEqual(record.properties, op.properties)
     );
     const run = operations.filter((op) => op.logicalId === id);
-    if (ours.length === 0 || run.length === 0 || !run.every((op) => UNDOING.has(verdictOf(op)))) {
+    if (ours.length === 0 || run.length === 0 || !run.every(undoes)) {
       return false;
     }
-    const taken = new Set<unknown>(ours.map((op) => op.previousState?.physicalId));
+    // The old copy the reversal takes back, never a held one.
+    const taken = ours.flatMap((op) => {
+      const old = op.previousState;
+      return typeof old?.physicalId === 'string' && view.heldCopy?.(id, old.physicalId) !== true
+        ? [old]
+        : [];
+    });
     return !(args.listedCopies ?? []).some(
-      (row) =>
-        row.logicalId === id &&
-        row.state.physicalId !== pid &&
-        (!taken.has(row.state.physicalId) ||
-          view.heldCopy?.(id, String(row.state.physicalId)) === true)
+      (row) => row.logicalId === id && !same(row, record) && !taken.some((old) => same(row, old))
     );
   };
   const acting = new Map<string, Exclude<Act, 'none'>>();
@@ -284,9 +306,9 @@ export function copiesBeside(
   /** The rows and orphans state lists, and the orphans this run made. */
   listed: readonly ListedCopy[] = []
 ): { leftLive: LeftLiveReaderCopy[]; listedCopies: ListedCopy[] } {
-  const row = (c: { logicalId: string; physicalId: string }): ListedCopy => ({
+  const row = (c: LeftLiveReaderCopy): ListedCopy => ({
     logicalId: c.logicalId,
-    state: { physicalId: c.physicalId },
+    state: { physicalId: c.physicalId, resourceType: c.resourceType },
   });
   const segments = journal?.segments ?? [];
   return {
