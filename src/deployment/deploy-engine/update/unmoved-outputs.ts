@@ -1,7 +1,9 @@
 import { readsAcrossStacks } from '../../../analyzer/read-provenance-promotion.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { DeployEngine } from '../../deploy-engine.js';
-import { provesSameReferences } from '../../masked-property-fingerprints.js';
+import { maskedInputSources } from '../resolver-context.js';
+import { conditionVerdict, provesSameReferences } from '../../masked-property-fingerprints.js';
 import { nestedChildStackName } from '../../nested-child-journal.js';
 import {
   attributeReads,
@@ -13,10 +15,13 @@ import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import { nestedRunSentNothing } from '../../secret-redaction/fresh-noecho.js';
 import { noEchoParametersReadBy } from '../../secret-redaction/noecho-leaves.js';
 
-const readsCondition = (node: unknown): boolean =>
-  node !== null &&
-  typeof node === 'object' &&
-  (Object.hasOwn(node, 'Fn::If') || Object.values(node).some(readsCondition));
+const conditionNames = (node: unknown): string[] =>
+  node === null || typeof node !== 'object'
+    ? []
+    : Object.entries(node).flatMap(([key, value]) => [
+        ...(key === 'Fn::If' && Array.isArray(value) ? [String(value[0])] : []),
+        ...conditionNames(value),
+      ]);
 
 /**
  * Whether the secrets a property reads come from nested stacks that ran and changed no resource, now or in an unfinished run before,
@@ -24,13 +29,17 @@ const readsCondition = (node: unknown): boolean =>
  * can have given a secret another value under the same reference.
  */
 export function readsOnlyUnmovedOutputs(
-  engine: Pick<DeployEngine, 'secretsRun' | 'noEchoRun' | 'replacementRun' | 'stackRegion'>,
+  engine: Pick<
+    DeployEngine,
+    'secretsRun' | 'noEchoRun' | 'replacementRun' | 'resolverContextDeps' | 'stackRegion'
+  >,
   read: {
     logicalId: string;
     key: string;
     /** The property as the template writes it. */
     expression: unknown;
     record: ResourceState;
+    template: CloudFormationTemplate;
     resources: Readonly<Record<string, ResourceState>>;
     stackName: string;
     conditions: Readonly<Record<string, boolean>> | undefined;
@@ -42,8 +51,17 @@ export function readsOnlyUnmovedOutputs(
   if (!provesSameReferences(read.record, read.key, spelled) || readsAcrossStacks(expression)) {
     return false;
   }
-  // The record does not tell which branch it was sent.
-  if (readsCondition(expression)) return false;
+  // The record does not tell which branch such a condition took when it was sent.
+  const inputs = maskedInputSources(
+    engine.resolverContextDeps(),
+    read.template,
+    resources as Record<string, ResourceState>,
+    read.conditions as Record<string, boolean> | undefined,
+    stackName
+  );
+  const hidden = (condition: string): boolean =>
+    inputs === undefined || typeof conditionVerdict(condition, inputs) !== 'boolean';
+  if (conditionNames(expression).some(hidden)) return false;
   const parameters = new Set([
     ...(read.noEchoParameters ?? []),
     ...engine.noEchoRun.passedSecretParameters,

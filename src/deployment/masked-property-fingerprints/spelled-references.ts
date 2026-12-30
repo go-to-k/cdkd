@@ -72,10 +72,16 @@ export async function spelledReferencesVerdict(
   const now = await textsOf(key, fingerprinter);
   if (now === undefined || digestsOf(now.entry).every(isUnnamed)) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
-  if (recorded === undefined) {
+  const sent = digestsOf(recorded).filter((digest) => digest !== REVERTED);
+  if (
+    sent.length < digestsOf(recorded).length &&
+    now.used.some(({ output }) => output !== undefined)
+  ) {
+    return 'moved';
+  }
+  if (sent.length === 0) {
     return now.used.some(({ changed }) => changed) ? 'moved' : 'unrecorded';
   }
-  const sent = digestsOf(recorded);
   const moved = now.used.some(({ digest, unnamed, output, changed }) => {
     if (sent.includes(digest)) return false;
     // An entry of an earlier cdkd has no digest for a nested stack's output.
@@ -99,13 +105,14 @@ export async function spelledReferencesVerdict(
 export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): boolean {
   const [one, other] = [a, b].map((record) => maskedPropertySpelledFingerprintsOf(record).get(key));
   if (one === undefined || other === undefined) return false;
-  const [mine, theirs] = [digestsOf(one), digestsOf(other)];
+  // Only the next deploy counts the mark: a resumed rollback would replay it every time.
+  const [mine, theirs] = [one, other].map((entry) =>
+    digestsOf(entry).filter((digest) => digest !== REVERTED)
+  ) as [string[], string[]];
   // An entry of an earlier cdkd has no digest for a nested stack's output.
   const outputMoved = mine.some((digest) => {
     const output = outputKeyOf(digest);
     if (output === undefined || theirs.includes(digest)) return false;
-    // Only the next deploy counts it: a resumed rollback would replay it every time.
-    if ([digest, ...theirs].includes(`${output}${REVERTED}`)) return false;
     return theirs.some((their) => their.startsWith(output));
   });
   const texts = (digests: string[], unnamed: boolean): string =>
@@ -124,33 +131,28 @@ export function spelledReferencesDiffer(a: unknown, b: unknown, key: string): bo
   );
 }
 
+/** Stands in an entry whose property a rollback left at the value of the deploy it took back. */
 const REVERTED = 'reverted';
 
 /**
  * `restored` for a resource whose rollback could not put back a property held as `***`: the next
- * deploy finds the output the property reads moved, and sends it.
+ * deploy sends it where it reads a nested stack's output. `current` is the record of what AWS
+ * holds, where the update did not fail.
  */
 export function withRevertedOutputs(
   restored: ResourceState,
-  current: ResourceState
+  current: ResourceState | undefined
 ): ResourceState {
+  const [before, sent] = [restored, current].map(maskedPropertySpelledFingerprintsOf);
+  const inputs = maskedPropertyInputFingerprintsOf(restored);
   const entries = Object.entries(restored.properties ?? {}).flatMap(([key, value]) => {
-    if (!mentionsMask(value)) return [];
-    const before = maskedPropertySpelledFingerprintsOf(restored).get(key);
-    const sent = maskedPropertySpelledFingerprintsOf(current).get(key);
-    const input = maskedPropertyInputFingerprintsOf(restored).get(key);
+    const input = inputs.get(key);
+    if (!mentionsMask(value) || input === undefined) return [];
     // A row this run updated has no entry yet: nothing proves that the value stayed.
-    if (input === undefined || (sent !== undefined && sent === before)) return [];
-    const digests = digestsOf(before ?? sent).map((digest) => {
-      const output = outputKeyOf(digest);
-      return output === undefined ? digest : `${output}${REVERTED}`;
-    });
-    if (!digests.some((digest) => digest.endsWith(REVERTED))) return [];
+    if (sent!.has(key) && sent!.get(key) === before!.get(key)) return [];
+    const digests = [...new Set([...digestsOf(before!.get(key)), REVERTED])].join(',');
     return [
-      [
-        key,
-        `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}${TEXT_HALF_SEPARATOR}${input}`,
-      ] as const,
+      [key, `${SPELLED_FINGERPRINT_PREFIX}${digests}${TEXT_HALF_SEPARATOR}${input}`] as const,
     ];
   });
   return entries.length === 0

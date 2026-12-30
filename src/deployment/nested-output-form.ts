@@ -31,9 +31,13 @@ export function takenBranch(operand: unknown, conditions: KnownConditions): [unk
 }
 
 /** The item that `Fn::Select` takes, in a list. `AWS::NoValue` moves the items behind it. */
-function selected(operand: unknown): [unknown] | undefined {
+function selected(
+  operand: unknown,
+  valueOf?: (parameter: string) => unknown
+): [unknown] | undefined {
   const [index, list] = Array.isArray(operand) ? (operand as unknown[]) : [];
-  const at = selectIndexPosition(index);
+  const named = isBag(index) && typeof index['Ref'] === 'string' ? index['Ref'] : undefined;
+  const at = selectIndexPosition(named === undefined ? index : valueOf?.(named));
   return Array.isArray(list) && !list.some(isNoValue) && at !== undefined && at < list.length
     ? [list[at]]
     : undefined;
@@ -50,20 +54,23 @@ const only = (value: Bag): [string, unknown] | undefined => {
  */
 export function heldPart(
   value: unknown,
-  verdictOf: (condition: string) => boolean | 'secret' | 'unknown'
+  known: {
+    verdictOf: (condition: string) => boolean | 'secret' | 'unknown';
+    valueOf: (parameter: string) => unknown;
+  }
 ): unknown {
-  if (Array.isArray(value)) return value.map((item) => heldPart(item, verdictOf));
+  if (Array.isArray(value)) return value.map((item) => heldPart(item, known));
   if (!isBag(value)) return value;
   const [key, operand] = only(value) ?? [];
   if (key === 'Fn::If' && Array.isArray(operand) && typeof operand[0] === 'string') {
-    const verdict = verdictOf(operand[0]);
+    const verdict = known.verdictOf(operand[0]);
     if (verdict === 'unknown') throw new Error('a condition is not known here');
-    if (verdict !== 'secret') return heldPart(operand[verdict ? 1 : 2], verdictOf);
+    if (verdict !== 'secret') return heldPart(operand[verdict ? 1 : 2], known);
   }
   const held = Object.fromEntries(
-    Object.entries(value).map(([name, child]) => [name, heldPart(child, verdictOf)])
+    Object.entries(value).map(([name, child]) => [name, heldPart(child, known)])
   );
-  const item = key === 'Fn::Select' ? selected(held[key]) : undefined;
+  const item = key === 'Fn::Select' ? selected(held[key], known.valueOf) : undefined;
   return item === undefined ? held : item[0];
 }
 

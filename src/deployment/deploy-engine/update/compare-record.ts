@@ -431,16 +431,20 @@ export async function compareWithRecord(
     Object.keys(resolvedProps).some(
       (key) =>
         otherFreshAt(key).length > 0 &&
-        !readsOnlyUnmovedOutputs(engine, {
-          logicalId,
-          key,
-          expression: desiredProps[key],
-          record: currentResource,
-          resources: stateResources,
-          stackName,
-          conditions,
-          noEchoParameters: noEchoSources?.parameters,
-        })
+        !(
+          template !== undefined &&
+          readsOnlyUnmovedOutputs(engine, {
+            template,
+            logicalId,
+            key,
+            expression: desiredProps[key],
+            record: currentResource,
+            resources: stateResources,
+            stackName,
+            conditions,
+            noEchoParameters: noEchoSources?.parameters,
+          })
+        )
     );
   // If a producer was replaced this run, an equal `{{resolve:}}` form can hide a value AWS lacks:
   // send the resource, never skip.

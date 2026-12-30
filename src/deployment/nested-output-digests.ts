@@ -80,16 +80,20 @@ export async function outputDigestsFor(
   for (const name of names) {
     let value: unknown;
     try {
-      value = heldPart(template.Outputs?.[name]?.Value, (condition) =>
-        conditionVerdict(condition, sources.inputs)
-      );
+      value = heldPart(template.Outputs?.[name]?.Value, {
+        verdictOf: (condition) => conditionVerdict(condition, sources.inputs),
+        valueOf: (parameter) => {
+          const input = sources.inputs.parameterInput(parameter);
+          return input.kind === 'value' ? input.value : undefined;
+        },
+      });
     } catch {
       continue;
     }
     const walked = await maskedInputWalk(value, sources.inputs);
     if (walked === undefined) continue;
     const form = foldedForm(walked.form);
-    if (sources.carriesSecret?.(form) === true) continue;
+    if (sources.carriesSecret?.([walked.form, form]) === true) continue;
     const parameters = sources.hiddenParameters(form);
     const texts = parameters.map((p) => sources.textOf(p));
     const unnamed = parameters.filter((_, i) => texts[i] === undefined);

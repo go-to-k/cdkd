@@ -101,6 +101,8 @@ interface Edit {
   added?: boolean;
   /** A resource that fails before the readers. */
   broken?: boolean;
+  /** A resource that fails after the readers. */
+  late?: boolean;
 }
 
 /** What cdkd 0.388.7 wrote for each shape read as `the output`, before the digests. */
@@ -134,13 +136,14 @@ describe.each([1, 2])('an edit of another output, %i nested', (levels) => {
         Outputs: { Out: { Value: { 'Fn::GetAtt': ['G', 'Outputs.Out'] } } },
       };
       return {
+        Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
         Resources: {
           C: w.nested(levels === 2 ? middle : leaf, { P: TOKEN }),
           K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, B: { 'Fn::GetAtt': ['Q', 'Arn'] } }),
           Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } },
           N: w.nested(
             { Parameters: { In: { Type: 'String' } }, Resources: { L: holding({ B: { Ref: 'In' } }) } },
-            { In: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }
+            { In: { 'Fn::If': ['Yes', { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, 'no'] } }
           ),
         },
       };
@@ -221,6 +224,23 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(live()).toEqual([{ A: 'db://literal-secret@h' }, { B: 'db://literal-secret@h' }]);
     expect(await w.deploy(templateOf('db'))).toBeUndefined();
     expect(w.sent).toEqual([]);
+  });
+
+  it('an update that AWS took before it failed is taken back by the next deploy', async () => {
+    const w = new World();
+    const templateOf = (scheme: string): Bag => {
+      const child = {
+        Parameters: SECRET_P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: text(scheme) } },
+      };
+      return { Resources: { C: w.nested(child, { P: 'literal-secret' }), K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }) } };
+    };
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    w.acceptedThenFailing.add('K');
+    expect(await w.deploy(templateOf('pg'))).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf('db'))).toBeUndefined();
+    expect(w.live.get('K')).toEqual({ Environment: { Variables: { A: 'db://literal-secret@h' } } });
   });
 
   it('a resumed rollback does not count a property it could not put back as moved', async () => {
@@ -397,6 +417,23 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(await w.deploy(templateOf('two-secret'))).toBeUndefined();
   });
 
+  it('a reference in an item the output does not select moves no reader', async () => {
+    const w = new World();
+    const templateOf = (other: string): Bag => {
+      const child = {
+        Parameters: { I: { Type: 'Number', Default: 0 }, P: secret('own-secret'), X: { Type: 'String' } },
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Select': [{ Ref: 'I' }, [{ Ref: 'P' }, { Ref: 'X' }]] } } },
+      };
+      const X = `{{resolve:secretsmanager:app:SecretString:${other}::}}`;
+      return { Resources: { C: w.nested(child, { X }), D: reader('AWS::RDS::DBInstance', 'MasterUsername') } };
+    };
+    expect(await w.deploy(templateOf('long'))).toBeUndefined();
+    const done = await w.deploy(templateOf('short'));
+    // Without the key no digest proves a `NoEcho` value unmoved.
+    if (usable) expect(done).toBeUndefined();
+  });
+
   it('a masked attribute in a branch the output does not take stops no reader', async () => {
     const w = new World();
     const templateOf = (own: string): Bag => {
@@ -419,12 +456,12 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
   });
 
   it('a template that spells the secret has no hash without a key of it', async () => {
-    const digestOf = async (spelled: string): Promise<unknown> => {
+    const digestOf = async (spelled: string, names: Bag = {}): Promise<unknown> => {
       const w = new World();
       const child = {
         Parameters: SECRET_P,
         Resources: { F: holding({ A: 'x' }) },
-        Outputs: { Out: { Value: { 'Fn::Sub': `${spelled}-${'${P}'}` } } },
+        Outputs: { Out: { Value: { 'Fn::Sub': [`${spelled}-${'${P}'}`, names] } } },
       };
       const K = holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } });
       expect(await w.deploy({ Resources: { C: w.nested(child, { P: 'demo-secret' }), K } })).toBeUndefined();
@@ -433,6 +470,7 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     };
     expect(await digestOf('public')).toBeDefined();
     expect(await digestOf('demo-secret')).toBeUndefined();
+    expect(await digestOf("${E}", { E: { 'Fn::Base64': 'demo-secret' } })).toBeUndefined();
   });
 
   it('the diff lists a sibling reader of a secret whose default changed', async () => {
@@ -486,7 +524,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
 
   const templateOf = (
     w: World,
-    { scheme = 'db', own = 'k', inside = 'x', other, added = false, broken = false }: Edit = {}
+    { scheme = 'db', own = 'k', inside = 'x', other, added = false, broken = false, late = false }: Edit = {}
   ): Bag => {
     const P = { P: { Type: 'String', ...(noEcho && { NoEcho: true }) } };
     const leaf = {
@@ -511,6 +549,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
         }),
         K: { ...holding({ B: on, Own: own }), ...(broken && { DependsOn: ['Broken'] }) },
         ...(added && { K2: holding({ B: on }) }),
+        ...(late && { Z: { ...holding({ A: 'z' }), DependsOn: ['K', 'N'] } }),
         N: w.nested(
           { Parameters: { P: { Type: 'String' } }, Resources: { L: holding({ B: { Ref: 'P' } }) } },
           { P: on }
@@ -604,6 +643,17 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
         expect([edit, ids(w).filter((id) => !listed.includes(id))]).toEqual([edit, []]);
       }
     }
+  });
+
+  it.runIf(reader === 'the output')('a first update that was rolled back is taken back by the next deploy', async () => {
+    const recorded = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
+    const w = new World();
+    for (const [name, state] of Object.entries(recorded.states)) w.states.set(name, structuredClone(state) as never);
+    for (const [id, props] of Object.entries(recorded.live)) w.live.set(id, structuredClone(props));
+    w.failing.add('Z');
+    expect(await w.deploy(templateOf(w, { scheme: 'pg', late: true }))).toBeInstanceOf(Error);
+    expect(await w.deploy(templateOf(w))).toBeUndefined();
+    expect([live(w, 'K'), live(w, 'L')]).toEqual([at('db'), at('db')]);
   });
 
   it.runIf(reader === 'the output')('a record of an earlier cdkd is brought up once', async () => {
