@@ -461,12 +461,17 @@ describe('resolving an output twice', () => {
 
   it('prints each line once and no stand-in', async () => {
     const unknown = { 'Fn::GetAtt': ['Own', 'Nonexistent'] };
-    await engine().deploy('One', middle({ 'Fn::Join': ['-', ['a', unknown]] }));
-    const once = logLines.filter((line) => line.includes('Nonexistent')).length;
-    expect(once).toBeGreaterThan(0);
+    const once = await engine().deploy('One', middle({ 'Fn::Join': ['-', ['a', unknown]] }));
+    const lines = logLines.filter((line) => line.includes('Nonexistent')).length;
+    expect(lines).toBeGreaterThan(0);
+    expect(once.attributeFallbackCount).toBeGreaterThan(0);
     logLines.length = 0;
-    await engine().deploy('Two', middle({ 'Fn::Join': ['-', [read, unknown]] }));
-    expect(logLines.filter((line) => line.includes('Nonexistent'))).toHaveLength(once);
+    const result = await engine().deploy(
+      'Two',
+      middle({ 'Fn::Join': ['-', [read, unknown]] })
+    );
+    expect(result.attributeFallbackCount).toBe(once.attributeFallbackCount);
+    expect(logLines.filter((line) => line.includes('Nonexistent'))).toHaveLength(lines);
     expect(logLines.filter((line) => /[\u{E000}-\u{E002}]/u.test(line))).toEqual([]);
     expect(states.get('Two')!.outputs).toEqual({ Out: '***' });
   });
