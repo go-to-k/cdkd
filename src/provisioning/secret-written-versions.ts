@@ -34,54 +34,33 @@ export function forgetAllWrittenSecretVersions(): void {
   written.clear();
 }
 
-/** What each running custom resource was given; `undefined` names every secret. */
-const unknownWriters = new Set<{ readonly given: string | undefined }>();
-
-function secretName(arn: string): string | undefined {
-  return /:secret:(.+)-[A-Za-z0-9]{6}$/.exec(arn)?.[1];
-}
-
-function mayWrite(given: string | undefined, secretId: string): boolean {
-  // The name is in every spelling of the ARN, and in a reference by name.
-  return given === undefined || given.includes(secretName(secretId) ?? secretId);
-}
+let unknownWriters = 0;
 
 /**
- * A custom resource's handler may write a secret it is given, by ARN or name, at any time while it
- * runs: call the returned end. Given nothing readable, it may write any.
+ * A custom resource's handler may write any secret at any time while it runs, one its properties
+ * never name included (its function's environment): call the returned end.
  */
-export function beginUnknownSecretWriter(...given: unknown[]): () => void {
-  let text: string | undefined;
-  try {
-    text = given.some((g) => g === undefined) ? undefined : JSON.stringify(given);
-  } catch {
-    text = undefined;
-  }
-  const writer = { given: text };
-  unknownWriters.add(writer);
+export function beginUnknownSecretWriter(): () => void {
+  unknownWriters++;
+  written.clear();
   let ended = false;
   return () => {
     if (ended) return;
     ended = true;
-    unknownWriters.delete(writer);
-    for (const id of [...written.keys()]) if (mayWrite(writer.given, id)) written.delete(id);
+    unknownWriters--;
+    written.clear();
   };
-}
-
-function suspended(secretId: string): boolean {
-  for (const writer of unknownWriters) if (mayWrite(writer.given, secretId)) return true;
-  return false;
 }
 
 export function writtenSecretVersion(secretId: string): string | undefined {
   const entry = written.get(secretId);
-  if (entry === undefined || suspended(secretId)) return undefined;
+  if (entry === undefined || unknownWriters > 0) return undefined;
   return Date.now() - entry.at <= WRITTEN_VERSION_WINDOW_MS ? entry.versionId : undefined;
 }
 
 /** Past the window too: a value cached before this write is stale however long ago it was. */
 export function lastWrittenSecretVersion(secretId: string): string | undefined {
-  return suspended(secretId) ? undefined : written.get(secretId)?.versionId;
+  return unknownWriters > 0 ? undefined : written.get(secretId)?.versionId;
 }
 
 export const writtenVersionReadDelays: { sleep?: (ms: number) => Promise<void> } = {};

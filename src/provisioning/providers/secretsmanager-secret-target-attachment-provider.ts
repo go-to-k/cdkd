@@ -360,9 +360,15 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       );
     } catch (error) {
       // An unreadable version is not a deleted secret: ask the secret itself.
-      // A merge into it would write an older value back as current.
-      if (orCurrent && errorNamed(error, 'ResourceNotFoundException')) return current();
-      throw error;
+      if (!errorNamed(error, 'ResourceNotFoundException')) throw error;
+      if (orCurrent) return current();
+      // A merge into the current version would write an older value back; and a delete must not
+      // read this as a deleted secret.
+      throw new Error(
+        'The secret version cdkd just wrote is still not readable, so cdkd did not merge the ' +
+          'connection information into an older value. Run the command again.',
+        { cause: error }
+      );
     }
   }
 

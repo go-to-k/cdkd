@@ -267,7 +267,9 @@ export async function resolveDynamicReferencesWithLogTwin(
       if (cached && pin === undefined && service === 'secretsmanager') {
         const written = writtenVersionReadBy(inner, true);
         // Cached before this process wrote the secret again.
-        if (written !== undefined && cached.version !== written) cached = undefined;
+        if (written !== undefined && cached.version !== written && cached.written !== written) {
+          cached = undefined;
+        }
       }
       if (cached) {
         // Trust only `cached.secret`, not the global verdict store: another region's verdict would
@@ -312,6 +314,8 @@ export async function resolveDynamicReferencesWithLogTwin(
       let pinSecureVerdict = false;
 
       let resolvedVersion: string | undefined;
+      const writtenBeforeRead =
+        service === 'secretsmanager' ? writtenVersionReadBy(inner, true) : undefined;
       if (service === 'secretsmanager') {
         const versionOut: { version?: string } = {};
         resolved = await resolveSecretsManagerReference(
@@ -429,6 +433,7 @@ export async function resolveDynamicReferencesWithLogTwin(
           value: resolved,
           secret: isSecret,
           ...(resolvedVersion !== undefined && { version: resolvedVersion }),
+          ...(writtenBeforeRead !== undefined && { written: writtenBeforeRead }),
         });
       }
       if (isSecret && resolved) {

@@ -155,24 +155,8 @@ describe('writers that cannot learn the version forget it', () => {
   });
 });
 
-it('a custom resource given other secrets leaves this one pinned; given none readable, it holds every one', () => {
-  noteWrittenSecretVersion([ARN], NEW);
-  const other = beginUnknownSecretWriter({ SecretId: 'arn:aws:secretsmanager:us-east-1:0:secret:other-QwErTy' });
-  expect(writtenSecretVersion(ARN)).toBe(NEW);
-  other();
-  expect(writtenSecretVersion(ARN)).toBe(NEW);
-  const byName = beginUnknownSecretWriter({ Parameters: JSON.stringify({ SecretId: 'my-secret' }) });
-  expect(writtenSecretVersion(ARN)).toBeUndefined();
-  byName();
-  noteWrittenSecretVersion([ARN], NEW);
-  const unknown = beginUnknownSecretWriter(undefined);
-  expect(writtenSecretVersion(ARN)).toBeUndefined();
-  unknown();
-  expect(writtenSecretVersion(ARN)).toBeUndefined();
-});
-
-it('no written version is read while a custom resource given the secret runs, nor kept after it', async () => {
-  const end = beginUnknownSecretWriter({ SecretArn: ARN });
+it('no written version is read while any custom resource runs, nor kept after it', async () => {
+  const end = beginUnknownSecretWriter();
   noteWrittenSecretVersion([ARN], NEW);
   expect(writtenSecretVersion(ARN)).toBeUndefined();
   end();

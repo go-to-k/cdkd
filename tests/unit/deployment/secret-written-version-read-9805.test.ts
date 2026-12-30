@@ -322,6 +322,14 @@ describe('a forward deploy reader resolved right after its secret changed (#9805
       secret.current = RB;
       now.mockReturnValue(1_000_000 + 61_000);
       expect(await resolveDynamicReferences(resolver, REF, context())).toBe('rollback-pw');
+      // A version cdkd never wrote (a rotation) is cached once read after the write.
+      secret.history['v-rotated'] = pw('rotated-pw');
+      secret.current = 'v-rotated';
+      const fresh = new IntrinsicFunctionResolver('us-east-1');
+      secret.lookups = [];
+      expect(await resolveDynamicReferences(fresh, REF, context())).toBe('rotated-pw');
+      expect(await resolveDynamicReferences(fresh, REF, context())).toBe('rotated-pw');
+      expect(secret.lookups).toEqual([`${ARN}@AWSCURRENT`]);
     } finally {
       now.mockRestore();
     }

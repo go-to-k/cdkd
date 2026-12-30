@@ -219,7 +219,7 @@ export class CustomResourceProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    const end = beginUnknownSecretWriter(properties);
+    const end = beginUnknownSecretWriter();
     try {
       return await create.call(this, logicalId, resourceType, properties, context);
     } finally {
@@ -262,7 +262,7 @@ export class CustomResourceProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
-    const end = beginUnknownSecretWriter(properties);
+    const end = beginUnknownSecretWriter();
     try {
       return await deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
     } finally {

@@ -237,6 +237,10 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       };
       await expect(
         provider().create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
+      ).rejects.toThrow(/still not readable/);
+      // A delete must not read the unreadable version as a deleted secret.
+      await expect(
+        provider().delete('Attachment', ARN, TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
       ).rejects.toThrow();
       expect(commands()).not.toContain('PutSecretValueCommand');
 

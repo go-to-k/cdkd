@@ -255,7 +255,7 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  const end = beginUnknownSecretWriter(properties, previousProperties);
+  const end = beginUnknownSecretWriter();
   try {
     return await updateHandled.call(
       this,
