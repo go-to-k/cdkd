@@ -65,4 +65,31 @@ describe('the journal tombstones bind the run that loads it (#9741)', () => {
     expect(view.recreatedFrom?.('T', 'topic-a', 'topic-c')).toBe(false);
     expect(view.recreatedFrom?.('T', 'topic-x', 'topic-y')).toBe(true);
   });
+
+  it("a copy id the pop's own write voids stops vouching for the rest of the run", async () => {
+    const moves: RevisionMoves = new Map();
+    const segment = seg();
+    const saver = recreatedCopiesSaver(
+      { addRollbackJournalEvidence: async () => undefined },
+      'S',
+      'us-east-1',
+      { warn: () => undefined }
+    );
+    saver.replaying(moves, segment);
+    const view = replayMovesOf(moves);
+    view.noteOwned?.('T', 'topic-a', 'topic-c');
+    expect(view.recreatedFrom?.('T', 'topic-a', 'topic-c')).toBe(true);
+    await saver.pop(
+      {
+        popRollbackJournalSegment: async (...args: unknown[]) => {
+          (args[6] as { noteVoided?: (id: string) => void }).noteVoided?.('topic-c');
+          return 1;
+        },
+      },
+      moves,
+      segment,
+      {}
+    );
+    expect(view.recreatedFrom?.('T', 'topic-a', 'topic-c')).toBe(false);
+  });
 });

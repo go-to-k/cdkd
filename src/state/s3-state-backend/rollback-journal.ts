@@ -114,6 +114,18 @@ async function keepLeavingKeys(
   await keepKeyEntries(backend, stackName, region, leaving);
 }
 
+/** The copy ids the journal voids for every logical id, as `addRollbackJournalEvidence` returns. */
+function voidedForAll(journal: RollbackJournal): string[] {
+  return Object.entries(journal.voidedCopies ?? {}).flatMap(([id, owner]) =>
+    owner === '' ? [id] : []
+  );
+}
+
+function noteVoidedIds(journal: RollbackJournal, run: RunEvidence | undefined): void {
+  if (run?.noteVoided === undefined) return;
+  for (const id of voidedForAll(journal)) run.noteVoided(id);
+}
+
 /**
  * Every PUT of the journal key goes through here (#9741): it keeps the tombstones, strips every
  * link they void, and writes version 2 while any exist, so a cdkd that cannot read them refuses.
@@ -467,9 +479,7 @@ export async function addRollbackJournalEvidence(
   await keepLeavingKeys(this, stackName, region, held, journal);
   await putJournal(this, stackName, region, journal);
   // The ids no link vouches for any more: the caller's run must not carry its own link back.
-  return Object.entries(journal.voidedCopies ?? {}).flatMap(([id, owner]) =>
-    owner === '' ? [id] : []
-  );
+  return voidedForAll(journal);
 }
 
 export async function popRollbackJournalSegment(
@@ -528,6 +538,7 @@ export async function popRollbackJournalSegment(
     return 0;
   }
   await putJournal(this, stackName, region, journal);
+  noteVoidedIds(journal, run);
   return journal.segments.length;
 }
 
@@ -620,6 +631,7 @@ export async function dropRollbackJournalSegments(
     return removed;
   }
   await putJournal(this, stackName, region, journal);
+  noteVoidedIds(journal, run);
   return removed;
 }
 

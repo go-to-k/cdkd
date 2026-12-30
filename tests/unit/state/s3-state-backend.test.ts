@@ -2809,6 +2809,29 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       expect(body.segments[0].recreatedCopies).toBeUndefined();
     });
 
+    it("a pop whose run's link collides with a saved one tells the run, once its PUT lands", async () => {
+      s3Client.send.mockResolvedValueOnce({
+        Body: rawBody({
+          journalVersion: 1,
+          stackName: 'S',
+          region: 'us-east-1',
+          segments: [
+            { ...segment('no-rollback-failure'), recreatedCopies: { T: { 'topic-a': 'topic-c' } } },
+            { ...segment('no-rollback-failure'), timestamp: 2 },
+            { ...segment('no-rollback-failure'), timestamp: 3 },
+          ],
+        }),
+      });
+      s3Client.send.mockResolvedValue({});
+      const voided: string[] = [];
+      await backend.popRollbackJournalSegment('S', 'us-east-1', undefined, undefined, undefined, undefined, {
+        recreated: { U: { 'topic-u': 'topic-c' } },
+        noteVoided: (id) => voided.push(id),
+      });
+      expect(lastPut().voidedCopies).toEqual({ 'topic-c': '' });
+      expect(voided).toEqual(['topic-c']);
+    });
+
     it('a journal with no tombstone stays version 1, which a cdkd before them reads', async () => {
       s3Client.send.mockRejectedValueOnce(new NoSuchKey({ message: 'nope', $metadata: {} }));
       s3Client.send.mockResolvedValueOnce({});

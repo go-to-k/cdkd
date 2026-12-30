@@ -756,7 +756,10 @@ export function recreatedCopiesSaver(
         region,
         movesRecord(moves),
         regeneratedSecretsSoFar(),
-        ...poppedArguments(left, restoredByReplay(segment, records), runEvidenceOf(moves))
+        ...poppedArguments(left, restoredByReplay(segment, records), {
+          ...runEvidenceOf(moves),
+          noteVoided: (id) => noteUnexplained(moves, id),
+        })
       );
     },
   };

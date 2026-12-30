@@ -13,6 +13,8 @@
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/revision-readers.ts
+     src/state/reused-copy-ids.ts
+     src/deployment/rollback-executor/named-before.ts
      src/deployment/rollback-executor/replay-completed.ts
      src/state/s3-state-backend/rollback-journal.ts
      src/types/rollback-journal.ts
@@ -88,19 +90,27 @@
      S-9446-target-prefix  the automatic rollback saves on the journal's
                            newest segment, not its own by timestamp: after
                            another writer's append the evidence lands there.
-   Scenario "named" (ids recur, nothing held) and "unique" (#7746) must still
-   converge. *)
+   VoidOnReuse (TRUE on main, #9445, reused-copy-ids.ts `voidReusedEvidence`,
+   named-before.ts): an id a newer segment's op puts a copy under voids the
+   evidence for that copy, at the load (`Before`), on the pop or drop (`Carry`,
+   `Remove`) and for this run's re-creates (`addRe`); evidence follows multi-hop
+   lineage (`recreatedLineageHas`).  VoidNamesPrior (FALSE on main) also voids on
+   an op's old id: the `S-9445-chain-prefix` witness, where a newer replacement
+   of the re-created copy voids the older CREATE's evidence and its re-created
+   copy is left.
+   Scenario "named" (ids recur, nothing held), "unique" (#7746) and "chain"
+   must still converge. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Scenario, HeldMarks, SaveHeld, MarkByIdOnly, MarkForwardOnly, Heuristic, PreviewLoadsNewer, PreviewPlannedFirst,
           SaveByTimestamp, DropCarries, PreviewMarksPlanned, PreviewGuessesRuntime,
-          MaxRuns, MaxInterrupts
+          VoidOnReuse, VoidNamesPrior, MaxRuns, MaxInterrupts
 
 VARIABLES segs, rec, idOf, live, nextTok, protected, ev, held, newer,
-          runs, failed, interrupts, phase, previewAct, ranAct, savedOn
+          runs, failed, interrupts, phase, previewAct, ranAct, savedOn, gone
 
 vars == <<segs, rec, idOf, live, nextTok, protected, ev, held, newer,
-          runs, failed, interrupts, phase, previewAct, ranAct, savedOn>>
+          runs, failed, interrupts, phase, previewAct, ranAct, savedOn, gone>>
 
 Toks == 1..9
 Ids == 1..6
@@ -121,7 +131,7 @@ Seg(k, o, n, r, same, h) ==
 Init ==
   /\ runs = 1 /\ failed = FALSE /\ interrupts = 0
   /\ ev = {} /\ held = {} /\ newer = {} /\ previewAct = "" /\ ranAct = ""
-  /\ savedOn = {}
+  /\ savedOn = {} /\ gone = {}
   /\ CASE Scenario = "reuse" ->
           \* S0 created A (1); an earlier rollback re-created it as B (2), its
           \* evidence carried onto S0; S1 replaced B -> C (3) delete-first; S2
@@ -165,6 +175,14 @@ Init ==
                        Seg("replace", 1, 3, 1, FALSE, FALSE) >>
           /\ idOf = [t \in Toks |-> IF t \in {1, 3} THEN 1 ELSE IF t \in {2, 4} THEN 3 ELSE 0]
           /\ live = {4} /\ rec = 4 /\ protected = None /\ nextTok = 5
+          /\ phase = "run"
+       [] Scenario = "chain" ->
+          \* An earlier rollback re-created A's copy 1 as 2 (saved on S0); a newer
+          \* deploy replaced 2 with 3 (#9445, review round 2).
+          /\ segs = << [Seg("create", 0, 1, 0, FALSE, FALSE) EXCEPT !.re = {<<1, 2>>}],
+                       Seg("replace", 2, 3, 5, FALSE, FALSE) >>
+          /\ idOf = [t \in Toks |-> IF t = 1 THEN 1 ELSE IF t = 2 THEN 2 ELSE IF t = 3 THEN 3 ELSE 0]
+          /\ live = {3} /\ rec = 3 /\ protected = None /\ nextTok = 4
           /\ phase = "run"
        [] Scenario = "unique" ->
           \* #7746: 1 -> 2 -> 3 under AWS-minted ids, nothing held.
@@ -234,11 +252,15 @@ Cur == IF Replayed = {} THEN 0 ELSE CHOOSE i \in Replayed : \A j \in Replayed : 
 \* What the step loads: this segment's saved fields, and every newer child
 \* segment's (revision-readers.ts `loadNewerSegmentMoves`).
 Loaded(i) == {i} \cup {j \in 1..Len(segs) : j > i /\ segs[j].child}
-EvNow(i) == ev \cup UNION {segs[j].re : j \in Loaded(i)}
+\* The ids a segment's op puts a copy under void the evidence for them (#9445, `reused-copy-ids.ts`):
+\* an op on the copy itself (its old id here) voids nothing unless VoidNamesPrior.
+Names(s) == IF VoidOnReuse THEN ({s.newId} \cup (IF VoidNamesPrior THEN {s.oldId} ELSE {})) \ {0} ELSE {}
+Before(j) == gone \cup UNION {Names(segs[k]) : k \in {m \in 1..Len(segs) : m > j}}
+EvNow(i) == ev \cup UNION {{l \in segs[j].re : l[2] \notin Before(j)} : j \in Loaded(i)}
 HeldNow(i) == held \cup UNION {segs[j].hm : j \in Loaded(i)}
 
 Guarded(hs, id) == (HeldMarks /\ id \in hs) \/ (Heuristic /\ id \in newer)
-Lineage(evs, hs, f, t) == <<f, t>> \in evs /\ ~Guarded(hs, t)
+Lineage(evs, hs, f, t) == (<<f, t>> \in evs \/ \E m \in Ids : <<f, m>> \in evs /\ <<m, t>> \in evs) /\ ~Guarded(hs, t)
 
 Act(i, evs, hs) ==
   LET s == segs[i] IN
@@ -272,7 +294,7 @@ Preview ==
                         HeldNow(1) \cup PlannedLeft \cup PlannedHeld)
   /\ phase' = "run"
   /\ UNCHANGED <<segs, rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed,
-                 interrupts, ranAct, savedOn>>
+                 interrupts, ranAct, savedOn, gone>>
 
 \* Where a save lands: the replayed segment (by timestamp), or the newest.
 Target(i) == IF SaveByTimestamp THEN i ELSE Len(segs)
@@ -280,16 +302,18 @@ Target(i) == IF SaveByTimestamp THEN i ELSE Len(segs)
 Save(ss, i, addRe, addHm) ==
   [ss EXCEPT ![Target(i)].re = @ \cup addRe, ![Target(i)].hm = @ \cup addHm]
 
-\* The older segment takes the removed one's saved fields.  Heuristic only:
-\* links to the removed segment's own new id leave the older segment's evidence.
+\* The older segment takes the removed one's saved fields.  Heuristic: links to
+\* the removed segment's own new id leave the older segment's evidence; the void
+\* drops the older segment's links to an id the removed one names.
 Carry(older, s) ==
   [older EXCEPT
-     !.re = (IF Heuristic /\ ~s.same THEN {l \in @ : l[2] # s.newId} ELSE @) \cup s.re,
+     !.re = {l \in (IF Heuristic /\ ~s.same THEN {l \in @ : l[2] # s.newId} ELSE @) : l[2] \notin Names(s)} \cup s.re,
      !.hm = @ \cup s.hm \cup s.lm]
 
 Remove(ss, i) ==
   LET rest == [k \in 1..(Len(ss) - 1) |-> IF k < i THEN ss[k] ELSE ss[k + 1]]
-  IN IF i > 1 THEN [rest EXCEPT ![i - 1] = Carry(@, ss[i])] ELSE rest
+      voided == [k \in 1..(Len(ss) - 1) |-> IF k < i - 1 THEN [rest[k] EXCEPT !.re = {l \in @ : l[2] \notin Names(ss[i])}] ELSE rest[k]]
+  IN IF i > 1 THEN [voided EXCEPT ![i - 1] = Carry(@, ss[i])] ELSE voided
 
 \* The run meets a row whose hold it decides then (preview-holds.ts `runtime`).
 Decide ==
@@ -298,7 +322,7 @@ Decide ==
        /\ segs' = [segs EXCEPT ![Cur].hold = h, ![Cur].rt = FALSE]
        /\ protected' = IF h THEN rec ELSE protected
   /\ UNCHANGED <<rec, idOf, live, nextTok, ev, held, newer, runs, failed, interrupts, phase,
-                 previewAct, ranAct, savedOn>>
+                 previewAct, ranAct, savedOn, gone>>
 
 Step ==
   /\ phase = "run" /\ ~failed /\ Cur # 0 /\ ~segs[Cur].rt
@@ -306,7 +330,7 @@ Step ==
          s == segs[i]
          a == Act(i, EvNow(i), HeldNow(i))
          t == nextTok
-         addRe == IF a = "reverse" /\ s.reId # s.oldId THEN {<<s.oldId, s.reId>>} ELSE {}
+         addRe == IF a = "reverse" /\ s.reId # s.oldId /\ s.reId \notin Before(i) THEN {<<s.oldId, s.reId>>} ELSE {}
          recAfter == CASE a = "delete" -> None [] a = "reverse" -> t [] OTHER -> rec
          idAfter == IF recAfter = None THEN 0 ELSE IF a = "reverse" THEN s.reId ELSE idOf[recAfter]
          \* An op not undone (held, kept, skipped) left whatever copy the record holds; an op
@@ -333,6 +357,7 @@ Step ==
         \* The automatic rollback replays its one segment and pops nothing.
         /\ segs' = IF Scenario = "target" THEN saved ELSE Remove(saved, i)
         /\ phase' = IF Scenario = "target" THEN "appended" ELSE phase
+        /\ gone' = IF Scenario = "target" THEN gone ELSE gone \cup Names(s)
   /\ UNCHANGED <<protected, runs, failed, interrupts, previewAct>>
 
 \* The run drops an orphaned child segment from the journal it replays: with
@@ -342,7 +367,7 @@ DropOrphan ==
   /\ segs' = IF DropCarries THEN Remove(segs, Len(segs)) ELSE SubSeq(segs, 1, Len(segs) - 1)
   /\ phase' = "run"
   /\ UNCHANGED <<rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed, interrupts,
-                 previewAct, ranAct, savedOn>>
+                 previewAct, ranAct, savedOn, gone>>
 
 \* Another writer appends a segment between the automatic rollback's steps.
 ForeignAppend ==
@@ -350,7 +375,7 @@ ForeignAppend ==
   /\ segs' = Append(segs, [Seg("replace", 0, 0, 0, FALSE, FALSE) EXCEPT !.own = FALSE])
   /\ phase' = "second"
   /\ UNCHANGED <<rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed, interrupts,
-                 previewAct, ranAct, savedOn>>
+                 previewAct, ranAct, savedOn, gone>>
 
 \* Its next step's save: the evidence changed since the last one.
 SecondSave ==
@@ -359,19 +384,19 @@ SecondSave ==
   /\ segs' = Save(segs, 1, ev, {})
   /\ phase' = "done"
   /\ UNCHANGED <<rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed, interrupts,
-                 previewAct, ranAct>>
+                 previewAct, ranAct, gone>>
 
 Interrupt ==
   /\ phase = "run" /\ ~failed /\ Cur # 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
   /\ UNCHANGED <<segs, rec, idOf, live, nextTok, protected, ev, held, newer, runs, phase,
-                 previewAct, ranAct, savedOn>>
+                 previewAct, ranAct, savedOn, gone>>
 
 \* A re-run starts with nothing in memory: what it knows is in the journal.
 Rerun ==
   /\ failed /\ runs < MaxRuns
   /\ failed' = FALSE /\ runs' = runs + 1
-  /\ ev' = {} /\ held' = {} /\ newer' = {}
+  /\ ev' = {} /\ held' = {} /\ newer' = {} /\ gone' = {}
   /\ UNCHANGED <<segs, rec, idOf, live, nextTok, protected, interrupts, phase, previewAct,
                  ranAct, savedOn>>
 
@@ -396,7 +421,7 @@ Finishes == <>Finished
 Reverted ==
   /\ (Scenario \in {"named", "unique"} /\ Finished) =>
        (rec # None /\ RecId = (IF Scenario = "named" THEN 1 ELSE 4))
-  /\ (Scenario \in {"sameidrev", "stale"} /\ Finished) => (rec = None /\ live = {})
+  /\ (Scenario \in {"sameidrev", "stale", "chain"} /\ Finished) => (rec = None /\ live = {})
 \* The plan shows what the run does.
 PreviewAgrees == (previewAct # "" /\ ranAct # "") => previewAct = ranAct
 \* Where the run decides a hold itself, the plan never hides the delete it may send.

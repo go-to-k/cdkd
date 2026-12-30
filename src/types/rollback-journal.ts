@@ -57,6 +57,8 @@ export interface JournalEvidence {
 export interface RunEvidence {
   recreated?: Record<string, Record<string, string>>;
   unexplained?: Iterable<string>;
+  /** Told each copy id the write voids for every logical id, once its PUT lands (#9741). */
+  noteVoided?: (copyId: string) => void;
 }
 
 export interface RollbackJournalSegment {
