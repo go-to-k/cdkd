@@ -875,6 +875,10 @@ record in the same stack, the parent, a child and a sibling, and fails for a typ
 that is none of these (issue
 [#9727](https://github.com/go-to-k/cdkd/issues/9727)).
 
+An `update()` that deletes the old object and makes another
+(`REPLACED_IN_UPDATE_TYPES`) counts the other stacks' records too; one that only
+drops a member of a list does not, as CloudFormation removes that member.
+
 An `update()` that removes a member of a shared object asks the same question,
 of the settled records and of the ones being written beside it, and takes one
 turn per member (`src/provisioning/member-turn.ts`), after waiting for a sibling

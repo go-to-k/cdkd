@@ -11,7 +11,8 @@ import type { Construct } from 'constructs';
  * `CDKD_TEST_PLACE` is the stack that declares the eight objects: `parent`, or the nested stack
  * `One` or `Two`. `CDKD_TEST_UPDATE=fail` adds a resource that fails after them, `flat` drops both
  * nested stacks. `CDKD_TEST_INLINE` puts a role's inline policy in the nested stack `One` as an
- * `AWS::IAM::Policy` (`child`) or in the role's own `Policies` (`role`).
+ * `AWS::IAM::Policy` (`child`) or in the role's own `Policies` (`role`). With `role`, `One` also
+ * declares the queue's topic subscription, and the parent's own names another queue.
  */
 export class NestedStackMoveHolderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -86,6 +87,21 @@ export class NestedStackMoveHolderStack extends cdk.Stack {
 
     if (inline === 'child') {
       new iam.CfnPolicy(stacks['One']!, 'Inline', { ...inlinePolicy, roles: [role.ref] });
+    }
+
+    const topic = new sns.CfnTopic(this, 'Topic', { topicName: `${id}-topic` });
+    const other = new sqs.CfnQueue(this, 'Other', { queueName: `${id}-other` });
+    const subscribe = (scope: cdk.Stack, name: string, target: sqs.CfnQueue) =>
+      new sns.CfnSubscription(scope, name, {
+        topicArn: topic.ref,
+        protocol: 'sqs',
+        endpoint: target.attrArn,
+      });
+    const subscription = subscribe(this, 'Subscription', inline === 'role' ? other : queue);
+    if (inline === 'role') {
+      subscribe(stacks['One']!, 'Taken', queue);
+      // The nested stack's create meets the subscription before the parent's update drops it.
+      subscription.node.addDependency(stacks['One']!);
     }
 
     const home = stacks[place]!;

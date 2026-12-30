@@ -60,6 +60,18 @@ console.log(text === "None" ? "none" : JSON.parse(text).Statement.map((s) => s.S
 inline_policies() {
   aws iam list-role-policies --role-name "${STACK}-role" --output text --query 'PolicyNames' | words
 }
+subscribers() {
+  aws sns list-subscriptions-by-topic "${Q[@]}" --topic-arn "${TOPIC}" --query 'Subscriptions[].Endpoint' \
+    | tr '\t' '\n' | sed 's/.*://' | words
+}
+assert_subscribers() { # usage: assert_subscribers <phase> "<queue names>"
+  local got
+  got="$(subscribers)"
+  if [ "${got}" != "$2" ]; then
+    echo "FAIL: $1: the topic's subscribers are '${got}', expected '$2'" >&2
+    exit 1
+  fi
+}
 assert_inline() { # usage: assert_inline <phase>
   local got
   got="$(inline_policies)"
@@ -156,7 +168,8 @@ cleanup() {
     aws apigateway delete-rest-api --region "${REGION}" --rest-api-id "${x}" >/dev/null 2>&1
   fi
   aws sqs delete-queue --region "${REGION}" --queue-url "https://sqs.${REGION}.amazonaws.com/${v}/${STACK}-queue" >/dev/null 2>&1
-  for x in One Two; do
+  aws sqs delete-queue --region "${REGION}" --queue-url "https://sqs.${REGION}.amazonaws.com/${v}/${STACK}-other" >/dev/null 2>&1
+  for x in One Two topic; do
     aws sns delete-topic --region "${REGION}" --topic-arn "arn:aws:sns:${REGION}:${v}:${STACK}-${x}" >/dev/null 2>&1
   done
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
@@ -206,6 +219,7 @@ VPC="$(by_name describe-vpcs 'Vpcs[0].VpcId' vpc)"
 QUEUE="$(aws sqs get-queue-url "${Q[@]}" --queue-name "${STACK}-queue" --query QueueUrl)"
 ZONE="$(zone_id)"
 API="$(api_id)"
+TOPIC="$(aws sns list-topics "${Q[@]}" --query "Topics[?ends_with(TopicArn, ':${STACK}-topic')].TopicArn")"
 GROUP="$(aws ec2 describe-security-groups "${Q[@]}" --filters "Name=group-name,Values=${STACK}-sg" --query 'SecurityGroups[0].GroupId')"
 assert_live "phase 1" ""
 
@@ -238,11 +252,14 @@ fi
 deploy One
 assert_live "phase 7" "~One"
 
-echo "==> Phase 8: an inline policy moves from the nested stack into the role's own Policies"
+echo "==> Phase 8: an inline policy moves from the nested stack into the role's own Policies, and a"
+echo "    subscription into the nested stack while the parent's own takes another endpoint"
 CDKD_TEST_INLINE=child deploy One
 assert_inline "phase 8, before the move"
+assert_subscribers "phase 8, before the move" "${STACK}-queue"
 CDKD_TEST_INLINE=role deploy One
 assert_inline "phase 8"
+assert_subscribers "phase 8" "${STACK}-other ${STACK}-queue"
 assert_live "phase 8" "~One"
 
 echo "==> Phase 9: destroy"
@@ -262,6 +279,7 @@ assert_gone "the API is left" aws apigateway get-rest-api --region "${REGION}" -
 assert_gone "the user is left" aws iam get-user --user-name "${STACK}-user"
 assert_gone "the queue is left" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-queue"
 
+assert_gone "the topic is left" aws sns get-topic-attributes --region "${REGION}" --topic-arn "${TOPIC}"
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 trap - EXIT INT TERM
 echo "[verify] PASS — objects that move between a stack and its nested stacks (#9720, #9727), all 9 phases passed"

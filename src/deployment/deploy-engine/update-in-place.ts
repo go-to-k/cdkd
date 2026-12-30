@@ -1,4 +1,5 @@
 import { updateCaptureContext } from './update-in-place/capture-context.js';
+import { updateLeavingSharedIds } from '../same-id-holder.js';
 import { ccBaselineOf } from '../complete-live-read.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
@@ -415,7 +416,7 @@ export async function updateInPlace(
           warn: (message: string) => engine.logger.warn(message),
         };
         const send = (previousSide: Record<string, unknown>) =>
-          updateProvider.update(
+          updateLeavingSharedIds(updateProvider)(
             logicalId,
             currentResource.physicalId,
             resourceType,

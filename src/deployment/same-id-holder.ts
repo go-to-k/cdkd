@@ -10,7 +10,11 @@ import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { canonicalJson } from './masked-property-fingerprints/core.js';
 import { claimedAcrossStacks } from './inline-policy-claims.js';
-import { ID_NOT_WHOLE_TYPES, PROVIDER_SETTLED_SHARED_TYPES } from './shared-id-types.js';
+import {
+  ID_NOT_WHOLE_TYPES,
+  PROVIDER_SETTLED_SHARED_TYPES,
+  REPLACED_IN_UPDATE_TYPES,
+} from './shared-id-types.js';
 import {
   awaitInFlightSibling,
   getStackRecords,
@@ -166,5 +170,16 @@ export function leavingSharedIds(
       context?.onNothingRemoved?.();
       return { outcome: 'deleted', handedOver: true, stillRecorded: true };
     },
+  };
+}
+
+/** An `update()` that removes the old object leaves it to a record of another stack of the tree. */
+export function updateLeavingSharedIds(provider: ResourceProvider): ResourceProvider['update'] {
+  return async (...args) => {
+    const resourceType = args[2];
+    if (!REPLACED_IN_UPDATE_TYPES.has(resourceType)) return provider.update(...args);
+    const records = await treeRecordsFor(resourceType, 'sdk');
+    throwIfDeadlineExpired();
+    return withStackRecords(records, () => provider.update(...args));
   };
 }

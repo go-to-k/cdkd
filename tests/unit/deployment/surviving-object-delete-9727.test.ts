@@ -76,10 +76,11 @@ import {
   NestedCleanupQueue,
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
-import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
+import { leavingSharedIds, updateLeavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   ID_NOT_WHOLE_TYPES,
   PROVIDER_SETTLED_SHARED_TYPES,
+  REPLACED_IN_UPDATE_TYPES,
   TREE_SHARED_TYPES,
 } from '../../../src/deployment/shared-id-types.js';
 import {
@@ -102,6 +103,8 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { DELETE_FIRST_ROWS, type DeleteFirstCase } from './_in-update-delete-first-rows.js';
+import { ROWS as CREATE_FIRST_ROWS } from './_in-update-replace-rows.js';
 
 type Bag = Record<string, unknown>;
 type Records = Record<string, ResourceState>;
@@ -641,4 +644,81 @@ describe('an inline IAM policy', () => {
       expect(await lost(providerOf(type), HOLDERS[type]!, HOLDERS[holder]!, asked)).toEqual([]);
     }
   );
+});
+
+describe('a replacement inside update()', () => {
+  /** EC2 sees the same rule before and after, so there is no old object. */
+  const SAME_OBJECT = /^(a protocol respelled|the same rule with a redacted description)/;
+  /** The removals `update()` sends from `from`, while `kept` in `to` outlives the old object. */
+  const removals = async (
+    row: DeleteFirstCase,
+    kept: Records,
+    [from, to]: readonly [string, string] = PLACES['the same stack']
+  ): Promise<string[]> => {
+    const { type, physicalId, desired, previous } = row;
+    aws.sent = [];
+    aws.answers = {
+      ListResourceRecordSetsCommand: () => ({
+        ResourceRecordSets: [
+          { Name: 'a.example.com.', Type: 'A', TTL: 60, ResourceRecords: [{ Value: '192.0.2.1' }] },
+        ],
+      }),
+    };
+    const views = Object.fromEntries(
+      STACKS.map((s) => [
+        s,
+        deploying(
+          { ...ROWS[s], ...(s === from && { Old: record(type, physicalId, desired) }), ...(s === to && kept) },
+          { ...ROWS[s], ...(s === from && { Old: record(type, physicalId, previous) }) }
+        ),
+      ])
+    );
+    const queue = new NestedCleanupQueue();
+    for (const [name, view] of Object.entries(views)) queue.tree.views.set(name, view);
+    const nested = { parentStackName: from, parentRegion: 'us-east-1' } as never;
+    const failure = await withNestedCleanupQueue(queue, () =>
+      withNestedStackContext(nested, () =>
+        withStackRecords(views[from], () =>
+          updateLeavingSharedIds(registry.getProvider(type))('Old', physicalId, type, desired, previous, {} as never)
+        )
+      )
+    ).then(() => '', String);
+    // The rows' ids are placeholders, which an update that keeps the rule parses at its end.
+    if (!SAME_OBJECT.test(row.name)) expect(failure).toBe('');
+    return aws.sent
+      .filter(
+        ({ name, input }) =>
+          /^(Delete|Revoke|Unsubscribe)/.test(name) || JSON.stringify(input).includes('"Action":"DELETE"')
+      )
+      .map(({ name }) => name);
+  };
+  const cases = Object.values(DELETE_FIRST_ROWS).flat();
+
+  it.each(cases)('$type: $name', async (row) => {
+    const kept = record(row.type, row.physicalId, row.previous);
+    for (const place of Object.values(PLACES)) {
+      expect(await removals(row, { Kept: kept }, place), place.join(' ')).toEqual([]);
+    }
+    expect(await removals(row, {})).toHaveLength(SAME_OBJECT.test(row.name) ? 0 : 1);
+  });
+
+  it('asks the other stacks for every type that deletes first', () => {
+    expect([...REPLACED_IN_UPDATE_TYPES].sort()).toEqual([...new Set(cases.map(({ type }) => type))].sort());
+  });
+
+  it('is sent by a deploy and by a rollback through that check', () => {
+    const files = ['deploy-engine/update-in-place.ts', 'rollback-executor/replay-retry.ts'];
+    for (const file of files) {
+      const text = readFileSync(join(import.meta.dirname, '../../../src/deployment', file), 'utf8');
+      expect(text).toMatch(/updateLeavingSharedIds\(\w+\)/);
+      expect(text).not.toMatch(/[pP]rovider\.update\(/);
+    }
+  });
+
+  it('that creates first is of a type whose old object no other record can name', () => {
+    const types = Object.values(CREATE_FIRST_ROWS).map(({ type }) => type);
+    expect(types.length).toBeGreaterThan(3);
+    const shared = types.filter((type) => !/^(refuses|unique)$/.test(HELD_KEY_CREATES[type]?.verdict ?? ''));
+    expect(shared).toEqual([]);
+  });
 });

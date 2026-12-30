@@ -5594,6 +5594,7 @@
     "--resources",
     "--response-headers-policy-config",
     "--response-parameters",
+    "--response-type",
     "--rest-api-id",
     "--retain-resources",
     "--retention-in-days",

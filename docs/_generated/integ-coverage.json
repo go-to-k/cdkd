@@ -446,6 +446,7 @@
         "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
+        "nested-stack-move-holder",
         "noecho-restapi-body-mac",
         "schema-v16-to-v17-migration",
         "sdk-to-cc-identifier",
@@ -521,6 +522,9 @@
         ],
         "local-start-api-user-pool-authorizer": [
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-restapi-body-mac": [
           "l1",
@@ -5012,6 +5016,7 @@
         "lambda-vpc-update-while-pending",
         "local-start-alb-from-state",
         "multi-stack-deps",
+        "nested-stack-move-holder",
         "nlb-private-link-enforcement-drift",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5253,6 +5258,9 @@
         ],
         "multi-stack-deps": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "nlb-private-link-enforcement-drift": [
           "l2"
@@ -10115,6 +10123,7 @@
         "iam-secret-derived-principals",
         "import-migrate-pending-change",
         "migrate-from-cfn",
+        "nested-stack-move-holder",
         "require-approval-broadening",
         "rollback-deferred-old-gone",
         "ssm-generated-name-grant"
@@ -10193,6 +10202,10 @@
           "literal"
         ],
         "migrate-from-cfn": [
+          "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1",
           "literal"
         ],
         "require-approval-broadening": [
@@ -10375,6 +10388,7 @@
         "nested-old-copy-retry",
         "nested-padded-secret",
         "nested-stack",
+        "nested-stack-move-holder",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "noecho-parameter-masking",
@@ -10956,6 +10970,9 @@
         ],
         "nested-stack": [
           "l2"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "no-wait-cr-nat-egress": [
           "l2"
@@ -14545,6 +14562,7 @@
         "export-common-shapes",
         "import-migrate-removed-resource",
         "inline-parent-move",
+        "nested-stack-move-holder",
         "noecho-named-producer",
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
@@ -14586,6 +14604,9 @@
         "inline-parent-move": [
           "l1",
           "literal"
+        ],
+        "nested-stack-move-holder": [
+          "l1"
         ],
         "noecho-named-producer": [
           "l1",
