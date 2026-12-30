@@ -15362,6 +15362,7 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
@@ -15684,6 +15685,9 @@
           "literal"
         ],
         "diff-superseded-old-copy": [
+          "l1"
+        ],
+        "dlm-lifecycle-policy": [
           "l1"
         ],
         "drift-cross-stack-writers": [

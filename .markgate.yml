@@ -323,6 +323,7 @@ gates:
       - "src/deployment/expected-baseline.ts"
       - "src/deployment/unsent-baseline.ts"
       - "src/deployment/mirrored-members.ts"
+      - "src/provisioning/repicked-members.ts"
       - "src/deployment/outside-members.ts"
       - "src/deployment/rollback-executor/replay-revert-unapplied.ts"
       - "src/deployment/rollback-executor/replay-masked-baseline.ts"

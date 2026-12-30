@@ -3,7 +3,7 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606).
+   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9789).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -19,6 +19,7 @@
      src/deployment/expected-baseline.ts
      src/deployment/unsent-baseline.ts
      src/deployment/mirrored-members.ts
+     src/provisioning/repicked-members.ts
      src/deployment/outside-members.ts
      src/deployment/deploy-engine/observed-capture-expected.ts
      src/deployment/deploy-engine/observed-capture-unapplied.ts
@@ -80,6 +81,8 @@
                what the template makes it (MovesFollowed), else drift reports
                cdkd's own write.  An outside change to another value stays `oob`;
                one to the template's own value is accepted, as at any declared key.
+               AWS also chooses some members again when a write sends their property
+               without them (repicked-members.ts; PicksFollowed).
                Which members mirror is outside the model
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
@@ -157,6 +160,7 @@ EXTENDS Naturals
 \* (#9001; FALSE is main before it).
 \* MovesFollowed: a key not sent follows AWS at a member that mirrors another key's,
 \* where AWS holds what the template makes it (#9060; FALSE is main before it).
+\* PicksFollowed: so does it at a member AWS chooses again (#9789; FALSE is main before it).
 \* LeftoversKept: whether a revert's re-read keeps the earlier baseline where AWS still
 \* holds a setting only an undone deploy declared (#9067): "none" is main before it,
 \* "newest" only the revert of that deploy itself, "moved" not where the resource's own
@@ -171,7 +175,7 @@ EXTENDS Naturals
 \* baseline dropped (#9673; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
   RevertKeepsUntouched, UndeclaredKept, JournaledKept, VersionsKept, MovesFollowed,
-  LeftoversKept, InFlightSeeded, MaskedSettled, PartialRefused, DroppedSettled
+  PicksFollowed, LeftoversKept, InFlightSeeded, MaskedSettled, PartialRefused, DroppedSettled
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
   declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld,
@@ -184,6 +188,9 @@ vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, fai
 \* `modifying`: which read AWS answers with the identifier alone.  `hollow`: it became the baseline.
 PartialSame == UNCHANGED <<modifying, hollow>>
 LateSame == UNCHANGED <<late, heldOld>> /\ PartialSame
+
+\* Whether the baseline takes what the write itself moved at a member it did not send.
+OwnMovesTaken == MovesFollowed /\ PicksFollowed
 
 \* What a writer installing a fresh read leaves at the declared key: the
 \* claim when it seeds, else whatever AWS holds then.
@@ -272,7 +279,7 @@ Refresh ==
   /\ oob' = (oob /\ (journaled \/ versioned))
   /\ absorbed' = (oob /\ ((journaled /\ ~JournaledKept) \/ (versioned /\ ~VersionsKept)))
   \* The unfinished deploy may have moved it; a refresh of nothing kept takes the read.
-  /\ mirrored' \in (IF MovesFollowed \/ ~(journaled \/ versioned) THEN {FALSE} ELSE BOOLEAN)
+  /\ mirrored' \in (IF OwnMovesTaken \/ ~(journaled \/ versioned) THEN {FALSE} ELSE BOOLEAN)
   /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob, journaled, versioned, leftover>>
   /\ LateSame
 
@@ -302,7 +309,7 @@ UpdateOther ==
   /\ Rewriters /\ phase = "saved" /\ leftover = "none" /\ baseline /\ ~rewritten
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
   /\ absorbed' = (oob /\ ~UndeclaredKept)
-  /\ mirrored' \in (IF MovesFollowed THEN {FALSE} ELSE BOOLEAN)
+  /\ mirrored' \in (IF OwnMovesTaken THEN {FALSE} ELSE BOOLEAN)
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled, versioned, leftover>>
   /\ LateSame
 
@@ -320,7 +327,7 @@ RevertOther ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
   /\ baseClaim' = (RevertKeepsUntouched \/ ~declOob)
   /\ absorbed' = (oob /\ ~UndeclaredKept)
-  /\ mirrored' \in (IF MovesFollowed THEN {FALSE} ELSE BOOLEAN)
+  /\ mirrored' \in (IF OwnMovesTaken THEN {FALSE} ELSE BOOLEAN)
   /\ rewritten' = TRUE
   /\ leftover' = (IF leftover = "kept" /\ LeftoversKept \in {"none", "newest"} THEN "absorbed" ELSE leftover)
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled, versioned>>
@@ -409,6 +416,6 @@ StaleHeadBaselined == (phase = "done" /\ ~readFails /\ modifying # "capture" /\ 
 \* record claims (#8654, #8661).
 NoLaunderedDeclared == report = "clean" => ~declOob
 \* Drift never reports what cdkd's own write moved, which --revert would undo
-\* (#9060, #9094, #9184, #9673), nor what a read left out (#9606), beyond a value AWS has yet to apply.
+\* (#9060, #9094, #9184, #9673, #9789), nor what a read left out (#9606), beyond a value AWS has yet to apply.
 NoOwnMoveReported == report = "drifted" => (oob \/ declOob \/ leftover = "kept" \/ late = "pending")
 =============================================================================
