@@ -32,14 +32,17 @@ export function derivedFromMask(value: unknown): boolean {
 /**
  * An output around a masked read is saved as the mask whole, as a deploy that holds the value
  * saves it: readers recognize only a whole mask, and would send the text around it to AWS.
+ * `source` is the template's value: text around an encoded mask does not show the mask.
  */
-export function maskDerivedLeaves(value: unknown): unknown {
-  if (derivedFromMask(value)) return SECRET_MASK;
-  if (Array.isArray(value)) return value.map(maskDerivedLeaves);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [key, maskDerivedLeaves(child)])
-  );
+export function maskDerivedLeaves(value: unknown, source: unknown): unknown {
+  const encodes = (JSON.stringify(source) ?? '').includes('"Fn::Base64"');
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') return encodes || derivedFromMask(node) ? SECRET_MASK : node;
+    if (Array.isArray(node)) return node.map(walk);
+    if (node === null || typeof node !== 'object') return node;
+    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, walk(child)]));
+  };
+  return walk(value);
 }
 
 export function mentionsMaskedIdSegment(value: unknown): boolean {

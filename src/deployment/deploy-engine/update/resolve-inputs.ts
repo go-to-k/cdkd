@@ -71,7 +71,8 @@ export async function resolveUpdateInputs(
   {
     planOnly = false,
     servesHeldOutputs = planOnly,
-  }: { planOnly?: boolean; servesHeldOutputs?: boolean } = {}
+    onMaskServed,
+  }: { planOnly?: boolean; servesHeldOutputs?: boolean; onMaskServed?: () => void } = {}
 ) {
   const resourceType = change.resourceType;
   const existingState = stateResources[logicalId];
@@ -101,6 +102,7 @@ export async function resolveUpdateInputs(
     },
     stackName
   );
+  if (onMaskServed !== undefined) context.onMaskServed = onMaskServed;
 
   // Register BEFORE `resolve`: it fills the map in place, and a throw inside it must still find
   // the secrets.

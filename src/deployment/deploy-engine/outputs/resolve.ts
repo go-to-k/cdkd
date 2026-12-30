@@ -157,7 +157,7 @@ export async function resolveOutputs(
         );
         refuseMaskedOutputReads(outputKey, ownReads);
         const resolved = ownReads.some((read) => read.kind === 'cross-stack')
-          ? maskDerivedLeaves(asResolved)
+          ? maskDerivedLeaves(asResolved, output.Value)
           : asResolved;
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
         // Under --strict-getatt an undefined result fails like a throw; non-retryable so an output

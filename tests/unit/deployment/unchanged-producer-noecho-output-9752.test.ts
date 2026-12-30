@@ -43,8 +43,11 @@ const EXPORT = 'Url9752';
 const live = new Map<string, Record<string, unknown>>();
 const provider = {
   create: vi.fn((logicalId: string, _type: string, properties: Record<string, unknown>) => {
-    live.set(`${logicalId}-phys`, properties);
-    return Promise.resolve({ physicalId: `${logicalId}-phys`, attributes: {} });
+    const first = `${logicalId}-phys`;
+    const renamed = live.has(first) && live.get(first)!['Name'] !== properties['Name'];
+    const physicalId = renamed ? `${first}-2` : first;
+    live.set(physicalId, properties);
+    return Promise.resolve({ physicalId, attributes: {} });
   }),
   update: vi.fn(
     (_id: string, physicalId: string, _type: string, properties: Record<string, unknown>) => {
@@ -57,8 +60,9 @@ const provider = {
   getAttribute: vi.fn(),
 };
 const states = new Map<string, StackState>();
+const journal = vi.fn((..._args: unknown[]) => Promise.resolve(undefined));
 
-function engine(options: { dryRun?: boolean; onOutputsPlanned?: () => void } = {}): DeployEngine {
+function engine(options: Partial<ConstructorParameters<typeof DeployEngine>[5]> = {}): DeployEngine {
   return new DeployEngine(
     {
       getState: vi.fn(async (stack: string) => {
@@ -78,7 +82,7 @@ function engine(options: { dryRun?: boolean; onOutputsPlanned?: () => void } = {
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(true),
       warmConnections: vi.fn().mockResolvedValue(undefined),
-      appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
+      appendRollbackJournalSegment: journal,
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
     } as never,
@@ -216,6 +220,12 @@ const SHAPES: Record<string, { wrap: (read: unknown) => unknown; value: unknown 
     value: Buffer.from(`pre:https://h?t=${SECRET}`).toString('base64'),
   },
 };
+SHAPES['text around Base64'] = {
+  wrap: (read) => ({
+    'Fn::Join': ['', ['pre: Basic ', { 'Fn::Base64': { 'Fn::Join': ['', ['svc:', read]] } }]],
+  }),
+  value: `pre: Basic ${Buffer.from(`svc:https://h?t=${SECRET}`).toString('base64')}`,
+};
 const LATER_RUNS: Record<string, string[][]> = {
   'all three': [['P', 'M', 'D']],
   'the middle and the last': [['M', 'D']],
@@ -344,6 +354,24 @@ describe.each(Object.entries(ROUTES))(
       expect(provider.update).not.toHaveBeenCalled();
     });
 
+    it('unchanged, with the read in a create-only property: nothing is sent', async () => {
+      const named = {
+        Parameters: { Own: { Type: 'String', NoEcho: true, Default: 'own-value-9759' } },
+        Resources: {
+          Named: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Name: read, Type: 'String', Value: 'v', Description: { Ref: 'Own' } },
+          },
+        },
+      } as unknown as CloudFormationTemplate;
+      await engine().deploy('P', PRODUCER);
+      await engine().deploy('N', named);
+      newRun();
+      await engine().deploy('P', PRODUCER);
+      await engine().deploy('N', named);
+      expect(provider.update).not.toHaveBeenCalled();
+    });
+
     it('its own value changed: both values are sent, once', async () => {
       await engine().deploy('P', PRODUCER);
       await engine().deploy('C', reader('own-moved-9759'));
@@ -362,6 +390,106 @@ describe.each(Object.entries(ROUTES))(
     });
   }
 );
+
+describe('a piece of another stack\'s NoEcho output', () => {
+  const piece = (description: string): CloudFormationTemplate =>
+    consumer(
+      { 'Fn::Select': [1, { 'Fn::Split': ['?t=', { 'Fn::ImportValue': EXPORT }] }] },
+      description
+    );
+  it.each(['one', 'two'])('is sent to a reader deployed again (description: %s)', async (text) => {
+    states.clear();
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    await engine().deploy('C', piece('one'));
+    expect(live.get('Reader-phys')!['Value']).toBe(SECRET);
+    newRun();
+    await engine().deploy('P', PRODUCER);
+    await engine().deploy('C', piece(text));
+    expect(live.get('Reader-phys')).toMatchObject({ Value: SECRET, Description: text });
+    expect(JSON.stringify([...states.values()])).not.toContain(SECRET);
+  });
+});
+
+describe('a create-only property of the reader', () => {
+  const PLAIN = 'Plain9752';
+  const producer = structuredClone(PRODUCER);
+  producer.Outputs!['Plain'] = { Value: '/plain', Export: { Name: PLAIN } } as never;
+  const url = { 'Fn::ImportValue': EXPORT };
+  const reader = (name: unknown, own: string, description: unknown): CloudFormationTemplate =>
+    ({
+      Parameters: { Own: { Type: 'String', NoEcho: true, Default: own } },
+      Resources: {
+        Reader: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Name: name, Type: 'String', Value: url, Description: description },
+        },
+      },
+    }) as unknown as CloudFormationTemplate;
+  const first = async (template: CloudFormationTemplate): Promise<void> => {
+    states.clear();
+    live.clear();
+    newRun();
+    await engine().deploy('P', producer);
+    await engine().deploy('C', template);
+    newRun();
+    await engine().deploy('P', producer);
+  };
+
+  it('a plain read there does not refuse the edited reader', async () => {
+    const name = { 'Fn::ImportValue': PLAIN };
+    await first(reader(name, 'own', 'one'));
+    await engine().deploy('C', reader(name, 'own', 'two'));
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(sent(provider.update, 3)).toBe(`https://h?t=${SECRET}`);
+  });
+
+  it.each([
+    ['plain', { 'Fn::ImportValue': PLAIN }],
+    ['masked', url],
+  ])('a reader recreated through another route gets the value (%s name)', async (_kind, name) => {
+    const template = reader(name, 'own', 'one');
+    await first(template);
+    await engine({
+      forceStatefulRecreation: true,
+      recreateTargets: {
+        stackName: 'C',
+        viaCcApi: new Set(['Reader']),
+        viaSdkProvider: new Set(),
+      },
+    })
+      .deploy('C', template)
+      // The mock hands back the old copy for an unchanged name; only what is sent matters here.
+      .catch(() => undefined);
+    expect(sent(provider.create, 2)).toBe(`https://h?t=${SECRET}`);
+  });
+
+  it('its own changed NoEcho value: the replacement is asked for once', async () => {
+    const asked: unknown[] = [];
+    await first(reader({ Ref: 'Own' }, '/own-old-9759', { Ref: 'Own' }));
+    await engine({
+      requireApproval: 'destructive',
+      forceStatefulRecreation: true,
+      approveDeployment: async (question) => {
+        asked.push(question);
+        return true;
+      },
+    }).deploy('C', reader({ Ref: 'Own' }, '/own-new-9759', { Ref: 'Own' }));
+    expect(asked).toHaveLength(1);
+    expect(sent(provider.create, 2)).toBe(`https://h?t=${SECRET}`);
+  });
+
+  it('a failed read of it journals no attempt that holds the mask', async () => {
+    await first(reader({ Ref: 'Own' }, '/own-old-9759', { Ref: 'Own' }));
+    provider.readCurrentState.mockRejectedValueOnce(new Error('denied'));
+    journal.mockClear();
+    await expect(
+      engine().deploy('C', reader({ Ref: 'Own' }, '/own-new-9759', { Ref: 'Own' }))
+    ).rejects.toThrow();
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(JSON.stringify(journal.mock.calls)).not.toContain('attemptedProperties');
+  });
+});
 
 describe('reads no run can settle', () => {
   it('a create-only property of an edited reader stays refused', async () => {

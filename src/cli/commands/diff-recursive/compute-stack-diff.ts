@@ -39,7 +39,7 @@ import {
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
 import { diffInputSources, nestedMovedInputReader } from './input-sources.js';
-import { resolvingInto } from './resolve-recording.js';
+import { notingMasks, resolvingInto } from './resolve-recording.js';
 import { movedPermissionReads } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -489,7 +489,7 @@ async function stackDiffOf(
               undefined,
               undefined,
               asBound,
-              true
+              { numbersAsBound: true }
             ),
           },
         }),
@@ -839,18 +839,7 @@ async function stackDiffOf(
       inheritedForResolver,
       parameters,
       resolveFn,
-      resolveInto: (bag, onMaskServed) =>
-        resolveRecordingInto(
-          bag,
-          diffSecrets,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          onMaskServed
-        ),
+      resolveInto: notingMasks(resolveRecordingInto, diffSecrets),
       ...(asBound && {
         untrimmedResolve: resolveRecordingInto(
           new Map(),
@@ -860,7 +849,7 @@ async function stackDiffOf(
           undefined,
           undefined,
           asBound,
-          true
+          { numbersAsBound: true }
         ),
       }),
       conditions,

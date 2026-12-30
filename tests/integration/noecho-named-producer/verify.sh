@@ -294,7 +294,8 @@ deploy_stack "output-only producer deploy" "${OUTPUT_ONLY}"
 reader_deploy "deploy that adds a reader" one 1
 reader_deploy "deploy that edits the reader" two 2
 reader_deploy "deploy that changes nothing" two 2
-reader_deploy "second deploy that changes nothing" two 2
+deploy_stack "middle stack deploy without its producer" "${MIDDLE}"
+reader_deploy "deploy after the middle stack ran alone" two 2
 set +e
 DIFF_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER=two node "${LOCAL_DIST}" diff "${MIDDLE}" "${CONSUMER}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail 2>&1)

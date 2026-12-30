@@ -495,18 +495,21 @@ export interface MaskedCrossStackRead {
 }
 
 /**
- * Whether a create-only property reads another stack. State holds a masked read as `***`, so
- * nothing shows whether it moved: an in-place update could record a value AWS did not take.
+ * Whether a create-only property reads a masked output of another stack. State holds it as `***`,
+ * so nothing shows whether it moved: an in-place update could record a value AWS did not take.
  */
-export async function readsOtherStackAtCreateOnly(input: {
+export async function readsMaskAtCreateOnly(input: {
   resourceType: string;
   properties: unknown;
   conditions?: Readonly<Record<string, boolean>> | undefined;
+  answersMask: (node: unknown) => Promise<boolean>;
 }): Promise<boolean> {
   const createOnly = await defaultCreateOnlyPaths(input.resourceType);
-  return crossStackReadNodes(input.properties, input.conditions).some(({ path }) =>
-    createOnly.some((candidate) => pathsOverlap(candidate, path))
-  );
+  for (const { node, path } of crossStackReadNodes(input.properties, input.conditions)) {
+    if (!createOnly.some((candidate) => pathsOverlap(candidate, path))) continue;
+    if (await input.answersMask(node)) return true;
+  }
+  return false;
 }
 
 export async function findMaskedCrossStackReads(input: {

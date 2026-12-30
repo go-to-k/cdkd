@@ -45,8 +45,7 @@ export const resolvingInto =
     backend: S3StateBackend = stateBackend,
     records?: Readonly<Record<string, ResourceState>>,
     inputs?: Readonly<Record<string, unknown>>,
-    numbersAsBound?: true,
-    onMaskServed?: () => void
+    { numbersAsBound, onMaskServed }: { numbersAsBound?: true; onMaskServed?: () => void } = {}
   ) =>
   async (value: unknown): Promise<unknown> => {
     const context: ResolverContext = {
@@ -81,4 +80,12 @@ export const resolvingInto =
       await noteFailure(value, recorded as ResolverContext);
       throw error;
     }
+  };
+
+/** The same resolution, telling its caller when a cross-stack read answers the mask. */
+export const notingMasks =
+  (into: ReturnType<typeof resolvingInto>, printingSecrets: RecordedSecretValues) =>
+  (bag: RecordedSecretValues, onMaskServed?: () => void) => {
+    const rest = [undefined, undefined, undefined, undefined, undefined] as const;
+    return into(bag, printingSecrets, ...rest, { ...(onMaskServed && { onMaskServed }) });
   };

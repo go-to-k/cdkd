@@ -331,7 +331,9 @@ run `cdkd state orphan` to drop the record.
 **Another stack reads an output that a `NoEcho` parameter serves.** To create or
 update a resource that reads it, deploy both stacks in one run, for example
 `cdkd deploy --all`. A separate run of the consuming stack reads `***` and is
-refused. A `--dry-run` only warns, since it does not produce the output.
+refused. A `--dry-run` only warns, since it does not produce the output. An
+existing resource that reads it in a property that forces a replacement is
+refused as well, since cdkd cannot tell whether the value changed.
 
 A resource with no change of its own is updated only when the same run also
 changes a resource of the producing stack, or one of that stack's resources

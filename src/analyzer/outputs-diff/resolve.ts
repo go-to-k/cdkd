@@ -263,7 +263,7 @@ export async function resolveTemplateOutputs(
         versionSources,
         resolveValue
       );
-      if (maskServed) value = maskDerivedLeaves(value);
+      if (maskServed) value = maskDerivedLeaves(value, output.Value);
     } catch (error) {
       logger.debug(
         `Diff could not resolve output ${stripForDisplay(outputKey)}: ${stripForDisplay(safeStringify(error))}`
