@@ -316,6 +316,8 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     });
     const errors = await harness([segment('r1', [inPlace]), segment('r2', [reversal])], ['r2', 'r1'])();
     expect(errors.some((e) => String(e).includes('which resources its revert re-created could not be saved'))).toBe(true);
+    // No child state save records the re-created copy without its link.
+    expect(calls.slice(calls.indexOf('create') + 1), 'a state save after the re-create').not.toContain('state');
     // The leftCopies write that precedes the drop never ran.
     expect(addRecreated).not.toHaveBeenCalledWith(CHILD, REGION, expect.objectContaining({ leftCopies: expect.anything() }), expect.anything());
   });

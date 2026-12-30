@@ -298,7 +298,7 @@ describe('interrupts around the evidence write (#9741)', () => {
       expect(first.warnings.some((l) => l.includes('Could not save to the rollback journal'))).toBe(true);
       // The state save waits for the links: the record still names the copy the run replaced.
       expect(first.failed).toBe(true);
-      expect(h.saved().resources['T']?.physicalId).not.toBe(D);
+      expect(h.saved().resources?.['T']?.physicalId ?? E, 'a state save named the re-created copy').toBe(E);
       await h.run();
       expect(h.deletes).toEqual([]);
       expect(h.journal.segments.length).toBeGreaterThan(0);
@@ -353,6 +353,18 @@ describe("a reversal that creates before it deletes an earlier run's copy (#9741
     expect(h.deletes).toContain(R);
     // The create came first: a copy of D's that the first run's world did not hold is live.
     expect([...h.live.keys()].filter((id) => !madeBefore.includes(id))).toHaveLength(1);
+  }, 60_000);
+
+  it('the evidence write fails: the save before the old copy\'s delete does not land the record on D', async () => {
+    const h = harness({
+      world: { segments: [segment(2, [createFirstDE])], resources: { T: rec(E, 'v2') }, live: [[E, { DisplayName: 'v2' }]] },
+      createAnswers: D,
+      failEvidence: true,
+      killAtDelete: { id: E, sent: false },
+    });
+    await h.run();
+    expect(h.live.has(D)).toBe(true);
+    expect(h.saved().resources['T']?.physicalId, 'the record landed on D without its link').not.toBe(D);
   }, 60_000);
 
   it('creates nothing when the copy was taken again, and keeps the step', async () => {

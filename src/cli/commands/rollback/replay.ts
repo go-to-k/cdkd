@@ -591,7 +591,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     };
 
+    // Called only once the run has started, after `evidence` below is set.
     const saveLanded = async (): Promise<boolean> => {
+      // No state lands before this run's re-create links do (#9741).
+      if (!declinedRewrite && !(await evidence.save())) return false;
       await saveState();
       return stateSaved && !displacedUnsaved;
     };
