@@ -378,3 +378,145 @@ describe('versioning suspend beside a top-level ObjectLockEnabled that was never
     expect(warnings()).toContain('has Object Lock enabled');
   });
 });
+
+describe('the revert of a failed update that adds Object Lock or notifications (#9806)', () => {
+  const RULE = { DefaultRetention: { Mode: 'GOVERNANCE', Days: 1 } };
+  const HAND_RULE = { DefaultRetention: { Mode: 'GOVERNANCE', Days: 2 } };
+  const lock = (Rule?: unknown): Record<string, unknown> => ({
+    ObjectLockEnabled: 'Enabled',
+    ...(Rule !== undefined && { Rule }),
+  });
+  const LIVE_LOCKS = {
+    'no lock': undefined,
+    'lock without a rule': lock(),
+    'the attempted rule': lock(RULE),
+    'a hand-made rule': lock(HAND_RULE),
+    'the attempted rule with a hand-made event hold': lock({
+      DefaultRetention: { ...RULE.DefaultRetention, DefaultEventHold: { Days: 1 } },
+    }),
+    unreadable: 'fails',
+  } as const;
+  const lockCases = [lock(), lock(RULE)].flatMap((attempted) =>
+    [{}, { ...VERSIONED }].flatMap((restored) =>
+      (Object.keys(LIVE_LOCKS) as Array<keyof typeof LIVE_LOCKS>).map((live) => ({
+        attempted,
+        restored,
+        live,
+      }))
+    )
+  );
+  const named = (name: string, message = name): Error =>
+    Object.assign(new Error(message), { name });
+  const revert = (restored: Record<string, unknown>, attempted: Record<string, unknown>) =>
+    provider.update('B', BUCKET, RESOURCE_TYPE, restored, attempted, {
+      replayingState: true,
+      previousIsAttempted: true,
+    });
+
+  it.each(lockCases)('live $live: $attempted -> $restored', async ({ attempted, restored, live }) => {
+    const base = answering('absent');
+    mockSend.mockImplementation((cmd: unknown) => {
+      if (commandName(cmd) !== 'GetObjectLockConfigurationCommand') return base(cmd);
+      const answer = LIVE_LOCKS[live];
+      if (answer === 'fails') return Promise.reject(named('AccessDenied'));
+      if (answer === undefined) return base(cmd);
+      return Promise.resolve({ ObjectLockConfiguration: answer });
+    });
+    await revert(restored, { ...VERSIONED, ObjectLockConfiguration: attempted });
+
+    const sameRule =
+      live === ('Rule' in attempted ? 'the attempted rule' : 'lock without a rule');
+    expect(sent('PutObjectLockConfigurationCommand')).toHaveLength(sameRule ? 1 : 0);
+    // S3 refuses Suspended on a bucket with Object Lock.
+    const versioning = sent('PutBucketVersioningCommand').map(
+      (cmd) =>
+        (cmd as { input: { VersioningConfiguration: { Status: string } } }).input
+          .VersioningConfiguration.Status
+    );
+    expect(versioning).toEqual(
+      live === 'no lock' && !('VersioningConfiguration' in restored) ? ['Suspended'] : []
+    );
+    const leavesSomething =
+      !sameRule && live !== 'no lock' && live !== 'lock without a rule';
+    expect(warnings().includes('is left as it is')).toBe(leavesSomething);
+  });
+
+  const QUEUE = 'arn:aws:sqs:us-east-1:123456789012:q';
+  const HAND_QUEUE = 'arn:aws:sqs:us-east-1:123456789012:hand';
+  const queueConfig = {
+    QueueConfigurations: [{ Event: 's3:ObjectCreated:*', Queue: QUEUE }],
+  };
+  const eventBridge = { EventBridgeConfiguration: { EventBridgeEnabled: true } };
+  const APPLIED = { Id: 'made-up-by-s3', QueueArn: QUEUE, Events: ['s3:ObjectCreated:*'] };
+  const HAND = { Id: 'hand', QueueArn: HAND_QUEUE, Events: ['s3:ObjectCreated:*'] };
+  const SAME_QUEUE = { Id: 'hand', QueueArn: QUEUE, Events: ['s3:ObjectRemoved:*'] };
+  const FILTERED = {
+    ...APPLIED,
+    Filter: { Key: { FilterRules: [{ Name: 'Prefix', Value: 'a/' }] } },
+  };
+  const LEFT = 'left';
+  // `puts`: what the revert sends, or LEFT for nothing plus a warning.
+  it.each([
+    ['only the attempted queue', queueConfig, { QueueConfigurations: [APPLIED] }, {}],
+    ['nothing there', queueConfig, {}, {}],
+    ['a hand-made queue', queueConfig, { QueueConfigurations: [HAND] }, LEFT],
+    ['the same queue, another event', queueConfig, { QueueConfigurations: [SAME_QUEUE] }, LEFT],
+    ['the same queue, a filter', queueConfig, { QueueConfigurations: [FILTERED] }, LEFT],
+    ['hand-made EventBridge', queueConfig, { EventBridgeConfiguration: {} }, LEFT],
+    ['unreadable', queueConfig, 'fails', LEFT],
+    [
+      'the attempted queue beside hand-made ones',
+      queueConfig,
+      { QueueConfigurations: [APPLIED, HAND], EventBridgeConfiguration: {} },
+      { QueueConfigurations: [HAND], EventBridgeConfiguration: {} },
+    ],
+    ['the attempted EventBridge', eventBridge, { EventBridgeConfiguration: {} }, {}],
+  ])('notifications, %s', async (_name, attempted, live, puts) => {
+    const base = answering('absent');
+    mockSend.mockImplementation((cmd: unknown) => {
+      if (commandName(cmd) !== 'GetBucketNotificationConfigurationCommand') return base(cmd);
+      return live === 'fails' ? Promise.reject(named('AccessDenied')) : Promise.resolve(live);
+    });
+    await revert({ ...VERSIONED }, { ...VERSIONED, NotificationConfiguration: attempted });
+    const configs = sent('PutBucketNotificationConfigurationCommand').map(
+      (cmd) =>
+        (cmd as { input: { NotificationConfiguration: unknown } }).input.NotificationConfiguration
+    );
+    expect(configs).toEqual(puts === LEFT ? [] : [puts]);
+    // A hand-made target may be gone, and S3 checks every one in the put.
+    const kept = puts !== LEFT && Object.keys(puts as object).length > 0;
+    const skips = sent('PutBucketNotificationConfigurationCommand').map(
+      (cmd) => (cmd as { input: Record<string, unknown> }).input['SkipDestinationValidation']
+    );
+    if (kept) expect(skips).toEqual([true]);
+    expect(warnings().includes('is left as it is')).toBe(puts === LEFT);
+  });
+
+  it('a captured empty Object Lock block is nothing to clear', async () => {
+    mockSend.mockImplementation(answering('absent'));
+    await provider.update(
+      'B',
+      BUCKET,
+      RESOURCE_TYPE,
+      { ...VERSIONED },
+      { ...VERSIONED, ObjectLockConfiguration: {} }
+    );
+    expect(sent('PutObjectLockConfigurationCommand')).toHaveLength(0);
+  });
+
+  it('a completed update is reverted without a read', async () => {
+    mockSend.mockImplementation(answering('enabled'));
+    await provider.update(
+      'B',
+      BUCKET,
+      RESOURCE_TYPE,
+      { ...VERSIONED },
+      { ...VERSIONED, ObjectLockConfiguration: lock(RULE), NotificationConfiguration: queueConfig },
+      { replayingState: true }
+    );
+    expect(sent('GetObjectLockConfigurationCommand')).toHaveLength(0);
+    expect(sent('GetBucketNotificationConfigurationCommand')).toHaveLength(0);
+    expect(sent('PutObjectLockConfigurationCommand')).toHaveLength(1);
+    expect(sent('PutBucketNotificationConfigurationCommand')).toHaveLength(1);
+  });
+});

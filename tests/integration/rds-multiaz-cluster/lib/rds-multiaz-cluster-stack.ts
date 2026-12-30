@@ -49,7 +49,8 @@ export class RdsMultiAzClusterStack extends cdk.Stack {
       dbSubnetGroupName: subnetGroup.subnetGroupName,
       vpcSecurityGroupIds: [securityGroup.securityGroupId],
       storageType: 'io1',
-      backupRetentionPeriod: isRemoval ? 2 : 1,
+      // RDS takes 35 days at most, so 36 makes it refuse the whole ModifyDBCluster.
+      backupRetentionPeriod: process.env.CDKD_TEST_REFUSED === 'true' ? 36 : isRemoval ? 2 : 1,
       ...(!isRemoval && {
         dbClusterInstanceClass: isUpdate ? 'db.c6gd.large' : 'db.c6gd.medium',
         allocatedStorage: isUpdate ? 120 : 100,
