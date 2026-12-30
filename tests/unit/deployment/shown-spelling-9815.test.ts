@@ -529,6 +529,15 @@ describe('list entries', () => {
     expect(withoutFilledInEntries(read, sent, sides)).toEqual(read);
   });
 
+  it('an entry that may have been renamed does not make up for a missed read', () => {
+    const read = [{ Name: 'B', Times: ['09:00'] }];
+    const sides = { before: undefined, beforeRead: false, unsettled: false };
+    const own = (Name: string): unknown =>
+      withoutFilledInEntries(read, [{ Name: 'B' }], { ...sides, named: [[{ Name }]] });
+    expect(own('A')).toEqual(read);
+    expect(own('B')).toEqual([{ Name: 'B' }]);
+  });
+
   it('an entry renamed outside cdkd keeps what the template named before', () => {
     const read = [{ Name: 'B', Times: ['09:00'] }];
     const sent = [{ Name: 'B' }];

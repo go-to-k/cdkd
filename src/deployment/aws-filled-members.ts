@@ -271,12 +271,14 @@ export function withoutFilledInEntries(
     named: readonly unknown[],
     before: readonly unknown[],
     declared: readonly unknown[],
-    path: string
+    path: string,
+    isPaired: boolean
   ): boolean => {
     if (membersOf(declared, key).length > 0) return false;
     // A side kept as a mask or a reference does not say which members it named.
     if (isDropped(path) || membersOf(named, key).length > 0) return false;
-    if (!sides.unsettled && named.length > 0) return true;
+    // An entry that may only have been renamed does not say what an unread one held.
+    if (!sides.unsettled && named.length > 0 && (isPaired || sides.beforeRead)) return true;
     if (sides.unsettled ? named.length === 0 : !sides.beforeRead) return false;
     const was = membersOf(before, key);
     // A value kept as a mask or a reference may be this one.
@@ -295,7 +297,8 @@ export function withoutFilledInEntries(
     before: readonly unknown[],
     declared: readonly unknown[],
     at: string,
-    inEntry: boolean
+    inEntry: boolean,
+    isPaired: boolean
   ): unknown => {
     if (Array.isArray(held)) {
       if (!Array.isArray(want)) return held;
@@ -312,7 +315,8 @@ export function withoutFilledInEntries(
           of(before, sides.unsettled),
           of(declared),
           `${at}/-`,
-          true
+          true,
+          isPaired && of(named, true).length > 0
         );
       });
     }
@@ -329,10 +333,11 @@ export function withoutFilledInEntries(
           membersOf(before, key),
           membersOf(declared, key),
           path,
-          inEntry
+          inEntry,
+          isPaired
         );
         defineOwnKey(out, key, next);
-      } else if (!inEntry || !isFilled(value, key, named, before, declared, path)) {
+      } else if (!inEntry || !isFilled(value, key, named, before, declared, path, isPaired)) {
         defineOwnKey(out, key, value);
       }
     }
@@ -345,6 +350,7 @@ export function withoutFilledInEntries(
     defined([sides.before]),
     defined([sides.declared]),
     '',
-    false
+    false,
+    true
   );
 }
