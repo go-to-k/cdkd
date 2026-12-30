@@ -1,8 +1,8 @@
 /**
  * go-to-k/cdkd#9767 through a failed deploy's automatic rollback: a replacement whose new copy
  * `UpdateReplacePolicy: Retain` keeps as the rollback re-adopts the old one leaves that copy live,
- * named by no record. The pop hands it to the journal in the same write, so the older segment it
- * lands on keeps what the copy reads; a rollback that keeps nothing by policy hands none.
+ * named by no record. The step's own journal write puts it on the older segment, so a stop before
+ * the pop loses nothing; with no older segment the pop is handed it. Keeping nothing hands none.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
@@ -35,7 +35,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', async (importOrig
 const TYPE = 'AWS::SNS::Topic';
 const STACK = 'kept-copies';
 
-async function deployFailing(policy: 'Retain' | undefined) {
+async function deployFailing(policy: 'Retain' | undefined, olderSegment = true) {
   const provider = {
     create: vi.fn(async (logicalId: string) => {
       if (logicalId === 'B') throw new Error('create failed: B');
@@ -60,7 +60,11 @@ async function deployFailing(policy: 'Retain' | undefined) {
     outputs: {},
     lastModified: 1,
   };
-  const pop = vi.fn().mockResolvedValue(1);
+  const pop = vi.fn().mockResolvedValue(olderSegment ? 1 : 0);
+  // The backend answers false when no older segment holds the copies it was handed.
+  const evidence = vi.fn(async (_s: string, _r: string, e: { leftLiveCopies?: unknown[] }) =>
+    olderSegment || (e.leftLiveCopies ?? []).length === 0
+  );
   const backend = {
     getState: vi.fn().mockResolvedValue({ state: current, etag: 'e0' }),
     saveState: vi.fn().mockResolvedValue('etag-1'),
@@ -76,7 +80,7 @@ async function deployFailing(policy: 'Retain' | undefined) {
     warmConnections: vi.fn().mockResolvedValue(undefined),
     markRollbackJournalSuperseded: vi.fn().mockResolvedValue(undefined),
     popRollbackJournalSegment: pop,
-    addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
+    addRollbackJournalEvidence: evidence,
     reduceRollbackJournalToFailedOperations: vi.fn().mockResolvedValue(1),
     dropRollbackJournalFailedOperations: vi.fn().mockResolvedValue(1),
     rewriteRollbackJournalFailedOperations: vi.fn().mockResolvedValue(1),
@@ -141,22 +145,35 @@ async function deployFailing(policy: 'Retain' | undefined) {
     () => undefined,
     (e: unknown) => String((e as Error).message)
   );
-  return { pop, provider, error };
+  const savedCopies = evidence.mock.calls.flatMap((c) => c[2].leftLiveCopies ?? []);
+  return { pop, provider, error, savedCopies };
 }
 
-describe("the automatic rollback hands the copies a policy kept to the pop (#9767)", () => {
+describe("the automatic rollback saves the copies a policy kept (#9767)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('pops with the new copy UpdateReplacePolicy: Retain kept, as no record names it', async () => {
-    const { pop, provider, error } = await deployFailing('Retain');
+  const copyA = expect.objectContaining({
+    logicalId: 'A',
+    physicalId: 'phys-A-new',
+    resourceType: TYPE,
+  });
+
+  it('saves the new copy UpdateReplacePolicy: Retain kept at the step, before the pop', async () => {
+    const { pop, provider, error, savedCopies } = await deployFailing('Retain');
     expect(error).toContain('Failed to create resource B');
     expect(provider.delete.mock.calls.map((c: unknown[]) => c[1])).not.toContain('phys-A-new');
+    expect(savedCopies).toContainEqual(copyA);
     expect(pop).toHaveBeenCalledTimes(1);
-    expect(pop.mock.calls[0]![6]).toEqual([
-      expect.objectContaining({ logicalId: 'A', physicalId: 'phys-A-new', resourceType: TYPE }),
-    ]);
+    expect(pop.mock.calls[0]![6] ?? []).toEqual([]);
+  });
+
+  it('hands the pop the kept copy no older segment took at the step', async () => {
+    const { pop, savedCopies } = await deployFailing('Retain', false);
+    expect(savedCopies).toContainEqual(copyA);
+    expect(pop).toHaveBeenCalledTimes(1);
+    expect(pop.mock.calls[0]![6]).toEqual([copyA]);
   });
 
   it('pops with no copy where the rollback deletes the new one', async () => {
@@ -165,5 +182,6 @@ describe("the automatic rollback hands the copies a policy kept to the pop (#976
     expect(provider.delete.mock.calls.map((c: unknown[]) => c[1])).toContain('phys-A-new');
     expect(pop).toHaveBeenCalledTimes(1);
     expect(pop.mock.calls[0]!.length).toBeLessThan(7);
+    expect((await deployFailing(undefined)).savedCopies).toEqual([]);
   });
 });

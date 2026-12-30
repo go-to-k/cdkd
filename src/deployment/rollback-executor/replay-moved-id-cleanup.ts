@@ -84,6 +84,8 @@ export interface LeftLiveReader {
    * records it as its rollback ends (`leftLiveCopiesOf`). `--orphan` is the command's, not this.
    */
   retained?: true;
+  /** A completed op's step kept it so: no journaled op re-derives it, so each state save saves it. */
+  stepKept?: true;
   /** A kept failed create no record names: what its op journaled it reads (`reads`), or unknown. */
   keptReads?: readonly string[] | 'unknown';
   /** A new copy whose deferred delete has not been decided yet: it holds only until then. */
@@ -256,7 +258,7 @@ export function noteLeftLiveCopy(
       logicalId,
       record,
       ...(how !== 'unrecorded' && { byPolicy: true as const }),
-      ...(how === 'policy' && { retained: true as const }),
+      ...(how === 'policy' && { retained: true as const, stepKept: true as const }),
     },
   ]);
 }
@@ -386,6 +388,7 @@ export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLi
       }
       if (reader.byPolicy !== true && reader.seeded !== true) delete same.byPolicy;
       if (reader.retained === true) same.retained = true;
+      if (reader.stepKept === true) same.stepKept = true;
       if (reader.readsUnknown === true) same.readsUnknown = true;
       const namesNone = (same.namesNone ?? []).filter((c) =>
         (reader.namesNone ?? []).some((d) => provesCopy(d, c))

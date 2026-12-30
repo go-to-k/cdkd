@@ -13,7 +13,7 @@ import {
 } from '../../../types/state.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
 import { movedOutputs, recreatedCopiesSaver } from '../../rollback-executor/revision-readers.js';
-import { leftLiveReadsWriter } from '../../rollback-executor/left-live-reads.js';
+import { leftLiveReadsWriter, unsavedCopies } from '../../rollback-executor/left-live-reads.js';
 import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
@@ -127,7 +127,8 @@ export function rollbackStepSaves(
         evidence.saver.replaying(progress.revisionMoves, evidence.at);
         await evidence.saver.save();
         // Unsaved, no later step save may drop the record that is the only other note of it.
-        if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? []))) {
+        const copies = progress.leftLiveCopies?.(false) ?? [];
+        if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? [], copies))) {
           declined = true;
           readsUnsaved = true;
         }
@@ -140,7 +141,10 @@ export function rollbackStepSaves(
       if (evidence === undefined) declineUnjournaled(progress);
     },
     // Read at the pop, after the last step: a step's copy may still be put back or deleted.
-    leftCopies: () => (evidence === undefined ? [] : (last?.leftLiveCopies?.() ?? [])),
+    leftCopies: () =>
+      evidence === undefined
+        ? []
+        : unsavedCopies(evidence.reads.savedCopies(), last?.leftLiveCopies?.() ?? []),
     save: async (progress) => {
       declineUnjournaled(progress);
       if (declined) return false;

@@ -53,7 +53,9 @@
               listed copy, or skipped), restores it to a record that still
               depends on A, or deletes T.  A re-run of S2 finds T as the
               first pass left it.  Any pass may leave the copy (copyLive),
-              saved onto S1 (onS1) when Recorded.
+              saved onto S1 (onS1) when Recorded, before the step's state
+              save (AtStep; left-live-copies.ts `stepKept`), else only at
+              the pop, held in memory until then (pending).
      PopS2    the pop, carrying S2's op ids onto S1 when Carry (main), and
               T as put back when Proven (main) and StepT did not leave it.
      StepA    S1: the check, then A's op (a reversal or revert changes A).  Chain: T reads M, another
@@ -76,36 +78,40 @@
    (`K-unrecorded-prefix`), main before #9767: nothing kept the copy S2's
    rollback left, so S1 changed what it reads; Contained = FALSE
    (`K-uncontained-prefix`), a rejected design: a segment held by the copy on
-   the one below refused its own re-run. *)
+   the one below refused its own re-run; AtStep = FALSE (`K-leave-prefix`),
+   found in review of #9767: a copy saved only as S2 leaves is lost to a stop
+   after the step's state save, and a re-run that finds the step done leaves
+   it unsaved. *)
 EXTENDS Naturals
 
-CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, Recorded, Contained
+CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, Recorded, Contained, AtStep
 
 VARIABLES aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase,
-  copyLive, onS1, selfRefused
+  copyLive, onS1, selfRefused, pending
 
 vars == <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase,
-  copyLive, onS1, selfRefused>>
+  copyLive, onS1, selfRefused, pending>>
 
 Init ==
   /\ aAct \in {"reverse", "revert", "skip"}
   /\ tInState = TRUE /\ tLeft = TRUE /\ aIntact = TRUE /\ refused = FALSE
   /\ segs = 2 /\ s1Carried = {} /\ s1Restored = {}
   /\ failed = FALSE /\ interrupts = 0 /\ phase = "T"
-  /\ copyLive = FALSE /\ onS1 = FALSE /\ selfRefused = FALSE
+  /\ copyLive = FALSE /\ onS1 = FALSE /\ selfRefused = FALSE /\ pending = FALSE
 
 \* S2's check reads the copies on S2 and above, or, without Contained, also those on S1.
 StepT ==
   /\ ~failed /\ ~selfRefused /\ segs = 2 /\ phase = "T"
   /\ IF ~Contained /\ onS1
        THEN /\ selfRefused' = TRUE
-            /\ UNCHANGED <<tInState, tLeft, copyLive, onS1, phase>>
+            /\ UNCHANGED <<tInState, tLeft, copyLive, onS1, phase, pending>>
        ELSE /\ \/ UNCHANGED <<tInState, tLeft>>
                \/ tLeft /\ tLeft' = FALSE /\ UNCHANGED tInState
                \/ tLeft /\ tLeft' = FALSE /\ tInState' = FALSE
             /\ \E left \in BOOLEAN :
                  /\ copyLive' = (copyLive \/ left)
-                 /\ onS1' = (onS1 \/ (Recorded /\ left))
+                 /\ onS1' = (onS1 \/ (Recorded /\ AtStep /\ left))
+                 /\ pending' = (pending \/ (Recorded /\ ~AtStep /\ left))
             /\ phase' = "pop" /\ UNCHANGED selfRefused
   /\ UNCHANGED <<aAct, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts>>
 
@@ -115,7 +121,8 @@ PopS2 ==
   /\ s1Carried' = IF Carry THEN {"T"} ELSE {}
   /\ s1Restored' = IF Proven /\ ~tLeft THEN {"T"} ELSE {}
   /\ phase' = "A"
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, failed, interrupts, copyLive, onS1, selfRefused>>
+  /\ onS1' = (onS1 \/ pending) /\ pending' = FALSE
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, failed, interrupts, copyLive, selfRefused>>
 
 \* The proofs the check takes: Checked, only while the record is the one put back.
 trusted == IF Checked /\ tLeft THEN {} ELSE s1Restored
@@ -129,24 +136,26 @@ StepA ==
      IN IF hit
           THEN /\ refused' = TRUE /\ UNCHANGED <<aIntact, segs>>
           ELSE /\ aIntact' = (aIntact /\ aAct = "skip") /\ segs' = 0 /\ UNCHANGED refused
-  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused, pending>>
 
 Interrupt ==
   /\ ~failed /\ ~refused /\ ~selfRefused /\ segs > 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase, copyLive, onS1, selfRefused>>
+  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase, copyLive, onS1, selfRefused, pending>>
 
 Rerun ==
   /\ failed /\ segs > 0
   /\ failed' = FALSE
   /\ phase' = IF segs = 2 THEN "T" ELSE "A"
+  \* What the stopped run held in memory is gone.
+  /\ pending' = FALSE
   /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, interrupts, copyLive, onS1, selfRefused>>
 
 \* Between two runs T is written again without a segment of its own, reading A's copy.
 Rewrite ==
   /\ failed /\ segs = 1 /\ tInState /\ ~tLeft
   /\ tLeft' = TRUE
-  /\ UNCHANGED <<aAct, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused>>
+  /\ UNCHANGED <<aAct, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase, copyLive, onS1, selfRefused, pending>>
 
 Done == (segs = 0 \/ refused \/ selfRefused) /\ UNCHANGED vars
 
@@ -156,7 +165,7 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(StepT) /\ WF_vars(PopS2) /\ WF_vars(Ste
 TypeOK ==
   /\ aAct \in {"reverse", "revert", "skip"} /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aIntact \in BOOLEAN /\ refused \in BOOLEAN
   /\ segs \in 0..2 /\ s1Carried \subseteq {"T"} /\ s1Restored \subseteq {"T"} /\ failed \in BOOLEAN
-  /\ copyLive \in BOOLEAN /\ onS1 \in BOOLEAN /\ selfRefused \in BOOLEAN
+  /\ copyLive \in BOOLEAN /\ onS1 \in BOOLEAN /\ selfRefused \in BOOLEAN /\ pending \in BOOLEAN
 
 \* NoDeleteReadByNewer (#9400): the rollback never changes what a record a newer
 \* segment's rollback left on its deploy's copy reaches, or what a copy it kept by policy reads (#9767).

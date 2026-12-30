@@ -1,4 +1,9 @@
-import type { ResourceState, StackOrphanRecord, StackState } from '../../types/state.js';
+import type {
+  ResourceState,
+  StackOrphanRecord,
+  StackState,
+  SupersededResourceRecord,
+} from '../../types/state.js';
 import {
   mergedLeftLiveCopies,
   mergedLeftLiveReads,
@@ -23,7 +28,7 @@ interface EvidenceBackend {
     region: string,
     evidence: JournalEvidence,
     segment?: JournalSegmentKey
-  ): Promise<void>;
+  ): Promise<boolean | void>;
 }
 
 /** How `cdkd rollback` stops (a declined rewrite) when the reads did not save: `[true, reason, remedy]`. */
@@ -44,19 +49,22 @@ const savedCopiesByHost = new WeakMap<object, LeftLiveReaderCopy[]>();
 type SegmentRef = { readonly timestamp: number; readonly runId?: string | undefined };
 
 interface JournalKept {
-  /** The orphans state keeps, which name their copies as listed rows do. */
-  orphans(): readonly StackOrphanRecord[];
+  /** The rows and orphans state already keeps, each naming its copy. */
+  listed(): readonly Pick<SupersededResourceRecord, 'logicalId' | 'state'>[];
   /** Whether `segment` is the journal's oldest: its removal removes the journal, copies too. */
   oldest(segment: SegmentRef): boolean;
 }
 
 export function journalKept(
-  base: { readonly orphans?: readonly StackOrphanRecord[] | undefined },
+  base: {
+    readonly orphans?: readonly StackOrphanRecord[] | undefined;
+    readonly supersededResources?: readonly SupersededResourceRecord[] | undefined;
+  },
   minted: readonly StackOrphanRecord[],
   journal: () => { readonly segments: readonly SegmentRef[] } | null | undefined
 ): JournalKept {
   return {
-    orphans: () => [...(base.orphans ?? []), ...minted],
+    listed: () => [...(base.supersededResources ?? []), ...(base.orphans ?? []), ...minted],
     oldest: (s) => {
       const first = journal()?.segments[0];
       return first !== undefined && first.timestamp === s.timestamp && first.runId === s.runId;
@@ -93,6 +101,15 @@ export function newerLeftLiveCopies(
 const sameCopy = (a: LeftLiveReaderCopy, b: LeftLiveReaderCopy): boolean =>
   a.logicalId === b.logicalId && a.physicalId === b.physicalId && a.resourceType === b.resourceType;
 
+/** The copies of `copies` that `saved` does not already hold as they are. */
+export function unsavedCopies(
+  saved: readonly LeftLiveReaderCopy[],
+  copies: readonly LeftLiveReaderCopy[]
+): LeftLiveReaderCopy[] {
+  const held = JSON.stringify(mergedLeftLiveCopies(saved));
+  return copies.filter((copy) => JSON.stringify(mergedLeftLiveCopies(saved, [copy])) !== held);
+}
+
 export function leftLiveReadsUnsavedLine(errorText: string): string {
   return safeMsg`Could not save to the rollback journal which resources this rollback left in AWS and what they still read: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run does not know them and may delete what they read.`;
 }
@@ -113,6 +130,8 @@ export function leftLiveReadsWriter(
   /** `false` when the journal did not take them; `copies` go onto the segment below `at`'s. */
   write(reads: readonly LeftLiveRead[], copies?: readonly LeftLiveReaderCopy[]): Promise<boolean>;
   held(): LeftLiveRead[];
+  /** The copies this writer saved. */
+  savedCopies(): LeftLiveReaderCopy[];
 } {
   let at: JournalSegmentKey | undefined;
   let held: LeftLiveRead[] = [];
@@ -125,6 +144,7 @@ export function leftLiveReadsWriter(
       held = mergedLeftLiveReads(segment.leftLiveReads);
     },
     held: () => held,
+    savedCopies: () => heldCopies,
     write: async (reads, copies = []) => {
       const merged = mergedLeftLiveReads(held, reads);
       const mergedCopies = mergedLeftLiveCopies(heldCopies, copies);
@@ -133,18 +153,20 @@ export function leftLiveReadsWriter(
         return true;
       }
       try {
-        await backend.addRollbackJournalEvidence(
+        const placed = await backend.addRollbackJournalEvidence(
           stackName,
           region,
           { leftLiveReads: merged, ...(newCopies && { leftLiveCopies: mergedCopies }) },
           at
         );
+        held = merged;
+        // No older segment to hold them: none is saved, and a later write tries again.
+        if (placed === false) return true;
         if (newCopies) {
           for (const copy of mergedCopies.filter((c) => !heldCopies.some((h) => sameCopy(h, c)))) {
             logger.warn(unmanagedCopyLine(copy));
           }
         }
-        held = merged;
         heldCopies = mergedCopies;
         if (host !== undefined && newCopies) {
           savedCopiesByHost.set(
@@ -198,13 +220,13 @@ export function withLeftLiveReads(
             supersededResourcesOf(run.host),
             leaving
           ),
-          // Saved as a journal entry leaves: until then a re-run seeds the copy from it again.
-          leaving === false || (target !== undefined && run.kept?.oldest(target) === true)
+          // A seed's at its entry's leave, as until then a re-run seeds it again; a step's at once.
+          target !== undefined && run.kept?.oldest(target) === true
             ? []
             : leftLiveCopiesOf(
                 leftLiveReadersOf(run.host),
                 run.stateResources,
-                [...supersededResourcesOf(run.host), ...(run.kept?.orphans() ?? [])],
+                [...supersededResourcesOf(run.host), ...(run.kept?.listed() ?? [])],
                 leaving
               )
         );

@@ -169,18 +169,19 @@ async function performRollbackBody(
       },
       revisionMoves,
       leftLiveReads: () => leftLiveReadsOf(leftLiveReadersOf(supersededHost), stateResources),
-      // Read at the pop, as the segment leaves: its seeds are settled.
-      leftLiveCopies: () =>
+      // Its seeds are settled only at the pop, as the segment leaves.
+      leftLiveCopies: (leaving = true) =>
         leftLiveCopiesOf(
           leftLiveReadersOf(supersededHost),
           stateResources,
           [
             ...(supersededHost.supersededResources ?? []),
+            ...(previousState.supersededResources ?? []),
             ...(previousState.orphans ?? []),
             ...mintedOrphans,
             ...stepOrphans,
           ],
-          true
+          leaving
         ),
     });
   const step = hooks && {

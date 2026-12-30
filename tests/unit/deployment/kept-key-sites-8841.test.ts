@@ -65,7 +65,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/left-live-seed.ts': 1,
   'src/deployment/rollback-executor/listed-copy-readers.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
-  'src/deployment/rollback-executor/newer-readers-preflight.ts': 1,
+  'src/deployment/rollback-executor/newer-readers-preflight.ts': 2,
   'src/deployment/rollback-executor/orphan-identity.ts': 1,
   'src/deployment/rollback-executor/plan.ts': 1,
   'src/deployment/rollback-executor/plan/classify.ts': 4,
@@ -154,7 +154,7 @@ const REVIEWED: Record<string, string> = {
     'a Retain-kept new copy is left out of a warning; it keeps or drops no record',
   'src/deployment/rollback-executor/messages.ts': 'predicates and messages',
   'src/deployment/rollback-executor/newer-readers-preflight.ts':
-    "a plan's guess at the copies a newer segment's Retain failed creates leave; keeps or drops nothing",
+    "a plan's guess at the copies a newer segment's Retain policies keep; keeps or drops nothing",
   'src/deployment/rollback-executor/orphan-identity.ts': 'identity reads',
   'src/deployment/rollback-executor/plan.ts': 'planning only',
   'src/deployment/rollback-executor/plan/classify.ts': 'planning only',

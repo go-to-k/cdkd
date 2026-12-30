@@ -21,8 +21,8 @@ export interface RollbackProgress {
   readonly revisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** What the copies the rollback left live read (`leftLiveReadsOf`). */
   readonly leftLiveReads?: () => LeftLiveRead[];
-  /** The copies it left live that no record names (`leftLiveCopiesOf`). */
-  readonly leftLiveCopies?: () => LeftLiveReaderCopy[];
+  /** The copies it left live that no record names (`leftLiveCopiesOf`); seeds only `leaving`. */
+  readonly leftLiveCopies?: (leaving?: boolean) => LeftLiveReaderCopy[];
 }
 
 export interface RollbackStepSaves {

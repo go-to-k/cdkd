@@ -9,6 +9,8 @@ import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-
 import {
   addRollbackJournalEvidence,
   popRollbackJournalSegment,
+  dropRollbackJournalSegments,
+  reduceRollbackJournalToFailedOperations,
 } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import {
   leftLiveCopiesOf,
@@ -142,6 +144,34 @@ describe('rollback journal leftLiveCopies', () => {
     expect(journal.journalVersion).toBe(2);
   });
 
+  it.each([
+    ['a drop of the segment that holds them', (b: unknown) =>
+      dropRollbackJournalSegments.call(b as never, 'S', 'us-east-1', (s) => s.timestamp <= 2)],
+    ['the reduction after a deploy', (b: unknown) =>
+      reduceRollbackJournalToFailedOperations.call(b as never, 'S', 'us-east-1', () => true)],
+  ])('returns the journal to version 1 once %s leaves no copy', async (_label, remove) => {
+    const { box, backend } = store(THREE);
+    await add(backend, 2, [COPY]);
+    expect(JSON.parse(box.body).journalVersion).toBe(LEFT_LIVE_COPIES_JOURNAL_VERSION);
+    // The reduction keeps only segments with failed ops: give the newest one.
+    const raw = JSON.parse(box.body);
+    raw.segments[2].failedOperations = [
+      { logicalId: 'F', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', physicalId: 'f-1' },
+    ];
+    box.body = JSON.stringify(raw, null, 2);
+    await remove(backend);
+    const journal = JSON.parse(box.body);
+    expect(journal.segments.map((s: { timestamp: number }) => s.timestamp)).toEqual([3]);
+    expect(box.body).not.toContain('leftLiveCopies');
+    expect(journal.journalVersion).toBe(ROLLBACK_JOURNAL_BASE_VERSION);
+  });
+
+  it('answers that the oldest segment has no segment below to hold its copies', async () => {
+    const { backend } = store(V1);
+    expect(await add(backend, 1, [COPY])).toBe(false);
+    expect(await add(backend, 1, [])).toBe(true);
+  });
+
   it('saves nothing as the oldest segment leaves: the journal goes with it', async () => {
     const { box, backend } = store(V1);
     await add(backend, 1, [COPY]);
@@ -191,12 +221,24 @@ describe('rollback journal leftLiveCopies', () => {
       { logicalId: 'Orphaned', record: { ...record, physicalId: 'o-1' }, byPolicy: true },
       // A seed is the journal's until its entry leaves.
       { logicalId: 'Seeded', record: { ...record, physicalId: 's-1' }, retained: true, seeded: true },
+      // A completed op's step kept it: saved at once.
+      { logicalId: 'Step', record: { ...record, physicalId: 't-1' }, retained: true, stepKept: true },
     ];
-    expect(leftLiveCopiesOf(left, { Recorded: { ...record, physicalId: 'r-1' } })).toEqual([
-      COPY,
-      { logicalId: 'Unknown', physicalId: 'u-1', resourceType: COPY.resourceType, readsUnknown: true },
+    const recorded = { Recorded: { ...record, physicalId: 'r-1' } };
+    expect(leftLiveCopiesOf(left, recorded, [], true).map((c) => c.logicalId)).toEqual([
+      'Queue',
+      'Unknown',
+      'Seeded',
+      'Step',
     ]);
-    expect(leftLiveCopiesOf(left, {}, [], true).map((c) => c.logicalId)).toContain('Seeded');
+    expect(leftLiveCopiesOf(left, recorded, [], true)[1]).toEqual({
+      logicalId: 'Unknown',
+      physicalId: 'u-1',
+      resourceType: COPY.resourceType,
+      readsUnknown: true,
+    });
+    // Before the entry leaves, only what no journaled op derives again.
+    expect(leftLiveCopiesOf(left, recorded).map((c) => c.logicalId)).toEqual(['Step']);
   });
 
   it('keeps a copy kept by a template policy, whatever a later note of it says', () => {
@@ -205,7 +247,7 @@ describe('rollback journal leftLiveCopies', () => {
     noteLeftLive(left, [{ logicalId: 'Queue', record, byPolicy: true, retained: true }]);
     noteLeftLive(left, [{ logicalId: 'Queue', record }]);
     expect(left[0]?.byPolicy).toBeUndefined();
-    expect(leftLiveCopiesOf(left, {})).toEqual([COPY]);
+    expect(leftLiveCopiesOf(left, {}, [], true)).toEqual([COPY]);
   });
 
   // Contained by position: a copy binds the segment it sits on and every older one, never one
@@ -257,7 +299,9 @@ describe('rollback journal leftLiveCopies', () => {
       },
       undefined
     );
-    expect(leftLiveCopiesOf(left, {})).toEqual([
+    // Its failed op derives it again on a re-run: saved as its entry leaves.
+    expect(leftLiveCopiesOf(left, {})).toEqual([]);
+    expect(leftLiveCopiesOf(left, {}, [], true)).toEqual([
       { logicalId: 'Queue', physicalId: COPY.physicalId, resourceType: COPY.resourceType, ...expected },
     ]);
   });

@@ -17,6 +17,7 @@ import {
 } from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
+import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
 import type {
   CompletedOperation,
   FailedOpActionKind,
@@ -144,6 +145,11 @@ export function newerReaderHit(args: {
     const act = ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)];
     note(op.logicalId, act === 'drop' ? 'change' : act);
   }
+  // A record reading an id this segment moves off is sent its repoint, which no op journals.
+  const moved = new Set([...acting].filter(([, act]) => act === 'drop').map(([id]) => id));
+  for (const [id, record] of Object.entries(stateResources)) {
+    if (stringDependencies(record.dependencies).some((dep) => moved.has(dep))) sending.add(id);
+  }
   // A copy a template's policy kept, which no deploy or destroy will touch again, reads by id
   // whatever this segment's ops would move or change: none of it may change here. Unknown reads
   // may be any.
@@ -214,12 +220,38 @@ export function copiesBeside(
 /** An id no AWS record carries, as no copy's needle can match it, for a copy of unknown id. */
 const unknownCopy = (logicalId: string): string => `(unknown copy of ${logicalId})`;
 
-/** The failed creates of `segments` their run keeps by `DeletionPolicy: Retain`, with their reads. */
+const readsOf = (op: { readonly reads?: readonly string[] | undefined }) =>
+  Array.isArray(op.reads) ? { reads: [...op.reads] } : { readsUnknown: true as const };
+
+/**
+ * What `segments`' runs may keep by a template policy: their `DeletionPolicy: Retain` failed
+ * creates, and the new copies of their replacements whose record keeps them on a reversal.
+ */
 export function newerRetainedCreates(
-  segments: readonly { readonly failedOperations?: readonly FailedOperation[] | undefined }[]
+  segments: readonly {
+    readonly operations?: readonly CompletedOperation[] | undefined;
+    readonly failedOperations?: readonly FailedOperation[] | undefined;
+  }[],
+  stateResources: Record<string, ResourceState> = {}
 ): LeftLiveReaderCopy[] {
-  return segments.flatMap((segment) =>
-    (segment.failedOperations ?? [])
+  return segments.flatMap((segment) => [
+    ...(segment.operations ?? [])
+      .filter((op) => {
+        const policy = Object.hasOwn(stateResources, op.logicalId)
+          ? stateResources[op.logicalId]!.updateReplacePolicy
+          : undefined;
+        return (
+          (policy === 'Retain' || policy === 'Snapshot') &&
+          (isReplacementOp(op) || movedIdLeftForCleanup(op))
+        );
+      })
+      .map((op) => ({
+        logicalId: op.logicalId,
+        physicalId: op.physicalId ?? unknownCopy(op.logicalId),
+        resourceType: op.resourceType,
+        ...readsOf(op),
+      })),
+    ...(segment.failedOperations ?? [])
       .filter(
         (op) =>
           op.changeType === 'CREATE' &&
@@ -230,9 +262,9 @@ export function newerRetainedCreates(
         logicalId: op.logicalId,
         physicalId: op.physicalId ?? unknownCopy(op.logicalId),
         resourceType: op.resourceType,
-        ...(Array.isArray(op.reads) ? { reads: [...op.reads] } : { readsUnknown: true as const }),
-      }))
-  );
+        ...readsOf(op),
+      })),
+  ]);
 }
 
 export function newerReaderRefusal(

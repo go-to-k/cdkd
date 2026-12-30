@@ -15,7 +15,7 @@ export interface RollbackEvidenceWriter {
       restored?: RestoredRecords;
     },
     segment?: JournalSegmentKey
-  ): Promise<void>;
+  ): Promise<boolean | void>;
 }
 
 /** A journal segment by its timestamp, and its run where it has one. */

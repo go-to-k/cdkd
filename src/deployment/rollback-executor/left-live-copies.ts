@@ -43,10 +43,11 @@ export function leftLiveCopiesOf(
   for (const reader of leftLive) {
     if (!isCopy(reader) || reader.waiting === true) continue;
     if (reader.retained !== true) continue;
-    // A seed is the journal's until its entry leaves: a later step may still delete or restore it.
+    // Until its entry leaves, a re-run derives a seed or a failed create's copy from the journal
+    // again; a step's policy keep is final and no journal entry re-derives it.
     if (
-      reader.seeded === true &&
-      !(typeof seeded === 'function' ? seeded(reader.logicalId) : seeded)
+      !(typeof seeded === 'function' ? seeded(reader.logicalId) : seeded) &&
+      reader.stepKept !== true
     ) {
       continue;
     }

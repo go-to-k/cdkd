@@ -142,15 +142,17 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       journal.segments.slice(s + 1),
       planStateView
     );
-    // What a newer segment's run keeps by policy is known only then: its Retain failed creates.
+    // What a newer segment's run keeps by policy is known only then.
     const mayLeave = newerRetainedCreates(
       journal.segments.slice(s + 1).map((n) => ({
+        operations: n.operations,
         failedOperations: failedOpsToReplay(
           n.failedOperations ?? [],
           options.revertFailed === true,
           orphanLogicalIds
         ),
-      }))
+      })),
+      planStateView
     );
     const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
       newerReaderHit({
@@ -576,7 +578,11 @@ export async function previewNestedChildRevert(
         planned.get(newer.timestamp)
       );
       const mayLeave = newerRetainedCreates(
-        newer.map((n) => ({ failedOperations: failed.replay.get(n) ?? [] }))
+        newer.map((n) => ({
+          operations: n.operations,
+          failedOperations: failed.replay.get(n) ?? [],
+        })),
+        view
       );
       const sureHit = hitBy(newerIds);
       const newerHit =

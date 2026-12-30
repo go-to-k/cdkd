@@ -257,7 +257,12 @@ const DLQ = `https://sqs.${REGION}.amazonaws.com/123456789012/d-0`;
 /** Whether the first deploy's in-place update of the dead-letter queue still stands. */
 const dlqUnchanged = (w: ReturnType<typeof world>) => w.live.get(DLQ)?.['MessageRetentionPeriod'] === 60;
 
-function install(w: ReturnType<typeof world>, extra: Partial<RollbackJournal> = {}) {
+function install(
+  w: ReturnType<typeof world>,
+  extra: Partial<RollbackJournal> = {},
+  /** Counts of the next writes to refuse, settable between runs. */
+  fail: { copyWrites?: number; stateSaves?: number } = {}
+) {
   const journal: RollbackJournal = {
     journalVersion: 1,
     stackName: 'S',
@@ -281,8 +286,13 @@ function install(w: ReturnType<typeof world>, extra: Partial<RollbackJournal> = 
           journal.segments.length === 0 ? null : (structuredClone(journal) as RollbackJournal),
         popRollbackJournalSegment: (...args) =>
           popRollbackJournalSegment.call(journalStore as never, ...args),
-        addRollbackJournalEvidence: (stack, region, evidence, at) =>
-          addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at),
+        addRollbackJournalEvidence: async (stack, region, evidence, at) => {
+          if ((evidence.leftLiveCopies ?? []).length > 0 && (fail.copyWrites ?? 0) > 0) {
+            fail.copyWrites! -= 1;
+            throw new Error('the journal write was refused');
+          }
+          return addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);
+        },
         rewriteRollbackJournalOperations: async (_stack, _region, rewrite) => {
           for (const segment of journal.segments) {
             segment.operations = segment.operations.map((op) => rewrite(op, segment));
@@ -306,6 +316,10 @@ function install(w: ReturnType<typeof world>, extra: Partial<RollbackJournal> = 
       rollbackJournalReadAbsent: () => false,
       warmConnections: async () => undefined,
       saveState: async (_s: string, _r: string, body: StackState) => {
+        if ((fail.stateSaves ?? 0) > 0) {
+          fail.stateSaves! -= 1;
+          throw new Error('the state write was refused');
+        }
         box.saved = structuredClone(body);
         return 'e';
       },
@@ -483,6 +497,69 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     expect(dlqUnchanged(w)).toBe(true);
   });
 
+  it('keeps the older segment on a re-run after the first write of the copy a step kept fails', async () => {
+    const w = world({ queueReadsDlq: true, dlqInPlace: true, retainNewestQueue: true });
+    const { journal } = install(w, {}, { copyWrites: 1 });
+    expect(await rollback()).toBeDefined();
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1, 2]);
+    expect(dlqUnchanged(w)).toBe(true);
+    vi.clearAllMocks();
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(lines('error').filter((l) => l.includes('Not rolling back'))).toEqual([
+      expect.stringContaining(`${COPY_REFUSED} Dlq`),
+    ]);
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
+    expect(copiesOn(journal)).toEqual([['q-2']]);
+    expect(dlqUnchanged(w)).toBe(true);
+  });
+
+  it('saves at the step a copy a re-run keeps again by policy, though it seeded the copy first', async () => {
+    const w = world({ queueReadsDlq: true, dlqInPlace: true, retainNewestQueue: true });
+    const fail: { copyWrites?: number; stateSaves?: number } = { stateSaves: 100 };
+    const { journal } = install(w, {}, fail);
+    // The first run's reversal acts in AWS, but no state save of it lands.
+    expect(await rollback()).toBeDefined();
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1, 2]);
+    vi.clearAllMocks();
+    fail.stateSaves = 0;
+    // The re-run keeps the copy again: its first write of it fails, so no state save lands either.
+    fail.copyWrites = 1;
+    expect(await rollback()).toBeDefined();
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1, 2]);
+    vi.clearAllMocks();
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(lines('error').filter((l) => l.includes('Not rolling back'))).toEqual([
+      expect.stringContaining(`${COPY_REFUSED} Dlq`),
+    ]);
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
+    expect(dlqUnchanged(w)).toBe(true);
+  });
+
+  it('keeps the older segment after popping the newer one a copy that reads what it changes sits on', async () => {
+    const w = world({ queueReadsDlq: true, dlqInPlace: true });
+    w.segments[1]!.leftLiveCopies = [keptCopy(['Dlq'])];
+    w.live.set(KEPT, { QueueName: 'q-2' });
+    const { journal } = install(w, { journalVersion: 2 });
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
+    expect(lines('error').filter((l) => l.includes('Not rolling back'))).toEqual([
+      expect.stringContaining(`${COPY_REFUSED} Dlq`),
+    ]);
+    expect(dlqUnchanged(w)).toBe(true);
+  });
+
+  it('plans a certain refusal for a copy on the segment, though state shows its logical id unsettled', async () => {
+    const w = world({ queueReadsDlq: true, dlqInPlace: true, deploys: 1 });
+    w.segments[0]!.leftLiveCopies = [keptCopy(['Dlq'])];
+    w.live.set(KEPT, { QueueName: 'q-2' });
+    w.state.resources['Queue']!.unsettledProperties = ['RedrivePolicy'];
+    install(w, { journalVersion: 2 });
+    expect(await rollback()).toBe('PartialFailureError');
+    expect(lines('info')).toContainEqual(expect.stringContaining(`    REFUSED: Not rolling back this journal segment: ${COPY_REFUSED} Dlq`));
+    expect(lines('info')).not.toContainEqual(expect.stringContaining('May be REFUSED'));
+    expect(dlqUnchanged(w)).toBe(true);
+  });
+
   it('runs a segment appended above the one a copy sits on, and keeps the one it sits on', async () => {
     // A copy an earlier rollback left reading the queue, saved onto segment 1; segment 2 is a
     // later deploy's, whose rollback changes the queue and the subscription.
@@ -522,7 +599,7 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
   });
 
   // Only this run knows the copy until its journal is read again: the run's own save holds it.
-  it('keeps the older segment in the same run while a failed create Retain kept reads what it changes', async () => {
+  const withRetainedFailedCreate = () => {
     const w = world({ queueReadsDlq: true, dlqInPlace: true, deploys: 1 });
     const extra = `https://sqs.${REGION}.amazonaws.com/123456789012/extra`;
     w.live.set(extra, { QueueName: 'extra' });
@@ -545,14 +622,53 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
         } as FailedOperation,
       ],
     } as RollbackJournalSegment);
+    return { w, extra };
+  };
+
+  it('keeps the older segment in the same run while a failed create Retain kept, as --revert-failed orphans it, reads what it changes', async () => {
+    const { w, extra } = withRetainedFailedCreate();
     const { journal } = install(w);
     expect(await rollback({ revertFailed: true })).toBe('PartialFailureError');
+    expect(lines('info')).toContainEqual(
+      expect.stringContaining(`May be REFUSED at run time: Not rolling back this journal segment: the copy of Extra at ${extra}`)
+    );
     expect(lines('error')).toContainEqual(
       expect.stringContaining(`the copy of Extra at ${extra}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads Dlq`)
     );
     expect(dlqUnchanged(w)).toBe(true);
     expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
     expect(copiesOn(journal)).toEqual([['extra']]);
+  });
+
+  it('neither plans nor makes a refusal for a failed create Retain kept that the rollback leaves as it is without --revert-failed', async () => {
+    const { w } = withRetainedFailedCreate();
+    const { journal } = install(w);
+    expect(await rollback()).toBeUndefined();
+    expect(lines('info')).not.toContainEqual(expect.stringContaining('May be REFUSED'));
+    expect(lines('error')).toEqual([]);
+    expect(journal.segments).toEqual([]);
+  });
+
+  it('saves no copy for a failed create Retain kept that state already lists as a superseded row', async () => {
+    const { w, extra } = withRetainedFailedCreate();
+    w.state.supersededResources = [
+      {
+        logicalId: 'Extra',
+        supersededAt: 2,
+        state: {
+          physicalId: extra,
+          resourceType: QUEUE,
+          properties: { QueueName: 'extra' },
+          attributes: {},
+          dependencies: ['Dlq'],
+          provisionedBy: 'sdk',
+        },
+      },
+    ];
+    const { journal } = install(w);
+    await rollback({ revertFailed: true });
+    expect(managedWarnings()).toEqual([]);
+    expect(copiesOn(journal).flat()).toEqual([]);
   });
 
   it('saves no copy as the oldest segment leaves, the journal going with it', async () => {

@@ -3,7 +3,12 @@
  * segment whose rollback sends AWS anything about what it reads. A policies restore sends nothing.
  */
 import { describe, expect, it } from 'vite-plus/test';
-import { newerReaderHit } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import {
+  newerReaderHit,
+  newerReaderRefusal,
+  newerRetainedCreates,
+} from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import { unmanagedCopyLine } from '../../../src/deployment/rollback-executor/left-live-reads.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { LeftLiveReaderCopy } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -65,7 +70,87 @@ describe('a copy a policy kept holds what it reads from an older segment (#9767)
     expect(hit(update(record()), copy(reads))).toBeUndefined();
   });
 
+  it('refuses a reverse replacement whose repoint sends AWS an update of what the copy reads', () => {
+    const replaced: CompletedOperation = {
+      ...update(record({ physicalId: 'x-0' })),
+      physicalId: 'x-1',
+    };
+    const reader = record({ physicalId: 'r-1', dependencies: ['X'] });
+    expect(
+      newerReaderHit({
+        operations: [replaced],
+        failedOperations: [],
+        stateResources: { X: record(), R: reader },
+        newerIds: new Set(),
+        orphanLogicalIds: new Set(),
+        moves: new Map(),
+        leftLive: [copy(['R'])],
+      })
+    ).toEqual({ reader: 'K', target: 'R', copy: { physicalId: 'k-2', resourceType: TYPE } });
+  });
+
+  it('refuses a failed update revert of what the copy reads', () => {
+    expect(
+      newerReaderHit({
+        operations: [],
+        failedOperations: [
+          {
+            logicalId: 'X',
+            changeType: 'UPDATE',
+            resourceType: TYPE,
+            provisionedBy: 'sdk',
+            physicalId: 'x-1',
+            attemptedProperties: { DisplayName: 'now' },
+            previousState: record({ properties: { DisplayName: 'before' } }),
+          },
+        ],
+        stateResources: { X: record() },
+        newerIds: new Set(),
+        orphanLogicalIds: new Set(),
+        moves: new Map(),
+        leftLive: [copy(['X'])],
+      })
+    ).toEqual({ reader: 'K', target: 'X', copy: { physicalId: 'k-2', resourceType: TYPE } });
+  });
+
   it('refuses nothing for a revert of what the copy does not read', () => {
     expect(hit(update(record({ properties: { DisplayName: 'before' } })), copy(['Y']))).toBeUndefined();
+  });
+
+  it.each([
+    ['Retain', 'a replacement', true, true],
+    ['Snapshot', 'a replacement', true, true],
+    ['Delete', 'a replacement', true, false],
+    ['Retain', 'an in-place update', false, false],
+  ] as const)(
+    'predicts a newer run keeps the new copy UpdateReplacePolicy %s keeps for %s: %s',
+    (policy, _label, replaced, predicted) => {
+      const op: CompletedOperation = {
+        ...update(record({ physicalId: replaced ? 'x-0' : 'x-1' })),
+        reads: ['Y'],
+      };
+      const copies = newerRetainedCreates([{ operations: [op] }], {
+        X: record({ updateReplacePolicy: policy }),
+      });
+      expect(copies).toEqual(
+        predicted ? [{ logicalId: 'X', physicalId: 'x-1', resourceType: TYPE, reads: ['Y'] }] : []
+      );
+    }
+  );
+
+  it('masks the key of an API key copy in its warning and its refusal', () => {
+    const secret = 'da2-abcdefghijklmnopqrstuvwxyz';
+    const physicalId = `api-123|${secret}`;
+    const resourceType = 'AWS::AppSync::ApiKey';
+    const warning = unmanagedCopyLine({ logicalId: 'Key', physicalId, resourceType, reads: [] });
+    const refusal = newerReaderRefusal(
+      { reader: 'Key', target: 'X', copy: { physicalId, resourceType } },
+      'S',
+      false
+    ).message;
+    for (const line of [warning, refusal]) {
+      expect(line).toContain('api-123|');
+      expect(line).not.toContain(secret);
+    }
   });
 });

@@ -837,7 +837,7 @@ export class S3StateBackend {
     region: string,
     evidence: Parameters<typeof addRollbackJournalEvidence>[2],
     at?: { timestamp: number; runId?: string }
-  ): Promise<void> {
+  ): Promise<boolean | void> {
     return addRollbackJournalEvidence.call(this, stack, region, evidence, at);
   }
 

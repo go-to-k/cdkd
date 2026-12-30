@@ -282,13 +282,16 @@ path that deletes one.
 A copy a rollback leaves in AWS because of the template's `DeletionPolicy` or
 `UpdateReplacePolicy` (for example a failed replacement kept by `Retain`) that
 state no longer names is no longer managed by cdkd: no deploy or destroy deletes
-it. The rollback names it in a warning, and the rollback journal keeps it on the
-next older segment while the journal lasts. An older segment whose rollback
-would change anything that copy reads (revert, delete or replace) is refused
-(exit `2`, nothing changed), on that run and on any re-run; `cdkd deploy`
-converges the stack. A copy with no recorded reads holds every older segment
-that acts on anything. A copy a failure or `--orphan` left is not kept this way:
-the rollback keeps the copy it reads instead, as before. Delete the copy by hand
+it. While an older segment remains, the rollback saves the copy on it in the
+rollback journal before the state save of the step that kept it, and names the
+copy in a warning. An older segment whose rollback would change anything that
+copy reads (revert, delete or replace, or the update that repoints a reader) is
+refused (exit `2`, nothing changed), on that run and on any re-run; `cdkd deploy`
+converges the stack. The plan shows such a segment as `May be REFUSED` when a
+newer segment may keep a copy. A copy with no recorded reads holds every older
+segment that acts on anything. A copy a failure or `--orphan` left is not kept
+this way: within the same run the rollback keeps the copy it reads, as before.
+Delete the copy by hand
 once nothing needs it. A journal that holds such a copy is written at
 `journalVersion` 2, which a cdkd older than this one refuses with an upgrade
 message.
