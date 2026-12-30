@@ -12116,6 +12116,7 @@
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-observed-baseline-refresh",
+        "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
@@ -12705,6 +12706,9 @@
         ],
         "rollback-observed-baseline-refresh": [
           "l1"
+        ],
+        "rollback-recreated-connection-readers": [
+          "l2"
         ],
         "rollback-regenerated-secret": [
           "l2"
