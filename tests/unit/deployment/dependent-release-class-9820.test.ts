@@ -134,12 +134,18 @@ type LetGo =
   | 'deleted'
   | 'updated'
   | 'deleted, and a kept parameter names it'
+  | 'deleted, and a kept listener has a tag naming it'
   | 'not at all'
   | 'still recorded elsewhere'
   | 'only a parameter naming it'
   | 'left in place by the update'
   | 'replaced and retained';
-const WAITS = ['deleted', 'updated', 'deleted, and a kept parameter names it'] as const;
+const WAITS = [
+  'deleted',
+  'updated',
+  'deleted, and a kept parameter names it',
+  'deleted, and a kept listener has a tag naming it',
+] as const;
 const STANDS = [
   'not at all',
   'still recorded elsewhere',
@@ -202,6 +208,10 @@ async function runLoop(
   }
   if (letGo === 'deleted, and a kept parameter names it') {
     records['Kept'] = record(PARAMETER, 'kept', held.listener);
+  }
+  if (letGo === 'deleted, and a kept listener has a tag naming it') {
+    const tags = [{ Key: 'was', Value: held.type.includes('IAM') ? IAM_ARN : held.physicalId }];
+    records['Kept'] = record(LISTENER, `${LISTENER_ARN}-kept`, { Tags: tags });
   }
   const view = { live: () => Object.entries(records), survivors: () => Object.entries(records) };
   return withStackRecords(view, async () => {
@@ -371,6 +381,8 @@ it.each(HELD.slice(1))('%s: a listener that leaves TLS lets go of it', async (_n
   for (const [desired, waits] of [
     [{ Protocol: 'TCP' }, true],
     [{ Protocol: 'TLS' }, false],
+    [{ Protocol: 'TLS', Certificates: [] }, false],
+    [{}, false],
   ] as const) {
     resetLetGoForTests();
     releaseAfter(296);
@@ -381,7 +393,7 @@ it.each(HELD.slice(1))('%s: a listener that leaves TLS lets go of it', async (_n
       const deletes = leavingSharedIds(provider, record(held.type, held.physicalId));
       await deletes.delete('Held', held.physicalId, held.type, {});
     });
-    expect(error === undefined, desired.Protocol).toBe(waits);
+    expect(error === undefined, JSON.stringify(desired)).toBe(waits);
   }
 });
 

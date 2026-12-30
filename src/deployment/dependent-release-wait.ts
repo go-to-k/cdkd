@@ -8,7 +8,11 @@ import {
 import { startInterruptWatch, type InterruptWatch } from '../provisioning/interrupt-watch.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { deadlineAllowsRetryAfter, deadlineRetrySleep } from './resource-deadline.js';
+import {
+  deadlineAllowsRetryAfter,
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from './resource-deadline.js';
 import { isRetryableDeleteFailure, retryClassificationText } from './retryable-errors.js';
 import { SLOW_RELEASE_ERROR_MESSAGE_PATTERNS } from './retryable-errors/dependent-release.js';
 import { getStackRecords } from './stack-records-scope.js';
@@ -31,11 +35,17 @@ const HOLDER_TYPES: ReadonlySet<string> = new Set([
   'AWS::ElasticLoadBalancingV2::ListenerCertificate',
   'AWS::ElasticLoadBalancing::LoadBalancer',
   'AWS::ApiGateway::DomainName',
+  'AWS::ApiGateway::DomainNameV2',
   'AWS::ApiGatewayV2::DomainName',
   'AWS::AppSync::DomainName',
   'AWS::CloudFront::Distribution',
   'AWS::Cognito::UserPoolDomain',
+  'AWS::EC2::ClientVpnEndpoint',
+  'AWS::Elasticsearch::Domain',
+  'AWS::IoT::DomainConfiguration',
   'AWS::OpenSearchService::Domain',
+  'AWS::Transfer::Server',
+  'AWS::VpcLattice::Service',
 ]);
 
 /** Dependents name an IAM server certificate by ARN, its record by name alone. */
@@ -52,7 +62,7 @@ function arnsIn(value: unknown, into = new Set<string>()): Set<string> {
   if (typeof value === 'string') {
     if (value.startsWith('arn:')) into.add(value);
   } else if (typeof value === 'object' && value !== null) {
-    for (const member of Object.values(value)) arnsIn(member, into);
+    for (const [key, member] of Object.entries(value)) if (key !== 'Tags') arnsIn(member, into);
   }
   return into;
 }
@@ -61,10 +71,13 @@ type Bag = Record<string, unknown>;
 
 /** What a listener keeps in AWS although its update no longer declares it. */
 function leftInPlace(previous: Bag, desired: Bag): unknown[] {
-  const downgrade =
-    LISTENER_TLS_DOWNGRADE.get(String(previous['Protocol'])) === desired['Protocol'];
+  const plain = LISTENER_TLS_DOWNGRADE.get(String(previous['Protocol']));
+  const downgrade = plain !== undefined && plain === desired['Protocol'];
+  // An empty list is not sent either.
+  const unsent = (value: unknown): boolean =>
+    value === undefined || (Array.isArray(value) && value.length === 0);
   return LISTENER_LEFT_IN_PLACE_ON_REMOVAL.filter(
-    (key) => desired[key] === undefined && !(downgrade && CLEARED_BY_TLS_DOWNGRADE.has(key))
+    (key) => unsent(desired[key]) && !(downgrade && CLEARED_BY_TLS_DOWNGRADE.has(key))
   ).map((key) => previous[key]);
 }
 
@@ -168,6 +181,7 @@ export async function deleteOnceReleased<T>(
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         if (stillOurs !== undefined && !(await stillOurs())) throw markNotGone(error);
+        if (stillOurs !== undefined) throwIfDeadlineExpired(error);
         if (stopped?.() === true) throw error;
       }
     }
