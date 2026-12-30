@@ -284,10 +284,15 @@ const WRITE_ONLY_WHY = 'Cloud Control never reads a write-only value back';
 
 const READBACK_OMITTED_WHY = "Cloud Control's read model of this resource never returns it";
 
-function settingLeftWarning(logicalId: string, resourceType: string, property: string): string {
+function settingLeftWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  applied: boolean
+): string {
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the restored template does not declare ` +
-    `${safe(property)}, and AWS keeps the setting the reverted deploy sent. ` +
+    `${safe(property)}, and AWS ${applied ? 'keeps' : 'may keep'} the setting the reverted deploy sent. ` +
     `Declare ${safe(property)} with the setting you want and deploy again.`
   );
 }
@@ -423,7 +428,7 @@ export function keepRecordedCcRemovals(input: {
   } = input.classified ?? classifyRevert(input);
   const readbackProven: string[] = [];
   for (const property of settingsLeft) {
-    input.warn(settingLeftWarning(input.logicalId, input.resourceType, property));
+    input.warn(settingLeftWarning(input.logicalId, input.resourceType, property, true));
   }
   const proof = input.readOnlyProof;
   for (const property of proof?.candidates ?? []) {
@@ -636,7 +641,7 @@ export async function keepLiveCcRemovals(
     );
   }
   for (const property of classified.settingsLeft) {
-    options.warn(settingLeftWarning(logicalId, resourceType, property));
+    options.warn(settingLeftWarning(logicalId, resourceType, property, false));
   }
   const warnUnproven = (except: ReadonlySet<string> = new Set()): void => {
     for (const property of classified.unproven) {

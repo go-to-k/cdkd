@@ -125,24 +125,40 @@ function holdsNothing(value: unknown): boolean {
   return false;
 }
 
+/**
+ * AWS reads a declared write-only spelling back under its read-back name, so that name never shows
+ * as removed. Only the value the restored record observed can tell whether a revert landed.
+ */
+export function neverShowsRemoved(
+  resourceType: string,
+  name: string,
+  desired: Readonly<Record<string, unknown>>,
+  context: UpdateContext | undefined
+): boolean {
+  if (!Object.hasOwn(CC_READ_BACK_EXCLUSIVE_KEYS, resourceType)) return false;
+  const respelled = CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!.some(
+    (pair) => pair.readBack === name && pair.writtenAs.some((key) => desired[key] !== undefined)
+  );
+  return respelled && comparableObserved(name, context) === undefined;
+}
+
+function comparableObserved(name: string, context: UpdateContext | undefined): unknown {
+  const restored =
+    context?.replayingState === true ? context.restoredObservedProperties : undefined;
+  if (restored === undefined || !Object.hasOwn(restored, name)) return undefined;
+  const observed = restored[name];
+  return holdsNothing(observed) || isRedactedRecordedValue(observed) ? undefined : observed;
+}
+
 export function confirmableRemovals(
   resourceType: string,
   desired: Readonly<Record<string, unknown>>,
   unsettled: ReadonlySet<string> | undefined
 ): string[] {
   const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
-  const exclusive = Object.hasOwn(CC_READ_BACK_EXCLUSIVE_KEYS, resourceType)
-    ? CC_READ_BACK_EXCLUSIVE_KEYS[resourceType]!
-    : [];
-  // AWS reads a declared write-only spelling back under this name, so it never shows as removed.
-  const readBackOfDeclared = (name: string): boolean =>
-    exclusive.some(
-      (pair) => pair.readBack === name && pair.writtenAs.some((key) => desired[key] !== undefined)
-    );
   return [...(unsettled ?? [])].filter(
     (name) =>
       desired[name] === undefined &&
-      !readBackOfDeclared(name) &&
       name !== 'Tags' &&
       !(measured[name] && keepsRemovedValue(measured[name]))
   );
@@ -161,13 +177,8 @@ export function showsRemoved(
   if (defaults !== undefined && Object.hasOwn(defaults, name)) {
     if (sameUncutValue(defaults[name], live)) return true;
   }
-  const restored =
-    context?.replayingState === true ? context.restoredObservedProperties : undefined;
-  if (restored === undefined || !Object.hasOwn(restored, name)) return false;
-  const observed = restored[name];
-  return (
-    !holdsNothing(observed) && !isRedactedRecordedValue(observed) && sameUncutValue(observed, live)
-  );
+  const observed = comparableObserved(name, context);
+  return observed !== undefined && sameUncutValue(observed, live);
 }
 
 function showsSent(
@@ -241,7 +252,11 @@ export async function confirmLateApplyRevert(
       ...unsettledAliasNames(input.resourceType, context?.unsettledProperties),
     ].filter((name) => !neverAppliesUpdate(input.resourceType, name))
   );
-  const removals = new Set(confirmableRemovals(input.resourceType, desired, unsettled));
+  const removals = new Set(
+    confirmableRemovals(input.resourceType, desired, unsettled).filter(
+      (name) => !neverShowsRemoved(input.resourceType, name, desired, context)
+    )
+  );
   const kept = CC_SWITCHES.get(input.resourceType);
   if (
     kept !== undefined &&

@@ -12,8 +12,8 @@ import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-wri
 import { CC_READ_BACK_EXCLUSIVE_KEYS } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { ccWriteOnlyRemovalText } from '../../../src/provisioning/cc-write-only-removals.js';
-import { classifyCcRemovals, keepRecordedCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
-import { confirmableRemovals } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import { classifyCcRemovals, keepLiveCcRemovals, keepRecordedCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import { neverShowsRemoved, showsRemoved } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -96,6 +96,20 @@ describe('removals CloudFormation completes (go-to-k/cdkd#9856)', () => {
     expect(warned[0]).not.toContain('marker-user');
     revert({ Name: 'n' });
     expect(warned).toHaveLength(1);
+  });
+
+  it('a revert of a failed update says AWS may keep it', async () => {
+    const type = 'AWS::Amplify::Branch';
+    const warned: string[] = [];
+    await keepLiveCcRemovals(
+      {} as never,
+      { logicalId: 'R', resourceType: type, revertVia: 'cc-api' },
+      'p',
+      { physicalId: 'p', resourceType: type, properties: {}, attributes: {} } as never,
+      { removedFrom: { BasicAuthConfig: { EnableBasicAuth: false } }, warn: (l) => warned.push(l) }
+    );
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('AWS may keep the setting');
   });
 
   it('keeps refusing the unmeasured neighbours', () => {
@@ -190,15 +204,23 @@ describe('every read-back-exclusive pair can move back to its read-back spelling
     expect(wrong).toEqual([]);
   });
 
-  it('undoing a move does not wait for the read-back spelling to disappear', () => {
+  it('undoing a move is confirmed by the observed value, and not waited for without one', () => {
+    const context = (observed: Bag) =>
+      ({ replayingState: true, restoredObservedProperties: observed }) as never;
     for (const [type, from, to] of moves) {
       const label = `${type} ${from} ${to}`;
-      expect(confirmableRemovals(type, { [from]: 'v' }, new Set([to])), label).not.toContain(to);
+      const never = (ctx: never | undefined, desired: Bag = { [from]: 'v' }) =>
+        neverShowsRemoved(type, to, desired, ctx);
+      expect(never(undefined), label).toBe(true);
+      expect(never(context({})), label).toBe(true);
+      // Neither spelling declared: AWS does show the removal.
+      expect(never(undefined, {}), label).toBe(false);
+      // The record observed it: a forward write still landing reads as not yet removed.
+      const seen = context({ [to]: ['old'] });
+      expect(never(seen), label).toBe(false);
+      expect(showsRemoved(type, to, ['old'], seen), label).toBe(true);
+      expect(showsRemoved(type, to, ['forward'], seen), label).toBe(false);
     }
-    // With neither spelling declared the removal is still confirmed.
-    expect(confirmableRemovals(ALIAS, {}, new Set(['RoutingConfiguration']))).toEqual([
-      'RoutingConfiguration',
-    ]);
   });
 
   it('undoing a move sends one spelling', () => {
