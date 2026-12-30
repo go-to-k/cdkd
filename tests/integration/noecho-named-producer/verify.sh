@@ -30,6 +30,7 @@ export PATH="${PWD}/node_modules/.bin:${PATH}"
 
 STACK="CdkdNoEchoNamedProducerExample"
 CONSUMER="CdkdNoEchoNamedProducerConsumer"
+OUTPUT_ONLY="CdkdNoEchoNamedProducerOutputOnly"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -61,8 +62,10 @@ TOPIC_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${TOKEN}"
 EXPORT_NAME="CdkdNoEchoNamedProducerTopicArn"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CONSUMER_STATE_KEY="cdkd/${CONSUMER}/${REGION}/state.json"
+OUTPUT_ONLY_STATE_KEY="cdkd/${OUTPUT_ONLY}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 CONSUMER_STATE_PREFIX="$(s3_stack_prefix "${CONSUMER}" "${REGION}")"
+OUTPUT_ONLY_STATE_PREFIX="$(s3_stack_prefix "${OUTPUT_ONLY}" "${REGION}")"
 INDEX_KEY="cdkd/_index/${REGION}/exports.json"
 
 # Backdated 5 minutes so local clock skew cannot drop this run's own writes (compared with S3
@@ -78,6 +81,8 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${OUTPUT_ONLY}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -92,6 +97,7 @@ cleanup() {
   fi
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${CONSUMER_STATE_PREFIX:-}" noncurrent || true
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${OUTPUT_ONLY_STATE_PREFIX:-}" noncurrent || true
   # The exports index is shared with other stacks: purge by key and noncurrent only, never `all`.
   s3_purge_key_versions "${STATE_BUCKET:-}" "${INDEX_KEY:-}" noncurrent || true
   set -eu
@@ -114,6 +120,8 @@ assert_gone "premise: state file ${STATE_KEY} already exists — clean it up fir
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "premise: state file ${CONSUMER_STATE_KEY} already exists — clean it up first" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "premise: state file ${OUTPUT_ONLY_STATE_KEY} already exists — clean it up first" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${OUTPUT_ONLY_STATE_KEY}"
 
 deploy_stack() { # deploy_stack <label> <stack> [env assignments...]; sets DEPLOY_OUT
   local label="$1" stack="$2"
@@ -265,6 +273,7 @@ reader_deploy() { # reader_deploy <label> <reader description> <expected version
   fi
 }
 echo "==> Phase 3b: an unchanged producer serves its NoEcho output to a consumer of the same run"
+deploy_stack "output-only producer deploy" "${OUTPUT_ONLY}"
 reader_deploy "deploy that adds a reader" one 1
 reader_deploy "deploy that edits the reader" two 2
 reader_deploy "deploy that changes nothing" two 2
@@ -273,7 +282,7 @@ echo "    OK: the added and the edited reader got the value; the unchanged one w
 echo "==> Phase 4: no object version carries the value outside the ARN"
 VERSIONS_SCANNED=0
 INDEX_VERSIONS_SCANNED=0
-for prefix in "${STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${INDEX_KEY}"; do
+for prefix in "${STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${OUTPUT_ONLY_STATE_PREFIX}" "${INDEX_KEY}"; do
   VERSION_ROWS=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" \
     --prefix "${prefix}" --output json \
     | jq -r --arg index "${INDEX_KEY}" --arg prefix "${prefix}" \
@@ -302,6 +311,7 @@ echo "    OK: ${VERSIONS_SCANNED} versions scanned"
 
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${OUTPUT_ONLY}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${PARAM_NAME} exists after destroy" \
   aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
@@ -317,16 +327,20 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "state file ${CONSUMER_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "state file ${OUTPUT_ONLY_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${OUTPUT_ONLY_STATE_KEY}"
 
 echo "==> Final teardown + state-version sweep"
 cleanup
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CONSUMER_STATE_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${OUTPUT_ONLY_STATE_PREFIX}" all || true
 s3_purge_key_versions "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent || true
 s3_assert_key_versions_swept "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent \
   "noecho-named-producer exports index teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "noecho-named-producer producer state teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${CONSUMER_STATE_PREFIX}" "noecho-named-producer consumer state teardown"
+s3_assert_versions_swept "${STATE_BUCKET}" "${OUTPUT_ONLY_STATE_PREFIX}" "noecho-named-producer output-only state teardown"
 
 echo "[verify] PASS - a resource named from a NoEcho parameter keeps its ARN in state, outputs, exports and readers; an edited Fn::GetAtt reader redeploys, a later consumer imports the ARN, and the name stays ***"

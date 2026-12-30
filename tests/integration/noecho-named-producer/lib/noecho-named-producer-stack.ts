@@ -40,6 +40,23 @@ export class NoEchoNamedProducerStack extends cdk.Stack {
 }
 
 /**
+ * No resource reads the parameter: one that does takes every deploy off the no-change path.
+ * covers: AWS::SQS::Queue
+ */
+export class NoEchoOutputOnlyStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const value = new cdk.CfnParameter(this, 'OutputValue', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_PRODUCER_NAME'] ?? 'cdkd-test-noecho-producer-unset',
+    });
+    new sqs.Queue(this, 'Queue', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    new cdk.CfnOutput(this, 'NameOut', { value: value.valueAsString });
+  }
+}
+
+/**
  * Must deploy after the producer in a separate `cdkd deploy`, so the import reads the persisted
  * exports index.
  * covers: AWS::SSM::Parameter
