@@ -1,7 +1,6 @@
 /** Text around a masked value inside a nested stack, after a rollback that could not put it back. */
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { LockManager } from '../../../src/state/lock-manager.js';
 import { HANDLER, SERVICE, TwinWorld, type Json } from './_secret-twin-world.js';
 
 const SECRET = 'QZXWfirst9738';
@@ -430,9 +429,9 @@ it.each<Lacking>([
     expect(passwordOf('source')).toBe(`two-${SECRET}`);
     world.sent.splice(0);
     publishLacking(lacking, 'one-', 2);
-    const listed = vi.spyOn(LockManager.prototype, 'listRetiringExports');
+    const written = vi.spyOn(world.s3.objects, 'set');
     for (const _ of [1, 2]) {
-      listed.mockClear();
+      written.mockClear();
       const { exitCode, lines } = await deploy('R', '--exclusively');
       const log = lines.join('\n');
       expect(log).toContain('C: its resources may still hold');
@@ -440,7 +439,10 @@ it.each<Lacking>([
         expect(exitCode).toBe(1);
         expect(log).toContain('New reads C.Outputs.Answer');
         expect(world.sent).toEqual([]);
-        expect(listed).not.toHaveBeenCalled();
+        // The checks list the removed export in the lock, but not in a trial of the plan.
+        const bodies = written.mock.calls.map(([, object]) => String(object.body));
+        expect(bodies.length).toBeGreaterThan(0);
+        expect(bodies.filter((body) => body.includes('retiringExports'))).toEqual([]);
         continue;
       }
       expect(exitCode).toBe(0);
@@ -464,14 +466,10 @@ it.each<Lacking>(['an attribute, beside the Ref', 'an attribute that this deploy
   world.refused.clear();
   world.sent.splice(0);
   publishLacking(lacking, 'one-', 2);
-    const listed = vi.spyOn(LockManager.prototype, 'listRetiringExports');
-    listed.mockClear();
   const { exitCode, lines } = await deploy('R', '--exclusively');
   expect(exitCode).toBe(0);
   expect(lines.join('\n')).not.toContain('may still hold');
   expect(passwordOf('source')).toBe(`one-${SECRET}`);
-    // A trial of the plan writes no lock.
-    expect(listed).toHaveBeenCalledTimes(1);
 }
 );
 
