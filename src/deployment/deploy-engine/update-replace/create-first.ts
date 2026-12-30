@@ -358,9 +358,9 @@ export async function replaceCreateFirst(
                         ? safeMsg` The template keeps ${keptName}, so the replacement asks for the ` +
                           safeMsg`name the old resource was created with: ` +
                           safeMsg`${nameChangeAdvice(resourceType, keptName)} ${keptName} as well, ` +
-                          `as CloudFormation requires for a custom-named resource.`
-                        : '') +
-                      ` Remove or rename whatever holds that name if it is yours — if ` +
+                          `as CloudFormation requires for a custom-named resource. Or, to keep the name, ` +
+                          `remove or rename whatever holds it if it is yours — if `
+                        : ` Remove or rename whatever holds that name if it is yours — if `) +
                       `that is the resource being replaced itself, delete it by hand — ` +
                       `then re-run the deploy.`)) +
               generatedReplacementHolderAdvice({

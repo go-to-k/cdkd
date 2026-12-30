@@ -184,14 +184,14 @@ AWS::CloudFormation::CustomResource	GUARD	The delete runs user code behind Servi
 AWS::CloudFormation::GeneratedTemplate	GUARD	Its template body is generated from live resources at that moment and can be refined later; a new run captures the state of today.
 AWS::CloudFormation::GuardHook	FREE	(a) RuleLocation, TargetOperations, filters and FailureMode configure the hook; rules are in S3 and output goes to LogBucket.
 AWS::CloudFormation::HookTypeConfig	FREE	(a) Configuration is a declared JSON document applied to a hook type; the activated hook itself is a separate resource.
-AWS::CloudFormation::HookVersion	FREE	(a) The version is built only from the declared SchemaHandlerPackage in S3 and its role and logging; the hook stores no run data.
+AWS::CloudFormation::HookVersion	GUARD	A registered version is a fixed copy of the package it was built from, and the S3 object may have changed since.
 AWS::CloudFormation::LambdaHook	FREE	(a) LambdaFunction, TargetOperations, filters and FailureMode are the whole hook; the evaluating function is a separate resource.
 AWS::CloudFormation::Macro	FREE	(b) It registers a Name that points at a Lambda function through FunctionName; the function and its log group survive.
 AWS::CloudFormation::ModuleDefaultVersion	FREE	(b) It only marks which registered module version is the default; the module versions themselves survive its delete.
-AWS::CloudFormation::ModuleVersion	FREE	(a) The registered version is built only from the declared ModulePackage in S3 and ModuleName; nothing is written to it later.
+AWS::CloudFormation::ModuleVersion	GUARD	A registered version is a fixed copy of the package it was built from, and the S3 object may have changed since.
 AWS::CloudFormation::PublicTypeVersion	GUARD	It publishes the registered private extension as it is today under a public version that other accounts activate; the old build is not rebuilt.
 AWS::CloudFormation::Publisher	GUARD	The service-assigned PublisherId identifies the account to outside users of its public extensions, and it is the point of the resource.
-AWS::CloudFormation::ResourceVersion	FREE	(a) The registered version is built only from the declared SchemaHandlerPackage in S3; resources made with the type are separate.
+AWS::CloudFormation::ResourceVersion	GUARD	A registered version is a fixed copy of the package it was built from, and the S3 object may have changed since.
 AWS::CloudFormation::StackSet	GUARD	Stack instances are commonly added through the StackSets API or by AutoDeployment; deleting the set drops them and its operation history.
 AWS::CloudFormation::TypeActivation	GUARD	Extension settings such as vendor API keys are commonly set with SetTypeConfiguration outside the template and may be lost on deactivation.
 AWS::CloudFormation::TypePolicy	FREE	(a) PolicyDocument is the whole content of the sharing policy; the private resource type named by TypeArn survives.
@@ -548,13 +548,13 @@ AWS::GroundStation::DataflowEndpointGroup	FREE	(a) EndpointDetails and the conta
 AWS::GroundStation::DataflowEndpointGroupV2	FREE	(a) Endpoints declares the agent addresses and names, with pass durations; downlinked data goes to those endpoints.
 AWS::GuardDuty::CustomDetectionRuleAssociation	FREE	(b) Only turns on RuleId for the account in a given Mode; the rule and the findings in the detector are separate.
 AWS::GuardDuty::Filter	FREE	(a) FindingCriteria, Action and Rank are the whole filter; findings it matched or archived stay in the detector.
-AWS::GuardDuty::IPSet	FREE	(b) Points at a trusted IP list file through Location; the list is edited in that S3 object, which survives the delete.
+AWS::GuardDuty::IPSet	GUARD	GuardDuty uses the copy of the list it loaded at activation, and the S3 object it came from may have changed since.
 AWS::GuardDuty::Master	GUARD	Accepts an invitation sent by another account; the delete ends the enrolment, and a new invitation is needed to restore it.
 AWS::GuardDuty::Member	GUARD	Holds the enrolment of a member account; the delete ends it, and the member may have to accept a new invitation.
 AWS::GuardDuty::PublishingDestination	FREE	(b) Only points finding export at DestinationProperties; exported findings stay in the S3 bucket and originals in the detector.
-AWS::GuardDuty::ThreatEntitySet	FREE	(b) Points at a threat list file through Location; the IPs and domains are kept in that S3 object, which survives.
-AWS::GuardDuty::ThreatIntelSet	FREE	(b) Points at a malicious IP list file through Location; the addresses are kept in that S3 object, which survives.
-AWS::GuardDuty::TrustedEntitySet	FREE	(b) Points at a trusted IP and domain file through Location; the entries are kept in that S3 object, which survives.
+AWS::GuardDuty::ThreatEntitySet	GUARD	GuardDuty uses the copy of the list it loaded at activation, and the S3 object it came from may have changed since.
+AWS::GuardDuty::ThreatIntelSet	GUARD	GuardDuty uses the copy of the list it loaded at activation, and the S3 object it came from may have changed since.
+AWS::GuardDuty::TrustedEntitySet	GUARD	GuardDuty uses the copy of the list it loaded at activation, and the S3 object it came from may have changed since.
 AWS::HealthLake::DataTransformationProfile	GUARD	An immutable published profile whose template content is read from Source at creation; it is unclear that a redeploy reads the same.
 AWS::IAM::SAMLProvider	FREE	(a) SamlMetadataDocument, encryption mode and private keys are all supplied by the user; federated users live in the IdP.
 AWS::IAM::ServerCertificate	FREE	(a) CertificateBody, PrivateKey and CertificateChain are all supplied in the template, so the same certificate can be uploaded again.
@@ -952,7 +952,7 @@ AWS::RoboMaker::RobotApplication	GUARD	Published application versions hang off t
 AWS::RoboMaker::RobotApplicationVersion	GUARD	It is an immutable snapshot of the application at publish time; a new version captures the current sources instead.
 AWS::RoboMaker::SimulationApplication	GUARD	Published simulation application versions belong to it and can be made through the API; deleting it removes them.
 AWS::RoboMaker::SimulationApplicationVersion	GUARD	It freezes the simulation application sources at publish time; a new version captures what the parent holds today.
-AWS::RolesAnywhere::Profile	FREE	(a) RoleArns, SessionPolicy, ManagedPolicyArns and AttributeMappings are the whole profile; sessions are temporary.
+AWS::RolesAnywhere::Profile	GUARD	AWS generates its ARN, and workloads outside AWS are set up with it to get credentials.
 AWS::Route53::DelegationSet	GUARD	AWS assigns its four name servers, and registrars outside the stack point domains at them; a new set gets other name servers.
 AWS::Route53::HealthCheckSource	FREE	(a) HealthCheckSourceConfig lists the VPC, subnets and security groups used for probes, and nothing else is stored.
 AWS::Route53::HostedZone	GUARD	DNS records are often written by other tools such as external-dns, and the assigned name servers are delegated at the registrar.
@@ -999,7 +999,7 @@ AWS::SES::MailManagerAddonInstance	FREE	(b) It is an ARN handle for AddonSubscri
 AWS::SES::MailManagerAddonSubscription	FREE	(a) AddonName is the whole subscription, and creating it again accepts the same terms.
 AWS::SES::MailManagerAddressList	GUARD	Addresses are added through RegisterMemberToAddressList or import jobs; the template has only the list name.
 AWS::SES::MailManagerIngressPoint	GUARD	AWS generates its mail host name, and MX records outside the stack point at it.
-AWS::SES::MultiRegionEndpoint	FREE	(a) Details names the secondary region and is the whole routing setup; no messages are stored in the endpoint.
+AWS::SES::MultiRegionEndpoint	GUARD	AWS generates its endpoint id, and senders outside the stack pass that id with each message.
 AWS::SES::Tenant	GUARD	The tenant accumulates reputation findings, sending status and suppressed addresses at run time that a new one does not have.
 AWS::SMSVOICE::ConfigurationSet	GUARD	Event destinations added through the API hang on the configuration set, and the delete drops them.
 AWS::SMSVOICE::OptOutList	GUARD	Phone numbers are added when recipients reply STOP; losing them means texting people who opted out.
@@ -1115,7 +1115,7 @@ AWS::Transfer::User	FREE	(b) Files stay in the S3 bucket or EFS file system. SSH
 AWS::Transfer::WebApp	GUARD	Users and groups are assigned in IAM Identity Center to the application it creates, and a new web app starts without them.
 AWS::Transfer::Workflow	FREE	(a) Steps and OnExceptionSteps are the whole workflow; it is immutable, and processed files and logs are stored elsewhere.
 AWS::Translate::ParallelData	GUARD	It keeps its own copy of the file read at creation, and the S3 object it came from may have changed since.
-AWS::Translate::Terminology	GUARD	It keeps its own copy of the file read at creation, and the S3 object it came from may have changed since.
+AWS::Translate::Terminology	FREE	(a) TerminologyData holds the whole file in the template, base64-encoded; a new terminology is built from the same content.
 AWS::VerifiedPermissions::IdentitySource	FREE	(b) Configuration only points at a Cognito user pool or OIDC issuer; users stay there and policies stay in the policy store.
 AWS::VerifiedPermissions::PolicyStoreAlias	FREE	(b) It is a name that points at PolicyStoreId; the policy store and its policies survive the alias delete.
 AWS::VerifiedPermissions::PolicyTemplate	GUARD	Applications create template-linked policies at run time, and deleting the template deletes all policies linked to it.
