@@ -2,7 +2,7 @@ import { stampSupersededJournalSegments } from '../../types/state/superseded-jou
 import { stampsJournalBeforeCleanup } from './stamp-before-cleanup.js';
 import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
-import { LeftoverRun } from './create-over-leftover.js';
+import { deleteDroppedCustomLeftovers, LeftoverRun } from './create-over-leftover.js';
 import { exportsToCompareAfterUpdates } from './late-export-check.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
@@ -416,6 +416,8 @@ async function executeDeploymentBody(
       }
     }
     await engine.importRecheck.settle(stackName, false);
+
+    await deleteDroppedCustomLeftovers(engine, stackName, template.Resources ?? {});
 
     // Must stay inside this `try` and before any DELETE, so a refusal can still be rolled back.
     await refuseDeferredExportChanges(engine, {

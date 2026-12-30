@@ -1,5 +1,6 @@
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
 import { passHeldTexts } from './held-noecho.js';
+import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { createOverOwnLeftover } from './create-over-leftover.js';
 import { coerceResolvedProperties } from './coerce-resolved.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -257,6 +258,23 @@ export async function provisionCreate(
     stateResources
   );
   const customResourceStackId = await customResourceStackIdFor(engine, resourceType, stackName);
+  engine.replacementRun.noteCustomRequest(
+    logicalId,
+    { typedPayloadLeaves, customResourceStackId },
+    resolvedProps['ServiceToken'],
+    (attempted) =>
+      noEchoDeleteValuesFromResolved({
+        record: attempted,
+        templateResource: template?.Resources?.[logicalId],
+        resolvedProperties: resolvedProps,
+        noEchoParameters:
+          noEchoPositionSources(engine.noEchoRun, stateResources, template, conditions)
+            ?.parameters ?? new Set(),
+        conditions,
+        secrets: createSecrets,
+        inputSources: fingerprintSources,
+      })
+  );
 
   const resumed = await resumeAbandonedCreate(engine, {
     logicalId,
@@ -295,32 +313,39 @@ export async function provisionCreate(
     await awaitPendingLambdaFunctionsReferencedBy(logicalId, resourceType, resolvedProps);
     engine.generatedNameGuard?.noteSent(logicalId);
     try {
-      result = await createOverOwnLeftover(engine, { logicalId, resourceType, stackName }, () =>
-        engine.withRetry(
-          () =>
-            withCurrentResourceSecrets(createSecrets, () =>
-              withLicensedNameHolder(licensedHolder, () =>
-                createProvider.create(logicalId, resourceType, createProps, {
-                  maskSecrets: createSecretMasker(createSecrets),
-                  ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
-                  ...(customResourceStackId !== undefined && { customResourceStackId }),
-                  ...nestedCreateStarted(
-                    engine.saveRecordNow,
-                    stateResources,
-                    template,
-                    resourceType,
-                    logicalId
-                  ),
-                })
-              )
-            ),
+      result = await createOverOwnLeftover(
+        engine,
+        {
           logicalId,
-          undefined,
-          undefined,
-          createProvider,
-          undefined,
-          resourceType
-        )
+          resourceType,
+          stackName,
+        },
+        () =>
+          engine.withRetry(
+            () =>
+              withCurrentResourceSecrets(createSecrets, () =>
+                withLicensedNameHolder(licensedHolder, () =>
+                  createProvider.create(logicalId, resourceType, createProps, {
+                    maskSecrets: createSecretMasker(createSecrets),
+                    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                    ...(customResourceStackId !== undefined && { customResourceStackId }),
+                    ...nestedCreateStarted(
+                      engine.saveRecordNow,
+                      stateResources,
+                      template,
+                      resourceType,
+                      logicalId
+                    ),
+                  })
+                )
+              ),
+            logicalId,
+            undefined,
+            undefined,
+            createProvider,
+            undefined,
+            resourceType
+          )
       );
     } catch (error) {
       engine.generatedNameGuard?.noteFailed(logicalId, error);

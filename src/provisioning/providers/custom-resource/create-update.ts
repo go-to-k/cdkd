@@ -15,7 +15,8 @@ import type {
   UpdateContext,
 } from '../../../types/resource.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
-import { markAuxiliaryFailure } from '../../auxiliary-failure.js';
+import { reportCreatedResource, reportedCreatedResource } from '../../created-resource-sink.js';
+import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { noteCustomResourceFailure } from '../../../local/custom-resource-runtime-gate.js';
 import {
   crUnresolvedTokenUpdateRemedy,
@@ -206,13 +207,17 @@ export async function create(
       context?.customResourceStackId
     );
 
+    const answeredId = respondedPhysicalId(cfnResponse);
+    if (answeredId !== undefined) reportCreatedResource(logicalId, resourceType, answeredId);
+
     if (cfnResponse.Status === 'FAILED') {
       throw new Error(
         `Custom resource handler returned FAILED: ${maskHandlerText(cfnResponse.Reason || 'Unknown reason', context?.maskSecrets)}`
       );
     }
 
-    const physicalId: string = respondedPhysicalId(cfnResponse) ?? logicalId;
+    const physicalId: string = answeredId ?? logicalId;
+    reportCreatedResource(logicalId, resourceType, physicalId);
     const attributes: Record<string, unknown> = cfnResponse.Data || {};
 
     this.logger.debug(
@@ -230,7 +235,7 @@ export async function create(
     markAuxiliaryFailure(error, logicalId);
     noteCustomResourceFailure(logicalId);
     const cause = error instanceof Error ? error : undefined;
-    throw this.wrapCaughtError(
+    const wrapped = this.wrapCaughtError(
       context?.maskSecrets,
       error,
       (text) =>
@@ -242,6 +247,10 @@ export async function create(
           cause
         )
     );
+    const left = reportedCreatedResource(logicalId, resourceType);
+    throw left === undefined
+      ? wrapped
+      : markCreatedBeforeFailure(wrapped, logicalId, resourceType, left.physicalId);
   }
 }
 
