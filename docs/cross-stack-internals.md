@@ -413,9 +413,8 @@ Outputs with the same recording bags a deploy uses, so the record it writes
 lists every `Fn::ImportValue` (and `Fn::GetStackOutput`) it resolved. The
 names are redacted the way a deploy's are. An import into an existing record,
 a `--force` rebuild and a nested child's re-import included, keeps the reads
-that record already held and adds this run's, never dropping one: a read the
-template no longer makes stays until the next successful deploy replaces the
-list, the fail-closed direction of every non-final save. In the Outputs, and
+that record already held and adds this run's. Deploying the consumer can
+remove obsolete reads as described below. In the Outputs, and
 in a resource whose properties failed to resolve, each `Fn::ImportValue` /
 `Fn::GetStackOutput` is resolved on its own, so a read sitting next to a
 reference to an unimported resource is still recorded; an `Fn::If` branch whose
@@ -480,30 +479,29 @@ provisioning WAS clean, yet writes a rollback journal segment and rethrows.
 
 So a consumer deploy that ADDED an `Fn::ImportValue` and then failed persisted
 the consumer's new resources while recording no import for them. The producer's
-strong-ref pre-flight (`findActiveImportConsumers`) then found nothing and
+strong-ref pre-flight (`scanActiveConsumers`) then found nothing and
 `cdkd destroy '<producer>'` proceeded -- deleting a producer whose consumer was
 live and importing from it. Unlike the v3-to-v4 case above this never healed on
 its own, because nothing re-recorded the import until the consumer's next
 SUCCESSFUL deploy.
 
-Every save except the terminal success one now UNIONS this session's recorded
-reads with the snapshot; only that one replaces the list wholesale. The
-enumeration above is history, not a maintained list: it drifted twice while
-this lane was open (once undercounting the saves, once overcounting the
-post-rollback ones), so the live rule is enforced by
-`tests/unit/deployment/deploy-engine-cross-stack-read-writers.test.ts`, which
-scans the engine (`deploy-engine.ts` and `deploy-engine/*.ts`) for direct `imports:` / `outputReads:` writes and
-fails on any that is not allow-listed. Two kinds are: the success-path save,
-and — since issue [#3289](https://github.com/go-to-k/cdkd/issues/3289) — the
-REDACTION that rewrites the template-derived names inside entries that already
-exist, which cannot drop an entry or erase a producer region. A union never
-drops, so a stack that stops reading cross-stack keeps a stale entry until its
-next successful deploy -- refusing a destroy that would in fact be safe. That
-direction is deliberate: a refusal names the consumer and is overridable, while
-the other direction deletes a producer out from under a live consumer.
+Partial and rollback saves take the union of the previous and newly recorded
+reads. A successful resource deployment replaces the list. A deploy with no
+resource changes can skip resolving unchanged properties, so a missing read
+alone cannot release an import.
 
-`state.outputReads[]` (`Fn::GetStackOutput`, v8) is unioned by the same rule,
-though it is informational and never destroy-blocking -- see the section above.
+On that path, `priorReadsForNoChange` checks the full template before dropping
+a same-region import. Both the template and the current reads must omit it.
+The removal itself triggers a save, even when all values stayed the same.
+Unresolved import names, carried outputs, nested stacks, an outstanding journal
+or retained work keep the previous reads. A resource moved between stacks
+can leave its only import on the source. A record with retired logical IDs,
+or a legacy record without a stack instance ID, cannot rule out such a move.
+Obscured names and foreign producer
+regions stay protected, the latter because they also guide secret replay.
+
+The no-change save still unions `state.outputReads[]` (`Fn::GetStackOutput`,
+v8). These reads are informational and never block destroy.
 
 ---
 

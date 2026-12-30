@@ -12,7 +12,10 @@ export class ProducerStack extends cdk.Stack {
     });
 
     new cdk.CfnOutput(this, 'IntegBucketArnOutput', {
-      value: bucket.bucketArn,
+      value:
+        process.env.CDKD_INTEG_CHANGE_EXPORT === '1'
+          ? cdk.Fn.join('', [bucket.bucketArn, '-v2'])
+          : bucket.bucketArn,
       exportName: 'IntegBucketArn',
       description:
         'Exported by Producer; imported by Consumer via Fn::ImportValue to ' +

@@ -1,3 +1,7 @@
+import { importedExportNames } from '../../../analyzer/cross-stack-deps.js';
+import { isEmptyList, recordHoldsNothing } from '../../../state/record-holds-nothing.js';
+import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+
 import { warnOfUnrecordedCreates } from '../unrecorded-creates.js';
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
 import {
@@ -25,6 +29,7 @@ import { skippedOutputsEqual } from '../../../analyzer/skipped-outputs.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
   type StackState,
+  type StateImportEntry,
   exportNamesCarriedFrom,
   stackInstanceIdCarriedFrom,
   importableOutputKeys,
@@ -303,14 +308,30 @@ export async function deployWithoutChanges(
 
     // Must not throw: unreadable read lists count as nothing added rather than failing an
     // unchanged deploy.
-    let readsAdded = false;
+    let priorReads = currentState;
+    let readsChanged = false;
     try {
-      readsAdded = crossStackReadsAdded(
+      const normalizeName = engine.crossStackReadKeyNormalizer();
+      readsChanged = crossStackReadsAdded(
         currentState,
         engine.recordedImports,
         engine.recordedOutputReads,
-        engine.crossStackReadKeyNormalizer()
+        normalizeName
       );
+      if (
+        engine.journalSegmentsAtStart?.length === 0 &&
+        !merge &&
+        !engine.outputsRun.skippedOutputs
+      ) {
+        priorReads = priorReadsForNoChange(
+          currentState,
+          template,
+          engine.stackRegion,
+          engine.recordedImports,
+          normalizeName
+        );
+        readsChanged ||= priorReads !== currentState;
+      }
     } catch (err) {
       engine.logger.debug(
         safeMsg`Could not compare the record's cross-stack reads with this deploy's: ${err instanceof Error ? err.name : typeof err}`
@@ -366,7 +387,7 @@ export async function deployWithoutChanges(
       supersededChanged ||
       carriedNoEchoPending ||
       healedAttributesPending ||
-      readsAdded ||
+      readsChanged ||
       journalStampPending ||
       holdsPlaintextCreateOnlyCredential(currentState) ||
       (await heldKeyOwnerRecorded(engine))
@@ -391,9 +412,9 @@ export async function deployWithoutChanges(
           ...(engine.outputsRun.skippedOutputs && {
             skippedOutputs: { ...engine.outputsRun.skippedOutputs },
           }),
-          // Union with this session's reads, or the refresh can strip the strong-reference record.
+          // Keep the union for every read we could not prove absent.
           ...crossStackReadsForPartialSave(
-            currentState,
+            priorReads,
             persistedImports,
             engine.recordedOutputReads,
             normalizeName
@@ -433,6 +454,8 @@ export async function deployWithoutChanges(
               refreshedState
             );
           }
+        } else if (readsChanged) {
+          engine.logger.debug('Persisted cross-stack reads (no-change path)');
         } else if (observedRefresh) {
           engine.logger.debug('Persisted refreshed observedProperties (no-change path)');
         } else if (refreshedResources !== undefined) {
@@ -503,4 +526,50 @@ export async function deployWithoutChanges(
     outputs: buildDisplayOutputs(template, redactOutputs(engine.maskingDeps(), persistedOutputs)),
     attributeFallbackCount: engine.resolver.getPhysicalIdFallbackCount(),
   };
+}
+
+/** An unchanged resource can skip resolution. Only the template can prove a read went away. */
+export function priorReadsForNoChange(
+  state: StackState,
+  template: CloudFormationTemplate,
+  region: string,
+  recorded: readonly StateImportEntry[],
+  normalize: (name: string) => string
+): StackState {
+  if (!Array.isArray(state.imports) || state.imports.length === 0) return state;
+
+  const keep = new Set(recorded.map((entry) => normalize(entry.exportName)));
+  const local = canonicalizeRegion(region);
+  // A foreign producer's region also guides secret replay. An obscured name is ambiguous.
+  const protectedRead = (entry: StateImportEntry) =>
+    canonicalizeRegion(entry.sourceRegion) !== local ||
+    entry.exportName.includes('{{resolve:') ||
+    entry.exportName.includes('***') ||
+    keep.has(normalize(entry.exportName));
+  if (state.imports.every(protectedRead)) return state;
+
+  // A refactor can leave a moved resource's only import on its source. Legacy records
+  // without an instance id do not track the ids that left.
+  if (
+    state.stackInstanceId === undefined ||
+    state.retiredNameGenerations !== undefined ||
+    state.parentStack !== undefined ||
+    !isEmptyList(state.pendingMovesOut) ||
+    !isEmptyList(state.orphans) ||
+    !isEmptyList(state.supersededResources) ||
+    recordHoldsNothing(state) ||
+    Object.values(state.resources).some((r) => r.resourceType === 'AWS::CloudFormation::Stack') ||
+    Object.values(template.Resources).some((r) => r.Type === 'AWS::CloudFormation::Stack')
+  )
+    return state;
+
+  const { names, unresolved } = importedExportNames({
+    template,
+    region,
+    stackName: state.stackName,
+  });
+  if (unresolved) return state;
+  for (const name of names) keep.add(normalize(name));
+  const imports = state.imports.filter(protectedRead);
+  return imports.length === state.imports.length ? state : { ...state, imports };
 }
