@@ -7,7 +7,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
-import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
+import { attemptHeldWayOut, rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import type { CompletedOperation, RollbackExecutorContext } from './types.js';
 import { classifyRollbackOp, isReplacementOp, type ReplayMoves } from './plan/classify.js';
@@ -197,20 +197,17 @@ export function refuseRemovingFailedReadersCopy(
   );
 }
 
-/** An unreverted failed update that may read the copy holds it too: only --revert-failed reverts it. */
+/** Retrying the readers' reverts alone cannot release a copy an unreverted failed update holds. */
 function rerunAfter(
   s: ReplayOpScope,
   holders: readonly string[],
   attempting: readonly string[]
 ): string {
   const them = holders.length === 1 ? 'it' : 'them';
-  const failed = [...new Set(attempting)].filter((id) => !holders.includes(id)).sort();
+  const plain = proseQuoted(cdkdRemedy('cdkd rollback'), '`');
+  const failed = attempting.filter((id) => !holders.includes(id));
   if (failed.length === 0) {
-    return `${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${them} first, then reverses it.`;
+    return `${rerunRollbackPhrase(s.ctx, plain)} reverts ${them} first, then reverses it.`;
   }
-  const rerun = rerunRollbackPhrase(
-    s.ctx,
-    proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')
-  );
-  return safeMsg`${rerun} reverts ${them} and the failed update of ${failed.map(shownLogicalId).join(', ')} first, then reverses it.`;
+  return `${rerunRollbackPhrase(s.ctx, plain)} retries ${them}. ${attemptHeldWayOut(s.ctx, s.stackName, failed)}`;
 }

@@ -58,6 +58,7 @@ import {
   ownRemedyError,
   refusalPhysicalId,
   describedPhysicalIdPointer,
+  attemptHeldWayOut,
 } from './messages.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
@@ -234,6 +235,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     const leftHolders = holders.filter(
       (id) => readers?.settledLeftLive?.includes(id) === true && !keptHolders.includes(id)
     );
+    const attemptingHolders = holders.filter(
+      (id) => readers?.settledAttempting?.includes(id) === true
+    );
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -259,10 +263,10 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
                     (ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
                       ? `re-deploy the top-level stack to re-converge it.`
                       : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`)
-                  : holders.every((id) => readers?.settledAttempting?.includes(id) === true)
-                    ? safeMsg`State and the rollback journal keep the new resource; re-running ${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`'))} reverts ${holders.map(shownLogicalId).join(', ')} first, then deletes it.`
+                  : attemptingHolders.length > 0
+                    ? `State and the rollback journal keep the new resource. ${attemptHeldWayOut(ctx, stackName, attemptingHolders)}`
                     : `State and the rollback journal keep the new resource; re-running ` +
-                      `${rerunRollbackPhrase(ctx, proseQuoted(holders.some((id) => readers?.settledAttempting?.includes(id) === true) ? cdkdRemedy('cdkd rollback', '--revert-failed') : cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
+                      `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
           refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
         'ROLLBACK_NEW_COPY_IN_USE'
       )

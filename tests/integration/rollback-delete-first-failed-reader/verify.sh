@@ -314,8 +314,8 @@ if ! grep -F "Not reversing the replacement of ${SUB_ID} yet" <<<"${RB1_TXT}" | 
   exit 1
 fi
 # Gate's unreverted update holds Sub too, so a plain re-run would keep it: the remedy names the flag.
-if ! grep -F "Not reversing the replacement of ${SUB_ID} yet" <<<"${RB1_TXT}" | grep -qF "cdkd rollback --revert-failed"; then
-  echo "FAIL: the held line for ${SUB_ID} does not name --revert-failed, which Gate's unreverted update needs" >&2
+if ! grep -F "Not reversing the replacement of ${SUB_ID} yet" <<<"${RB1_TXT}" | grep -F "The failed update of Gate" | grep -qF "cdkd rollback --revert-failed"; then
+  echo "FAIL: the held line for ${SUB_ID} does not name Gate's unreverted update and --revert-failed" >&2
   exit 1
 fi
 SUB_3=$(state_json | jq -r --arg id "${SUB_ID}" '.resources[$id].physicalId')

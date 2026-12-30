@@ -194,10 +194,13 @@ warning names that update as one "whose failed update this rollback has not
 reverted". Run `cdkd rollback --revert-failed` to revert the update first,
 then delete the resource. The same hold keeps a resource the deploy created
 and a replacement's new resource. A plain `cdkd rollback` that has already
-kept such a resource and finished leaves the update as it is and drops the
-journal: `cdkd deploy` re-converges it. While the journal stays, for example
-because another reader's revert failed too, the message names
-`cdkd rollback --revert-failed` for the re-run. When the update's revert waits for a delete-first
+kept a resource this way and finished leaves the update as it is and drops
+the journal, so `--revert-failed` is for the first run. Afterwards
+`cdkd deploy` settles the kept resource; it re-sends the failed update only
+where the template differs from its record. When a reader's failed revert
+holds a replacement's new resource together with such an update, the message
+names both ways out: `cdkd rollback --revert-failed` while the journal still
+records the update, or `cdkd deploy`. When the update's revert waits for a delete-first
 replacement it reads, that replacement keeps its new resource and the update
 stays as the deploy left it: the run exits `2`, and `cdkd deploy`
 re-converges both.

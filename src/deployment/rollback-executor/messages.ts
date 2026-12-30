@@ -449,6 +449,27 @@ export function rerunRollbackPhrase(
     : `the rollback of the nested stack ${quotedOrDescribed(ctx.nestedChildStack, 'nested stack name')} itself`;
 }
 
+/**
+ * The way out while an unreverted failed update also holds a kept copy. Promises no reversal: the
+ * journal may no longer record that update, or its revert may run after the reversal.
+ */
+export function attemptHeldWayOut(
+  ctx: Pick<RollbackExecutorContext, 'nestedChildStack' | 'nestedChildRevert'>,
+  stackName: string,
+  attempting: readonly string[]
+): string {
+  const ids = [...new Set(attempting)].sort().map(shownLogicalId).join(', ');
+  const rerun =
+    ctx.nestedChildStack === undefined
+      ? proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')
+      : `${rerunRollbackPhrase(ctx, '')} with --revert-failed`;
+  const deploy =
+    ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
+      ? 're-deploy the top-level stack'
+      : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')}`;
+  return safeMsg`The failed update of ${ids}, which this rollback has not reverted, also holds it: re-run ${rerun} while the rollback journal still records that update, or ${deploy} to re-converge it.`;
+}
+
 /** Other Snapshot shapes deliberately plain-delete: refusing would strand the revert half-done. */
 export function rollbackFinalSnapshotId(
   resourceType: string,
