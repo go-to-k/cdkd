@@ -100,6 +100,8 @@ export interface NewerReaderHit {
   reader: string;
   /** The id this segment's rollback acts on, which `reader` reaches. */
   target: string;
+  /** Set when `reader` reaches `target` only through what it reads. */
+  through?: true;
   /** Set when `reader` is a copy a newer segment's rollback left in AWS and state names nowhere. */
   copy?: { physicalId: string; resourceType: string };
 }
@@ -177,15 +179,19 @@ export function newerReaderHit(args: {
     );
   // A record no newer deploy wrote, or one as this segment's deploy wrote it, settled either way (a
   // copy a newer op left is a newer id's).
+  const provenIds = new Map<string, boolean>();
   const proven = (id: string): boolean => {
+    const known = provenIds.get(id);
+    if (known !== undefined) return known;
     const record = stateResources[id];
-    return (
+    const result =
       record !== undefined &&
       typeof record.physicalId === 'string' &&
       restoredFingerprint(record) !== undefined &&
       !args.failedOperations.some((op) => op.logicalId === id) &&
-      (!args.newerIds.has(id) || oursOf(id, record).length > 0)
-    );
+      (!args.newerIds.has(id) || oursOf(id, record).length > 0);
+    provenIds.set(id, result);
+    return result;
   };
   const forwardResult = (id: string): boolean => {
     const record = stateResources[id];
@@ -284,7 +290,9 @@ export function newerReaderHit(args: {
       for (const dep of depsOf(stack.pop()!)) {
         if (seen.has(dep)) continue;
         seen.add(dep);
-        if (acting.has(dep) && !proven(dep)) return { reader: id, target: dep };
+        if (acting.has(dep) && !proven(dep)) {
+          return { reader: id, target: dep, ...(!depsOf(id).includes(dep) && { through: true }) };
+        }
         stack.push(dep);
       }
     }
@@ -415,7 +423,7 @@ export function newerReaderRefusal(
 ): CdkdError {
   const reader =
     hit.copy === undefined
-      ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}, which this segment's rollback would change while that newer resource may still read what the newer deploy left. `
+      ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}${hit.through === true ? ' through what it reads' : ''}, which this segment's rollback would change while that newer resource may still read what the newer deploy left. `
       : safeMsg`the copy of ${shownLogicalId(hit.reader)} at ${displayPhysicalId(hit.copy.resourceType, hit.copy.physicalId)}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads ${shownLogicalId(hit.target)}, which this segment's rollback would change. `;
   return markNonRetryable(
     new CdkdError(

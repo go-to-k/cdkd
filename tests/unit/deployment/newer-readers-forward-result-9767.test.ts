@@ -301,11 +301,11 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
       hit(world(param), [], [topicOp, paramOp, ops[1]!], { newerIds });
 
     it('is a newer reader where Param carries a newer deploy\'s value', () => {
-      expect(run({ properties: { Name: 'p-1', Value: 'r1' } })).toEqual({ reader: 'Sub', target: 'Param' });
+      expect(run({ properties: { Name: 'p-1', Value: 'r1' } })).toEqual({ reader: 'Sub', target: 'Param', through: true });
     });
 
     it('is a newer reader where a value of Param is not settled', () => {
-      expect(run({ unsettledProperties: ['Name'] }, ['Sub', 'Topic'])).toEqual({ reader: 'Sub', target: 'Param' });
+      expect(run({ unsettledProperties: ['Name'] }, ['Sub', 'Topic'])).toEqual({ reader: 'Sub', target: 'Param', through: true });
     });
 
     it('is no newer reader where Param is as this segment left it', () => {
@@ -351,6 +351,7 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
       expect(hit(state, [], [topicOp(['C']), paramOp, ops[1]!], { newerIds: ['Sub', 'Topic', 'B'] })).toEqual({
         reader: 'Sub',
         target: 'Param',
+        through: true,
       });
     });
 
@@ -365,7 +366,24 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
       expect(hit(state, [], [topicOp([]), paramOp, ops[1]!], { newerIds: ['Sub', 'Topic'] })).toEqual({
         reader: 'Sub',
         target: 'Param',
+        through: true,
       });
+    });
+
+    it('is a newer reader where the chain passes another forward record', () => {
+      // Sub -> Topic (a forward record too: replaced here, as this segment left it, newer) -> Fn (no op)
+      // -> Param, which this segment changes and which carries a newer deploy's value.
+      const state = {
+        Sub: sub(['Topic']),
+        Topic: rec('t-1', { dependencies: ['Fn'] }),
+        Fn: fn('f-1', ['Param']),
+        Param: param({ properties: { Name: 'p-1', Value: 'r1' } }),
+      };
+      const found = hit(state, [], [ops[0]!, paramOp, ops[1]!], { newerIds: ['Sub', 'Topic', 'Param'] });
+      expect(found).toEqual({ reader: 'Sub', target: 'Param', through: true });
+      expect(newerReaderRefusal(found!, 'S', false).message).toContain(
+        'Sub, which a newer deploy wrote and its rollback left in state, depends on Param through what it reads, which'
+      );
     });
 
     it('refuses for a newer record it reads that nothing here changes, by that record\'s own check', () => {
@@ -460,6 +478,7 @@ describe('newerReaderHit: a record as this segment left it (#9767)', () => {
     expect(hit(world('r1'), [], [topicOp, paramOp, ops[1]!], { newerIds })).toEqual({
       reader: 'Sub',
       target: 'Param',
+      through: true,
     });
     expect(hit(world(''), [], [topicOp, paramOp, ops[1]!], { newerIds })).toBeUndefined();
   });
