@@ -62,6 +62,19 @@ export class PlanWalk {
     return new PlanWalk(true, child, this.logger);
   }
 
+  /** Main's walk notes a segment phase's rows first: one met twice is repeated, walked or not. */
+  noteRows(rows: readonly string[]): void {
+    if (!this.recording) return;
+    const once = new Set<string>();
+    for (const row of rows) {
+      if (once.has(row)) {
+        this.visit.repeated.add(row);
+        this.visit.children.delete(row);
+      }
+      once.add(row);
+    }
+  }
+
   /** A row whose child preview the overlay cannot tell apart from another's: it shows none. */
   repeated(row: string): boolean {
     return this.visit.repeated.has(row);

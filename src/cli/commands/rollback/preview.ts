@@ -299,6 +299,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           () => false,
           afterCompletedPass(failedToReplay, planStateView, completedOps.replay)
         );
+        walk.noteRows(failedPlan.map((item) => `${s}|f|${item.op.logicalId}`));
         for (const item of failedPlan) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
           if (tail || failedHeld.has(item)) {
@@ -407,6 +408,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     if (reached.size > 0 || failedMoved || movers.size > 0 || gateHeld.size > 0) undecided = true;
     // Within the segment too: what follows a row decided at run time meets what it leaves.
     let itemTail = tail || failedMoved;
+    walk.noteRows(plan.map((item) => `${s}|c|${item.op.logicalId}`));
     for (const item of plan) {
       const hold = held.get(item);
       const moved = rowRepoints(startView, item, readersAfter, repoints);
@@ -759,6 +761,7 @@ async function previewChildPass(
       );
       const failedHeld = childGate.held(failedPlan);
       if (failedHeld.size > 0) CHILD_UNDECIDED.add(revisionMoves);
+      walk.noteRows(failedPlan.map((item) => `${s}|f|${item.op.logicalId}`));
       for (const item of failedPlan) {
         const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
         const rowTail = undecided || failedHeld.has(item);
@@ -865,6 +868,7 @@ async function previewChildPass(
         undecided || failedReached.size > 0 || failedHeld.size > 0 || repoints.selfMoved.size > 0;
       // Only a runtime row makes a hold uncertain: a move's tail keeps a held row held.
       let runtimeTail = undecided;
+      walk.noteRows(childPlan.map((item) => `${s}|c|${item.op.logicalId}`));
       for (const item of childPlan) {
         const hold = held.get(item);
         const thisTail = itemTail || gateHeld.has(item);

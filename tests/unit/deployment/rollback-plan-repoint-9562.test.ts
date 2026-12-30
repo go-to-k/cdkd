@@ -1789,6 +1789,53 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(overlay.repeated('0|c|B')).toBe(false);
       });
 
+      it('a nested row journaled twice in one segment shows its child as not previewed', async () => {
+        const n = stackRow('N', 'new', 'old');
+        const held = stackRow('N', 'new', 'new');
+        const getState = vi.fn(async (name: string) =>
+          name === 'P~C'
+            ? {
+                state: {
+                  version: 10,
+                  stackName: 'P~C',
+                  region: 'us-east-1',
+                  outputs: {},
+                  lastModified: 0,
+                  resources: {
+                    N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } },
+                  },
+                },
+              }
+            : null
+        );
+        const backend = {
+          getState,
+          ...rollbackJournalFake({
+            loadRollbackJournal: vi.fn(async (name: string) =>
+              name === 'P~C'
+                ? {
+                    segments: [
+                      {
+                        timestamp: 1,
+                        runId: 'r1',
+                        reason: 'nested-pending-parent',
+                        initialDeploy: false,
+                        operations: [n, held],
+                      },
+                    ],
+                  }
+                : null
+            ) as never,
+          }),
+        } as never;
+        const lines = (await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+        // Two rows share one key: neither takes the preview main's walk made from one of them.
+        expect(lines).toContain(
+          '(nested stack P~C~N: its revert is decided at run time, so the plan does not preview it)'
+        );
+        expect(lines).not.toMatch(/nested stack P~C~N(:| replays) (?!its revert is decided)/);
+      });
+
       it('a child previewed three times in one run shows and reads its grandchild only under the visit that reverts it', async () => {
         const n = stackRow('N', 'new', 'old');
         const getState = vi.fn(async (name: string) =>
