@@ -1777,6 +1777,18 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(overlay.descend('0|c|B', true, 'P~B')).toBeUndefined();
       });
 
+      it('a row main walks twice in one visit gives the overlay no child preview, and says so', () => {
+        const tree = newVisit();
+        const logger = {} as never;
+        const main = new PlanWalk(true, tree, logger);
+        expect(main.descend('0|c|A', true, 'P~A')).toBeDefined();
+        expect(main.descend('0|c|A', false, 'P~A')).toBeUndefined();
+        const overlay = new PlanWalk(false, tree, logger);
+        expect(overlay.descend('0|c|A', true, 'P~A')).toBeUndefined();
+        expect(overlay.repeated('0|c|A')).toBe(true);
+        expect(overlay.repeated('0|c|B')).toBe(false);
+      });
+
       it('a child previewed three times in one run shows and reads its grandchild only under the visit that reverts it', async () => {
         const n = stackRow('N', 'new', 'old');
         const getState = vi.fn(async (name: string) =>

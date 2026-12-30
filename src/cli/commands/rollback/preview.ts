@@ -314,13 +314,14 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           if (revertedNestedRowIds([item.op]).length === 0) continue;
           const decided = tail || failedHeld.has(item) || reader !== undefined;
           const mainReads = !guessed && (tail || !item.action.startsWith('skip-'));
+          const row = `${s}|f|${item.op.logicalId}`;
           const into = walk.descend(
-            `${s}|f|${item.op.logicalId}`,
+            row,
             mainReads,
             nestedChildStackName(stackName, item.op.logicalId)
           );
           if (into === undefined) {
-            if (decided)
+            if (decided || walk.repeated(row))
               logger.info(
                 childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
               );
@@ -441,13 +442,10 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           (item.action === 'revert' &&
             (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
       const decided = thisTail || movedRow || gateHeld.has(item) || hold === 'runtime';
-      const into = walk.descend(
-        `${s}|c|${item.op.logicalId}`,
-        mainReads,
-        nestedChildStackName(stackName, item.op.logicalId)
-      );
+      const row = `${s}|c|${item.op.logicalId}`;
+      const into = walk.descend(row, mainReads, nestedChildStackName(stackName, item.op.logicalId));
       if (into === undefined) {
-        if (decided)
+        if (decided || walk.repeated(row))
           logger.info(
             childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
           );
@@ -561,9 +559,8 @@ export async function previewNestedChildRevert(
       walk
     );
   }
-  let own = DIRECT_MAPS.get(childViews);
-  if (own === undefined)
-    DIRECT_MAPS.set(childViews, (own = { views: new Map(), moves: new Map() }));
+  const views = ownOf(MAIN_VIEWS, childViews);
+  const moves = ownOf(MAIN_MOVES, childMoves);
   const tree = newVisit();
   const quiet = silentLogger({} as never);
   await previewChildPass(
@@ -572,8 +569,8 @@ export async function previewNestedChildRevert(
     region,
     runId,
     skipFinalSnapshot,
-    own.views,
-    own.moves,
+    views,
+    moves,
     mainParentUndecided,
     new PlanWalk(true, tree, quiet)
   );
@@ -590,11 +587,15 @@ export async function previewNestedChildRevert(
   );
 }
 
-/** Main's walk's own child maps for a direct preview, by the maps the caller carries. */
-const DIRECT_MAPS = new WeakMap<
-  Map<string, Record<string, ResourceState>>,
-  { views: Map<string, Record<string, ResourceState>>; moves: Map<string, RevisionMoves> }
->();
+/** Main's walk's own copy of each child map a direct preview's caller carries, kept as long. */
+const MAIN_VIEWS = new WeakMap<object, Map<string, Record<string, ResourceState>>>();
+const MAIN_MOVES = new WeakMap<object, Map<string, RevisionMoves>>();
+
+function ownOf<V>(own: WeakMap<object, Map<string, V>>, theirs: Map<string, V>): Map<string, V> {
+  let mine = own.get(theirs);
+  if (mine === undefined) own.set(theirs, (mine = new Map()));
+  return mine;
+}
 
 async function previewChildPass(
   backend: Pick<S3StateBackend, 'getState' | 'loadRollbackJournal'>,
@@ -771,13 +772,14 @@ async function previewChildPass(
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         const decided = rowTail || reader !== undefined;
         const mainReads = undecided || !item.action.startsWith('skip-');
+        const row = `${s}|f|${item.op.logicalId}`;
         const into = walk.descend(
-          `${s}|f|${item.op.logicalId}`,
+          row,
           mainReads,
           nestedChildStackName(childStackName, item.op.logicalId)
         );
         if (into === undefined) {
-          if (decided)
+          if (decided || walk.repeated(row))
             lines.push(
               childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
             );
@@ -898,13 +900,14 @@ async function previewChildPass(
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         const decided = thisTail || movedRow || hold === 'runtime';
         const mainReads = !(!thisTail && keeps(hold)) && (thisTail || item.action === 'revert');
+        const row = `${s}|c|${item.op.logicalId}`;
         const into = walk.descend(
-          `${s}|c|${item.op.logicalId}`,
+          row,
           mainReads,
           nestedChildStackName(childStackName, item.op.logicalId)
         );
         if (into === undefined) {
-          if (!(!thisRuntimeTail && keeps(hold)) && decided) {
+          if (walk.repeated(row) || (!(!thisRuntimeTail && keeps(hold)) && decided)) {
             lines.push(
               childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
             );

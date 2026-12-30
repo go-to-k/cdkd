@@ -14,12 +14,15 @@ export interface Visit {
   readonly rechecks: Map<number, FailedOpPlanItem[]>;
   /** By row of this visit, the child preview main's walk made from it. */
   readonly children: Map<string, Visit>;
+  /** Rows main's walk met twice here (one id journaled twice in a segment): no subtree is theirs. */
+  readonly repeated: Set<string>;
 }
 
 export const newVisit = (name?: string): Visit => ({
   ...(name !== undefined && { name }),
   rechecks: new Map(),
   children: new Map(),
+  repeated: new Set(),
 });
 
 /**
@@ -48,11 +51,23 @@ export class PlanWalk {
       const child = this.visit.children.get(row);
       return child?.name === name ? new PlanWalk(false, child, this.logger) : undefined;
     }
+    if (this.seen.has(row)) {
+      this.visit.repeated.add(row);
+      this.visit.children.delete(row);
+    }
+    this.seen.add(row);
     if (!mainReads) return undefined;
     const child = newVisit(name);
-    this.visit.children.set(row, child);
+    if (!this.visit.repeated.has(row)) this.visit.children.set(row, child);
     return new PlanWalk(true, child, this.logger);
   }
+
+  /** A row whose child preview the overlay cannot tell apart from another's: it shows none. */
+  repeated(row: string): boolean {
+    return this.visit.repeated.has(row);
+  }
+
+  private readonly seen = new Set<string>();
 
   /** Main's AWS re-check of a segment's failed plan, which the overlay reuses. */
   async recheck(
