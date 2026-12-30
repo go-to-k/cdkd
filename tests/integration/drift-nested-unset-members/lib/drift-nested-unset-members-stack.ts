@@ -79,20 +79,7 @@ export class DriftNestedUnsetMembersStack extends cdk.Stack {
       restApiId: rest.ref,
     });
     deployment.addDependency(method);
-    // Access logging needs the account-level CloudWatch role; set our own, as another fixture may
-    // have cleared it. verify.sh puts the earlier one back.
-    const apiLogRole = new iam.Role(this, 'ApiLogRole', {
-      assumedBy: new iam.ServicePrincipal('apigateway.amazonaws.com'),
-      managedPolicies: [
-        iam.ManagedPolicy.fromAwsManagedPolicyName(
-          'service-role/AmazonAPIGatewayPushToCloudWatchLogs'
-        ),
-      ],
-    });
-    const account = new apigateway.CfnAccount(this, 'Account', {
-      cloudWatchRoleArn: apiLogRole.roleArn,
-    });
-    const restStage = new apigateway.CfnStage(this, 'RestStage', {
+    new apigateway.CfnStage(this, 'RestStage', {
       restApiId: rest.ref,
       deploymentId: deployment.ref,
       stageName: 'live',
@@ -101,7 +88,6 @@ export class DriftNestedUnsetMembersStack extends cdk.Stack {
       },
       variables: { first: 'a', second: 'b' },
     });
-    restStage.addDependency(account);
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,

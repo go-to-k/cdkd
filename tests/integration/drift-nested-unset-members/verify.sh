@@ -47,24 +47,43 @@ fi
 LOG="$(mktemp)"
 STATE="$(mktemp)"
 
-# The deploy sets the account-wide API Gateway logging role and the destroy leaves it, so put the
-# earlier one back.
-PRE_LOG_ROLE="$(aws apigateway get-account --region "${REGION}" --query cloudwatchRoleArn --output text)"
-[ "${PRE_LOG_ROLE}" != "None" ] || PRE_LOG_ROLE=""
-restore_log_role() {
-  local want="${PRE_LOG_ROLE}" ops out=""
-  # AWS refuses a role that no longer exists, so one a past run left behind is restored as unset.
-  if [ -n "${want}" ] && ! out="$(aws iam get-role --role-name "${want##*/}" 2>&1 >/dev/null)"; then
-    grep -q NoSuchEntity <<<"${out}" && want=""
-  fi
-  ops="$(jq -nc --arg v "${want}" '[{op: "replace", path: "/cloudwatchRoleArn", value: $v}]')"
-  for _ in 1 2 3 4 5 6; do
+# The REST stage's access log needs the account-wide API Gateway logging role. Use the account's own
+# while it exists; other runs share the setting.
+LOG_ROLE="cdkd-integ-drift-nested-unset-api-log"
+LOG_ROLE_POLICY="arn:aws:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs"
+account_log_role() {
+  aws apigateway get-account --region "${REGION}" --query cloudwatchRoleArn --output text
+}
+set_account_log_role() { # usage: set_account_log_role <arn-or-empty>
+  local ops out=""
+  ops="$(jq -nc --arg v "$1" '[{op: "replace", path: "/cloudwatchRoleArn", value: $v}]')"
+  # A new role is refused until IAM has spread it.
+  for _ in 1 2 3 4 5 6 7 8; do
     out="$(aws apigateway update-account --region "${REGION}" --patch-operations "${ops}" 2>&1 >/dev/null)" && return 0
-    grep -q TooManyRequests <<<"${out}" || break
-    sleep 15
+    sleep 10
   done
-  echo "[verify] FAIL: could not put the account's API Gateway logging role back to '${want:-<unset>}': ${out}"
+  echo "[verify] FAIL: could not set the account's API Gateway logging role to '${1:-<unset>}': ${out}"
   return 1
+}
+ensure_log_role() {
+  local now arn
+  now="$(account_log_role)"
+  if [ "${now}" != "None" ] && [ "${now##*/}" != "${LOG_ROLE}" ] \
+    && aws iam get-role --role-name "${now##*/}" >/dev/null 2>&1; then
+    return 0
+  fi
+  arn="$(aws iam create-role --role-name "${LOG_ROLE}" --query Role.Arn --output text --assume-role-policy-document \
+    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"apigateway.amazonaws.com"},"Action":"sts:AssumeRole"}]}')"
+  aws iam attach-role-policy --role-name "${LOG_ROLE}" --policy-arn "${LOG_ROLE_POLICY}"
+  set_account_log_role "${arn}"
+}
+drop_log_role() {
+  aws iam get-role --role-name "${LOG_ROLE}" >/dev/null 2>&1 || return 0
+  case "$(account_log_role)" in
+    *":role/${LOG_ROLE}") set_account_log_role "" || return 1 ;;
+  esac
+  aws iam detach-role-policy --role-name "${LOG_ROLE}" --policy-arn "${LOG_ROLE_POLICY}" || true
+  aws iam delete-role --role-name "${LOG_ROLE}"
 }
 
 cleanup() {
@@ -74,7 +93,7 @@ cleanup() {
     echo "[verify] FAIL (exit ${rc}) — attempting destroy to clean up"
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
   fi
-  restore_log_role || [ "${rc}" -ne 0 ] || rc=1
+  drop_log_role || [ "${rc}" -ne 0 ] || rc=1
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -104,6 +123,9 @@ expect_json() { # usage: <json> | expect_json "<what>" '<jq filter>'
     exit 1
   }
 }
+
+drop_log_role
+ensure_log_role
 
 echo "[verify] step 2: cdkd deploy"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never --yes </dev/null
@@ -274,6 +296,7 @@ assert_gone "headers policy leaked" aws cloudfront get-response-headers-policy -
 read_group | expect_json "the group survived destroy" '.AutoScalingGroups == []'
 assert_gone "state.json survived the destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
+drop_log_role
 trap - EXIT INT TERM
 rm -f "${LOG}" "${STATE}"
 echo "[verify] PASS"

@@ -24,6 +24,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../cr-log-groups.sh
 
 STACK="CdkdEcsBluegreenExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -50,6 +51,7 @@ cleanup() {
     if [ -n "${STATE_BUCKET:-}" ]; then
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     fi
+    sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   )
 }
 
