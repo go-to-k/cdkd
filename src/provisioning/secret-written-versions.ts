@@ -9,12 +9,20 @@ const written = new Map<string, { readonly versionId: string; readonly at: numbe
 /** Covers the read lag only: past it `AWSCURRENT` is right, and may hold a write cdkd never saw. */
 export const WRITTEN_VERSION_WINDOW_MS = 60_000;
 
+/** Counts every write cdkd made to a secret, known version or not; nothing clears it. */
+const writes = new Map<string, number>();
+
+function countWrite(id: string): void {
+  writes.set(id, (writes.get(id) ?? 0) + 1);
+}
+
 export function noteWrittenSecretVersion(
   ids: readonly unknown[],
   versionId: string | undefined
 ): void {
   for (const id of ids) {
     if (typeof id !== 'string' || id === '') continue;
+    countWrite(id);
     if (typeof versionId === 'string' && versionId !== '') {
       written.set(id, { versionId, at: Date.now() });
     } else written.delete(id);
@@ -22,7 +30,11 @@ export function noteWrittenSecretVersion(
 }
 
 export function forgetWrittenSecretVersion(ids: readonly unknown[]): void {
-  for (const id of ids) if (typeof id === 'string') written.delete(id);
+  for (const id of ids) {
+    if (typeof id !== 'string' || id === '') continue;
+    countWrite(id);
+    written.delete(id);
+  }
 }
 
 /** Cloud Control does not return the version it wrote. */
@@ -32,6 +44,7 @@ export function forgetSecretsWrittenThrough(resourceType: string, ids: readonly 
 
 export function forgetAllWrittenSecretVersions(): void {
   written.clear();
+  writes.clear();
 }
 
 let unknownWriters = 0;
@@ -58,9 +71,9 @@ export function writtenSecretVersion(secretId: string): string | undefined {
   return Date.now() - entry.at <= WRITTEN_VERSION_WINDOW_MS ? entry.versionId : undefined;
 }
 
-/** Past the window too: a value cached before this write is stale however long ago it was. */
-export function lastWrittenSecretVersion(secretId: string): string | undefined {
-  return unknownWriters > 0 ? undefined : written.get(secretId)?.versionId;
+/** A value cached at an older count is stale, however long ago, whatever cleared the version. */
+export function secretWriteCount(secretId: string): number {
+  return writes.get(secretId) ?? 0;
 }
 
 export const writtenVersionReadDelays: { sleep?: (ms: number) => Promise<void> } = {};

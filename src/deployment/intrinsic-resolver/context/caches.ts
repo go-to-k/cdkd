@@ -26,8 +26,8 @@ export interface CachedDynamicReference {
   value: string;
   secret: boolean;
   version?: string;
-  /** The version this process had last written to the secret when the value was read. */
-  written?: string;
+  /** How many writes this process had made to the secret when the value was read. */
+  writes?: number;
 }
 
 export interface NamedRequestMasks {

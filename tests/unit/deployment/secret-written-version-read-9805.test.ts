@@ -74,6 +74,7 @@ import { withRegeneratedSecrets } from '../../../src/deployment/rollback-executo
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { resolveDynamicReferences } from '../../../src/deployment/intrinsic-resolver/dynamic-refs.js';
 import {
+  beginUnknownSecretWriter,
   forgetAllWrittenSecretVersions,
   forgetSecretsWrittenThrough,
   noteWrittenSecretVersion,
@@ -304,6 +305,21 @@ describe('a forward deploy reader resolved right after its secret changed (#9805
     });
     await expect(read).rejects.toThrow(/that cdkd just wrote is still not readable/);
     await expect(read).rejects.not.toThrow(/rollback-pw|forward-pw/);
+  });
+
+  it('a value cached before a write is not served after a custom resource cleared the version', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const context = () => ({
+      template: { Resources: {} },
+      resources: {},
+      recordedSecretValues: new Map<string, string>(),
+    });
+    expect(await resolveDynamicReferences(resolver, REF, context())).toBe('forward-pw-24ch');
+    secret.history[RB] = pw('rollback-pw');
+    noteWrittenSecretVersion([ARN], RB);
+    beginUnknownSecretWriter()();
+    secret.current = RB;
+    expect(await resolveDynamicReferences(resolver, REF, context())).toBe('rollback-pw');
   });
 
   it('a value cached before a write is not served once the window is over', async () => {

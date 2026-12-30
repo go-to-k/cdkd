@@ -16,7 +16,7 @@ import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { namedRequestMasks } from './stack-output.js';
 import {
-  lastWrittenSecretVersion,
+  secretWriteCount,
   readWrittenVersion,
   writtenSecretVersion,
 } from '../../provisioning/secret-written-versions.js';
@@ -77,11 +77,22 @@ function secretsManagerReferenceParts(inner: string): {
 }
 
 /** The version this process wrote, for a reference that reads the current one. */
-export function writtenVersionReadBy(inner: string, sinceWindow = false): string | undefined {
+function currentVersionReadOf(inner: string): string | undefined {
   const { secretId, versionStage, versionId } = secretsManagerReferenceParts(inner);
   if (secretId === '' || versionId !== '') return undefined;
   if (versionStage !== '' && versionStage !== 'AWSCURRENT') return undefined;
-  return sinceWindow ? lastWrittenSecretVersion(secretId) : writtenSecretVersion(secretId);
+  return secretId;
+}
+
+export function writtenVersionReadBy(inner: string): string | undefined {
+  const secretId = currentVersionReadOf(inner);
+  return secretId === undefined ? undefined : writtenSecretVersion(secretId);
+}
+
+/** How many writes cdkd made to the secret a current-version reference reads. */
+export function secretWriteCountReadBy(inner: string): number | undefined {
+  const secretId = currentVersionReadOf(inner);
+  return secretId === undefined ? undefined : secretWriteCount(secretId);
 }
 
 export async function resolveSecretsManagerReference(
