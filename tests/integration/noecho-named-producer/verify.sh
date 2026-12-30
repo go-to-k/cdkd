@@ -347,6 +347,18 @@ if ! grep -q 'LeadReader keeps what the failed deploy sent for Value' <<< "${DEP
   printf '%s\n' "${DEPLOY_OUT}" >&2
   exit 1
 fi
+set +e
+DEPLOY_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_NOECHO_READER=two node "${LOCAL_DIST}" deploy "${CONSUMER}" --exclusively \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
+DEPLOY_RC=$?
+set -e
+assert_value_only_in_arn "the consumer-only deploy output" "${DEPLOY_OUT}"
+if [ "${DEPLOY_RC}" -ne 0 ] || ! grep -q 'LeadReader: Value may still hold the value' <<< "${DEPLOY_OUT}"; then
+  echo "FAIL: the consumer deployed alone exited ${DEPLOY_RC}, or did not say that it lacks the producer's value (go-to-k/cdkd#9784)" >&2
+  printf '%s\n' "${DEPLOY_OUT}" >&2
+  exit 1
+fi
+assert_lead "deploy of the consumer alone" "new=${TOKEN}"
 reader_deploy "deploy of the old app after the rollback" two 2
 assert_lead "deploy of the old app after the rollback" "old=${TOKEN}"
 echo "    OK: the rollback named the reader; the old app put the old text back"
