@@ -274,7 +274,7 @@ export const rejectedInputs = [
     },
     cause:
       'EventBridge requires a wildcard principal with Condition, so removing the condition can grant access outside the organization',
-    next: 'keep Condition declared or use a new StatementId with a Statement that limits access to the intended principals',
+    next: 'keep Condition declared, or declare a Statement that limits access to the intended principals in place of Action, Principal and Condition',
   },
   {
     type: 'AWS::EFS::FileSystem',
