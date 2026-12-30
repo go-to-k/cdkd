@@ -27,6 +27,7 @@ import {
   noteReversalMove,
   ownedMovesOf,
   replayMovesOf,
+  saveRecreatedCopies,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
@@ -428,6 +429,22 @@ describe('replaying the older segment (#9435)', () => {
       expect(provider.create).toHaveBeenCalledTimes(1);
       expect(state['T']!.physicalId).toBe(T_RE);
       expect(ownedMovesOf(revisionMoves).get('T')?.get(T0)).toBe(T_RE);
+    });
+
+    it("journals the identity the re-create's create returned, for a re-run to compare (#9741)", async () => {
+      provider.create.mockResolvedValueOnce({ physicalId: T_RE, attributes: {}, copyIdentity: 'inc-1' } as never);
+      const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
+      const revisionMoves: RevisionMoves = new Map();
+      await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves });
+      let saved: { recreatedLinks?: unknown } | undefined;
+      await saveRecreatedCopies(
+        revisionMoves,
+        async (evidence) => {
+          saved = evidence;
+        },
+        () => undefined
+      );
+      expect(saved?.recreatedLinks).toEqual({ T: [{ from: T0, to: T_RE, identity: 'inc-1' }] });
     });
 
     it('notes nothing when the create answers a re-point move target', async () => {
