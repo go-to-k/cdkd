@@ -181,6 +181,7 @@ describe('findHiddenLines', () => {
     }
     for (const f of ['docs/x.png', 'lambda/main.wasm']) {
       expect(shouldScanForHidden(f), f).toBe(false);
+      expect(shouldScan(f, []), f).toBe(false);
     }
   });
 

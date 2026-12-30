@@ -116,7 +116,7 @@ export function hasSkippedExtension(file: string): boolean {
 
 export function shouldScan(file: string, allowed: readonly string[]): boolean {
   if (isAllowlisted(file, allowed)) return false;
-  if (hasSkippedExtension(file)) return false;
+  if (hasSkippedExtension(file) || isBinaryPath(file)) return false;
   return true;
 }
 
@@ -147,7 +147,7 @@ export function shouldScanForHidden(file: string): boolean {
 
 function describeHidden(hit: string): string {
   const code = hit.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
-  return `invisible Unicode characters, first U+${code}`;
+  return `invisible Unicode characters, such as U+${code}`;
 }
 
 export function findHiddenLines(content: string): Offender[] {
@@ -158,18 +158,19 @@ export function findHiddenLines(content: string): Offender[] {
   let seen = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? '').replace(EMOJI_GLUE_RE, '');
-    const invisible = line.match(INVISIBLE_RE);
-    if (invisible === null) continue;
-    const before = seen;
-    seen += invisible.length;
     const hit = HIDDEN_RE.exec(line)?.[0];
     if (hit !== undefined) {
       out.push({ line: i + 1, text: describeHidden(hit) });
-    } else if (before <= MAX_INVISIBLE_PER_FILE && seen > MAX_INVISIBLE_PER_FILE) {
+      continue;
+    }
+    if (seen > MAX_INVISIBLE_PER_FILE) continue;
+    for (const [char] of line.matchAll(INVISIBLE_RE)) {
+      if (++seen <= MAX_INVISIBLE_PER_FILE) continue;
       out.push({
         line: i + 1,
-        text: `${describeHidden(invisible[0]!)} (more than ${MAX_INVISIBLE_PER_FILE} in this file)`,
+        text: `${describeHidden(char)} (more than ${MAX_INVISIBLE_PER_FILE} in this file)`,
       });
+      break;
     }
   }
   return out;
