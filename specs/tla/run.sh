@@ -257,6 +257,9 @@ BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
 # response-url/CdkdResponseUrl.tla (#9785).
 CI_CONFIGS="$CI_CONFIGS response-url/U"
 BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop-first:NoLostAnswer response-url/U-placeholder:NoErasedAnswer"
+# dependent-release/CdkdDependentRelease.tla (#9820, recurrence of #7874; W-always: the long budget for every refusal).
+CI_CONFIGS="$CI_CONFIGS dependent-release/W"
+BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
@@ -442,6 +445,7 @@ module_for() {
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
     response-url) echo CdkdResponseUrl.tla ;;
+    dependent-release) echo CdkdDependentRelease.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;

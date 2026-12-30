@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
@@ -12,6 +13,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::ElasticLoadBalancingV2::LoadBalancer
  * covers: AWS::ElasticLoadBalancingV2::Listener
  * covers: AWS::ElasticLoadBalancingV2::TrustStore
+ * covers: AWS::IAM::ServerCertificate
  */
 export class ListenerCertVgwPropagationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -46,8 +48,9 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
       internetFacing: false,
       vpcSubnets: { subnetGroupName: 'A' },
     });
+    const last = phase === 'v3' || phase === 'v4';
     const trustStore =
-      phase === 'v3'
+      last
         ? new elbv2.TrustStore(this, 'TrustStore', {
             bucket: s3.Bucket.fromBucketName(this, 'CaBucket', caBucket),
             key: 'ca.pem',
@@ -66,7 +69,7 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
         },
       }),
     });
-    if (phase !== 'v3') {
+    if (!last) {
       listener.addCertificates(
         'Extra',
         phase === 'v1'
@@ -75,6 +78,8 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
       );
     }
 
+    if (last) this.addNetworkListeners(vpc, certDefault, caBucket, phase === 'v3');
+
     // CloudFormation rejects `Id` in GetAtt for this type, so this output must fail to resolve.
     if (phase === 'v1') {
       const extra = listener.node.findChild('Extra1').node.defaultChild as elbv2.CfnListenerCertificate;
@@ -82,5 +87,38 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
     }
     new cdk.CfnOutput(this, 'ListenerArn', { value: listener.listenerArn });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
+  }
+
+  /** AWS counts a Network Load Balancer's listener for up to 5 minutes after its delete returns. */
+  private addNetworkListeners(vpc: ec2.Vpc, certDefault: string, caBucket: string, mutualTls: boolean): void {
+    const nlb = new elbv2.CfnLoadBalancer(this, 'Nlb', {
+      type: 'network',
+      scheme: 'internal',
+      subnets: vpc.selectSubnets({ subnetGroupName: 'A' }).subnetIds,
+    });
+    const group = new elbv2.CfnTargetGroup(this, 'NlbGroup', { vpcId: vpc.vpcId, port: 80, protocol: 'TCP' });
+    const listener = (id: string, port: number, certificateArn: string, trustStoreArn?: string) =>
+      new elbv2.CfnListener(this, id, {
+        loadBalancerArn: nlb.ref,
+        port,
+        protocol: 'TLS',
+        certificates: [{ certificateArn }],
+        defaultActions: [{ type: 'forward', targetGroupArn: group.ref }],
+        ...(trustStoreArn && { mutualAuthentication: { mode: 'verify', trustStoreArn } }),
+      });
+    // A key made for this run alone, for a certificate nothing trusts.
+    const certificate = new iam.CfnServerCertificate(this, 'NlbCertificate', {
+      serverCertificateName: process.env['CDKD_INTEG_STACK_CERT_NAME'] ?? 'cdkd-integ-lcvgw-placeholder',
+      certificateBody: process.env['CDKD_INTEG_STACK_CERT_BODY'] ?? 'placeholder',
+      privateKey: process.env['CDKD_INTEG_STACK_CERT_KEY'] ?? 'placeholder',
+    });
+    listener('NlbTls', 444, certificate.attrArn);
+    if (mutualTls) {
+      const store = new elbv2.CfnTrustStore(this, 'NlbTrustStore', {
+        caCertificatesBundleS3Bucket: caBucket,
+        caCertificatesBundleS3Key: 'ca.pem',
+      });
+      listener('NlbMutualTls', 443, certDefault, store.ref);
+    }
   }
 }

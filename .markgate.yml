@@ -605,6 +605,8 @@ gates:
       - "src/cli/commands/destroy-runner/delete-retry.ts"
       - "src/provisioning/keyed-line.ts"
       - "src/provisioning/lambda-policy-turn.ts"
+      # dependent-release/CdkdDependentRelease.tla (#9820).
+      - "src/deployment/dependent-release-wait.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # export-index-removal/CdkdExportIndexRemoval.tla (#9202).

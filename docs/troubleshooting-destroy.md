@@ -10,6 +10,7 @@ These entries are for a `cdkd destroy` that stops on one resource, skips one, or
 On this page:
 
 - ["bucket is not empty" / "still contains images" on destroy](#bucket-is-not-empty-still-contains-images-on-destroy)
+- [A trust store or certificate is "in use" for minutes](#a-trust-store-or-certificate-is-in-use-for-minutes)
 - ["has DeletionPolicy: Snapshot, but ..." refusal on delete](#has-deletionpolicy-snapshot-but-refusal-on-delete)
 - ["Backing Lambda for custom resource X no longer exists" on destroy](#backing-lambda-for-custom-resource-x-no-longer-exists-on-destroy)
 - [destroy reports `N skipped` and exits 2](#destroy-reports-n-skipped-and-exits-2)
@@ -62,6 +63,27 @@ aws ecr batch-delete-image --repository-name my-repo \
 ```
 
 [cdkd destroy](cli-destroy.md) has the full rules.
+
+## A trust store or certificate is "in use" for minutes
+
+```text
+MyTrustStore (AWS::ElasticLoadBalancingV2::TrustStore): AWS still counts it as
+in use by a resource this run removed or changed. A Network Load Balancer takes
+about 5 minutes to let go; cdkd keeps trying for up to 10 minutes (Ctrl-C stops
+the wait)
+```
+
+AWS keeps counting a listener for a while after the listener is gone: seconds
+for an Application Load Balancer, about 5 minutes for a Network Load Balancer.
+It refuses to delete a trust store, an ACM certificate or an IAM server
+certificate the listener named meanwhile. When the same `cdkd destroy`,
+`cdkd deploy` or rollback removed that listener, or changed it to name
+something else, cdkd waits up to 10 minutes from then, within
+`--resource-timeout`.
+
+When cdkd did not remove what holds the resource, for example a listener made
+by hand, it reports the refusal within a minute. Remove the holder, then run
+the command again.
 
 ## "has DeletionPolicy: Snapshot, but ..." refusal on delete
 

@@ -1,6 +1,7 @@
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { scalarText } from '../provisioning/comparable-scalars.js';
 import { EC2_DRIFT_CIDR_KEYS } from '../provisioning/providers/ec2/cidr-spelling.js';
+import { deleteOnceReleased, noteLetGo } from './dependent-release-wait.js';
 import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
 import { comparableId, holderShown } from '../provisioning/surviving-holders.js';
@@ -157,9 +158,14 @@ export function leavingSharedIds(
           context?.inlinePolicyClaimed
         );
         const asking = across ? { ...context, inlinePolicyClaimed: across.claimed } : context;
-        const result = await withStackRecords(records, () =>
-          provider.delete(logicalId, physicalId, resourceType, properties, asking)
+        const result = await deleteOnceReleased({ logicalId, physicalId, resourceType }, () =>
+          withStackRecords(records, () =>
+            provider.delete(logicalId, physicalId, resourceType, properties, asking)
+          )
         );
+        if (result === undefined || (result.outcome === 'deleted' && !result.handedOver)) {
+          noteLetGo([deleted.properties, properties]);
+        }
         across?.warnOfOtherDocuments();
         return result;
       }
@@ -216,7 +222,7 @@ export function updateLeavingSharedIds(
   provider: ResourceProvider
 ): Pick<ResourceProvider, 'update'> {
   const send: ResourceProvider['update'] = provider.update.bind(provider);
-  const update: ResourceProvider['update'] = async (...args) => {
+  const route: ResourceProvider['update'] = async (...args) => {
     const resourceType = args[2];
     if (updateDropsInlinePolicy(resourceType, args[3], args[4])) {
       return updateLeavingInlinePolicies(send, args);
@@ -230,6 +236,11 @@ export function updateLeavingSharedIds(
     const records = await treeRecordsFor(resourceType, 'sdk');
     throwIfDeadlineExpired();
     return withStackRecords(records, () => send(...args));
+  };
+  const update: ResourceProvider['update'] = async (...args) => {
+    const result = await route(...args);
+    noteLetGo(args[4], args[3]);
+    return result;
   };
   return { update };
 }

@@ -1,4 +1,5 @@
 import { leavingSharedIds } from './same-id-holder.js';
+import { endingReleaseWaits } from './dependent-release-wait.js';
 import { LATTICE_TARGETS_HELD } from './retryable-errors/dependent-release.js';
 import { literalUsersOfAccessKeyRecord } from '../analyzer/access-key-user-edge.js';
 import type { DeleteContext } from '../provisioning/region-check.js';
@@ -718,7 +719,7 @@ export async function retryWhileInUse<T>(
   for (let attempt = 1; ; attempt++) {
     throwIfDeadlineExpired(lastRefusal);
     try {
-      return await send();
+      return await endingReleaseWaits(stop, send);
     } catch (error) {
       // Read before the mark of an earlier attempt is carried onto this error.
       const retried = isInUseRefusal(error) || isThrottledDelete(error);
