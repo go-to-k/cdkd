@@ -265,7 +265,7 @@ fi
 echo "PASS: cdkd diff reports the replacement and --fail-on=destructive fails"
 
 set +e
-deploy_out=$(CDKD_NO_WAIT=true CDKD_TEST_UPDATE=validation $CDKD deploy --force-stateful-recreation \
+deploy_out=$(CDKD_NO_WAIT=true CDKD_TEST_UPDATE=validation $CDKD deploy \
   --region "${REGION}" --state-bucket "${BUCKET}" 2>&1)
 deploy_rc=$?
 set -e
@@ -335,7 +335,7 @@ print(r.get("physicalId", "") if f == "physicalId" else r.get("properties", {}).
 }
 
 CDKD_NO_WAIT=true CDKD_TEST_SECRET_NAME="${SECRET_NAME}" \
-  $CDKD deploy --force-stateful-recreation --region "${REGION}" --state-bucket "${BUCKET}"
+  $CDKD deploy --region "${REGION}" --state-bucket "${BUCKET}"
 
 secret_arn=$(secret_cert_field physicalId)
 if [[ "${secret_arn}" != arn:aws:acm:* ]]; then

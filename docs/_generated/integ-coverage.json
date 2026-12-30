@@ -10440,6 +10440,7 @@
         "iam-sibling-managed-policy-drift",
         "identical-create-rename",
         "imagebuilder-infra-update",
+        "immutable-type-planned-replacement",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -10540,6 +10541,7 @@
         "sgw-file-share-encryption-removal",
         "sns-sqs-event",
         "ssm-generated-name-grant",
+        "stateless-replacements",
         "stepfunctions-logging",
         "stepfunctions-s3-definition",
         "stream-delete-redeploy",
@@ -10927,6 +10929,9 @@
         "imagebuilder-infra-update": [
           "l2"
         ],
+        "immutable-type-planned-replacement": [
+          "l2"
+        ],
         "import-attribute-readback": [
           "l2"
         ],
@@ -11251,6 +11256,9 @@
         ],
         "ssm-generated-name-grant": [
           "literal"
+        ],
+        "stateless-replacements": [
+          "l2"
         ],
         "stepfunctions-logging": [
           "l2"
@@ -14902,6 +14910,7 @@
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "state-destroy-consumer-order",
+        "stateless-replacements",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -15230,6 +15239,9 @@
         ],
         "state-destroy-consumer-order": [
           "l2"
+        ],
+        "stateless-replacements": [
+          "l1"
         ],
         "superseded-sg-destroy-order": [
           "l2",
@@ -17915,6 +17927,8 @@
     "AWS::Lambda::CodeSigningConfig",
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
+    "AWS::Lex::Bot",
+    "AWS::Lex::BotVersion",
     "AWS::Lightsail::Disk",
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",

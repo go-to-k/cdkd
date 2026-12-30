@@ -1,7 +1,7 @@
 // Keep the `.ts` extension: a script imports this under bare `node`, which resolves specifiers
 // literally.
 import { toFiniteNumber } from './dynamodb-warm-throughput.ts';
-import { UNREVIEWED_STATEFUL_TYPES } from './unreviewed-safety.generated.ts';
+import { POSSIBLY_STATEFUL_TYPES } from './unreviewed-safety.generated.ts';
 
 // Data-bearing types. Must include every snapshot-capable type and every type whose provider
 // delete reads `forceDataDelete`.
@@ -213,7 +213,7 @@ export const MULTI_REGION_RECREATE_BLOCKED_TYPES: ReadonlySet<string> = new Set(
 
 export type StatefulReason =
   | 'always'
-  | 'unreviewed'
+  | 'possible'
   | 'has-objects'
   | 'has-retention'
   | 'has-log-events'
@@ -241,7 +241,7 @@ export function isStatefulRecreateTargetSync(
   observedProperties: Record<string, unknown> | undefined
 ): StatefulReason {
   if (!STATEFUL_TYPES.has(resourceType)) {
-    return UNREVIEWED_STATEFUL_TYPES.has(resourceType) ? 'unreviewed' : null;
+    return POSSIBLY_STATEFUL_TYPES.has(resourceType) ? 'possible' : null;
   }
   if (resourceType === 'AWS::Logs::LogGroup') {
     if (logGroupHasPositiveRetention(recordedProperties, observedProperties)) {
@@ -280,8 +280,8 @@ export function renderStatefulReason(reason: StatefulReason): string {
   switch (reason) {
     case 'always':
       return 'destroy loses all data in the resource';
-    case 'unreviewed':
-      return 'replacing this type may lose data because its data retention has not been reviewed';
+    case 'possible':
+      return 'replacing this type may lose data that the template does not hold';
     case 'has-objects':
       // Keep hedged: this reason also covers inconclusive and never-run probes.
       return 'S3 bucket is not provably empty';
