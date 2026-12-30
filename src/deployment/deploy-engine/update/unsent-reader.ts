@@ -1,7 +1,7 @@
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange } from '../../../types/state.js';
-import type { DeployEngine, ProvisionCounts } from '../../deploy-engine.js';
+import type { DeployEngine } from '../../deploy-engine.js';
 
 /** Whether a resource was planned only for what it reads, and none of that was sent. */
 export function readsNothingSent(
@@ -18,13 +18,4 @@ export function readsNothingSent(
       (plan?.get(id)?.changeType ?? 'NO_CHANGE') === 'NO_CHANGE' ||
       engine.noEchoRun.updatesNotSent.has(id)
   );
-}
-
-export function skipUnsentReader(
-  engine: Pick<DeployEngine, 'noEchoRun'>,
-  logicalId: string,
-  counts: ProvisionCounts | undefined
-): void {
-  engine.noEchoRun.updatesNotSent.add(logicalId);
-  if (counts) counts.skipped++;
 }

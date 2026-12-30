@@ -31,9 +31,9 @@ export async function settleHeldNestedOutputs(
     if (!unmoved) return held;
     const answer = await readOnce();
     if ('failure' in answer || !Object.hasOwn(answer.live, key)) return held;
-    // AWS can report a list in another order.
-    if (fresh.some(({ path }) => path.some((part) => typeof part === 'number'))) return held;
     const leaves = [...fresh, ...(pendingParameterLeaves.get(key) ?? [])];
+    // AWS can report a list in another order.
+    if (leaves.some(({ path }) => path.some((part) => typeof part === 'number'))) return held;
     if (!liveHoldsFreshLeaves(answer.live, resolved, key, leaves)) return held;
     settled.add(key);
     held.add(key);

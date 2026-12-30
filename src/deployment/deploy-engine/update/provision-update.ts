@@ -1,5 +1,5 @@
 import { settleHeldNestedOutputs } from './held-nested-outputs.js';
-import { readsNothingSent, skipUnsentReader } from './unsent-reader.js';
+import { readsNothingSent } from './unsent-reader.js';
 import { noteNestedRowLeftBehind } from '../deploy-flow/outside-reads.js';
 import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
@@ -126,8 +126,6 @@ export async function provisionUpdate(
   } catch (error) {
     // A function over the mask can fail where the value would not: `Fn::Select` past a split.
     if (await heldOutputs.needed()) return updateWithHeldOutputs();
-    if (readsNothingSent(engine, change, template))
-      return skipUnsentReader(engine, logicalId, counts);
     throw error;
   }
   await awaitPendingLambdaFunctionsReferencedBy(

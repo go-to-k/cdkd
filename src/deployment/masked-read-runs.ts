@@ -66,7 +66,7 @@ export async function runStacksForMaskedReads(
   const pending: unknown[] = [];
   const added = new Set<string>();
   for (const change of changes.values()) await sendReverted(change, changes, scope, given);
-  const moves = await mayBeSent(changes, scope, given);
+  const { moves, spread } = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
     if (moves.has(logicalId) && Object.hasOwn(declared, logicalId)) {
@@ -83,11 +83,10 @@ export async function runStacksForMaskedReads(
       if (change === undefined || resources[row]?.resourceType !== NESTED_STACK_RESOURCE_TYPE) {
         continue;
       }
-      if (change.changeType === 'UPDATE' && !moves.has(row)) {
-        moves.add(row);
-        pending.push(declared[row]?.Properties);
+      if (change.changeType === 'UPDATE') {
+        pending.push(...spread(row).map((id) => declared[id]?.Properties));
+        if (marksPlanned) change.nestedChildHeal = true;
       }
-      if (marksPlanned && change.changeType === 'UPDATE') change.nestedChildHeal = true;
       if (change.changeType !== 'NO_CHANGE') continue;
       if (!(await runGives(row, attribute, scope, conditions))) continue;
       change.changeType = 'UPDATE';
@@ -95,15 +94,11 @@ export async function runStacksForMaskedReads(
       change.nestedChildHeal = true;
       change.nestedChildMaskedRead = true;
       added.add(row);
-      pending.push(declared[row]?.Properties);
+      pending.push(...spread(row).map((id) => declared[id]?.Properties));
     }
   }
   for (const change of marksPlanned ? changes.values() : []) {
-    if (
-      change.changeType === 'UPDATE' &&
-      !moves.has(change.logicalId) &&
-      !added.has(change.logicalId)
-    ) {
+    if (change.changeType === 'UPDATE' && !moves.has(change.logicalId)) {
       change.onlyIfReadMoves = true;
     }
   }
@@ -117,8 +112,9 @@ async function mayBeSent(
   {
     sentAnyway,
     settled,
-  }: Pick<Parameters<typeof runStacksForMaskedReads>[2], 'sentAnyway' | 'settled'>
-): Promise<Set<string>> {
+    conditions,
+  }: Pick<Parameters<typeof runStacksForMaskedReads>[2], 'sentAnyway' | 'settled' | 'conditions'>
+): Promise<{ moves: ReadonlySet<string>; spread: (id: string) => string[] }> {
   const parser = new TemplateParser();
   const readsOf = (id: string): Set<string> => {
     const reads = parser.extractReferences(template.Resources?.[id]?.Properties);
@@ -127,15 +123,28 @@ async function mayBeSent(
   const moved = siblingMovedValueReader(changes, template, { resources } as StackState);
   const planned = [...changes.values()].filter(({ changeType }) => changeType !== 'NO_CHANGE');
   const updated = new Set(planned.map(({ logicalId }) => logicalId));
+  // Over the mask, it can fail where it would not over the value.
+  const selectsFromMask = (node: unknown): boolean =>
+    node !== null &&
+    typeof node === 'object' &&
+    Object.entries(node).some(
+      ([key, value]) =>
+        (key === 'Fn::Select' &&
+          !(Array.isArray(value) && String(value[0]) === '0') &&
+          maskedReads(value, resources, conditions).length > 0) ||
+        selectsFromMask(value)
+    );
   const comesFromReads = async (id: string, row: PropertyChange): Promise<boolean> => {
     const value = template.Resources?.[id]?.Properties?.[row.path];
     if (row.readProvenancePromoted === true || readsAcrossStacks(value) || moved(value)) {
       return false;
     }
-    if (row.noEchoPromoted === true) {
-      const compared = await settled?.(id, row);
-      if (compared !== undefined) return compared;
-    } else if (row.inPlacePropagated !== true) return false;
+    if (row.noEchoPromoted !== true && row.inPlacePropagated !== true) return false;
+    if (selectsFromMask(value)) return false;
+    const compared = await settled?.(id, row);
+    if (compared === false || (compared === true && row.noEchoPromoted === true)) {
+      return compared;
+    }
     return [...parser.extractReferences(value)].some((read) => read !== id && updated.has(read));
   };
   const ownChange = async (change: ResourceChange): Promise<boolean> => {
@@ -156,16 +165,28 @@ async function mayBeSent(
     for (const row of rows) if (!(await comesFromReads(logicalId, row))) return true;
     return false;
   };
-  const moves = new Set<string>();
+  const own: string[] = [];
   const readers = new Map<string, string[]>();
   for (const change of planned) {
     const id = change.logicalId;
-    if (await ownChange(change)) moves.add(id);
+    if (await ownChange(change)) own.push(id);
     for (const read of readsOf(id)) readers.set(read, [...(readers.get(read) ?? []), id]);
   }
-  // A set also visits what is added to it on the way.
-  for (const id of moves) for (const reader of readers.get(id) ?? []) moves.add(reader);
-  return moves;
+  const moves = new Set<string>();
+  /** Adds a resource and all that read it; returns those that are new. */
+  const spread = (from: string): string[] => {
+    const found: string[] = [];
+    const next = [from];
+    for (let id = next.pop(); id !== undefined; id = next.pop()) {
+      if (moves.has(id)) continue;
+      moves.add(id);
+      found.push(id);
+      next.push(...(readers.get(id) ?? []));
+    }
+    return found;
+  };
+  for (const id of own) spread(id);
+  return { moves, spread };
 }
 
 /** Plans an update of a resource that a rollback left with a value it could not put back. */

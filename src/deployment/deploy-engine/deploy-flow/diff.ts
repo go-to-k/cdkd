@@ -7,6 +7,7 @@ import {
   unsendableNote,
 } from '../../masked-read-runs.js';
 import { noEchoParametersSettled } from '../update/noecho-macs.js';
+import { unknownConditionNames } from '../../unknown-conditions.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
@@ -432,6 +433,7 @@ export async function calculateDeployDiff(
       effectiveTemplate,
       conditions
     );
+    const hidden = unknownConditionNames(effectiveTemplate, sources?.parameters ?? new Set());
     const runs = await runStacksForMaskedReads(
       changes,
       {
@@ -457,6 +459,7 @@ export async function calculateDeployDiff(
             row.path,
             effectiveTemplate.Resources?.[logicalId]?.Properties?.[row.path],
             sources,
+            hidden,
             async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
           ),
         onUnsendable: (logicalId, path) => {

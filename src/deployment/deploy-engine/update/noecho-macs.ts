@@ -1,3 +1,4 @@
+import { namesCondition } from '../../../analyzer/cross-stack-preview.js';
 import type { PseudoParameterName } from '../../intrinsic-resolver/pseudo-parameter-values.js';
 import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -108,8 +109,11 @@ export async function noEchoParametersSettled(
   key: string,
   expression: unknown,
   sources: NoEchoPositionSources | undefined,
+  /** Conditions over a `NoEcho` parameter, which no MAC covers. */
+  hidden: ReadonlySet<string>,
   macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
 ): Promise<boolean | undefined> {
+  if (namesCondition(expression, hidden)) return false;
   const parameters = noEchoMacParametersOf(expression, sources);
   if (parameters.length === 0) return undefined;
   const recorded = record && noEchoValueMacsOf(record).get(key);

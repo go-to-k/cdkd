@@ -1,4 +1,3 @@
-/** Which planned resources make a deploy run a nested stack, and which it leaves as they are. */
 import { describe, expect, it } from 'vite-plus/test';
 import { settleHeldNestedOutputs } from '../../../src/deployment/deploy-engine/update/held-nested-outputs.js';
 import { runStacksForMaskedReads } from '../../../src/deployment/masked-read-runs.js';
@@ -113,14 +112,14 @@ describe('a planned reader of a masked output', () => {
 });
 
 describe('an output whose value AWS holds', () => {
-  const held = async (value: unknown, live: unknown, path: Array<string | number>, plaintext: string) =>
+  const held = async (value: unknown, live: unknown, path: Array<string | number>, plaintext: string, pending: object[] = []) =>
     settleHeldNestedOutputs(
       new Set(),
       { Resources: { C: { Type: STACK, Properties: {} } } } as never,
       { resourceType: TYPES['K'], resolvedProps: { A: value }, desiredProps: { A: OUT }, conditions: {} } as never,
       {
         otherFreshAt: () => [{ path, plaintext }],
-        pendingParameterLeaves: new Map(),
+        pendingParameterLeaves: new Map([['A', pending]]),
         readOnce: async () => ({ live: { A: live } }),
       } as never,
       undefined
@@ -134,5 +133,8 @@ describe('an output whose value AWS holds', () => {
   it('is sent in a list, which AWS can report in another order', async () => {
     const tags = [{ Key: 'Z', Value: 'one' }];
     expect([...(await held(tags, tags, [0, 'Value'], 'one'))]).toEqual([]);
+    const both = { B: 'one', L: ['two'] };
+    const own = [{ path: ['L', 0], plaintext: 'two' }];
+    expect([...(await held(both, both, ['B'], 'one', own))]).toEqual([]);
   });
 });

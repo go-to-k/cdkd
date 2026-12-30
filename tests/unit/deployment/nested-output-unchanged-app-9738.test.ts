@@ -1,7 +1,3 @@
-/**
- * A deploy of an unchanged app sends no reader of an output of a nested stack that state holds as
- * `***`, and runs that stack only where nothing else can tell that its reader has nothing to send.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/logger.js', async () =>
@@ -171,5 +167,73 @@ describe.each(cases)('%s, the secret from %s, %i nested, KMS usable: %s', (reade
 
     await deploy(w, templateOf(w, 'three', 'pg'), 'secret-three');
     holds(w, 'pg', 'secret-three');
+  });
+});
+
+describe('beside an edit or a hidden condition', () => {
+  beforeEach(() => resetDoubles());
+  const stack = (w: World, scheme: string): Bag =>
+    w.nested(
+      {
+        Parameters: { P: NO_ECHO },
+        Resources: { F: lambda({ A: 'x' }) },
+        Outputs: { Out: { Value: { 'Fn::Sub': `${scheme}-\${P}` } } },
+      },
+      { P: 'literal-secret' }
+    );
+  const variables = (w: World, id: string): Bag =>
+    (w.live.get(id)!['Environment'] as { Variables: Bag }).Variables;
+
+  it('a condition over a NoEcho parameter that flips reaches a reader', async () => {
+    const w = new World();
+    const template = {
+      Parameters: { T: NO_ECHO, T2: NO_ECHO },
+      Conditions: { Cond: { 'Fn::Equals': [{ Ref: 'T2' }, 'yes-secret'] } },
+      Resources: {
+        C: stack(w, 'db'),
+        K: lambda({
+          A: { 'Fn::Join': ['', [{ Ref: 'T' }, { 'Fn::If': ['Cond', '-a', '-b'] }]] },
+          B: OUT,
+        }),
+      },
+    };
+    for (const [T2, end] of [['yes-secret', 'a'], ['no-secret', 'b']]) {
+      expect(await w.deploy(template, { parameters: { T: 'secret-one', T2 } })).toBeUndefined();
+      expect(variables(w, 'K')).toEqual({ A: `secret-one-${end}`, B: 'db-literal-secret' });
+    }
+  });
+
+  it('a run for one reader brings every other output that a second reader needs', async () => {
+    const w = new World();
+    const templateOf = (own: string): Bag => ({
+      Parameters: { T: NO_ECHO },
+      Resources: {
+        C: stack(w, 'db'),
+        D: stack(w, 'pg'),
+        K: lambda({
+          A: { 'Fn::Sub': 'a-${T}' },
+          B: { 'Fn::Sub': '${C.Outputs.Out}/${D.Outputs.Out}' },
+        }),
+        X: lambda({ B: OUT, OWN: own }),
+      },
+    });
+    for (const own of ['one', 'two']) {
+      expect(await w.deploy(templateOf(own), { parameters: { T: 'secret-one' } })).toBeUndefined();
+      expect(variables(w, 'X')).toEqual({ B: 'db-literal-secret', OWN: own });
+    }
+    expect(w.sent.map(({ id }) => id)).toEqual(['X']);
+  });
+
+  it('a reader that takes a later part of the output is deployed again', async () => {
+    const w = new World();
+    const part = { 'Fn::Select': [1, { 'Fn::Split': ['-', OUT] }] };
+    const template = {
+      Parameters: { T: NO_ECHO },
+      Resources: { C: stack(w, 'db'), K: lambda({ A: { Ref: 'T' }, B: part }) },
+    };
+    for (let i = 0; i < 3; i++) {
+      expect(await w.deploy(template, { parameters: { T: 'secret-one' } })).toBeUndefined();
+      expect(variables(w, 'K')['B']).toBe('literal');
+    }
   });
 });
