@@ -632,6 +632,21 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
   }
 
   /**
+   * AWS showing no window holds the default one. Never drop the default instead: a key only AWS
+   * shows is not compared, so an older window would pass.
+   */
+  canonicalizeUnsettledProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return resourceType === 'AWS::CloudWatch::Alarm' &&
+      Object.hasOwn(properties, 'EvaluationWindow') &&
+      properties['EvaluationWindow'] === undefined
+      ? { ...properties, EvaluationWindow: { SlidingWindow: {} } }
+      : properties;
+  }
+
+  /**
    * The readback omits the default window, so drop it from the baseline too; safe for revert, as
    * absent stores the same window.
    */

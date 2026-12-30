@@ -31,6 +31,8 @@ export async function savedKeyIsSentAlias(
       resourceType,
       unorderedPaths: provider.getDriftUnorderedPaths?.(resourceType) ?? [],
       declaredProperties: properties,
+      // A member only the read holds may be one the deploy dropped.
+      unionWalkObjects: true,
     });
   const differing = changes({ [key]: sent }, { [key]: read });
   const isAlias = differing.every(

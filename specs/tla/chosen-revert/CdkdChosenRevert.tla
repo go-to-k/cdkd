@@ -20,7 +20,9 @@
                   #9815, where a list was compared whole; every deploy notes the
                   property, and its revert is refused.
      NoteCarried  a deploy that does not send the property keeps the note while
-                  `base` is still the late read and AWS shows another value.
+                  `base` is still the late read.  (A property without a chosen
+                  member loses it once a later deploy reads the late value again:
+                  a spelling of AWS's own would keep it forever.)
                   FALSE: main before #9815; the applied write is undone.
 
    Properties:
@@ -81,12 +83,12 @@ Deploy(c, late) ==
   /\ n' = n + 1
   /\ UNCHANGED <<hand, undone>>
 
-\* An update of another property that leaves this one out. It reads after the last write landed, and
-\* a value AWS moved to since `base` stays drift.
+\* An update of another property that leaves this one out, before or after the last write landed. A
+\* value AWS moved to since `base` stays drift.
 DeployOther ==
-  /\ pending = None /\ hand = "no"
+  /\ hand = "no"
   /\ noted
-  /\ noted' = (NoteCarried /\ aws # base)
+  /\ noted' = NoteCarried
   /\ UNCHANGED <<tmpl, aws, pending, base, goal, hand, n, undone>>
 
 Land ==

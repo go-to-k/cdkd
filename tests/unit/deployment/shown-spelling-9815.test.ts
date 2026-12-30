@@ -249,6 +249,153 @@ describe('a member only AWS shows in a list entry', () => {
   });
 });
 
+describe('list entries', () => {
+  const group = (Name: string, more: Bag = {}): Bag => ({ Name, InstanceCount: 1, ...more });
+  const groups = (...of: Bag[]): Bag => ({ Instances: { TaskInstanceGroups: of } });
+  const spot = group('a', { Market: 'SPOT' });
+  const filled = { Market: 'ON_DEMAND' };
+
+  it('a new entry is not held to a member another entry names', async () => {
+    const states = { type: EMR, previous: groups(spot), before: groups(spot) };
+    const sent = groups(spot, group('b'));
+    const applied = await capture({ ...states, sent, read: groups(spot, group('b', filled)) });
+    expect(applied.sentUnshownKeys).toBeUndefined();
+    const stale = await capture({ ...states, sent, read: groups(spot) });
+    expect([stale.sentUnshownKeys, stale.unsettledProperties]).toContainEqual(['Instances']);
+  });
+
+  it('a reordered list pairs its entries by name', async () => {
+    const before = groups(spot, group('b', filled));
+    const sent = groups(group('b', { InstanceCount: 2 }), group('a'));
+    const read = groups(group('b', { InstanceCount: 2, ...filled }), spot);
+    // `a` dropped its Market, and AWS still shows it.
+    const states = { type: EMR, previous: groups(spot, group('b')), before, sent };
+    expect((await capture({ ...states, read })).sentUnshownKeys).toEqual(['Instances']);
+  });
+
+  it('an entry two members name pairs with every entry either names', () => {
+    const named = [[{ Name: 'A', Region: 't', RoleArn: 'r' }, { Name: 'B', Region: 'o' }]];
+    const sent = [{ Name: 'A', Region: 'o' }, { Name: 'B', Region: 't' }];
+    const read = [{ Name: 'A', Region: 'o', RoleArn: 'r' }, { Name: 'B', Region: 't' }];
+    const sides = { named, before: named[0], beforeRead: true, unsettled: false };
+    expect(withoutFilledInEntries(read, sent, sides)).toEqual(read);
+  });
+
+  it('an unsettled new entry is not proven by another entry of the baseline', () => {
+    const before = [{ Name: 'web', Dns: 'mine' }];
+    const read = [{ Name: 'api', Dns: 'mine' }];
+    const sides = { named: [[{ Name: 'web' }]], before, beforeRead: true, unsettled: true };
+    expect(withoutFilledInEntries(read, [{ Name: 'api' }], sides)).toEqual(read);
+  });
+
+  it('a baseline kept as a mask may hold the member', () => {
+    const sides = { named: [], before: [{ Id: 'x', Extra: '***' }], beforeRead: true };
+    const read = [{ Id: 'x', Extra: 'v' }];
+    for (const unsettled of [false, true]) {
+      expect(withoutFilledInEntries(read, [{ Id: 'x' }], { ...sides, unsettled })).toEqual(read);
+    }
+  });
+});
+
+it('names a key changed back while the read still shows what it showed before the last write', async () => {
+  const alias = (Port: number, more: Bag = {}): Bag => ({
+    ServiceConnectConfiguration: {
+      Enabled: true,
+      Services: [{ PortName: 'web', ClientAliases: [{ Port, ...more }] }],
+    },
+  });
+  const old = alias(80, { DnsName: 'x' });
+  const states = { type: ECS, previous: alias(81), before: old, sent: alias(80) };
+  const marks = ['ServiceConnectConfiguration'];
+  expect((await capture({ ...states, read: old, marks })).sentUnshownKeys).toEqual(marks);
+  const applied = await capture({ ...states, read: alias(80, { DnsName: 'web.ns' }), marks });
+  expect(applied.sentUnshownKeys).toBeUndefined();
+});
+
+it('names a policy text whose dropped member AWS still shows', async () => {
+  const statement = [{ Sid: 's', Effect: 'Allow', Principal: '*', Action: 'ecr:GetImage' }];
+  const text = (more: Bag): Bag => ({
+    RepositoryPolicyText: JSON.stringify({ ...more, Statement: statement }),
+  });
+  const old = text({ Version: '2012-10-17', Id: 'i' });
+  const states = { type: 'AWS::ECR::Repository', previous: old, before: old, sent: text({}) };
+  const record = await capture({ ...states, read: old });
+  expect(record.unsettledProperties).toEqual(['RepositoryPolicyText']);
+});
+
+it.each<[string, Bag | undefined, boolean]>([
+  ['the default window, which it leaves out', undefined, false],
+  ['the window before it', { WallClock: {} }, true],
+])('an alarm put on the default window: AWS shows %s', async (_what, window, named) => {
+  const bag = (EvaluationWindow?: Bag): Bag => ({
+    AlarmName: 'a',
+    ...(EvaluationWindow && { EvaluationWindow }),
+  });
+  const old = bag({ WallClock: {} });
+  const record = await capture({
+    type: 'AWS::CloudWatch::Alarm',
+    previous: old,
+    before: old,
+    sent: bag({ SlidingWindow: {} }),
+    read: bag(window),
+  });
+  const marks = [...(record.sentUnshownKeys ?? []), ...(record.unsettledProperties ?? [])];
+  expect(marks.includes('EvaluationWindow')).toBe(named);
+});
+
+/**
+ * The capture does not use a pair fold: it answers by copying a side or by asking AWS. A new one
+ * fails here until it is known why no update needs it, or its default gets a per-side hook.
+ */
+const PAIR_FOLDS: Record<string, string> = {
+  ACMCertificateProvider: 'completes an older baseline',
+  ApiGatewayV2Provider: 'completes an older baseline',
+  AppSyncProvider: 'reads S3; a schema text has a per-side fold',
+  ASGProvider: 'the metrics AWS lists for an entry without any are a filled-in member',
+  BudgetsBudgetProvider: 'drops a limit whose month passed since the baseline',
+  CloudControlProvider: 'takes the declared spelling of a read; the names it adds are filled in',
+  CloudTrailProvider: 'completes an older baseline',
+  CloudWatchAlarmProvider: 'per-side hook',
+  CodeBuildProvider: 'completes an older baseline; the rest has a per-side fold',
+  CodeCommitRepositoryProvider: 'per-side hook',
+  CognitoUserPoolProvider: 'corrects an older baseline',
+  DLMLifecyclePolicyProvider: 'per-side hook',
+  DocDBProvider: 'per-side hook; a KMS alias is looked up by drift --revert',
+  DynamoDBGlobalTableProvider: 'per-side hook; the rest completes an older baseline or asks KMS',
+  DynamoDBTableProvider: 'corrects an older baseline; the rest has a per-side fold',
+  EC2Provider: 'per-side hook; the rest asks EC2',
+  ECSProvider: 'the names ECS adds are filled-in members',
+  ELBv2Provider: 'drops an attribute AWS no longer returns',
+  EMRClusterProvider: 'per-side hook; the rest are filled-in members',
+  FSxFileSystemProvider: 'completes an older baseline',
+  FirehoseProvider: 'completes an older baseline',
+  GlueProvider: 'copies a member no read returns',
+  LambdaEventSourceMappingProvider: 'completes an older baseline',
+  LambdaFunctionProvider: 'completes an older baseline; a KMS alias is looked up by drift --revert',
+  LambdaMicrovmImageProvider: 'a KMS alias is looked up by drift --revert',
+  LambdaNetworkConnectorProvider: 'an update that sends None reads back None',
+  NeptuneProvider: 'per-side hook',
+  RDSProvider: 'per-side hook; the rest copies a member no read returns or asks KMS',
+  S3BucketProvider: 'its own verdict adopts the ids S3 generates',
+  S3TablesProvider: 'completes an older baseline',
+  StepFunctionsProvider: 'the per-side fold, on the baseline only',
+};
+
+it('knows every provider with a pair fold', () => {
+  const found = new Map(
+    [...realAws.getRegisteredTypes(), 'AWS::Nothing::Registered'].map((resourceType) => {
+      const { provider } = realAws.getProviderFor({ resourceType });
+      return [provider.constructor.name, provider];
+    })
+  );
+  const folding = [...found].filter(([, provider]) => provider.canonicalizeDriftPair !== undefined);
+  expect(folding.map(([name]) => name).sort()).toEqual(Object.keys(PAIR_FOLDS).sort());
+  for (const [name, provider] of folding) {
+    if (!PAIR_FOLDS[name]!.startsWith('per-side hook')) continue;
+    expect(provider.canonicalizeUnsettledProperties, name).toBeDefined();
+  }
+});
+
 describe('the mark over a deploy that does not send the key', () => {
   const at = (n: number): Bag => ({ Setting: { Size: n } });
   const run = (read: Bag, kept: Bag) =>
@@ -265,6 +412,37 @@ describe('the mark over a deploy that does not send the key', () => {
 
   it('stays where the baseline is still the late read and AWS has moved on', async () => {
     expect((await run(at(2), at(1))).sentUnshownKeys).toEqual(['Setting']);
+  });
+  it.each(['{{resolve:secretsmanager:s:SecretString:p}}', '***'])('stays where the key holds a secret recorded as %s', async (Recorded) => {
+    const bag = (Secret: string, Size: number, Note: string): Bag => ({ Setting: { Size, Secret }, Note });
+    const record = await capture({
+      type: 'Test::Mark::Entry',
+      provider: {} as ResourceProvider,
+      previous: bag(Recorded, 2, 'a'),
+      before: bag(Recorded, 1, 'a'),
+      sent: bag('plain', 2, 'b'),
+      read: bag('plain', 2, 'b'),
+      marks: ['Setting'],
+    });
+    expect(record.sentUnshownKeys).toEqual(['Setting']);
+  });
+  it('stays over a member AWS chooses again, though AWS still shows the late read', async () => {
+    const policy = (Count: number, Description: string, Times?: string[]): Bag => ({
+      Description,
+      PolicyDetails: {
+        Schedules: [{ Name: 's', CreateRule: { Interval: 12, ...(Times && { Times }) }, RetainRule: { Count } }],
+      },
+    });
+    const late = policy(1, 'b', ['09:00']);
+    const record = await capture({
+      type: 'AWS::DLM::LifecyclePolicy',
+      previous: policy(1, 'a'),
+      before: policy(1, 'a', ['09:00']),
+      sent: policy(1, 'b'),
+      read: late,
+      marks: ['PolicyDetails'],
+    });
+    expect(record.sentUnshownKeys).toEqual(['PolicyDetails']);
   });
   it('goes where the baseline takes the new read', async () => {
     expect((await run(at(2), at(2))).sentUnshownKeys).toBeUndefined();

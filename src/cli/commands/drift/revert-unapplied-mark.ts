@@ -175,13 +175,16 @@ export async function refuseUnappliedMarkChanges(
           ? []
           : stripUnappliedMarkChanges(o, await unappliedMarkKeys(record, provider));
       const resent = await noteResentRemovals(record, o, route);
-      const noted: string[] = [];
-      for (const key of sentUnshownDriftKeys(record, o, provider)) {
-        if (resent.includes(key) || (await savedKeyIsSentAlias(record, key, provider))) continue;
-        noted.push(key);
-      }
-      const unshown = stripUnappliedMarkChanges(o, noted);
       // A pair canonicalizer may log; mask with the outcome's printing bag as detection does.
+      const noted = await withPrintingSecrets(o.printingNeedles ?? o.secrets, async () => {
+        const keys: string[] = [];
+        for (const key of sentUnshownDriftKeys(record, o, provider)) {
+          if (resent.includes(key) || (await savedKeyIsSentAlias(record, key, provider))) continue;
+          keys.push(key);
+        }
+        return keys;
+      });
+      const unshown = stripUnappliedMarkChanges(o, noted);
       const sent = stripUnappliedMarkChanges(
         o,
         await withPrintingSecrets(o.printingNeedles ?? o.secrets, () =>

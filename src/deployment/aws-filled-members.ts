@@ -9,6 +9,10 @@ import {
   UNSETTLED_ITEM_LENGTH_CAP,
   UNSETTLED_ITEMS_PER_PATH_CAP,
 } from '../state/unsettled-properties.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from './secret-redaction/recorded-secrecy.js';
 import { defineOwnKey } from '../utils/own-keys.js';
 import { policyContentKey } from '../provisioning/policy-document-content.js';
 
@@ -55,6 +59,34 @@ export function sameEntryOf(entry: unknown, siblings: readonly unknown[], list: 
     if (matches.length === 1 && siblings.filter(isSame).length === 1) return matches[0];
   }
   return undefined;
+}
+
+/**
+ * The entries of `list` that can be `entry`: each one a member of it names, else all of them, unless
+ * a member that names every entry of both lists says it is a new one.
+ */
+function possibleEntriesOf(
+  entry: unknown,
+  siblings: readonly unknown[],
+  list: readonly unknown[]
+): readonly unknown[] {
+  const idOf = (of: unknown, key: string): string | undefined => {
+    const id = memberOf(of, key);
+    return typeof id === 'string' || typeof id === 'number' ? String(id) : undefined;
+  };
+  const found = new Set<unknown>();
+  let isNew = false;
+  for (const key of ENTRY_IDENTITIES) {
+    const id = idOf(entry, key);
+    if (id === undefined || siblings.filter((other) => idOf(other, key) === id).length !== 1) {
+      continue;
+    }
+    const matches = list.filter((other) => idOf(other, key) === id);
+    if (matches.length > 0) for (const match of matches) found.add(match);
+    else isNew ||= list.every((other) => idOf(other, key) !== undefined);
+  }
+  if (found.size > 0) return [...found];
+  return isNew ? [] : list;
 }
 
 /**
@@ -204,12 +236,9 @@ export function withoutFilledInEntries(
   if (dropped.some((path) => path === DROPPED_WHOLE || !isUsableAttemptedName(path))) return shown;
   const isDropped = (path: string): boolean =>
     dropped.some((at) => path === at || path.startsWith(`${at}/`) || at.startsWith(`${path}/`));
-  // Every value a side may hold for the entry: without a pair, any entry of its list can be it.
   const entriesOf = (entry: unknown, siblings: readonly unknown[], lists: readonly unknown[]) =>
     lists.flatMap((list) => {
-      if (!Array.isArray(list)) return [list];
-      const same = sameEntryOf(entry, siblings, list);
-      return same === undefined ? (list as unknown[]) : [same];
+      return Array.isArray(list) ? possibleEntriesOf(entry, siblings, list) : [list];
     });
   const membersOf = (bags: readonly unknown[], key: string): unknown[] =>
     defined(bags.map((bag) => (isBag(bag) ? memberOf(bag, key) : bag)));
@@ -224,11 +253,16 @@ export function withoutFilledInEntries(
     if (membersOf(declared, key).length > 0) return false;
     // A side kept as a mask or a reference does not say which members it named.
     if (isDropped(path) || membersOf(named, key).length > 0) return false;
-    const wasShown = membersOf(before, key).some(
-      (was) => policyContentKey(was) === policyContentKey(value)
-    );
-    if (sides.unsettled) return named.length > 0 && wasShown;
-    return named.length > 0 || (sides.beforeRead && !wasShown);
+    if (!sides.unsettled && named.length > 0) return true;
+    if (sides.unsettled ? named.length === 0 : !sides.beforeRead) return false;
+    const was = membersOf(before, key);
+    // A value kept as a mask or a reference may be this one.
+    if (was.some((one) => mentionsMask(one) || valueMentionsDynamicReference(one))) return false;
+    const isValue = (one: unknown): boolean => policyContentKey(one) === policyContentKey(value);
+    // Unsettled, only a value every entry this may be showed is proof.
+    return sides.unsettled
+      ? was.length > 0 && was.length === before.length && was.every(isValue)
+      : !was.some(isValue);
   };
   const walk = (
     held: unknown,

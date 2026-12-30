@@ -170,6 +170,11 @@ describe('drift --revert of a key AWS answers for a KMS alias (go-to-k/cdkd#9815
   it.each<[string, Bag, string | Error]>([
     ['the alias names another key than the saved one', { KmsKeyIdentifier: KEY }, OTHER],
     ['the lookup fails', { KmsKeyIdentifier: KEY }, new Error('AccessDenied')],
+    [
+      'the saved read holds a member the template lacks',
+      { KmsKeyIdentifier: { Key: KEY, Kept: 30 } },
+      KEY,
+    ],
     ['the saved value is another alias', { KmsKeyIdentifier: `${KMS}alias/old` }, KEY],
   ])('stays refused where %s', async (_what, baseline, aliasNames) => {
     const result = await revert({ ...byAlias, baseline, aliasNames });

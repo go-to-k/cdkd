@@ -55,6 +55,13 @@ export function foldedAsDrift(
   const [inSent, inShown] = [membersIn(sent), membersIn(shown)];
   const [leftSent, leftShown] = [membersIn(ownSent[name]), membersIn(ownShown[name])];
   const inNamed = sides.named.map(membersIn);
+  // A block is compared by the members sent, so one an earlier value named must not be left over.
+  const foldedNamed = sides.named.map((value) =>
+    membersIn(value === undefined ? undefined : fold(value)[name])
+  );
+  const isLeftOver = (path: string): boolean =>
+    !leftSent.has(path) && foldedNamed.some((members) => members.has(path));
+  if ([...leftShown.keys()].some(isLeftOver)) return undefined;
   const decides = (path: string): boolean =>
     !isDeepStrictEqual(inSent.get(path), inShown.get(path)) &&
     (inSent.has(path) || inNamed.some((members) => members.has(path)));

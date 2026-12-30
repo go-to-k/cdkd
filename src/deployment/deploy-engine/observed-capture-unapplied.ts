@@ -39,6 +39,7 @@ import {
 } from '../unsettled-convergence.js';
 import { holdsOther, type KeptMember, withKeptMembers } from '../kept-members.js';
 import { droppedMembersPath, type EarlierSides } from '../aws-filled-members.js';
+import { repickedPaths } from '../../provisioning/repicked-members.js';
 import { unreadKeyOf } from '../../provisioning/unread-keys.js';
 import type { OwnWriteSent } from './own-write-omissions.js';
 import { keptPositions } from '../../provisioning/kept-list-members.js';
@@ -118,6 +119,26 @@ export function changedComparableKeys(
     .sort();
 }
 
+const sameContent = (a: unknown, b: unknown): boolean =>
+  keyOrderFreeJson(a) === keyOrderFreeJson(b);
+
+/** Whether `now` can be the recorded value: what is recorded as a mask or a reference can be any. */
+function mayBeRecorded(recorded: unknown, now: unknown): boolean {
+  if (Array.isArray(recorded) && Array.isArray(now)) {
+    return recorded.length === now.length && recorded.every((v, i) => mayBeRecorded(v, now[i]));
+  }
+  if (isPlainBag(recorded) && isPlainBag(now)) {
+    const keys = new Set([...Object.keys(recorded), ...Object.keys(now)]);
+    return [...keys].every((key) => mayBeRecorded(recorded[key], now[key]));
+  }
+  return (
+    sameContent(recorded, now) || (recorded !== undefined && !comparableRecordedValue(recorded))
+  );
+}
+
+const isPlainBag = (value: unknown): value is Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /**
  * Keys an earlier write left unshown and this one did not send, where the baseline is still the read
  * taken after that write and AWS (`readback`, or nothing where it was not read) has moved on.
@@ -127,14 +148,19 @@ function stillUnshownKeys(
   record: ResourceState,
   readback: Record<string, unknown> | undefined
 ): string[] {
-  const same = (a: unknown, b: unknown): boolean => keyOrderFreeJson(a) === keyOrderFreeJson(b);
+  // Nothing but the note tells a member AWS chooses again from one a late write moved.
+  const chosen = new Set(
+    repickedPaths(record.resourceType, record.properties ?? {}).map(({ path: [key] }) => key)
+  );
   return [...sentUnshownKeysOf(prior)].filter((key) => {
-    const taken = prior?.observedProperties?.[key];
+    const [recorded, taken] = [prior?.properties?.[key], prior?.observedProperties?.[key]];
     return (
       record.properties?.[key] !== undefined &&
-      same(prior?.properties?.[key], record.properties[key]) &&
-      same(taken, record.observedProperties?.[key]) &&
-      (readback === undefined || !same(taken, readback[key]))
+      mayBeRecorded(recorded, record.properties[key]) &&
+      // The save puts the earlier baseline of a key that holds a secret back, after this.
+      (sameContent(taken, record.observedProperties?.[key]) ||
+        !comparableRecordedValue(recorded)) &&
+      (readback === undefined || chosen.has(key) || !sameContent(taken, readback[key]))
     );
   });
 }
@@ -225,16 +251,23 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const liveStart = unsettledPropertiesOf(prior!);
     const unread = new Set((prior!.unreadKeysAtCapture ?? []).map(unreadKeyOf));
     const items = unsettledItemsOf(prior!);
-    const earlierOf = (key: string, only = (bag: Bag): Bag => bag): EarlierSides => ({
-      named: [only(previous)[key]],
-      before: prior!.observedProperties && only(prior!.observedProperties)[key],
-      beforeRead:
-        prior!.observedProperties !== undefined &&
-        prior!.observedCaptureMissed !== true &&
-        !unread.has(key),
-      unsettled: liveStart.has(key),
-      dropped: items.get(droppedMembersPath(key)),
-    });
+    const noted = sentUnshownKeysOf(prior);
+    const earlierOf = (key: string, only = (bag: Bag): Bag => bag): EarlierSides | undefined => {
+      // The last write was not seen applied either, so the read may predate a value not named here.
+      if (noted.has(key) && sameContent(prior!.observedProperties?.[key], readback[key])) {
+        return undefined;
+      }
+      return {
+        named: [only(previous)[key]],
+        before: prior!.observedProperties && only(prior!.observedProperties)[key],
+        beforeRead:
+          prior!.observedProperties !== undefined &&
+          prior!.observedCaptureMissed !== true &&
+          !unread.has(key),
+        unsettled: liveStart.has(key),
+        dropped: items.get(droppedMembersPath(key)),
+      };
+    };
     const shows = async (key: string): Promise<boolean> => {
       if (liveStart.has(key)) {
         return !sentValueUnheld(
