@@ -168,6 +168,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#7435: a hit REFUSES a document holding a `{{resolve:` reference, which IAM would store verbatim; refusing more is the safe side",
   },
+  "src/analyzer/diff-calculator/redaction-masks.ts#maskUnchangedOutputReads#holdsMaskLeaf(current[key])": {
+    count: 1,
+    why: "only a property holding the marker is settled, and only where the recorded texts prove it unmoved; a miss leaves it compared as resolved",
+  },
   "src/analyzer/diff-calculator/redaction-masks.ts#maskUnmovedRedactionMasks#holdsMaskLeaf(current[key])": {
     count: 1,
     why: "copies the record's literal mask positions onto the desired side to hide a non-change: a wider `masked` would hide real changes on plaintext keys, and masks no output",

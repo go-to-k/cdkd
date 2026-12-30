@@ -38,7 +38,7 @@ import {
   readsOtherInputs,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
-import { diffInputSources } from './input-sources.js';
+import { diffInputSources, nestedMovedInputReader } from './input-sources.js';
 import { resolvingInto } from './resolve-recording.js';
 import { movedPermissionReads } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
@@ -545,7 +545,20 @@ async function stackDiffOf(
     printingCorpus: () => printing.corpus(),
     liveNamingJudge: () => liveNamingJudge(stateForDiff.resources),
   });
+  const publicReferences = publicReferencesOf(diffSecrets, [
+    diffSecrets,
+    noEchoParameterValueSeed(
+      effectiveTemplate.Parameters,
+      mergedParameters,
+      inheritedForResolver,
+      parameters
+    ),
+    inheritedSecrets,
+  ]);
   if (nestedChild) {
+    maskedInputs.nestedSources = inputSources;
+    maskedInputs.nestedPublicReferences = publicReferences;
+    maskedInputs.readsMovedInput = nestedMovedInputReader(template, inputSources, movedParameters);
     // The untrimmed comparison judges masked inputs as this one does.
     if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>
@@ -553,16 +566,7 @@ async function stackDiffOf(
   } else {
     Object.assign(maskedInputs, {
       sources: inputSources,
-      publicReferences: publicReferencesOf(diffSecrets, [
-        diffSecrets,
-        noEchoParameterValueSeed(
-          effectiveTemplate.Parameters,
-          mergedParameters,
-          inheritedForResolver,
-          parameters
-        ),
-        inheritedSecrets,
-      ]),
+      publicReferences,
     } satisfies Partial<typeof maskedInputs>);
     if (!asEarlier) {
       await settleEarlierInputs({

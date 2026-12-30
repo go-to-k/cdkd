@@ -303,8 +303,16 @@ export async function resolveUpdateInputs(
         movedMasked.add(key);
         continue;
       }
-      if ((await spelledReferencesVerdict(currentResource, key, fingerprints)) === 'moved') {
-        movedMasked.add(key);
+      const spelled = await spelledReferencesVerdict(currentResource, key, fingerprints);
+      if (spelled === 'moved') movedMasked.add(key);
+      // The plan could not tell a text that the nested stack's update has only now given.
+      const notes = engine.secretsRun.unrecordedReferences;
+      if (
+        spelled === 'unrecorded' &&
+        notes.get(logicalId)?.has(key) !== true &&
+        (await fingerprints.passedSecretBinding(key)) === undefined
+      ) {
+        notes.set(logicalId, new Map(notes.get(logicalId)).set(key, false));
       }
     }
   }

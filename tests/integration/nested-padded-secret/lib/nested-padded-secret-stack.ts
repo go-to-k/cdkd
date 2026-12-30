@@ -97,7 +97,9 @@ export class PaddedSecretStack extends cdk.Stack {
       parameters: { Passed: token, Login: `u:${token}`, DocumentName: tokenOf('document'), RoleArn: role.roleArn },
     });
     const bound = new cdk.CfnOutput(child, 'Bound', { value: child.bound });
-    const url = new cdk.CfnOutput(child, 'Url', { value: `db://${child.login}@h` });
+    const url = new cdk.CfnOutput(child, 'Url', {
+      value: `${process.env.PADDED_SCHEME ?? 'db'}://${child.login}@h`,
+    });
     const readOf = (output: cdk.CfnOutput): string =>
       cdk.Fn.getAtt(
         this.getLogicalId(child.nestedStackResource as cdk.CfnResource),

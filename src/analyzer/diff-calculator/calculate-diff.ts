@@ -66,6 +66,7 @@ import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
+  maskUnchangedOutputReads,
   maskUnmovedRedactionMasks,
   reportUnverifiedPassedSecrets,
   unmovedMaskedTextKeys,
@@ -357,12 +358,24 @@ export async function calculateDiff(
       const desiredMasked = noEchoCompared?.desired ?? desiredPropsForCompare;
       const maskedFingerprinter =
         maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
-      const maskWhole = (desired: Record<string, unknown>): Promise<Record<string, unknown>> =>
+      const nestedSources = maskedInputs?.nestedSources;
+      const maskWhole = async (
+        desired: Record<string, unknown>
+      ): Promise<Record<string, unknown>> =>
         maskUnmovedRedactionMasks(
           currentResource,
           rawDesiredProps,
           currentCompared,
-          desired,
+          nestedSources === undefined
+            ? desired
+            : await maskUnchangedOutputReads(
+                currentResource,
+                rawDesiredProps,
+                currentCompared,
+                desired,
+                inputFingerprinter(rawDesiredProps, nestedSources),
+                maskedInputs!
+              ),
           maskedFingerprinter,
           maskedInputs?.publicReferences,
           (key) =>
@@ -466,15 +479,6 @@ export async function calculateDiff(
       if (rebaselined.length > 0) {
         maskedInputs!.rebaselined!.set(logicalId, Object.fromEntries(rebaselined));
       }
-      await reportUnverifiedPassedSecrets({
-        logicalId,
-        record: currentResource,
-        unverified,
-        fingerprinter: maskedFingerprinter,
-        backfills: maskedInputs?.passedSecretBackfills,
-        rebaselined: new Map(rebaselined),
-        warn: (message) => this.logger.warn(message),
-      });
       const unrecorded: string[] = [];
       const passed = new Set<string>();
       if (maskedInputs !== undefined) {
@@ -510,6 +514,16 @@ export async function calculateDiff(
           }
         }
       }
+      await reportUnverifiedPassedSecrets({
+        logicalId,
+        record: currentResource,
+        // One the texts show moved is sent.
+        unverified: unverified.filter(([key]) => !moved.includes(key)),
+        fingerprinter: maskedFingerprinter,
+        backfills: maskedInputs?.passedSecretBackfills,
+        rebaselined: new Map(rebaselined),
+        warn: (message) => this.logger.warn(message),
+      });
       if (unrecorded.length > 0 && maskedFingerprinter) {
         unrecordedSpelled.push({
           logicalId,
