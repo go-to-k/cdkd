@@ -180,6 +180,8 @@ export interface ResolverContext {
    */
   producerCredentialSink?: RecordedSecretValues;
   producerSecrets?: (logicalId: string) => RecordedSecretValues | undefined;
+  /** Set only while an output of a stack that is not nested is resolved: the template's `Value` of it. */
+  outputValue?: unknown;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }

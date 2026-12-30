@@ -1,6 +1,6 @@
 import type { IntrinsicLeafResolution, RecordedSecretValues } from '../../secret-redaction.js';
 
-type ReadResolution = Pick<
+export type ReadResolution = Pick<
   IntrinsicLeafResolution,
   'input' | 'output' | 'substitutions' | 'complete'
 >;

@@ -10,7 +10,7 @@ import { dynamicReferenceTokens } from './secret-redaction/redact-path.js';
 export type ReferenceTrims = ReadonlyMap<string, TrimmedEdge>;
 
 const EDGES: readonly TrimmedEdge[] = ['both', 'lead', 'trail'];
-const MAX_RENDERINGS = 256;
+const MAX_STEPS = 10_000;
 
 export function trimmedEdgeText(text: string, edge: TrimmedEdge): string {
   if (edge === 'both') return boundParameterText(text);
@@ -73,6 +73,12 @@ function edgesRendering(
   padded: ReadonlyMap<string, ReadonlySet<string>>
 ): Map<string, TrimmedEdge> | undefined {
   const distinct = [...new Set(tokens)];
+  let end = 0;
+  const positions = tokens.map((token) => {
+    const at = stored.indexOf(token, end);
+    end = at + token.length;
+    return at;
+  });
   const choices = distinct.map((token): Rendering[] => {
     const texts = padded.get(token);
     if (texts === undefined) {
@@ -87,13 +93,18 @@ function edgesRendering(
       ),
     ];
   });
-  if (choices.reduce((product, list) => product * list.length, 1) > MAX_RENDERINGS)
-    return undefined;
+  let steps = 0;
   const pick = (at: number, chosen: Rendering[]): Rendering[] | undefined => {
+    if (steps++ > MAX_STEPS) return undefined;
+    const texts = new Map(chosen.map(({ text }, i) => [distinct[i]!, text]));
     if (at === distinct.length) {
-      const texts = new Map(distinct.map((token, i) => [token, chosen[i]!.text]));
       return render(stored, tokens, texts) === sent ? chosen : undefined;
     }
+    // `distinct` is in reading order, so the text before the next token is settled.
+    const open = tokens.indexOf(distinct[at]!);
+    const settled = render(stored, tokens.slice(0, open), texts);
+    const rest = stored.slice(positions[open]);
+    if (!sent.startsWith(settled.slice(0, settled.length - rest.length))) return undefined;
     for (const choice of choices[at]!) {
       const found = pick(at + 1, [...chosen, choice]);
       if (found !== undefined) return found;
