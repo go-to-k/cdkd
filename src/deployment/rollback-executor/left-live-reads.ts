@@ -137,6 +137,8 @@ export function leftLiveReadsWriter(
   let held: LeftLiveRead[] = [];
   // What this writer saved onto the journal: the journal keeps them as long as it lives.
   let heldCopies: LeftLiveReaderCopy[] = [];
+  // What it last sent: a copy no older segment took is not sent again at each step.
+  let sentCopies: LeftLiveReaderCopy[] = [];
   return {
     at: (segment) => {
       const { timestamp, runId } = segment;
@@ -148,7 +150,8 @@ export function leftLiveReadsWriter(
     write: async (reads, copies = []) => {
       const merged = mergedLeftLiveReads(held, reads);
       const mergedCopies = mergedLeftLiveCopies(heldCopies, copies);
-      const newCopies = JSON.stringify(mergedCopies) !== JSON.stringify(heldCopies);
+      const newCopies =
+        JSON.stringify(mergedLeftLiveCopies(sentCopies, copies)) !== JSON.stringify(sentCopies);
       if (at === undefined || (JSON.stringify(merged) === JSON.stringify(held) && !newCopies)) {
         return true;
       }
@@ -160,7 +163,8 @@ export function leftLiveReadsWriter(
           at
         );
         held = merged;
-        // No older segment to hold them: none is saved, and a later write tries again.
+        sentCopies = mergedLeftLiveCopies(sentCopies, mergedCopies);
+        // No older segment to hold them: none is saved, and the pop is handed them.
         if (placed === false) return true;
         if (newCopies) {
           for (const copy of mergedCopies.filter((c) => !heldCopies.some((h) => sameCopy(h, c)))) {

@@ -65,7 +65,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/left-live-seed.ts': 1,
   'src/deployment/rollback-executor/listed-copy-readers.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
-  'src/deployment/rollback-executor/newer-readers-preflight.ts': 2,
+  'src/deployment/rollback-executor/newer-readers-preflight.ts': 1,
   'src/deployment/rollback-executor/orphan-identity.ts': 1,
   'src/deployment/rollback-executor/plan.ts': 1,
   'src/deployment/rollback-executor/plan/classify.ts': 4,

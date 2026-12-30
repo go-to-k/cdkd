@@ -74,7 +74,17 @@ async function deployFailing(policy: 'Retain' | undefined, olderSegment = true) 
     listStacks: vi.fn().mockResolvedValue([]),
     appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
-    loadRollbackJournal: vi.fn().mockResolvedValue(null),
+    // An older segment is the journal the deploy started on.
+    loadRollbackJournal: vi.fn().mockResolvedValue(
+      olderSegment
+        ? {
+            journalVersion: 1,
+            stackName: STACK,
+            region: 'us-east-1',
+            segments: [{ timestamp: 1, reason: 'no-rollback-failure', initialDeploy: false, operations: [] }],
+          }
+        : null
+    ),
     purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -146,7 +156,9 @@ async function deployFailing(policy: 'Retain' | undefined, olderSegment = true) 
     (e: unknown) => String((e as Error).message)
   );
   const savedCopies = evidence.mock.calls.flatMap((c) => c[2].leftLiveCopies ?? []);
-  return { pop, provider, error, savedCopies };
+  const copyWrites = evidence.mock.calls.filter((c) => (c[2].leftLiveCopies ?? []).length > 0).length;
+  const writes = evidence.mock.calls.length;
+  return { pop, provider, error, savedCopies, copyWrites, writes };
 }
 
 describe("the automatic rollback saves the copies a policy kept (#9767)", () => {
@@ -169,9 +181,10 @@ describe("the automatic rollback saves the copies a policy kept (#9767)", () => 
     expect(pop.mock.calls[0]![6] ?? []).toEqual([]);
   });
 
-  it('hands the pop the kept copy no older segment took at the step', async () => {
-    const { pop, savedCopies } = await deployFailing('Retain', false);
-    expect(savedCopies).toContainEqual(copyA);
+  it('writes no copy at the steps of a rollback whose journal has no older segment', async () => {
+    const { pop, copyWrites } = await deployFailing('Retain', false);
+    // The deploy started on no journal: no step save writes the copy.
+    expect(copyWrites).toBe(0);
     expect(pop).toHaveBeenCalledTimes(1);
     expect(pop.mock.calls[0]![6]).toEqual([copyA]);
   });

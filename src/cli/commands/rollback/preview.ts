@@ -114,6 +114,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   // The op ids each pop carries onto the next older segment.
   let popped = NOTHING_NEWER;
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
+  // Before any restore: the record of a newer replacement's new copy carries its policy.
+  const planAtStart = structuredClone(planStateView);
   const journalOps = journal.segments.flatMap((segment) => segment.operations);
   // The run's listed copies, which a reversal that keeps its new copy adds to.
   // As `recordsToReplay` before the run's first step: a copy a record holds is no longer listed.
@@ -152,7 +154,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           orphanLogicalIds
         ),
       })),
-      planStateView
+      [planAtStart, planStateView]
     );
     const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
       newerReaderHit({
@@ -582,7 +584,7 @@ export async function previewNestedChildRevert(
           operations: n.operations,
           failedOperations: failed.replay.get(n) ?? [],
         })),
-        view
+        [view]
       );
       const sureHit = hitBy(newerIds);
       const newerHit =

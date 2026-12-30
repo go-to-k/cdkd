@@ -18,7 +18,10 @@ import {
   noteRetainedCreate,
   type LeftLiveReader,
 } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
-import { newerLeftLiveCopies } from '../../../src/deployment/rollback-executor/left-live-reads.js';
+import {
+  leftLiveReadsWriter,
+  newerLeftLiveCopies,
+} from '../../../src/deployment/rollback-executor/left-live-reads.js';
 import {
   LEFT_LIVE_COPIES_JOURNAL_VERSION,
   parseRollbackJournal,
@@ -164,6 +167,17 @@ describe('rollback journal leftLiveCopies', () => {
     expect(journal.segments.map((s: { timestamp: number }) => s.timestamp)).toEqual([3]);
     expect(box.body).not.toContain('leftLiveCopies');
     expect(journal.journalVersion).toBe(ROLLBACK_JOURNAL_BASE_VERSION);
+  });
+
+  it('offers copies no older segment takes only once, and warns of none', async () => {
+    const add = vi.fn(async () => false);
+    const warn = vi.fn();
+    const writer = leftLiveReadsWriter({ addRollbackJournalEvidence: add }, 'S', 'us-east-1', { warn });
+    writer.at({ timestamp: 1 });
+    for (let i = 0; i < 3; i++) expect(await writer.write([], [COPY])).toBe(true);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(writer.savedCopies()).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('answers that the oldest segment has no segment below to hold its copies', async () => {

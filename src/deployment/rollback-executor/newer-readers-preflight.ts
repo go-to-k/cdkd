@@ -145,10 +145,11 @@ export function newerReaderHit(args: {
     const act = ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)];
     note(op.logicalId, act === 'drop' ? 'change' : act);
   }
-  // A record reading an id this segment moves off is sent its repoint, which no op journals.
-  const moved = new Set([...acting].filter(([, act]) => act === 'drop').map(([id]) => id));
+  // A record reading an id any op of this segment names may be sent a repoint, which no op
+  // journals and no verdict predicts (a re-create, a reversal a re-run finds done): every one.
+  const named = new Set([...operations, ...args.failedOperations].map((op) => op.logicalId));
   for (const [id, record] of Object.entries(stateResources)) {
-    if (stringDependencies(record.dependencies).some((dep) => moved.has(dep))) sending.add(id);
+    if (stringDependencies(record.dependencies).some((dep) => named.has(dep))) sending.add(id);
   }
   // A copy a template's policy kept, which no deploy or destroy will touch again, reads by id
   // whatever this segment's ops would move or change: none of it may change here. Unknown reads
@@ -232,17 +233,25 @@ export function newerRetainedCreates(
     readonly operations?: readonly CompletedOperation[] | undefined;
     readonly failedOperations?: readonly FailedOperation[] | undefined;
   }[],
-  stateResources: Record<string, ResourceState> = {}
+  /** The views whose record may carry the policy: the plan's start, before any restore, among them. */
+  views: readonly Record<string, ResourceState>[] = []
 ): LeftLiveReaderCopy[] {
+  // Any record of the op's that says so: a restore in the plan's view may have replaced the new one.
+  const policies = (op: CompletedOperation): Set<unknown> =>
+    new Set([
+      op.previousState?.updateReplacePolicy,
+      ...views.map((view) =>
+        Object.hasOwn(view, op.logicalId) ? view[op.logicalId]!.updateReplacePolicy : undefined
+      ),
+    ]);
   return segments.flatMap((segment) => [
     ...(segment.operations ?? [])
       .filter((op) => {
-        const policy = Object.hasOwn(stateResources, op.logicalId)
-          ? stateResources[op.logicalId]!.updateReplacePolicy
-          : undefined;
+        const policy = policies(op);
+        // A reversal keeps a new copy only by Retain; a custom resource's moved-off id by Snapshot too.
         return (
-          (policy === 'Retain' || policy === 'Snapshot') &&
-          (isReplacementOp(op) || movedIdLeftForCleanup(op))
+          (policy.has('Retain') && isReplacementOp(op)) ||
+          ((policy.has('Retain') || policy.has('Snapshot')) && movedIdLeftForCleanup(op))
         );
       })
       .map((op) => ({

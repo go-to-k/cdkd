@@ -448,13 +448,13 @@ describe("a nested child's plan reads the copies newer rollbacks left live (#976
     operations,
     ...extra,
   });
-  const backendWith = (journal: Record<string, unknown>) => ({
+  const backendWith = (journal: Record<string, unknown>, resources: Record<string, unknown> = {}) => ({
     getState: vi.fn(async () => ({
       state: {
         version: 10,
         stackName: 'P~C',
         region: 'us-east-1',
-        resources: { A: rec('a-1') },
+        resources: { A: rec('a-1'), ...resources },
         outputs: {},
         lastModified: 0,
       },
@@ -462,10 +462,10 @@ describe("a nested child's plan reads the copies newer rollbacks left live (#976
     loadRollbackJournal: vi.fn().mockResolvedValue(journal),
   });
   const actsOnA = segment('r1', 1, [op('A', { changeType: 'CREATE', physicalId: 'a-1' })]);
-  const preview = async (journal: Record<string, unknown>) =>
-    (await previewNestedChildRevert(backendWith(journal) as never, 'P~C', 'us-east-1', 'r1', false)).join(
-      '\n'
-    );
+  const preview = async (journal: Record<string, unknown>, resources: Record<string, unknown> = {}) =>
+    (
+      await previewNestedChildRevert(backendWith(journal, resources) as never, 'P~C', 'us-east-1', 'r1', false)
+    ).join('\n');
 
   const kept = { logicalId: 'K', physicalId: 'k-2', resourceType: TYPE, reads: ['A'] };
 
@@ -475,6 +475,15 @@ describe("a nested child's plan reads the copies newer rollbacks left live (#976
       segments: [{ ...actsOnA, leftLiveCopies: [kept] }],
     });
     expect(lines).toContain('REFUSED: Not rolling back this journal segment: the copy of K at k-2');
+  });
+
+  it('refuses for certain a copy on it, though state shows its logical id unsettled', async () => {
+    const lines = await preview(
+      { journalVersion: 2, segments: [{ ...actsOnA, leftLiveCopies: [kept] }] },
+      { K: { ...rec('k-1'), unsettledProperties: ['DisplayName'] } }
+    );
+    expect(lines).toContain('    REFUSED: Not rolling back this journal segment: the copy of K at k-2');
+    expect(lines).not.toContain('May be REFUSED');
   });
 
   it('refuses nothing for a copy on an older segment, below this one', async () => {

@@ -81,6 +81,7 @@ export function rollbackStepSaves(
   segmentTimestamp?: number
 ): RollbackStepSaves {
   const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
+  const noOlderSegment = engine.journalSegmentsAtStart?.length === 0;
   const evidence =
     segmentTimestamp === undefined
       ? undefined
@@ -127,7 +128,8 @@ export function rollbackStepSaves(
         evidence.saver.replaying(progress.revisionMoves, evidence.at);
         await evidence.saver.save();
         // Unsaved, no later step save may drop the record that is the only other note of it.
-        const copies = progress.leftLiveCopies?.(false) ?? [];
+        // No segment older than this attempt's to hold them: no write for them (the pop drops all).
+        const copies = noOlderSegment ? [] : (progress.leftLiveCopies?.(false) ?? []);
         if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? [], copies))) {
           declined = true;
           readsUnsaved = true;

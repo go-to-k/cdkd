@@ -89,6 +89,31 @@ describe('a copy a policy kept holds what it reads from an older segment (#9767)
     ).toEqual({ reader: 'K', target: 'R', copy: { physicalId: 'k-2', resourceType: TYPE } });
   });
 
+  it('refuses a policies restore of what a record the copy reads depends on: a re-run may repoint it', () => {
+    const reader = record({ physicalId: 'r-1', dependencies: ['X'] });
+    expect(
+      newerReaderHit({
+        operations: [update(record())],
+        failedOperations: [],
+        stateResources: { X: record(), R: reader },
+        newerIds: new Set(),
+        orphanLogicalIds: new Set(),
+        moves: new Map(),
+        leftLive: [copy(['R'])],
+      })
+    ).toEqual({ reader: 'K', target: 'R', copy: { physicalId: 'k-2', resourceType: TYPE } });
+  });
+
+  it('predicts the new copy a record at the plan start keeps, though a restore in the view dropped the policy', () => {
+    const op: CompletedOperation = { ...update(record({ physicalId: 'x-0' })), reads: ['Y'] };
+    expect(
+      newerRetainedCreates([{ operations: [op] }], [
+        { X: record({ updateReplacePolicy: 'Retain' }) },
+        { X: record({ physicalId: 'x-0' }) },
+      ])
+    ).toEqual([{ logicalId: 'X', physicalId: 'x-1', resourceType: TYPE, reads: ['Y'] }]);
+  });
+
   it('refuses a failed update revert of what the copy reads', () => {
     expect(
       newerReaderHit({
@@ -119,7 +144,7 @@ describe('a copy a policy kept holds what it reads from an older segment (#9767)
 
   it.each([
     ['Retain', 'a replacement', true, true],
-    ['Snapshot', 'a replacement', true, true],
+    ['Snapshot', 'a replacement', true, false],
     ['Delete', 'a replacement', true, false],
     ['Retain', 'an in-place update', false, false],
   ] as const)(
@@ -129,9 +154,9 @@ describe('a copy a policy kept holds what it reads from an older segment (#9767)
         ...update(record({ physicalId: replaced ? 'x-0' : 'x-1' })),
         reads: ['Y'],
       };
-      const copies = newerRetainedCreates([{ operations: [op] }], {
-        X: record({ updateReplacePolicy: policy }),
-      });
+      const copies = newerRetainedCreates([{ operations: [op] }], [
+        { X: record({ updateReplacePolicy: policy }) },
+      ]);
       expect(copies).toEqual(
         predicted ? [{ logicalId: 'X', physicalId: 'x-1', resourceType: TYPE, reads: ['Y'] }] : []
       );

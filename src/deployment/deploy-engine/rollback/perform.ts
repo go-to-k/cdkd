@@ -176,7 +176,6 @@ async function performRollbackBody(
           stateResources,
           [
             ...(supersededHost.supersededResources ?? []),
-            ...(previousState.supersededResources ?? []),
             ...(previousState.orphans ?? []),
             ...mintedOrphans,
             ...stepOrphans,
