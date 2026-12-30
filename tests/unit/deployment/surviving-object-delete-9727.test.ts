@@ -977,16 +977,17 @@ describe('a rolled back rename of a record whose old name another stack took', (
   const provider = (): ResourceProvider => registry.getProvider(TYPE);
 
   type Step = 'rename' | 'create';
-  it.each<[string, string, readonly Step[], 'rename' | 'group' | undefined]>([
-    ['the rename first', 'one', ['rename', 'create'], undefined],
-    ['the create first', 'one', ['create', 'rename'], undefined],
-    ['the rename first, another value', 'two', ['rename', 'create'], undefined],
-    ['the create first, another value', 'two', ['create', 'rename'], undefined],
-    ['the rename first, taken by a rename', 'two', ['rename', 'create'], 'rename'],
-    ['the other rename first', 'two', ['create', 'rename'], 'rename'],
-    ['the rename first, taken by a group', 'two', ['rename', 'create'], 'group'],
-    ['the group first', 'two', ['create', 'rename'], 'group'],
-  ])('%s', async (_name, taken, order, how) => {
+  /** A replacement is rolled back by a create of the old copy and a delete of the new one. */
+  const recreate = async (now: ResourceState): Promise<void> => {
+    await provider().create('Own', TYPE, txt('own', 'one'), { replayingState: true } as never);
+    await leavingSharedIds(provider(), now).delete('Own', now.physicalId, TYPE, now.properties);
+  };
+  const story = async (
+    by: 'update' | 'create',
+    taken: string,
+    order: readonly Step[],
+    how: 'rename' | 'group' | undefined
+  ): Promise<void> => {
     type Change = { Action: string; ResourceRecordSet: { Name: string; ResourceRecords: { Value: string }[] } };
     const zone = new Map<string, Change['ResourceRecordSet']>();
     const key = (name: string): string => name.replace(/\.$/, '');
@@ -1035,7 +1036,9 @@ describe('a rolled back rename of a record whose old name another stack took', (
       rename: () =>
         withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1' } as never, () =>
           withStackRecords(replayStackRecordsView(parentNow), () =>
-            updateLeavingSharedIds(provider()).update(
+            by === 'create'
+              ? recreate(parentNow['Own']!)
+              : updateLeavingSharedIds(provider()).update(
               'Own', parentNow['Own']!.physicalId, TYPE, txt('own', 'one'), txt('renamed', 'one'), { replayingState: true } as never
             )
           )
@@ -1066,6 +1069,50 @@ describe('a rolled back rename of a record whose old name another stack took', (
     );
     const others = how === undefined ? [] : [how === 'group' ? 'keep.example.com' : 'child.example.com'];
     expect([...zone.keys()].sort()).toEqual([...others, 'own.example.com'].sort());
+  };
+
+  it.each<[string, string, readonly Step[], 'rename' | 'group' | undefined]>([
+    ['the rename first', 'one', ['rename', 'create'], undefined],
+    ['the create first', 'one', ['create', 'rename'], undefined],
+    ['the rename first, another value', 'two', ['rename', 'create'], undefined],
+    ['the create first, another value', 'two', ['create', 'rename'], undefined],
+    ['the rename first, taken by a rename', 'two', ['rename', 'create'], 'rename'],
+    ['the other rename first', 'two', ['create', 'rename'], 'rename'],
+    ['the rename first, taken by a group', 'two', ['rename', 'create'], 'group'],
+    ['the group first', 'two', ['create', 'rename'], 'group'],
+  ])('%s', async (_name, taken, order, how) => {
+    for (const by of ['update', 'create'] as const) await story(by, taken, order, how);
+  });
+
+
+  it.each([
+    ['created with Retain, in the same deploy', { deletionPolicy: 'Retain' }, false, false],
+    ['created with Retain, read from its saved state', { deletionPolicy: 'Retain' }, false, true],
+    ['renamed under UpdateReplacePolicy: Retain', { updateReplacePolicy: 'Retain' }, true, false],
+  ] as const)('never writes over a record that stays after the rollback: %s', async (_name, policy, renamed, saved) => {
+    aws.sent = [];
+    aws.answers = { ChangeResourceRecordSetsCommand: () => ({ ChangeInfo: { Id: 'C1', Status: 'INSYNC' } }) };
+    const nested = { C: record(ROW, 'arn:cdkd:P~C') };
+    const now: Records = { ...nested, Own: row('renamed', 'one') };
+    const childNow: Records = { Taken: { ...row('own', 'two'), ...policy } };
+    const childBefore: Records = renamed ? { Taken: { ...row('child', 'two'), ...policy } } : {};
+    const context = {
+      parentStackName: 'P',
+      parentRegion: 'us-east-1',
+      stateBackend: { getState: async (stack: string) => ({ state: { resources: stack === 'P' ? now : childNow } }) },
+    } as never;
+    const undo = (): Promise<unknown> =>
+      withNestedStackContext(context, () =>
+        withStackRecords(replayStackRecordsView(now), () =>
+          provider().create('Own', TYPE, txt('own', 'one'), { replayingState: true } as never)
+        )
+      );
+    const queue = new NestedCleanupQueue();
+    queue.tree.views.set('P', deploying(now, { ...nested, Own: row('own', 'one') }));
+    queue.tree.views.set('P~C', deploying(childNow, childBefore));
+    await (saved ? undo() : withNestedCleanupQueue(queue, undo));
+    const batch = aws.sent.find(({ name }) => name === 'ChangeResourceRecordSetsCommand')!.input['ChangeBatch'] as { Changes: { Action: string }[] };
+    expect(batch.Changes.map(({ Action }) => Action)).toEqual(['CREATE']);
   });
 
   it.each(['a nested tree', 'no tree'])('never writes over an equal record that nothing in the deploy left (%s)', async (scope) => {

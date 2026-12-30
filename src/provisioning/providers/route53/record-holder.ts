@@ -5,7 +5,12 @@ import {
 } from '@aws-sdk/client-route-53';
 import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
-import { awaitInFlightSibling, getStackRecords } from '../../../deployment/stack-records-scope.js';
+import {
+  awaitInFlightSibling,
+  getStackRecords,
+  withStackRecords,
+} from '../../../deployment/stack-records-scope.js';
+import { treeRecordsFor } from '../../../deployment/stack-tree-records.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -149,6 +154,18 @@ export async function recordSetHolders(
  * it may be written over; `kept` by one the rollback leaves; else `free`.
  */
 async function nameInRollback(
+  ...args: Parameters<typeof nameInTree>
+): Promise<'free' | 'taken' | 'kept'> {
+  const view = getStackRecords();
+  // A re-create is not sent through the check that brings the other stacks' records.
+  const tree =
+    view?.replaying === true && view.own === undefined
+      ? await treeRecordsFor(RECORD_SET_TYPE, 'sdk')
+      : view;
+  return withStackRecords(tree, () => nameInTree(...args));
+}
+
+async function nameInTree(
   provider: Route53Provider,
   logicalId: string,
   resourceType: string,
@@ -173,8 +190,11 @@ async function nameInRollback(
   const kept = view?.keptByReplay;
   // A zone known only as a mask is not proof that the live record is the stack's.
   return holders.some(
-    ([holder, { properties }]) =>
-      kept?.(holder) === true || properties?.['HostedZoneId'] === SECRET_MASK
+    ([holder, { properties, deletionPolicy }]) =>
+      kept?.(holder) === true ||
+      // `keptByReplay` knows only this stack's records.
+      (holder.includes('/') && deletionPolicy === 'Retain') ||
+      properties?.['HostedZoneId'] === SECRET_MASK
   )
     ? 'kept'
     : 'taken';

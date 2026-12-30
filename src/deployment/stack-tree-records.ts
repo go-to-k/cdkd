@@ -105,9 +105,9 @@ function undoneBy(stack: string, view: StackRecordsView): Array<readonly [string
   const before = new Set([...(view.previous?.() ?? [])].map(([logicalId]) => logicalId));
   return [...(view.recorded?.() ?? [])]
     .filter(
-      ([logicalId, { deletionPolicy }]) =>
+      ([logicalId, { deletionPolicy, updateReplacePolicy }]) =>
         // A rollback deletes what `RetainExceptOnCreate` created.
-        before.has(logicalId) || deletionPolicy !== 'Retain'
+        (before.has(logicalId) ? updateReplacePolicy : deletionPolicy) !== 'Retain'
     )
     .map(([logicalId, record]) => [`${stack}/${logicalId}`, record] as const);
 }
