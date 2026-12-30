@@ -563,19 +563,23 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
     expect(sent).toEqual([1, 0, 0]);
   });
 
-  it('a value put back by no deploy names the other read that keeps it, once', async () => {
+  it.each([false, true])('a value put back by no deploy names the other read that keeps it, once (in the same nested stack: %s)', async (below) => {
     const w = new World();
     const templateOf = (scheme: string, broken = false): Bag => {
+      const Source = { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: scheme } };
       const child = {
         Parameters: SECRET_P,
-        Resources: { F: holding({ A: 'x' }) },
-        Outputs: { Out: { Value: text(scheme) } },
+        Resources: { F: holding({ A: 'x' }), ...(below && { Source }) },
+        Outputs: {
+          Out: { Value: text(scheme) },
+          ...(below && { Answer: { Value: { 'Fn::GetAtt': ['Source', 'Secret'] } } }),
+        },
       };
-      const K = holding({ A: { 'Fn::GetAtt': ['Source', 'Secret'] } });
+      const K = holding({ A: { 'Fn::GetAtt': below ? ['C', 'Outputs.Answer'] : ['Source', 'Secret'] } });
       return {
         Resources: {
           C: w.nested(child, { P: 'literal-secret' }),
-          Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Ask: scheme } },
+          ...(!below && { Source }),
           K: { ...K, Properties: { ...(K['Properties'] as Bag), Description: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } } },
           ...(broken && { Z: { ...holding({ A: 'z' }), DependsOn: ['K'] } }),
         },
@@ -592,7 +596,7 @@ describe.each([true, false])('KMS usable: %s', (usable) => {
       notes.push(logged.warn.filter((line) => line.includes('may still hold')));
     }
     expect(notes[0]!.find((line) => line.startsWith('K: Description'))).toContain(
-      'because K also reads a value of Source that'
+      `because K also reads a value of ${below ? 'C' : 'Source'} that`
     );
     expect(notes[1]).toEqual([]);
   });

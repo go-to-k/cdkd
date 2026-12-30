@@ -204,10 +204,10 @@ async function sendReverted(
     readsMaskAcrossStacks(value, record?.properties[key])
   );
   const reads = maskedReads(taken, scope.resources, conditions);
-  const lacking = new Set<string>();
+  const lacking = new Map<string, string>();
   for (const [row, attribute] of maskedElsewhere ? [] : reads) {
     if (!(await runGives(row, attribute, { ...scope, everyBranch: true }, conditions))) {
-      lacking.add(row);
+      lacking.set(`${row}.${attribute}`, row);
     }
   }
   // A producer that this deploy changes can still give it.
@@ -224,7 +224,9 @@ async function sendReverted(
     }
     if (lacking.size > 0) {
       const own = maskedReads(taken[path], scope.resources, conditions);
-      const other = own.some(([row]) => lacking.has(row)) ? undefined : [...lacking][0];
+      const other = own.some((read) => lacking.has(read.join('.')))
+        ? undefined
+        : [...lacking.values()][0];
       if (settled) onUnsendable?.(logicalId, path, unsendableNote(logicalId, path, other));
       continue;
     }
