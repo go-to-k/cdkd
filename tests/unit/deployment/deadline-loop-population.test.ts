@@ -232,9 +232,17 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the resend of the route settings a drift revert just deleted',
   },
+  'src/deployment/dependent-release-wait.ts': {
+    count: 1,
+    reason: 'the resend after deadlineRetrySleep, which ends the loop at the deadline',
+  },
   'src/deployment/deploy-engine/create-over-leftover.ts': {
     count: 1,
     reason: 'the resend after sleepWithinDeadline, which ends the loop at the deadline',
+  },
+  'src/provisioning/cloud-control/tag-entry-removals.ts': {
+    count: 2,
+    reason: 'untagCanary and untagFunctions check the deadline right before each of their writes',
   },
   'src/provisioning/lambda-policy-turn.ts': {
     count: 1,

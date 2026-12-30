@@ -53,7 +53,7 @@ cleanup() {
   echo "==> Cleanup"
   # Without --stack-region it destroys the one record left, another region's included.
   if [ "${DESTROYED}" != "1" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --region "${REGION}" --yes >"${WORK}/cleanup.log" 2>&1
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes >"${WORK}/cleanup.log" 2>&1
   fi
   if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
     echo "WARN: state destroy left ${STATE_KEY}; the accelerator may still exist:" >&2
@@ -76,7 +76,7 @@ fail() {
 run() { # usage: run <expected exit code> <description> <cdkd args...>
   local want="$1" what="$2" rc=0
   shift 2
-  node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" >"${LOG}" 2>&1 || rc=$?
+  node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET:-}" >"${LOG}" 2>&1 || rc=$?
   [ "${rc}" -eq "${want}" ] || fail "${what} exited ${rc}, expected ${want}"
 }
 group_record() {
@@ -101,7 +101,7 @@ assert_unmarked() { # usage: assert_unmarked <when>
 }
 
 echo "==> Phase 1: deploy an endpoint group with two endpoints and no port override"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" >"${LOG}" 2>&1 ||
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" >"${LOG}" 2>&1 ||
   fail "the first deploy failed"
 GROUP_ARN="$(group_record | jq -er '.physicalId')" || fail "no endpoint group ARN in state"
 ACCELERATOR_ARN="${GROUP_ARN%%/listener/*}"
@@ -141,7 +141,7 @@ run 1 "drift after the change by hand" drift "${STACK}"
 grep -q 'PortOverrides' "${LOG}" || fail "drift does not name PortOverrides"
 revert_identity_snapshot "${WORK}/ids-before" "${STACK}" Group
 REVERT_RC=0
-node "${LOCAL_DIST}" drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" >"${LOG}" 2>&1 || REVERT_RC=$?
+node "${LOCAL_DIST}" drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET:-}" >"${LOG}" 2>&1 || REVERT_RC=$?
 revert_identity_verify "${WORK}/ids-before" "${WORK}/ids-after" 1 "${LOG}" || fail "the revert replaced the endpoint group"
 [ "${REVERT_RC}" -eq 0 ] || fail "drift --revert exited ${REVERT_RC}, expected 0 (#9857: pre-fix it refused PortOverrides)"
 LIVE="$(live_overrides)" || fail "could not read the endpoint group after the revert"
@@ -150,7 +150,7 @@ assert_unmarked "after the revert"
 run 0 "drift after the revert" drift "${STACK}"
 
 echo "==> Phase 5: destroy"
-run 0 "destroy" destroy "${STACK}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --force >"${LOG}" 2>&1 || fail "destroy failed"
 DESTROYED=1
 assert_gone "accelerator still exists after destroy" aws globalaccelerator describe-accelerator --region "${GA_REGION}" --accelerator-arn "${ACCELERATOR_ARN}"
 for id in ${ADDRESS_IDS}; do
