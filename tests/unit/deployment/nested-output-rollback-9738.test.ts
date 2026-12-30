@@ -32,6 +32,8 @@ interface Case {
   beside?: unknown;
   /** Its list holds a secret, too. */
   alsoSecret?: true;
+  /** The reader is in the parent, not in a nested stack. */
+  inParent?: true;
   putBack: boolean;
   /** The reader is planned already, so a deploy without the other stack is refused. */
   refused?: true;
@@ -58,7 +60,15 @@ const CASES: Record<string, Case> = {
     beside: { 'Fn::ImportValue': 'public-key' },
     putBack: true,
   },
-  'a parameter, in one property with a public value of another stack and a secret': {
+  'a nested output, in one list with a public value of another stack and a secret': {
+    read: { 'Fn::GetAtt': ['C', 'Outputs.Key'] },
+    given: {},
+    beside: { 'Fn::ImportValue': 'public-key' },
+    alsoSecret: true,
+    inParent: true,
+    putBack: true,
+  },
+  'a parameter, in one list with a public value of another stack and a secret': {
     read: { Ref: 'Given' },
     given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
     beside: { 'Fn::ImportValue': 'public-key' },
@@ -77,7 +87,7 @@ const CASES: Record<string, Case> = {
 let world: TwinWorld;
 afterEach(() => world.dispose());
 
-function publish({ read, given, beside, alsoSecret }: Case, text: unknown, attempt: number): void {
+function publish({ read, given, beside, alsoSecret, inParent }: Case, text: unknown, attempt: number): void {
   const files: Record<string, Json> = {};
   const nested = (template: Json, Parameters: Json = {}): Json => {
     const file = `${createHash('sha256').update(JSON.stringify(template)).digest('hex')}.json`;
@@ -97,8 +107,8 @@ function publish({ read, given, beside, alsoSecret }: Case, text: unknown, attem
   const R = {
     Resources: {
       ...(given && { C: nested(nestedProducer) }),
-      N: nested(reader, given),
-      Last: service('last', `a${attempt}`, { DependsOn: ['N'] }),
+      ...(inParent ? reader.Resources : { N: nested(reader, given) }),
+      Last: service('last', `a${attempt}`, { DependsOn: [inParent ? 'L' : 'N'] }),
     },
   };
   world.writeApp({ P: producer, R } as never, files as never, ['P', 'R'] as never);
