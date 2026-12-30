@@ -4,12 +4,33 @@ import {
   DescribeSubnetsCommand,
   DescribeRouteTablesCommand,
   DescribeVpnGatewaysCommand,
-  type Filter,
+  type Route,
+  type RouteTable,
   type Subnet,
+  type Tag,
+  type Vpc,
 } from '@aws-sdk/client-ec2';
 import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { lookupClientConfig, type LookupCredentials } from './lookup-client.js';
+
+const SUBNET_TYPES = ['Isolated', 'Private', 'Public'] as const;
+type SubnetType = (typeof SUBNET_TYPES)[number];
+
+interface SubnetInfo {
+  subnetId: string;
+  cidr: string | undefined;
+  az: string;
+  routeTableId: string;
+  type: SubnetType;
+  name: string;
+}
+
+interface SubnetGroup {
+  readonly type: SubnetType;
+  readonly name: string;
+  readonly subnets: SubnetInfo[];
+}
 
 export class VpcContextProvider implements ContextProvider {
   private logger = getLogger().child('VpcContextProvider');
@@ -19,231 +40,186 @@ export class VpcContextProvider implements ContextProvider {
     this.awsConfig = awsConfig;
   }
 
-  async resolve(props: Record<string, unknown>): Promise<unknown> {
-    const region = (props['region'] as string) || this.awsConfig?.region;
-    const filter = props['filter'] as Record<string, string> | undefined;
-    const returnAsymmetricSubnets = props['returnAsymmetricSubnets'] as boolean | undefined;
-    const subnetGroupNameTag = (props['subnetGroupNameTag'] as string) || 'aws-cdk:subnet-name';
-    const returnVpnGateways = props['returnVpnGateways'] as boolean | undefined;
+  async resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<unknown> {
+    const filter = (props['filter'] as Record<string, string> | undefined) ?? {};
+    const shownFilter = JSON.stringify(filter);
+    this.logger.debug(`Looking up VPC (filter: ${shownFilter})`);
 
-    this.logger.debug(`Looking up VPC (region: ${region}, filter: ${JSON.stringify(filter)})`);
-
-    const client = new EC2Client({ ...ambientClientDefaults(), ...(region && { region }) });
-
+    const client = new EC2Client({ ...lookupClientConfig(props, this.awsConfig, credentials) });
     try {
-      const vpcFilters: Filter[] = filter
-        ? Object.entries(filter).map(([name, value]) => ({
+      const response = await client.send(
+        new DescribeVpcsCommand({
+          Filters: Object.entries(filter).map(([name, value]) => ({
             Name: name,
             Values: [String(value)],
-          }))
-        : [];
-
-      const vpcsResponse = await client.send(new DescribeVpcsCommand({ Filters: vpcFilters }));
-
-      const vpcs = vpcsResponse.Vpcs ?? [];
+          })),
+        })
+      );
+      const vpcs = response.Vpcs ?? [];
       if (vpcs.length === 0) {
-        throw new Error(`No VPC found matching filter: ${JSON.stringify(filter)}`);
+        throw new Error(`No VPC found matching filter: ${shownFilter}`);
       }
       if (vpcs.length > 1) {
         throw new Error(
-          `Multiple VPCs found matching filter: ${JSON.stringify(filter)}. ` +
+          `Multiple VPCs found matching filter: ${shownFilter}. ` +
             `Found: ${vpcs.map((v) => v.VpcId).join(', ')}`
         );
       }
-
-      const vpc = vpcs[0]!;
-      const vpcId = vpc.VpcId!;
-      this.logger.debug(`Found VPC: ${vpcId}`);
-
-      const subnetsResponse = await client.send(
-        new DescribeSubnetsCommand({
-          Filters: [{ Name: 'vpc-id', Values: [vpcId] }],
-        })
-      );
-      const subnets = subnetsResponse.Subnets ?? [];
-
-      const rtResponse = await client.send(
-        new DescribeRouteTablesCommand({
-          Filters: [{ Name: 'vpc-id', Values: [vpcId] }],
-        })
-      );
-      const routeTables = rtResponse.RouteTables ?? [];
-
-      const subnetRouteTableMap = new Map<string, string>();
-      let mainRouteTableId: string | undefined;
-      for (const rt of routeTables) {
-        for (const assoc of rt.Associations ?? []) {
-          if (assoc.Main) {
-            mainRouteTableId = rt.RouteTableId;
-          }
-          if (assoc.SubnetId && rt.RouteTableId) {
-            subnetRouteTableMap.set(assoc.SubnetId, rt.RouteTableId);
-          }
-        }
-      }
-
-      const routeTableInfos = routeTables.map((rt) => ({
-        routeTableId: rt.RouteTableId ?? '',
-        routes: (rt.Routes ?? []).map((r) => ({
-          gatewayId: r.GatewayId,
-          natGatewayId: r.NatGatewayId,
-        })),
-      }));
-
-      const classifiedSubnets = this.classifySubnets(
-        subnets,
-        subnetRouteTableMap,
-        mainRouteTableId,
-        routeTableInfos,
-        subnetGroupNameTag
-      );
-
-      const sortByAz = (a: SubnetInfo, b: SubnetInfo) => a.az.localeCompare(b.az);
-
-      const publicSubnets = classifiedSubnets.filter((s) => s.type === 'Public').sort(sortByAz);
-      const privateSubnets = classifiedSubnets.filter((s) => s.type === 'Private').sort(sortByAz);
-      const isolatedSubnets = classifiedSubnets.filter((s) => s.type === 'Isolated').sort(sortByAz);
-
-      let vpnGatewayId: string | undefined;
-      if (returnVpnGateways !== false) {
-        const vpnResponse = await client.send(
-          new DescribeVpnGatewaysCommand({
-            Filters: [
-              { Name: 'attachment.vpc-id', Values: [vpcId] },
-              { Name: 'attachment.state', Values: ['attached'] },
-            ],
-          })
-        );
-        vpnGatewayId = vpnResponse.VpnGateways?.[0]?.VpnGatewayId;
-      }
-
-      const azs = [...new Set(subnets.map((s) => s.AvailabilityZone!))].sort();
-
-      const result: Record<string, unknown> = {
-        vpcId,
-        vpcCidrBlock: vpc.CidrBlock,
-        ownerAccountId: vpc.OwnerId,
-        availabilityZones: azs,
-        publicSubnetIds: publicSubnets.map((s) => s.subnetId),
-        publicSubnetNames: publicSubnets.map((s) => s.name),
-        publicSubnetRouteTableIds: publicSubnets.map((s) => s.routeTableId),
-        privateSubnetIds: privateSubnets.map((s) => s.subnetId),
-        privateSubnetNames: privateSubnets.map((s) => s.name),
-        privateSubnetRouteTableIds: privateSubnets.map((s) => s.routeTableId),
-        isolatedSubnetIds: isolatedSubnets.map((s) => s.subnetId),
-        isolatedSubnetNames: isolatedSubnets.map((s) => s.name),
-        isolatedSubnetRouteTableIds: isolatedSubnets.map((s) => s.routeTableId),
-      };
-
-      if (vpnGatewayId) {
-        result['vpnGatewayId'] = vpnGatewayId;
-      }
-
-      if (returnAsymmetricSubnets) {
-        result['subnetGroups'] = this.buildSubnetGroups(classifiedSubnets);
-      }
-
-      this.logger.debug(
-        `VPC ${vpcId}: ${publicSubnets.length} public, ${privateSubnets.length} private, ${isolatedSubnets.length} isolated subnets`
-      );
-
-      return result;
+      return await this.describe(client, vpcs[0]!, props);
     } finally {
       client.destroy();
     }
   }
 
-  private classifySubnets(
-    subnets: Subnet[],
-    subnetRouteTableMap: Map<string, string>,
-    mainRouteTableId: string | undefined,
-    routeTables: {
-      routeTableId: string;
-      routes: { gatewayId?: string | undefined; natGatewayId?: string | undefined }[];
-    }[],
-    subnetGroupNameTag: string
-  ): SubnetInfo[] {
-    const rtHasIgw = new Map<string, boolean>();
-    const rtHasNat = new Map<string, boolean>();
-    for (const rt of routeTables) {
-      const hasIgw = rt.routes.some((r) => r.gatewayId?.startsWith('igw-'));
-      const hasNat = rt.routes.some((r) => r.natGatewayId?.startsWith('nat-'));
-      rtHasIgw.set(rt.routeTableId, hasIgw);
-      rtHasNat.set(rt.routeTableId, hasNat);
-    }
+  private async describe(
+    client: EC2Client,
+    vpc: Vpc,
+    props: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const vpcId = vpc.VpcId!;
+    const inVpc = { Filters: [{ Name: 'vpc-id', Values: [vpcId] }] };
+    const { Subnets = [] } = await client.send(new DescribeSubnetsCommand(inVpc));
+    const { RouteTables = [] } = await client.send(new DescribeRouteTablesCommand(inVpc));
 
-    return subnets.map((subnet) => {
-      const subnetId = subnet.SubnetId!;
-      const az = subnet.AvailabilityZone!;
-      const routeTableId = subnetRouteTableMap.get(subnetId) || mainRouteTableId || '';
+    const groupNameTag = props['subnetGroupNameTag'] as string | undefined;
+    const groups = groupSubnets(Subnets.map((s) => subnetInfo(s, RouteTables, groupNameTag)));
 
-      const tags = subnet.Tags ?? [];
-      const nameTag = tags.find((t) => t.Key === subnetGroupNameTag);
-      let name = nameTag?.Value || '';
+    const asymmetric = props['returnAsymmetricSubnets'] === true;
+    if (!asymmetric) assertSameAzs(groups);
+    const symmetricGroups = asymmetric ? [] : groups;
 
-      let type: 'Public' | 'Private' | 'Isolated';
-      if (nameTag?.Value) {
-        const lowerName = nameTag.Value.toLowerCase();
-        if (lowerName.includes('public')) {
-          type = 'Public';
-        } else if (lowerName.includes('private')) {
-          type = 'Private';
-        } else if (lowerName.includes('isolated')) {
-          type = 'Isolated';
-        } else {
-          type = this.classifyByRoute(routeTableId, rtHasIgw, rtHasNat, subnet);
-        }
-      } else {
-        type = this.classifyByRoute(routeTableId, rtHasIgw, rtHasNat, subnet);
-        name = type;
-      }
+    const perType = (type: SubnetType) => {
+      const ofType = symmetricGroups.filter((g) => g.type === type);
+      const orUndefined = (values: string[]) => (values.length > 0 ? values : undefined);
+      return {
+        ids: orUndefined(ofType.flatMap((g) => g.subnets.map((s) => s.subnetId))),
+        // One name per group: the construct library derives the group count from it.
+        names: orUndefined(ofType.map((g) => g.name)),
+        routeTableIds: orUndefined(ofType.flatMap((g) => g.subnets.map((s) => s.routeTableId))),
+      };
+    };
+    const isolated = perType('Isolated');
+    const privates = perType('Private');
+    const publics = perType('Public');
 
-      return { subnetId, az, routeTableId, type, name };
-    });
-  }
-
-  private classifyByRoute(
-    routeTableId: string,
-    rtHasIgw: Map<string, boolean>,
-    rtHasNat: Map<string, boolean>,
-    subnet: Subnet
-  ): 'Public' | 'Private' | 'Isolated' {
-    if (rtHasIgw.get(routeTableId) || subnet.MapPublicIpOnLaunch) {
-      return 'Public';
-    }
-    if (rtHasNat.get(routeTableId)) {
-      return 'Private';
-    }
-    return 'Isolated';
-  }
-
-  private buildSubnetGroups(subnets: SubnetInfo[]): unknown[] {
-    const groups = new Map<string, SubnetInfo[]>();
-    for (const subnet of subnets) {
-      const key = `${subnet.type}/${subnet.name}`;
-      const group = groups.get(key) ?? [];
-      group.push(subnet);
-      groups.set(key, group);
-    }
-
-    return Array.from(groups.entries()).map(([, groupSubnets]) => ({
-      name: groupSubnets[0]!.name,
-      type: groupSubnets[0]!.type,
-      subnets: groupSubnets
-        .sort((a, b) => a.az.localeCompare(b.az))
-        .map((s) => ({
-          subnetId: s.subnetId,
-          availabilityZone: s.az,
-          routeTableId: s.routeTableId,
-        })),
-    }));
+    return {
+      vpcId,
+      vpcCidrBlock: vpc.CidrBlock,
+      ownerAccountId: vpc.OwnerId,
+      availabilityZones: symmetricGroups[0]?.subnets.map((s) => s.az) ?? [],
+      isolatedSubnetIds: isolated.ids,
+      isolatedSubnetNames: isolated.names,
+      isolatedSubnetRouteTableIds: isolated.routeTableIds,
+      privateSubnetIds: privates.ids,
+      privateSubnetNames: privates.names,
+      privateSubnetRouteTableIds: privates.routeTableIds,
+      publicSubnetIds: publics.ids,
+      publicSubnetNames: publics.names,
+      publicSubnetRouteTableIds: publics.routeTableIds,
+      vpnGatewayId:
+        props['returnVpnGateways'] === false ? undefined : await vpnGatewayId(client, vpcId),
+      subnetGroups: asymmetric
+        ? groups.map((group) => ({
+            name: group.name,
+            type: group.type,
+            subnets: group.subnets.map((s) => ({
+              subnetId: s.subnetId,
+              cidr: s.cidr,
+              availabilityZone: s.az,
+              routeTableId: s.routeTableId,
+            })),
+          }))
+        : undefined,
+    };
   }
 }
 
-interface SubnetInfo {
-  subnetId: string;
-  az: string;
-  routeTableId: string;
-  type: 'Public' | 'Private' | 'Isolated';
-  name: string;
+async function vpnGatewayId(client: EC2Client, vpcId: string): Promise<string | undefined> {
+  const { VpnGateways = [] } = await client.send(
+    new DescribeVpnGatewaysCommand({
+      Filters: [
+        { Name: 'attachment.vpc-id', Values: [vpcId] },
+        { Name: 'attachment.state', Values: ['attached'] },
+        { Name: 'state', Values: ['available'] },
+      ],
+    })
+  );
+  return VpnGateways.length === 1 ? VpnGateways[0]!.VpnGatewayId : undefined;
+}
+
+function tagValue(tags: Tag[] | undefined, key: string): string | undefined {
+  return tags?.find((tag) => tag.Key === key)?.Value;
+}
+
+function subnetInfo(
+  subnet: Subnet,
+  routeTables: RouteTable[],
+  groupNameTag: string | undefined
+): SubnetInfo {
+  const routeTable =
+    routeTables.find((rt) => rt.Associations?.some((a) => a.SubnetId === subnet.SubnetId)) ??
+    routeTables.find((rt) => rt.Associations?.some((a) => a.Main));
+  if (!routeTable?.RouteTableId) {
+    throw new Error(
+      `Subnet ${subnet.SubnetId} has no associated route table, and its VPC has no main route table`
+    );
+  }
+
+  const type = subnetType(subnet, routeTable.Routes ?? []);
+  if (groupNameTag && !tagValue(subnet.Tags, groupNameTag)) {
+    throw new Error(
+      `Invalid subnetGroupNameTag: subnet ${subnet.SubnetId} has no tag with key '${groupNameTag}'`
+    );
+  }
+  return {
+    subnetId: subnet.SubnetId!,
+    cidr: subnet.CidrBlock,
+    az: subnet.AvailabilityZone!,
+    routeTableId: routeTable.RouteTableId,
+    type,
+    name: tagValue(subnet.Tags, groupNameTag || 'aws-cdk:subnet-name') || type,
+  };
+}
+
+/** The tag the CDK puts on its subnets decides; the group's name says nothing about the type. */
+function subnetType(subnet: Subnet, routes: Route[]): SubnetType {
+  const tagged = tagValue(subnet.Tags, 'aws-cdk:subnet-type');
+  if (tagged !== undefined) {
+    const known = SUBNET_TYPES.find((type) => type === tagged);
+    if (known) return known;
+    throw new Error(
+      `Subnet ${subnet.SubnetId} has invalid subnet type ${tagged} in its aws-cdk:subnet-type ` +
+        `tag (must be Public, Private or Isolated)`
+    );
+  }
+  if (subnet.MapPublicIpOnLaunch || routes.some((r) => r.GatewayId?.startsWith('igw-'))) {
+    return 'Public';
+  }
+  const hasEgress = routes.some(
+    (r) => (r.NatGatewayId || r.TransitGatewayId) && r.DestinationCidrBlock === '0.0.0.0/0'
+  );
+  return hasEgress ? 'Private' : 'Isolated';
+}
+
+function groupSubnets(subnets: SubnetInfo[]): SubnetGroup[] {
+  const groups = new Map<string, SubnetGroup>();
+  for (const subnet of subnets) {
+    const key = `${subnet.type},${subnet.name}`;
+    const group = groups.get(key);
+    if (group) group.subnets.push(subnet);
+    else groups.set(key, { type: subnet.type, name: subnet.name, subnets: [subnet] });
+  }
+  for (const group of groups.values()) group.subnets.sort((a, b) => a.az.localeCompare(b.az));
+  return [...groups.values()];
+}
+
+function assertSameAzs(groups: SubnetGroup[]): void {
+  const azsOf = (group: SubnetGroup) => group.subnets.map((s) => s.az).join(',');
+  for (const group of groups) {
+    if (azsOf(group) !== azsOf(groups[0]!)) {
+      throw new Error(
+        `Not all subnets in the VPC have the same AZs: ${azsOf(group)} vs ${azsOf(groups[0]!)}`
+      );
+    }
+  }
 }

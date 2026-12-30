@@ -12,15 +12,22 @@ const { realAws } = loadProviderRegistries();
 const capture = JSON.parse(
   readFileSync(new URL('../../fixtures/cfn-registry-scalar-types.json', import.meta.url), 'utf8')
 );
-const keys = Object.keys(capture.types[resourceType]).filter(
-  (key) => capture.types[resourceType][key]['[]']?.Id === 's'
+const lists = Object.keys(capture.types).flatMap(type =>
+  Object.keys(capture.types[type]).flatMap(key => {
+    const item = capture.types[type][key]['[]'];
+    const bucket = type === resourceType || type === 'AWS::S3Express::DirectoryBucket';
+    return item?.Id === 's' && (bucket || item.Prefix === 's' || item.Destination?.Prefix === 's')
+      ? [{ type, key, tags: item.TagFilters !== undefined }]
+      : [];
+  })
 );
 
-it('exercises all bucket lists with an Id on each item', () => {
-  expect(keys.length).toBeGreaterThanOrEqual(4);
+it('exercises every top-level configuration list with an Id and prefix', () => {
+  expect(lists.length).toBeGreaterThanOrEqual(6);
+  expect(new Set(lists.map(row => row.type)).size).toBeGreaterThanOrEqual(2);
 });
 
-describe.each(keys)('%s', (key) => {
+describe.each(lists)('$type $key', ({ type: resourceType, key, tags }) => {
   const entry = (Id: string, Prefix: string) => {
     if (key === 'InventoryConfigurations')
       return {
@@ -58,7 +65,7 @@ describe.each(keys)('%s', (key) => {
                 },
               },
       };
-    return { Id, Prefix, TagFilters: [] };
+    return { Id, Prefix, ...(tags && { TagFilters: [] }) };
   };
   const a = entry('alpha', 'keep/');
   const z = entry('zulu', 'new/');

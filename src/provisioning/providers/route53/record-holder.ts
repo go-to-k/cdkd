@@ -5,7 +5,13 @@ import {
 } from '@aws-sdk/client-route-53';
 import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
-import { awaitInFlightSibling, getStackRecords } from '../../../deployment/stack-records-scope.js';
+import {
+  awaitInFlightSibling,
+  getStackRecords,
+  withStackRecords,
+} from '../../../deployment/stack-records-scope.js';
+import { treeRecordsFor } from '../../../deployment/stack-tree-records.js';
+import { injectiveKey } from '../../../state/record-keys.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
@@ -45,7 +51,9 @@ async function holderZone(
   const masked = isRedactedRecordedValue(declared);
   if (!masked && typeof declared === 'string' && declared !== '') return bareHostedZoneId(declared);
   if (state.resourceType === RECORD_SET_GROUP_TYPE) {
-    const recorded = parseRecordSetGroupCompositeId(state.physicalId, holder);
+    // Another stack's record is named `P~C/<logical id>`.
+    const logicalId = holder.slice(holder.indexOf('/') + 1);
+    const recorded = parseRecordSetGroupCompositeId(state.physicalId, logicalId);
     if (recorded) return bareHostedZoneId(recorded.hostedZoneId);
   } else {
     const recorded = parseRecordSetCompositeId(state.physicalId);
@@ -146,6 +154,18 @@ export async function recordSetHolders(
  * it may be written over; `kept` by one the rollback leaves; else `free`.
  */
 async function nameInRollback(
+  ...args: Parameters<typeof nameInTree>
+): Promise<'free' | 'taken' | 'kept'> {
+  const view = getStackRecords();
+  // A re-create is not sent through the check that brings the other stacks' records.
+  const tree =
+    view?.replaying === true && view.own === undefined
+      ? await treeRecordsFor(RECORD_SET_TYPE, 'sdk')
+      : view;
+  return withStackRecords(tree, () => nameInTree(...args));
+}
+
+async function nameInTree(
   provider: Route53Provider,
   logicalId: string,
   resourceType: string,
@@ -153,12 +173,28 @@ async function nameInRollback(
   record: Record<string, unknown>
 ): Promise<'free' | 'taken' | 'kept'> {
   const holders = await recordSetHolders(provider, logicalId, resourceType, hostedZoneId, record);
-  if (holders.length === 0) return 'free';
-  const kept = getStackRecords()?.keptByReplay;
+  const view = getStackRecords();
+  if (holders.length === 0) {
+    const key = recordSetKey(record);
+    if (key === undefined) return 'free';
+    const zone = bareHostedZoneId(hostedZoneId);
+    if (view?.leftByRollback?.has(injectiveKey(zone, key))) return 'taken';
+    for (const entry of view?.undoneElsewhere?.() ?? []) {
+      if (!RECORD_TYPES.has(entry[1].resourceType)) continue;
+      const held = await heldMember(provider, entry, zone, key);
+      if (held !== undefined && held[1].properties?.['HostedZoneId'] !== SECRET_MASK)
+        return 'taken';
+    }
+    return 'free';
+  }
+  const kept = view?.keptByReplay;
   // A zone known only as a mask is not proof that the live record is the stack's.
   return holders.some(
-    ([holder, { properties }]) =>
-      kept?.(holder) === true || properties?.['HostedZoneId'] === SECRET_MASK
+    ([holder, { properties, deletionPolicy }]) =>
+      kept?.(holder) === true ||
+      // `keptByReplay` knows only this stack's records.
+      (holder.includes('/') && deletionPolicy === 'Retain') ||
+      properties?.['HostedZoneId'] === SECRET_MASK
   )
     ? 'kept'
     : 'taken';
@@ -271,6 +307,10 @@ export async function heldRecordSet(
 ): Promise<{ putBack?: Change } | undefined> {
   const holding = await recordSetHolders(provider, logicalId, resourceType, hostedZoneId, record);
   const slot = slotAmong(holding, recordBag(record));
+  const key = recordSetKey(record);
+  if (slot.kind !== 'delete' && key !== undefined) {
+    getStackRecords()?.leftByRollback?.add(injectiveKey(bareHostedZoneId(hostedZoneId), key));
+  }
   switch (slot.kind) {
     case 'delete':
       return undefined;

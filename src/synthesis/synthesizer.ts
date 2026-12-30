@@ -3,11 +3,12 @@ import { basename, resolve } from 'node:path';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { AppExecutor } from './app-executor.js';
 import { AssemblyReader, type StackInfo } from './assembly-reader.js';
-import { rememberSynthesizedStacks } from './synthesized-stacks.js';
+import { rememberSynthesizedStacks, synthesizedStacks } from './synthesized-stacks.js';
 import { ContextStore, isTransientContextValue } from './context-store.js';
 import { failedLookupsError, type FailedLookup } from './failed-lookups.js';
 import { ContextProviderRegistry } from './context-providers/index.js';
 import { withoutStaleCcApiContext } from './context-providers/cc-api-provider.js';
+import { includeAssetLookup } from './include-snippets.js';
 import { containsMacro, enumerateMacros } from './macro-detector.js';
 import { expandMacros, type ExpandMacrosOptions } from './macro-expander.js';
 import {
@@ -16,13 +17,19 @@ import {
   nestedTemplateBytes,
 } from './nested-macro-expansion.js';
 import type { AssemblyManifest } from '../types/assembly.js';
-import { loadCdkJson, loadUserCdkJson } from '../cli/config-loader.js';
+import { loadCdkJson, loadUserCdkJson, resolveStateBucket } from '../cli/config-loader.js';
 import { LEGACY_DEFAULT_REGION } from '../cli/region-options.js';
 import { getLogger } from '../utils/logger.js';
 import { SynthesisError } from '../utils/error-handler.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
-import { displaySafe, displayStackName, safeMsg } from '../utils/display-safe.js';
+import {
+  displayAwsMessage,
+  displaySafe,
+  displayStackName,
+  safeMsg,
+} from '../utils/display-safe.js';
+import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
 import { plainOrDescribed } from '../utils/pasteable-command.js';
 import { defineOwnKey, nullPrototypeRecord } from '../utils/own-keys.js';
@@ -131,12 +138,18 @@ export class Synthesizer {
     const region = explicitRegion || (await resolveSdkDefaultRegion(options.profile));
     let accountId: string | undefined;
     try {
-      const stsClient = new STSClient({ ...ambientClientDefaults(), ...(region && { region }) });
+      // STS answers from any region, and the SDK refuses to call it without one.
+      const stsClient = new STSClient({
+        ...ambientClientDefaults(),
+        region: region || LEGACY_DEFAULT_REGION,
+      });
       const identity = await stsClient.send(new GetCallerIdentityCommand({}));
       accountId = identity.Account;
       stsClient.destroy();
-    } catch {
-      this.logger.debug('Could not resolve AWS account ID via STS');
+    } catch (error) {
+      this.logger.debug(
+        safeMsg`Could not resolve AWS account ID via STS: ${displayAwsMessage(describeAwsFailure(error).detail)}`
+      );
     }
 
     let previousMissingKeys: Set<string> | undefined;
@@ -147,6 +160,7 @@ export class Synthesizer {
     const contextProviderRegistry = new ContextProviderRegistry({
       ...(region && { region }),
       ...(options.profile && { profile: options.profile }),
+      ...(accountId && { callerAccount: accountId }),
     });
 
     // eslint-disable-next-line no-constant-condition
@@ -264,7 +278,8 @@ export class Synthesizer {
         : region);
 
     let accountId = resolved?.accountId;
-    if (resolved === undefined && !options.stateBucket) {
+    const configuredBucket = resolveStateBucket(options.stateBucket);
+    if (resolved === undefined && !configuredBucket) {
       try {
         const stsClient = new STSClient({ ...ambientClientDefaults(), region });
         const identity = await stsClient.send(new GetCallerIdentityCommand({}));
@@ -276,8 +291,8 @@ export class Synthesizer {
     }
 
     let stateBucket: string | undefined;
-    if (options.stateBucket) {
-      stateBucket = options.stateBucket;
+    if (configuredBucket) {
+      stateBucket = configuredBucket;
     } else if (accountId) {
       stateBucket = `cdkd-state-${accountId}`;
     } else {
@@ -315,6 +330,7 @@ export class Synthesizer {
         ...(options.macroExpandS3ClientOpts && {
           s3ClientOpts: options.macroExpandS3ClientOpts,
         }),
+        includeAsset: includeAssetLookup(new Set([stack, ...stacks, ...synthesizedStacks()])),
       };
       if (containsMacro(stack.template)) {
         const macros = enumerateMacros(stack.template);

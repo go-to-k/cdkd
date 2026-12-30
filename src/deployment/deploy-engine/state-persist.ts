@@ -54,8 +54,8 @@ import {
 } from '../superseded-resources.js';
 
 /**
- * Every save but the final success one must persist the UNION of old and new cross-stack reads, or
- * destroy's strong-ref check misses one.
+ * Partial saves union old and new reads so destroy sees every strong reference. A no-change
+ * refresh first excludes only imports it can prove absent.
  */
 export function crossStackReadsForPartialSave(
   previous: StackState,

@@ -186,7 +186,7 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
 
   getDriftUnorderedPaths(resourceType: string): string[] {
     if (resourceType !== 'AWS::S3Express::DirectoryBucket') return [];
-    return ['MetricsConfigurations', 'InventoryConfigurations'];
+    return ['MetricsConfigurations[]', 'InventoryConfigurations[]'];
   }
 
   canonicalizeDriftProperties(

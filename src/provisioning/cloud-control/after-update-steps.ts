@@ -3,6 +3,7 @@ import {
   removesSystemTableIntegration,
   stopSystemTablePublishing,
 } from './redshift-system-tables.js';
+import { removeDroppedListEntries } from './list-entry-removals.js';
 import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
 
 /**
@@ -20,6 +21,7 @@ export async function applyRemovalAfterUpdate(
     result: ResourceUpdateResult;
     region: () => Promise<string | undefined>;
     debug: (message: string) => void;
+    warn: (message: string) => void;
   }
 ): Promise<ResourceUpdateResult> {
   if (removesSystemTableIntegration(resourceType, previous, desired, step.context)) {
@@ -28,5 +30,5 @@ export async function applyRemovalAfterUpdate(
   if (removesReceiptRuleAfter(resourceType, previous, desired, step.context)) {
     return moveReceiptRuleToHead(step);
   }
-  return step.result;
+  return removeDroppedListEntries(resourceType, previous, desired, step);
 }

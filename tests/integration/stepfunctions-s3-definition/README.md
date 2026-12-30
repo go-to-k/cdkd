@@ -23,6 +23,11 @@ backfill (issue #609).
   is an L1 `CfnStateMachine` with an inline object `Definition`. A redeploy with
   `-c phase=2` changes only their substitution values.
 
+- Issue #9782: a **YAML** definition file. `YamlMachine` is created from
+  `definition.asl.yaml`; `MovedMachine` moves from the JSON file to the YAML one
+  in the `-c phase=2` redeploy. Step Functions takes JSON only, so cdkd converts
+  the text after the substitutions, as CloudFormation does.
+
 ## Assertions (`verify.sh`, real AWS)
 
 1. After deploy, `describe-state-machine`'s `definition` is the ASL from S3
@@ -33,7 +38,10 @@ backfill (issue #609).
    `${ObjectGreeting}` tokens substituted (`*-hello-v1`), raw tokens gone.
 4. After the `-c phase=2` redeploy, the same two machines (ARNs unchanged)
    carry the `*-hello-v2` values — the update path applies substitutions too.
-5. `destroy` removes all three state machines + the cdkd state file with 0 errors.
+5. The YAML definitions arrive as JSON with CloudFormation's types (`yes` is
+   `true`, `1.0` stays a float, a date stays text, a substituted number is a number), on create and on
+   an in-place update.
+6. `destroy` removes all five state machines + the cdkd state file with 0 errors.
 
 ## Run
 

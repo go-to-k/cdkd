@@ -5,7 +5,7 @@ import {
 } from '@aws-sdk/client-ssm';
 import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { lookupClientConfig, type LookupCredentials } from './lookup-client.js';
 
 export class SSMContextProvider implements ContextProvider {
   private logger = getLogger().child('SSMContextProvider');
@@ -15,7 +15,7 @@ export class SSMContextProvider implements ContextProvider {
     this.awsConfig = awsConfig;
   }
 
-  async resolve(props: Record<string, unknown>): Promise<unknown> {
+  async resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<unknown> {
     const region = (props['region'] as string) || this.awsConfig?.region;
     const parameterName = props['parameterName'] as string;
 
@@ -25,7 +25,7 @@ export class SSMContextProvider implements ContextProvider {
 
     this.logger.debug(`Reading SSM parameter: ${parameterName} (region: ${region})`);
 
-    const client = new SSMClient({ ...ambientClientDefaults(), ...(region && { region }) });
+    const client = new SSMClient({ ...lookupClientConfig(props, this.awsConfig, credentials) });
 
     try {
       // `GetParameter` throws `ParameterNotFound` for an absent parameter; treat it as a miss so

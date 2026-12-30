@@ -3,6 +3,8 @@ import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 export interface StackRecordsView {
+  /** Set on a view that also counts other stacks: this stack's records alone. */
+  readonly own?: StackRecordsView;
   readonly stackName?: string;
   /** A rollback: the stacks end with the records they started from. */
   readonly replaying?: true;
@@ -24,6 +26,14 @@ export interface StackRecordsView {
    */
   readonly survivors: () => Iterable<readonly [string, ResourceState]>;
   readonly inFlight?: () => Iterable<InFlightWrite>;
+  /** What the other stacks of the nested tree are writing, as their records will be. */
+  readonly writing?: () => Iterable<readonly [string, StackWrite]>;
+  /** In a rollback, the other stacks' records that the rollback deletes or reverts. */
+  readonly undoneElsewhere?: () => Iterable<readonly [string, ResourceState]>;
+  /** In a rollback, the objects whose delete left them to another record of the nested tree. */
+  readonly leftByRollback?: Set<string>;
+  /** Another stack's record as this deploy found it; `undefined` when that stack does not run. */
+  readonly foundBefore?: (holder: string) => { readonly record?: ResourceState } | undefined;
   /** Each waiting write and the one it waits for. */
   readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;
@@ -180,6 +190,13 @@ export function verifiedIdentityCache(
   return cache;
 }
 
+export interface StackWrite {
+  readonly before?: ResourceState;
+  readonly resourceType: string;
+  /** `undefined` while the new values are not known. */
+  readonly properties?: Record<string, unknown>;
+}
+
 export interface InFlightWrite {
   readonly logicalId: string;
   readonly resourceType: string;
@@ -218,6 +235,12 @@ export function withStackRecords<T>(view: StackRecordsView | undefined, fn: () =
 
 export function getStackRecords(): StackRecordsView | undefined {
   return stackRecordsStore.getStore();
+}
+
+/** For a step that changes other resources: only this stack's are its own to change. */
+export function withOwnStackRecords<T>(fn: () => T): T {
+  const view = getStackRecords();
+  return view?.own === undefined ? fn() : withStackRecords(view.own, fn);
 }
 
 /** Leave live() and survivors() alone: the in-flight record must not count as a settled sibling. */

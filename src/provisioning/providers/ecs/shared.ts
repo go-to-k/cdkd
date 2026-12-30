@@ -42,6 +42,10 @@ export const SERVICE_CONNECT_PRESERVE_KEYS: ReadonlySet<string> = new Set(['Opti
 
 export const CIRCUIT_BREAKER_RESET_ON_HEALTHY_TASK_DEFAULT = true;
 
+/** AWS's bake time for a rolling service, and for a blue/green, linear or canary one. */
+export const ROLLING_BAKE_TIME_DEFAULT = 0;
+export const PROGRESSIVE_BAKE_TIME_DEFAULT = 15;
+
 /**
  * `DeploymentCircuitBreaker.ThresholdConfiguration`'s AWS default. Provenance
  * and the send-only-on-removal rule: see the shared note above.

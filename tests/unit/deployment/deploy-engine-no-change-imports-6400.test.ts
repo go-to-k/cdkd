@@ -69,6 +69,7 @@ const record: ResourceState = {
 
 const consumer = (imports?: unknown): StackState => ({
   version: STATE_SCHEMA_VERSION_CURRENT,
+  stackInstanceId: '9b3d701b-fa04-4f10-b1c9-67a44aab3907',
   region: REGION,
   stackName: STACK,
   resources: { P: record },
@@ -162,6 +163,53 @@ describe('a no-change deploy saves imports the record lacks (#6400)', () => {
   it('writes nothing when the record already lists the import', async () => {
     await deploy(consumer([SHARED]));
     expect(mockStateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('releases the last import when a resource inlines the same value, once', async () => {
+    const state = { ...consumer([SHARED]), outputs: {} };
+    const literal = { Resources: template().Resources };
+    await deploy(state, literal);
+    expect(mockStateBackend.saveState).toHaveBeenCalledTimes(1);
+    const saved = mockStateBackend.saveState!.mock.calls[0]![2] as StackState;
+    expect(saved.imports).toBeUndefined();
+    expect(saved.resources.P?.properties).toEqual(record.properties);
+    expect(state.imports).toEqual([SHARED]);
+    await deploy(saved, literal);
+    expect(mockStateBackend.saveState).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops only the removed import when the output still reads another one', async () => {
+    const state = consumer([SHARED, { ...SHARED, exportName: 'Old' }]);
+    await deploy(state);
+    expect(mockStateBackend.saveState).toHaveBeenCalledTimes(1);
+    const saved = mockStateBackend.saveState!.mock.calls[0]![2] as StackState;
+    expect(saved.imports).toEqual([SHARED]);
+  });
+
+  it('keeps an import whose output failed to resolve', async () => {
+    const state = consumer([SHARED]);
+    delete state.exportNames;
+    await deploy(state, {
+      ...template(),
+      Outputs: { Imported: { Value: { Ref: 'MissingResource' } } },
+    });
+    expect(mockStateBackend.saveState).toHaveBeenCalledTimes(1);
+    expect(mockStateBackend.saveState!.mock.calls[0]![2].imports).toEqual([SHARED]);
+  });
+
+  it.each(['outstanding', 'unreadable'])('keeps prior imports on an unrelated save with an %s journal', async (kind) => {
+    const state = { ...consumer([SHARED]), outputs: {} };
+    if (kind === 'unreadable') {
+      mockStateBackend.loadRollbackJournal!.mockRejectedValueOnce(new Error('unavailable'));
+    } else {
+      mockStateBackend.loadRollbackJournal!.mockResolvedValueOnce({
+        segments: [{ timestamp: 1, operations: [], reason: 'no-rollback' }],
+      });
+    }
+    await deploy(state, { Resources: template().Resources, Outputs: { Extra: { Value: 'new' } } });
+    expect(mockStateBackend.saveState).toHaveBeenCalledTimes(1);
+    expect(mockStateBackend.saveState!.mock.calls[0]![2].outputs).toEqual({ Extra: 'new' });
+    expect(mockStateBackend.saveState!.mock.calls[0]![2].imports).toEqual([SHARED]);
   });
 
   it('writes nothing when the record spells the region in another case', async () => {

@@ -126,14 +126,19 @@ the command reads the assembly and reports on it.
 `cdkd synth` deploys nothing, but it does call AWS:
 
 - Synthesis resolves the account through STS and runs the app's context
-  lookups, unless `--no-lookups` is given.
+  lookups, unless `--no-lookups` is given. The lookups return what the AWS CDK
+  CLI returns. For a stack in another account than your credentials', cdkd
+  assumes the lookup role that `cdk bootstrap` creates there, and fails if it
+  cannot.
 - A template that uses CloudFormation macros is expanded for real, because
   the output is the expanded template.
 
 To expand macros, cdkd creates a temporary `cdkd-macro-expand-<uuid>` stack
 and change set, and then deletes them. When the template exceeds
 CloudFormation's inline size limit, cdkd uploads it to the cdkd state
-bucket. `cdkd deploy`, `cdkd diff` and `cdkd list` defer that expansion to a
+bucket. An `AWS::Include` snippet that is a file asset of the app is uploaded
+there too, since the asset itself is not published yet. Both copies are
+deleted after the expansion. `cdkd deploy`, `cdkd diff` and `cdkd list` defer that expansion to a
 later phase.
 
 ## CDK annotations

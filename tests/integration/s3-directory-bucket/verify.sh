@@ -29,6 +29,8 @@ cd "$(dirname "$0")"
 
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
+# shellcheck source=../revert-identity.sh
+. ../revert-identity.sh
 
 STACK="CdkdS3DirectoryBucketExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -51,8 +53,16 @@ SECRET_BUCKET=""
 PHASE5_LOG=""
 PHASE5_RUNS_LOG=""
 SECRET_FILE=""
+IDS_BEFORE=""
+IDS_AFTER=""
+REVERT_LOG=""
 
 hide() { sed "s/${SECRET_BASE}/<SECRET_BASE>/g"; }
+
+cleanup_files() {
+  rm -f "${PHASE5_LOG}" "${PHASE5_RUNS_LOG}" "${UPDATE_LOG:-}" "${SECRET_FILE}"
+  rm -f "${IDS_BEFORE}" "${IDS_AFTER}" "${REVERT_LOG}"
+}
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -92,10 +102,7 @@ cleanup() {
     aws secretsmanager delete-secret --region "${REGION}" --secret-id "${S3DIR_SECRET_NAME}" \
       --force-delete-without-recovery >/dev/null 2>&1
   fi
-  [ -n "${PHASE5_LOG}" ] && rm -f "${PHASE5_LOG}"
-  rm -f "${UPDATE_LOG:-}"
-  [ -n "${PHASE5_RUNS_LOG}" ] && rm -f "${PHASE5_RUNS_LOG}"
-  [ -n "${SECRET_FILE}" ] && rm -f "${SECRET_FILE}"
+  cleanup_files
   if [ -n "${STATE_BUCKET:-}" ]; then
     # No version under the prefix may keep the secret. After a failed destroy, sweep only
     # noncurrent versions: recovery needs state.json.
@@ -216,7 +223,7 @@ read_metrics() {
 }
 read_inventory() {
   aws s3api list-bucket-inventory-configurations --bucket "${AUTO_BUCKET}" --region "${REGION}" \
-    --output json | jq -c '[(.InventoryConfigurationList // [])[] | {Id, IsEnabled, IncludedObjectVersions, Schedule, OptionalFields: ((.OptionalFields // []) | sort), Destination: .Destination.S3BucketDestination | {Bucket, Format, Prefix}}]'
+    --output json | jq -c '[(.InventoryConfigurationList // [])[] | {Id, IsEnabled, IncludedObjectVersions, Schedule, OptionalFields, Destination: .Destination.S3BucketDestination | {Bucket, Format, Prefix}}]'
 }
 assert_drift_clean() { # usage: assert_drift_clean <phase label> [VAR=value ...]
   local label="$1" rc=0
@@ -246,16 +253,62 @@ expect_json "lifecycle rules" "$(read_lifecycle_rules)" '[
 ]'
 expect_json "metrics configurations" "$(read_metrics)" '[
   {"Id":"all-objects"},
-  {"Id":"logs-prefix","Filter":{"Prefix":"logs/"}}
+  {"Id":"logs-prefix","Filter":{"Prefix":"[2024]"}}
 ]'
 expect_json "inventory configurations" "$(read_inventory)" "[
-  {\"Id\":\"daily-inventory\",\"IsEnabled\":true,\"IncludedObjectVersions\":\"Current\",\"Schedule\":{\"Frequency\":\"Daily\"},\"OptionalFields\":[\"LastModifiedDate\",\"Size\"],\"Destination\":{\"Bucket\":\"${INV_DEST_ARN}\",\"Format\":\"CSV\",\"Prefix\":\"inventory/\"}}
+  {\"Id\":\"daily-inventory\",\"IsEnabled\":true,\"IncludedObjectVersions\":\"Current\",\"Schedule\":{\"Frequency\":\"Daily\"},\"OptionalFields\":[\"Size\",\"LastModifiedDate\"],\"Destination\":{\"Bucket\":\"${INV_DEST_ARN}\",\"Format\":\"CSV\",\"Prefix\":\"[2024]\"}}
 ]"
 expect_json "guard bucket lifecycle rules" "$(read_lifecycle_rules "${BUCKET}")" '[
-  {"ID":"guard-expire","Status":"Enabled","Filter":{"Prefix":"old/"},"Expiration":{"Days":30}}
+  {"ID":"guard-expire","Status":"Enabled","Filter":{"Prefix":"[2024]"},"Expiration":{"Days":30}}
 ]'
 echo "    OK: encryption, lifecycle, metrics and inventory configurations landed"
 assert_drift_clean "Phase 1"
+
+echo "==> Phase 1b: inventory field order and literal prefixes"
+INVENTORY="$(aws s3api get-bucket-inventory-configuration --bucket "${AUTO_BUCKET}" \
+  --region "${REGION}" --id daily-inventory --output json | jq -ce '.InventoryConfiguration')"
+put_inventory() {
+  aws s3api put-bucket-inventory-configuration --bucket "${AUTO_BUCKET}" --region "${REGION}" \
+    --id daily-inventory --inventory-configuration "$(jq -ce "$1" <<<"${INVENTORY}")"
+}
+check_drift() {
+  local rc=0 report property
+  report="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || rc=$?
+  for property in "$@"; do
+    if [ "${rc}" -ne 1 ] || ! grep -qF "${property}" <<<"${report}"; then
+      echo "FAIL: drift missed ${property} (exit ${rc}): ${report}" >&2
+      MISSED=1
+    fi
+  done
+}
+MISSED=0
+put_inventory '.OptionalFields |= reverse'
+read_inventory | jq -e '.[0].OptionalFields == ["LastModifiedDate","Size"]' >/dev/null
+check_drift InventoryConfigurations
+put_inventory '.Destination.S3BucketDestination.Prefix = "[ 2024 ]"'
+read_inventory | jq -e '.[0].OptionalFields == ["Size","LastModifiedDate"]' >/dev/null
+aws s3api put-bucket-lifecycle-configuration --bucket "${BUCKET}" --region "${REGION}" \
+  --lifecycle-configuration '{"Rules":[{"ID":"guard-expire","Status":"Enabled","Filter":{"Prefix":"[ 2024 ]"},"Expiration":{"Days":30}}]}'
+aws s3api put-bucket-metrics-configuration --bucket "${AUTO_BUCKET}" --region "${REGION}" \
+  --id logs-prefix --metrics-configuration '{"Id":"logs-prefix","Filter":{"Prefix":"[ 2024 ]"}}'
+check_prefixes() {
+  read_lifecycle_rules "${BUCKET}" | jq -e --arg prefix "$1" '[.[] | select(.ID == "guard-expire").Filter.Prefix] == [$prefix]' >/dev/null
+  read_metrics | jq -e --arg prefix "$1" '[.[] | select(.Id == "logs-prefix").Filter.Prefix] == [$prefix]' >/dev/null
+  read_inventory | jq -e --arg prefix "$1" '[.[] | select(.Id == "daily-inventory").Destination.Prefix] == [$prefix]' >/dev/null
+}
+check_prefixes '[ 2024 ]'
+check_drift MetricsConfigurations InventoryConfigurations LifecycleConfiguration
+[ "${MISSED}" -eq 0 ] || exit 1
+IDS_BEFORE="$(mktemp)"
+IDS_AFTER="$(mktemp)"
+REVERT_LOG="$(mktemp)"
+revert_identity_snapshot "${IDS_BEFORE}" "${STACK}" AutoDeleteBucket DirectoryBucket
+REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_LOG}" 2>&1 || REVERT_RC=$?
+revert_identity_verify "${IDS_BEFORE}" "${IDS_AFTER}" 2 "${REVERT_LOG}"
+[ "${REVERT_RC}" -eq 0 ] || { cat "${REVERT_LOG}" >&2; exit 1; }
+check_prefixes '[2024]'
+assert_drift_clean "Phase 1b"
 
 echo "==> Phase 1c: UPDATE-mode redeploy (tag value change + tag removal)"
 # --verbose: removals are asserted from the log, since encryption reads SSE-S3 both before and
@@ -549,9 +602,7 @@ aws secretsmanager delete-secret --region "${REGION}" --secret-id "${S3DIR_SECRE
 SECRET_CREATED=""
 
 trap - EXIT INT TERM
-rm -f "${PHASE5_LOG}" "${PHASE5_RUNS_LOG}"
-PHASE5_LOG=""
-PHASE5_RUNS_LOG=""
+cleanup_files
 aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"

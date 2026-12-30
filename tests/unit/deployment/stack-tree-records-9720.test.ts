@@ -50,7 +50,7 @@ async function deleteFrom(
   type: string,
   id: string,
   seen?: () => void,
-  provisionedBy?: 'cc-api'
+  provisionedBy?: 'cc-api' | 'sdk'
 ): Promise<{ sent: boolean; read: string[] }> {
   const read: string[] = [];
   const getState = vi.fn(async (name: string, region: string) => {
@@ -199,8 +199,8 @@ describe('an object two stacks of one nested tree name (#9720)', () => {
   });
 
   it('reads nothing for another type, a stack without nested stacks, or a plain destroy', async () => {
-    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: record('AWS::SQS::Queue', 'q') });
-    const topic = await deleteFrom({ saved: {}, views: { P: parent } }, 'P', parent, 'AWS::SQS::Queue', 'q');
+    const parent = deploying({ C: row('P~C') }, { C: row('P~C'), Moved: { ...record('AWS::SQS::Queue', 'q'), provisionedBy: 'sdk' as const } });
+    const topic = await deleteFrom({ saved: {}, views: { P: parent } }, 'P', parent, 'AWS::SQS::Queue', 'q', undefined, 'sdk');
     expect(topic).toEqual({ sent: true, read: [] });
     const flat = deploying({}, { Moved: record(ENTRY, 'a') });
     expect(await deleteFrom({ saved: {}, views: { P: flat } }, 'P', flat, ENTRY, 'a')).toEqual({ sent: true, read: [] });

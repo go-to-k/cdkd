@@ -91,6 +91,12 @@ fixture targets exactly those shapes.
    that `cdkd drift` stays clean: the registry schema marks the list
    `insertionOrder: false`, and the Rule's SDK provider declares no unordered
    path.
+   For the EC2 prefix list, the fixture imports the read and update note
+   from [a v0.388.6 capture](../../fixtures/prefix-list-v0.388.6.json).
+   That version's `markUnappliedSentKeys` wrote it on the Cloud Control route
+   for an update from B to A,B read back as B,A. The fixture removes one entry in EC2,
+   reverts it, and checks both CIDRs and descriptions on the original list.
+   A further change of read order alone must leave drift clean.
 7. `cdkd destroy --force` — clean up.
 
 ## Run

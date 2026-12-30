@@ -151,6 +151,8 @@ describe('every derived-name needle choice sees a sub-floor secret too (#9403 cl
       'src/provisioning/providers/glue/names.ts',
       'src/provisioning/providers/lambda-function/shared.ts',
       'src/provisioning/providers/secretsmanager-secret-provider.ts',
+      // Decides a refusal, which may err toward treating a value as secret.
+      'src/provisioning/providers/stepfunctions-provider.ts',
     ]);
   });
 

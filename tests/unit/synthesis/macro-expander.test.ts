@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 // ---- Hoisted mocks ----
 
@@ -143,6 +146,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import { expandMacros, retryDelays } from '../../../src/synthesis/macro-expander.js';
+import { foreignStateBucketKeys } from '../../../src/cli/commands/state-bucket-ownership.js';
 import { MacroExpansionError } from '../../../src/utils/error-handler.js';
 import { clearReplicationProbeCache } from '../../../src/state/s3-replication-purge-gap.js';
 
@@ -766,6 +770,115 @@ describe('expandMacros — error paths', () => {
     await expect(
       expandMacros(SAM_TEMPLATE, { ...OPTS, cfnClient: client as never })
     ).rejects.toThrow(/'Resources' must be an object map/);
+  });
+});
+
+describe('expandMacros — AWS::Include snippets that are local file assets', () => {
+  const include = (location: string) => ({
+    'Fn::Transform': { Name: 'AWS::Include', Parameters: { Location: location } },
+  });
+  const template = {
+    Resources: {
+      A: { Type: 'AWS::ApiGateway::RestApi', Properties: { Body: include('s3://assets/a.yaml') } },
+      B: { Type: 'AWS::ApiGateway::RestApi', Properties: { Body: include('s3://assets/b.json') } },
+      C: { Type: 'AWS::ApiGateway::RestApi', Properties: { Body: include('s3://mine/c.yaml') } },
+    },
+  };
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cdkd-expander-'));
+    writeFileSync(join(dir, 'a.yaml'), 'openapi: "3.0.1"');
+    writeFileSync(join(dir, 'b.json'), '{"openapi":"3.0.1"}');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const includeAsset = (location: string) =>
+    location.startsWith('s3://assets/') ? join(dir, location.slice(12)) : undefined;
+  const sent = (name: string) =>
+    s3SendMock.mock.calls
+      .map((c) => c[0] as { _name: string; input: Record<string, unknown> })
+      .filter((c) => c._name === name)
+      .map((c) => c.input);
+
+  it('sends temporary copies, restores nothing into the caller template, and deletes them', async () => {
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    const { client, calls } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
+    });
+    const before = structuredClone(template);
+    await expandMacros(template, { ...OPTS, cfnClient: client as never, includeAsset });
+    expect(template).toEqual(before);
+
+    const puts = sent('PutObject');
+    expect(puts.map((p) => p['Body'])).toEqual(['openapi: "3.0.1"', '{"openapi":"3.0.1"}']);
+    expect(new Set(puts.map((p) => p['Key'])).size).toBe(2);
+    expect(foreignStateBucketKeys(puts.map((p) => String(p['Key'])))).toEqual([]);
+    const body = JSON.parse(calls[0]!.input['TemplateBody'] as string) as typeof template;
+    expect(body.Resources.A.Properties.Body).toEqual(
+      include(`s3://${String(puts[0]!['Bucket'])}/${String(puts[0]!['Key'])}`)
+    );
+    expect(body.Resources.B.Properties.Body).toEqual(
+      include(`s3://${String(puts[1]!['Bucket'])}/${String(puts[1]!['Key'])}`)
+    );
+    expect(body.Resources.C.Properties.Body).toEqual(include('s3://mine/c.yaml'));
+    expect(sent('DeleteObject').map((d) => d['Key'])).toEqual(puts.map((p) => p['Key']));
+  });
+
+  it('expands with the original location of a snippet it cannot read, and deletes the other copy', async () => {
+    rmSync(join(dir, 'b.json'));
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    const { client, calls } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
+    });
+    await expandMacros(template, { ...OPTS, cfnClient: client as never, includeAsset });
+    const body = JSON.parse(calls[0]!.input['TemplateBody'] as string) as typeof template;
+    expect(body.Resources.B.Properties.Body).toEqual(include('s3://assets/b.json'));
+    expect(sent('PutObject')).toHaveLength(1);
+    expect(sent('DeleteObject').map((d) => d['Key'])).toEqual(
+      sent('PutObject').map((p) => p['Key'])
+    );
+  });
+
+  it('expands an already published snippet when the state bucket refuses the copy', async () => {
+    s3SendMock.mockRejectedValue(new Error('The specified bucket does not exist'));
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    const { client, calls } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
+    });
+    await expandMacros(template, { ...OPTS, cfnClient: client as never, includeAsset });
+    expect(JSON.parse(calls[0]!.input['TemplateBody'] as string)).toEqual(template);
+  });
+
+  it('names the refused copy when the expansion then fails, and deletes copies made', async () => {
+    s3SendMock.mockResolvedValueOnce({});
+    s3SendMock.mockRejectedValueOnce(new Error('The specified bucket does not exist'));
+    waitUntilChangeSetCreateCompleteMock.mockRejectedValue(new Error('FAILURE'));
+    const { client } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      DescribeChangeSet: { Status: 'FAILED', StatusReason: 'S3 key [b.json] does not exist.' },
+    });
+    await expect(
+      expandMacros(template, { ...OPTS, cfnClient: client as never, includeAsset })
+    ).rejects.toThrow(
+      /S3 key \[b\.json\] does not exist[\s\S]*could not upload the AWS::Include snippet .*b\.json.*The specified bucket does not exist/
+    );
+    expect(sent('DeleteObject').map((d) => d['Key'])).toEqual([sent('PutObject')[0]!['Key']]);
+  });
+
+  it('uploads nothing when no location is an asset', async () => {
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    const { client } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
+    });
+    await expandMacros(template, {
+      ...OPTS,
+      cfnClient: client as never,
+      includeAsset: () => undefined,
+    });
+    expect(s3SendMock).not.toHaveBeenCalled();
   });
 });
 

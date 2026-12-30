@@ -1,6 +1,6 @@
 {
   "name": "@cdkd/cli",
-  "version": "0.388.6",
+  "version": "0.388.7",
   "description": "Drop-in CDK CLI for existing CDK apps - up to 15x faster deploys via direct AWS SDK calls instead of CloudFormation",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -108,7 +108,9 @@
     "@aws-sdk/client-network-firewall": "^3.1194.0",
     "@aws-sdk/client-omics": "^3.1194.0",
     "@aws-sdk/client-opensearch": "^3.1194.0",
+    "@aws-sdk/client-payment-cryptography": "^3.1198.0",
     "@aws-sdk/client-pipes": "^3.1194.0",
+    "@aws-sdk/client-ram": "^3.1198.0",
     "@aws-sdk/client-rds": "^3.1194.0",
     "@aws-sdk/client-redshift": "^3.1194.0",
     "@aws-sdk/client-redshift-serverless": "^3.1194.0",
@@ -177,7 +179,7 @@
     "three": "^0.188.0",
     "typescript": "^7.1.2",
     "typescript-v6": "npm:typescript@^6.0.3",
-    "vite-plus": "^1.11.1",
+    "vite-plus": "^1.12.0",
     "vitest-pool-fastforks": "^0.1.8",
     "vize": "^0.928.0",
     "vue": "^3.5.48"

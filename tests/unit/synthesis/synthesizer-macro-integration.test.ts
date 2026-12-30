@@ -54,7 +54,9 @@ const mockLoadUserCdkJson = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/cli/config-loader.js', () => ({
   loadCdkJson: () => mockLoadCdkJson(),
   loadUserCdkJson: () => mockLoadUserCdkJson(),
+  resolveStateBucket: (flag?: string) => flag ?? mockConfiguredBucket(),
 }));
+const mockConfiguredBucket = vi.hoisted(() => vi.fn());
 
 const mockStsSend = vi.hoisted(() => vi.fn());
 // The SDK default region chain (issue #1149) is consulted via a
@@ -95,6 +97,9 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
+const mockLookup = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/synthesis/include-snippets.js', () => ({ includeAssetLookup: mockLookup }));
+
 import { Synthesizer } from '../../../src/synthesis/synthesizer.js';
 import { SynthesisError } from '../../../src/utils/error-handler.js';
 import { AwsClients, resetAwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
@@ -117,6 +122,7 @@ beforeEach(() => {
   mockContextStoreLoad.mockReset();
   mockContextStoreSave.mockReset();
   mockExpandMacros.mockReset();
+  mockLookup.mockReset();
   mockExistsSync.mockReset();
   mockStatSync.mockReset();
   mockLoadCdkJson.mockReset();
@@ -131,6 +137,7 @@ beforeEach(() => {
   mockLoadUserCdkJson.mockReturnValue(null);
   mockStsSend.mockResolvedValue({ Account: '123456789012' });
   mockStsConfigRegion.mockReset();
+  mockConfiguredBucket.mockReset();
   mockStsConfigRegion.mockRejectedValue(new Error('no region configured'));
   mockExpandMacros.mockResolvedValue(EXPANDED_TEMPLATE);
   // Clean env between tests.
@@ -268,6 +275,32 @@ describe('Synthesizer — macro expansion integration', () => {
     );
   });
 
+  it('looks a snippet up in the manifests of every synthesized stack, its own first', async () => {
+    mockLookup.mockReturnValue('LOOKUP');
+    const a = { stackName: 'A', template: SAM_TEMPLATE, region: 'us-east-1' };
+    const b = { stackName: 'B', template: PLAIN_TEMPLATE, region: 'us-east-1' };
+    const c = { stackName: 'C', template: SAM_TEMPLATE, region: 'us-east-1' };
+    mockAssemblyStacks.mockReturnValue([a, b, c]);
+    const s = new Synthesizer();
+    const options = { app: 'node app.js', region: 'us-east-1' };
+    await s.synthesize({ ...options, deferMacroExpansion: true });
+    // A command expands only the stacks it selected.
+    await s.expandMacrosForStacks([c] as never, options);
+    expect(mockLookup.mock.calls.map(([stacks]) => [...(stacks as Iterable<unknown>)])).toEqual([
+      [c, a, b],
+    ]);
+    expect(mockExpandMacros.mock.calls[0]?.[1]).toMatchObject({ includeAsset: 'LOOKUP' });
+  });
+
+  it('uses the state bucket configured by env or cdk.json when no flag is given', async () => {
+    mockConfiguredBucket.mockReturnValue('configured-bucket');
+    mockAssemblyStacks.mockReturnValue([
+      { stackName: 'A', template: SAM_TEMPLATE, region: 'us-east-1' },
+    ]);
+    await new Synthesizer().synthesize({ app: 'node app.js', region: 'us-east-1' });
+    expect(mockExpandMacros.mock.calls[0]?.[1]).toMatchObject({ stateBucket: 'configured-bucket' });
+  });
+
   it('threads macroExpandS3ClientOpts through to expandMacros', async () => {
     mockAssemblyStacks.mockReturnValue([
       { stackName: 'A', template: SAM_TEMPLATE, region: 'us-east-1' },
@@ -363,6 +396,26 @@ describe('Synthesizer — deferred / selection-aware macro expansion (issues #11
     await new Synthesizer().synthesize({ app: 'node app.js' });
     const regions = mockExpandMacros.mock.calls.map((call) => (call[1] as { region: string }).region);
     expect(regions).toEqual(['ap-northeast-1', 'us-east-1']);
+  });
+
+  it('tells the context lookups the caller account, found without any configured region', async () => {
+    const { STSClient } = await import('@aws-sdk/client-sts');
+    const { ContextProviderRegistry } =
+      await import('../../../src/synthesis/context-providers/index.js');
+    vi.stubEnv('AWS_REGION', undefined);
+    vi.stubEnv('AWS_DEFAULT_REGION', undefined);
+    (STSClient as unknown as ReturnType<typeof vi.fn>).mockClear();
+    vi.mocked(ContextProviderRegistry).mockClear();
+    mockStsSend.mockResolvedValue({ Account: '123456789012' });
+    mockAssemblyStacks.mockReturnValue([]);
+    await new Synthesizer()
+      .synthesize({ app: 'node app.js' })
+      .finally(() => vi.unstubAllEnvs());
+    const regions = vi.mocked(STSClient).mock.calls.map((c) => (c[0] as { region?: string }).region);
+    expect(regions).toContain('us-east-1');
+    expect(vi.mocked(ContextProviderRegistry)).toHaveBeenCalledWith({
+      callerAccount: '123456789012',
+    });
   });
 
   it('threads options.profile into the SDK default-region client', async () => {

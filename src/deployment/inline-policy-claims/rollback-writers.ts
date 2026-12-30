@@ -3,10 +3,11 @@ import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { type InlinePolicyWrite, isInlinePolicyClaimedByCompletedWriter } from './claimed.js';
 import {
   IAM_NAME,
-  POLICY_LIST_FIELDS,
   PRINCIPAL_KINDS,
   isStandaloneInlinePolicyType,
   removalKey,
+  policyNameOfId,
+  policyPrincipalsOf,
   sameIamName,
   standaloneInlinePolicyOf,
 } from './names.js';
@@ -194,16 +195,16 @@ export function inlinePolicyHolders(
       continue;
     }
     if (record.resourceType === 'AWS::IAM::Policy') {
-      const nameMatches = sameIamName(record.physicalId, policyName);
-      if (!nameMatches && !unnamed(record.physicalId)) continue;
-      const listed = props[POLICY_LIST_FIELDS[kind]];
-      const entries = Array.isArray(listed) ? (listed as unknown[]) : [];
+      const heldName = policyNameOfId(record.physicalId);
+      const nameMatches = sameIamName(heldName, policyName);
+      if (!nameMatches && !unnamed(heldName)) continue;
+      const entries = policyPrincipalsOf(record, kind);
       const named = entries.find((p) => sameIamName(p, principal));
       if (nameMatches && typeof named === 'string') {
         holders.push({
           logicalId,
           principal: named,
-          policyName: record.physicalId,
+          policyName: heldName as string,
           document: props['PolicyDocument'],
         });
       } else if (named !== undefined || entries.some(unnamed)) {

@@ -104,6 +104,7 @@ async function publishAssetsCommand(
     ...(options.profile && { profile: options.profile }),
     ...(Object.keys(context).length > 0 && { context }),
     ...(options.lookups !== undefined && { lookups: options.lookups }),
+    ...(options.stateBucket && { stateBucket: options.stateBucket }),
     failedLookupsCheckedByCaller: true,
   };
   const result = await synthesizer.synthesize(synthOptions);

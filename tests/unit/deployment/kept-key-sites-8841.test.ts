@@ -92,6 +92,7 @@ const DECISIONS: Record<string, number> = {
   'src/provisioning/providers/iam-managed-policy/update.ts': 1,
   'src/provisioning/providers/iam-role/update.ts': 1,
   'src/provisioning/providers/pipes/key-referent-detach.ts': 1,
+  'src/provisioning/providers/route53/record-holder.ts': 1,
   'src/provisioning/providers/route53/record-set.ts': 1,
   'src/provisioning/providers/sns-subscription-provider.ts': 2,
   'src/state/kept-access-keys.ts': 1,
@@ -176,6 +177,7 @@ const REVIEWED: Record<string, string> = {
   'src/provisioning/providers/iam-managed-policy/update.ts':
     'skips its old delete; the caller keeps the key',
   'src/provisioning/providers/iam-role/update.ts': 'skips its old delete; the caller keeps the key',
+  'src/provisioning/providers/route53/record-holder.ts': 'who holds a record name only',
   'src/provisioning/providers/route53/record-set.ts':
     'skips its old record DELETE; the caller keeps the key',
   'src/provisioning/providers/sns-subscription-provider.ts':

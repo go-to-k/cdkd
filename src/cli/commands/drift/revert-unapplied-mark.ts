@@ -171,7 +171,7 @@ export async function refuseUnappliedMarkChanges(
         unsettledPropertiesOf(record).size === 0
           ? []
           : stripUnappliedMarkChanges(o, await unappliedMarkKeys(record, provider));
-      const unshown = stripUnappliedMarkChanges(o, sentUnshownDriftKeys(record, o));
+      const unshown = stripUnappliedMarkChanges(o, sentUnshownDriftKeys(record, o, provider));
       // A pair canonicalizer may log; mask with the outcome's printing bag as detection does.
       const sent = stripUnappliedMarkChanges(
         o,

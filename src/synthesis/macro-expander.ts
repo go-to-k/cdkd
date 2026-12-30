@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import {
   type Capability,
   CloudFormationClient,
@@ -30,6 +31,7 @@ import {
   SSM_PARAMETER_VALUE_PREFIX,
   ssmResolvedValueType,
 } from '../utils/parameter-types.js';
+import { type IncludeAssetLookup, stageIncludeSnippets } from './include-snippets.js';
 import { containsMacro, enumerateMacros } from './macro-detector.js';
 import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import {
@@ -40,6 +42,7 @@ import {
   stringSentinel,
   type TransientValue,
 } from './transient-stack-values.js';
+import { displayAssemblyPath } from '../utils/assembly-path.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { displayAwsMessage, displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { withPasteableAwsProfile } from '../utils/pasteable-aws-profile.js';
@@ -58,6 +61,8 @@ export interface ExpandMacrosOptions {
   waiterMaxWaitSeconds?: number;
   /** A nested template: the parameters its parent passes, whose Defaults are not final. */
   nested?: ReadonlySet<string> | 'unknown';
+  /** Finds the local source of an `AWS::Include` snippet that is a file asset of the app. */
+  includeAsset?: IncludeAssetLookup;
 }
 
 const EMPIRICAL_FINDINGS_VERIFIED_2026_05_23 = true;
@@ -181,10 +186,41 @@ async function expandMacrosAttempt(
 
   let cfn: CloudFormationClient | undefined;
   let ownsClient = false;
-  let s3Cleanup: (() => Promise<void>) | undefined;
+  const uploads: Array<{ name: string; cleanup: () => Promise<void> }> = [];
+  const unstaged: string[] = [];
 
   try {
-    const serialized = JSON.stringify(template);
+    const { includeAsset } = opts;
+    const staged =
+      includeAsset === undefined || !stateBucket
+        ? template
+        : await stageIncludeSnippets(template, includeAsset, async (sourcePath) => {
+            // One key segment: `state-bucket-ownership.ts` knows no deeper key here.
+            const name = `${transientStackName}-include-${uploads.length}`;
+            try {
+              const uploaded = await uploadCfnTemplate({
+                bucket: stateBucket,
+                body: readFileSync(sourcePath, 'utf-8'),
+                stackName: name,
+                format: sourcePath.toLowerCase().endsWith('.json') ? 'json' : 'yaml',
+                ...(opts.s3ClientOpts && { s3ClientOpts: opts.s3ClientOpts }),
+              });
+              uploads.push({ name, cleanup: uploaded.cleanup });
+              logger.debug(
+                safeMsg`Macro expansion: uploaded the AWS::Include snippet ${sourcePath} to ${uploaded.s3Uri} for the expansion.`
+              );
+              return uploaded.s3Uri;
+            } catch (err) {
+              // The asset may already be published, so the expansion can still succeed without it.
+              unstaged.push(
+                `cdkd could not upload the AWS::Include snippet ${displayAssemblyPath(sourcePath)} ` +
+                  `to the state bucket ${displayIdent(stateBucket)} for the expansion: ${formatErr(err)}`
+              );
+              logger.debug('Macro expansion:', unstaged.at(-1));
+              return undefined;
+            }
+          });
+    const serialized = JSON.stringify(staged);
 
     const { parameters, sentinels, token, literalNoEcho } = buildParameterValues(
       template,
@@ -228,7 +264,7 @@ async function expandMacrosAttempt(
         ...(opts.s3ClientOpts && { s3ClientOpts: opts.s3ClientOpts }),
       });
       templateInput = { TemplateURL: uploaded.url };
-      s3Cleanup = uploaded.cleanup;
+      uploads.push({ name: transientStackName, cleanup: uploaded.cleanup });
     }
 
     let transientStackId: string | undefined;
@@ -248,8 +284,10 @@ async function expandMacrosAttempt(
       const rawMessage = describeAwsFailure(err).detail;
       throw withEarlyValidationVerdict(
         new MacroExpansionError(
-          `CloudFormation rejected the macro-expansion changeset: ` +
-            `${displayAwsMessage(rawMessage)}`,
+          [
+            `CloudFormation rejected the macro-expansion changeset: ${displayAwsMessage(rawMessage)}`,
+            ...unstaged,
+          ].join('\n'),
           err instanceof Error ? err : undefined
         ),
         rawMessage
@@ -288,7 +326,9 @@ async function expandMacrosAttempt(
       const status = displaySafe(desc?.Status ?? 'UNKNOWN');
       const failure = withEarlyValidationVerdict(
         new MacroExpansionError(
-          `CloudFormation macro expansion failed (status=${status}): ${reason}`,
+          [`CloudFormation macro expansion failed (status=${status}): ${reason}`, ...unstaged].join(
+            '\n'
+          ),
           waiterError instanceof Error ? waiterError : undefined
         ),
         rawReason
@@ -383,11 +423,11 @@ async function expandMacrosAttempt(
         );
       }
     }
-    if (s3Cleanup) {
+    for (const { name, cleanup } of uploads) {
       try {
-        await s3Cleanup();
+        await cleanup();
       } catch (cleanupErr) {
-        const uri = `s3://${stateBucket}/cdkd-migrate-tmp/${transientStackName}/`;
+        const uri = `s3://${stateBucket}/cdkd-migrate-tmp/${name}/`;
         const nameable =
           displaySafe(stateBucket, { asciiOnly: true }) === stateBucket &&
           stateBucket !== '' &&
@@ -395,7 +435,7 @@ async function expandMacrosAttempt(
         logger.warn(
           `Failed to delete transient macro-expand template upload from ` +
             `state bucket ${displayIdent(stateBucket)} (key prefix ` +
-            `'cdkd-migrate-tmp/${transientStackName}/'): ` +
+            `'cdkd-migrate-tmp/${name}/'): ` +
             `${formatErr(cleanupErr)}. ` +
             (nameable
               ? `Sweep manually via:\n  ` +

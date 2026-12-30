@@ -12,7 +12,7 @@ import {
   parseFailureDebugDetail,
   utf8ByteLength,
 } from '../../utils/json-parse-failure.js';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { lookupClientConfig, type LookupCredentials } from './lookup-client.js';
 
 /**
  * V8's SyntaxError quotes the model, which can hold plaintext values: never echo it or attach it
@@ -70,7 +70,7 @@ export class CcApiContextProvider implements ContextProvider {
     this.awsConfig = awsConfig;
   }
 
-  async resolve(props: Record<string, unknown>): Promise<unknown> {
+  async resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<unknown> {
     const region = (props['region'] as string) || this.awsConfig?.region;
     const typeName = props['typeName'] as string;
     const exactIdentifier = props['exactIdentifier'] as string | undefined;
@@ -111,8 +111,7 @@ export class CcApiContextProvider implements ContextProvider {
     );
 
     const client = new CloudControlClient({
-      ...ambientClientDefaults(),
-      ...(region && { region }),
+      ...lookupClientConfig(props, this.awsConfig, credentials),
     });
 
     try {
@@ -267,7 +266,13 @@ export class CcApiContextProvider implements ContextProvider {
   ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
     for (const prop of propertiesToReturn) {
-      result[prop] = this.getNestedProperty(resource, prop);
+      const value = this.getNestedProperty(resource, prop);
+      if (value === undefined) {
+        throw new Error(
+          `Resource '${identifier}' has no property '${prop}', which the lookup asks for`
+        );
+      }
+      result[prop] = value;
     }
     result['Identifier'] = identifier;
     return result;
