@@ -11,7 +11,6 @@ import {
   customResourceS3Endpoint,
   responsePresignClient,
   warnIfNodeHandlersCannotRespond,
-  type CustomResourceS3Endpoint,
 } from '../custom-resource-response-endpoint.js';
 import {
   withRetry,
@@ -41,6 +40,7 @@ import {
   customResourceRetryDelays,
 } from './retry-policy.js';
 import { hasHandlerLogOutput } from './response-body.js';
+import { RESPONSE_URL_EXPIRES_IN_SECONDS } from './response-url-renewal.js';
 import {
   ResourceDeadlineStoppedError,
   isResourceDeadlineStop,
@@ -100,7 +100,9 @@ export async function invokeCustomResourceWithRetry(
       let delivered = false;
       let cfnResponse: CfnCustomResourceResponse;
       let logResult: string | undefined;
-      let invocation: { requestId: string; responseKey: string; responseURL: string } | undefined;
+      let invocation:
+        | { requestId: string; responseKey: string; responseURL: string; urlExpiresAt?: number }
+        | undefined;
 
       try {
         invocation = await this.prepareInvocation(logicalId, watch, mask);
@@ -120,7 +122,8 @@ export async function invokeCustomResourceWithRetry(
           () => {
             delivered = true;
           },
-          mask
+          mask,
+          invocation.urlExpiresAt
         );
         cfnResponse = sent.response;
         logResult = sent.logResult;
@@ -298,9 +301,8 @@ export async function generateResponseURL(
   }
 
   // Validate before the placeholder PUT, so a malformed value leaves no object behind.
-  let signingEndpoint: CustomResourceS3Endpoint | undefined;
   try {
-    signingEndpoint = customResourceS3Endpoint();
+    customResourceS3Endpoint();
   } catch (error) {
     throw markNonRetryable(error as Error);
   }
@@ -345,8 +347,16 @@ export async function generateResponseURL(
     throw markNonRetryable(new Error(failure.summary));
   }
 
-  // No ContentType, so any the handler sends is accepted; expiry must outlast the 1h async
-  // polling.
+  return await this.presignResponseURL(responseKey);
+}
+
+/** Signs only: the placeholder PUT must never run again once the handler may have answered. */
+export async function presignResponseURL(
+  this: CustomResourceProvider,
+  responseKey: string
+): Promise<string> {
+  const signingEndpoint = customResourceS3Endpoint();
+  // No ContentType, so any the handler sends is accepted.
   const command = new PutObjectCommand({
     Bucket: this.responseBucket,
     Key: responseKey,
@@ -363,12 +373,12 @@ export async function generateResponseURL(
     );
   }
   const presignedUrl = await getSignedUrl(signer, command, {
-    expiresIn: 7200,
+    expiresIn: RESPONSE_URL_EXPIRES_IN_SECONDS,
   });
 
   this.logger.debug(
     `Generated pre-signed URL for response: s3://${
-      displaySafe(this.responseBucket, { asciiOnly: true }) || UNRENDERABLE
+      displaySafe(this.responseBucket ?? '', { asciiOnly: true }) || UNRENDERABLE
     }/${displaySafe(responseKey)}`
   );
   return presignedUrl;

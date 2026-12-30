@@ -254,6 +254,9 @@ BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-
 # ecs-drain/CdkdEcsDrain.tla (#9128).
 CI_CONFIGS="$CI_CONFIGS ecs-drain/D"
 BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
+# response-url/CdkdResponseUrl.tla (#9785).
+CI_CONFIGS="$CI_CONFIGS response-url/U"
+BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop-first:NoLostAnswer response-url/U-placeholder:NoErasedAnswer"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
@@ -438,6 +441,7 @@ module_for() {
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
+    response-url) echo CdkdResponseUrl.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;

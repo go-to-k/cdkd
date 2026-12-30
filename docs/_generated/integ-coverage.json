@@ -11980,6 +11980,7 @@
         "custom-resource-provider",
         "custom-resource-resolved-secret",
         "custom-resource-service-token-change",
+        "custom-resource-url-expiry",
         "data-pipeline",
         "deep-getatt-chains",
         "deploy-first-force-quit",
@@ -12267,6 +12268,9 @@
         "custom-resource-service-token-change": [
           "l2",
           "literal"
+        ],
+        "custom-resource-url-expiry": [
+          "l2"
         ],
         "data-pipeline": [
           "l2"

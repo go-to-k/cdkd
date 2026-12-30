@@ -255,7 +255,7 @@ was last deployed with) and re-deploy.
 
 ```
 Lambda function error (Unhandled): {"errorType":"Error","errorMessage":"Unsuccessful HTTP response: 403", ...}
-cdkd: the handler could not upload its response to the pre-signed response URL (HTTP 403). ...
+cdkd: the handler could not upload its response to the pre-signed response URL (HTTP 403, or HTTP 400 once the signing credentials expired). ...
 ```
 
 A custom resource handler ran, but S3 refused the response it uploaded to
@@ -271,7 +271,17 @@ Common causes:
 | Cause | What to do |
 | --- | --- |
 | A policy on your deploy credentials denies requests by source: `aws:SourceIp`, `aws:SourceVpce` or `aws:VpcSourceIp` (see below). | Deploy from a host the condition allows, such as AWS CloudShell if the policy exempts it, or with credentials without that condition. |
-| Your deploy credentials are temporary and their session ended before the handler responded. | Deploy with a session that outlasts the deploy. |
+| Your deploy credentials are temporary and expired before the handler responded. S3 answers HTTP 400 (`ExpiredToken`), whatever validity the URL states. | Deploy with credentials that outlast the handler. |
+
+Credentials from `aws login` last 15 minutes. For the `custom-resources`
+Provider framework with `isCompleteHandler`, cdkd renews the URL before it
+expires: it continues the wait in a new Step Functions execution and stops the
+old one. This needs `lambda:GetFunctionConfiguration` on the framework's
+function, `states:ListExecutions` and `states:StartExecution` on its state
+machine, and `states:DescribeExecution` and `states:StopExecution` on that
+state machine's executions. If cdkd cannot renew the URL, it warns and keeps waiting. Each renewal restarts
+the provider's `totalTimeout`, so
+[`--resource-timeout`](cli-deploy.md) is what ends a wait that never completes.
 
 The source condition can sit in an identity policy, a permissions boundary,
 a session policy, an SCP or an RCP.
@@ -280,8 +290,8 @@ How the refusal reaches you depends on the handler:
 
 | Handler | What cdkd shows |
 | --- | --- |
-| CDK's Node.js handlers (`Custom::VpcRestrictDefaultSG`, auto-delete handlers, the `custom-resources` Provider framework) | `Unsuccessful HTTP response: 403` in the Lambda error, followed by cdkd's explanation |
-| `DnsValidatedCertificate` | `Server returned error 403: Forbidden`, followed by cdkd's explanation |
+| CDK's Node.js handlers (`Custom::VpcRestrictDefaultSG`, auto-delete handlers, the `custom-resources` Provider framework) | `Unsuccessful HTTP response: 403` (or `400`) in the Lambda error, followed by cdkd's explanation |
+| `DnsValidatedCertificate` | `Server returned error 403: Forbidden` (or `400`), followed by cdkd's explanation |
 | `BucketDeployment`, S3 bucket notifications, and inline handlers using the `cfn-response` or `cfnresponse` module | A timeout waiting for the response after about 30 seconds, followed by cdkd's explanation |
 | `LogRetention`, `AwsCustomResource`, an SNS-backed handler, and the Provider framework with `isCompleteHandler` | A timeout waiting for the response that points here, because these leave no trace cdkd can read |
 

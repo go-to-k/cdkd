@@ -85,6 +85,19 @@ describe('FunctionError arm', () => {
     );
   });
 
+  it('names the cause for the 400 S3 answers once the credentials expired', async () => {
+    const err = await rejection(() =>
+      provider.getCustomResourceResponse(
+        { FunctionError: 'Unhandled', Payload: payload(ENTRYPOINT_403.replace('403', '400')) },
+        'key',
+        'Vpc',
+        'Create',
+        undefined
+      )
+    );
+    expect(err.message).toContain(RESPONSE_UPLOAD_REFUSAL_HINT);
+  });
+
   it('names the cause when only the log tail carries the 403', async () => {
     const err = await rejection(() =>
       provider.getCustomResourceResponse(

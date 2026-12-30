@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   carriesResponseUploadRefusal,
+  RESPONSE_UPLOAD_EXPIRED_SIGNATURES,
   RESPONSE_UPLOAD_REFUSAL_HINT,
   RESPONSE_UPLOAD_REFUSAL_SIGNATURES,
   RESPONSE_UPLOAD_TIMEOUT_POINTER,
@@ -56,7 +57,20 @@ const MEASURED: ReadonlyArray<{ name: string; text: string }> = [
   },
 ];
 
+// go-to-k/cdkd#9785: S3 answers 400 ExpiredToken, not 403, once the credentials that signed the URL
+// expired. The handlers render the status through the same statements.
+const EXPIRED = MEASURED.map(({ name, text }) => ({
+  name,
+  text: text.replaceAll('403', '400').replaceAll('Forbidden', 'Bad Request'),
+}));
+
 describe('carriesResponseUploadRefusal (go-to-k/cdkd#8065)', () => {
+  it.each(EXPIRED)('recognizes the same line for expired credentials: $name', ({ text }) => {
+    expect(carriesResponseUploadRefusal(text, true)).toBe(true);
+    // The URL still works, so the 400 is about another request of the handler.
+    expect(carriesResponseUploadRefusal(text)).toBe(false);
+  });
+
   it.each(MEASURED)('recognizes the measured 403: $name', ({ text }) => {
     expect(carriesResponseUploadRefusal(text)).toBe(true);
   });
@@ -64,6 +78,9 @@ describe('carriesResponseUploadRefusal (go-to-k/cdkd#8065)', () => {
   it('every signature is reached by a measured line', () => {
     for (const sig of RESPONSE_UPLOAD_REFUSAL_SIGNATURES) {
       expect(MEASURED.some((m) => m.text.includes(sig.text)), sig.text).toBe(true);
+    }
+    for (const sig of RESPONSE_UPLOAD_EXPIRED_SIGNATURES) {
+      expect(EXPIRED.some((m) => m.text.includes(sig.text)), sig.text).toBe(true);
     }
   });
 

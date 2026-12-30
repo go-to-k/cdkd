@@ -112,7 +112,8 @@ Yes. Both type spellings work (`Custom::<Name>` and
 - **Lambda-backed**: cdkd invokes the function. The handler returns the
   response directly or PUTs it to the pre-signed `ResponseURL`. cdkd signs
   that URL with your deploy credentials, so a policy that limits where those
-  credentials may be used from refuses the upload (see
+  credentials may be used from refuses the upload, and so do credentials that
+  expired in the meantime (see
   [Custom resource response upload refused with HTTP 403](troubleshooting-deploy.md#custom-resource-response-upload-refused-with-http-403)).
 - **SNS-backed**: cdkd publishes the request to the topic and polls for the
   response.
