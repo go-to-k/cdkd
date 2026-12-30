@@ -2508,6 +2508,7 @@
         "ec2-eip-instance-association",
         "ec2-vpc",
         "export",
+        "globalaccelerator-list-order",
         "inline-parent-move",
         "network-firewall-keep-nat-gateways",
         "nlb-eip-destroy",
@@ -2529,6 +2530,9 @@
           "l1"
         ],
         "export": [
+          "l1"
+        ],
+        "globalaccelerator-list-order": [
           "l1"
         ],
         "inline-parent-move": [
@@ -18027,7 +18031,10 @@
     "AWS::Events::EventBusPolicy",
     "AWS::GameLift::Fleet",
     "AWS::GameLift::Script",
+    "AWS::GlobalAccelerator::Accelerator",
     "AWS::GlobalAccelerator::CrossAccountAttachment",
+    "AWS::GlobalAccelerator::EndpointGroup",
+    "AWS::GlobalAccelerator::Listener",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",
     "AWS::Glue::Registry",
