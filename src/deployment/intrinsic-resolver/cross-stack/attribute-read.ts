@@ -34,7 +34,11 @@ export function nestedOutputReadOf(
     ? context.resources[logicalId]
     : undefined;
   if (row?.resourceType !== NESTED_STACK_RESOURCE_TYPE) return undefined;
-  const templateRow = context.template.Resources?.[logicalId]?.Properties;
+  const resources = context.template.Resources;
+  const templateRow =
+    resources !== undefined && Object.hasOwn(resources, logicalId)
+      ? resources[logicalId]?.Properties
+      : undefined;
   const bag = context.producerSecrets?.(logicalId);
   // A row written in this run holds its values until it is saved.
   const recorded =

@@ -14,6 +14,8 @@ import {
 } from './secret-redaction.js';
 import { cutParametersInScope } from './secret-redaction/cut-parameter-scope.js';
 import { cutSecretParameters } from './secret-redaction/nested-stack/parameter-tables.js';
+import { declaresNoEcho } from './noecho-declared.js';
+import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
 import { isWrittenFromDeployedTemplate } from './masked-property-fingerprints.js';
 import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 import { holdsMaskLeaf, mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
@@ -207,8 +209,8 @@ function subParts(argument: unknown, scope: Scope): Parts | undefined {
 function refParts(name: string, scope: Scope): Parts | undefined {
   const declared = recordOf(scope.entry.template.Parameters);
   if (!Object.hasOwn(declared, name)) return [GAP];
-  const { Type: type, NoEcho: noEcho, Default: fallback } = recordOf(declared[name]);
-  if (noEcho !== undefined && noEcho !== false && noEcho !== 'false') return undefined;
+  const { Type: type, Default: fallback } = recordOf(declared[name]);
+  if (declaresNoEcho(declared[name])) return undefined;
   if (typeof type === 'string' && type.includes('List')) return undefined;
   const parts = scope.names.has(name) ? scope.passed(name) : recordedText(fallback);
   if (typeof type !== 'string' || !type.startsWith('AWS::SSM::Parameter::')) return parts;
@@ -268,8 +270,17 @@ function readsNoSecret(node: unknown, scope: Scope, depth = 0): boolean {
 }
 
 /** A parameter keeps a secret's edge whitespace beside the reference, or drops it. */
-const withoutReferencePadding = (text: string): string =>
-  text.replace(/\s*(\{\{resolve:[^{}]*\}\})\s*/g, '$1');
+function withoutReferencePadding(text: string): string {
+  let out = '';
+  let cursor = 0;
+  for (const { start, end } of dynamicReferenceSpans(text)) {
+    const between = text.slice(cursor, start).trimEnd();
+    out += (cursor === 0 ? between : between.trimStart()) + text.slice(start, end);
+    cursor = end;
+  }
+  const rest = text.slice(cursor);
+  return out + (cursor === 0 ? rest : rest.trimStart());
+}
 
 /** A parameter is bound without its edge whitespace. */
 function trimmed(parts: Parts): Parts {
