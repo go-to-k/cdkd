@@ -604,8 +604,8 @@ describe('secret-redaction - keyed array descent (issue #1915)', () => {
     expect(env[0]!['Value']).toBe(unrecordedSsm);
   });
 
-  // Keep two REORDERED elements: anchor pairing would otherwise redact this and hide a widened key
-  // list.
+  // Keep the elements REORDERED and one literal changed: the pairings by position and by content
+  // would otherwise redact this and hide a widened key list.
   it('does not key on a field outside ARRAY_IDENTITY_KEYS', () => {
     const scrubbed = scrubResourceRecord(
       {
@@ -617,7 +617,7 @@ describe('secret-redaction - keyed array descent (issue #1915)', () => {
         },
         observedProperties: {
           Entries: [
-            { Value: 'id-2', Data: 'plain' },
+            { Value: 'id-2', Data: 'edited' },
             { Value: 'id-1', Data: 'an-unrelated-literal' },
           ],
         },
@@ -626,7 +626,7 @@ describe('secret-redaction - keyed array descent (issue #1915)', () => {
     );
 
     expect(scrubbed.observedProperties!['Entries']).toEqual([
-      { Value: 'id-2', Data: 'plain' },
+      { Value: 'id-2', Data: SECRET_MASK },
       { Value: 'id-1', Data: SECRET_MASK },
     ]);
     expect(JSON.stringify(scrubbed.observedProperties)).not.toContain(EXPR);

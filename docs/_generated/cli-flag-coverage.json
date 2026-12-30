@@ -1005,6 +1005,7 @@
     {
       "flag": "--no-capture-observed-state",
       "integs": [
+        "alb-listener-rule-update",
         "cc-datasync-object-storage-subdirectory",
         "cc-elbv2-attributes",
         "cognito-client-replace",

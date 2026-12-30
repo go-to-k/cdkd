@@ -31,6 +31,14 @@ order, reverses the recorded list in state instead. It checks that premise
 holds, that `cdkd drift` is clean and that `cdkd drift --revert` has nothing to
 do.
 
+RuleD and RuleE each hold a path condition and a secret HTTP header
+(Refs #9730); RuleE's secret has three characters. The script drops their
+baselines with `--no-capture-observed-state`, lets the next deploy record them
+with no secret in hand, then writes the two masked shapes earlier versions
+recorded into state. After each deploy the baseline must hold the secret's
+reference and no mask, and `cdkd drift` must exit 0. It then edits RuleE's path
+out of band and checks `cdkd drift` reports it and `--revert` restores it.
+
 An HTTPS listener on port 8443 (Refs #8427, #8428), on a self-signed
 certificate the script imports into ACM, has an `authenticate-oidc` default
 action whose `ClientSecret` is write-only. The script changes its port out of

@@ -1112,9 +1112,17 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "a live read's attributes (the heal's outcome), not a record: no provenance field is in hand",
   },
-  'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(withoutObservedMaskedLeaves(observed, record))': {
+  'src/deployment/masked-baseline-heal.ts#walk#mentionsDynamicReference(declared)': {
     count: 1,
-    why: 'the observed baseline holding a mask the record does not name in `observedMaskedLeaves` (go-to-k/cdkd#7158) is what makes a recapture candidate',
+    why: 'the declared side: a hit sends the live value to the proof that it is what the reference resolves to, and a value that fails it is masked',
+  },
+  'src/deployment/masked-baseline-recapture.ts#dropHealedLeaves#mentionsMask(now)': {
+    count: 1,
+    why: 'keeps a place in the list of masked ones only while it still holds a mask, after the baseline that filled it was checked; it never unmasks or prints a value',
+  },
+  'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(withoutObservedMaskedLeaves(observed, { observedMaskedLeaves: elsewhere }))': {
+    count: 1,
+    why: 'the observed baseline holding a mask, other than one named in `observedMaskedLeaves` where no reference can stand (go-to-k/cdkd#7158), is what makes a recapture candidate',
   },
   'src/deployment/secret-redaction/rendered-definition.ts#markedDefinitionOf#isMaskLeaf(declared)': {
     count: 1,

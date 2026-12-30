@@ -472,9 +472,17 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "reads the child's template, not a record: a value that names a reference is not public text, and the output that reads it stays masked",
   },
-  "src/deployment/masked-baseline-recapture.ts#overlay#isMaskLeaf(fresh)": {
+  "src/deployment/masked-baseline-recapture.ts#isWhollyMasked#isMaskLeaf(value)": {
     count: 1,
-    why: "the live readback redacted for this pass, not a record: the check only keeps the mask out of the admissible-reference replacement",
+    why: "the healed readback, not a record: a hit keeps the baseline's own mask instead of taking a value that shows nothing but masks",
+  },
+  "src/deployment/masked-baseline-recapture.ts#recaptureMaskedBaseline#isMaskLeaf(now)": {
+    count: 1,
+    why: "picks the property names a warning lists, after the new baseline is built: a hit leaves out a place that is still masked, and no value is printed",
+  },
+  "src/deployment/secret-redaction/list-content-pairing.ts#collectReferenceValues#mentionsMask(live)": {
+    count: 1,
+    why: "the live readback, not a record: a text that shows the mask is no secret value to look for in the copies, and taking it would mask every mask-like text",
   },
   "src/deployment/masked-baseline-recapture.ts#overlay#isMaskLeaf(old)": {
     count: 1,
