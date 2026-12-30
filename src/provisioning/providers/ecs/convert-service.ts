@@ -4,6 +4,7 @@ import type {
   LoadBalancer,
   AdvancedConfiguration,
   DeploymentConfiguration,
+  DeploymentLifecycleHook,
   CapacityProviderStrategyItem,
   PlacementConstraint,
   PlacementStrategy,
@@ -22,9 +23,10 @@ import type {
   MonitoringConfiguration,
   ThresholdConfiguration,
 } from '@aws-sdk/client-ecs';
-import { ThresholdType } from '@aws-sdk/client-ecs';
+import { DeploymentStrategy, ThresholdType } from '@aws-sdk/client-ecs';
 import { pascalToCamelCaseKeys } from '../agentcore-case-convert.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { documentFromJsonString } from '../../json-document-member.js';
 import {
@@ -32,6 +34,8 @@ import {
   SERVICE_CONNECT_PRESERVE_KEYS,
   CIRCUIT_BREAKER_RESET_ON_HEALTHY_TASK_DEFAULT,
   CIRCUIT_BREAKER_THRESHOLD_CONFIGURATION_DEFAULT,
+  PROGRESSIVE_BAKE_TIME_DEFAULT,
+  ROLLING_BAKE_TIME_DEFAULT,
   isPlainCfnObject,
 } from './shared.js';
 
@@ -69,7 +73,7 @@ export function convertDeploymentConfiguration(
 
 /**
  * On removal, reset only the breaker's ResetOnHealthyTask and ThresholdConfiguration, and only if
- * both sides declare the block; Alarms is reset separately.
+ * both sides declare the block; Alarms and the rollout members are reset separately.
  */
 export function resolveDeploymentConfiguration(
   this: ECSProvider,
@@ -81,8 +85,9 @@ export function resolveDeploymentConfiguration(
     properties['DeploymentConfiguration'] as Record<string, unknown> | undefined
   );
   const desiredBreaker = desired?.deploymentCircuitBreaker;
-  if (desired && desiredBreaker === undefined && replay) {
-    return restoreRolledBackBreaker(desired, previousProperties, replay);
+  if (replay && desiredBreaker == null) {
+    const restored = restoreRolledBackBreaker(desired ?? {}, previousProperties, replay);
+    return desired === undefined && Object.keys(restored).length === 0 ? undefined : restored;
   }
   if (!desired || !isPlainCfnObject(desiredBreaker)) return desired;
 
@@ -122,8 +127,8 @@ export function resolveDeploymentConfiguration(
 }
 
 /**
- * UpdateService keeps live Alarms when omitted but CloudFormation detaches them. Skip for `drift
- * --revert`, whose previous side is an AWS readback.
+ * UpdateService keeps live Alarms when omitted but CloudFormation detaches them, also when the whole
+ * block goes. Skip for `drift --revert`, whose previous side is an AWS readback.
  */
 export function resetRemovedDeploymentAlarms(
   input: DeploymentConfiguration | undefined,
@@ -131,12 +136,11 @@ export function resetRemovedDeploymentAlarms(
   previousProperties: Record<string, unknown>,
   replay?: RollbackBreakerRestore
 ): DeploymentConfiguration | undefined {
-  const desiredBlock = properties['DeploymentConfiguration'];
+  const desiredBlock = properties['DeploymentConfiguration'] ?? {};
   const previousBlock = previousProperties['DeploymentConfiguration'];
   if (
-    !input ||
     !isPlainCfnObject(desiredBlock) ||
-    desiredBlock['Alarms'] !== undefined ||
+    desiredBlock['Alarms'] != null ||
     !isPlainCfnObject(previousBlock) ||
     !isPlainCfnObject(previousBlock['Alarms'])
   ) {
@@ -168,6 +172,65 @@ export function resetRemovedDeploymentAlarms(
   };
 }
 
+/**
+ * UpdateService keeps an omitted member that CloudFormation resets. A rollback prefers the
+ * pre-deploy reading. Skip for `drift --revert`, whose previous side is an AWS readback.
+ */
+export function resetRemovedRolloutMembers(
+  input: DeploymentConfiguration | undefined,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  replay?: RollbackBreakerRestore
+): DeploymentConfiguration | undefined {
+  const desiredBlock = properties['DeploymentConfiguration'] ?? {};
+  const previousBlock = previousProperties['DeploymentConfiguration'] ?? {};
+  if (!isPlainCfnObject(desiredBlock) || !isPlainCfnObject(previousBlock)) return input;
+  const removed = (member: string): boolean =>
+    previousBlock[member] != null && desiredBlock[member] == null;
+  const observedBlock = replay?.restoredObservedProperties?.['DeploymentConfiguration'];
+  const observed = isPlainCfnObject(observedBlock) ? observedBlock : {};
+
+  const resets: DeploymentConfiguration = {};
+  if (removed('Strategy')) {
+    resets.strategy = STRATEGIES.has(observed['Strategy'])
+      ? (observed['Strategy'] as DeploymentStrategy)
+      : 'ROLLING';
+  }
+  // AWS moves an implied bake time with the strategy, but keeps one an earlier reset sent.
+  const strategy = resets.strategy ?? desiredBlock['Strategy'] ?? 'ROLLING';
+  const isRolling = (block: Record<string, unknown>): boolean =>
+    (block['Strategy'] ?? 'ROLLING') === 'ROLLING';
+  const kindMoved = isRolling(desiredBlock) !== isRolling(previousBlock);
+  if (removed('BakeTimeInMinutes') || (kindMoved && desiredBlock['BakeTimeInMinutes'] == null)) {
+    const reading = observed['BakeTimeInMinutes'];
+    resets.bakeTimeInMinutes =
+      typeof reading === 'number'
+        ? reading
+        : strategy === 'ROLLING'
+          ? ROLLING_BAKE_TIME_DEFAULT
+          : PROGRESSIVE_BAKE_TIME_DEFAULT;
+  }
+  if (removed('LifecycleHooks')) {
+    const hooks = observed['LifecycleHooks'];
+    const redacted = isRedactedRecordedValue(hooks);
+    if (redacted) {
+      replay?.log.warn(
+        `ECS service ${replay.logicalId}: the lifecycle hooks cdkd recorded before the deploy hold a secret it does not store, so the rollback removed the service's hooks. Declare LifecycleHooks (CDK: lifecycleHooks) to set them.`
+      );
+    }
+    resets.lifecycleHooks =
+      Array.isArray(hooks) && !redacted
+        ? (pascalToCamelCaseKeys(
+            hooks,
+            DEPLOYMENT_CONFIG_PRESERVE_KEYS,
+            documentFromJsonString
+          ) as DeploymentLifecycleHook[])
+        : [];
+  }
+  return Object.keys(resets).length === 0 ? input : { ...input, ...resets };
+}
+
+const STRATEGIES: ReadonlySet<unknown> = new Set(Object.values(DeploymentStrategy));
 const THRESHOLD_TYPES: ReadonlySet<unknown> = new Set(Object.values(ThresholdType));
 
 export interface RollbackBreakerRestore {

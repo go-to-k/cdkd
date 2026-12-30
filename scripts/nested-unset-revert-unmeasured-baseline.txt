@@ -1545,7 +1545,7 @@ sdk AWS::EC2::VPC 11 fe3c095eca8f3c74
 sdk AWS::EC2::VPCEndpoint 6 516dd888f20ca802
 sdk AWS::ECR::Repository 9 5da5115052f4af27
 sdk AWS::ECS::Cluster 20 99e6145452a39fbb
-sdk AWS::ECS::Service 131 19358b541449bee2
+sdk AWS::ECS::Service 129 7bd6208da0772424
 sdk AWS::ECS::TaskDefinition 145 8fd3ee427aab024a
 sdk AWS::EFS::AccessPoint 10 9003cb800bde5e90
 sdk AWS::EFS::FileSystem 13 83e36fc699fd91d2

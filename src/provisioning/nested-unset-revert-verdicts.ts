@@ -636,6 +636,7 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
           'DeploymentConfiguration.MaximumPercent',
           'DeploymentConfiguration.MinimumHealthyPercent',
           'DeploymentConfiguration.DeploymentCircuitBreaker',
+          'DeploymentConfiguration.Strategy',
           'DeploymentConfiguration.BakeTimeInMinutes',
           'NetworkConfiguration.AwsvpcConfiguration.AssignPublicIp',
           'NetworkConfiguration.AwsvpcConfiguration.SecurityGroups'
@@ -644,6 +645,11 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
           { AlarmNames: [], Enable: false, Rollback: false },
           'kept when omitted; the empty block reads back as itself',
           { AlarmNames: [], Enable: false, Rollback: false }
+        ),
+        'DeploymentConfiguration.LifecycleHooks': byValue(
+          [],
+          'kept when omitted; the empty list reads back as itself',
+          []
         ),
       },
     ],

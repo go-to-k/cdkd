@@ -47,6 +47,19 @@ fi
 LOG="$(mktemp)"
 STATE="$(mktemp)"
 
+# The deploy sets the account-wide API Gateway logging role and the destroy leaves it, so put the
+# earlier one back. One of an earlier run of this fixture is gone, and AWS refuses a deleted role.
+PRE_LOG_ROLE="$(aws apigateway get-account --region "${REGION}" --query cloudwatchRoleArn --output text)"
+case "${PRE_LOG_ROLE}" in
+  None | *":role/${STACK}-"*) PRE_LOG_ROLE="" ;;
+esac
+restore_log_role() {
+  aws apigateway update-account --region "${REGION}" --patch-operations \
+    "$(jq -nc --arg v "${PRE_LOG_ROLE}" '[{op: "replace", path: "/cloudwatchRoleArn", value: $v}]')" >/dev/null && return 0
+  echo "[verify] FAIL: could not put the account's API Gateway logging role back to '${PRE_LOG_ROLE:-<unset>}'"
+  return 1
+}
+
 cleanup() {
   rc=$?
   rm -f "${LOG:-}" "${STATE:-}"
@@ -54,6 +67,7 @@ cleanup() {
     echo "[verify] FAIL (exit ${rc}) — attempting destroy to clean up"
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
   fi
+  restore_log_role || [ "${rc}" -ne 0 ] || rc=1
   exit "${rc}"
 }
 trap cleanup EXIT
