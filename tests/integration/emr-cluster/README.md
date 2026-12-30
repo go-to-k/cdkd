@@ -25,8 +25,9 @@ EMR clusters).
   instance profile cannot create it: the fixture asserts the configuration,
   not log delivery.
 - `AWS::EC2::VPC` — minimal network (1 AZ, public subnet only, no NAT).
-- `AWS::IAM::Role` + `AWS::IAM::InstanceProfile` — the EMR service role and
-  the EC2 (JobFlow) instance profile the cluster runs under.
+- `AWS::IAM::Role` + `AWS::IAM::InstanceProfile` — the EMR service role, the
+  EC2 (JobFlow) instance profile the cluster runs under, and the automatic
+  scaling role phase 3h's policy needs.
 
 ## Phases (verify.sh)
 

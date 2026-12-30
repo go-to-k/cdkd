@@ -157,6 +157,7 @@ cleanup() {
   [ -n "${FF_LOG:-}" ] && rm -f "${FF_LOG}"
   [ -n "${P3C_LOG:-}" ] && rm -f "${P3C_LOG}"
   [ -n "${P3D_LOG:-}" ] && rm -f "${P3D_LOG}"
+  [ -n "${P3H_LOG:-}" ] && rm -f "${P3H_LOG}"
   delete_deny_role "${DENY_ROLE}"
   # Sweep clusters before `state destroy`: Phase 3 can leave one live but untracked, whose ENIs
   # would block the VPC delete.
@@ -923,9 +924,9 @@ FF_LOG="$(mktemp)"
 echo "==> Phase 3b: a role that may not call SetTerminationProtection / TerminateJobFlows"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 CALLER_USERID="$(aws sts get-caller-identity --query UserId --output text)"
-PASS_ROLE_NAMES="$(state_query 'Object.values(st.resources).filter((r) => r.resourceType === "AWS::IAM::Role").map((r) => r.physicalId).join(" ")')"
-if [ -z "${ACCOUNT_ID}" ] || [ -z "${CALLER_USERID}" ] || [ "$(printf '%s\n' ${PASS_ROLE_NAMES} | grep -c .)" != "3" ]; then
-  echo "FAIL: precondition — account '${ACCOUNT_ID}', caller '${CALLER_USERID}' or the three fixture roles '${PASS_ROLE_NAMES}' are missing" >&2
+PASS_ROLE_NAMES="$(state_query 'Object.entries(st.resources).filter(([id, r]) => r.resourceType === "AWS::IAM::Role" && !id.startsWith("EmrAutoScalingRole")).map(([, r]) => r.physicalId).join(" ")')"
+if [ -z "${ACCOUNT_ID}" ] || [ -z "${CALLER_USERID}" ] || [ "$(printf '%s\n' ${PASS_ROLE_NAMES} | grep -c .)" != "2" ]; then
+  echo "FAIL: precondition — account '${ACCOUNT_ID}', caller '${CALLER_USERID}' or the two fixture roles '${PASS_ROLE_NAMES}' are missing" >&2
   exit 1
 fi
 # Trust only this caller, for 2 hours: a role left behind by SIGKILL must expire on its own.
@@ -1271,7 +1272,7 @@ msp_drift_paths() {
     return 1
   fi
   rm -f "${err}"
-  printf '%s' "${out}" | jq -c '[.[].drifted[] | select(.logicalId == "Cluster") | .changes[].path | select(test("^ManagedScalingPolicy"))]'
+  printf '%s' "${out}" | jq -ce '[.[].drifted[] | select(.logicalId == "Cluster") | .changes[].path | select(test("^ManagedScalingPolicy"))]'
 }
 live_msp() {
   aws emr get-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
@@ -1414,14 +1415,15 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
   exit 1
 }
 P3H_RC=0
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${P3H_LOG}" 2>&1 || P3H_RC=$?
-if [ "${P3H_RC}" -gt 1 ] || grep -q "ManagedScalingPolicy" "${P3H_LOG}"; then
+P3H_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${P3H_LOG}")" || P3H_RC=$?
+if ! jq -e 'length > 0 and all(.[]; any(.clean[]; .logicalId == "Cluster"))' <<<"${P3H_REPORT}" >/dev/null \
+  || grep -q "ManagedScalingPolicy" "${P3H_LOG}"; then
   sed 's/^/  /' "${P3H_LOG}"
-  echo "FAIL [9821]: cdkd drift on a cluster with an automatic scaling policy exited ${P3H_RC} (output above), expected a full comparison with no word on ManagedScalingPolicy" >&2
+  echo "FAIL [9821]: cdkd drift (exit ${P3H_RC}) did not compare the cluster in full and clean beside an automatic scaling policy: ${P3H_REPORT}" >&2
   exit 1
 fi
 rm -f "${P3H_LOG}"
-echo "    OK: EMR refuses the read, and drift compares the cluster in full (exit ${P3H_RC})"
+echo "    OK: EMR refuses the read, and drift compares the cluster in full"
 
 echo "==> Phase 4: destroy (EMR termination takes a few minutes)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
