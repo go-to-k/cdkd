@@ -46,7 +46,9 @@ async function holderZone(
   const masked = isRedactedRecordedValue(declared);
   if (!masked && typeof declared === 'string' && declared !== '') return bareHostedZoneId(declared);
   if (state.resourceType === RECORD_SET_GROUP_TYPE) {
-    const recorded = parseRecordSetGroupCompositeId(state.physicalId, holder);
+    // Another stack's record is named `P~C/<logical id>`.
+    const logicalId = holder.slice(holder.indexOf('/') + 1);
+    const recorded = parseRecordSetGroupCompositeId(state.physicalId, logicalId);
     if (recorded) return bareHostedZoneId(recorded.hostedZoneId);
   } else {
     const recorded = parseRecordSetCompositeId(state.physicalId);

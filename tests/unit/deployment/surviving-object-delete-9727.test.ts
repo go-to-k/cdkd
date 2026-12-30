@@ -1097,3 +1097,59 @@ describe('a rolled back rename of a record whose old name another stack took', (
     expect(batch.Changes.map(({ Action }) => Action)).toEqual(['DELETE', 'CREATE']);
   });
 });
+
+describe('an update of a record group', () => {
+  const GROUP = 'AWS::Route53::RecordSetGroup';
+  const member = (name: string, ttl = '60'): Bag => ({ Name: `${name}.example.com`, Type: 'TXT', TTL: ttl, ResourceRecords: ['"one"'] });
+  const live = (name: string): Bag => ({ Name: `${name}.example.com.`, Type: 'TXT', TTL: 60, ResourceRecords: [{ Value: '"one"' }] });
+  const byId = { HostedZoneId: 'Z1' };
+  /** The names deleted by the parent's update, and the saved states it read. */
+  const update = async (desired: Bag[], kept: Records): Promise<{ deleted: string[]; read: string[] }> => {
+    aws.sent = [];
+    aws.answers = {
+      ListResourceRecordSetsCommand: () => ({ ResourceRecordSets: ['keep', 'own'].map(live) }),
+      ListHostedZonesByNameCommand: () => {
+        throw new Error('the zone is known by its id');
+      },
+      ChangeResourceRecordSetsCommand: () => ({ ChangeInfo: { Id: 'C1', Status: 'INSYNC' } }),
+    };
+    const read: string[] = [];
+    const previous = { ...byId, RecordSets: [member('keep'), member('own')] };
+    const rows = { C: record(ROW, 'arn:cdkd:P~C'), Group: record(GROUP, 'Z1|Group', previous) };
+    const own = deploying(rows, rows);
+    const queue = new NestedCleanupQueue();
+    queue.tree.views.set('P', own);
+    const getState = async (stack: string): Promise<unknown> => {
+      read.push(stack);
+      return { state: { resources: Object.fromEntries(Object.entries(kept)) } };
+    };
+    await withNestedCleanupQueue(queue, () =>
+      withNestedStackContext({ parentStackName: 'P', parentRegion: 'us-east-1', stateBackend: { getState } } as never, () =>
+        withStackRecords(own, () =>
+          updateLeavingSharedIds(registry.getProvider(GROUP)).update(
+            'Group', 'Z1|Group', GROUP, { ...byId, RecordSets: desired }, previous, {} as never
+          )
+        )
+      )
+    );
+    const changes = aws.sent
+      .filter(({ name }) => name === 'ChangeResourceRecordSetsCommand')
+      .flatMap(({ input }) => (input['ChangeBatch'] as { Changes: { Action: string; ResourceRecordSet: { Name: string } }[] }).Changes);
+    return { deleted: changes.filter(({ Action }) => Action === 'DELETE').map(({ ResourceRecordSet: { Name } }) => Name.replace(/\.$/, '')), read };
+  };
+  const HELD: Record<string, Records> = {
+    'a record': { Kept: record('AWS::Route53::RecordSet', 'Z1|own.example.com|TXT', { ...byId, ...member('own') }) },
+    'a group that knows its zone by name': {
+      Kept: record(GROUP, 'Z1|Kept', { HostedZoneName: 'example.com.', RecordSets: [member('own')] }),
+    },
+  };
+
+  it.each(Object.keys(HELD))('leaves a dropped member that %s of another stack names', async (holder) => {
+    expect((await update([member('keep')], HELD[holder]!)).deleted).toEqual([]);
+  });
+
+  it('deletes a dropped member nobody names, and reads no other stack when none is dropped', async () => {
+    expect(await update([member('keep')], {})).toEqual({ deleted: ['own.example.com'], read: ['P~C'] });
+    expect(await update([member('keep'), member('own', '300')], {})).toEqual({ deleted: [], read: [] });
+  });
+});

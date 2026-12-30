@@ -172,6 +172,24 @@ export function leavingSharedIds(
   };
 }
 
+/** Such an update removes no record set, so it need not read the other stacks. */
+function keepsRecordNames(
+  resourceType: string,
+  desired: Record<string, unknown>,
+  previous: Record<string, unknown>
+): boolean {
+  if (!ID_NOT_WHOLE_TYPES.has(resourceType)) return false;
+  const names = (bag: Record<string, unknown>): string[] => {
+    const members = Array.isArray(bag['RecordSets']) ? (bag['RecordSets'] as unknown[]) : [bag];
+    return members.map((member) => {
+      const { Name, Type, SetIdentifier } = (member ?? {}) as Record<string, unknown>;
+      return JSON.stringify([Name, Type, SetIdentifier]);
+    });
+  };
+  const kept = new Set(names(desired));
+  return names(previous).every((name) => kept.has(name));
+}
+
 async function updateLeavingInlinePolicies(
   send: ResourceProvider['update'],
   args: Parameters<ResourceProvider['update']>
@@ -203,7 +221,12 @@ export function updateLeavingSharedIds(
     if (updateDropsInlinePolicy(resourceType, args[3], args[4])) {
       return updateLeavingInlinePolicies(send, args);
     }
-    if (!REPLACED_IN_UPDATE_TYPES.has(resourceType)) return send(...args);
+    if (
+      !REPLACED_IN_UPDATE_TYPES.has(resourceType) ||
+      (getStackRecords()?.replaying !== true && keepsRecordNames(resourceType, args[3], args[4]))
+    ) {
+      return send(...args);
+    }
     const records = await treeRecordsFor(resourceType, 'sdk');
     throwIfDeadlineExpired();
     return withStackRecords(records, () => send(...args));
