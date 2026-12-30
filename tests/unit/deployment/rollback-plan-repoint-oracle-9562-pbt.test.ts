@@ -271,7 +271,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
@@ -281,6 +281,11 @@ async function findings(s: Scenario): Promise<string[]> {
   if (mainCalls.some((k) => k.startsWith('S3.getState(S~'))) stats.childReads++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource('))) stats.awsAsks++;
   if (mainCalls.some((k) => k.startsWith('AWS.isSameResource(') && k.includes('-d1,'))) stats.awsDifferent++;
+  // Runs where main's plan previews one nested child three or more times.
+  const childVisits = new Map<string, number>();
+  for (const k of mainCalls.filter((c) => c.startsWith('S3.getState(S~')))
+    childVisits.set(k, (childVisits.get(k) ?? 0) + 1);
+  if ([...childVisits.values()].some((n) => n >= 3)) stats.revisits++;
   stats.runs++;
   if (printed.deleted.length > 0) stats.deleting++;
   if (printed.refused.length > 0) stats.refusing++;
@@ -398,7 +403,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -422,6 +427,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       // Runs where main's plan asks AWS about a failed create whose id came from its error.
       expect(stats.awsAsks).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.15));
       expect(stats.awsDifferent).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.05));
+      expect(stats.revisits).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.06));
     },
     600_000
   );

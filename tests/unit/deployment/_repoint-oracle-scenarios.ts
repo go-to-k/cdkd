@@ -61,6 +61,8 @@ export interface StackSpec {
 export interface TopSpec {
   stack: StackSpec;
   revertFailed: boolean;
+  /** Every segment is one deploy run's: the plan previews each child once per parent row. */
+  sharedRun?: boolean;
 }
 
 const seg = (n: number) => fc.integer({ min: 0, max: n - 1 });
@@ -140,6 +142,7 @@ export const topSpec = (maxDepth: number): fc.Arbitrary<TopSpec> =>
   fc.record({
     stack: fc.constantFrom(1, 2, 2, 3, 3).chain((n) => stackSpec(n, 0, maxDepth)),
     revertFailed: fc.boolean(),
+    sharedRun: fc.boolean(),
   });
 
 const T = 'AWS::SNS::Topic';
@@ -172,7 +175,7 @@ export function build(top: TopSpec): Built {
     world: { createIds: {}, movesTo: {}, updateAttributes: {} },
     revertFailed: top.revertFailed,
   };
-  const runIds = Array.from({ length: top.stack.nSeg }, (_, i) => `r${i + 1}`);
+  const runIds = Array.from({ length: top.stack.nSeg }, (_, i) => (top.sharedRun === true ? 'r1' : `r${i + 1}`));
   buildStack(out, 'S', '', top.stack, runIds, top.revertFailed);
   return out;
 }
