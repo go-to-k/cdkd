@@ -10,12 +10,35 @@ import type {
   RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
 import type { ResourceState } from '../../types/state.js';
-import { deepEqual, isReplacementOp } from './plan/classify.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
+import { deepEqual, isReplacementOp, oldAndNewCopyDiffer } from './plan/classify.js';
+import type { CompletedOperation } from './types.js';
+
+/**
+ * A replacement whose journaled reversal re-adopted the old copy and deleted the new one, under
+ * two ids: nothing that deploy made of it is left. A custom resource's handler may answer any id.
+ */
+function reversedWhole(op: CompletedOperation, before: ResourceState): boolean {
+  const fact = op.reversal;
+  return (
+    fact?.oldCopy === 'readopted' &&
+    fact.newCopy === 'deleted' &&
+    fact.newCopyDeleted !== undefined &&
+    (fact.newCopyId === undefined || fact.newCopyId === op.physicalId) &&
+    typeof op.physicalId === 'string' &&
+    op.physicalId !== before.physicalId &&
+    op.wasReplaced !== false &&
+    op.oldDeletedBeforeCreate !== true &&
+    !oldAndNewCopyDiffer(op) &&
+    !isCustomResourceType(op.resourceType)
+  );
+}
 
 /**
  * The records of `segment`'s ops its rollback put back: exactly what they were before that deploy,
  * on the same copy, so they read nothing that deploy left. A re-created copy, or a value moved to
- * one, looks the same as what a rollback left in place, so neither is proven.
+ * one, looks the same as what a rollback left in place, so neither is proven; a replacement only
+ * where its journaled reversal shows it whole (`reversedWhole`).
  */
 export function restoredByReplay(
   segment: Pick<RollbackJournalSegment, 'operations' | 'failedOperations'>,
@@ -33,8 +56,7 @@ export function restoredByReplay(
       record !== undefined &&
       before !== undefined &&
       // A replacement that took the old id does not tell the two copies apart.
-      op.wasReplaced !== true &&
-      !isReplacementOp(op) &&
+      ((op.wasReplaced !== true && !isReplacementOp(op)) || reversedWhole(op, before)) &&
       record.physicalId === before.physicalId &&
       record.resourceType === before.resourceType &&
       deepEqual(record.properties, before.properties) &&

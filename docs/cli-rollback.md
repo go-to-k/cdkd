@@ -162,6 +162,9 @@ In order, the command does the following:
 > refused (`ROLLBACK_SEGMENT_READ_BY_NEWER`): nothing in it runs, the journal is
 > kept and the run exits 2. `cdkd deploy` re-converges the stack and its success
 > clears the journal; in a nested stack, re-deploy the top-level stack.
+> A resource the newer segment's own rollback put back exactly as it was
+> before that deploy is not checked: an update it reverted in place, or a
+> replacement it reversed by re-adopting the old copy and deleting the new one.
 
 You can run the command again after a partial rollback. It skips what is
 already reverted.

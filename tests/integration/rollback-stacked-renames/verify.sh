@@ -175,14 +175,32 @@ for i in $(seq 1 12); do
   sleep 5
 done
 CDKD_TEST_SUFFIX=a run_cdkd rollback "${STACK}" --yes
-expect_rc 0 "cdkd rollback"
+# The newer segment's rollback re-adopts the b subscription and deletes the c one, so the older
+# segment runs. The first subscription's entry still names Queue, so queue c stays listed and the
+# run reports it (exit 2).
+expect_no_log "Not rolling back this journal segment"
+expect_rc 2 "cdkd rollback"
+grep -qF -- "keeping its new resource (https://sqs.${REGION}.amazonaws.com/${ACCT}/${PREFIX}-q-c)" "${LOG}" \
+  || fail_log "the rollback did not keep queue c for the listed first subscription"
+assert_gone "the journal is still there after the rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
 assert_copies_live a "after the rollback"
 assert_copies_gone b "after the rollback"
-assert_copies_gone c "after the rollback"
+aws sqs get-queue-attributes --region "${REGION}" --queue-url "$(queue_url c)" --attribute-names QueueArn >/dev/null \
+  || { echo "FAIL: queue c is not in AWS after the rollback" >&2; exit 1; }
+assert_gone "after the rollback: topic c is still in AWS" \
+  aws sns get-topic-attributes --region "${REGION}" --topic-arn "$(topic_arn c)"
+assert_gone "after the rollback: rule c is still in AWS" \
+  aws events describe-rule --region "${REGION}" --name "$(rule_name c)"
 RESTORED_SUBSCRIPTION="$(recorded_id Subscription)"
 [ "${RESTORED_SUBSCRIPTION}" != "${FIRST_SUBSCRIPTION}" ] \
   || { echo "FAIL: premise: the subscription deleted by hand was not re-created" >&2; exit 1; }
 aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${RESTORED_SUBSCRIPTION}" >/dev/null
+[ "$(superseded_logical_ids)" = "Queue" ] \
+  || { echo "FAIL: state lists other old copies than queue c: $(superseded_logical_ids)" >&2; exit 1; }
+CDKD_TEST_SUFFIX=a run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy after the rollback"
+assert_copies_gone c "after the deploy after the rollback"
 LEFT="$(superseded_logical_ids)"
 [ -z "${LEFT}" ] || { echo "FAIL: state still lists old copies to delete: ${LEFT}" >&2; exit 1; }
 
@@ -220,4 +238,4 @@ assert_copies_gone b "after deleting the other owner's resources"
 
 trap - EXIT INT TERM
 rm -f "${LOG}"
-echo "[verify] PASS — a rollback over stacked renames leaves no old copy to delete"
+echo "[verify] PASS — one rollback over stacked renames of a queue and its subscription runs both segments"

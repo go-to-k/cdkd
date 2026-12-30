@@ -38,15 +38,19 @@
    in S1, so no verdict owns it.
 
    History (Init): S1 (older) holds A's op, whose verdict is a delete-first
-   reversal, an in-place revert, or a non-act (a skip, orphan or refusal); S2 (newer) holds T's op.  T and A
+   reversal, an in-place revert, or a non-act (a skip, orphan or refusal); S2 (newer) holds T's op,
+   an update or a replacement (tKind).  T and A
    are live and in state, A as the newer deploy left it (aIntact).
 
      StepT    S2's replay of T: leaves T on its deploy's copy (kept for a
               listed copy, or skipped), restores it to a record that still
-              depends on A, or deletes T.  A re-run of S2 finds T as the
-              first pass left it.
+              depends on A, or deletes T.  A replacement is restored only
+              once its journaled reversal re-adopted the old copy and its
+              delete of the new copy landed; one whose new copy stays live
+              is left.  A re-run of S2 finds T as the first pass left it.
      PopS2    the pop, carrying S2's op ids onto S1 when Carry (main), and
-              T as put back when Proven (main) and StepT did not leave it.
+              T as put back when Proven (main) and StepT did not leave it;
+              a replacement only when ProveReplaced (main).
      StepA    S1: the check, then A's op (a reversal or revert changes A).  Chain: T reads M, another
               record a newer deploy wrote and S1 leaves, and M reads A; the
               walk follows M's dependencies when Closure (main).
@@ -62,18 +66,22 @@
    only T's direct dependencies were checked, so A was changed under the copy
    T reaches through the newer M; Proven = FALSE (`K-restored-prefix`), main
    before #9601: a T put back whole still refused S1, on every re-run;
+   ProveReplaced = FALSE (`K-replaced-prefix`), main before the
+   `rollback-stacked-renames` fix: the same for a replacement of T whose
+   reversal re-adopted its old copy and deleted the new one;
    Checked = FALSE (`K-stale-proof`), a design never shipped: a bare mark that T
    was put back outlives the next write of T. *)
 EXTENDS Naturals
 
-CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked
+CONSTANTS Carry, MaxInterrupts, Chain, Closure, Proven, Checked, ProveReplaced
 
-VARIABLES aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase
+VARIABLES aAct, tKind, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase
 
-vars == <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase>>
+vars == <<aAct, tKind, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase>>
 
 Init ==
   /\ aAct \in {"reverse", "revert", "skip"}
+  /\ tKind \in {"update", "replace"}
   /\ tInState = TRUE /\ tLeft = TRUE /\ aIntact = TRUE /\ refused = FALSE
   /\ segs = 2 /\ s1Carried = {} /\ s1Restored = {}
   /\ failed = FALSE /\ interrupts = 0 /\ phase = "T"
@@ -84,15 +92,15 @@ StepT ==
      \/ tLeft /\ tLeft' = FALSE /\ UNCHANGED tInState
      \/ tLeft /\ tLeft' = FALSE /\ tInState' = FALSE
   /\ phase' = "pop"
-  /\ UNCHANGED <<aAct, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts>>
+  /\ UNCHANGED <<aAct, tKind, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts>>
 
 PopS2 ==
   /\ ~failed /\ segs = 2 /\ phase = "pop"
   /\ segs' = 1
   /\ s1Carried' = IF Carry THEN {"T"} ELSE {}
-  /\ s1Restored' = IF Proven /\ ~tLeft THEN {"T"} ELSE {}
+  /\ s1Restored' = IF Proven /\ ~tLeft /\ (tKind = "update" \/ ProveReplaced) THEN {"T"} ELSE {}
   /\ phase' = "A"
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, failed, interrupts>>
+  /\ UNCHANGED <<aAct, tKind, tInState, tLeft, aIntact, refused, failed, interrupts>>
 
 \* The proofs the check takes: Checked, only while the record is the one put back.
 trusted == IF Checked /\ tLeft THEN {} ELSE s1Restored
@@ -105,24 +113,24 @@ StepA ==
      IN IF hit
           THEN /\ refused' = TRUE /\ UNCHANGED <<aIntact, segs>>
           ELSE /\ aIntact' = (aIntact /\ aAct = "skip") /\ segs' = 0 /\ UNCHANGED refused
-  /\ UNCHANGED <<aAct, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase>>
+  /\ UNCHANGED <<aAct, tKind, tInState, tLeft, s1Carried, s1Restored, failed, interrupts, phase>>
 
 Interrupt ==
   /\ ~failed /\ ~refused /\ segs > 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase>>
+  /\ UNCHANGED <<aAct, tKind, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, phase>>
 
 Rerun ==
   /\ failed /\ segs > 0
   /\ failed' = FALSE
   /\ phase' = IF segs = 2 THEN "T" ELSE "A"
-  /\ UNCHANGED <<aAct, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, interrupts>>
+  /\ UNCHANGED <<aAct, tKind, tInState, tLeft, aIntact, refused, segs, s1Carried, s1Restored, interrupts>>
 
 \* Between two runs T is written again without a segment of its own, reading A's copy.
 Rewrite ==
   /\ failed /\ segs = 1 /\ tInState /\ ~tLeft
   /\ tLeft' = TRUE
-  /\ UNCHANGED <<aAct, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase>>
+  /\ UNCHANGED <<aAct, tKind, tInState, aIntact, refused, segs, s1Carried, s1Restored, failed, interrupts, phase>>
 
 Done == (segs = 0 \/ refused) /\ UNCHANGED vars
 
@@ -130,7 +138,7 @@ Next == StepT \/ PopS2 \/ StepA \/ Interrupt \/ Rerun \/ Rewrite \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepT) /\ WF_vars(PopS2) /\ WF_vars(StepA) /\ WF_vars(Rerun)
 
 TypeOK ==
-  /\ aAct \in {"reverse", "revert", "skip"} /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aIntact \in BOOLEAN /\ refused \in BOOLEAN
+  /\ aAct \in {"reverse", "revert", "skip"} /\ tKind \in {"update", "replace"} /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aIntact \in BOOLEAN /\ refused \in BOOLEAN
   /\ segs \in 0..2 /\ s1Carried \subseteq {"T"} /\ s1Restored \subseteq {"T"} /\ failed \in BOOLEAN
 
 \* NoDeleteReadByNewer (#9400): the rollback never changes what a record a newer
