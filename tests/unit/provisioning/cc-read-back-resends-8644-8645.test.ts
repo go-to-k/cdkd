@@ -124,6 +124,26 @@ describe('Firehose legacy S3DestinationConfiguration on Cloud Control (go-to-k/c
     ]);
   });
 
+  it('names what a move to the legacy shape leaves in effect, and nothing else (#9856)', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = vi.mocked(getLogger().warn);
+    const kept = () => warn.mock.calls.map(String).filter((line) => line.includes('in effect'));
+    const move = (extra: Bag) =>
+      update(
+        FIREHOSE,
+        { DeliveryStreamName: 's', ExtendedS3DestinationConfiguration: { ...S3, ...extra } },
+        { DeliveryStreamName: 's', S3DestinationConfiguration: S3 },
+        live
+      );
+    await move({ ProcessingConfiguration: { Enabled: true } });
+    expect(kept()).toHaveLength(1);
+    expect(kept()[0]).toContain('leaves ProcessingConfiguration of the previous');
+    warn.mockClear();
+    await move({ ProcessingConfiguration: { Enabled: false } });
+    await move({});
+    expect(kept()).toEqual([]);
+  });
+
   it('leaves a stream declaring ExtendedS3DestinationConfiguration alone', async () => {
     const previous = {
       DeliveryStreamName: 's',

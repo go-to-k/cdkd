@@ -94,7 +94,7 @@ cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49
 cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
-cc-read-back-resends	2026-12-29T17:58:47Z	PASS	568	verify.sh	PR #9708: rc ok, orph clean
+cc-read-back-resends	2026-12-30T17:35:00Z	PASS	597	verify.sh	at 00230b8b0b: rc ok, orph clean (#9856)
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-read-only-block-removals	2026-12-23T01:59:44Z	PASS	902	verify.sh	PR 8958 at 3d6fc6761: rc ok, orph clean incl. harness log groups
 cc-readback-omitted-removal	2026-12-22T17:46:29Z	PASS	145	verify.sh	#8874 rc ok, orph clean
@@ -133,6 +133,7 @@ cc-write-only-kept-beside	2026-12-30T19:05:48Z	PASS	391	verify.sh	us-east-1, PR 
 cc-write-only-list-removals	2026-12-30T13:31:49Z	PASS	316	verify.sh	PR 9819 at 0d8ea7bdb4: rc ok, orph clean
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
 cc-write-only-secret-version	2026-12-28T13:29:12Z	PASS	4691	verify.sh	PR #9597: rc ok, orph clean
+cc-write-only-unread-removals	2026-12-30T18:13:09Z	PASS	621	verify.sh	at 74acab0312: rc ok, orph clean (#9856)
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
@@ -247,7 +248,7 @@ drift-revert-cc-sg-rule-direction	2026-12-29T23:56:41Z	PASS	212	verify.sh	rc=0, 
 drift-revert-cloudfront-dependents	2026-12-25T04:34:59Z	PASS	782	verify.sh	#9260; rc ok, orph clean
 drift-revert-create-only	2026-12-26T04:34:11Z	PASS	411	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
-drift-revert-firehose	2026-12-24T11:58:46Z	PASS	1569	verify.sh	PR #9136; rc ok, orph clean
+drift-revert-firehose	2026-12-30T17:47:35Z	PASS	1354	verify.sh	at 00230b8b0b: rc ok, orph clean (#9856)
 drift-revert-nested-write-only	2026-12-28T06:39:06Z	PASS	216	verify.sh	PR 9546: rc ok, orph clean
 drift-revert-readback-placeholders	2026-12-30T08:46:25Z	PASS	1598	verify.sh	rc ok, orph clean
 drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
