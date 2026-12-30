@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-29",
+  "generatedAt": "2026-12-30",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -431,6 +431,7 @@
     "AWS::Connect::AnalyticsWidget": ["connect:DeleteAnalyticsWidget","connect:UntagResource"],
     "AWS::Connect::ApprovedOrigin": ["connect:DisassociateApprovedOrigin","connect:ListApprovedOrigins"],
     "AWS::Connect::ContactFlow": ["connect:DeleteContactFlow","connect:UntagResource"],
+    "AWS::Connect::ContactFlowAlias": ["connect:DeleteContactFlowAlias"],
     "AWS::Connect::ContactFlowModule": ["connect:DeleteContactFlowModule","connect:UntagResource"],
     "AWS::Connect::ContactFlowModuleAlias": ["connect:DeleteContactFlowModuleAlias"],
     "AWS::Connect::ContactFlowModuleVersion": ["connect:DeleteContactFlowModuleVersion"],

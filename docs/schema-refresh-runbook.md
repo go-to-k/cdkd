@@ -413,7 +413,7 @@ measurement is re-run:
 Each measure script needs AWS credentials and runs against us-east-1:
 `AWS_REGION=us-east-1 node --experimental-strip-types <script>`. It creates
 CloudFormation change sets that are never executed, so no resource is
-created, and it deletes its stack shells at the end. Two of them take
+created, and it deletes its stack shells at the end. All three take
 `MEASURE_TYPES=<type>,<type>` to measure only the changed types and print
 the rows without writing; the script headers say what each run writes.
 Run it on the refresh branch before merging. Merging the capture without

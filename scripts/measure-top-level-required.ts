@@ -151,7 +151,11 @@ async function main(): Promise<void> {
   const cfn = new CloudFormationClient({ region: REGION, maxAttempts: 12 });
   const tag = process.env['MEASURE_TAG'] ?? String(Date.now());
   const types: Record<string, TopLevelRequiredMeasurement> = {};
-  const queue = population.map(([type]) => type);
+  const only = process.env['MEASURE_TYPES']?.split(',').filter(Boolean);
+  const unknown = only?.filter((type) => !requiredOf.has(type)) ?? [];
+  if (unknown.length > 0) throw new Error(`no required list for ${unknown.join(', ')}`);
+  const queue = only ?? population.map(([type]) => type);
+  const total = queue.length;
   let done = 0;
   const worker = async (w: number): Promise<void> => {
     const stackName = `cdkd-measure-required-${tag}-w${w}`;
@@ -172,7 +176,7 @@ async function main(): Promise<void> {
             ...(other.size > 0 ? { other: [...other].sort() } : {}),
           };
         }
-        if (++done % 100 === 0) process.stderr.write(`measured ${done}/${population.length}\n`);
+        if (++done % 100 === 0) process.stderr.write(`measured ${done}/${total}\n`);
       }
     } catch (err) {
       queue.length = 0;
@@ -184,9 +188,15 @@ async function main(): Promise<void> {
     }
   };
   // allSettled, so every worker's `finally` deletes its stack shell before a failure ends the run.
-  const settled = await Promise.allSettled(Array.from({ length: WORKERS }, (_, w) => worker(w)));
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(WORKERS, total) }, (_, w) => worker(w)));
   const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failed) throw failed.reason;
+  if (only) {
+    for (const [type, row] of Object.entries(types)) {
+      process.stdout.write(`${JSON.stringify({ type, ...row })}\n`);
+    }
+    return;
+  }
   if (Object.keys(types).length !== population.length) {
     throw new Error(`measured ${Object.keys(types).length} of ${population.length} types`);
   }

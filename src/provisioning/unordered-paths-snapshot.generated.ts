@@ -3938,7 +3938,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::Route53Resolver::OutpostResolver', ['Tags[]']],
   [
     'AWS::Route53Resolver::ResolverEndpoint',
-    ['IpAddresses[]', 'Protocols[]', 'SecurityGroupIds[]', 'Tags[]'],
+    ['IpAddresses[]', 'Protocols[]', 'SecurityGroupIds[]', 'Tags[]', 'UpdateIpAddresses[]'],
   ],
   ['AWS::Route53Resolver::ResolverQueryLoggingConfig', ['Tags[]']],
   ['AWS::Route53Resolver::ResolverRule', ['Tags[]', 'TargetIps[]']],

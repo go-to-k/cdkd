@@ -95,6 +95,12 @@ const MEASURED_IN_9373 = {
   evidence: '#9373',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
+const MEASURED_IN_9830 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-30',
+  evidence: '#9830',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
 const MEASURED_IN_9856 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-31',
@@ -370,6 +376,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   ],
   ['AWS::EC2::LaunchTemplate', { VersionDescription: MEASURED_IN_8040 }],
   ['AWS::Route53Resolver::FirewallDomainList', { Domains: MEASURED_IN_9373 }],
+  ['AWS::Route53Resolver::ResolverEndpoint', { UpdateIpAddresses: MEASURED_IN_9830 }],
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
