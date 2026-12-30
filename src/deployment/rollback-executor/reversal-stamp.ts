@@ -188,7 +188,7 @@ export class PendingReversalStamps {
   }
 
   add(op: CompletedOperation, fact?: () => ReversalFact): void {
-    if (this.record !== undefined) this.pending.set(op, fact);
+    if (this.record !== undefined) this.pending.set(op, fact ?? this.pending.get(op));
   }
 
   async flush(): Promise<void> {

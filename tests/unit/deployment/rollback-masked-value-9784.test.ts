@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { maskedUpdatesOf, withMaskedAttemptLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
+import { maskedUpdatesOf, withMaskedAttemptLeft, withMaskedValuesLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
+import { classifyRollbackOp } from '../../../src/deployment/rollback-executor.js';
 import { app, SOURCES, type SourceName } from './_mask-write-app-9778.js';
 import { TwinWorld } from './_secret-twin-world.js';
 
@@ -258,6 +259,44 @@ it.each([
     { Reader: record }
   );
   expect(unexplained.size).toBe(count);
+});
+
+it.each([
+  ['none', undefined, ['Value']],
+  ['the same property', ['Value'], []],
+])("a mark of the revert's own send is left to a re-run: %s", (_what, unsettledProperties, left) => {
+  const record = (text: string, marks?: string[]) =>
+    ({
+      physicalId: 'r-1',
+      resourceType: 'T',
+      properties: { Value: '***' },
+      attributes: {},
+      dependencies: [],
+      noEchoLeaves: [['Value']],
+      maskedPropertyFingerprints: { Value: `sha256:${text}` },
+      ...(marks && { unsettledProperties: marks }),
+    }) as never;
+  const op = {
+    logicalId: 'Reader',
+    changeType: 'UPDATE',
+    resourceType: 'T',
+    physicalId: 'r-1',
+    wasReplaced: false,
+    previousState: record('old'),
+  } as never;
+  const reverted = withMaskedValuesLeft(record('old', unsettledProperties), {
+    op,
+    current: record('new'),
+    noEcho: { substituted: [{ coordinate: ['Value'] }] as never },
+    stateResources: {},
+    stackName: 'S',
+    ctx: { logger: { warn: () => undefined } } as never,
+  });
+  expect(reverted.unsettledProperties).toEqual(['Value']);
+  expect((op as Json)['maskedValuesLeft']).toEqual(left);
+  expect(classifyRollbackOp(op, { Reader: reverted }, new Set())).toBe(
+    left.length > 0 ? 'skip-already-done' : 'revert'
+  );
 });
 
 describe('a reverted failed update (go-to-k/cdkd#9784)', () => {
