@@ -814,7 +814,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     why: 'asks whether the stored text can be compared or the digest decides; only the name of an output leaves',
   },
   "src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#isMaskLeaf(stored)": {
-    count: 2,
+    count: 1,
     why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; only the output's name leaves",
   },
   "src/cli/commands/diff-recursive/deleted-subtree-taint.ts#deletedRowRecordTainted#isMaskLeaf(text)": {

@@ -110,6 +110,65 @@ const cases = Object.keys(SHAPES).flatMap((shape) =>
   )
 );
 
+describe.each([1, 2])('an edit of another output, %i nested', (levels) => {
+  it.each([
+    ['NoEcho', { 'Fn::Sub': 'db://${P}@h' }, true],
+    ['a reference', { 'Fn::Base64': { Ref: 'P' } }, false],
+  ] as const)('sends no reader of %s', async (_, value, noEcho) => {
+    const w = new World();
+    const templateOf = (other: string): Bag => {
+      const P = { P: { Type: 'String', ...(noEcho && { NoEcho: true }) } };
+      const leaf = {
+        Parameters: P,
+        Resources: { F: holding({ A: 'x' }) },
+        Outputs: { Out: { Value: value }, Other: { Value: other } },
+      };
+      const middle = {
+        Parameters: P,
+        Resources: { G: w.nested(leaf, { P: { Ref: 'P' } }) },
+        Outputs: { Out: { Value: { 'Fn::GetAtt': ['G', 'Outputs.Out'] } } },
+      };
+      return {
+        Resources: {
+          C: w.nested(levels === 2 ? middle : leaf, { P: TOKEN }),
+          K: holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] }, B: { 'Fn::GetAtt': ['Q', 'Arn'] } }),
+          Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } },
+          N: w.nested(
+            { Parameters: { In: { Type: 'String' } }, Resources: { L: holding({ B: { Ref: 'In' } }) } },
+            { In: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } }
+          ),
+        },
+      };
+    };
+    expect(await w.deploy(templateOf('one'))).toBeUndefined();
+    const before = w.sent.length;
+    expect(await w.deploy(templateOf('two'))).toBeUndefined();
+    expect(w.sent.slice(before)).toEqual([]);
+  });
+});
+
+it.each([true, false])('no hash without a key tells the verdict of a hidden condition, KMS usable: %s', async (usable) => {
+  const written = async (hidden: string): Promise<unknown> => {
+    resetDoubles();
+    clearRecoverableMaskedOutputs();
+    kms.usable = usable;
+    const w = new World();
+    const child = {
+      Parameters: { P: { Type: 'String', NoEcho: true }, H: { Type: 'String', NoEcho: true } },
+      Conditions: { Hid: { 'Fn::Equals': [{ Ref: 'H' }, 'yes-secret'] } },
+      Resources: { F: holding({ A: 'x' }) },
+      Outputs: { Out: { Value: { 'Fn::If': ['Hid', { 'Fn::Sub': 'a://${P}' }, { 'Fn::Sub': 'b://${P}' }] } } },
+    };
+    const K = holding({ A: { 'Fn::GetAtt': ['C', 'Outputs.Out'] } });
+    const template = { Resources: { C: w.nested(child, { P: 'literal-secret', H: hidden }), K } };
+    expect(await w.deploy(template)).toBeUndefined();
+    const digest = (JSON.stringify([...w.states]).match(/opaque:[0-9a-f]{64}/g) ?? []).join();
+    expect(digest).not.toBe('');
+    return digest;
+  };
+  expect(await written('yes-secret')).toBe(await written('no-secret'));
+});
+
 describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, reader, levels, usable) => {
   const { noEcho, passed = TOKEN, out, sent } = SHAPES[shape]!;
   const { on, sent: framed } = READERS[reader]!;
@@ -216,7 +275,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
     expect(await shown({ scheme: 'pg' })).toEqual(expect.arrayContaining(['C', 'K', 'L', 'N']));
   });
 
-  it('the diff lists every resource that the deploy changes', async () => {
+  it('the diff lists every resource that the deploy sends', async () => {
     const recorded = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
     const upgraded = (): World => {
       kms.usable = usable;
@@ -230,15 +289,9 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
       for (const edit of [{ inside: 'y' }, { scheme: 'pg' }, { own: 'other' }]) {
         const w = await start();
         const listed = (await w.diff(templateOf(w, edit))).changed.map((id) => id.split('/')[1]);
-        // The deploy sends `L` the same value again, which is no change.
-        if (start === deployed && 'inside' in edit) expect(listed).not.toContain('L');
-        const before = structuredClone([...w.live]);
         expect(await w.deploy(templateOf(w, edit))).toBeUndefined();
-        const changed = ids(w).filter(
-          (id) => JSON.stringify(w.live.get(id)) !== JSON.stringify(new Map(before).get(id))
-        );
-        expect(changed).not.toEqual([]);
-        expect([edit, changed.filter((id) => !listed.includes(id))]).toEqual([edit, []]);
+        expect(ids(w)).not.toEqual([]);
+        expect([edit, ids(w).filter((id) => !listed.includes(id))]).toEqual([edit, []]);
       }
     }
   });
@@ -402,6 +455,10 @@ describe('an edit of what a nested output is made of', () => {
     'a join': [SECRET_TEXT, { 'Fn::Join': ['', ['db:', '//', { Ref: 'P' }, '@h']] }],
     'a join with a delimiter': [SECRET_TEXT, { 'Fn::Join': ['@', [{ 'Fn::Sub': 'db://${P}' }, { Ref: 'V' }]] }],
     'an escaped name': [{ 'Fn::Sub': '${!x}${P}' }, { 'Fn::Join': ['', ['${x}', { Ref: 'P' }]] }],
+    'a list made by a split': [
+      { 'Fn::Join': ['', ['db://', { Ref: 'P' }, { 'Fn::Join': ['', { 'Fn::Split': ['-', { Ref: 'P' }] }] }]] },
+      { 'Fn::Sub': ['db://${P}${A}', { A: { 'Fn::Join': ['', { 'Fn::Split': ['-', { Ref: 'P' }] }] } }] },
+    ],
     'the parameter alone': [{ Ref: 'P' }, { 'Fn::Sub': '${P}' }],
   };
   it.each(Object.keys(same).flatMap((name) => [true, false].map((usable) => [name, usable] as const)))(

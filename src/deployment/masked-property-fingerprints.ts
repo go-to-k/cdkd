@@ -6,7 +6,7 @@ export {
   REFUSED_FINGERPRINT,
   maskedPropertyFingerprint,
 } from './masked-property-fingerprints/core.js';
-export { parameterInputsFor } from './masked-property-fingerprints/input-walk.js';
+export { conditionVerdict, parameterInputsFor } from './masked-property-fingerprints/input-walk.js';
 export type {
   ParameterInput,
   MaskedInputSources,

@@ -73,6 +73,7 @@ import {
   readsProducerReplacedThisRun,
 } from './helpers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
+import { readsOnlyUnmovedOutputs } from './unmoved-outputs.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -86,6 +87,8 @@ export async function compareWithRecord(
   resolved: ResolvedUpdateInputs
 ) {
   const {
+    stackName,
+    conditions,
     resourceType,
     renderer,
     currentResource,
@@ -425,7 +428,20 @@ export async function compareWithRecord(
   };
   const suppliesFreshMaskOnlyValue =
     pendingParameterLeaves.size > 0 ||
-    Object.keys(resolvedProps).some((key) => otherFreshAt(key).length > 0);
+    Object.keys(resolvedProps).some(
+      (key) =>
+        otherFreshAt(key).length > 0 &&
+        !readsOnlyUnmovedOutputs(engine, {
+          logicalId,
+          key,
+          expression: desiredProps[key],
+          record: currentResource,
+          resources: stateResources,
+          stackName,
+          conditions,
+          noEchoParameters: noEchoSources?.parameters,
+        })
+    );
   // If a producer was replaced this run, an equal `{{resolve:}}` form can hide a value AWS lacks:
   // send the resource, never skip.
   const rewrittenPaths = readsProducerReplacedThisRun(engine, template, logicalId, stateResources)

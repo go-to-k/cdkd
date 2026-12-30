@@ -9,6 +9,7 @@ import { NESTED_STACK_RESOURCE_TYPE } from './rollback-executor/types.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import {
+  conditionVerdict,
   type MaskedInputSources,
   maskedInputWalk,
   type OutputText,
@@ -42,16 +43,11 @@ export function secretParameterReads(given: {
   /** Parameters without `NoEcho` for which the parent passes a secret. */
   passedSecret: ReadonlySet<string>;
   texts: ReadonlyMap<string, unknown> | undefined;
-  conditions: Readonly<Record<string, boolean>> | undefined;
 }): Pick<OutputDigestSources, 'hiddenParameters' | 'textOf'> {
-  const { passedSecret, texts, conditions } = given;
+  const { passedSecret, texts } = given;
   const parameters = new Set([...given.noEcho, ...passedSecret]);
   return {
-    hiddenParameters: (value) =>
-      noEchoParametersReadBy(value, {
-        parameters,
-        ...(conditions !== undefined && { conditions }),
-      }).sort(),
+    hiddenParameters: (value) => noEchoParametersReadBy(value, { parameters }).sort(),
     textOf: (parameter) => {
       const text = texts?.get(parameter);
       // The text around a reference can itself be secret where the parameter is `NoEcho`.
@@ -82,7 +78,9 @@ export async function outputDigestsFor(
   for (const name of names) {
     let value: unknown;
     try {
-      value = heldPart(template.Outputs?.[name]?.Value, sources.inputs.conditions);
+      value = heldPart(template.Outputs?.[name]?.Value, (condition) =>
+        conditionVerdict(condition, sources.inputs)
+      );
     } catch {
       continue;
     }
@@ -109,6 +107,8 @@ function keptAttribute(form: unknown, sources: MaskedInputSources): boolean {
   if (!isBag(form)) return false;
   return Object.entries(form).some(([key, value]) => {
     if (key === 'Fn::ImportValue' || key === 'Fn::GetStackOutput') return true;
+    // Only one over a secret is left.
+    if (key === 'Fn::If') return true;
     if (key === 'Ref') {
       return typeof value === 'string' && Object.hasOwn(sources.template.Resources ?? {}, value);
     }

@@ -509,6 +509,7 @@ async function executeDeploymentBody(
       conditions,
       resolved: resolvedOutputsBeforeRedaction,
       redacted: outputs,
+      changes,
     });
     resolvedOutputFields = {
       outputs,

@@ -7,6 +7,8 @@ export type KnownConditions = Readonly<Record<string, boolean>> | undefined;
 const isBag = (value: unknown): value is Bag =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const isList = (value: unknown): value is unknown[] => Array.isArray(value);
+
 const isNoValue = (value: unknown): boolean => isBag(value) && value['Ref'] === 'AWS::NoValue';
 
 const isScalar = (value: unknown): value is string | number | boolean =>
@@ -44,19 +46,22 @@ const only = (value: Bag): [string, unknown] | undefined => {
 
 /**
  * `value` without the branches and list items that it does not hold: an edit of one changes
- * nothing. Throws where a condition is not known.
+ * nothing. A condition over a secret keeps both: which one is taken would tell of the secret.
  */
-export function heldPart(value: unknown, conditions: KnownConditions): unknown {
-  if (Array.isArray(value)) return value.map((item) => heldPart(item, conditions));
+export function heldPart(
+  value: unknown,
+  verdictOf: (condition: string) => boolean | 'secret' | 'unknown'
+): unknown {
+  if (Array.isArray(value)) return value.map((item) => heldPart(item, verdictOf));
   if (!isBag(value)) return value;
   const [key, operand] = only(value) ?? [];
-  if (key === 'Fn::If') {
-    const taken = takenBranch(operand, conditions);
-    if (taken === undefined) throw new Error('a condition is not known here');
-    return heldPart(taken[0], conditions);
+  if (key === 'Fn::If' && Array.isArray(operand) && typeof operand[0] === 'string') {
+    const verdict = verdictOf(operand[0]);
+    if (verdict === 'unknown') throw new Error('a condition is not known here');
+    if (verdict !== 'secret') return heldPart(operand[verdict ? 1 : 2], verdictOf);
   }
   const held = Object.fromEntries(
-    Object.entries(value).map(([name, child]) => [name, heldPart(child, conditions)])
+    Object.entries(value).map(([name, child]) => [name, heldPart(child, verdictOf)])
   );
   const item = key === 'Fn::Select' ? selected(held[key]) : undefined;
   return item === undefined ? held : item[0];
@@ -115,8 +120,8 @@ function textOf(parts: readonly unknown[]): unknown {
   const joined: unknown[] = [];
   const add = (part: unknown): void => {
     const [key, operand] = isBag(part) ? (only(part) ?? []) : [];
-    if (key === 'Fn::Join' && Array.isArray(operand) && operand[0] === '') {
-      (operand[1] as unknown[]).forEach(add);
+    if (key === 'Fn::Join' && Array.isArray(operand) && operand[0] === '' && isList(operand[1])) {
+      operand[1].forEach(add);
     } else if (!isScalar(part)) joined.push(part);
     else if (typeof joined.at(-1) === 'string') joined.push(`${joined.pop() as string}${part}`);
     else if (part !== '') joined.push(String(part));

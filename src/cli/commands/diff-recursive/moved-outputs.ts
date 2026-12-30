@@ -96,7 +96,6 @@ async function outputInputsNow(
         nestedChild: true,
       }),
       texts: given.inheritedInputs?.texts,
-      conditions: inputs.conditions,
     }),
     macs: () => Promise.resolve(undefined),
   });
@@ -154,19 +153,29 @@ export async function movedOutputsReader(
         );
       });
     const runsForItself = options.ssmNameHeal === 'apply' && parentRow.runsForRead !== true;
+    const changesInside = [...planned.changes.values()].some((c) => c.changeType !== 'NO_CHANGE');
     const readsPlannedMove = movedValueReader({ ...planned, nestedOutputs });
     for (const [name, value] of Object.entries(outputTemplateValues)) {
       const stored = preview.storedOutputs?.[name];
+      const masked = isMaskLeaf(stored);
       // A masked output cannot be compared, so ask whether what feeds it changes.
-      if (isMaskLeaf(stored) && readsChangedParameter(value)) moved.add(name);
+      if (masked && readsChangedParameter(value)) moved.add(name);
       // A killed deploy can leave the nested stack's record ahead of the parent's.
       const attribute = `Outputs.${name}`;
       const before = writtenInputsOf(recordedDigest(parentRow.record, attribute));
+      // As `readsOnlyUnmovedOutputs` decides: the deploy sends the value, moved or not.
+      const sentAgain =
+        runsForItself &&
+        masked &&
+        (changesInside || before === undefined) &&
+        suppliedByDeploy(value);
+      if (sentAgain) moved.add(name);
       const now = inputsNow.get(name);
       if (before !== undefined && now !== undefined) {
         if (before !== now && suppliedByDeploy(value)) moved.add(name);
         // The mask makes the preview differ from the record.
         else if (
+          !sentAgain &&
           holdsMaskLeaf(stored) &&
           !readsPlannedMove(value) &&
           !readsChangedParameter(value)
@@ -174,21 +183,11 @@ export async function movedOutputsReader(
           moved.delete(name);
         }
       }
-      // An earlier cdkd recorded no digest: the deploy sends the value, moved or not.
-      if (
-        runsForItself &&
-        isMaskLeaf(stored) &&
-        before === undefined &&
-        now !== undefined &&
-        suppliedByDeploy(value)
-      ) {
-        moved.add(name);
-      }
       const recorded = parentRow.recordedAttributes?.[attribute];
       if (
         stored !== undefined &&
         recorded !== undefined &&
-        !isMaskLeaf(stored) &&
+        !masked &&
         !isMaskLeaf(recorded) &&
         printable(stored) !== printable(recorded)
       ) {

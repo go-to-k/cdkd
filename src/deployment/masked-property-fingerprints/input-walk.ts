@@ -603,6 +603,12 @@ async function objectForm(
   };
 }
 
+/** What a condition gives here; `secret` where its verdict would tell of a secret. */
+export const conditionVerdict = (
+  name: string,
+  sources: MaskedInputSources
+): boolean | 'secret' | 'unknown' => conditionInput(name, newWalk(sources));
+
 /** The branch a condition over a secret takes; undefined counts both as used. */
 function secretVerdict(name: string, walk: Walk): boolean | undefined {
   const conditions = walk.sources.conditions as Record<string, boolean> | undefined;

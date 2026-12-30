@@ -1,6 +1,7 @@
 import type { CloudFormationTemplate } from '../../types/resource.js';
-import type { ResourceState } from '../../types/state.js';
+import type { ResourceChange, ResourceState } from '../../types/state.js';
 import type { DeployEngine } from '../deploy-engine.js';
+import { nestedChildStackName } from '../nested-child-journal.js';
 import {
   needsDigest,
   outputDigestsFor,
@@ -8,7 +9,11 @@ import {
   secretParameterReads,
 } from '../nested-output-digests.js';
 import { noEchoValueMacsFor } from '../noecho-value-macs.js';
-import { recordNestedOutputDigests } from '../secret-redaction/fresh-noecho.js';
+import {
+  nestedRunSentNothing,
+  recordNestedOutputDigests,
+} from '../secret-redaction/fresh-noecho.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../rollback-executor/types.js';
 import { rememberRecoverableMaskedOutputs } from './masking.js';
 import { noEchoPositionSources } from './noecho.js';
 import { maskedInputSources } from './resolver-context.js';
@@ -23,6 +28,8 @@ export async function handMaskedOutputsUp(
     conditions: Record<string, boolean> | undefined;
     resolved: Record<string, unknown>;
     redacted: Record<string, unknown>;
+    /** The plan, where it had changes. */
+    changes?: ReadonlyMap<string, ResourceChange>;
   }
 ): Promise<void> {
   const { stackName, template, resources, conditions, resolved, redacted } = run;
@@ -57,7 +64,6 @@ export async function handMaskedOutputsUp(
         noEcho: noEcho?.parameters ?? [],
         passedSecret: engine.noEchoRun.passedSecretParameters,
         texts: engine.options.passedParameterTexts,
-        conditions,
       }),
       // An output alone is no reason to create a key.
       macs: async (parameters) =>
@@ -66,5 +72,22 @@ export async function handMaskedOutputsUp(
           await engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
         ),
     }));
-  recordNestedOutputDigests(ownIdentity(), stackName, engine.stackRegion, digests ?? {});
+  const sentNothing = [...(run.changes ?? [])].every(
+    ([id, { changeType, resourceType }]) =>
+      changeType === 'NO_CHANGE' ||
+      (changeType === 'UPDATE' &&
+        resourceType === NESTED_STACK_RESOURCE_TYPE &&
+        nestedRunSentNothing(
+          ownIdentity(),
+          nestedChildStackName(stackName, id),
+          engine.stackRegion
+        ))
+  );
+  recordNestedOutputDigests(
+    ownIdentity(),
+    stackName,
+    engine.stackRegion,
+    digests ?? {},
+    sentNothing
+  );
 }
